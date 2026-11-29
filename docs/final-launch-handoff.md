@@ -72,7 +72,8 @@ See [`docs/admin/README.md`](./admin/README.md) for the index. Direct links:
 - [ ] The PostgreSQL API revision, pagination and anonymous `401` are confirmed. The web manifest alone does not satisfy this check.
 - [ ] [Customer, merchant and administrator checks](verification-authentifiee-qmaps.md) use authorized test accounts.
 - [ ] [Stripe Sandbox](preproduction-verification-stripe-sandbox.md) confirms Checkout, the signed webhook and persistence in isolated staging. No live payment for this verification.
-- [ ] Support, privacy, abuse and business mailboxes at `qmaps.ca` receive messages and have a confirmed operator. See [issue #41](https://github.com/takatakca/qmaps/issues/41).
+- [x] Receipt in the four official support, privacy, abuse and business mailboxes at `qmaps.ca` was confirmed in Roundcube on 2026-11-28. [Receipt evidence in issue #41](https://github.com/takatakca/qmaps/issues/41#issuecomment-7238904700)
+- [ ] Confirm ongoing mailbox monitoring and the human response-time SLA. The receipt check did not verify human replies or response times.
 - [ ] `docs/mobile-qa-checklist.md` walked on real iOS + Android
 - [ ] Owner signature recorded in [`docs/final-owner-signoff.md`](./final-owner-signoff.md)
 

@@ -1,6 +1,6 @@
 # QMAPS Release Status
 
-_Generated: 2026-11-27T23:05:35.603Z_
+_Generated: 2026-11-29T00:04:30.346Z_
 
 **Project:** `vite_react_shadcn_ts` · **Version:** `0.0.0`
 
@@ -44,9 +44,13 @@ This report checks local repository files only. For deployed revisions and opera
 - [Verify the web SHA and PostgreSQL API SHA separately in Coolify](DEPLOYMENT.md).
 - [Verify authorized customer, merchant and administrator journeys](verification-authentifiee-qmaps.md).
 - [Verify Checkout and webhook delivery in isolated Stripe Sandbox](preproduction-verification-stripe-sandbox.md). No live payment.
-- Confirm receipt and monitoring for the QMAPS mailboxes at `qmaps.ca`.
+- Confirm ongoing mailbox monitoring and the human response-time SLA. The receipt check did not verify human replies or response times.
 - Real-device mobile QA walk completed
 - Owner sign-off on `docs/app-store-readiness.md`
+
+## Recorded mailbox evidence
+
+The four official support, privacy, abuse and business mailboxes at `qmaps.ca` received mail in Roundcube on 2026-11-28. [Receipt evidence in issue #41](https://github.com/takatakca/qmaps/issues/41#issuecomment-7238904700)
 
 ## Rollback
 

@@ -20,7 +20,7 @@ Target SLA for first reply during launch week:
 | `privacy@qmaps.ca` | within 2 business days |
 | `abuse@qmaps.ca` | within 1 business day |
 | `business@qmaps.ca` | within 2 business days |
-| `hello@qmaps.ca` | confirm with the owner if the Premium contact link is used |
+| `hello@qmaps.ca` | N/A while Premium uses Checkout rather than a contact link |
 
 For every test, expect:
 
@@ -124,9 +124,10 @@ Thanks,
 
 ## 5. `hello@qmaps.ca` — Premium contact
 
-Before using this test, confirm that the Premium contact link is published,
-that the inbox or alias reaches the intended team, and its reply target. If
-the product does not publish this address, record **N/A** with the reason.
+The current Premium plan shows Checkout rather than this contact link, so
+the fallback is **N/A** and was not part of the four-mailbox receipt check.
+Before enabling the link, confirm that the inbox or alias reaches the
+intended team and record its reply target.
 
 ```
 Subject: [TEST] QMAPS Premium contact inbox check

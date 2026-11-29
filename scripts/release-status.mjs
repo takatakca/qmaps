@@ -113,9 +113,14 @@ lines.push("");
 lines.push(`- [Verify the web SHA and PostgreSQL API SHA separately in Coolify](DEPLOYMENT.md).`);
 lines.push(`- [Verify authorized customer, merchant and administrator journeys](verification-authentifiee-qmaps.md).`);
 lines.push(`- [Verify Checkout and webhook delivery in isolated Stripe Sandbox](preproduction-verification-stripe-sandbox.md). No live payment.`);
-lines.push(`- Confirm receipt and monitoring for the QMAPS mailboxes at \`qmaps.ca\`.`);
+lines.push(`- Confirm ongoing mailbox monitoring and the human response-time SLA. The receipt check did not verify human replies or response times.`);
 lines.push(`- Real-device mobile QA walk completed`);
 lines.push(`- Owner sign-off on \`docs/app-store-readiness.md\``);
+lines.push("");
+
+lines.push(`## Recorded mailbox evidence`);
+lines.push("");
+lines.push(`The four official support, privacy, abuse and business mailboxes at \`qmaps.ca\` received mail in Roundcube on 2026-11-28. [Receipt evidence in issue #41](https://github.com/takatakca/qmaps/issues/41#issuecomment-7238904700)`);
 lines.push("");
 
 lines.push(`## Rollback`);

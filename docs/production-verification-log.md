@@ -111,19 +111,20 @@ Detailed steps: [`production-verification-stripe.md`](./production-verification-
 
 Test templates: [`production-verification-email-tests.md`](./production-verification-email-tests.md).
 
-Keep receipt and reply unverified until the mail owner confirms the destination
-and an authorized external test is observed in the intended inbox. The published
-links and the MX record do not count as receipt evidence. Only log references
-that are safe to share. Mark the Premium alias **N/A** with an explanation if it
-is not published.
+Record receipt only once an authorized external test is observed in the
+intended inbox. A published link or MX record is not proof of receipt.
+Track human replies separately. The inactive Premium contact fallback was
+not part of this check.
+
+[Receipt evidence in issue #41](https://github.com/takatakca/qmaps/issues/41#issuecomment-7238904700)
 
 | Mailbox | Test email received | Replied | Date | Verifier | Evidence link / screenshot | Notes |
 |---------|---------------------|---------|------|----------|----------------------------|-------|
-| `support@qmaps.ca` |  |  |  |  |  |  |
-| `privacy@qmaps.ca` |  |  |  |  |  |  |
-| `abuse@qmaps.ca` |  |  |  |  |  |  |
-| `business@qmaps.ca` |  |  |  |  |  |  |
-| `hello@qmaps.ca` |  |  |  |  |  | Premium contact if published |
+| `support@qmaps.ca` | Yes | Not verified | 2026-11-28 | Taktak | #41 | Received in Roundcube |
+| `privacy@qmaps.ca` | Yes | Not verified | 2026-11-28 | Taktak | #41 | Received in Roundcube |
+| `abuse@qmaps.ca` | Yes | Not verified | 2026-11-28 | Taktak | #41 | Received in Roundcube |
+| `business@qmaps.ca` | Yes | Not verified | 2026-11-28 | Taktak | #41 | Received in Roundcube |
+| `hello@qmaps.ca` | N/A | N/A |  |  |  | Premium currently uses Checkout |
 
 ## 9. Mobile / PWA install
 
