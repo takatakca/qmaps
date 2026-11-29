@@ -20,6 +20,7 @@ Target SLA for first reply during launch week:
 | `privacy@qmaps.ca` | within 2 business days |
 | `abuse@qmaps.ca` | within 1 business day |
 | `business@qmaps.ca` | within 2 business days |
+| `hello@qmaps.ca` | N/A while Premium uses Checkout rather than a contact link |
 
 For every test, expect:
 
@@ -119,10 +120,28 @@ Thanks,
   [`admin/billing-playbook.md`](./admin/billing-playbook.md).
 - Log row: section 8, row `business@qmaps.ca`.
 
-The current Premium plan shows Checkout rather than a contact link. The
-inactive `hello@qmaps.ca` fallback is not part of the four-mailbox receipt
-check. If that contact link is enabled later, verify that its destination
-receives mail before publishing it.
+---
+
+## 5. `hello@qmaps.ca` — Premium contact
+
+The current Premium plan shows Checkout rather than this contact link, so
+the fallback is **N/A** and was not part of the four-mailbox receipt check.
+Before enabling the link, confirm that the inbox or alias reaches the
+intended team and record its reply target.
+
+```
+Subject: [TEST] QMAPS Premium contact inbox check
+
+Hello,
+
+This is a launch verification test for the Premium contact inbox.
+Please reply "received". No purchase or sales follow-up is requested.
+
+Thanks,
+QMAPS verification team
+```
+
+Log row: section 8, row `hello@qmaps.ca`.
 
 ## Record the mailbox tests
 

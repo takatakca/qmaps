@@ -124,6 +124,7 @@ not part of this check.
 | `privacy@qmaps.ca` | Yes | Not verified | 2026-11-28 | Taktak | #41 | Received in Roundcube |
 | `abuse@qmaps.ca` | Yes | Not verified | 2026-11-28 | Taktak | #41 | Received in Roundcube |
 | `business@qmaps.ca` | Yes | Not verified | 2026-11-28 | Taktak | #41 | Received in Roundcube |
+| `hello@qmaps.ca` | N/A | N/A |  |  |  | Premium currently uses Checkout |
 
 ## 9. Mobile / PWA install
 
