@@ -44,7 +44,8 @@ For the launch owner handoff pack and final sign-off form, see:
 - [ ] Confirm the deployed web and API SHA separately and verify pagination on the [existing Coolify deployment](DEPLOYMENT.md).
 - [ ] Exercise the [authorized customer, merchant and admin accounts](verification-authentifiee-qmaps.md).
 - [ ] Confirm Checkout and webhook behavior in [Stripe Sandbox in staging](preproduction-verification-stripe-sandbox.md). No real payment.
-- [ ] Confirm receipt and monitoring of the support, privacy, abuse and business mailboxes at `qmaps.ca`.
+- [x] The four official support, privacy, abuse and business mailboxes at `qmaps.ca` received mail in Roundcube on 2026-11-28. [Receipt evidence in issue #41](https://github.com/takatakca/qmaps/issues/41#issuecomment-7238904700)
+- [ ] Confirm ongoing mailbox monitoring and the human response-time SLA. The receipt check did not verify human replies or response times.
 - [ ] `docs/mobile-qa-checklist.md` walked on real iOS + Android
 - [ ] Owner sign-off in `docs/app-store-readiness.md`
 

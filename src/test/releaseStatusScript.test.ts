@@ -20,5 +20,9 @@ describe("scripts/release-status.mjs", () => {
     expect(out).toContain("isolated Stripe Sandbox");
     expect(out).toContain("does not revert PostgreSQL or withdraw a published directory batch");
     expect(out).not.toMatch(/Lovable|qmaps\.app|Stripe in \*\*Live\*\*/i);
+    expect(out).toContain("four official support, privacy, abuse and business mailboxes at `qmaps.ca` received mail in Roundcube on 2026-11-28");
+    expect(out).toContain("https://github.com/takatakca/qmaps/issues/41#issuecomment-7238904700");
+    expect(out).toContain("The receipt check did not verify human replies or response times.");
+    expect(out).not.toContain("Confirm receipt and monitoring");
   });
 });
