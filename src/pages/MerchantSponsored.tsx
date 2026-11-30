@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Plus, Sparkles, Pause, Send, Info, TrendingUp, TrendingDown, Minus, Download } from "lucide-react";
+import { ArrowLeft, Plus, Sparkles, Send, Info, TrendingUp, TrendingDown, Minus, Download } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { chooseMerchantBusiness, getSavedMerchantBusinessId, saveMerchantBusinessId } from "@/lib/merchantSelection";
 import { supabase } from "@/integrations/supabase/client";
@@ -125,7 +125,6 @@ const MerchantSponsored = () => {
     loading,
     createDraft,
     submitForReview,
-    pauseCampaign,
   } = useSponsoredCampaigns(activeBusinessId);
 
   const handleCreate = async () => {
@@ -314,7 +313,6 @@ const MerchantSponsored = () => {
                     key={c.id}
                     campaign={c}
                     onSubmit={() => submitForReview(c.id)}
-                    onPause={() => pauseCampaign(c.id)}
                   />
                 ))}
               </div>
@@ -330,11 +328,9 @@ const MerchantSponsored = () => {
 const CampaignCard = ({
   campaign,
   onSubmit,
-  onPause,
 }: {
   campaign: SponsoredCampaign;
   onSubmit: () => Promise<void>;
-  onPause: () => Promise<void>;
 }) => {
   const [range, setRange] = useState<SponsoredMetricsRange>("all");
   const metrics = useSponsoredCampaignMetrics(campaign.id, range);
@@ -342,10 +338,16 @@ const CampaignCard = ({
   const status = campaign.status as SponsoredStatus;
   const isRejected = status === "rejected";
 
-  const wrap = (fn: () => Promise<void>) => async () => {
+  const submit = async () => {
     setActing(true);
     try {
-      await fn();
+      await onSubmit();
+    } catch (error) {
+      toast({
+        title: "Impossible de soumettre la campagne",
+        description: error instanceof Error ? error.message : "Veuillez réessayer.",
+        variant: "destructive",
+      });
     } finally {
       setActing(false);
     }
@@ -528,7 +530,7 @@ const CampaignCard = ({
             size="sm"
             variant="outline"
             className="flex-1"
-            onClick={wrap(onSubmit)}
+            onClick={submit}
             disabled={acting}
           >
             <Send size={14} className="mr-1" /> Soumettre
@@ -540,22 +542,16 @@ const CampaignCard = ({
           </Button>
         )}
         {status === "approved" && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="flex-1"
-            onClick={wrap(onPause)}
-            disabled={acting}
-          >
-            <Pause size={14} className="mr-1" /> Mettre en pause
-          </Button>
+          <p className="text-xs text-muted-foreground">
+            L’équipe QMAPS peut mettre cette campagne en pause.
+          </p>
         )}
         {status === "paused" && (
           <Button
             size="sm"
             variant="outline"
             className="flex-1"
-            onClick={wrap(onSubmit)}
+            onClick={submit}
             disabled={acting}
           >
             <Send size={14} className="mr-1" /> Resoumettre

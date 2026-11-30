@@ -95,12 +95,21 @@ const AdminSponsored = () => {
       reviewed_by: user?.id ?? null,
     };
     if (notes[id]) patch.admin_note = notes[id];
-    const { error } = await supabase
-      .from("sponsored_campaigns")
-      .update(patch)
-      .eq("id", id);
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
+    try {
+      const { data, error } = await supabase
+        .from("sponsored_campaigns")
+        .update(patch)
+        .eq("id", id)
+        .select("id")
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) throw new Error("La campagne n’a pas été modifiée.");
+    } catch (error) {
+      toast({
+        title: "Impossible de modifier la campagne",
+        description: error instanceof Error ? error.message : "Veuillez réessayer.",
+        variant: "destructive",
+      });
       return;
     }
     toast({ title: `Campagne ${SPONSORED_STATUS_LABELS[status].toLowerCase()}` });
