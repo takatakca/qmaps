@@ -19,6 +19,12 @@ const ccByLicense = "https://creativecommons.org/licenses/by/4.0/deed.fr";
 const municipalImport = {
   source: "mtl_food", external_id: "013724", licence: "CC-BY-4.0", cohort: "mtl-2026-11-27-v1",
 };
+const placePath = (id: string) => "/api/v1/browser/places/" + id;
+const postsPath = (id: string) => placePath(id) + "/posts";
+const postsHeading = () => [...host.querySelectorAll("h2")]
+  .find(heading => heading.textContent === "Actualités du commerce");
+const firstPostId = "ad427a44-0e91-4eb3-ae68-017b7380b7e5";
+const secondPostId = "d6abc6c3-cbba-4a69-9dd0-194f52552068";
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -41,7 +47,9 @@ async function showPlace(id: string) {
 describe("public QMAPS detail", () => {
   it("keeps the example identifiable without putting Démo in its title", async () => {
     const id = "a9bf0001-0000-4000-8000-000000000002";
-    const fetchPlace = vi.fn(async () => Response.json({ id, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true }));
+    const fetchPlace = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
+      ? [{ id: firstPostId, title: "Actualité de démonstration", body: "Ce texte ne doit pas apparaître." }]
+      : { id, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true }));
     vi.stubGlobal("fetch", fetchPlace);
     await showPlace(id);
 
@@ -51,7 +59,9 @@ describe("public QMAPS detail", () => {
     expect(host.querySelector('a[href*="mode=revendication"]')).toBeNull();
     expect(document.title).not.toContain("Démo");
     expect(document.head.querySelector("meta[name='robots']")?.getAttribute("content")).toBe("noindex,follow");
-    expect(fetchPlace).toHaveBeenCalledWith("/api/v1/browser/places/" + id, expect.objectContaining({ method: "GET" }));
+    expect(postsHeading()).toBeUndefined();
+    expect(host).not.toHaveTextContent("Actualité de démonstration");
+    expect(fetchPlace).toHaveBeenCalledExactlyOnceWith(placePath(id), expect.objectContaining({ method: "GET" }));
   });
 
   it("shows ON2GO credit and a shared kitchen without labeling a real listing as an example", async () => {
@@ -75,7 +85,8 @@ describe("public QMAPS detail", () => {
 
   it.each([true, false, "true"])("only lets guests open the QMAPS claim flow for an explicitly eligible detail (%s)", async claimable => {
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
-    const request = vi.fn(async () => Response.json({ id, name: "Restaurant Pilote", city: "Montréal", claimable }));
+    const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Restaurant Pilote", city: "Montréal", claimable }));
     vi.stubGlobal("fetch", request);
     await showPlace(id);
 
@@ -85,7 +96,7 @@ describe("public QMAPS detail", () => {
       expect(claim).toHaveTextContent("Demander la gestion de cette fiche");
       expect(host).toHaveTextContent("vérifier votre demande");
     } else expect(claim).toBeNull();
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), postsPath(id)]);
     expect(host.querySelector('a[href*="onglet=avis"]')).not.toBeNull();
   });
 
@@ -181,16 +192,106 @@ describe("public QMAPS detail", () => {
 
   it("reopens the public detail as a guest after the browser session expires", async () => {
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
-    const request = vi.fn(async (_url: string, options: RequestInit) => options.credentials === "same-origin"
-      ? Response.json({ error: "Session expirée" }, { status: 401 })
-      : Response.json({ id, name: "Mon Commerce", city: "Montréal" }));
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (options.credentials === "same-origin") return Response.json({ error: "Session expirée" }, { status: 401 });
+      if (url === postsPath(id)) {
+        return Response.json([{ id: firstPostId, title: "Nouvelle du commerce", body: "Horaire spécial." }]);
+      }
+      return Response.json({ id, name: "Mon Commerce", city: "Montréal" });
+    });
     vi.stubGlobal("fetch", request);
     await showPlace(id);
 
     expect(host.querySelector("h1")?.textContent).toBe("Mon Commerce");
-    expect(request.mock.calls.map(([, options]) => options.credentials)).toEqual(["same-origin", "omit"]);
+    expect(request.mock.calls.map(([url, options]) => [url, options.method, options.credentials])).toEqual([
+      [placePath(id), "GET", "same-origin"],
+      [placePath(id), "GET", "omit"],
+      [postsPath(id), "GET", "omit"],
+    ]);
+    expect(postsHeading()).toBeDefined();
+    expect(host).toHaveTextContent("Nouvelle du commerce");
     expect(host.querySelector("[data-gallery-credentials=omit]")).not.toBeNull();
     expect(host.querySelector("[data-reviews-credentials=omit]")).not.toBeNull();
+  });
+
+  it("renders published public posts as text without making markup or extra links interactive", async () => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const title = '<b data-preview="post">Nouvelle adresse</b>';
+    const body = 'En savoir plus : <a href="https://example.invalid/read">lire ici</a>';
+    const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
+      ? [{ id: firstPostId, title, body, link_url: "https://example.invalid/extra" }]
+      : { id, name: "Mon Commerce", city: "Montréal" }));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+
+    expect(postsHeading()).toBeDefined();
+    expect(host).toHaveTextContent(title);
+    expect(host).toHaveTextContent(body);
+    expect(host.querySelector('b[data-preview="post"], a[href^="https://example.invalid/"]')).toBeNull();
+    expect(request).toHaveBeenCalledWith(postsPath(id), expect.objectContaining({
+      method: "GET", credentials: "same-origin", signal: expect.any(AbortSignal),
+    }));
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("omits the merchant news section for a real listing without any published posts", async () => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Mon Commerce", city: "Montréal" }));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+
+    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), postsPath(id)]);
+    expect(postsHeading()).toBeUndefined();
+    expect(host).not.toHaveTextContent("Actualités du commerce indisponibles");
+  });
+
+  it.each([
+    ["unavailable", () => Response.json({ error: "Détail interne du service" }, { status: 503 })],
+    ["malformed", () => Response.json([{ id: firstPostId, title: "Entrée invalide", body: { text: "Pas du texte" } }])],
+  ])("preserves the rest of the listing when the optional merchant news is %s", async (_reason, postResponse) => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url === postsPath(id)
+      ? postResponse()
+      : Response.json({ id, name: "Mon Commerce", city: "Montréal" })));
+    await showPlace(id);
+
+    expect(host.querySelector("h1")).toHaveTextContent("Mon Commerce");
+    expect(host.querySelector("[data-gallery-credentials=same-origin]")).not.toBeNull();
+    expect(postsHeading()).toBeUndefined();
+    expect(host).toHaveTextContent("Actualités du commerce indisponibles pour le moment.");
+    expect(host).not.toHaveTextContent("Détail interne du service");
+    expect(host).not.toHaveTextContent("Entrée invalide");
+  });
+
+  it("aborts merchant news for the prior listing and ignores its late response", async () => {
+    const first = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const second = "e01de00e-6de9-5663-b09b-18284e356a83";
+    let finishFirstPosts!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finishFirstPosts = resolve; });
+    const request = vi.fn((url: string, _options: RequestInit) => {
+      if (url === postsPath(first)) return pending;
+      if (url === postsPath(second)) {
+        return Promise.resolve(Response.json([{ id: secondPostId, title: "Actualité actuelle", body: "Validée." }]));
+      }
+      const id = url === placePath(first) ? first : second;
+      return Promise.resolve(Response.json({ id, name: id === first ? "Ancien commerce" : "Commerce actuel", city: "Montréal" }));
+    });
+    vi.stubGlobal("fetch", request);
+    await showPlace(first);
+    const firstNews = request.mock.calls.find(([url]) => url === postsPath(first))?.[1].signal;
+    expect(firstNews?.aborted).toBe(false);
+
+    await showPlace(second);
+    expect(firstNews?.aborted).toBe(true);
+    expect(host.querySelector("h1")).toHaveTextContent("Commerce actuel");
+    expect(host).toHaveTextContent("Actualité actuelle");
+
+    await act(async () => finishFirstPosts(Response.json([
+      { id: firstPostId, title: "Ancienne actualité", body: "Ne doit pas rester sur la page." },
+    ])));
+    expect(host).toHaveTextContent("Actualité actuelle");
+    expect(host).not.toHaveTextContent("Ancienne actualité");
   });
 
   it.each([403, 404])("does not change viewer when the detail returns %i", async (status) => {

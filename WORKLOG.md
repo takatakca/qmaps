@@ -1,3 +1,5 @@
+2026-11-30 | Codex | codex/qmaps-public-merchant-posts | testé sur fiche et navigateur en recette | afficher les actualités publiques sur leur fiche sans changer les permissions | vérifier la CI et la prochaine version web sans publication réelle de contenu
+
 2026-11-30 | Codex | codex/qmaps-audit-workflow-corrections | recette ciblée réussie | permettre la nouvelle demande après refus sur une fiche encore admissible et éviter les faux succès publicitaires | vérifier la CI en conservant les permissions et l’absence de paiement réel
 
 2026-11-30 | Codex | codex/qmaps-hide-demo-activity | constat public, tests ciblés réussis | retirer les fiches de démonstration du fil Activité sans masquer les vrais commerces | confirmer les contrôles sur main et la version web publiée

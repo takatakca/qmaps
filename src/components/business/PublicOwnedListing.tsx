@@ -4,6 +4,7 @@ import BottomNav from "@/components/BottomNav";
 import Seo from "@/components/Seo";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedReviews from "@/components/account/OwnedReviews";
+import PublicPlacePosts from "@/components/business/PublicPlacePosts";
 import { Button } from "@/components/ui/button";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
@@ -17,19 +18,20 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   legacyUnavailable?: boolean;
   retryLegacy?: () => Promise<void>;
 }) {
-  const [result, setResult] = useState<Result | null>(null);
+  const [loaded, setLoaded] = useState<{ id: string; result: Result } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const preview = useId();
   useEffect(() => {
     const request = new AbortController();
-    setResult(null);
+    setLoaded(null);
     loadPublicPlace(id, request.signal)
-      .then(detail => { if (!request.signal.aborted) setResult(detail); })
+      .then(detail => { if (!request.signal.aborted) setLoaded({ id, result: detail }); })
       .catch(error => {
-        if (!request.signal.aborted) setResult({ missing: error instanceof QmapsRequestError && error.status === 404 });
+        if (!request.signal.aborted) setLoaded({ id, result: { missing: error instanceof QmapsRequestError && error.status === 404 } });
       });
     return () => request.abort();
   }, [id, attempt]);
+  const result = loaded?.id === id ? loaded.result : null;
   if (!result) return <main className="mx-auto max-w-lg p-5" aria-busy="true">Chargement de la fiche…</main>;
   if ("missing" in result) {
     const unavailable = legacyUnavailable || !result.missing;
@@ -72,6 +74,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <p>Vous représentez ce commerce? L’équipe QMAPS devra vérifier votre demande avant de vous donner accès à la fiche.</p>
       <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
     </section>}
+    {!exampleTitle && <PublicPlacePosts key={id + ":" + result.credentials} id={id} credentials={result.credentials} />}
     <OwnedGallery place={id} viewer={preview} publicCredentials={result.credentials} readOnly />
     <OwnedReviews place={id} viewer={preview} publicCredentials={result.credentials} owner={false} readOnly />
     <BottomNav />
