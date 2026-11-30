@@ -1,8 +1,8 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, useNavigate, type NavigateFunction } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import Search from "@/pages/Search";
+import Search, { SearchMapRoute } from "@/pages/Search";
 
 const requests: {
   url: URL;
@@ -76,6 +76,60 @@ afterEach(() => {
 });
 
 describe("directory search requests", () => {
+  it("uses the same paginated results on the map, groups markers and preserves search filters", async () => {
+    const firstId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const demo = { id: "a9bf0001-0000-4000-8000-000000000002", name: "QMAPS Démo — Café du quartier", city: "Laval", latitude: 45.61, longitude: -73.73 };
+    await act(async () => { await import("@/components/search/DirectoryMap"); });
+    await mount("/search?category=restaurants&city=Laval");
+    await act(async () => requests[0].reply([
+      { ...listing(firstId, "Cuisine A"), latitude: 45.57, longitude: -73.68 },
+      { ...listing("two", "Cuisine B"), latitude: 45.57, longitude: -73.68 },
+      { ...listing("unknown", "Sans coordonnées"), latitude: null, longitude: -73.70 },
+      demo,
+    ], "extra"));
+    expect(host).toHaveTextContent("Sans coordonnées");
+    await click("Carte");
+    const map = () => host.querySelector('[aria-label="Fiches à l’emplacement choisi"]');
+    await vi.waitFor(() => expect(map()).toHaveTextContent("2 fiches au même emplacement"));
+    expect(host.querySelector('button[aria-label="Afficher 2 fiches à Laval, dont Cuisine A"]')).toHaveAttribute("aria-pressed", "true");
+    expect(host).toHaveTextContent("1 fiche sans coordonnées reste accessible dans Liste");
+    expect(host).not.toHaveTextContent("Café du quartier");
+    expect(map()?.querySelector('a[href="/business/' + firstId + '?annuaire=qmaps"]')).toHaveTextContent("Cuisine A");
+    expect(requests).toHaveLength(1);
+
+    await click("Voir plus de résultats");
+    expect(requests[1].url.searchParams.get("category")).toBe("restaurants");
+    expect(requests[1].url.searchParams.get("city")).toBe("Laval");
+    expect(requests[1].url.searchParams.get("after")).toBe("extra");
+    expect(requests[1].url.searchParams.has("vue")).toBe(false);
+    await act(async () => requests[1].reply([{ ...listing("three", "Cuisine C"), latitude: 45.62, longitude: -73.72 }]));
+    const other = host.querySelector<HTMLButtonElement>('button[aria-label="Afficher Cuisine C à Laval"]')!;
+    expect(other).toBeEnabled();
+    await act(async () => other.click());
+    expect(map()).toHaveTextContent("Cuisine C");
+    expect(map()).not.toHaveTextContent("Cuisine A");
+
+    await click("Liste");
+    expect(host).toHaveTextContent("Sans coordonnées");
+    expect(host).toHaveTextContent("Cuisine C");
+    expect(requests).toHaveLength(2);
+  });
+
+  it("routes /map to the filter-preserving view and offers the list when none can be mapped", async () => {
+    await act(async () => root.render(<MemoryRouter initialEntries={["/map?city=Laval&category=restaurants"]}>
+      <Routes><Route path="/map" element={<SearchMapRoute />} /><Route path="/search" element={<Search />} /></Routes>
+    </MemoryRouter>));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url.searchParams.get("city")).toBe("Laval");
+    expect(requests[0].url.searchParams.get("category")).toBe("restaurants");
+    await act(async () => requests[0].reply([listing("no-coords", "Commerce sans point")]));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune fiche à afficher sur la carte"));
+    expect(host.querySelector('[role="group"][aria-label="Affichage des résultats"] button[aria-pressed="true"]')).toHaveTextContent("Carte");
+    await click("Liste");
+    expect(host).toHaveTextContent("Commerce sans point");
+    expect(requests).toHaveLength(1);
+  });
+
   it("keeps the city on category matches and ignores late results after navigation", async () => {
     const navigate = await mount("/search?q=restaurants&city=Montreal");
     const first = requests[0];
