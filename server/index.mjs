@@ -13,6 +13,7 @@ import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
+import { claimContact, claimQueue, decideClaim, readClaim, submitClaim } from "./claims.mjs";
 import {
   account,
   ApiError,
@@ -33,6 +34,11 @@ const placeRoute = new RegExp(
   "^/v1/places/(" +
     uuid +
     ")(?:/(bookmark|guest-settings|waitlist|photos|posts|reviews|report|block-publisher))?$",
+  "i",
+);
+const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
+const consoleClaimRoute = new RegExp(
+  "^/v1/console/claims(?:/(" + uuid + ")/(approve|reject))?$",
   "i",
 );
 const moderationRoute = new RegExp(
@@ -190,6 +196,29 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  const placeClaim = placeClaimRoute.exec(path);
+  if (placeClaim && ["GET", "POST"].includes(method)) {
+    requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+    const placeId = placeClaim[1];
+    if (method === "GET")
+      return reply(res, 200, await scoped(id, db => readClaim(db, placeId)));
+    const contact = claimContact(await body(req));
+    return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact)));
+  }
+  const consoleClaim = consoleClaimRoute.exec(path);
+  if (consoleClaim && (consoleClaim[1] ? method === "POST" : method === "GET")) {
+    requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+    if (!consoleClaim[1]) return reply(res, 200, await scoped(id, claimQueue));
+    return reply(res, 200, await scoped(id, async db => {
+      const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
+      if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
+      if ((await body(req)).confirmed !== true)
+        throw new ApiError(400, "Confirmation de la vérification requise");
+      return decideClaim(db, consoleClaim[1], consoleClaim[2].toLowerCase());
+    }));
+  }
   if (method === "GET" && path === "/v1/directory") {
     checkExpectedAccount(url.searchParams, id);
     return reply(res, 200, await scoped(id, db => directorySearch(db, url.searchParams)));
@@ -474,6 +503,30 @@ async function route(req, res) {
       ).rows,
     );
   }
+  const profileRoute = new RegExp("^/v1/places/(" + uuid + ")/profile$", "i").exec(path);
+  if (profileRoute && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    if (method === "GET") {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT id,name,description FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+        [profileRoute[1], viewer],
+      ));
+      return reply(res, 200, first(result));
+    }
+    const data = await body(req);
+    const name = field(data, "name", 512);
+    const description = typeof data.description === "string" ? data.description.trim() : null;
+    if (Object.keys(data).some((key) => !["name", "description"].includes(key)) ||
+      /\p{Cc}/u.test(name) || description === null || description.length > 2000 || description.includes("\0")) {
+      throw new ApiError(400, "Profil du commerce invalide");
+    }
+    const result = await scoped(viewer, (db) => db.query(
+      "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)",
+      [profileRoute[1], name, description],
+    ));
+    return reply(res, 200, first(result));
+  }
   if (path === "/v1/me/bookmarks" && method === "GET") {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
@@ -569,6 +622,7 @@ async function route(req, res) {
   if (!action && method === "GET") {
     const { directory_import, ...place } = first(await scoped(id, (db) => db.query(
       `SELECT ${catalogue}, owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
+          owner_user_id IS NULL AND NOT is_claimed AND NOT public.qmaps_is_demo_place(id,name) AS claimable,
           attributes->'qmaps_directory_import' AS directory_import
       FROM public.businesses WHERE id=$1 AND is_active AND public.qmaps_can_see_publisher(owner_user_id)`,
       [business],
