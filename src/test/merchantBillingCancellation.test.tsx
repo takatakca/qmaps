@@ -45,6 +45,7 @@ async function open(path: string) {
         <Route path="/merchant/billing" element={<MerchantBilling />} />
         <Route path="/merchant/billing/plans" element={<h1>Plans QMAPS</h1>} />
         <Route path="/auth" element={<h1>Reconnexion marchand</h1>} />
+        <Route path="/support" element={<h1>Centre d’aide QMAPS</h1>} />
       </Routes>
     </MemoryRouter>);
   });
@@ -124,5 +125,25 @@ describe("merchant subscription cancellation display", () => {
     expect(button).toBeDefined();
     await act(async () => { button?.click(); });
     expect(host.querySelector("h1")?.textContent).toBe("Facturation");
+  });
+
+  it("opens the published merchant support channels without making a billing request", async () => {
+    await open("/merchant/billing");
+    const title = [...host.querySelectorAll("h3")].find(item => item.textContent === "Contactez-nous");
+    const contact = title?.parentElement?.parentElement;
+    expect(contact).toHaveTextContent("Contactez-nous");
+    const email = [...contact!.querySelectorAll("a")].find(link => link.getAttribute("href")?.startsWith("mailto:"));
+    expect(email).toHaveAccessibleName("Signaler un problème de facturation");
+    expect(email).toHaveAttribute("href", "mailto:business@qmaps.ca?subject=Facturation%20QMAPS");
+    expect(contact).toHaveTextContent("Aucun courriel n’est envoyé automatiquement");
+    expect(contact).toHaveTextContent("business@qmaps.ca");
+    expect(contact).not.toHaveTextContent("767-9357");
+    expect(contact).not.toHaveTextContent("8h00 à 21h00");
+    const help = contact!.querySelector<HTMLAnchorElement>('a[href="/support"]');
+    expect(help).toHaveAccessibleName("Centre d’aide");
+    await act(async () => help!.click());
+    expect(host.querySelector("h1")).toHaveTextContent("Centre d’aide QMAPS");
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+    expect(fixtures.toast).not.toHaveBeenCalled();
   });
 });

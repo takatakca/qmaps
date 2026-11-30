@@ -9,6 +9,7 @@ import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
 import { ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
+type ClaimState = Status & { eligibility?: "eligible" | "ineligible" | "unknown" };
 type Claim = {
   id: string;
   placeId: string;
@@ -25,18 +26,36 @@ const missingRoute = (error: unknown) => error instanceof QmapsRequestError && e
 
 export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlace }) {
   const cache = useQueryClient();
-  const path = forAccount("places/" + encodeURIComponent(place.id) + "/claim", userId);
+  const placePath = "places/" + encodeURIComponent(place.id);
+  const path = forAccount(placePath + "/claim", userId);
   const queryKey = ["qmaps-own-claim", userId, place.id] as const;
-  const query = useQuery({
+  const query = useQuery<ClaimState>({
     queryKey,
-    queryFn: () => ownedApi<Status>(path),
+    queryFn: async () => {
+      const claim = await ownedApi<Status>(path);
+      if (claim.status !== "none" && claim.status !== "rejected") return claim;
+      // A refusal is a historical decision, not confirmation that the place
+      // is still unowned. Only a fresh check can enable a new request.
+      try {
+        const current = await ownedApi<QmapsPlace>(placePath);
+        if (current?.id === place.id && typeof current.claimable === "boolean") {
+          return { ...claim, eligibility: current.claimable ? "eligible" : "ineligible" };
+        }
+      } catch (error) {
+        if (missingRoute(error)) return { ...claim, eligibility: "ineligible" };
+      }
+      return { ...claim, eligibility: "unknown" };
+    },
     retry: false,
     gcTime: 0,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const status = query.data?.status;
-  const canSubmit = !query.isError && place.claimable === true && (status === "none" || status === "rejected");
+  const eligibility = query.data?.eligibility;
+  const showForm = !query.isError && eligibility === "eligible" && (status === "none" || status === "rejected");
+  const canSubmit = showForm && !query.isFetching;
+  const locked = busy || query.isFetching;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,10 +74,10 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       const result = await ownedApi<Status>(path, "POST", { contactName, email, message });
       if (result?.status !== "pending") throw new Error("La demande n’a pas pu être confirmée.");
       await cache.cancelQueries({ queryKey, exact: true });
-      cache.setQueryData<Status>(queryKey, result);
+      cache.setQueryData<ClaimState>(queryKey, result);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Impossible d’envoyer la demande.");
-      if (failure instanceof QmapsRequestError && failure.status === 409) void query.refetch();
+      if (failure instanceof QmapsRequestError && failure.status === 409) await query.refetch();
     } finally {
       setBusy(false);
     }
@@ -80,19 +99,24 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
         <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>Actualiser le statut</Button>
       </div>
       : <>
-        {status === "rejected" ? <p role="status">Votre demande n’a pas été approuvée.</p>
-          : !canSubmit && <p>Cette fiche ne peut pas faire l’objet d’une demande de gestion.</p>}
-        {canSubmit && <form className="space-y-3" onSubmit={submit}>
+        {status === "rejected" && <p role="status">Votre demande n’a pas été approuvée.</p>}
+        {eligibility === "unknown" ? <div className="space-y-2">
+          <p role="alert">Impossible de vérifier si cette fiche accepte une nouvelle demande.</p>
+          <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>Réessayer</Button>
+        </div> : !showForm && <p>{status === "rejected"
+          ? "Cette fiche n’accepte pas de nouvelle demande de gestion."
+          : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>}
+        {showForm && <form className="space-y-3" aria-busy={locked} onSubmit={submit}>
           <p>Expliquez votre lien avec le commerce. L’accès n’est accordé qu’après vérification par QMAPS.</p>
-          <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" autoComplete="name" required maxLength={120} /></div>
-          <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" autoComplete="email" required maxLength={254} /></div>
+          <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" autoComplete="name" required maxLength={120} disabled={locked} /></div>
+          <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" autoComplete="email" required maxLength={254} disabled={locked} /></div>
           <div>
             <Label htmlFor="claim-message">Votre lien avec le commerce</Label>
-            <Textarea id="claim-message" name="message" required minLength={12} maxLength={1000} aria-describedby="claim-message-help" />
+            <Textarea id="claim-message" name="message" required minLength={12} maxLength={1000} aria-describedby="claim-message-help" disabled={locked} />
             <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
           </div>
           {error && <p role="alert">{error}</p>}
-          <Button disabled={busy}>{busy ? "Envoi…" : status === "rejected" ? "Soumettre une nouvelle demande" : "Envoyer la demande"}</Button>
+          <Button disabled={locked}>{busy ? "Envoi…" : status === "rejected" ? "Soumettre une nouvelle demande" : "Envoyer la demande"}</Button>
         </form>}
       </>}
     <Link className="inline-block underline" to={ownedListingUrl(place.id)}>Retour à la fiche</Link>

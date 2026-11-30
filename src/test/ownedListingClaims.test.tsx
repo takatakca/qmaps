@@ -122,7 +122,9 @@ describe("claiming a QMAPS listing", () => {
     });
     vi.stubGlobal("fetch", request);
     await open();
-    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne peut pas faire l’objet d’une demande de gestion"));
+    await vi.waitFor(() => expect(host).toHaveTextContent(claimable === false
+      ? "Cette fiche ne peut pas faire l’objet d’une demande de gestion"
+      : "Impossible de vérifier si cette fiche accepte une nouvelle demande"));
     expect(host.querySelector("form")).toBeNull();
     expect(host.querySelector('a[href*="annuaire=qmaps"]')).not.toBeNull();
   });
@@ -169,8 +171,85 @@ describe("claiming a QMAPS listing", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande n’a pas été approuvée"));
     expect(host.querySelector("form")).toBeNull();
     expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
-      [api + "me", "GET"], [placePath, "GET"], [claimPath, "GET"],
+      [api + "me", "GET"], [placePath, "GET"], [claimPath, "GET"], [placePath, "GET"],
     ]);
+  });
+
+  it("does not offer a second claim when a pending request is rejected after another owner receives the place", async () => {
+    let status = "pending";
+    let complete!: (response: Response) => void;
+    const freshListing = new Promise<Response>(resolve => { complete = resolve; });
+    const data = { id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true };
+    const listing = vi.fn().mockResolvedValueOnce(Response.json(data)).mockReturnValueOnce(freshListing);
+    const request = vi.fn(async (url: string) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return listing();
+      if (url === claimPath) return Response.json({ status });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+    status = "rejected";
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(listing).toHaveBeenCalledTimes(2));
+    expect(host.querySelector("form")).toBeNull();
+
+    await act(async () => complete(Response.json({ ...data, claimable: false })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’accepte pas de nouvelle demande de gestion."));
+    expect(host).toHaveTextContent("Votre demande n’a pas été approuvée.");
+    expect(button("Soumettre une nouvelle demande")).toBeUndefined();
+  });
+
+  it("rechecks the listing after conflict rather than leaving an unusable resubmit form open", async () => {
+    let assigned = false;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: !assigned });
+      if (url === claimPath && options.method === "GET") return Response.json({ status: "rejected" });
+      if (url === claimPath && options.method === "POST") {
+        assigned = true;
+        return Response.json({ error: "La demande n’est plus disponible" }, { status: 409 });
+      }
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    for (const [name, value] of Object.entries(claimContact))
+      host.querySelector<HTMLInputElement>(`[name="${name}"]`)!.value = value;
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’accepte pas de nouvelle demande de gestion."));
+    expect(host.querySelector("form")).toBeNull();
+    expect(request.mock.calls.filter(([url, options]) => url === claimPath && options.method === "POST")).toHaveLength(1);
+    expect(request.mock.calls.filter(([url]) => url === placePath)).toHaveLength(3);
+  });
+
+  it("keeps the confirmed refusal and an eligibility retry rather than falling back to a stale place", async () => {
+    let status = "pending";
+    let available = true;
+    const request = vi.fn(async (url: string) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return available
+        ? Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true })
+        : Response.json({ error: "Service indisponible" }, { status: 503 });
+      if (url === claimPath) return Response.json({ status });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+    status = "rejected";
+    available = false;
+    await act(async () => button("Actualiser le statut")!.click());
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier si cette fiche accepte une nouvelle demande."));
+    expect(host).toHaveTextContent("Votre demande n’a pas été approuvée.");
+    expect(host.querySelector("form")).toBeNull();
+    available = true;
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
   });
 
   it("blocks direct claim links to demos before accessing the claim route", async () => {

@@ -9,6 +9,9 @@ const fixture = vi.hoisted(() => ({
   user: { id: "merchant-test" },
   business: { id: "business-test", name: "Commerce de recette", city: "Montréal" },
   status: "approved",
+  campaignReadError: null as { message: string } | null,
+  emptyCampaigns: false,
+  readCampaigns: vi.fn(),
   mutation: { data: null, error: null } as {
     data: { id: string } | null;
     error: { message: string } | null;
@@ -37,7 +40,10 @@ vi.mock("@/integrations/supabase/client", () => {
     headline: "Campagne de recette",
     created_at: "2026-11-30T12:00:00Z",
   });
-  const campaigns = () => ({ data: [campaign()], error: null });
+  const campaigns = () => ({
+    data: fixture.campaignReadError ? null : fixture.emptyCampaigns ? [] : [campaign()],
+    error: fixture.campaignReadError,
+  });
 
   return {
     supabase: {
@@ -55,7 +61,10 @@ vi.mock("@/integrations/supabase/client", () => {
           case "sponsored_campaigns":
             return {
               select: (columns: string) => columns === "*"
-                ? { eq: () => ({ order: async () => campaigns() }) }
+                ? { eq: (column: string, businessId: string) => ({ order: async () => {
+                  fixture.readCampaigns(column, businessId);
+                  return campaigns();
+                } }) }
                 : { order: () => ({ limit: () => ({ eq: async () => campaigns() }) }) },
               update: fixture.update,
               insert: fixture.insert,
@@ -105,6 +114,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.status = "approved";
+  fixture.campaignReadError = null;
+  fixture.emptyCampaigns = false;
   fixture.mutation = { data: null, error: null };
   fixture.returning.mockImplementation(() => ({ maybeSingle: async () => fixture.mutation }));
   fixture.update.mockImplementation(() => ({ eq: () => ({ select: fixture.returning }) }));
@@ -122,6 +133,33 @@ afterEach(() => {
 });
 
 describe("Actions de campagne sponsorisée", () => {
+  it("ne présente pas une lecture refusée comme une liste vide et relance la lecture du même commerce", async () => {
+    fixture.campaignReadError = { message: "Lecture refusée en recette" };
+    await open(<MerchantSponsored />);
+
+    expect(host.querySelector("[role=alert]")).toHaveTextContent("Impossible de charger les campagnes");
+    expect(host).not.toHaveTextContent("Aucune campagne pour le moment");
+    expect(fixture.readCampaigns).toHaveBeenCalledWith("business_id", fixture.business.id);
+
+    fixture.campaignReadError = null;
+    await click("Réessayer");
+    expect(fixture.readCampaigns).toHaveBeenCalledTimes(2);
+    expect(fixture.readCampaigns).toHaveBeenLastCalledWith("business_id", fixture.business.id);
+    expect(host).toHaveTextContent("Campagne de recette");
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(fixture.insert).not.toHaveBeenCalled();
+    expect(fixture.update).not.toHaveBeenCalled();
+  });
+
+  it("conserve l’état vide lorsque la lecture réussit sans aucune campagne", async () => {
+    fixture.emptyCampaigns = true;
+    await open(<MerchantSponsored />);
+
+    expect(host).toHaveTextContent("Aucune campagne pour le moment");
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(button("Réessayer")).toBeUndefined();
+  });
+
   it("signale la pause administrateur sans proposer de bouton de pause au commerçant", async () => {
     await open(<MerchantSponsored />);
 

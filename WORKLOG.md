@@ -1,3 +1,11 @@
+2026-11-30 | Codex | codex/qmaps-claim-eligibility-refresh | testé | revérifier si la fiche accepte une demande après un refus ou un conflit | vérifier la CI sans créer de revendication en ligne
+
+2026-11-30 | Codex | codex/qmaps-merchant-support | 19 tests ciblés réussis | relier l’aide de facturation au courriel commerçant publié et au centre d’aide | confirmer la révision intégrée sans envoyer de message ni ouvrir de session de paiement
+
+2026-11-30 | Codex | codex/qmaps-sponsored-list-retry | 23 tests ciblés réussis | distinguer une lecture impossible d’une vraie absence de campagnes et recharger le même commerce | vérifier la CI sans changement des données ni des droits
+
+2026-11-30 | Codex | codex/qmaps-track-opened-directory-listings | testé | enregistrer une fiche native réellement ouverte pour le compte vérifié même en accès direct | vérifier la révision web et l’absence d’écriture en invité
+
 2026-11-30 | Codex | codex/qmaps-merchant-storefront-bridge | recette ciblée réussie | ouvrir la vitrine publique vérifiée depuis le commerce géré | vérifier la CI sans rendre une fiche privée publique
 
 2026-11-30 | Codex | codex/qmaps-closure-confirmation | 34 tests ciblés réussis | lier la confirmation à son dossier et à l’administrateur affiché, et l’effacer à la fermeture du volet | vérifier la CI de la révision intégrée
