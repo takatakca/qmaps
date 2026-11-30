@@ -422,6 +422,24 @@ assert.equal(gallery.photos[0].id, ownerPhoto);
 assert.equal(gallery.photos[0].cover, true);
 assert.equal(gallery.photos[0].merchant_photo, true);
 await request(photoPath, "DELETE", customer.token, undefined, 204);
+// A signed-in merchant can personalize its own existing listing, not change
+// ownership, location, visibility, or another merchant's listing.
+const profilePath = `/v1/places/${place.id}/profile`;
+const ownerIdentity = (await request("/v1/me", "GET", owner.token)).id;
+const profileQuery = `${profilePath}?account=${ownerIdentity}`;
+const edits = { name: "Librairie QMAPS de recette", description: "Une description choisie par le propriétaire." };
+await request(profilePath, "GET", null, undefined, 401);
+await request(profilePath, "GET", customer.token, undefined, 404);
+await request(profilePath, "PUT", customer.token, edits, 404);
+await request(profileQuery, "PUT", customer.token, edits, 409);
+await request(profileQuery, "PUT", owner.token, { ...edits, is_active: false }, 400);
+assert.equal((await request(profileQuery, "GET", owner.token)).id, place.id);
+assert.deepEqual(await request(profileQuery, "PUT", owner.token, edits), { id: place.id, ...edits });
+const editedPublic = await request(`/v1/places/${place.id}`);
+assert.equal(editedPublic.id, place.id);
+assert.equal(editedPublic.name, edits.name);
+assert.equal(editedPublic.description, edits.description);
+assert.equal(editedPublic.city, place.city);
 await request(
   "/v1/photos/" + ownerPhoto,
   "DELETE",

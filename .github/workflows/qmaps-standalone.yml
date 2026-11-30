@@ -48,6 +48,11 @@ jobs:
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/directory-results.sql
           node --test server/test/directory-result-filters.mjs server/test/directory-recommended-index.mjs server/test/release.mjs server/test/directory-credit.mjs
           QMAPS_TEST_RESULTS_FIXTURE=1 node server/test/live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
+          export QMAPS_TEST_CLAIMS_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
+          claims_admin_token_hash=$(printf '%s' "$QMAPS_TEST_CLAIMS_ADMIN_TOKEN" | sha256sum | cut -d' ' -f1)
+          compose exec -T qmaps-db psql -X -U postgres -d qmaps -v claims_admin_token_hash="$claims_admin_token_hash" < server/test/claims.sql
+          node server/test/claims-live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
+          unset QMAPS_TEST_CLAIMS_ADMIN_TOKEN claims_admin_token_hash
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/closure.sql
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/billing-receipts.sql
           archive=$(compose exec -T qmaps-db sh /opt/qmaps/server/db/backup.sh)

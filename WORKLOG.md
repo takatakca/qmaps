@@ -1,3 +1,5 @@
+2026-11-29 | Codex | codex/qmaps-claim-owned-directory | tests web ciblés réussis, non déployé | ajouter la revendication vérifiée et l’édition des fiches préinscrites dans PostgreSQL QMAPS | valider les migrations PostgreSQL et le parcours authentifié avant mise en ligne
+
 2026-11-29 | Codex | codex/qmaps-launch-pagination-receipt | documenté | mettre les consignes opérateur à jour après la bascule paginée #81 | suivre le pilote avant la publication du catalogue complet
 
 2026-11-29 | Codex | codex/qmaps-flexs-paged-search-ready → PR #81 | déployé et vérifié | recherche paginée sur les domaines, 24 puis 11 fiches de Montréal sans doublon | le pilote reste à activer dans qmaps-db, puis contrôler les deux domaines

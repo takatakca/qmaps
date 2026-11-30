@@ -41,13 +41,14 @@ async function showPlace(id: string) {
 describe("public QMAPS detail", () => {
   it("keeps the example identifiable without putting Démo in its title", async () => {
     const id = "a9bf0001-0000-4000-8000-000000000002";
-    const fetchPlace = vi.fn(async () => Response.json({ id, name: "QMAPS Démo — Café du quartier", city: "Montréal" }));
+    const fetchPlace = vi.fn(async () => Response.json({ id, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true }));
     vi.stubGlobal("fetch", fetchPlace);
     await showPlace(id);
 
     expect(host.querySelector("h1")?.textContent).toBe("Café du quartier");
     expect(host.textContent).toContain("Fiche d’exemple");
     expect(host.querySelector('a[href*="onglet=avis"]')).toBeNull();
+    expect(host.querySelector('a[href*="mode=revendication"]')).toBeNull();
     expect(document.title).not.toContain("Démo");
     expect(document.head.querySelector("meta[name='robots']")?.getAttribute("content")).toBe("noindex,follow");
     expect(fetchPlace).toHaveBeenCalledWith("/api/v1/browser/places/" + id, expect.objectContaining({ method: "GET" }));
@@ -69,6 +70,23 @@ describe("public QMAPS detail", () => {
     expect(host.querySelector('[aria-label="Provenance de la fiche"]')).toBeNull();
     expect(host.querySelector('a[href="/compte?onglet=avis&fiche=' + id + '"]')?.textContent).toBe("Écrire un avis");
     expect(host.querySelector('a[href="/compte?fiche=' + id + '"]')).not.toBeNull();
+    expect(host.querySelector('a[href*="mode=revendication"]')).toBeNull();
+  });
+
+  it.each([true, false, "true"])("only lets guests open the QMAPS claim flow for an explicitly eligible detail (%s)", async claimable => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const request = vi.fn(async () => Response.json({ id, name: "Restaurant Pilote", city: "Montréal", claimable }));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+
+    const claim = host.querySelector('a[href*="mode=revendication"]');
+    if (claimable === true) {
+      expect(claim).toHaveAttribute("href", `/compte?fiche=${id}&mode=revendication`);
+      expect(claim).toHaveTextContent("Demander la gestion de cette fiche");
+      expect(host).toHaveTextContent("vérifier votre demande");
+    } else expect(claim).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('a[href*="onglet=avis"]')).not.toBeNull();
   });
 
   it("credits the Montréal municipal source without presenting the listing as verified", async () => {
