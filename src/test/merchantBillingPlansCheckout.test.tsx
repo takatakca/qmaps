@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSavedMerchantBusinessId } from "@/lib/merchantSelection";
 import MerchantBillingPlans from "@/pages/MerchantBillingPlans";
 
-const fixtures = vi.hoisted(() => ({ invoke: vi.fn(), toast: vi.fn(), status: "active", user: { id: "qa-owner" } }));
+const fixtures = vi.hoisted(() => ({
+  invoke: vi.fn(), toast: vi.fn(), status: "active", user: { id: "qa-owner" },
+  businesses: [{ id: "qa-business", name: "QA commerce" }],
+}));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fixtures.user, loading: false }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fixtures.toast }) }));
 vi.mock("@/hooks/useMerchantSubscription", () => ({
@@ -15,7 +18,7 @@ vi.mock("@/hooks/useMerchantSubscription", () => ({
 vi.mock("@/components/Seo", () => ({ default: () => null }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
-    from: () => ({ select: () => ({ eq: async () => ({ data: [{ id: "qa-business", name: "QA commerce" }] }) }) }),
+    from: () => ({ select: () => ({ eq: async () => ({ data: fixtures.businesses }) }) }),
     functions: { invoke: fixtures.invoke },
   },
 }));
@@ -27,8 +30,10 @@ async function openPlans() {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<MemoryRouter initialEntries={["/merchant/billing/plans"]}>
+    root.render(<MemoryRouter initialEntries={["/previous", "/merchant/billing/plans"]} initialIndex={1}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Routes>
+        <Route path="/previous" element={<h1>Page précédente</h1>} />
         <Route path="/merchant/billing/plans" element={<MerchantBillingPlans />} />
         <Route path="/merchant/billing" element={<h1>Facturation du commerce</h1>} />
       </Routes>
@@ -46,6 +51,7 @@ async function chooseFirstAvailablePlan() {
 describe("merchant plans Checkout conflicts", () => {
   beforeEach(() => {
     fixtures.status = "active";
+    fixtures.businesses = [{ id: "qa-business", name: "QA commerce" }];
     fixtures.invoke.mockReset();
     fixtures.toast.mockReset();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -66,9 +72,9 @@ describe("merchant plans Checkout conflicts", () => {
 
     expect(host.querySelector("h1")?.textContent).toBe("Facturation du commerce");
     expect(getSavedMerchantBusinessId(fixtures.user.id)).toBe("qa-business");
-    expect(fixtures.invoke).toHaveBeenCalledWith("create-merchant-checkout-session", {
+    expect(fixtures.invoke).toHaveBeenCalledWith("create-merchant-checkout-session", expect.objectContaining({
       body: { business_id: "qa-business", plan: "pro" },
-    });
+    }));
     expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Abonnement existant" }));
   });
 
@@ -91,15 +97,72 @@ describe("merchant plans Checkout conflicts", () => {
     }));
   });
 
+  it("keeps both the business and plan choices locked until the pending request settles", async () => {
+    fixtures.businesses.push({ id: "second-business", name: "Autre commerce de recette" });
+    let finish!: (value: unknown) => void;
+    fixtures.invoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fixtures.invoke.mockResolvedValue({ data: { error: "provider_not_configured" }, error: null });
+    await openPlans();
+    await chooseFirstAvailablePlan();
+
+    const otherBusiness = Array.from(host.querySelectorAll("button"))
+      .find(item => item.textContent === "Autre commerce de recette");
+    const otherPlan = Array.from(host.querySelectorAll("button"))
+      .find(item => item.textContent === "Choisir ce plan");
+    expect(otherBusiness).toBeDisabled();
+    expect(otherPlan).toBeDisabled();
+    await act(async () => { otherBusiness?.click(); otherPlan?.click(); });
+    expect(fixtures.invoke).toHaveBeenCalledTimes(1);
+    expect(getSavedMerchantBusinessId(fixtures.user.id)).toBeNull();
+
+    await act(async () => { finish({ data: { error: "internal_error" }, error: null }); });
+    expect(otherBusiness).toBeEnabled();
+    await act(async () => { otherBusiness?.click(); });
+    await chooseFirstAvailablePlan();
+    expect(fixtures.invoke).toHaveBeenLastCalledWith("create-merchant-checkout-session", expect.objectContaining({
+      body: { business_id: "second-business", plan: "pro" },
+    }));
+  });
+
+  it("rejects a second click fired before React can commit the loading state", async () => {
+    let finish!: (value: unknown) => void;
+    fixtures.invoke.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await openPlans();
+    const button = Array.from(host.querySelectorAll("button"))
+      .find(item => item.textContent === "Choisir ce plan" && !item.disabled);
+    expect(button).toBeDefined();
+    await act(async () => { button?.click(); button?.click(); });
+    const calls = fixtures.invoke.mock.calls.length;
+    await act(async () => { finish({ data: { error: "internal_error" }, error: null }); });
+    expect(calls).toBe(1);
+  });
+
+  it("leaves a merchant on the chosen page when an abandoned Checkout responds late", async () => {
+    let finish!: (value: unknown) => void;
+    fixtures.invoke.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await openPlans();
+    await chooseFirstAvailablePlan();
+    const [, options] = fixtures.invoke.mock.calls[0];
+    const back = host.querySelector<HTMLButtonElement>("button[aria-label=Retour]");
+    await act(async () => { back?.click(); });
+    expect(host.querySelector("h1")).toHaveTextContent("Page précédente");
+    await act(async () => { finish({ data: { error: "subscription_exists" }, error: null }); });
+
+    expect(host.querySelector("h1")).toHaveTextContent("Page précédente");
+    expect(options.signal?.aborted).toBe(true);
+    expect(fixtures.toast).not.toHaveBeenCalled();
+    expect(getSavedMerchantBusinessId(fixtures.user.id)).toBeNull();
+  });
+
   it("allows the canceled plan to be selected for server verification", async () => {
     fixtures.status = "canceled";
     fixtures.invoke.mockResolvedValue({ data: { error: "provider_not_configured" }, error: null });
     await openPlans();
     await chooseFirstAvailablePlan();
 
-    expect(fixtures.invoke).toHaveBeenCalledWith("create-merchant-checkout-session", {
+    expect(fixtures.invoke).toHaveBeenCalledWith("create-merchant-checkout-session", expect.objectContaining({
       body: { business_id: "qa-business", plan: "starter" },
-    });
+    }));
     expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Bientôt disponible" }));
   });
 });

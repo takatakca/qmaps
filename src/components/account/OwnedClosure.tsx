@@ -98,6 +98,39 @@ export function OwnedClosure({ userId }: { userId: string }) {
   );
 }
 
+function ClosureReview({ id, busy, onFinish }: { id: string; busy: boolean; onFinish: (confirmation: string) => void }) {
+  const [confirmation, setConfirmation] = useState("");
+  const canFinish = !busy && confirmation === id;
+  return (
+    <details onToggle={(event) => { if (!event.currentTarget.open) setConfirmation(""); }}>
+      <summary>Terminer la fermeture</summary>
+      <p>
+        Après vérification des données à conserver et des droits du
+        commerce, saisissez le numéro de demande {id} pour
+        supprimer définitivement les accès et les données privées.
+      </p>
+      <Input
+        aria-label="Numéro de demande vérifié"
+        autoComplete="off"
+        disabled={busy}
+        value={confirmation}
+        onChange={(e) => setConfirmation(e.target.value)}
+      />
+      <Button
+        variant="destructive"
+        disabled={!canFinish}
+        onClick={() => {
+          if (!canFinish) return;
+          setConfirmation("");
+          onFinish(confirmation);
+        }}
+      >
+        Fermer définitivement le compte
+      </Button>
+    </details>
+  );
+}
+
 export function ClosureQueue({ userId }: { userId: string }) {
   const list = useQuery({
     queryKey: ["qmaps-owner-closures", userId],
@@ -106,17 +139,16 @@ export function ClosureQueue({ userId }: { userId: string }) {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [confirmCase, setConfirmCase] = useState("");
-  async function process(id: string, operation: "start" | "finish") {
+  async function process(id: string, operation: "start" | "finish", confirmation?: string) {
+    if (busy || (operation === "finish" && confirmation !== id)) return;
     setBusy(true);
     setError("");
     try {
       await ownedApi(
         "console/closures/" + id + "/" + operation,
         "POST",
-        operation === "finish" ? { confirmation: confirmCase } : undefined,
+        operation === "finish" ? { confirmation } : undefined,
       );
-      setConfirmCase("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Mise à jour impossible");
     } finally {
@@ -151,26 +183,8 @@ export function ClosureQueue({ userId }: { userId: string }) {
                 </Button>
               )}
               {r.status === "processing" && (
-                <details>
-                  <summary>Terminer la fermeture</summary>
-                  <p>
-                    Après vérification des données à conserver et des droits du
-                    commerce, saisissez le numéro de demande {r.id} pour
-                    supprimer définitivement les accès et les données privées.
-                  </p>
-                  <Input
-                    aria-label="Numéro de demande vérifié"
-                    value={confirmCase}
-                    onChange={(e) => setConfirmCase(e.target.value)}
-                  />
-                  <Button
-                    variant="destructive"
-                    disabled={busy || confirmCase !== r.id}
-                    onClick={() => void process(r.id, "finish")}
-                  >
-                    Fermer définitivement le compte
-                  </Button>
-                </details>
+                <ClosureReview key={`${userId}:${r.id}`} id={r.id} busy={busy}
+                  onFinish={(confirmation) => void process(r.id, "finish", confirmation)} />
               )}
             </li>
           ))}

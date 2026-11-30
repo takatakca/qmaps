@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Check, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,7 @@ const MerchantBillingPlans = () => {
   const [businesses, setBusinesses] = useState<Pick<Tables<"businesses">, "id" | "name">[]>([]);
   const [selectedBizId, setSelectedBizId] = useState<string | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState<PlanKey | null>(null);
+  const checkoutRequest = useRef<AbortController | null>(null);
   const { plan: currentPlan, status: subscriptionStatus, loading: subLoading, error: subscriptionError, refresh: refreshSubscription } = useMerchantSubscription(selectedBizId);
 
   useEffect(() => {
@@ -53,7 +54,14 @@ const MerchantBillingPlans = () => {
     })();
   }, [user, authLoading]);
 
+  useEffect(() => () => {
+    checkoutRequest.current?.abort();
+    checkoutRequest.current = null;
+  }, []);
+
   const startCheckout = async (plan: PlanKey) => {
+    // A second click can arrive before React commits checkoutLoading.
+    if (checkoutRequest.current) return;
     if (!selectedBizId) {
       toast({
         title: "Aucune entreprise",
@@ -70,14 +78,16 @@ const MerchantBillingPlans = () => {
       });
       return;
     }
-    if (checkoutLoading) return; // guard against double-click
+    const request = new AbortController();
+    checkoutRequest.current = request;
     setCheckoutLoading(plan);
     try {
       const { data, error } = await supabase.functions.invoke(
         "create-merchant-checkout-session",
-        { body: { business_id: selectedBizId, plan } }
+        { body: { business_id: selectedBizId, plan }, signal: request.signal }
       );
       const payload = await readBillingSessionReply(data, error);
+      if (request.signal.aborted) return;
       if (payload?.url) {
         window.location.href = payload.url;
         return;
@@ -128,13 +138,17 @@ const MerchantBillingPlans = () => {
         });
       }
     } catch {
+      if (request.signal.aborted) return;
       toast({
         title: "Erreur",
         description: "Impossible de démarrer le paiement.",
         variant: "destructive",
       });
     } finally {
-      setCheckoutLoading(null);
+      if (checkoutRequest.current === request) {
+        checkoutRequest.current = null;
+        setCheckoutLoading(null);
+      }
     }
   };
 
@@ -163,7 +177,14 @@ const MerchantBillingPlans = () => {
             {businesses.map((b) => (
               <button
                 key={b.id}
-                onClick={() => { setSelectedBizId(b.id); if (user) saveMerchantBusinessId(user.id, b.id); }}
+                type="button"
+                aria-pressed={selectedBizId === b.id}
+                disabled={checkoutLoading !== null}
+                onClick={() => {
+                  if (checkoutRequest.current) return;
+                  setSelectedBizId(b.id);
+                  if (user) saveMerchantBusinessId(user.id, b.id);
+                }}
                 className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
                   selectedBizId === b.id
                     ? "bg-primary text-primary-foreground border-primary"
@@ -189,7 +210,7 @@ const MerchantBillingPlans = () => {
             const cta: PlanDefinition["cta"] = isCurrent ? "current" : p.cta;
             const isLoading = checkoutLoading === p.key;
             const disabled =
-              cta === "current" || cta === "coming_soon" || isLoading || subLoading || Boolean(subscriptionError) || !selectedBizId;
+              cta === "current" || cta === "coming_soon" || checkoutLoading !== null || subLoading || Boolean(subscriptionError) || !selectedBizId;
             return (
               <Card
                 key={p.key}
@@ -226,6 +247,7 @@ const MerchantBillingPlans = () => {
                     variant={isCurrent ? "outline" : "default"}
                     className="w-full rounded-full"
                     disabled={disabled}
+                    aria-label={isLoading ? `Ouverture du paiement pour ${p.name}` : undefined}
                     onClick={() => {
                       if (cta === "contact") {
                         window.location.href =

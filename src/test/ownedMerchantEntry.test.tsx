@@ -25,15 +25,17 @@ let root: Root;
 let cache: QueryClient;
 let signedIn: boolean;
 
-function apiMock(catalogue: Place[] = [], merchantPlaces: Place[] = []) {
-  return vi.fn(async (input: string) => {
+function apiMock(catalogue: Place[] = [], merchantPlaces: Place[] = [], profileAvailable = true) {
+  return vi.fn(async (input: string, _options?: RequestInit) => {
     const path = input.replace(/^\/api\/v1\/browser\//, "");
     if (path === "me") return signedIn
       ? Response.json({ id: "qa-owner", handle: "qa-owner", roles: ["user"] })
       : Response.json({ error: "Connexion requise" }, { status: 401 });
     if (path === "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (input === ownedPlacesUrl) return Response.json(merchantPlaces);
-    if (input === ownerProfileUrl) return Response.json({ id: placeId, name: ownedPlace.name, description: null });
+    if (input === ownerProfileUrl) return profileAvailable
+      ? Response.json({ id: placeId, name: ownedPlace.name, description: null })
+      : Response.json({ error: "Introuvable" }, { status: 404 });
     if (path.startsWith("places?")) return Response.json(catalogue);
     if (path === "places/" + placeId) return Response.json({ id: placeId, name: "Commerce de recette", city: "Montréal" });
     if (path === "places/a9bf0001-0000-4000-8000-000000000001") return Response.json({
@@ -115,7 +117,24 @@ describe("entry to the owned merchant catalogue", () => {
     const paths = fetchOwned.mock.calls.map(([url]) => url);
     expect(paths.indexOf(ownedPlacesUrl)).toBeGreaterThanOrEqual(0);
     expect(paths.indexOf(ownerProfileUrl)).toBeGreaterThan(paths.indexOf(ownedPlacesUrl));
-    expect(paths).not.toContain("/api/v1/browser/places/" + placeId);
+    const guestPlace = "/api/v1/browser/places/" + placeId;
+    expect(paths.indexOf(guestPlace)).toBeGreaterThan(paths.indexOf(ownedPlacesUrl));
+    expect(fetchOwned.mock.calls.filter(([url]) => url === guestPlace)).toEqual([
+      [guestPlace, expect.objectContaining({ method: "GET", credentials: "omit" })],
+    ]);
+    await vi.waitFor(() => expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`))
+      .toHaveTextContent("Voir la fiche publique"));
+  });
+
+  it("offers the verified storefront when the older API has no profile editor", async () => {
+    signedIn = true;
+    const fetchOwned = apiMock([], [ownedPlace], false);
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`))
+      .toHaveTextContent("Voir la fiche publique"));
+    expect(fetchOwned.mock.calls.map(([url]) => url)).toContain(ownerProfileUrl);
+    expect(host.querySelector("#owned-profile-name")).toBeNull();
   });
 
   it("refuses a forged management link without leaking the guest or legacy detail", async () => {
@@ -126,6 +145,7 @@ describe("entry to the owned merchant catalogue", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer."));
     expect(host.querySelector(`a[href="${ownedMerchantUrl}"]`)).toHaveTextContent("Voir mes commerces");
     expect(host.querySelector("#owned-profile-name")).toBeNull();
+    expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`)).toBeNull();
     expect(fetchOwned.mock.calls.map(([url]) => url)).toContain(ownedPlacesUrl);
     expect(fetchOwned.mock.calls.some(([url]) => url.includes("/places/" + placeId))).toBe(false);
   });
