@@ -1,0 +1,135 @@
+\set ON_ERROR_STOP on
+\if :{?claims_admin_token_hash}
+\else
+  \echo 'Supply the disposable claim-fixture admin session hash'
+  \quit 3
+\endif
+
+-- Synthetic accounts and listings used only by the standalone PostgreSQL job.
+begin;
+insert into auth.users (id,raw_user_meta_data) values
+  ('f3000000-0000-4000-8000-000000000010','{"display_name":"Claim QA Admin"}'),
+  ('f3000000-0000-4000-8000-000000000012','{"display_name":"Claim QA Owner"}'),
+  ('f3000000-0000-4000-8000-000000000013','{"display_name":"Claim QA Applicant"}');
+insert into qmaps_private.accounts (user_id,handle,password_hash,recovery_hash)
+select u.id,'qa-claims-'||right(u.id::text,4),repeat('0',32)||':'||repeat('0',128),repeat('0',64)
+from auth.users u where u.id in (
+  'f3000000-0000-4000-8000-000000000010', 'f3000000-0000-4000-8000-000000000012',
+  'f3000000-0000-4000-8000-000000000013');
+insert into public.user_roles (user_id,role) values ('f3000000-0000-4000-8000-000000000010','admin');
+insert into qmaps_private.sessions (token_hash,user_id,expires_at)
+values (:'claims_admin_token_hash', 'f3000000-0000-4000-8000-000000000010', now()+interval '1 hour');
+insert into public.businesses (id, name, address, city, is_active, is_claimed, owner_user_id, attributes) values
+  ('f3000000-0000-4000-8000-000000000001','QA FLEXS claim race','1 rue Fictive','Gatineau',true,false,null,
+    '{"qmaps_directory_import":{"source":"rbq","licence":"CC-BY-4.0","external_id":"RBQ-claim-1","internal_note":"not public"}}'),
+  ('f3000000-0000-4000-8000-000000000002','QA rejected claim','2 rue Fictive','Gatineau',true,false,null,'{}'),
+  ('f3000000-0000-4000-8000-000000000003','QA self-approved claim','3 rue Fictive','Gatineau',true,false,null,'{}'),
+  ('f3000000-0000-4000-8000-000000000004','QA occupied claim','4 rue Fictive','Gatineau',true,true,'f3000000-0000-4000-8000-000000000012','{}'),
+  ('f3000000-0000-4000-8000-000000000005','QA inactive claim','5 rue Fictive','Gatineau',false,false,null,'{}'),
+  ('f3000000-0000-4000-8000-000000000006','QA previously claimed','6 rue Fictive','Gatineau',true,true,null,'{}');
+insert into public.business_claim_requests (id,business_id,user_id,contact_name,business_email,message) values
+  ('f3000000-0000-4000-8000-000000000011','f3000000-0000-4000-8000-000000000004',
+   'f3000000-0000-4000-8000-000000000013','QA applicant', 'qa-claim@example.invalid','Owner assigned after the initial claim request.');
+commit;
+
+-- Validate the generated database permissions without changing the fixtures
+-- that the HTTP integration test will subsequently use.
+begin;
+set local role anon;
+do $test$
+begin
+  if has_table_privilege('public.business_claim_requests','SELECT')
+    or has_function_privilege('public.qmaps_place_claim_status(uuid)','EXECUTE')
+    or has_function_privilege('public.qmaps_submit_place_claim(uuid,text,text,text)','EXECUTE')
+    or has_function_privilege('public.qmaps_pending_place_claims()','EXECUTE')
+    or has_function_privilege('public.qmaps_decide_place_claim(uuid,text,boolean)','EXECUTE') then
+    raise exception 'Anonymous grants expose native claims';
+  end if;
+end
+$test$;
+reset role;
+
+set local role authenticated;
+select set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000013',true);
+do $test$
+declare target uuid := 'f3000000-0000-4000-8000-000000000001';
+begin
+  if public.qmaps_place_claim_status(target) <> 'none' then raise exception 'Unexpected initial status'; end if;
+  if public.qmaps_submit_place_claim(target,'QA applicant','qa-user@example.invalid','Verified business details will follow.') <> 'pending'
+    or public.qmaps_submit_place_claim(target,'Retry spoof','retry@example.invalid','This retry must preserve original details.') <> 'pending' then
+    raise exception 'Submission was not idempotent';
+  end if;
+  if public.qmaps_place_claim_status(target) <> 'pending' or
+     exists (select 1 from public.businesses b where b.id=target and (b.owner_user_id is not null or b.is_claimed)) then
+     raise exception 'Request itself changed listing ownership';
+  end if;
+
+  begin
+    perform r.business_email from public.business_claim_requests r where r.business_id=target;
+    raise exception 'Direct applicant table read succeeded';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.business_claim_requests (business_id,user_id,contact_name,business_email)
+    values (target,'f3000000-0000-4000-8000-000000000012','Spoof','spoof@example.invalid');
+    raise exception 'Direct cross-user claim write succeeded';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform 1 from public.qmaps_pending_place_claims();
+    raise exception 'Non-admin retrieved the queue';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.qmaps_decide_place_claim('f3000000-0000-4000-8000-000000000011','approve',true);
+    raise exception 'Non-admin attempted approval';
+  exception when insufficient_privilege then null; end;
+end
+$test$;
+
+select set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000012',true);
+do $test$
+begin
+  if public.qmaps_place_claim_status('f3000000-0000-4000-8000-000000000001') <> 'none' then
+    raise exception 'Another applicant saw a claim';
+  end if;
+end
+$test$;
+
+select set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000010',true);
+do $test$
+declare target uuid := 'f3000000-0000-4000-8000-000000000001';
+  occupied_claim uuid := 'f3000000-0000-4000-8000-000000000011'; claim_id uuid;
+begin
+  if (select count(*) from public.qmaps_pending_place_claims() q where q."placeId"=target) <> 1 then
+    raise exception 'Duplicate native requests';
+  end if;
+  select q.id into strict claim_id from public.qmaps_pending_place_claims() q
+    where q."placeId"=target and q.email='qa-user@example.invalid' and q."contactName"='QA applicant';
+  begin
+    perform public.qmaps_decide_place_claim(claim_id,'approve',false);
+    raise exception 'Approval without confirmation succeeded';
+  exception when check_violation then null; end;
+  if public.qmaps_decide_place_claim(occupied_claim,'approve',true) <> 'conflict'
+    or public.qmaps_decide_place_claim(claim_id,'approve',true) <> 'approved' then
+    raise exception 'Approved an already owned listing or failed to verify an unowned listing';
+  end if;
+end
+$test$;
+reset role;
+
+do $test$
+declare target uuid := 'f3000000-0000-4000-8000-000000000001';
+begin
+  if not exists (
+    select 1 from public.business_claim_requests q join public.businesses b on b.id=q.business_id
+    where b.id=target and q.status='approved' and b.is_claimed
+      and b.owner_user_id=q.user_id and q.user_id='f3000000-0000-4000-8000-000000000013'
+      and q.reviewed_by='f3000000-0000-4000-8000-000000000010' and q.reviewed_at is not null
+      and b.attributes->'qmaps_directory_import'=
+        '{"source":"rbq","licence":"CC-BY-4.0","external_id":"RBQ-claim-1","internal_note":"not public"}'
+  ) or not exists (
+    select 1 from public.businesses b
+    where b.id='f3000000-0000-4000-8000-000000000004'
+      and b.is_claimed and b.owner_user_id='f3000000-0000-4000-8000-000000000012'
+  ) then raise exception 'Invalid approval, reviewer, ownership or provenance'; end if;
+end
+$test$;
+rollback;

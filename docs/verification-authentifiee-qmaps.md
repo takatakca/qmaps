@@ -2,6 +2,12 @@
 
 Le contrôle public `node scripts/verify-live-routing.mjs` ne connecte aucun compte. La recette ci-dessous teste l’API PostgreSQL par le chemin navigateur des trois domaines et complète le parcours visuel du formulaire. Elle n’utilise ni compte réel ni facturation.
 
+## Contrôle de la recette en CI
+
+Le workflow indépendant PostgreSQL lance le même vérificateur sur une pile de test jetable. Il crée quatre comptes éphémères et une fiche locale. Il rejoue les sessions des trois domaines, la possession de la fiche, les accès à la console, l’isolement des préférences et la révocation des sessions. Le trafic est limité à l’API locale de cette pile, sans appel aux domaines publics.
+
+Ce contrôle vérifie le comportement du code et du schéma. Il ne valide pas les comptes autorisés sur l’hébergement de production ni un paiement Stripe Sandbox.
+
 ## Vérifier un rôle séparément
 
 Le parcours client en production est [déjà documenté](https://github.com/takatakca/qmaps/issues/6#issuecomment-7208896100). Les deux modes ci-dessous peuvent être exécutés indépendamment sans reprendre ce parcours. Ils ne font aucune écriture métier. Ils ouvrent et ferment seulement les sessions du compte dédié.

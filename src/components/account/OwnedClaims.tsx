@@ -1,0 +1,173 @@
+import { useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
+import { ownedListingUrl, ownedMerchantUrl } from "@/lib/ownedRoutes";
+
+type Status = { status: "none" | "pending" | "approved" | "rejected" };
+type Claim = {
+  id: string;
+  placeId: string;
+  placeName: string;
+  contactName: string;
+  email: string;
+  message: string;
+  createdAt: string;
+};
+type Decision = "approve" | "reject";
+
+const forAccount = (path: string, userId: string) => path + "?" + new URLSearchParams({ account: userId });
+const missingRoute = (error: unknown) => error instanceof QmapsRequestError && error.status === 404;
+
+export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlace }) {
+  const cache = useQueryClient();
+  const path = forAccount("places/" + encodeURIComponent(place.id) + "/claim", userId);
+  const queryKey = ["qmaps-own-claim", userId, place.id] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: () => ownedApi<Status>(path),
+    retry: false,
+    gcTime: 0,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || query.data?.status !== "none" || place.claimable !== true) return;
+    const data = new FormData(event.currentTarget);
+    const contactName = String(data.get("contactName") ?? "").trim();
+    const email = String(data.get("email") ?? "").trim();
+    const message = String(data.get("message") ?? "").trim();
+    if (!contactName || contactName.length > 120 || !email || email.length > 254 || message.length < 12 || message.length > 1000) {
+      setError("Vérifiez le nom, le courriel et le message (de 12 à 1 000 caractères).");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await ownedApi<Status>(path, "POST", { contactName, email, message });
+      if (result?.status !== "pending") throw new Error("La demande n’a pas pu être confirmée.");
+      await cache.cancelQueries({ queryKey, exact: true });
+      cache.setQueryData<Status>(queryKey, result);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Impossible d’envoyer la demande.");
+      if (failure instanceof QmapsRequestError && failure.status === 409) void query.refetch();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const status = query.data?.status;
+  return <section aria-labelledby="qmaps-claim-title" className="space-y-3 rounded-lg border p-4">
+    <h2 id="qmaps-claim-title" className="text-2xl font-bold">Gestion de la fiche · {place.name}</h2>
+    {query.isPending ? <p>Vérification de votre demande…</p>
+      : query.isError ? <div className="space-y-2">
+        <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
+        {!missingRoute(query.error) && <Button variant="outline" onClick={() => void query.refetch()}>Réessayer</Button>}
+      </div>
+      : status === "approved" ? <div className="space-y-2">
+        <p role="status">Votre demande a été approuvée.</p>
+        <Button asChild><Link to={ownedMerchantUrl}>Ouvrir Mon commerce</Link></Button>
+      </div>
+      : status === "rejected" ? <p role="status">Votre demande n’a pas été approuvée.</p>
+      : status === "pending" ? <div className="space-y-2">
+        <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>
+        <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>Actualiser le statut</Button>
+      </div>
+      : status !== "none" || place.claimable !== true ? <p>Cette fiche ne peut pas faire l’objet d’une demande de gestion.</p>
+      : <form className="space-y-3" onSubmit={submit}>
+        <p>Expliquez votre lien avec le commerce. L’accès n’est accordé qu’après vérification par QMAPS.</p>
+        <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" autoComplete="name" required maxLength={120} /></div>
+        <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" autoComplete="email" required maxLength={254} /></div>
+        <div>
+          <Label htmlFor="claim-message">Votre lien avec le commerce</Label>
+          <Textarea id="claim-message" name="message" required minLength={12} maxLength={1000} aria-describedby="claim-message-help" />
+          <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <Button disabled={busy}>{busy ? "Envoi…" : "Envoyer la demande"}</Button>
+      </form>}
+    <Link className="inline-block underline" to={ownedListingUrl(place.id)}>Retour à la fiche</Link>
+  </section>;
+}
+
+export function ClaimQueue({ userId }: { userId: string }) {
+  const query = useQuery({
+    queryKey: ["qmaps-console-claims", userId],
+    queryFn: () => ownedApi<Claim[]>(forAccount("console/claims", userId)),
+    retry: false,
+    gcTime: 0,
+  });
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [decision, setDecision] = useState<Decision>("approve");
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+
+  function examine(id: string) {
+    setReviewing(id);
+    setDecision("approve");
+    setConfirmed(false);
+    setStatus("");
+    setError("");
+  }
+
+  async function decide(claim: Claim) {
+    if (busy || !confirmed || reviewing !== claim.id || query.isError) return;
+    setBusy(true);
+    setError("");
+    try {
+      const path = `console/claims/${encodeURIComponent(claim.id)}/${decision}`;
+      await ownedApi(forAccount(path, userId), "POST", { confirmed: true });
+      setReviewing(null);
+      setConfirmed(false);
+      setStatus(decision === "approve" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.");
+      await query.refetch();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Impossible de traiter la demande.");
+      setConfirmed(false);
+      if (failure instanceof QmapsRequestError && failure.status === 409) await query.refetch();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // The web can roll out before the claim routes. Keep the existing console usable.
+  if (missingRoute(query.error)) return null;
+  return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
+    <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
+    {status && <p role="status">{status}</p>}
+    {error && <p role="alert">{error}</p>}
+    {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
+      <p role="alert">{query.error.message}</p>
+      <Button variant="outline" onClick={() => void query.refetch()}>Réessayer</Button>
+    </div> : query.data.length === 0 ? <p>Aucune demande en attente.</p> : <ul className="space-y-2">
+      {query.data.map(claim => <li key={claim.id} className="space-y-2 rounded border p-3">
+        <Link className="font-semibold underline" to={ownedListingUrl(claim.placeId)}>{claim.placeName}</Link>
+        <p>Demande reçue le <time dateTime={claim.createdAt}>{new Date(claim.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
+        {reviewing !== claim.id ? <Button variant="outline" disabled={busy} onClick={() => examine(claim.id)}>Examiner la demande</Button> : <>
+          <p>{claim.contactName} · {claim.email}</p>
+          <p className="whitespace-pre-wrap break-words">{claim.message}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant={decision === "approve" ? "default" : "outline"} aria-pressed={decision === "approve"} disabled={busy} onClick={() => { setDecision("approve"); setConfirmed(false); }}>Approuver</Button>
+            <Button variant={decision === "reject" ? "default" : "outline"} aria-pressed={decision === "reject"} disabled={busy} onClick={() => { setDecision("reject"); setConfirmed(false); }}>Refuser</Button>
+          </div>
+          <label className="flex items-start gap-2">
+            <input className="mt-1" type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />
+            {decision === "approve" ? "J’ai vérifié que cette personne est autorisée à gérer la fiche du commerce." : "Je confirme que cette demande doit être refusée."}
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy || !confirmed} onClick={() => void decide(claim)}>{decision === "approve" ? "Confirmer l’attribution" : "Confirmer le refus"}</Button>
+            <Button variant="outline" disabled={busy} onClick={() => { setReviewing(null); setConfirmed(false); }}>Annuler</Button>
+          </div>
+        </>}
+      </li>)}
+    </ul>}
+  </section>;
+}

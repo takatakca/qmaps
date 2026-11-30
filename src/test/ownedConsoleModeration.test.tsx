@@ -39,6 +39,7 @@ async function openConsole(roles: string[], consoleStatus = 200) {
       { id: "qa-report", target_type: "business", target_id: "qa-place", details: "Signalement de recette", created_at: "2026-11-27" },
     ]);
     if (url === api + "console/photo-reports" || url === api + "console/closures") return Response.json([]);
+    if (url === api + "console/claims?account=" + owner.id) return Response.json({ error: "Introuvable" }, { status: 404 });
     throw new Error("Unexpected request in the owned console test");
   });
   vi.stubGlobal("fetch", request);
@@ -66,6 +67,8 @@ describe("owned console moderation navigation", () => {
     expect(section).toHaveTextContent("Photos signalées");
     expect(host.querySelector('a[href="/admin"]')).toBeNull();
     expect(reads()).toEqual(expect.arrayContaining([api + "console/listing-reports", api + "console/photo-reports"]));
+    await vi.waitFor(() => expect(reads()).toContain(api + "console/claims?account=" + owner.id));
+    expect(host).not.toHaveTextContent("Demandes de gestion des fiches");
   });
 
   it("does not request the console or report queues for a non-admin account", async () => {

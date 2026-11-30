@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+
+const origin = new URL(process.env.QMAPS_TEST_ORIGIN || "http://127.0.0.1:3102");
+assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the isolated local API");
+assert.ok(["http:", "https:"].includes(origin.protocol));
+const adminToken = process.env.QMAPS_TEST_CLAIMS_ADMIN_TOKEN;
+assert.match(adminToken ?? "", /^[A-Za-z0-9_-]{43}$/, "Local claim fixture admin session required");
+
+const fixture = (suffix) => `f3000000-0000-4000-8000-00000000${suffix}`;
+const admin = { user_id: fixture("0010"), token: adminToken };
+const place = (suffix) => `/v1/places/${fixture(suffix)}`;
+const claim = (suffix) => `${place(suffix)}/claim`;
+const queuePath = "/v1/console/claims";
+const inAccount = (path, member) => `${path}?account=${member.user_id}`;
+const action = (id, decision) => `${queuePath}/${id}/${decision}`;
+
+async function request(path, { method = "GET", member, data, browser = false,
+  originHeader = "https://qmaps.ca", status = 200, } = {}) {
+  const headers = {};
+  if (browser) {
+    path = path.replace("/v1/", "/v1/browser/");
+    headers.Origin = originHeader;
+  }
+  if (member?.token) {
+    if (browser) headers.Cookie = `__Host-qmaps_session=${member.token}`;
+    else headers.Authorization = `Bearer ${member.token}`;
+  }
+  if (data !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(new URL(path, origin), {
+    method, headers, redirect: "error", signal: AbortSignal.timeout(12_000),
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
+  const expected = Array.isArray(status) ? status : [status];
+  assert.ok(expected.includes(response.status), `${method} ${path}: expected ${expected.join(" / ")}, got ${response.status}`);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  return { status: response.status, data: await response.json() };
+}
+
+const data = async (path, options) => (await request(path, options)).data;
+const post = (path, member, payload, options = {}) =>
+  request(inAccount(path, member), { method: "POST", member, data: payload, ...options });
+const state = (suffix, member, options = {}) =>
+  data(inAccount(claim(suffix), member), { member, ...options });
+const owns = async (member, suffix) =>
+  (await data("/v1/me/places", { member })).some(({ id }) => id === fixture(suffix));
+const review = (id, decision, options = {}) =>
+  post(action(id, decision), admin, { confirmed: true }, options);
+const queue = (options = {}) => data(inAccount(queuePath, admin), { member: admin, ...options });
+const fieldSet = ["contactName", "createdAt", "email", "id", "message", "placeId", "placeName"];
+
+const handle = `claims-ci-${randomBytes(6).toString("hex")}`;
+const password = randomBytes(24).toString("base64url");
+const first = await data("/v1/accounts/register", {
+  method: "POST", data: { handle: `${handle}-a`, password }, status: 201,
+});
+const second = await data("/v1/accounts/register", {
+  method: "POST", data: { handle: `${handle}-b`, password }, status: 201,
+});
+const primary = {
+  contactName: "QA claimant A", email: "qa-claimant-a@example.invalid",
+  message: "Private claim verification details A",
+};
+const rival = {
+  contactName: "QA claimant B", email: "qa-claimant-b@example.invalid",
+  message: "Private claim verification details B",
+};
+
+const initialPlace = await data(place("0001"));
+assert.equal(initialPlace.claimable, true);
+assert.deepEqual(initialPlace.attributes?.qmaps_directory_import, {
+  source: "rbq", licence: "CC-BY-4.0", external_id: "RBQ-claim-1",
+});
+assert.equal(await owns(first, "0001"), false);
+assert.equal(await owns(second, "0001"), false);
+await request(claim("0001"), { status: 401 });
+await request(claim("0001"), { method: "POST", data: primary, status: 401 });
+await request(claim("0001"), { browser: true, status: 401 });
+await request(queuePath, { status: 401 });
+await request(inAccount(queuePath, first), { member: first, status: 403 });
+await request(inAccount(queuePath, first), { member: admin, status: 409 });
+await request(inAccount(claim("0001"), first), { member: second, status: 409 });
+await request(inAccount(claim("0001"), first), { method: "POST", member: second, data: rival, status: 409 });
+assert.deepEqual(await state("0001", first), { status: "none" });
+
+for (const invalid of [
+  { contactName: "   " }, { contactName: "a".repeat(121) }, { contactName: "A\0B" }, { email: "not.an.email" },
+  { email: `${"a".repeat(250)}@x.com` }, { message: "    12345678901    " },
+  { message: "a".repeat(1001) },
+]) {
+  await post(claim("0001"), first, { ...primary, ...invalid }, { status: 400 });
+}
+await post(claim("0001"), first, primary, { browser: true, originHeader: "https://example.invalid", status: 403 });
+assert.deepEqual(await state("0001", first), { status: "none" });
+assert.deepEqual((await post(claim("0001"), first, {
+  ...primary, userId: second.user_id, placeId: fixture("0002"), status: "approved",
+})).data, { status: "pending" });
+assert.deepEqual((await post(claim("0001"), first, {
+  ...primary, message: "An idempotent retry must not replace the original details",
+}, { browser: true })).data, { status: "pending" });
+assert.deepEqual(await state("0001", first, { browser: true }), { status: "pending" });
+assert.deepEqual(await state("0001", second), { status: "none" });
+assert.deepEqual(await state("0002", first), { status: "none" });
+assert.equal(await owns(first, "0001"), false);
+assert.deepEqual(await data(place("0001")), initialPlace);
+
+const requestsBeforeRival = (await queue({ browser: true })).filter(({ placeId }) => placeId === fixture("0001"));
+assert.equal(requestsBeforeRival.length, 1, "Idempotent retry must leave one request");
+const [firstRequest] = requestsBeforeRival;
+assert.deepEqual(Object.keys(firstRequest).sort(), fieldSet);
+assert.equal(firstRequest.placeName, initialPlace.name);
+assert.equal(firstRequest.contactName, primary.contactName);
+assert.equal(firstRequest.email, primary.email);
+assert.equal(firstRequest.message, primary.message);
+assert.ok(Number.isFinite(Date.parse(firstRequest.createdAt)));
+
+await post(action(firstRequest.id, "approve"), second, { confirmed: true }, { status: 403 });
+await request(inAccount(action(firstRequest.id, "reject"), first), {
+  member: admin, method: "POST", data: { confirmed: true }, status: 409,
+});
+for (const confirmation of [false, "true", undefined]) {
+  await post(action(firstRequest.id, "approve"), admin, { confirmed: confirmation }, { status: 400 });
+  await post(action(firstRequest.id, "reject"), admin, { confirmed: confirmation }, { status: 400 });
+}
+assert.equal(await owns(first, "0001"), false);
+assert.deepEqual(await state("0001", first), { status: "pending" });
+
+assert.deepEqual((await post(claim("0001"), second, rival, { browser: true })).data, { status: "pending" });
+const secondRequest = (await queue()).find(({ placeId, email }) => placeId === fixture("0001") && email === rival.email);
+assert.ok(secondRequest?.id);
+const decisions = await Promise.all([
+  review(firstRequest.id, "approve", { status: [200, 409] }),
+  review(secondRequest.id, "approve", { browser: true, status: [200, 409] }),
+]);
+assert.deepEqual(decisions.map(({ status }) => status).sort(), [200, 409]);
+const states = await Promise.all([state("0001", first), state("0001", second)]);
+const winner = decisions.findIndex(({ status }) => status === 200);
+assert.deepEqual(decisions[winner].data, { status: "approved" });
+assert.deepEqual(states[winner], { status: "approved" });
+assert.ok(["pending", "rejected"].includes(states[1 - winner].status));
+assert.deepEqual(await Promise.all([owns(first, "0001"), owns(second, "0001")]), [winner === 0, winner === 1]);
+const winningRequest = [firstRequest, secondRequest][winner];
+const losingRequest = [firstRequest, secondRequest][1 - winner];
+assert.deepEqual((await review(winningRequest.id, "approve")).data, { status: "approved" });
+await review(winningRequest.id, "reject", { status: 409 });
+await review(losingRequest.id, "approve", { status: 409 });
+const approvedPlace = await data(place("0001"), { browser: true });
+assert.deepEqual(approvedPlace, { ...initialPlace, claimable: false, can_block: true });
+for (const member of [undefined, first, second]) {
+  const publicPlace = await data(place("0001"), { member });
+  for (const key of ["owner_user_id", "ownerId", "claim", "claim_status", ...fieldSet.slice(0, 3), "message"]) {
+    assert.equal(Object.hasOwn(publicPlace, key), false, `Public place must not expose ${key}`);
+  }
+  for (const field of [...Object.values(primary), ...Object.values(rival), first.user_id, second.user_id]) {
+    assert.equal(JSON.stringify(publicPlace).includes(field), false, "Public place leaked private verification data");
+  }
+}
+
+const duplicate = await Promise.all([post(claim("0002"), second, rival), post(claim("0002"), second, rival)]);
+assert.deepEqual(duplicate.map(({ data }) => data), [{ status: "pending" }, { status: "pending" }]);
+const forRejection = (await queue()).filter(({ placeId }) => placeId === fixture("0002"));
+assert.equal(forRejection.length, 1, "Simultaneous submissions must leave one pending request");
+assert.deepEqual((await review(forRejection[0].id, "reject", { browser: true })).data, { status: "rejected" });
+assert.deepEqual((await review(forRejection[0].id, "reject")).data, { status: "rejected" });
+assert.deepEqual(await state("0002", second), { status: "rejected" });
+assert.deepEqual(await state("0002", first), { status: "none" });
+assert.equal((await data(place("0002"))).claimable, true);
+assert.equal(await owns(second, "0002"), false);
+assert.equal((await queue()).some(({ id }) => id === forRejection[0].id), false);
+
+await post(claim("0003"), admin, primary);
+const self = (await queue()).find(({ placeId }) => placeId === fixture("0003"));
+assert.ok(self?.id);
+await review(self.id, "approve", { status: 403 });
+assert.deepEqual(await state("0003", admin), { status: "pending" });
+assert.equal(await owns(admin, "0003"), false);
+
+const alreadyOwned = await data(place("0004"));
+assert.equal(alreadyOwned.claimable, false);
+assert.ok((await queue()).some(({ id, placeId }) => id === fixture("0011") && placeId === fixture("0004")));
+await review(fixture("0011"), "approve", { status: 409 });
+assert.deepEqual(await data(place("0004")), alreadyOwned);
+assert.equal(await owns(admin, "0004"), false);
+await post(claim("0004"), second, rival, { status: 409 });
+
+await request(place("0005"), { status: 404 });
+await request(inAccount(claim("0005"), first), { member: first, status: 404 });
+await post(claim("0005"), first, primary, { status: 404 });
+assert.equal((await data(place("0006"))).claimable, false);
+await post(claim("0006"), first, primary, { status: 409 });
+
+for (const suffix of ["1", "2", "3"]) {
+  const example = `/v1/places/a9bf0001-0000-4000-8000-00000000000${suffix}`;
+  assert.equal((await data(example)).claimable, false);
+  await post(example + "/claim", first, primary, { status: 409 });
+}
+
+console.log("QMAPS native and browser claim authenticity, privacy and concurrent approval verified");
