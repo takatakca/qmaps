@@ -366,7 +366,11 @@ assert.equal(
   (await request("/v1/me/bookmarks", "GET", customer.token))[0].id,
   place.id,
 );
+const bookmarkPath = "/v1/places/" + place.id + "/bookmark?account=";
+await request(bookmarkPath + customer.user_id, "PUT", owner.token, undefined, 409);
+await request(bookmarkPath + owner.user_id, "DELETE", customer.token, undefined, 409);
 assert.deepEqual(await request("/v1/me/bookmarks", "GET", owner.token), []);
+assert.equal((await request("/v1/me/bookmarks", "GET", customer.token))[0].id, place.id);
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5+sAAAAASUVORK5CYII=",
   "base64",

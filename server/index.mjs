@@ -743,6 +743,7 @@ async function route(req, res) {
     );
   requireUser(id);
   if (action === "bookmark" && ["PUT", "DELETE"].includes(method)) {
+    checkExpectedAccount(url.searchParams, id);
     await scoped(id, async (db) => {
       if (method === "PUT") {
         first(

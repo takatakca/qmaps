@@ -1,4 +1,5 @@
 import { directoryCandidateKey, directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
+import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import {
   PublisherModeration,
   PublicationTerms,
@@ -20,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import OwnedLogin from "@/components/account/OwnedLogin";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import {
-  ownedAccountUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim,
+  ownedAccountUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
   wantsOwnedListingManagement, wantsOwnedMerchantTab, wantsOwnedReview, wantsOwnedSignup,
 } from "@/lib/ownedRoutes";
 import {
@@ -115,6 +116,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   initialTab?: MarketplaceTab;
   reviewEntry?: boolean;
 }) {
+  const cache = useQueryClient();
   const [tab, setTab] = useState<MarketplaceTab>(initialTab);
   const [term, setTerm] = useState(""),
     [city, setCity] = useState(""),
@@ -125,7 +127,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const list = useQuery<QmapsPlace[]>(tab === "merchant" ? merchantPlaceQuery(user.id) : {
     queryKey: ["qmaps-owned-places", user.id, tab, search] as const,
     queryFn: () => ownedApi<QmapsPlace[]>(
-      tab === "saved" ? "me/bookmarks" : "places?" + new URLSearchParams(search),
+      tab === "saved" ? "me/bookmarks?" + new URLSearchParams({ account: user.id }) : "places?" + new URLSearchParams(search),
     ),
     retry: false,
   });
@@ -241,11 +243,17 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               disabled={busy}
               onClick={() =>
                 void act(
-                  () =>
-                    ownedApi(
-                      "places/" + selected.id + "/bookmark",
+                  async () => {
+                    // Recheck the viewer before a legacy-compatible mutation, and
+                    // bind the expected viewer to the write on the current API.
+                    if (await currentDirectoryAccount() !== user.id)
+                      throw new QmapsRequestError(409, "Session modifiée. Rechargez la page avant de réessayer.");
+                    await ownedApi(
+                      "places/" + selected.id + "/bookmark?" + new URLSearchParams({ account: user.id }),
                       tab === "saved" ? "DELETE" : "PUT",
-                    ),
+                    );
+                    void cache.invalidateQueries({ queryKey: ["qmaps-public-bookmarks", user.id], exact: true });
+                  },
                   tab === "saved" ? "Favori retiré" : "Fiche enregistrée",
                 )
               }
@@ -471,13 +479,14 @@ export default function OwnedWorkspace() {
   const linked = params.get("fiche");
   const placeId = linked && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(linked) ? linked.toLowerCase() : null;
   const merchantEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedMerchantTab(params);
+  const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const managementEntry = pathname === ownedAccountUrl && Boolean(placeId) &&
     params.getAll("fiche").length === 1 && wantsOwnedListingManagement(params);
   const claimEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedClaim(params);
   const reviewEntry = pathname === ownedAccountUrl && !claimEntry && !managementEntry && wantsOwnedReview(params);
-  const loginEntryMode = pathname === ownedAccountUrl && !placeId && !merchantEntry && !reviewEntry && wantsOwnedSignup(params)
+  const loginEntryMode = pathname === ownedAccountUrl && !placeId && !merchantEntry && !favoritesEntry && !reviewEntry && wantsOwnedSignup(params)
     ? "register" : "login";
-  const initialTab = merchantEntry ? "merchant" : "catalogue";
+  const initialTab = favoritesEntry ? "saved" : merchantEntry ? "merchant" : "catalogue";
   const consolePage = pathname === "/console";
   const closurePage = pathname === "/compte/fermeture";
   const [user, setUser] = useState<QmapsUser | null>(null),
@@ -583,6 +592,7 @@ export default function OwnedWorkspace() {
         ) : !user ? (
           <>
             {merchantEntry && <p>Connectez-vous ou créez un compte QMAPS pour ajouter votre entreprise à l’annuaire.</p>}
+            {favoritesEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos favoris de l’annuaire.</p>}
             {managementEntry && <p>Connectez-vous avec le compte QMAPS qui gère cette fiche.</p>}
             {reviewEntry && <p>Connectez-vous ou créez un compte QMAPS pour écrire un avis sur un commerce.</p>}
             {claimEntry && <p>Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche.</p>}
