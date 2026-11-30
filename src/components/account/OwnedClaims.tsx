@@ -35,10 +35,12 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const status = query.data?.status;
+  const canSubmit = !query.isError && place.claimable === true && (status === "none" || status === "rejected");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || query.data?.status !== "none" || place.claimable !== true) return;
+    if (busy || !canSubmit) return;
     const data = new FormData(event.currentTarget);
     const contactName = String(data.get("contactName") ?? "").trim();
     const email = String(data.get("email") ?? "").trim();
@@ -62,7 +64,6 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
     }
   }
 
-  const status = query.data?.status;
   return <section aria-labelledby="qmaps-claim-title" className="space-y-3 rounded-lg border p-4">
     <h2 id="qmaps-claim-title" className="text-2xl font-bold">Gestion de la fiche · {place.name}</h2>
     {query.isPending ? <p>Vérification de votre demande…</p>
@@ -74,24 +75,26 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
         <p role="status">Votre demande a été approuvée.</p>
         <Button asChild><Link to={ownedMerchantUrl}>Ouvrir Mon commerce</Link></Button>
       </div>
-      : status === "rejected" ? <p role="status">Votre demande n’a pas été approuvée.</p>
       : status === "pending" ? <div className="space-y-2">
         <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>
         <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>Actualiser le statut</Button>
       </div>
-      : status !== "none" || place.claimable !== true ? <p>Cette fiche ne peut pas faire l’objet d’une demande de gestion.</p>
-      : <form className="space-y-3" onSubmit={submit}>
-        <p>Expliquez votre lien avec le commerce. L’accès n’est accordé qu’après vérification par QMAPS.</p>
-        <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" autoComplete="name" required maxLength={120} /></div>
-        <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" autoComplete="email" required maxLength={254} /></div>
-        <div>
-          <Label htmlFor="claim-message">Votre lien avec le commerce</Label>
-          <Textarea id="claim-message" name="message" required minLength={12} maxLength={1000} aria-describedby="claim-message-help" />
-          <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
-        </div>
-        {error && <p role="alert">{error}</p>}
-        <Button disabled={busy}>{busy ? "Envoi…" : "Envoyer la demande"}</Button>
-      </form>}
+      : <>
+        {status === "rejected" ? <p role="status">Votre demande n’a pas été approuvée.</p>
+          : !canSubmit && <p>Cette fiche ne peut pas faire l’objet d’une demande de gestion.</p>}
+        {canSubmit && <form className="space-y-3" onSubmit={submit}>
+          <p>Expliquez votre lien avec le commerce. L’accès n’est accordé qu’après vérification par QMAPS.</p>
+          <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" autoComplete="name" required maxLength={120} /></div>
+          <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" autoComplete="email" required maxLength={254} /></div>
+          <div>
+            <Label htmlFor="claim-message">Votre lien avec le commerce</Label>
+            <Textarea id="claim-message" name="message" required minLength={12} maxLength={1000} aria-describedby="claim-message-help" />
+            <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
+          </div>
+          {error && <p role="alert">{error}</p>}
+          <Button disabled={busy}>{busy ? "Envoi…" : status === "rejected" ? "Soumettre une nouvelle demande" : "Envoyer la demande"}</Button>
+        </form>}
+      </>}
     <Link className="inline-block underline" to={ownedListingUrl(place.id)}>Retour à la fiche</Link>
   </section>;
 }

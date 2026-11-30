@@ -105,41 +105,22 @@ export const useSponsoredCampaigns = (businessId?: string | null) => {
     [fetchCampaigns],
   );
 
-  const submitForReview = useCallback(
-    async (id: string) => {
-      const { error } = await supabase
-        .from("sponsored_campaigns")
-        .update({ status: "pending_review" })
-        .eq("id", id);
-      if (error) throw error;
-      await fetchCampaigns();
-    },
-    [fetchCampaigns],
-  );
-
-  const pauseCampaign = useCallback(
-    async (id: string) => {
-      const { error } = await supabase
-        .from("sponsored_campaigns")
-        .update({ status: "paused" })
-        .eq("id", id);
-      if (error) throw error;
-      await fetchCampaigns();
-    },
-    [fetchCampaigns],
-  );
-
   const updateCampaign = useCallback(
     async (id: string, patch: Partial<SponsoredCampaign>) => {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("sponsored_campaigns")
         .update(patch)
-        .eq("id", id);
-      if (error) throw error;
+        .eq("id", id)
+        .select("id")
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) throw new Error("La campagne n’a pas été modifiée.");
       await fetchCampaigns();
     },
     [fetchCampaigns],
   );
+
+  const submitForReview = (id: string) => updateCampaign(id, { status: "pending_review" });
 
   // Ignore data from an earlier tenant even before React effects run.
   const safeCampaigns = loadedBusinessId === (businessId ?? null) ? campaigns : [];
@@ -152,7 +133,6 @@ export const useSponsoredCampaigns = (businessId?: string | null) => {
     refresh: fetchCampaigns,
     createDraft,
     submitForReview,
-    pauseCampaign,
     updateCampaign,
   };
 };

@@ -107,6 +107,52 @@ describe("claiming a QMAPS listing", () => {
     expect(host.querySelector('a[href*="annuaire=qmaps"]')).not.toBeNull();
   });
 
+  it("allows a rejected claimant to send a new pending request for a still-eligible place", async () => {
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "GET") return Response.json({ status: "rejected" });
+      if (url === claimPath && options.method === "POST") {
+        expect(JSON.parse(String(options.body))).toEqual(claimContact);
+        return Response.json({ status: "pending" });
+      }
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande n’a pas été approuvée"));
+    expect(button("Soumettre une nouvelle demande")).toBeEnabled();
+    const form = host.querySelector("form")!;
+    for (const [name, value] of Object.entries(claimContact)) {
+      const field = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!;
+      expect(field.value).toBe("");
+      field.value = ` ${value} `;
+    }
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST").map(([url]) => url)).toEqual([claimPath]);
+    expect(host.querySelector("form")).toBeNull();
+    expect(host.querySelector('a[href*="onglet=commerces"]')).toBeNull();
+  });
+
+  it.each([false, undefined])("keeps a rejected claim read-only when the place is not explicitly eligible (%s)", async claimable => {
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable });
+      if (url === claimPath && options.method === "GET") return Response.json({ status: "rejected" });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande n’a pas été approuvée"));
+    expect(host.querySelector("form")).toBeNull();
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [api + "me", "GET"], [placePath, "GET"], [claimPath, "GET"],
+    ]);
+  });
+
   it("blocks direct claim links to demos before accessing the claim route", async () => {
     const demo = "a9bf0001-0000-4000-8000-000000000002";
     const demoPath = api + "places/" + demo;
