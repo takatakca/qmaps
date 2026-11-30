@@ -1,3 +1,5 @@
+2026-11-29 | Codex | codex/qmaps-flexs-bulk-promotion | SQL validé sur PostgreSQL embarqué, non publié | publier par famille le catalogue FLEXS de base et retirer uniquement les fiches du lot | vérifier la recette PostgreSQL/PostGIS et la parité avant toute publication autorisée
+
 2026-11-29 | Codex | codex/qmaps-flexs-api-credits | tests unitaires réussis | projeter les crédits des sept sources sans métadonnées privées, 155 634 références compatibles | exécuter la recette API PostgreSQL en CI
 
 2026-11-29 | Codex | codex/qmaps-flexs-parity | testé sur 155 634 fiches et 12 cas hors ligne | vérifier le cliché FLEXS et comparer les identités exactes d’un export visible QMAPS | raccorder l’export opérateur au contrôle sans publier de données

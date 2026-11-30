@@ -109,3 +109,34 @@ Le rapport opérateur distingue les membres enregistrés, la visibilité actuell
 1. La recherche publique actuelle télécharge toutes les pages de résultats avant d’afficher les fiches. Déployer et vérifier une recherche paginée côté serveur qui conserve le tri et les filtres, notamment les heures, les services et la proximité. Vérifier les index avec le vrai volume, l’accès invité et le masquage par compte.
 2. Tester une première cohorte avec un comptage complet et des échantillons de plusieurs régions. Ne pas remplacer les fiches originales QMAPS, ON2GO, avis ou revendications. Associer une référence stable à chaque fiche et éviter de fusionner deux succursales de même nom.
 3. Publier les cohortes vérifiées dans PostgreSQL QMAPS. Comparer les comptes par source, confirmer les champs et crédits, et tester la première page et les pages suivantes avant d’élargir. Ne pas annoncer une couverture exhaustive à partir de sources sectorielles.
+
+### Publier le catalogue de base FLEXS
+
+Le lot provincial est indépendant du lot municipal enrichi. Après validation de la pagination, des crédits des sources, de la sauvegarde et des deux fichiers FLEXS, relever le reçu privé de chaque famille avec le rôle opérateur. Comparer ses comptes au manifeste et reprendre son horodatage exact. La publication n’est déclenchée ni par le déploiement, ni par le chargement privé.
+
+Si le lot municipal enrichi de 15 fiches est souhaité, le publier avant le lot provincial. Le lot provincial reconnaîtra ces fiches et préservera leurs adresses. Dans l’ordre inverse, l’outil municipal actuel refusera les UUID déjà présents.
+
+~~~sh
+psql -X -c 'select source_family, staged_at, source_counts from qmaps_ops.flexs_directory_snapshots order by source_family'
+sh server/db/imports/run-flexs-basic-directory.sh publish open flexs-qc-open-v1 "$OPEN_STAGED_AT"
+sh server/db/imports/run-flexs-basic-directory.sh publish odbl flexs-qc-odbl-v1 "$ODBL_STAGED_AT"
+~~~
+
+Maintenir l’extrait redistribuable ODbL séparé avec son attribution et sa licence avant de publier cette famille. Chaque opération est transactionnelle. Une fiche QMAPS active portant déjà le même UUID et la même référence de source est comptée comme couverte et reste intacte. Une référence incompatible, inactive ou retirée bloque la famille sans écriture. Les fiches de même nom avec des identités distinctes ne sont pas fusionnées. Les nouvelles fiches ne déduisent ni adresse, ni coordonnées, ni horaires, ni propriété. L’activité et le nom alternatif restent ceux du cliché.
+
+Les catégories RBQ explicites « plomberie » et « travaux électriques » utilisent les catégories QMAPS actives correspondantes. Les autres fiches restent trouvables par nom et municipalité sans catégorie déduite.
+
+Comparer les identités publiques réelles au manifeste d’origine avec le vérificateur de parité. Cet export en lecture seule utilise la visibilité de l’invité et comprend les fiches FLEXS enrichies déjà présentes. Il ne copie ni le nom, ni l’adresse, ni les coordonnées.
+
+~~~sh
+umask 077
+psql -X -Atq -v ON_ERROR_STOP=1 -f server/db/imports/export-flexs-public-identities.sql > qmaps-flexs-identites.csv
+python3 scripts/verify_flexs_parity.py /chemin/flexs-basic-snapshot.json --published qmaps-flexs-identites.csv
+~~~
+
+Le retrait vise uniquement les fiches créées par le lot choisi. Il désactive les fiches intactes, préserve celles modifiées ou en cours de revendication et conserve avis, favoris et médias. Il ne nécessite pas le cliché courant et une répétition de la publication ne réactive pas le lot.
+
+~~~sh
+sh server/db/imports/run-flexs-basic-directory.sh withdraw open flexs-qc-open-v1
+sh server/db/imports/run-flexs-basic-directory.sh withdraw odbl flexs-qc-odbl-v1
+~~~
