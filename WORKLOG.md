@@ -1,4 +1,8 @@
-2026-11-29 | Codex | codex/qmaps-verified-map-pins | testé sur PostgreSQL et PostGIS jetables, non publié | appliquer et retirer les épingles FLEXS attestées sans créer de fiche | vérifier l’aperçu sur les fiches exactes après activation du catalogue, puis contrôler la carte
+2026-11-30 | Codex | codex/qmaps-verified-map-pins → PR #84 | testé sur PostgreSQL et PostGIS jetables, synchronisé avec main, non appliqué | conserver l’opérateur réversible d’épingles et les vérifications de revendication et de lancement | relancer la CI sur la révision intégrée, puis vérifier l’aperçu opérateur avant tout changement en production
+
+2026-11-30 | Codex | codex/qmaps-auth-launch-fixture | testé en CI | rejouer les quatre comptes en PostgreSQL jetable et consigner la parité FLEXS en production | garder séparées les recettes authentifiée de production et Stripe Sandbox
+
+2026-11-29 | Codex | codex/qmaps-claim-owned-directory | tests web ciblés réussis, non déployé | ajouter la revendication vérifiée et l’édition des fiches préinscrites dans PostgreSQL QMAPS | valider les migrations PostgreSQL et le parcours authentifié avant mise en ligne
 
 2026-11-29 | Codex | codex/qmaps-launch-pagination-receipt | documenté | mettre les consignes opérateur à jour après la bascule paginée #81 | suivre le pilote avant la publication du catalogue complet
 

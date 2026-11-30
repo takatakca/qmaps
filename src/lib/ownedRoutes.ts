@@ -2,6 +2,7 @@ import { directorySource, ownedListingPermalink } from "./ownedListingIdentity.m
 
 const merchantTab = "commerces";
 const reviewIntent = "avis";
+const claimIntent = "revendication";
 
 export const ownedAccountUrl = "/compte";
 export const ownedSignupUrl = ownedAccountUrl + "?mode=inscription";
@@ -14,6 +15,14 @@ export function wantsOwnedSignup(params: URLSearchParams) {
 
 export function ownedListingReviewUrl(id: string) {
   return ownedReviewUrl + "&" + new URLSearchParams({ fiche: id });
+}
+
+export function ownedListingClaimUrl(id: string) {
+  return ownedAccountUrl + "?" + new URLSearchParams({ fiche: id, mode: claimIntent });
+}
+
+export function wantsOwnedClaim(params: URLSearchParams) {
+  return params.getAll("mode").length === 1 && params.get("mode") === claimIntent;
 }
 
 export function ownedListingUrl(id: string) {

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
-import { ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedListingClaimUrl, ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
 
@@ -62,11 +62,16 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <p>Source <a className="text-primary underline" href={credit.url}>{credit.label}</a>.</p>
       <p>{credit.municipal ? "Référence municipale" : "Référence de la source"} {credit.reference} · <a className="text-primary underline" href={credit.licenceUrl}>{credit.licenceLabel}</a></p>
       <p>Adaptation par FLEXS et QMAPS. Les horaires et l’exploitant actuel ne sont pas confirmés.</p>
+      {credit.datasetNoticeUrl && <p><a className="text-primary underline" href={credit.datasetNoticeUrl}>Archive ODbL et attribution</a></p>}
     </aside>}
     <div className="flex flex-wrap gap-2">
       {!exampleTitle && <Button asChild><Link to={ownedListingReviewUrl(id)}>Écrire un avis</Link></Button>}
       <Button asChild variant={exampleTitle ? "default" : "outline"}><Link to={"/compte?fiche=" + id}>Ouvrir cette fiche dans mon compte</Link></Button>
     </div>
+    {!exampleTitle && place.claimable === true && <section className="space-y-2 rounded-lg border p-4" aria-label="Gestion de la fiche">
+      <p>Vous représentez ce commerce? L’équipe QMAPS devra vérifier votre demande avant de vous donner accès à la fiche.</p>
+      <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
+    </section>}
     <OwnedGallery place={id} viewer={preview} publicCredentials={result.credentials} readOnly />
     <OwnedReviews place={id} viewer={preview} publicCredentials={result.credentials} owner={false} readOnly />
     <BottomNav />

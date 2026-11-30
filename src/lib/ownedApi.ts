@@ -15,6 +15,7 @@ export type QmapsPlace = {
   city: string;
   address?: string;
   description?: string;
+  claimable?: boolean;
 };
 export async function ownedApi<T>(
   path: string,

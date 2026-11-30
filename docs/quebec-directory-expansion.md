@@ -1,6 +1,12 @@
 # Agrandir l’annuaire QMAPS au Québec
 
-## Catalogue déjà préparé
+## État en production
+
+Le cliché FLEXS du 27 novembre 2026 est déjà publié. Le contrôle invité du 30 novembre a vérifié **155 634 identités FLEXS**, sans identité manquante, supplémentaire ni dupliquée. Les 112 601 fiches du lot ouvert incluent les 15 fiches pilotes. Les 43 033 autres sont sous ODbL. Les 36 autres fiches QMAPS sont restées visibles. [Preuve de parité](https://github.com/takatakca/qmaps/issues/17#issuecomment-7276695589)
+
+Le vrai ZIP ODbL et son empreinte ont été confirmés sur les deux domaines avant l’activation. **Ne pas rejouer le pilote ni l’import de ce cliché.** Les procédures ci-dessous restent les références pour un prochain lot autorisé ou un retrait ciblé. [Preuve du pilote et du téléchargement](https://github.com/takatakca/qmaps/issues/17#issuecomment-7272317353)
+
+## Catalogue source
 
 Le catalogue provincial existant a été constitué pour FLEXS et conservé dans sa base ALKAO. Les PR [Montréal #12](https://github.com/takatakca/flexsca/pull/12), [sources provinciales #13](https://github.com/takatakca/flexsca/pull/13) et [OpenStreetMap #14](https://github.com/takatakca/flexsca/pull/14) retracent les étapes. Ce catalogue n’était pas celui de QMAPS. FLEXS a une règle de retrait et exclut les lignes non publiques. [Sources et règles FLEXS](https://github.com/takatakca/flexsca/blob/main/docs/DIRECTORY.md)
 

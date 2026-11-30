@@ -1,0 +1,165 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
+
+const api = "/api/v1/browser/";
+const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+const claimId = "780b1e80-27f4-4922-8629-1ea7dd0324f3";
+const viewer = { id: "1c94d892-3bc2-5237-99a2-71502232c0cc", handle: "qa-viewer", roles: ["user"] };
+const account = "?account=" + viewer.id;
+const placePath = api + "places/" + placeId;
+const claimPath = placePath + "/claim" + account;
+const claimPage = `/compte?fiche=${placeId}&mode=revendication`;
+const claimContact = {
+  contactName: "Responsable de recette", email: "revue@example.test",
+  message: "Je suis responsable de cet établissement.",
+};
+let host: HTMLDivElement;
+let root: Root;
+let cache: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => { act(callback); });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  host.remove();
+  notifyManager.setNotifyFunction(callback => { callback(); });
+  vi.unstubAllGlobals();
+});
+
+async function open(path = claimPage) {
+  await act(async () => root.render(
+    <QueryClientProvider client={cache}>
+      <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <OwnedWorkspace />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  ));
+}
+
+function button(text: string) {
+  return [...host.querySelectorAll("button")].find(item => item.textContent === text);
+}
+
+describe("claiming a QMAPS listing", () => {
+  it("keeps the intent on the QMAPS login page, with no private request before login", async () => {
+    const request = vi.fn(async () => Response.json({ error: "Connexion requise" }, { status: 401 }));
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Connectez-vous ou créez un compte QMAPS pour demander la gestion"));
+    expect(host).toHaveTextContent("Identifiant");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(api + "me", expect.objectContaining({ method: "GET" }));
+    expect(host.querySelector('a[href="/auth"]')).toBeNull();
+  });
+
+  it("submits only the private pending request, then links to Mon commerce after approval", async () => {
+    let status = "none";
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "GET") return Response.json({ status });
+      if (url === claimPath && options.method === "POST") {
+        expect(JSON.parse(String(options.body))).toEqual(claimContact);
+        status = "pending";
+        return Response.json({ status }, { status: 201 });
+      }
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    expect(host).toHaveTextContent("N’indiquez aucun mot de passe, code de récupération ou document d’identité");
+    for (const [name, value] of Object.entries(claimContact))
+      host.querySelector<HTMLInputElement>(`[name="${name}"]`)!.value = ` ${value} `;
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(host.textContent).not.toContain(claimContact.email);
+    expect(host.querySelector('a[href*="onglet=commerces"]')).toBeNull();
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST").map(([url]) => url)).toEqual([claimPath]);
+    status = "approved";
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(host.querySelector('a[href="/compte?onglet=commerces"]')).toHaveTextContent("Ouvrir Mon commerce"));
+    expect(host).toHaveTextContent("Votre demande a été approuvée");
+  });
+
+  it.each([false, undefined])("does not render a writable form on an ineligible direct link (%s)", async claimable => {
+    const request = vi.fn(async (url: string) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable });
+      if (url === claimPath) return Response.json({ status: "none" });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne peut pas faire l’objet d’une demande de gestion"));
+    expect(host.querySelector("form")).toBeNull();
+    expect(host.querySelector('a[href*="annuaire=qmaps"]')).not.toBeNull();
+  });
+
+  it("blocks direct claim links to demos before accessing the claim route", async () => {
+    const demo = "a9bf0001-0000-4000-8000-000000000002";
+    const demoPath = api + "places/" + demo;
+    const request = vi.fn(async (url: string) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === demoPath) return Response.json({ id: demo, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open(`/compte?fiche=${demo}&mode=revendication`);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion"));
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", demoPath]);
+  });
+});
+
+describe("deciding a claim in the QMAPS console", () => {
+  it.each([
+    { decision: "approve", label: "Confirmer l’attribution", message: "Demande approuvée" },
+    { decision: "reject", label: "Confirmer le refus", message: "Demande refusée" },
+  ])("requires explicit review and confirmation before $decision", async ({ decision, label, message }) => {
+    let pending = true;
+    const row = { id: claimId, placeId, placeName: "Restaurant Pilote", ...claimContact, createdAt: "2026-11-30T12:00:00Z" };
+    const action = api + "console/claims/" + claimId + "/" + decision + account;
+    const request = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...viewer, roles: ["admin"] });
+      if (url === api + "console") return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" });
+      if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
+      if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route)) return Response.json([]);
+      if (url === api + "console/claims" + account) return Response.json(pending ? [row] : []);
+      if (url === action && options?.method === "POST") {
+        expect(JSON.parse(String(options.body))).toEqual({ confirmed: true });
+        pending = false;
+        return Response.json({ status: decision === "approve" ? "approved" : "rejected" });
+      }
+      throw new Error("Unexpected console claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/console");
+    await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
+    expect(host.textContent).not.toContain(claimContact.email);
+    await act(async () => button("Examiner la demande")!.click());
+    expect(host).toHaveTextContent(claimContact.email);
+    expect(host).toHaveTextContent(claimContact.message);
+    if (decision === "reject") await act(async () => button("Refuser")!.click());
+    expect(button(label)).toBeDisabled();
+    expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(button(label)).toBeEnabled();
+    await act(async () => button(label)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(message));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente"));
+    expect(host.textContent).not.toContain(claimContact.email);
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([action]);
+    expect(host.querySelector('a[href^="/admin"]')).toBeNull();
+  });
+});
