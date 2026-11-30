@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { CampaignMetricsLimitError, visitSponsoredCampaignEvents } from "@/lib/sponsoredCampaignMetricsPaging";
 import { isSponsoredPlacement, isSponsoredStatus, type SponsoredPlacement, type SponsoredStatus } from "@/lib/sponsored";
 
 export interface SponsoredCampaign {
@@ -222,9 +223,11 @@ type CampaignMetrics = {
   previous: { impressions: number; clicks: number } | null;
 };
 
+type CampaignMetricsError = "unavailable" | "limit" | null;
+
 export interface SponsoredMetricsBreakdown extends CampaignMetrics {
   loading: boolean;
-  error: boolean;
+  error: CampaignMetricsError;
   comparisonUnavailable: boolean;
   refresh: () => void;
 }
@@ -242,7 +245,7 @@ export const useSponsoredCampaignMetrics = (
   const [result, setResult] = useState<{
     readKey: string;
     metrics: CampaignMetrics;
-    error: boolean;
+    error: CampaignMetricsError;
     comparisonUnavailable: boolean;
   } | null>(null);
 
@@ -254,36 +257,32 @@ export const useSponsoredCampaignMetrics = (
         const days = range === "7d" ? 7 : range === "30d" ? 30 : null;
         const now = Date.now();
         const sinceIso = days === null ? null : new Date(now - days * 86400000).toISOString();
-        let query = supabase
-          .from("sponsored_campaign_events")
-          .select("event_type, placement, created_at")
-          .eq("campaign_id", campaignId);
-        if (sinceIso) query = query.gte("created_at", sinceIso);
-        const { data, error } = await query;
-        if (cancelled) return;
-        if (error) throw error;
-        const rows = data ?? [];
-        const impressions = rows.filter(r => r.event_type === "impression").length;
-        const clicks = rows.filter(r => r.event_type === "click").length;
-        const ctr = impressions > 0 ? clicks / impressions : 0;
-
+        let impressions = 0;
+        let clicks = 0;
         const placementMap = new Map<string, { impressions: number; clicks: number }>();
         const dayMap = new Map<string, { impressions: number; clicks: number }>();
-        for (const row of rows) {
-          const placement = row.placement ?? "unknown";
-          const day = row.created_at.slice(0, 10);
-          const pe = placementMap.get(placement) ?? { impressions: 0, clicks: 0 };
-          const de = dayMap.get(day) ?? { impressions: 0, clicks: 0 };
-          if (row.event_type === "impression") {
-            pe.impressions++;
-            de.impressions++;
-          } else if (row.event_type === "click") {
-            pe.clicks++;
-            de.clicks++;
-          }
-          placementMap.set(placement, pe);
-          dayMap.set(day, de);
-        }
+        await visitSponsoredCampaignEvents({
+          campaignId, since: sinceIso, until: new Date(now).toISOString(), cancelled: () => cancelled,
+          onEvent: row => {
+            const placement = row.placement ?? "unknown";
+            const day = row.created_at.slice(0, 10);
+            const pe = placementMap.get(placement) ?? { impressions: 0, clicks: 0 };
+            const de = dayMap.get(day) ?? { impressions: 0, clicks: 0 };
+            if (row.event_type === "impression") {
+              impressions++;
+              pe.impressions++;
+              de.impressions++;
+            } else if (row.event_type === "click") {
+              clicks++;
+              pe.clicks++;
+              de.clicks++;
+            }
+            placementMap.set(placement, pe);
+            dayMap.set(day, de);
+          },
+        });
+        if (cancelled) return;
+        const ctr = impressions > 0 ? clicks / impressions : 0;
         const byPlacement = Array.from(placementMap.entries())
           .map(([placement, value]) => ({ placement, ...value }))
           .sort((a, b) => b.impressions - a.impressions);
@@ -296,18 +295,15 @@ export const useSponsoredCampaignMetrics = (
         if (days !== null && sinceIso) {
           const previousStart = new Date(now - 2 * days * 86400000).toISOString();
           try {
-            const { data: previousData, error: previousError } = await supabase
-              .from("sponsored_campaign_events")
-              .select("event_type")
-              .eq("campaign_id", campaignId)
-              .gte("created_at", previousStart)
-              .lt("created_at", sinceIso);
-            if (previousError) throw previousError;
-            const previousRows = previousData ?? [];
-            previous = {
-              impressions: previousRows.filter(row => row.event_type === "impression").length,
-              clicks: previousRows.filter(row => row.event_type === "click").length,
-            };
+            const previousCounts = { impressions: 0, clicks: 0 };
+            await visitSponsoredCampaignEvents({
+              campaignId, since: previousStart, until: sinceIso, cancelled: () => cancelled,
+              onEvent: row => {
+                if (row.event_type === "impression") previousCounts.impressions++;
+                else if (row.event_type === "click") previousCounts.clicks++;
+              },
+            });
+            previous = previousCounts;
           } catch {
             comparisonUnavailable = true;
           }
@@ -316,12 +312,15 @@ export const useSponsoredCampaignMetrics = (
         if (!cancelled) {
           setResult({
             readKey, metrics: { impressions, clicks, ctr, byPlacement, byDay, previous },
-            error: false, comparisonUnavailable,
+            error: null, comparisonUnavailable,
           });
         }
-      } catch {
+      } catch (error) {
         if (!cancelled) {
-          setResult({ readKey, metrics: EMPTY_CAMPAIGN_METRICS, error: true, comparisonUnavailable: false });
+          setResult({
+            readKey, metrics: EMPTY_CAMPAIGN_METRICS, comparisonUnavailable: false,
+            error: error instanceof CampaignMetricsLimitError ? "limit" : "unavailable",
+          });
         }
       }
     };
@@ -334,7 +333,7 @@ export const useSponsoredCampaignMetrics = (
   return {
     ...(current?.metrics ?? EMPTY_CAMPAIGN_METRICS),
     loading: Boolean(campaignId) && current === null,
-    error: current?.error ?? false,
+    error: current?.error ?? null,
     comparisonUnavailable: current?.comparisonUnavailable ?? false,
     refresh: () => setAttempt(value => value + 1),
   };

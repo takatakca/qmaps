@@ -23,7 +23,7 @@ import OwnedLogin from "@/components/account/OwnedLogin";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
-  ownedAccountUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  ownedAccountUrl, ownedListingManageUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
   wantsOwnedListingManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup,
 } from "@/lib/ownedRoutes";
 import {
@@ -120,6 +120,8 @@ function Console({ userId }: { userId: string }) {
 }
 
 type MarketplaceTab = "catalogue" | "saved" | "merchant";
+const nativePlaceId = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+  ? value.toLowerCase() : null;
 const merchantPlaceQuery = (account: string) => ({
   queryKey: ["qmaps-owned-places", account, "merchant"] as const,
   queryFn: () => ownedApi<QmapsPlace[]>("me/places?" + new URLSearchParams({ account })),
@@ -140,6 +142,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     [selected, setSelected] = useState<QmapsPlace | null>(initialPlace);
   const [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
+  const [creationReceipt, setCreationReceipt] = useState<{ id: string | null } | null>(null);
   const postSubmission = useRef(false);
   const placeSubmission = useRef(false);
   const list = useQuery<QmapsPlace[]>(tab === "merchant" ? merchantPlaceQuery(user.id) : {
@@ -411,11 +414,12 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                       "Votre session QMAPS a expiré. Reconnectez-vous avant de réessayer. Votre saisie est conservée.");
                     if (account !== user.id) throw new QmapsRequestError(409,
                       "La session QMAPS a changé. Retrouvez le compte initial avant de réessayer. Votre saisie est conservée.");
-                    await ownedApi("places", "POST", {
+                    const created = await ownedApi<{ id?: unknown }>("places", "POST", {
                       name: d.get("name"),
                       city: d.get("city"),
                       address: d.get("address"),
                     });
+                    setCreationReceipt({ id: nativePlaceId(created?.id) });
                     el.reset();
                   }, "Fiche créée").finally(() => { placeSubmission.current = false; });
                 }}
@@ -440,6 +444,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               </form>
             </details>
           )}
+          {tab === "merchant" && creationReceipt && (creationReceipt.id ? (
+            <Button asChild variant="outline">
+              <Link to={ownedListingManageUrl(creationReceipt.id)}>Gérer la fiche créée</Link>
+            </Button>
+          ) : <p>Le lien de gestion n’a pas été confirmé. Rechargez vos commerces avant de créer une autre fiche.</p>)}
           {list.isPending ? (
             <p>Chargement…</p>
           ) : list.isError ? (
@@ -467,6 +476,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                 );
               })}
             </div>
+          )}
+          {tab === "merchant" && (list.isError || (creationReceipt && !creationReceipt.id)) && (
+            <Button type="button" variant="outline" disabled={busy || list.isFetching} onClick={() => void list.refetch()}>
+              Réessayer de charger mes commerces
+            </Button>
           )}
         </>
       )}
@@ -534,8 +548,7 @@ export default function OwnedWorkspace() {
   const cache = useQueryClient();
   const { pathname, search } = useLocation();
   const params = new URLSearchParams(search);
-  const linked = params.get("fiche");
-  const placeId = linked && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(linked) ? linked.toLowerCase() : null;
+  const placeId = nativePlaceId(params.get("fiche"));
   const merchantEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedMerchantTab(params);
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const managementEntry = pathname === ownedAccountUrl && Boolean(placeId) &&

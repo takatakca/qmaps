@@ -1,0 +1,112 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedGallery from "@/components/account/OwnedGallery";
+
+const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+const galleryPath = "/api/v1/browser/places/" + id + "/photos";
+const failure = () => Response.json({ error: "Service indisponible" }, { status: 503 });
+const photo = (id: string) => ({ id, merchant_photo: false, mine: false, cover: false });
+const gallery = (ids: string[], next: number | null = null) => Response.json({ photos: ids.map(photo), next });
+let root: Root;
+let host: HTMLDivElement;
+let cache: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function mount(readOnly = true) {
+  await act(async () => root.render(<QueryClientProvider client={cache}>
+    <OwnedGallery place={id} viewer="qa-gallery" readOnly={readOnly} publicCredentials={readOnly ? "omit" : undefined} />
+  </QueryClientProvider>));
+}
+const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label);
+async function until(assertion: () => void) {
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 4)); });
+    assertion();
+  });
+}
+const urls = () => [...host.querySelectorAll("img")].map(img => img.getAttribute("src"));
+
+describe("QMAPS public and account gallery recovery", () => {
+  it("retries the initial guest read with the same anonymous scope and no upload form", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(failure()).mockResolvedValueOnce(gallery(["first"]));
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await until(() => expect(button("Réessayer la lecture des photos")).toBeEnabled());
+    await act(async () => button("Réessayer la lecture des photos")!.click());
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/first"]));
+    expect(host.querySelector("form")).toBeNull();
+    expect(request.mock.calls.map(([path, options]) => [path, options.method, options.credentials])).toEqual([
+      [galleryPath + "?offset=0", "GET", "omit"], [galleryPath + "?offset=0", "GET", "omit"],
+    ]);
+  });
+
+  it("keeps loaded photos and retries only the failed continuation", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(gallery(["first"], 12)).mockResolvedValueOnce(failure()).mockResolvedValueOnce(gallery(["next"]));
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await until(() => expect(button("Voir plus de photos")).toBeEnabled());
+    await act(async () => button("Voir plus de photos")!.click());
+    await until(() => expect(button("Réessayer de charger la suite")).toBeEnabled());
+    expect(urls()).toEqual(["/api/v1/photos/first"]);
+    await act(async () => button("Réessayer de charger la suite")!.click());
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/first", "/api/v1/photos/next"]));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(request.mock.calls.map(([path, options]) => [path, options.credentials])).toEqual([
+      [galleryPath + "?offset=0", "omit"], [galleryPath + "?offset=12", "omit"], [galleryPath + "?offset=12", "omit"],
+    ]);
+  });
+
+  it("uploads only once on repeated submit and preserves the confirmation if reloading fails", async () => {
+    let started = false;
+    let readable = false;
+    let done!: (response: Response) => void;
+    const upload = new Promise<Response>(resolve => { done = resolve; });
+    const request = vi.fn(async (_path: string, options: RequestInit) => {
+      if (options.method === "POST") {
+        started = true;
+        return upload;
+      }
+      return !started ? gallery([]) : readable ? gallery(["added"]) : failure();
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(host).toHaveTextContent("Aucune photo publiée."));
+    const form = host.querySelector("form")!;
+    const NativeFormData = globalThis.FormData;
+    vi.stubGlobal("FormData", class PhotoFormData extends NativeFormData {
+      constructor(element?: HTMLFormElement) {
+        super(element);
+        if (element === form) this.set("photo", new File(["photo de recette"], "test.png", { type: "image/png" }));
+      }
+    });
+    const submit = () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => { submit(); submit(); });
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+    await act(async () => done(Response.json({ id: "added" }, { status: 201 })));
+    await until(() => expect(host).toHaveTextContent("Photo publiée"));
+    await until(() => expect(button("Réessayer la lecture des photos")).toBeEnabled());
+    readable = true;
+    await act(async () => button("Réessayer la lecture des photos")!.click());
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/added"]));
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toEqual([
+      [galleryPath, expect.objectContaining({ body: expect.any(File), credentials: "same-origin" })],
+    ]);
+  });
+});

@@ -1,3 +1,11 @@
+2026-11-30 | Codex | codex/qmaps-campaign-event-pages | 34 tests ciblés réussis, plafond reproduit hors ligne | compter les pages d’événements sans révéler de totaux ou exports partiels | vérifier la CI sans modifier les données ni le schéma
+
+2026-11-30 | Codex | codex/qmaps-admin-report-context | 31 tests ciblés réussis | ouvrir la fiche publique ciblée depuis le signalement sans quitter la file | vérifier la révision intégrée sans modifier les droits ni les données
+
+2026-11-30 | Codex | codex/qmaps-recover-created-merchant-listing | 39 tests ciblés réussis | garder le lien de gestion confirmé et reprendre la lecture des commerces sans recréer la fiche | vérifier la révision sans création réelle
+
+2026-11-30 | Codex | codex/qmaps-directory-media-next | testé | reprendre la galerie au bon lot et empêcher un double envoi du même formulaire | vérifier la reprise de lecture invitée sur les deux domaines
+
 2026-11-30 | Codex | codex/qmaps-campaign-metrics | 27 tests ciblés réussis, 4 régressions reproduites avant correction | distinguer les mesures confirmées des lectures en cours ou refusées | vérifier la CI sans modifier les données de campagne
 
 2026-11-30 | Codex | codex/qmaps-admin-versions | 48 tests ciblés réussis | afficher séparément les révisions vérifiables du web et de l’API avec un état explicite si une preuve manque | vérifier la révision intégrée

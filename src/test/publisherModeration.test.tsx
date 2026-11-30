@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PublisherModeration } from "@/components/account/PublisherModeration";
 
 const queue = "/api/v1/browser/console/listing-reports";
-const listing = { id: "e351bb72-6cbd-4de5-8c01-65afb1b6ff99", target_type: "business", target_id: "test-listing", details: "Premier signalement", created_at: "2026-11-30" };
-const publisher = { id: "9d1f72c0-4fdc-449d-a731-baf12d9665c7", target_type: "user", target_id: "test-publisher", details: "Signalement d’éditeur encore ouvert", created_at: "2026-11-30" };
+const listing = { id: "e351bb72-6cbd-4de5-8c01-65afb1b6ff99", target_type: "business", target_id: "1944a6d1-a00d-49b9-84b0-c480074e3f26", details: "Premier signalement", created_at: "2026-11-30" };
+const publisher = { id: "9d1f72c0-4fdc-449d-a731-baf12d9665c7", target_type: "user", target_id: "e687bf7a-41a8-4ef5-80d5-204e37efb984", details: "Signalement d’éditeur encore ouvert", created_at: "2026-11-30" };
 const hide = `${queue}/${listing.id}/hide`;
 let host: HTMLDivElement;
 let root: Root;
@@ -43,6 +43,27 @@ async function click(label: string) {
 }
 
 describe("admin moderation of listing reports", () => {
+  it("shows only the canonical public listing of a valid business report without leaving the queue", async () => {
+    const invalid = { ...listing, id: "9a6778ce-6458-4d5a-8aa3-94179b238a03", target_id: "bad-id", details: "Signalement sans fiche identifiable" };
+    const requests = await mount(async (url, options) => {
+      if (url === queue && options.method === "GET") return Response.json([listing, publisher, invalid]);
+      throw new Error("Unexpected moderation request");
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    const [businessRow, publisherRow, invalidRow] = host.querySelectorAll("li");
+    const publicListing = businessRow.querySelector("a");
+    expect(publicListing).toHaveAccessibleName("Consulter la fiche publique (nouvel onglet)");
+    expect(publicListing).toHaveAttribute("href", `/business/${listing.target_id}?annuaire=qmaps`);
+    expect(publicListing).toHaveAttribute("target", "_blank");
+    expect(publicListing).toHaveAttribute("rel", "noopener noreferrer");
+    expect(publisherRow.querySelector("a")).toBeNull();
+    expect(invalidRow.querySelector("a")).toBeNull();
+    await click("Masquer la fiche");
+    expect(businessRow).toHaveTextContent("La fiche sera retirée du catalogue");
+    expect(businessRow.querySelector("a")).toBe(publicListing);
+    expect(requests()).toEqual([["GET", queue]]);
+  });
+
   it("drops a closed report after the server conflict and reloads the other open work without retrying the decision", async () => {
     let concurrentDecision = false;
     const requests = await mount(async (url, options) => {
