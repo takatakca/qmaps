@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,7 +16,9 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
   const [issued, setIssued] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
   const change = (next: Mode) => {
+    if (pending.current) return;
     setMode(next);
     setError("");
     setCode("");
@@ -24,6 +26,8 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
   };
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (pending.current) return;
+    pending.current = true;
     setBusy(true);
     setError("");
     try {
@@ -43,6 +47,7 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Connexion impossible");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -70,7 +75,7 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
       </section>
     );
   return (
-    <form className="space-y-4" onSubmit={submit}>
+    <form className="space-y-4" onSubmit={submit} aria-busy={busy}>
       <h2 className="text-xl font-bold">
         {mode === "register"
           ? "Créer mon compte"
@@ -86,6 +91,7 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
           minLength={3}
           maxLength={40}
           autoComplete="username"
+          disabled={busy}
           value={handle}
           onChange={(e) => setHandle(e.target.value)}
         />
@@ -97,6 +103,7 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
             id="q-recovery"
             required
             type="password"
+            disabled={busy}
             value={code}
             onChange={(e) => setCode(e.target.value)}
           />
@@ -112,6 +119,7 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
           required
           minLength={12}
           autoComplete={mode === "login" ? "current-password" : "new-password"}
+          disabled={busy}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
@@ -140,6 +148,7 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
           <button
             type="button"
             className="underline"
+            disabled={busy}
             onClick={() => change("login")}
           >
             Se connecter
@@ -149,6 +158,7 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
           <button
             type="button"
             className="underline"
+            disabled={busy}
             onClick={() => change("register")}
           >
             Créer un compte
@@ -158,6 +168,7 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
           <button
             type="button"
             className="underline"
+            disabled={busy}
             onClick={() => change("recover")}
           >
             Mot de passe oublié

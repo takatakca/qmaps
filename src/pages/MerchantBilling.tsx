@@ -15,6 +15,7 @@ import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader"
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, CreditCard, Smartphone, Phone, HelpCircle, ExternalLink, Sparkles, ChevronRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ToastAction } from "@/components/ui/toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -24,6 +25,7 @@ import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/mercha
 import { supabase } from "@/integrations/supabase/client";
 import { useMerchantSubscription } from "@/hooks/useMerchantSubscription";
 import { planLabel, statusLabel } from "@/lib/billing";
+import { readBillingSessionReply } from "@/lib/merchantBillingSession";
 import type { Tables } from "@/integrations/supabase/types";
 
 const MerchantBilling = () => {
@@ -138,13 +140,7 @@ const MerchantBilling = () => {
                           "create-merchant-billing-portal-session",
                           { body: { business_id: businessId } }
                         );
-                        let payload = data as { url?: string; error?: string; message?: string } | null;
-                        if (error && !payload) {
-                          const ctx = (error as { context?: Response }).context;
-                          if (ctx && typeof ctx.json === "function") {
-                            try { payload = await ctx.json(); } catch { /* ignore */ }
-                          }
-                        }
+                        const payload = await readBillingSessionReply(data, error);
                         if (payload?.url) {
                           window.location.href = payload.url;
                           return;
@@ -158,6 +154,13 @@ const MerchantBilling = () => {
                             description: "Choisissez un plan pour commencer.",
                           });
                           navigate("/merchant/billing/plans");
+                        } else if (code === "unauthorized") {
+                          toast({
+                            title: "Connexion requise",
+                            description: "Veuillez vous reconnecter.",
+                            variant: "destructive",
+                            action: <ToastAction altText="Se reconnecter" onClick={() => navigate("/auth?role=merchant")}>Se reconnecter</ToastAction>,
+                          });
                         } else if (code === "forbidden") {
                           toast({
                             title: "Accès refusé",
@@ -171,6 +174,12 @@ const MerchantBilling = () => {
                             variant: "destructive",
                           });
                         }
+                      } catch {
+                        toast({
+                          title: "Impossible d'ouvrir le portail",
+                          description: "Veuillez réessayer plus tard.",
+                          variant: "destructive",
+                        });
                       } finally {
                         setPortalLoading(false);
                       }

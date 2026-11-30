@@ -4,7 +4,15 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
-import { ownedAccountUrl, ownedMerchantUrl, ownedReviewUrl, ownedSignupUrl } from "@/lib/ownedRoutes";
+import { ownedAccountUrl, ownedFavoritesUrl, ownedMerchantUrl, ownedReviewUrl, ownedSignupUrl } from "@/lib/ownedRoutes";
+
+const api = "/api/v1/browser/";
+const account = { id: "qa-recovery", handle: "qmaps-qa", roles: ["user"] };
+const pendingResponse = () => {
+  let resolve!: (value: Response) => void;
+  const response = new Promise<Response>(finish => { resolve = finish; });
+  return { response, resolve };
+};
 
 let host: HTMLDivElement;
 let root: Root;
@@ -24,10 +32,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open(path: string) {
-  const request = vi.fn(async (_input: string) =>
-    Response.json({ error: "Connexion requise" }, { status: 401 }),
-  );
+async function open(path: string, fetcher?: (input: string, init?: RequestInit) => Promise<Response>) {
+  const request = vi.fn(fetcher ?? (async () => Response.json({ error: "Connexion requise" }, { status: 401 })));
   vi.stubGlobal("fetch", request);
   await act(async () => root.render(
     <QueryClientProvider client={cache}>
@@ -36,13 +42,20 @@ async function open(path: string) {
       </MemoryRouter>
     </QueryClientProvider>,
   ));
-  expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/v1/browser/me"]);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me"]);
+  return request;
 }
 
 const heading = () => host.querySelector("form h2");
 const password = () => host.querySelector("#q-pass");
 const button = (text: string) => [...host.querySelectorAll("button")]
   .find(element => element.textContent?.trim() === text);
+function type(id: string, value: string) {
+  const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+const submit = () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
 describe("entry to the owned account", () => {
   it("opens registration by QMAPS identifier without starting a session write", async () => {
@@ -73,5 +86,68 @@ describe("entry to the owned account", () => {
     await open(path);
     expect(heading()).toHaveTextContent("Connexion par identifiant");
     expect(password()).toHaveAttribute("autocomplete", "current-password");
+  });
+
+  it("keeps one recovery request in the recovery form until the new code is acknowledged, then opens the original favourites", async () => {
+    const result = pendingResponse();
+    const recoveryCode = "R".repeat(43);
+    const issuedCode = "N".repeat(43);
+    const newPassword = "qa-password-2026";
+    let signedIn = false;
+    const request = await open(ownedFavoritesUrl, async url => {
+      if (url === api + "me") return signedIn ? Response.json(account) : Response.json({}, { status: 401 });
+      if (url === api + "accounts/recover") return result.response;
+      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url === `${api}me/bookmarks?account=${account.id}`) return Response.json([]);
+      throw new Error("Unexpected account request");
+    });
+
+    await act(async () => button("Mot de passe oublié")!.click());
+    await act(async () => {
+      type("q-handle", account.handle);
+      type("q-recovery", recoveryCode);
+      type("q-pass", newPassword);
+    });
+    await act(async () => {
+      submit();
+      submit();
+    });
+    await act(async () => button("Se connecter")!.click());
+    expect(heading()).toHaveTextContent("Récupérer mon compte");
+    expect(button("Créer un compte")).toBeDisabled();
+    expect(host.querySelector("#q-recovery")).toBeDisabled();
+    const posts = request.mock.calls.filter(([, options]) => options?.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(posts[0][0]).toBe(api + "accounts/recover");
+    expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ handle: account.handle, password: newPassword, recovery_code: recoveryCode });
+
+    signedIn = true;
+    await act(async () => result.resolve(Response.json({ recovery_code: issuedCode })));
+    expect(host.querySelector("output")).toHaveTextContent(issuedCode);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", api + "accounts/recover"]);
+    await act(async () => button("J’ai enregistré mon code")!.click());
+    await vi.waitFor(() => expect(host.querySelector('nav[aria-label="Espace QMAPS"] [aria-pressed="true"]')).toHaveTextContent("Favoris"));
+    await vi.waitFor(() => expect(request.mock.calls.map(([url]) => url)).toContain(`${api}me/bookmarks?account=${account.id}`));
+    expect(host.querySelector("output")).toBeNull();
+  });
+
+  it("unlocks the signup form and switches again after a server refusal", async () => {
+    const result = pendingResponse();
+    await open(ownedSignupUrl, async url => {
+      if (url === api + "me") return Response.json({}, { status: 401 });
+      if (url === api + "accounts/register") return result.response;
+      throw new Error("Unexpected account request");
+    });
+    await act(async () => { type("q-handle", account.handle); type("q-pass", "qa-password-2026"); });
+    await act(async () => { submit(); });
+    expect(button("Mot de passe oublié")).toBeDisabled();
+    expect(password()).toBeDisabled();
+    await act(async () => result.resolve(Response.json({ error: "Identifiant indisponible" }, { status: 409 })));
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Identifiant indisponible");
+    expect(button("Créer mon compte")).toBeEnabled();
+    await act(async () => button("Mot de passe oublié")!.click());
+    expect(heading()).toHaveTextContent("Récupérer mon compte");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(password()).toHaveValue("");
   });
 });

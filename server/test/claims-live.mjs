@@ -180,6 +180,16 @@ await review(self.id, "approve", { status: 403 });
 assert.deepEqual(await state("0003", admin), { status: "pending" });
 assert.equal(await owns(admin, "0003"), false);
 
+// Only published announcements, not a shop action or draft, reach either
+// version of the public storefront API. The seeded posts share a timestamp.
+const listingPosts = place("0004") + "/posts";
+const expectedPosts = [
+  { id: fixture("0021"), title: "Actualité QA récente", body: "Deuxième publication." },
+  { id: fixture("0020"), title: "Actualité QA précédente", body: "Première publication." },
+];
+assert.deepEqual(await data(listingPosts), expectedPosts);
+assert.deepEqual(await data(listingPosts, { browser: true }), expectedPosts);
+
 const alreadyOwned = await data(place("0004"));
 assert.equal(alreadyOwned.claimable, false);
 assert.ok((await queue()).some(({ id, placeId }) => id === fixture("0011") && placeId === fixture("0004")));

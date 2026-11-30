@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Check, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ToastAction } from "@/components/ui/toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/useAuth";
@@ -10,6 +11,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useMerchantSubscription } from "@/hooks/useMerchantSubscription";
 import { PLANS, type PlanDefinition, type PlanKey } from "@/lib/billing";
 import { useToast } from "@/hooks/use-toast";
+import { readBillingSessionReply } from "@/lib/merchantBillingSession";
 import Seo from "@/components/Seo";
 import type { Tables } from "@/integrations/supabase/types";
 
@@ -75,18 +77,7 @@ const MerchantBillingPlans = () => {
         "create-merchant-checkout-session",
         { body: { business_id: selectedBizId, plan } }
       );
-      // FunctionsHttpError stashes the parsed body on `context`; try to recover it.
-      let payload = data as { url?: string; error?: string; message?: string } | null;
-      if (error && !payload) {
-        const ctx = (error as { context?: Response }).context;
-        if (ctx && typeof ctx.json === "function") {
-          try {
-            payload = await ctx.json();
-          } catch {
-            /* ignore */
-          }
-        }
-      }
+      const payload = await readBillingSessionReply(data, error);
       if (payload?.url) {
         window.location.href = payload.url;
         return;
@@ -127,6 +118,7 @@ const MerchantBillingPlans = () => {
           title: "Connexion requise",
           description: "Veuillez vous reconnecter.",
           variant: "destructive",
+          action: <ToastAction altText="Se reconnecter" onClick={() => navigate("/auth?role=merchant")}>Se reconnecter</ToastAction>,
         });
       } else {
         toast({
@@ -135,20 +127,12 @@ const MerchantBillingPlans = () => {
           variant: "destructive",
         });
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("provider_not_configured") || msg.includes("503")) {
-        toast({
-          title: "Bientôt disponible",
-          description: "Les paiements arrivent bientôt sur QMaps.",
-        });
-      } else {
-        toast({
-          title: "Erreur",
-          description: "Impossible de démarrer le paiement.",
-          variant: "destructive",
-        });
-      }
+    } catch {
+      toast({
+        title: "Erreur",
+        description: "Impossible de démarrer le paiement.",
+        variant: "destructive",
+      });
     } finally {
       setCheckoutLoading(null);
     }

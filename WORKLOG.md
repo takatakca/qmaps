@@ -1,3 +1,11 @@
+2026-11-30 | Codex | codex/qmaps-storefront-public-posts-kind | recette HTTP et Chromium réussie | séparer les annonces publiées du bouton d’action de la vitrine | vérifier la CI et conserver les brouillons invisibles
+
+2026-11-30 | Codex | codex/qmaps-billing-session-recovery | 38 tests ciblés réussis hors ligne | guider les marchands vers la reconnexion après un refus 401 et distinguer une panne de paiement | vérifier la CI sans appel au fournisseur
+
+2026-11-30 | Codex | codex/qmaps-account-recovery | 35 tests ciblés réussis | garder l’inscription et la récupération dans le bon formulaire, avec une requête à la fois | vérifier la révision web intégrée
+
+2026-11-30 | Codex | codex/qmaps-reliable-merchant-statistics | testé | empêcher le mélange entre périodes et distinguer les erreurs des vrais zéros | reproduire les réponses lentes, le changement de compte et la limite de l’historique
+
 2026-11-30 | Codex | codex/qmaps-connect-native-favourites | testé | ouvrir les vrais favoris de l’annuaire depuis Collections sans mélanger les comptes | vérifier le parcours invité et la CI
 
 2026-11-30 | Codex | codex/qmaps-merchant-real-notifications | 83 tests web ciblés réussis et lecture persistée sur PostgreSQL jetable | afficher les notifications réelles du compte marchand | vérifier la CI sans ajouter de producteurs ni déclencher de paiement
