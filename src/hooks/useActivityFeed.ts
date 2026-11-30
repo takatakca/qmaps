@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { getCurrentPosition } from "@/lib/geo";
+import { exampleListingTitle } from "@/lib/exampleListing";
 import type { ActivityFeedItem } from "@/lib/social";
 
 type FollowRow = { following_id: string };
@@ -105,7 +106,10 @@ export const useActivityFeed = () => {
       }));
 
       setFriendIds((((followsResult as { data?: FollowRow[] }).data) || []).map((row) => row.following_id));
-      setAllItems([...reviewItems, ...photoItems, ...businessItems].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)).slice(0, 40));
+      setAllItems([...reviewItems, ...photoItems, ...businessItems]
+        .filter((item) => !exampleListingTitle({ id: item.business_id, name: item.business_name }))
+        .sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at))
+        .slice(0, 40));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossible de charger l'activité.");
     } finally {

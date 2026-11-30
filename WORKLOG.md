@@ -1,3 +1,5 @@
+2026-11-30 | Codex | codex/qmaps-hide-demo-activity | constat public, tests ciblés réussis | retirer les fiches de démonstration du fil Activité sans masquer les vrais commerces | confirmer les contrôles sur main et la version web publiée
+
 2026-11-30 | Codex | codex/qmaps-pilot-pin-verifier | 28 tests hors ligne réussis, 15/15 correspondances avec le manifeste réel | distinguer le contrôle initial du pilote et la vérification explicite des épingles attestées | vérifier les deux domaines seulement après application opérateur du lot correspondant
 
 2026-11-30 | Codex | codex/qmaps-verified-map-pins → PR #84 | testé sur PostgreSQL et PostGIS jetables, synchronisé avec main, non appliqué | conserver l’opérateur réversible d’épingles et les vérifications de revendication et de lancement | relancer la CI sur la révision intégrée, puis vérifier l’aperçu opérateur avant tout changement en production
