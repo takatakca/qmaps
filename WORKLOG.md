@@ -1,3 +1,11 @@
+2026-11-30 | Codex | codex/qmaps-merchant-publish-lifecycle | recette ciblée réussie | empêcher le double envoi d’une actualité et conserver le brouillon en cas de refus | vérifier la CI sans publier de contenu en production
+
+2026-11-30 | Codex | codex/qmaps-sponsored-budget | 21 tests ciblés réussis, 3 régressions reproduites avant correction | conserver le montant indicatif exact dans les deux parcours de brouillon | vérifier la CI sans publication ni paiement
+
+2026-11-30 | Codex | codex/qmaps-admin-moderation | 23 tests ciblés réussis | recharger les signalements après un conflit ou un défaut de lecture sans répéter une décision | vérifier la révision web intégrée
+
+2026-11-30 | Codex | codex/qmaps-keep-photo-upload-intent | testé | retrouver l’ajout de média après connexion et garder les bons résultats lors d’une recherche rapide | tester le chargement de session, la destination locale et la reprise de recherche
+
 2026-11-30 | Codex | codex/qmaps-storefront-public-posts-kind | recette HTTP et Chromium réussie | séparer les annonces publiées du bouton d’action de la vitrine | vérifier la CI et conserver les brouillons invisibles
 
 2026-11-30 | Codex | codex/qmaps-billing-session-recovery | 38 tests ciblés réussis hors ligne | guider les marchands vers la reconnexion après un refus 401 et distinguer une panne de paiement | vérifier la CI sans appel au fournisseur

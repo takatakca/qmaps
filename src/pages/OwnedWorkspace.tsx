@@ -10,7 +10,7 @@ import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedReviews from "@/components/account/OwnedReviews";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Bookmark, Building2, Database, Users } from "lucide-react";
@@ -124,6 +124,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     [selected, setSelected] = useState<QmapsPlace | null>(initialPlace);
   const [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
+  const postSubmission = useRef(false);
   const list = useQuery<QmapsPlace[]>(tab === "merchant" ? merchantPlaceQuery(user.id) : {
     queryKey: ["qmaps-owned-places", user.id, tab, search] as const,
     queryFn: () => ownedApi<QmapsPlace[]>(
@@ -295,22 +296,32 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           )}
           {tab === "merchant" && (
             <form
+              key={"publication-" + selected.id}
               className="space-y-3"
+              aria-busy={busy}
               onSubmit={(e) => {
-                const d = form(e);
-                void act(
-                  () =>
-                    ownedApi("places/" + selected.id + "/posts", "POST", {
-                      title: d.get("title"),
-                      body: d.get("body"),
-                    }),
-                  "Actualité publiée",
-                );
+                e.preventDefault();
+                if (busy || postSubmission.current) return;
+                const submittedForm = e.currentTarget;
+                const data = new FormData(submittedForm);
+                const title = String(data.get("title") ?? "").trim();
+                const body = String(data.get("body") ?? "").trim();
+                if (!title || !body) {
+                  setNote("Indiquez un titre et un texte avant de publier.");
+                  return;
+                }
+                postSubmission.current = true;
+                void act(async () => {
+                  await ownedApi("places/" + selected.id + "/posts", "POST", { title, body });
+                  submittedForm.reset();
+                }, "Actualité publiée").finally(() => {
+                  postSubmission.current = false;
+                });
               }}
             >
               <h3 className="font-semibold">Nouvelle actualité</h3>
               <Label htmlFor="post-title">Titre</Label>
-              <Input id="post-title" name="title" maxLength={100} required />
+              <Input id="post-title" name="title" maxLength={100} required disabled={busy} />
               <Label htmlFor="post-body">Texte</Label>
               <textarea
                 id="post-body"
@@ -318,6 +329,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                 className="w-full rounded-md border p-2"
                 rows={3}
                 maxLength={2000}
+                disabled={busy}
                 required
               />
               <Button disabled={busy}>Publier</Button>

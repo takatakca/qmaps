@@ -18,19 +18,11 @@ import {
   saveMerchantBusinessId,
 } from "@/lib/merchantSelection";
 import { slugify } from "@/lib/seo";
+import { parseOptionalSponsoredBudgetCents, sponsoredBudgetError } from "@/lib/sponsoredBudget";
 
 const STEPS = ["Annonce", "Diffusion", "Vérification"] as const;
 const PLACEMENTS = { home: "Accueil QMAPS", city: "Page d’une ville" } as const;
 const currency = new Intl.NumberFormat("fr-CA", { style: "currency", currency: "CAD" });
-
-function dailyBudgetCents(value: string): number | null | undefined {
-  const text = value.trim();
-  if (!text) return null;
-  if (!/^\d{1,8}(?:[.,]\d{1,2})?$/.test(text)) return undefined;
-  const [dollars, cents = ""] = text.split(/[.,]/);
-  const amount = Number(dollars) * 100 + Number(cents.padEnd(2, "0"));
-  return amount > 0 && amount <= 2_147_483_647 ? amount : undefined;
-}
 
 const MerchantAds = () => {
   const { user, loading } = useAuth();
@@ -82,7 +74,7 @@ const AdDraftWizard = ({ user }: { user: { id: string } }) => {
   }, [user.id]);
 
   const targetCity = placement === "city" ? cityLabelFromSlug(slugify(city)) : "";
-  const budgetCents = dailyBudgetCents(budget);
+  const budgetCents = parseOptionalSponsoredBudgetCents(budget);
 
   const advance = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -101,7 +93,7 @@ const AdDraftWizard = ({ user }: { user: { id: string } }) => {
       setStep(1);
       setError(placement === "city" && !targetCity
         ? "Indiquez une ville pour choisir cet emplacement."
-        : "Indiquez un budget positif en dollars canadiens, ou laissez le champ vide.");
+        : sponsoredBudgetError);
       return;
     }
     if (step === 1) {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { ownedApi } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 export function PublicationTerms({ userId }: { userId: string }) {
   const query = useQuery({
@@ -81,6 +81,11 @@ export function PublisherModeration({ userId }: { userId: string }) {
       await query.refetch();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Traitement impossible");
+      if (e instanceof QmapsRequestError && e.status === 409) {
+        // Another decision may have closed the report. Read its current state; never replay the action.
+        setConfirm("");
+        await query.refetch();
+      }
     } finally {
       setBusy(false);
     }
@@ -93,7 +98,12 @@ export function PublisherModeration({ userId }: { userId: string }) {
       {query.isPending ? (
         <p>Chargement…</p>
       ) : query.isError ? (
-        <p role="alert">{query.error.message}</p>
+        <div className="space-y-2">
+          <p role="alert">{query.error.message}</p>
+          <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
+            Réessayer de charger les signalements
+          </Button>
+        </div>
       ) : query.data.length === 0 ? (
         <p>Aucun signalement ouvert.</p>
       ) : (

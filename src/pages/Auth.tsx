@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { clientAuthDestination } from "@/lib/clientAuthDestination";
 import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -15,7 +16,7 @@ type AuthRole = "client" | "merchant";
 const Auth = () => {
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const clientDestination = searchParams.get("next") === "review" ? "/add-review" : searchParams.get("next") === "console" ? "/console" : "/";
+  const clientDestination = clientAuthDestination(searchParams.get("next"));
   const isMerchantRoute = location.pathname.startsWith("/merchant") || searchParams.get("role") === "merchant";
 
   const [mode, setMode] = useState<AuthMode>(searchParams.get("mode") === "signup" ? "signup" : "login");

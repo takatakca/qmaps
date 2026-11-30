@@ -20,6 +20,7 @@ import {
   type SponsoredStatus,
 } from "@/lib/sponsored";
 import MerchantBottomNav from "@/components/MerchantBottomNav";
+import { parseOptionalSponsoredBudgetCents, sponsoredBudgetError } from "@/lib/sponsoredBudget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +36,7 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -97,12 +99,13 @@ const MerchantSponsored = () => {
   const [loadingBiz, setLoadingBiz] = useState(true);
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [budgetInvalid, setBudgetInvalid] = useState(false);
   const [form, setForm] = useState({
     headline: "",
     description: "",
     placement: "all" as SponsoredPlacement,
     target_city: "",
-    daily_budget_cents: "",
+    dailyBudget: "",
   });
 
   useEffect(() => {
@@ -129,6 +132,12 @@ const MerchantSponsored = () => {
 
   const handleCreate = async () => {
     if (!activeBusinessId) return;
+    const budgetCents = parseOptionalSponsoredBudgetCents(form.dailyBudget);
+    if (budgetCents === undefined) {
+      setBudgetInvalid(true);
+      return;
+    }
+    setBudgetInvalid(false);
     setSubmitting(true);
     try {
       await createDraft({
@@ -137,16 +146,14 @@ const MerchantSponsored = () => {
         headline: form.headline || undefined,
         description: form.description || undefined,
         target_city: form.target_city || null,
-        daily_budget_cents: form.daily_budget_cents
-          ? Math.round(parseFloat(form.daily_budget_cents) * 100)
-          : null,
+        daily_budget_cents: budgetCents,
       });
       setForm({
         headline: "",
         description: "",
         placement: "all",
         target_city: "",
-        daily_budget_cents: "",
+        dailyBudget: "",
       });
       setOpen(false);
       toast({ title: "Brouillon créé" });
@@ -208,6 +215,7 @@ const MerchantSponsored = () => {
                 <DialogContent>
                   <DialogHeader>
                     <DialogTitle>Nouvelle campagne</DialogTitle>
+                    <DialogDescription>Créez un brouillon sans paiement ni publication.</DialogDescription>
                   </DialogHeader>
                   <div className="space-y-3">
                     <div>
@@ -269,17 +277,24 @@ const MerchantSponsored = () => {
                       <Label htmlFor="budget">Budget quotidien CAD (optionnel)</Label>
                       <Input
                         id="budget"
-                        type="number"
-                        step="0.01"
-                        value={form.daily_budget_cents}
-                        onChange={(e) =>
-                          setForm({ ...form, daily_budget_cents: e.target.value })
-                        }
-                        placeholder="0.00"
+                        inputMode="decimal"
+                        value={form.dailyBudget}
+                        aria-invalid={budgetInvalid}
+                        aria-describedby={budgetInvalid ? "budget-help budget-error" : "budget-help"}
+                        onChange={(e) => {
+                          setForm({ ...form, dailyBudget: e.target.value });
+                          setBudgetInvalid(false);
+                        }}
+                        placeholder="12,50"
                       />
-                      <p className="text-[11px] text-muted-foreground mt-1">
+                      <p id="budget-help" className="text-[11px] text-muted-foreground mt-1">
                         Indicatif. Aucun prélèvement automatique pour le moment.
                       </p>
+                      {budgetInvalid && (
+                        <p id="budget-error" role="alert" className="text-xs text-destructive mt-1">
+                          {sponsoredBudgetError}
+                        </p>
+                      )}
                     </div>
                     <Button
                       className="w-full"
