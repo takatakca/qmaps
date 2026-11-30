@@ -1,5 +1,4 @@
 import { Link, useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
 import BottomNav from "@/components/BottomNav";
 import {
   Star, Camera, MapPin, MessageCircle, Bell, Activity,
@@ -16,7 +15,6 @@ const POPULAR_CATEGORIES = [
 ];
 
 const More = () => {
-  const { user } = useAuth();
   const navigate = useNavigate();
 
   const sections = [
@@ -30,7 +28,7 @@ const More = () => {
         { icon: MessageCircle, label: "Messages", action: () => navigate("/messages") },
         { icon: Bell, label: "Notifications", action: () => navigate("/notifications") },
         { icon: Activity, label: "Fil d'activité", action: () => navigate("/activity") },
-        { icon: Eye, label: "Récemment consultés" },
+        { icon: Eye, label: "Récemment consultés", action: () => navigate("/historique") },
       ],
     },
     {

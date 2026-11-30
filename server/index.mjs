@@ -42,7 +42,7 @@ const consoleClaimRoute = new RegExp(
   "i",
 );
 const moderationRoute = new RegExp(
-  "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove))?$",
+  "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove|preview))?$",
   "i",
 );
 const photoRoute = new RegExp(
@@ -54,6 +54,14 @@ const catalogue =
 function reply(res, status, value) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(value === undefined ? undefined : JSON.stringify(value));
+}
+function replyPhoto(res, value) {
+  res.writeHead(200, {
+    "Content-Type": value.mime,
+    "Content-Security-Policy": "default-src 'none'",
+    "Content-Length": value.data.length,
+  });
+  return res.end(value.data);
 }
 async function read(req, limit) {
   const chunks = [];
@@ -128,6 +136,10 @@ async function route(req, res) {
       ? url.pathname.replace("/v1/browser/", "/v1/")
       : url.pathname,
     method = req.method;
+  const moderation = moderationRoute.exec(path);
+  const photoOperation = moderation?.[2]?.toLowerCase();
+  const photoPreview = photoOperation === "preview";
+  if (photoPreview) res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
     return reply(res, release.sha === null ? 503 : 200, release);
   const cookieName = "__Host-qmaps_session";
@@ -251,7 +263,6 @@ async function route(req, res) {
   const directoryPlace = new RegExp("^/v1/directory/(" + uuid + ")$", "i").exec(path);
   if (method === "GET" && directoryPlace)
     return reply(res, 200, await scoped(id, db => directoryDetail(db, directoryPlace[1])));
-  const moderation = moderationRoute.exec(path);
   if (path === "/v1/me/publication-terms" && ["GET", "PUT"].includes(method)) {
     requireUser(id);
     if (method === "PUT" && (await body(req)).version !== termsVersion)
@@ -330,6 +341,7 @@ async function route(req, res) {
     listingReport
   ) {
     requireUser(id);
+    if (photoPreview) checkExpectedAccount(url.searchParams, id);
     const roles = await scoped(id, (db) =>
       db.query(
         "SELECT 1 FROM public.user_roles WHERE user_id=$1 AND role='admin'",
@@ -399,11 +411,22 @@ async function route(req, res) {
       throw new ApiError(404, "Introuvable");
     }
     if (moderation) {
+      if (photoPreview) {
+        if (method !== "GET") throw new ApiError(404, "Introuvable");
+        const value = first(await pool.query(
+          `SELECT m.mime,m.data FROM qmaps_private.media m WHERE m.id=$1
+           AND EXISTS (SELECT 1 FROM qmaps_private.gallery_reports r WHERE r.photo_id=m.id)`,
+          [moderation[1]],
+        ));
+        return replyPhoto(res, value);
+      }
       if (method === "GET" && !moderation[1]) {
         const flagged = await pool.query(
-          `SELECT r.photo_id AS id,b.name,count(*)::int AS reports
+          // A hidden listing may no longer be readable by the gateway role.
+          // Keep its report reviewable without granting access to its names.
+          `SELECT r.photo_id AS id,coalesce(b.name,'Fiche masquée') AS name,count(*)::int AS reports
            FROM qmaps_private.gallery_reports r JOIN qmaps_private.media m ON m.id=r.photo_id
-           JOIN public.businesses b ON b.id=m.business_id GROUP BY r.photo_id,b.name
+           LEFT JOIN public.businesses b ON b.id=m.business_id GROUP BY r.photo_id,b.name
            ORDER BY min(r.created_at),r.photo_id LIMIT 50`,
         );
         return reply(res, 200, flagged.rows);
@@ -422,7 +445,7 @@ async function route(req, res) {
             [moderation[1]],
           );
           first(reports);
-          if (moderation[2] === "remove")
+          if (photoOperation === "remove")
             await db.query("DELETE FROM qmaps_private.media WHERE id=$1", [
               moderation[1],
             ]);
@@ -490,6 +513,7 @@ async function route(req, res) {
   }
   if (path === "/v1/me/places" && method === "GET") {
     requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
     return reply(
       res,
       200,
@@ -577,12 +601,7 @@ async function route(req, res) {
         [photo[1]],
       ),
     );
-    res.writeHead(200, {
-      "Content-Type": value.mime,
-      "Content-Security-Policy": "default-src 'none'",
-      "Content-Length": value.data.length,
-    });
-    return res.end(value.data);
+    return replyPhoto(res, value);
   }
   const place = placeRoute.exec(path);
   if (!place) throw new ApiError(404, "Introuvable");

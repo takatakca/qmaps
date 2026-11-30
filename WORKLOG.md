@@ -1,3 +1,13 @@
+2026-11-30 | Codex | codex/qmaps-storefront-claim-handoff | recette PostgreSQL et web réussie | ouvrir la bonne fiche dans le gestionnaire après approbation | vérifier la CI et conserver le contrôle de propriété
+
+2026-11-30 | Codex | codex/qmaps-admin-flow | recette PostgreSQL et web réussie | conserver et contrôler les photos signalées sur les fiches masquées | vérifier la CI, le statut et les droits par rôle
+
+2026-11-30 | Codex | codex/qmaps-directory-preference-reconnect | testé sur PostgreSQL jetable | conserver l’ordre des consultations et prouver la persistance isolée après reconnexion | vérifier la CI de la révision exacte sans action de production
+
+2026-11-30 | Codex | codex/qmaps-shop-functional-fix | 26 tests de vitrine et contenu réussis, accès confirmé sur PostgreSQL jetable | afficher le vrai bouton d’action et son état pour le commerce sélectionné | vérifier la CI sans publication ni paiement de recette
+
+2026-11-30 | Codex | codex/qmaps-real-recent-history | testé en recette | ouvrir les consultations réelles depuis le menu Plus, avec lecture isolée par compte | vérifier la connexion, les états sans données et le basculement de compte
+
 2026-11-30 | Codex | codex/qmaps-verified-restaurant-categories | recette PostgreSQL et API réussie, non publié | classer les restaurants attestés sans modifier les catégories commerçant ni le retrait du catalogue | confirmer la CI de la révision exacte et l’aperçu opérateur sur le registre courant
 
 2026-11-30 | Codex | codex/qmaps-sponsored-drafts-reviewed-sitemap | tests ciblés réussis | enregistrer un brouillon de campagne réel sans le facturer et indexer les quinze fiches montréalaises qui ont été revues | confirmer les deux domaines et la navigation invitée

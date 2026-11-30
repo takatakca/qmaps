@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
-import { ownedListingReviewUrl, ownedMerchantUrl, ownedReviewUrl } from "@/lib/ownedRoutes";
+import { ownedListingManageUrl, ownedListingReviewUrl, ownedMerchantUrl, ownedReviewUrl } from "@/lib/ownedRoutes";
 
 vi.mock("@/components/account/OwnedLogin", () => ({
   default: ({ onReady }: { onReady: () => void }) => <button onClick={onReady}>Session de recette prête</button>,
@@ -16,18 +16,24 @@ vi.mock("@/components/account/OwnedReviews", () => ({
 }));
 
 const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+const ownedPlacesUrl = "/api/v1/browser/me/places?account=qa-owner";
+const ownerProfileUrl = "/api/v1/browser/places/" + placeId + "/profile?account=qa-owner";
+const ownedPlace = { id: placeId, name: "Commerce de recette", city: "Montréal" };
+type Place = { id: string; name: string; city: string };
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
 let signedIn: boolean;
 
-function apiMock(catalogue: { id: string; name: string; city: string }[] = []) {
+function apiMock(catalogue: Place[] = [], merchantPlaces: Place[] = []) {
   return vi.fn(async (input: string) => {
     const path = input.replace(/^\/api\/v1\/browser\//, "");
     if (path === "me") return signedIn
       ? Response.json({ id: "qa-owner", handle: "qa-owner", roles: ["user"] })
       : Response.json({ error: "Connexion requise" }, { status: 401 });
     if (path === "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+    if (input === ownedPlacesUrl) return Response.json(merchantPlaces);
+    if (input === ownerProfileUrl) return Response.json({ id: placeId, name: ownedPlace.name, description: null });
     if (path.startsWith("places?")) return Response.json(catalogue);
     if (path === "places/" + placeId) return Response.json({ id: placeId, name: "Commerce de recette", city: "Montréal" });
     if (path === "places/a9bf0001-0000-4000-8000-000000000001") return Response.json({
@@ -80,7 +86,7 @@ describe("entry to the owned merchant catalogue", () => {
 
     expect(host.querySelector('nav[aria-label="Espace QMAPS"] [aria-pressed="true"]')?.textContent).toBe("Mon commerce");
     expect(host.querySelector("summary")?.textContent?.trim()).toBe("Créer ma fiche");
-    expect(fetchOwned.mock.calls.map(([url]) => url)).toContain("/api/v1/browser/me/places");
+    expect(fetchOwned.mock.calls.map(([url]) => url)).toContain(ownedPlacesUrl);
     expect(fetchOwned.mock.calls.some(([url]) => url.startsWith("/api/v1/browser/places?"))).toBe(false);
   });
 
@@ -93,7 +99,46 @@ describe("entry to the owned merchant catalogue", () => {
 
     expect(host.querySelector("h2")?.textContent).toBe("Commerce de recette");
     expect(fetchOwned.mock.calls.map(([url]) => url)).toContain("/api/v1/browser/places/" + placeId);
-    expect(fetchOwned.mock.calls.map(([url]) => url)).not.toContain("/api/v1/browser/me/places");
+    expect(fetchOwned.mock.calls.map(([url]) => url)).not.toContain(ownedPlacesUrl);
+  });
+
+  it("keeps the exact management intent through login and validates ownership first", async () => {
+    const fetchOwned = apiMock([], [ownedPlace]);
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId.toUpperCase()));
+    expect(host).toHaveTextContent("Connectez-vous avec le compte QMAPS qui gère cette fiche.");
+    expect(fetchOwned.mock.calls.map(([url]) => url)).toEqual(["/api/v1/browser/me"]);
+
+    signedIn = true;
+    await act(async () => Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Session de recette prête")?.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
+    const paths = fetchOwned.mock.calls.map(([url]) => url);
+    expect(paths.indexOf(ownedPlacesUrl)).toBeGreaterThanOrEqual(0);
+    expect(paths.indexOf(ownerProfileUrl)).toBeGreaterThan(paths.indexOf(ownedPlacesUrl));
+    expect(paths).not.toContain("/api/v1/browser/places/" + placeId);
+  });
+
+  it("refuses a forged management link without leaking the guest or legacy detail", async () => {
+    signedIn = true;
+    const fetchOwned = apiMock([], [{ id: "00000000-0000-4000-8000-000000000012", name: "Autre fiche", city: "Laval" }]);
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer."));
+    expect(host.querySelector(`a[href="${ownedMerchantUrl}"]`)).toHaveTextContent("Voir mes commerces");
+    expect(host.querySelector("#owned-profile-name")).toBeNull();
+    expect(fetchOwned.mock.calls.map(([url]) => url)).toContain(ownedPlacesUrl);
+    expect(fetchOwned.mock.calls.some(([url]) => url.includes("/places/" + placeId))).toBe(false);
+  });
+
+  it("rechecks stale cached ownership before making any editor request", async () => {
+    signedIn = true;
+    cache.setQueryData(["qmaps-owned-places", "qa-owner", "merchant"], [ownedPlace]);
+    const fetchOwned = apiMock();
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer."));
+    expect(fetchOwned.mock.calls.map(([url]) => url)).toContain(ownedPlacesUrl);
+    expect(fetchOwned.mock.calls.map(([url]) => url)).not.toContain(ownerProfileUrl);
   });
 
   it("leaves the ordinary account entry on discovery", async () => {

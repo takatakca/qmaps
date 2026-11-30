@@ -90,6 +90,7 @@ const EditProfile = lazy(() => import("./pages/EditProfile"));
 const Talk = lazy(() => import("./pages/Talk"));
 const MyActivity = lazy(() => import("./pages/MyActivity"));
 const More = lazy(() => import("./pages/More"));
+const RecentDirectory = lazy(() => import("./pages/RecentDirectory"));
 const MyLocations = lazy(() => import("./pages/settings/MyLocations"));
 const EmailNotifications = lazy(() => import("./pages/settings/EmailNotifications"));
 const LocationServices = lazy(() => import("./pages/settings/LocationServices"));
@@ -153,6 +154,7 @@ const App = () => (
               <Route path="/projects/new" element={<Projects />} />
               <Route path="/projects/:id" element={<ProjectDetail />} />
               <Route path="/more" element={<More />} />
+              <Route path="/historique" element={<RecentDirectory />} />
               <Route path="/notifications" element={<Notifications />} />
               <Route path="/add-business" element={<AddBusiness />} />
               <Route path="/add-review" element={<AddReview />} />

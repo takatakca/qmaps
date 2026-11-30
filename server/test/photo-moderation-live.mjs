@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+
+const api = new URL(process.env.QMAPS_TEST_ORIGIN || "http://127.0.0.1:3102");
+assert.ok(["127.0.0.1", "localhost"].includes(api.hostname), "Disposable local API required");
+const adminToken = process.env.QMAPS_TEST_PHOTO_ADMIN_TOKEN;
+assert.match(adminToken ?? "", /^[A-Za-z0-9_-]{43}$/, "Disposable admin fixture required");
+
+async function request(path, { method = "GET", token, json, image, status = 200 } = {}) {
+  const headers = {
+    ...(token && (path.startsWith("/v1/browser/")
+      ? { Cookie: "__Host-qmaps_session=" + token } : { Authorization: "Bearer " + token })),
+    ...(json && { "Content-Type": "application/json" }),
+    ...(image && { "Content-Type": "image/png" }),
+  };
+  const response = await fetch(new URL(path, api), {
+    method, headers, body: image ?? (json ? JSON.stringify(json) : undefined), redirect: "error",
+  });
+  assert.equal(response.status, status, `${method} ${path}`);
+  return response;
+}
+
+const sessions = [];
+const register = async () => {
+  const member = await (await request("/v1/accounts/register", {
+    method: "POST", status: 201,
+    json: { handle: "qa-photo-" + randomBytes(6).toString("hex"), password: randomBytes(24).toString("base64url") },
+  })).json();
+  sessions.push(member.token);
+  const terms = await (await request("/v1/me/publication-terms", { token: member.token })).json();
+  await request("/v1/me/publication-terms", { token: member.token, method: "PUT", json: { version: terms.version } });
+  return member;
+};
+
+try {
+  const admin = await (await request("/v1/browser/me", { token: adminToken })).json();
+  assert.ok(admin.roles.includes("admin"));
+  const owner = await register(), visitor = await register();
+  const place = await (await request("/v1/places", {
+    method: "POST", token: owner.token, status: 201,
+    json: { name: "Commerce de modération de recette", city: "Montréal", address: "1 rue Fictive" },
+  })).json();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5+sAAAAASUVORK5CYII=", "base64");
+  const { id } = await (await request(`/v1/places/${place.id}/photos`, {
+    method: "POST", token: owner.token, image: png, status: 201,
+  })).json();
+  const photo = `/v1/photos/${id}`;
+  const preview = `/v1/browser/console/photo-reports/${id}/preview`;
+  const account = `?account=${admin.id}`;
+  assert.deepEqual(Buffer.from(await (await request(photo)).arrayBuffer()), png);
+  await request(preview + account, { token: adminToken, status: 404 });
+  await request(photo + "/report", { method: "POST", token: visitor.token, status: 204 });
+  await request(`/v1/places/${place.id}/report`, {
+    method: "POST", token: visitor.token, status: 204,
+    json: { subject: "business", details: "Signalement de recette sur une fiche jetable." },
+  });
+  const report = (await (await request("/v1/console/listing-reports", { token: adminToken })).json())
+    .find(item => item.target_id === place.id);
+  assert.ok(report);
+  await request(`/v1/console/listing-reports/${report.id}/hide`, { method: "POST", token: adminToken, status: 204 });
+  const queue = await (await request("/v1/console/photo-reports", { token: adminToken })).json();
+  assert.deepEqual(queue.find(item => item.id === id), { id, name: "Fiche masquée", reports: 1 });
+  await request(photo, { status: 404 });
+
+  const anonymous = await request(preview, { status: 401 });
+  assert.equal(anonymous.headers.get("cache-control"), "private, no-store");
+  await request(preview + `?account=${visitor.user_id}`, { token: visitor.token, status: 403 });
+  await request(preview + `?account=${visitor.user_id}`, { token: adminToken, status: 409 });
+  await request(`/v1/console/photo-reports/${id}/PREVIEW`, { method: "POST", token: adminToken, status: 404 });
+  const image = await request(preview + account, { token: adminToken });
+  assert.equal(image.headers.get("content-type"), "image/png");
+  assert.equal(image.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+
+  await request(`/v1/console/photo-reports/${id}/dismiss`, { method: "POST", token: adminToken, status: 204 });
+  await request(preview + account, { token: adminToken, status: 404 });
+  await request(photo, { status: 404 });
+  await request(photo, { method: "DELETE", token: owner.token, status: 204 });
+  console.log("Reported photo preview verified with a hidden listing and a disposable QMAPS administrator");
+} finally {
+  for (const token of sessions) await request("/v1/accounts/logout", { method: "POST", token, status: 204 });
+}
