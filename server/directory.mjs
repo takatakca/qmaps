@@ -5,16 +5,17 @@ import { matchesDirectoryOpen, matchesDirectoryServices, quebecSearchTime, servi
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const visible = `b.is_active AND b.status IN ('open', 'temporarily_closed', 'seasonal')
   AND public.qmaps_can_see_publisher(b.owner_user_id)`;
+export const directoryCategoryProjection = `coalesce((
+    SELECT json_agg(json_build_object('categories', json_build_object(
+      'id', c.id, 'name', c.name, 'slug', c.slug)) ORDER BY c.sort_order, c.name, c.id)
+    FROM public.qmaps_effective_directory_categories bc JOIN public.categories c ON c.id = bc.category_id
+    WHERE bc.business_id = b.id AND c.is_active
+  ), '[]'::json) AS business_categories`;
 const columns = `b.id, b.name, b.city, b.address, b.description, b.phone, b.website,
   b.latitude, b.longitude, b.avg_rating::float8 AS avg_rating, b.reviews_count,
   b.price_level, b.is_open, b.status, b.hours, b.hours_json, b.special_hours,
   b.amenities, b.attributes, b.image_url, b.photos, b.is_claimed, b.created_at,
-  coalesce((
-    SELECT json_agg(json_build_object('categories', json_build_object(
-      'id', c.id, 'name', c.name, 'slug', c.slug)) ORDER BY c.sort_order, c.name, c.id)
-    FROM public.business_categories bc JOIN public.categories c ON c.id = bc.category_id
-    WHERE bc.business_id = b.id AND c.is_active
-  ), '[]'::json) AS business_categories`;
+  ${directoryCategoryProjection}`;
 
 function cursor(params) {
   const after = params.get("after");
@@ -85,7 +86,7 @@ export async function directorySearch(db, params) {
       AND ($3::int[] = '{}' OR b.price_level = ANY($3::int[]))
       AND ($4::float8 IS NULL OR b.avg_rating >= $4::float8)
       AND ($5 = '' OR EXISTS (
-        SELECT 1 FROM public.business_categories bc
+        SELECT 1 FROM public.qmaps_effective_directory_categories bc
         JOIN public.categories c ON c.id = bc.category_id AND c.is_active
         JOIN public.categories chosen ON chosen.slug = $5 AND chosen.is_active
         WHERE bc.business_id = b.id AND (c.id = chosen.id OR c.parent_id = chosen.id)))
@@ -93,7 +94,7 @@ export async function directorySearch(db, params) {
         OR strpos(lower(unaccent(b.city)), lower(unaccent($6))) > 0
         OR strpos(lower(unaccent(coalesce(b.description, ''))), lower(unaccent($6))) > 0
         OR ($5 = '' AND EXISTS (
-          SELECT 1 FROM public.business_categories bc JOIN public.categories c ON c.id = bc.category_id AND c.is_active
+          SELECT 1 FROM public.qmaps_effective_directory_categories bc JOIN public.categories c ON c.id = bc.category_id AND c.is_active
           WHERE bc.business_id = b.id AND (c.id = ANY($7::uuid[]) OR c.parent_id = ANY($7::uuid[])))))
     ORDER BY CASE WHEN $9::boolean THEN b.avg_rating END DESC NULLS LAST, b.id LIMIT $8`,
     [city, cursor(params), prices.map(Number), rating === null ? null : Number(rating),
@@ -225,7 +226,7 @@ export async function directoryResults(db, params, viewer) {
   if (search.prices.length) where.push(`b.price_level = ANY(${arg(search.prices)}::int[])`);
   if (search.rating !== null) where.push(`b.avg_rating >= ${arg(search.rating)}::numeric`);
   if (search.category) where.push(`EXISTS (
-    SELECT 1 FROM public.business_categories bc
+    SELECT 1 FROM public.qmaps_effective_directory_categories bc
       JOIN public.categories c ON c.id = bc.category_id AND c.is_active
       JOIN public.categories chosen ON chosen.slug = ${arg(search.category)} AND chosen.is_active
     WHERE bc.business_id = b.id AND (c.id = chosen.id OR c.parent_id = chosen.id))`);
@@ -233,7 +234,7 @@ export async function directoryResults(db, params, viewer) {
     const q = arg(search.name);
     const matchIds = search.matches.length ? arg(search.matches) : null;
     const matches = matchIds ? `OR EXISTS (
-      SELECT 1 FROM public.business_categories bc
+      SELECT 1 FROM public.qmaps_effective_directory_categories bc
         JOIN public.categories c ON c.id = bc.category_id AND c.is_active
       WHERE bc.business_id = b.id AND
         (c.id = ANY(${matchIds}::uuid[]) OR c.parent_id = ANY(${matchIds}::uuid[])))` : "";
@@ -294,7 +295,7 @@ export async function directoryPreferences(db, userId) {
       ORDER BY viewed_at DESC, business_id LIMIT 25
     )
     SELECT b.id, b.city, false AS dismissed, ARRAY(
-      SELECT c.id FROM public.business_categories bc
+      SELECT c.id FROM public.qmaps_effective_directory_categories bc
       JOIN public.categories c ON c.id = bc.category_id AND c.is_active
       WHERE bc.business_id = b.id ORDER BY c.id
     ) AS category_ids

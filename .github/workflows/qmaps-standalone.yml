@@ -42,7 +42,7 @@ jobs:
           # Clone the initialized schema without requiring active API connections to close.
           compose exec -T qmaps-db sh -ec '
             archive=$(mktemp)
-            trap '\''rm -f "$archive"; dropdb -U postgres --if-exists qmaps_flexs_stage_test; dropdb -U postgres --if-exists qmaps_verified_map_pins_test'\'' EXIT
+            trap '\''rm -f "$archive"; dropdb -U postgres --if-exists qmaps_flexs_stage_test; dropdb -U postgres --if-exists qmaps_verified_map_pins_test; dropdb -U postgres --if-exists qmaps_category_overlay_test'\'' EXIT
             createdb -U postgres qmaps_flexs_stage_test
             pg_dump -U postgres --format=custom -f "$archive" qmaps
             pg_restore -U postgres --exit-on-error -d qmaps_flexs_stage_test "$archive"
@@ -51,7 +51,10 @@ jobs:
             PGDATABASE=qmaps_flexs_stage_test PGUSER=postgres sh /opt/qmaps/server/test/flexs-basic-directory.sh
             createdb -U postgres qmaps_verified_map_pins_test
             pg_restore -U postgres --exit-on-error -d qmaps_verified_map_pins_test "$archive"
-            PGDATABASE=qmaps_verified_map_pins_test PGUSER=postgres sh /opt/qmaps/server/test/verified-map-pins.sh'
+            PGDATABASE=qmaps_verified_map_pins_test PGUSER=postgres sh /opt/qmaps/server/test/verified-map-pins.sh
+            createdb -U postgres qmaps_category_overlay_test
+            pg_restore -U postgres --exit-on-error -d qmaps_category_overlay_test "$archive"
+            PGDATABASE=qmaps_category_overlay_test PGUSER=postgres sh /opt/qmaps/server/test/verified-restaurant-categories.sh'
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/directory-results.sql
           node --test server/test/directory-result-filters.mjs server/test/directory-recommended-index.mjs server/test/release.mjs server/test/directory-credit.mjs
           QMAPS_TEST_RESULTS_FIXTURE=1 node server/test/live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }

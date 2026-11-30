@@ -87,6 +87,8 @@ assert.deepEqual([...firstPage.items, ...lastPage.items], montreal.items);
 assert.equal(lastPage.next, null);
 const bistro = montreal.items.find(row => row.name.includes("Bistro"));
 const restaurant = bistro.business_categories.find(link => link.categories.slug === "restaurants").categories;
+const publicBistro = await request("/v1/browser/places/" + bistro.id);
+assert.ok(publicBistro.business_categories.some(link => link.categories.id === restaurant.id));
 assert.equal((await request("/v1/directory?category=restaurants&city=Laval")).items.length, 0);
 assert.equal((await request("/v1/directory?city=Montreal&price=2&category=restaurants")).items[0].id, bistro.id);
 assert.equal((await request("/v1/directory?q=tables&match=" + restaurant.id)).items.length, 2);

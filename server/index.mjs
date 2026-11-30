@@ -1,5 +1,5 @@
 import {
-  directoryCategories, directoryDetail, directoryNearby, directoryPreferences,
+  directoryCategories, directoryCategoryProjection, directoryDetail, directoryNearby, directoryPreferences,
   directoryResults, directorySearch, saveDirectoryPreference,
 } from "./directory.mjs";
 import {
@@ -623,8 +623,9 @@ async function route(req, res) {
     const { directory_import, ...place } = first(await scoped(id, (db) => db.query(
       `SELECT ${catalogue}, owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
           owner_user_id IS NULL AND NOT is_claimed AND NOT public.qmaps_is_demo_place(id,name) AS claimable,
-          attributes->'qmaps_directory_import' AS directory_import
-      FROM public.businesses WHERE id=$1 AND is_active AND public.qmaps_can_see_publisher(owner_user_id)`,
+          attributes->'qmaps_directory_import' AS directory_import,
+          ${directoryCategoryProjection}
+      FROM public.businesses b WHERE b.id=$1 AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)`,
       [business],
     )));
     const provenance = publicDirectoryImport(directory_import);
