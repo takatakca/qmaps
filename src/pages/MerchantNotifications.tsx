@@ -1,90 +1,113 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { Link, Navigate } from "react-router-dom";
+import { Bell, CheckCheck } from "lucide-react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
-import { useNavigate } from "react-router-dom";
 import MerchantBottomNav from "@/components/MerchantBottomNav";
-import {
-  ArrowLeft, Bell, Star, MessageSquare, Megaphone, CreditCard,
-  ShieldCheck, Sparkles, CheckCheck
-} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import MvpPreviewBadge from "@/components/common/MvpPreviewBadge";
+import { useAuth } from "@/hooks/useAuth";
+import { useNotifications } from "@/hooks/useNotifications";
+import { formatRelativeTime } from "@/lib/social";
 
-// MVP STAGED DATA — NOT WIRED TO BACKEND
-// The `notifications` table exists but is not yet populated by server events.
-// These items are sample placeholders so merchants can preview the UX shape.
-// Replace with `useNotifications()` once notification producers are live.
-const mockNotifications = [
-  { id: "1", icon: Star, title: "Nouvel avis reçu", desc: "Un client a laissé un avis 5 étoiles sur votre entreprise.", time: "Il y a 2h", read: false, route: "/merchant" },
-  { id: "2", icon: MessageSquare, title: "Nouveau message", desc: "Vous avez reçu une demande d'un client potentiel.", time: "Il y a 5h", read: false, route: "/merchant/messages" },
-  { id: "3", icon: Megaphone, title: "Campagne terminée", desc: "Votre campagne Boost Local est terminée. Consultez les résultats.", time: "Hier", read: true, route: "/merchant/optimization" },
-  { id: "4", icon: CreditCard, title: "Paiement confirmé", desc: "Votre paiement de CA$12.00 a été traité avec succès.", time: "Il y a 3 jours", read: true, route: "/merchant/billing" },
-  { id: "5", icon: ShieldCheck, title: "Profil vérifié", desc: "Votre entreprise a été vérifiée avec succès.", time: "Il y a 1 sem.", read: true, route: "/merchant/marketplace" },
-];
+const merchantDestinations = new Set([
+  "/merchant",
+  "/merchant?tab=reviews",
+  "/merchant/messages",
+  "/merchant/leads",
+  "/merchant/optimization",
+  "/merchant/sponsored",
+  "/merchant/billing",
+  "/merchant/marketplace",
+]);
 
-const MerchantNotifications = () => {
-  const navigate = useNavigate();
-  const [notifications, setNotifications] = useState(mockNotifications);
+const MerchantNotificationInbox = () => {
+  const { notifications, loading, error, refresh, markAsRead, markAllRead } = useNotifications();
+  const [busy, setBusy] = useState(false);
+  const [writeFailed, setWriteFailed] = useState(false);
+  const inFlight = useRef(false);
+  const unreadCount = notifications.filter(item => !item.is_read).length;
 
-  const unreadCount = notifications.filter(n => !n.read).length;
-
-  const markAsRead = (id: string) => {
-    setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
-  };
-
-  const markAllRead = () => {
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+  const confirmRead = async (id?: string) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setWriteFailed(false);
+    try {
+      const confirmed = id === undefined ? await markAllRead() : await markAsRead(id);
+      setWriteFailed(!confirmed);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
-      {/* Header */}
-      <MerchantPageHeader title="Notifications" subtitle={unreadCount > 0 ? `${unreadCount} non lue(s)` : "Tout est à jour"} right={<>
-        {unreadCount > 0 && (
-          <button onClick={markAllRead} className="flex items-center gap-1 text-xs text-primary font-medium">
-            <CheckCheck size={14} /> Tout lire
-          </button>
+    <main className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
+      <MerchantPageHeader
+        title="Notifications"
+        subtitle={loading || error ? undefined : unreadCount === 1 ? "1 non lue" : `${unreadCount} non lues`}
+        right={!loading && !error && unreadCount > 0 && (
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void confirmRead()}>
+            <CheckCheck size={14} aria-hidden="true" />
+            Tout marquer comme lu
+          </Button>
         )}
-      </>} />
+      />
 
-      {/* MVP staging notice */}
-      <div className="px-4 pt-3">
-        <MvpPreviewBadge
-          description="Les notifications temps réel (nouveaux avis, messages, paiements) seront branchées dans une prochaine mise à jour. Les compteurs de badges, eux, sont déjà en direct."
-        />
-      </div>
-
-      {/* Notifications list */}
-      <div className="divide-y divide-border">
-        {notifications.length === 0 && (
-          <div className="text-center py-20">
-            <Bell size={40} className="mx-auto text-muted-foreground mb-3" />
-            <p className="text-muted-foreground">Aucune notification</p>
-          </div>
-        )}
-        {notifications.map(n => (
-          <button
-            key={n.id}
-            className={`w-full flex items-start gap-3 p-4 hover:bg-accent/30 transition-colors text-left ${!n.read ? "bg-primary/5" : ""}`}
-            onClick={() => { markAsRead(n.id); navigate(n.route); }}
-          >
-            <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${!n.read ? "bg-primary/10" : "bg-muted"}`}>
-              <n.icon size={20} className={!n.read ? "text-primary" : "text-muted-foreground"} />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className={`text-sm ${!n.read ? "font-semibold text-foreground" : "text-foreground"}`}>{n.title}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">{n.desc}</p>
-            </div>
-            <div className="flex flex-col items-end gap-1 shrink-0">
-              <span className="text-[10px] text-muted-foreground whitespace-nowrap">{n.time}</span>
-              {!n.read && <div className="w-2 h-2 rounded-full bg-primary" />}
-            </div>
-          </button>
-        ))}
-      </div>
-
+      {writeFailed && (
+        <p role="alert" className="px-4 py-3 text-sm text-destructive">
+          Impossible de confirmer la lecture. Réessayez.
+        </p>
+      )}
+      {loading ? (
+        <p role="status" className="py-12 text-center text-sm text-muted-foreground">Chargement des notifications…</p>
+      ) : error ? (
+        <div className="space-y-3 px-4 py-12 text-center">
+          <p role="alert">Impossible de charger les notifications.</p>
+          <Button type="button" variant="outline" onClick={() => void refresh()}>Réessayer</Button>
+        </div>
+      ) : notifications.length === 0 ? (
+        <div className="text-center py-20">
+          <Bell size={40} aria-hidden="true" className="mx-auto text-muted-foreground mb-3" />
+          <p className="text-muted-foreground">Aucune notification</p>
+        </div>
+      ) : (
+        <ul className="divide-y divide-border">
+          {notifications.map(item => (
+            <li key={item.id} className={`flex items-start gap-3 p-4 ${item.is_read ? "" : "bg-primary/5"}`}>
+              <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${item.is_read ? "bg-muted" : "bg-primary/10"}`}>
+                <Bell size={20} aria-hidden="true" className={item.is_read ? "text-muted-foreground" : "text-primary"} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className={`text-sm break-words ${item.is_read ? "" : "font-semibold"}`}>{item.title}</h2>
+                <p className="text-xs text-muted-foreground mt-0.5 whitespace-pre-line break-words">{item.body}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                  {!item.is_read && (
+                    <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void confirmRead(item.id)}>
+                      Marquer comme lue
+                    </Button>
+                  )}
+                  {item.link && merchantDestinations.has(item.link) && (
+                    <Link to={item.link} className="text-primary underline">Ouvrir</Link>
+                  )}
+                </div>
+              </div>
+              <time dateTime={item.created_at} className="text-xs text-muted-foreground whitespace-nowrap shrink-0">
+                {formatRelativeTime(item.created_at)}
+              </time>
+            </li>
+          ))}
+        </ul>
+      )}
       <MerchantBottomNav />
-    </div>
+    </main>
   );
+};
+
+const MerchantNotifications = () => {
+  const { user, loading } = useAuth();
+  if (loading) return <p role="status" className="py-12 text-center">Chargement de la session…</p>;
+  if (!user) return <Navigate to="/auth?role=merchant" replace />;
+  return <MerchantNotificationInbox key={user.id} />;
 };
 
 export default MerchantNotifications;
