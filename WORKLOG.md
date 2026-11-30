@@ -1,3 +1,5 @@
+2026-11-29 | Codex | codex/qmaps-flexs-paged-search-ready | testé en local, non publié | reporter le candidat de recherche paginée #60 sans rouvrir sa PR | attendre le SHA API et deux pages distinctes sur les domaines
+
 2026-11-29 | Codex | codex/qmaps-flexs-bulk-promotion | SQL validé sur PostgreSQL embarqué, non publié | publier par famille le catalogue FLEXS de base et retirer uniquement les fiches du lot | vérifier la recette PostgreSQL/PostGIS et la parité avant toute publication autorisée
 
 2026-11-29 | Codex | codex/qmaps-flexs-api-credits | tests unitaires réussis | projeter les crédits des sept sources sans métadonnées privées, 155 634 références compatibles | exécuter la recette API PostgreSQL en CI
