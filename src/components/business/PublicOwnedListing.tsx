@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import BottomNav from "@/components/BottomNav";
 import Seo from "@/components/Seo";
@@ -6,7 +7,9 @@ import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import PublicPlacePosts from "@/components/business/PublicPlacePosts";
 import { Button } from "@/components/ui/button";
-import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
+import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
+import { directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
+import { loadPublicPlace, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
 import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
@@ -21,6 +24,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const [loaded, setLoaded] = useState<{ id: string; result: Result } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const preview = useId();
+  const cache = useQueryClient();
   useEffect(() => {
     const request = new AbortController();
     setLoaded(null);
@@ -32,6 +36,20 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
     return () => request.abort();
   }, [id, attempt]);
   const result = loaded?.id === id ? loaded.result : null;
+  const viewedId = result && "place" in result && result.credentials === "same-origin"
+    && result.place.id === id && !exampleListingTitle(result.place) ? id : null;
+  useEffect(() => {
+    if (!viewedId) return;
+    const request = new AbortController();
+    const { signal } = request;
+    // Verify the current browser session instead of reusing a cached account from a card.
+    void currentDirectoryAccount(signal).then(async accountId => {
+      if (!accountId || signal.aborted) return;
+      await ownedApi("me/directory-preferences/" + encodeURIComponent(viewedId), "PUT", { action: "view", accountId }, signal);
+      if (!signal.aborted) await cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, accountId] });
+    }).catch(() => { /* History must not interrupt viewing a public listing. */ });
+    return () => request.abort();
+  }, [viewedId, cache]);
   if (!result) return <main className="mx-auto max-w-lg p-5" aria-busy="true">Chargement de la fiche…</main>;
   if ("missing" in result) {
     const unavailable = legacyUnavailable || !result.missing;

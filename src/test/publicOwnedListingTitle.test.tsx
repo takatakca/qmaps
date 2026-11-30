@@ -1,5 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PublicOwnedListing from "@/components/business/PublicOwnedListing";
@@ -14,6 +15,8 @@ vi.mock("@/components/account/OwnedReviews", () => ({
 
 let host: HTMLElement;
 let root: Root;
+let cache: QueryClient;
+const accountPath = "/api/v1/browser/me";
 const municipalSource = "https://www.donneesquebec.ca/recherche/dataset/vmtl-etablissements-alimentaires";
 const ccByLicense = "https://creativecommons.org/licenses/by/4.0/deed.fr";
 const municipalImport = {
@@ -30,18 +33,24 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
+  cache = new QueryClient();
 });
 
 afterEach(() => {
   act(() => root.unmount());
+  cache.clear();
   host.remove();
   vi.unstubAllGlobals();
 });
 
 async function showPlace(id: string) {
-  await act(async () => root.render(<MemoryRouter>
+  const fetchPlace = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, options: RequestInit) => url === accountPath
+    ? Promise.resolve(Response.json({ error: "Connexion requise" }, { status: 401 }))
+    : fetchPlace(url, options));
+  await act(async () => root.render(<QueryClientProvider client={cache}><MemoryRouter>
     <PublicOwnedListing id={id} legacyUnavailable={false} retryLegacy={vi.fn()} />
-  </MemoryRouter>));
+  </MemoryRouter></QueryClientProvider>));
 }
 
 describe("public QMAPS detail", () => {

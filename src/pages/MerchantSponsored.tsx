@@ -126,6 +126,8 @@ const MerchantSponsored = () => {
   const {
     campaigns,
     loading,
+    error: campaignError,
+    refresh: refreshCampaigns,
     createDraft,
     submitForReview,
   } = useSponsoredCampaigns(activeBusinessId);
@@ -309,7 +311,14 @@ const MerchantSponsored = () => {
             </div>
 
             {loading ? (
-              <p className="text-sm text-muted-foreground">Chargement...</p>
+              <p role="status" className="text-sm text-muted-foreground">Chargement des campagnes…</p>
+            ) : campaignError ? (
+              <div className="space-y-2 rounded-xl border border-destructive/40 p-4">
+                <p role="alert" className="text-sm text-destructive">Impossible de charger les campagnes.</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => void refreshCampaigns()}>
+                  Réessayer
+                </Button>
+              </div>
             ) : campaigns.length === 0 ? (
               <div className="bg-muted/50 rounded-xl p-8 text-center">
                 <Sparkles size={28} className="mx-auto text-primary mb-3" />

@@ -12,8 +12,8 @@
 //  10. Cancel subscription in Stripe portal — verify cancel_at_period_end + status
 import { useEffect, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
-import { useNavigate } from "react-router-dom";
-import { ArrowLeft, CreditCard, Smartphone, Phone, HelpCircle, ExternalLink, Sparkles, ChevronRight, Loader2 } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { ArrowLeft, CreditCard, Smartphone, Mail, HelpCircle, ExternalLink, Sparkles, ChevronRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ToastAction } from "@/components/ui/toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -304,18 +304,15 @@ const MerchantBilling = () => {
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <p className="text-muted-foreground">
-              Les représentants du service client sont disponibles de 8h00 à 21h00 HE.
+              Pour une question de facturation, écrivez à business@qmaps.ca.
+              Le lien ouvre un brouillon dans votre messagerie. Aucun courriel n’est envoyé automatiquement.
             </p>
-            <button className="flex items-center gap-2 text-primary font-semibold hover:underline">
-              <HelpCircle size={16} /> Signaler un problème
-            </button>
-            <button className="flex items-center gap-2 text-primary font-semibold hover:underline">
-              <HelpCircle size={16} /> Centre d'aide
-            </button>
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <Phone size={16} />
-              <span>Appelez le (877) 767-9357</span>
-            </div>
+            <a href="mailto:business@qmaps.ca?subject=Facturation%20QMAPS" className="flex items-center gap-2 text-primary font-semibold hover:underline">
+              <Mail size={16} aria-hidden="true" /> Signaler un problème de facturation
+            </a>
+            <Link to="/support" className="flex items-center gap-2 text-primary font-semibold hover:underline">
+              <HelpCircle size={16} aria-hidden="true" /> Centre d’aide
+            </Link>
           </CardContent>
         </Card>
 
