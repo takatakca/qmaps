@@ -12,7 +12,7 @@
 //  10. Cancel subscription in Stripe portal — verify cancel_at_period_end + status
 import { useEffect, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CreditCard, Smartphone, Mail, HelpCircle, ExternalLink, Sparkles, ChevronRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ToastAction } from "@/components/ui/toast";
@@ -30,6 +30,7 @@ import type { Tables } from "@/integrations/supabase/types";
 
 const MerchantBilling = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { toast } = useToast();
   const { user } = useAuth();
   const [portalLoading, setPortalLoading] = useState(false);
@@ -88,6 +89,12 @@ const MerchantBilling = () => {
     ? new Date(subscription.current_period_end).toLocaleDateString("fr-CA")
     : null;
   const subscriptionInactive = status === "canceled";
+  // A return URL is not payment proof. Only a recorded Stripe subscription can end the pending display.
+  const returnedFromCheckout = searchParams.get("checkout") === "success";
+  const hasRecordedStripeSubscription = businessId !== null && subscription?.business_id === businessId &&
+    subscription.provider === "stripe" && Boolean(subscription.provider_subscription_id) &&
+    (status === "active" || status === "trialing");
+  const awaitingCheckout = returnedFromCheckout && !hasRecordedStripeSubscription;
 
   return (
     <div className="min-h-screen bg-background max-w-lg mx-auto">
@@ -95,11 +102,30 @@ const MerchantBilling = () => {
       <MerchantPageHeader title="Facturation" subtitle="Paiements sécurisés par Stripe" back={-1} />
 
       <div className="p-4 space-y-4">
+        {returnedFromCheckout && (
+          <section aria-labelledby="checkout-return-title" className="space-y-2 rounded-xl border border-primary/30 bg-card p-4">
+            <h2 id="checkout-return-title" className="font-heading font-semibold">
+              {awaitingCheckout ? "Confirmation de l’abonnement en attente" : "Retour de Checkout"}
+            </h2>
+            <p className="text-sm text-muted-foreground" role="status">
+              {awaitingCheckout
+                ? "Le retour de Checkout ne confirme pas à lui seul un paiement. Vérifiez l’état de l’abonnement avant de choisir un autre plan."
+                : "L’abonnement affiché est celui enregistré pour ce commerce. Il ne confirme pas le paiement de cette session Checkout."}
+            </p>
+            {!subscriptionError && (
+              <Button type="button" size="sm" variant="outline" disabled={!businessId || subLoading}
+                onClick={() => void refreshSubscription()}>
+                Vérifier l’abonnement
+              </Button>
+            )}
+          </section>
+        )}
+
         {/* Current plan */}
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base font-bold flex items-center gap-2">
-              {subscriptionInactive ? "Dernier abonnement" : "Plan actuel"}
+              {awaitingCheckout ? "État enregistré" : subscriptionInactive ? "Dernier abonnement" : "Plan actuel"}
               <Sparkles size={16} className="text-primary" />
             </CardTitle>
           </CardHeader>
@@ -123,7 +149,7 @@ const MerchantBilling = () => {
                     {subscription?.cancel_at_period_end ? " — annulation prévue" : ""}
                   </p>
                 )}
-                {isFree && (
+                {isFree && !awaitingCheckout && (
                   <p className="text-xs text-muted-foreground">
                     Vous êtes sur le plan gratuit. Découvrez ce que les plans payants offrent.
                   </p>
@@ -189,7 +215,7 @@ const MerchantBilling = () => {
                     {portalLoading ? <Loader2 size={16} className="animate-spin" /> : <ChevronRight size={16} />}
                   </Button>
                 )}
-                {(!subscription?.provider_customer_id || subscriptionInactive) && (
+                {!awaitingCheckout && (!subscription?.provider_customer_id || subscriptionInactive) && (
                   <Button
                     variant="outline"
                     className="w-full justify-between rounded-full"
@@ -265,14 +291,16 @@ const MerchantBilling = () => {
             <CardTitle className="text-base font-bold">Méthodes de paiement</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <Button
-              variant="outline"
-              className="w-full justify-center gap-2"
-              onClick={() => navigate("/merchant/billing/plans")}
-            >
-              <CreditCard size={16} />
-              Gérer les méthodes de paiement
-            </Button>
+            {!awaitingCheckout && (
+              <Button
+                variant="outline"
+                className="w-full justify-center gap-2"
+                onClick={() => navigate("/merchant/billing/plans")}
+              >
+                <CreditCard size={16} />
+                Gérer les méthodes de paiement
+              </Button>
+            )}
             <p className="text-xs text-muted-foreground">
               Les paiements sont gérés de façon sécurisée via notre fournisseur (Stripe). QMAPS ne collecte jamais directement votre numéro de carte.
             </p>

@@ -60,9 +60,72 @@ describe("édition dans Mon commerce", () => {
     });
     await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await vi.waitFor(() => expect(host).toHaveTextContent("Fiche enregistrée."));
-    expect(api).toHaveBeenNthCalledWith(1, endpoint);
+    expect(api).toHaveBeenNthCalledWith(1, endpoint, "GET", undefined, expect.any(AbortSignal));
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", { name: saved.name, description: saved.description });
     expect(onSave).toHaveBeenCalledWith(saved);
+  });
+
+  it("shows the newly verified profile when the merchant has not edited the form", async () => {
+    const first = { id: place, name: "Marché", description: null };
+    const current = { id: place, name: "Marché rénové", description: "Texte récent." };
+    api.mockResolvedValueOnce(first).mockResolvedValueOnce(current);
+    await mount();
+
+    await act(async () => client.refetchQueries({ queryKey: ["qmaps-owned-place-profile", viewer, place], exact: true }));
+
+    await vi.waitFor(() => expect(host.querySelector<HTMLInputElement>("#owned-profile-name")?.value).toBe(current.name));
+    expect(host.querySelector<HTMLTextAreaElement>("#owned-profile-description")?.value).toBe(current.description);
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves a local draft but will not submit over a changed verified profile", async () => {
+    const first = { id: place, name: "Marché", description: null };
+    const current = { id: place, name: "Marché rénové", description: "Texte récent." };
+    const saved = { ...current, description: "Nouveau texte relu." };
+    api.mockResolvedValueOnce(first).mockResolvedValueOnce(current).mockResolvedValueOnce(saved);
+    await mount();
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, "Brouillon local."));
+
+    await act(async () => client.refetchQueries({ queryKey: ["qmaps-owned-place-profile", viewer, place], exact: true }));
+
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("La fiche a changé pendant votre modification."));
+    expect(host.querySelector<HTMLTextAreaElement>("#owned-profile-description")?.value).toBe("Brouillon local.");
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(api).toHaveBeenCalledTimes(2);
+
+    const loadCurrent = [...host.querySelectorAll("button")].find(b => b.textContent === "Charger la version actuelle")!;
+    await act(async () => loadCurrent.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await vi.waitFor(() => expect(host.querySelector<HTMLInputElement>("#owned-profile-name")?.value).toBe(current.name));
+    expect(host.querySelector<HTMLTextAreaElement>("#owned-profile-description")?.value).toBe(current.description);
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, saved.description));
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(api).toHaveBeenNthCalledWith(3, endpoint, "PUT", { name: current.name, description: saved.description });
+    expect(host).toHaveTextContent("Fiche enregistrée.");
+    expect(client.getQueryData(["qmaps-owned-place-profile", viewer, place])).toEqual(saved);
+  });
+
+  it("keeps a local draft after a transient recheck error and enables save only after retry", async () => {
+    const profile = { id: place, name: "Marché", description: null };
+    api.mockResolvedValueOnce(profile)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Service indisponible"))
+      .mockResolvedValueOnce(profile);
+    await mount();
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, "Brouillon local."));
+
+    await act(async () => client.refetchQueries({ queryKey: ["qmaps-owned-place-profile", viewer, place], exact: true }));
+
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Votre brouillon est conservé."));
+    expect(host.querySelector<HTMLTextAreaElement>("#owned-profile-description")?.value).toBe("Brouillon local.");
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    const retry = [...host.querySelectorAll("button")].find(b => b.textContent === "Réessayer")!;
+    await act(async () => retry.click());
+    await vi.waitFor(() => expect(host.querySelector("button[type=submit]")).toBeEnabled());
+    expect(host.querySelector<HTMLTextAreaElement>("#owned-profile-description")?.value).toBe("Brouillon local.");
+    expect(api).toHaveBeenCalledTimes(3);
   });
 
   it("does not treat a session change as a successful edit", async () => {
@@ -70,6 +133,7 @@ describe("édition dans Mon commerce", () => {
       .mockRejectedValueOnce(new QmapsRequestError(409, "Session modifiée"));
     const onSave = vi.fn();
     await mount(onSave);
+    await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, "Nouvelle enseigne"));
     await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
     expect(onSave).not.toHaveBeenCalled();

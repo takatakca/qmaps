@@ -1,0 +1,147 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedReviews from "@/components/account/OwnedReviews";
+
+const listing = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+const reviewPath = "/api/v1/browser/places/" + listing + "/reviews";
+const unavailable = () => Response.json({ error: "Service indisponible" }, { status: 503 });
+const saved = { id: "review-test", rating: 5, body: "Très belle expérience", author: "Client de recette", owner_reply: null, mine: true };
+let root: Root;
+let host: HTMLDivElement;
+let client: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  client.clear();
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function mount(readOnly = false, owner = false) {
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <OwnedReviews place={listing} viewer="qa-review" owner={owner} readOnly={readOnly}
+      publicCredentials={readOnly ? "omit" : undefined} />
+  </QueryClientProvider>));
+}
+
+const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === text);
+async function shown(text: string) {
+  for (let i = 0; i < 45 && !host.textContent?.includes(text); i++)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 4)); });
+  expect(host).toHaveTextContent(text);
+}
+
+function draft(form: HTMLFormElement, reply?: string) {
+  const NativeFormData = globalThis.FormData;
+  vi.stubGlobal("FormData", class ReviewFormData extends NativeFormData {
+    constructor(el?: HTMLFormElement) {
+      super(el);
+      if (form === el) {
+        this.set("rating", String(saved.rating));
+        this.set("review", saved.body);
+        if (reply) this.set("reply", reply);
+      }
+    }
+  });
+}
+const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+describe("native listing review recovery", () => {
+  it("can retry an unavailable public review list without switching catalogue or session scope", async () => {
+    const request = vi.fn(async (_url: string, _options: RequestInit) => unavailable());
+    vi.stubGlobal("fetch", request);
+    await mount(true);
+    await shown("Impossible de charger les avis");
+    expect(button("Réessayer la lecture des avis")).toBeEnabled();
+    request.mockImplementation(async () => Response.json([{ ...saved, mine: false }]));
+    await act(async () => button("Réessayer la lecture des avis")!.click());
+    await shown(saved.body);
+    expect(host.querySelector("form")).toBeNull();
+    expect(request.mock.calls.map(([url, options]) => [url, options.method, options.credentials])).toEqual([
+      [reviewPath, "GET", "omit"],
+      [reviewPath, "GET", "omit"],
+    ]);
+  });
+
+  it("does not repeat a saved review if its follow-up read fails", async () => {
+    let hasSaved = false;
+    let allowRead = false;
+    let finishSave!: (r: Response) => void;
+    const pendingSave = new Promise<Response>(resolve => { finishSave = resolve; });
+    const request = vi.fn(async (_url: string, options: RequestInit) => {
+      if (options.method === "PUT") {
+        hasSaved = true;
+        return pendingSave;
+      }
+      return !hasSaved ? Response.json([]) : allowRead ? Response.json([saved]) : unavailable();
+    });
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await shown("Écrire un avis");
+    const form = host.querySelector("form")!;
+    draft(form);
+    await act(async () => {
+      submit(form);
+      submit(form);
+    });
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1);
+    await act(async () => finishSave(new Response(null, { status: 204 })));
+    await shown("Avis enregistré");
+    await shown("Impossible d’actualiser les avis");
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    allowRead = true;
+    await act(async () => button("Réessayer la lecture des avis")!.click());
+    await shown("Modifier mon avis");
+    expect(host.querySelector("[role='alert']")).toBeNull();
+    expect(button("Enregistrer mon avis")).toBeEnabled();
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toEqual([
+      [reviewPath, expect.objectContaining({
+        credentials: "same-origin", body: JSON.stringify({ rating: saved.rating, body: saved.body }),
+      })],
+    ]);
+  });
+
+  it("does not confirm a failed merchant reply or send it again automatically", async () => {
+    const reply = "Merci de votre visite";
+    let accepted = false;
+    let recorded = false;
+    const request = vi.fn(async (_url: string, options: RequestInit) => {
+      if (options.method === "PUT") {
+        if (!accepted) return unavailable();
+        recorded = true;
+        return new Response(null, { status: 204 });
+      }
+      return Response.json([{ ...saved, mine: false, owner_reply: recorded ? reply : null }]);
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false, true);
+    await shown("Publier la réponse");
+    const form = host.querySelector("form")!;
+    draft(form, reply);
+    await act(async () => { submit(form); });
+    await shown("Service indisponible");
+    expect(host).not.toHaveTextContent("Réponse publiée");
+    expect(button("Publier la réponse")).toBeEnabled();
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1);
+
+    accepted = true;
+    await act(async () => { submit(form); });
+    await shown("Réponse publiée");
+    await shown("Réponse du commerce · " + reply);
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toEqual(
+      Array.from({ length: 2 }, () => [
+        reviewPath + "/" + saved.id + "/reply",
+        expect.objectContaining({ body: JSON.stringify({ body: reply }) }),
+      ]),
+    );
+  });
+});

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 
 export function PublicationTerms({ userId }: { userId: string }) {
   const query = useQuery({
@@ -66,7 +67,7 @@ type Report = {
 };
 export function PublisherModeration({ userId }: { userId: string }) {
   const query = useQuery({
-    queryKey: ["listing-reports", userId],
+    queryKey: [...ownedAdminQueryKey(userId), "listing-reports"],
     queryFn: () => ownedApi<Report[]>("console/listing-reports"),
   });
   const [error, setError] = useState(""),

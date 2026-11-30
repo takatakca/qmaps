@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
@@ -28,9 +28,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof photo)[] = []) {
+async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof photo)[] = [], fixture?: {
+  read?: (url: string) => Response | undefined;
+  sibling?: React.ReactNode;
+}) {
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     expect(options?.method ?? "GET").toBe("GET");
+    const response = fixture?.read?.(url);
+    if (response) return response;
     if (url === api + "me") return Response.json({ ...owner, roles });
     if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
     if (url === api + "console") return consoleStatus === 200
@@ -49,6 +54,7 @@ async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof
     <QueryClientProvider client={cache}>
       <MemoryRouter initialEntries={["/console"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <OwnedWorkspace />
+        {fixture?.sibling}
       </MemoryRouter>
     </QueryClientProvider>,
   ));
@@ -86,6 +92,36 @@ describe("owned console moderation navigation", () => {
     expect(host.querySelector("#moderation")).toBeNull();
     expect(host.querySelector('a[href="#moderation"]')).toBeNull();
     expect(reads()).toEqual([api + "me", api + "console"]);
+  });
+
+  it("refreshes every active administration queue as well as the counts, without refreshing unrelated data", async () => {
+    let newReport = false;
+    const otherOwner = vi.fn(async () => "other account");
+    const publicCatalogue = vi.fn(async () => "public directory");
+    function OtherReads() {
+      useQuery({ queryKey: ["qmaps-admin", "another-admin", "overview"], queryFn: otherOwner });
+      useQuery({ queryKey: ["public-catalogue"], queryFn: publicCatalogue });
+      return null;
+    }
+    const reads = await openConsole(owner.roles, 200, [], {
+      sibling: <OtherReads />,
+      read: url => newReport && url === api + "console/listing-reports" ? Response.json([
+        { id: "new-report", target_type: "business", target_id: "new-place", details: "Nouveau signalement de recette", created_at: "2026-11-30" },
+      ]) : undefined,
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Signalement de recette"));
+    const paths = ["console", "console/listing-reports", "console/photo-reports", "console/closures", "console/claims?account=" + owner.id];
+    await vi.waitFor(() => expect(reads()).toEqual(expect.arrayContaining(paths.map(path => api + path))));
+    const refresh = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Actualiser");
+    await vi.waitFor(() => expect(refresh()).toBeEnabled());
+
+    newReport = true;
+    await act(async () => refresh()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Nouveau signalement de recette"));
+    for (const path of paths) expect(reads().filter(url => url === api + path)).toHaveLength(2);
+    expect(reads().filter(url => url === api + "me")).toHaveLength(1);
+    expect(otherOwner).toHaveBeenCalledTimes(1);
+    expect(publicCatalogue).toHaveBeenCalledTimes(1);
   });
 
   it("transitions a failed public image to a private account-scoped preview without taking any action", async () => {

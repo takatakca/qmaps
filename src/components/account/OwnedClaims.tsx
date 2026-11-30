@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
+import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import { ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
@@ -125,7 +126,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
 
 export function ClaimQueue({ userId }: { userId: string }) {
   const query = useQuery({
-    queryKey: ["qmaps-console-claims", userId],
+    queryKey: [...ownedAdminQueryKey(userId), "claims"],
     queryFn: () => ownedApi<Claim[]>(forAccount("console/claims", userId)),
     retry: false,
     gcTime: 0,

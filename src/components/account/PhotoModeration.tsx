@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ownedApi } from "@/lib/ownedApi";
+import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 
 type Report = { id: string; name: string; reports: number };
 
@@ -23,7 +24,7 @@ function ReportedPhoto({ report, userId }: { report: Report; userId: string }) {
 
 export default function PhotoModeration({ userId }: { userId: string }) {
   const reports = useQuery({
-    queryKey: ["qmaps-photo-reports", userId],
+    queryKey: [...ownedAdminQueryKey(userId), "photo-reports"],
     queryFn: () => ownedApi<Report[]>("console/photo-reports"),
     retry: false,
   });
