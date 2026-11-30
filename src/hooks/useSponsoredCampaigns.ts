@@ -22,6 +22,45 @@ export interface SponsoredCampaign {
   updated_at: string;
 }
 
+type SponsoredDraftInput = {
+  business_id: string;
+  placement: SponsoredPlacement;
+  headline?: string;
+  description?: string;
+  target_city?: string | null;
+  target_category_id?: string | null;
+  daily_budget_cents?: number | null;
+};
+
+/** Persist an unsubmitted campaign using the authenticated, RLS-scoped client. */
+export async function createSponsoredCampaignDraft(params: SponsoredDraftInput, expectedOwnerId?: string) {
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user || (expectedOwnerId != null && user.id !== expectedOwnerId)) {
+    throw new Error("not_authenticated");
+  }
+
+  const { data, error } = await supabase
+    .from("sponsored_campaigns")
+    .insert({
+      business_id: params.business_id,
+      user_id: user.id,
+      status: "draft",
+      placement: params.placement,
+      headline: params.headline ?? null,
+      description: params.description ?? null,
+      target_city: params.target_city ?? null,
+      target_category_id: params.target_category_id ?? null,
+      daily_budget_cents: params.daily_budget_cents ?? null,
+    })
+    .select("id, business_id, user_id, status")
+    .single();
+  if (error) throw error;
+  if (!data?.id || data.business_id !== params.business_id || data.user_id !== user.id || data.status !== "draft") {
+    throw new Error("draft_not_confirmed");
+  }
+  return data;
+}
+
 /** Hook for the merchant: list + mutations on their own campaigns. */
 export const useSponsoredCampaigns = (businessId?: string | null) => {
   const [campaigns, setCampaigns] = useState<SponsoredCampaign[]>([]);
@@ -71,39 +110,11 @@ export const useSponsoredCampaigns = (businessId?: string | null) => {
     return () => { requestVersion.current += 1; };
   }, [fetchCampaigns]);
 
-  const createDraft = useCallback(
-    async (params: {
-      business_id: string;
-      placement: SponsoredPlacement;
-      headline?: string;
-      description?: string;
-      target_city?: string | null;
-      target_category_id?: string | null;
-      daily_budget_cents?: number | null;
-    }) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error("not_authenticated");
-      const { data, error } = await supabase
-        .from("sponsored_campaigns")
-        .insert({
-          business_id: params.business_id,
-          user_id: user.id,
-          status: "draft",
-          placement: params.placement,
-          headline: params.headline ?? null,
-          description: params.description ?? null,
-          target_city: params.target_city ?? null,
-          target_category_id: params.target_category_id ?? null,
-          daily_budget_cents: params.daily_budget_cents ?? null,
-        })
-        .select()
-        .single();
-      if (error) throw error;
-      await fetchCampaigns();
-      return data as SponsoredCampaign;
-    },
-    [fetchCampaigns],
-  );
+  const createDraft = useCallback(async (params: SponsoredDraftInput) => {
+    const draft = await createSponsoredCampaignDraft(params);
+    await fetchCampaigns();
+    return draft;
+  }, [fetchCampaigns]);
 
   const updateCampaign = useCallback(
     async (id: string, patch: Partial<SponsoredCampaign>) => {

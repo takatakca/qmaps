@@ -1,3 +1,4 @@
+import { MONTREAL_SITEMAP_REVIEW } from "../../scripts/reviewed-sitemap-pilot.mjs";
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -43,6 +44,15 @@ describe("seo: sitemap.xml", () => {
   it("uses only the canonical production domain", () => {
     expect(sitemap).toContain("<loc>https://qmaps.ca/</loc>");
     expect(sitemap).not.toContain("lovable.app");
+  });
+
+  it("ships every exact reviewed Montréal pilot link once", () => {
+    const ids = Object.keys(MONTREAL_SITEMAP_REVIEW);
+    expect(ids).toHaveLength(15);
+    for (const id of ids) {
+      const link = `<loc>https://qmaps.ca/business/${id}?annuaire=qmaps</loc>`;
+      expect(sitemap.split(link)).toHaveLength(2);
+    }
   });
 
   it("does not submit mutable search results for indexing", () => {
