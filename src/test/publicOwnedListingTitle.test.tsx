@@ -88,6 +88,7 @@ describe("public QMAPS detail", () => {
     expect(host).toHaveTextContent("Référence municipale 013724");
     expect(host.querySelector(`a[href="${municipalSource}"]`)).toHaveTextContent("Ville de Montréal");
     expect(host.querySelector(`a[href="${ccByLicense}"]`)).toHaveTextContent("CC BY 4.0");
+    expect(host.querySelector('a[href="/downloads/flexs-quebec-osm-odbl.html"]')).toBeNull();
     expect(host).toHaveTextContent("Les horaires et l’exploitant actuel ne sont pas confirmés");
     expect(host).not.toHaveTextContent(/commerce vérifié|ouvert maintenant|fermé/i);
     expect(host.querySelector('a[href*="untrusted.example"]')).toBeNull();
@@ -109,6 +110,7 @@ describe("public QMAPS detail", () => {
         qmaps_directory_import: {
           source, external_id: reference, licence, url: "https://untrusted.example/source",
           licenceUrl: "https://untrusted.example/licence", label: "Crédit usurpé",
+          datasetNoticeUrl: "https://untrusted.example/archive",
         },
       },
     })));
@@ -119,7 +121,14 @@ describe("public QMAPS detail", () => {
     expect(credit).toHaveTextContent(`Référence de la source ${reference}`);
     expect(credit?.querySelector(`a[href="${url}"]`)).toHaveTextContent(label);
     expect(credit?.querySelector(`a[href="${licenceUrl}"]`)).toHaveTextContent(licenceLabel);
-    expect(credit?.querySelectorAll("a")).toHaveLength(2);
+    const archiveNotice = credit?.querySelector('a[href="/downloads/flexs-quebec-osm-odbl.html"]');
+    if (source === "osm") {
+      expect(archiveNotice).toHaveTextContent("Archive ODbL et attribution");
+      expect(credit?.querySelectorAll("a")).toHaveLength(3);
+    } else {
+      expect(archiveNotice).toBeNull();
+      expect(credit?.querySelectorAll("a")).toHaveLength(2);
+    }
     expect(credit).toHaveTextContent("Adaptation par FLEXS et QMAPS. Les horaires et l’exploitant actuel ne sont pas confirmés.");
     expect(host.querySelector("header p")).toHaveTextContent(/^Québec$/);
     expect(host).not.toHaveTextContent(/commerce vérifié|ouvert maintenant|fermé|télécharger la base|crédit usurpé/i);

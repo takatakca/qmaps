@@ -62,6 +62,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <p>Source <a className="text-primary underline" href={credit.url}>{credit.label}</a>.</p>
       <p>{credit.municipal ? "Référence municipale" : "Référence de la source"} {credit.reference} · <a className="text-primary underline" href={credit.licenceUrl}>{credit.licenceLabel}</a></p>
       <p>Adaptation par FLEXS et QMAPS. Les horaires et l’exploitant actuel ne sont pas confirmés.</p>
+      {credit.datasetNoticeUrl && <p><a className="text-primary underline" href={credit.datasetNoticeUrl}>Archive ODbL et attribution</a></p>}
     </aside>}
     <div className="flex flex-wrap gap-2">
       {!exampleTitle && <Button asChild><Link to={ownedListingReviewUrl(id)}>Écrire un avis</Link></Button>}

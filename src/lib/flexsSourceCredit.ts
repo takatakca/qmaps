@@ -4,6 +4,7 @@ type SourceCredit = {
   licence: string;
   licenceLabel: string;
   licenceUrl: string;
+  datasetNoticeUrl?: string;
 };
 
 const ccBy = {
@@ -53,6 +54,7 @@ const sources = new Map<string, SourceCredit>([
     licence: "ODbL-1.0",
     licenceLabel: "ODbL 1.0",
     licenceUrl: "https://opendatacommons.org/licenses/odbl/1-0/",
+    datasetNoticeUrl: "/downloads/flexs-quebec-osm-odbl.html",
   }],
 ]);
 
