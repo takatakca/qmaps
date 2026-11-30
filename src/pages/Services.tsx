@@ -5,13 +5,9 @@ import BottomNav from "@/components/BottomNav";
 import Seo from "@/components/Seo";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { useAllCategories } from "@/hooks/useAllCategories";
 
-/**
- * Popular services — frontend shortcuts that map a user-facing service label
- * to an existing QMAPS category slug. We DO NOT create new DB categories here;
- * if a slug does not exist in the live taxonomy the public category page will
- * gracefully show its own empty state.
- */
+// Prefer a category only when its slug is present in the active QMAPS catalogue.
 const POPULAR_SERVICES: { label: string; slug: string }[] = [
   { label: "Entraîneurs personnels", slug: "personal-trainers" },
   { label: "Préparation d'impôts", slug: "tax-services" },
@@ -60,6 +56,10 @@ const SERVICE_GROUPS: { title: string; items: string[] }[] = [
 const Services = () => {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  const { categories, loading, error } = useAllCategories("directory");
+  const categorySlugs = useMemo(() => new Set(
+    loading || error ? [] : categories.map(category => category.slug),
+  ), [categories, loading, error]);
 
   const filteredPopular = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -129,7 +129,9 @@ const Services = () => {
             {filteredPopular.map((s) => (
               <Link
                 key={s.slug + s.label}
-                to={`/c/${s.slug}`}
+                to={categorySlugs.has(s.slug)
+                  ? `/c/${s.slug}`
+                  : `/search?${new URLSearchParams({ q: s.label })}`}
                 className="group flex items-center justify-between rounded-2xl border border-border bg-card px-3.5 py-3 hover:border-primary/40 hover:shadow-soft transition-all"
               >
                 <span className="text-sm font-medium text-foreground line-clamp-2">{s.label}</span>

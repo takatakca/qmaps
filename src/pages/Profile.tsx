@@ -1,27 +1,22 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import BottomNav from "@/components/BottomNav";
 import ShareSheet from "@/components/ShareSheet";
 import {
-  User, Star, MapPin, Settings, LogOut, LogIn, Store, Camera, Award, Bell,
+  User, Star, MapPin, Settings, LogOut, LogIn, Store, Camera, Bell,
   Share2, QrCode, ChevronRight, MessageCircle, Heart, Activity, Eye,
   HelpCircle, Shield, ImageIcon, Briefcase, Sparkles
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Tables } from "@/integrations/supabase/types";
 
 const Profile = () => {
   const { user, loading, signOut } = useAuth();
   const navigate = useNavigate();
   const [profile, setProfile] = useState<{ display_name: string | null; email: string | null } | null>(null);
   const [stats, setStats] = useState({ reviews: 0, bookmarks: 0, photos: 0 });
-  const [recentlyViewed, setRecentlyViewed] = useState<Array<{
-    id: string;
-    businesses: Pick<Tables<"businesses">, "id" | "name" | "image_url" | "address"> | null;
-  }>>([]);
   const [impactTab, setImpactTab] = useState<"reviews" | "photos">("reviews");
   const [shareOpen, setShareOpen] = useState(false);
 
@@ -33,9 +28,6 @@ const Profile = () => {
     });
     supabase.from("reviews").select("id", { count: "exact", head: true }).eq("user_id", user.id).then(({ count }) => setStats(s => ({ ...s, reviews: count || 0 })));
     supabase.from("bookmarks").select("id", { count: "exact", head: true }).eq("user_id", user.id).then(({ count }) => setStats(s => ({ ...s, bookmarks: count || 0 })));
-    // Load recently viewed (using bookmarks as proxy)
-    supabase.from("bookmarks").select("*, businesses(*)").eq("user_id", user.id).order("created_at", { ascending: false }).limit(3)
-      .then(({ data }) => setRecentlyViewed((data) || []));
   }, [user]);
 
   if (loading) return (
@@ -78,7 +70,6 @@ const Profile = () => {
   const actionButtons = [
     { icon: Star, label: "Ajouter\nun avis", action: () => navigate("/add-review") },
     { icon: Camera, label: "Ajouter\nune photo", action: () => navigate("/add-photo") },
-    { icon: Award, label: "Check-in", action: () => {} },
     { icon: Store, label: "Ajouter\ncommerce", action: () => navigate("/add-business") },
   ];
 
@@ -109,9 +100,8 @@ const Profile = () => {
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
       {/* Header actions */}
       <div className="flex items-center justify-end gap-3 px-4 pt-4">
-        <button onClick={() => navigate("/notifications")} className="relative p-2">
+        <button onClick={() => navigate("/notifications")} aria-label="Notifications" className="p-2">
           <Bell size={22} className="text-foreground" />
-          <span className="absolute top-1 right-1 bg-primary text-primary-foreground text-[9px] font-bold w-4 h-4 rounded-full flex items-center justify-center">2</span>
         </button>
         <button onClick={() => setShareOpen(true)} className="p-2"><Share2 size={22} className="text-foreground" /></button>
         <button onClick={() => navigate("/qr-code")} className="p-2"><QrCode size={22} className="text-foreground" /></button>
@@ -196,28 +186,9 @@ const Profile = () => {
       {/* Recently viewed */}
       <div className="px-4 py-5">
         <h2 className="font-heading text-lg font-bold text-foreground mb-3">Récemment consultés</h2>
-        {recentlyViewed.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucun commerce consulté</p>
-        ) : (
-          <div className="space-y-3">
-            {recentlyViewed.map(bk => bk.businesses && (
-              <button
-                key={bk.id}
-                onClick={() => navigate(`/business/${bk.businesses.id}`)}
-                className="w-full flex items-center justify-between p-2 hover:bg-accent/50 rounded-lg transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <img src={bk.businesses.image_url || "/placeholder.svg"} alt="" className="w-12 h-12 rounded-lg object-cover" />
-                  <div className="text-left">
-                    <p className="text-sm font-semibold text-foreground">{bk.businesses.name}</p>
-                    <p className="text-xs text-muted-foreground">{bk.businesses.address}</p>
-                  </div>
-                </div>
-                <MapPin size={16} className="text-muted-foreground shrink-0" />
-              </button>
-            ))}
-          </div>
-        )}
+        <Link to="/historique" className="inline-flex min-h-10 items-center gap-2 text-sm text-primary underline">
+          Consulter mon historique <ChevronRight aria-hidden size={16} />
+        </Link>
       </div>
 
       <div className="h-2 bg-muted" />

@@ -1,3 +1,7 @@
+2026-11-30 | Codex | codex/qmaps-services-entry | 42 tests ciblés réussis | aiguiller les raccourcis Services vers une catégorie active ou la recherche, même si la taxonomie est indisponible | vérifier la révision web intégrée
+
+2026-11-30 | Codex | codex/qmaps-connect-discovery-navigation | testé | relier les accès du menu Plus et du profil aux vraies pages QMAPS | vérifier les liens publics et les raccourcis de services
+
 2026-11-30 | Codex | codex/qmaps-storefront-claim-handoff | recette PostgreSQL et web réussie | ouvrir la bonne fiche dans le gestionnaire après approbation | vérifier la CI et conserver le contrôle de propriété
 
 2026-11-30 | Codex | codex/qmaps-admin-flow | recette PostgreSQL et web réussie | conserver et contrôler les photos signalées sur les fiches masquées | vérifier la CI, le statut et les droits par rôle
