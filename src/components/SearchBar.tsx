@@ -11,6 +11,7 @@ interface SearchBarProps {
   onCityChange?: (city: string) => void;
   initialValue?: string;
   smart?: boolean;
+  keepMapView?: boolean;
   onOpenAllCategories?: () => void;
 }
 
@@ -21,7 +22,7 @@ const ROTATING_PLACEHOLDERS = [
   "Rénovation cuisine, ménage, photographe…",
 ];
 
-const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", onCityChange, smart = false, onOpenAllCategories }: SearchBarProps) => {
+const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", onCityChange, smart = false, keepMapView = false, onOpenAllCategories }: SearchBarProps) => {
   const [query, setQuery] = useState(initialValue);
   const [city, setCity] = useState(initialCity);
   const [phIndex, setPhIndex] = useState(0);
@@ -57,16 +58,21 @@ const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", 
     [categories, query],
   );
 
+  const openResults = (term: string, category?: string) => {
+    const url = searchUrl(term, city, category);
+    navigate(keepMapView ? url + (url.includes("?") ? "&" : "?") + "vue=carte" : url);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFocused(false);
-    navigate(searchUrl(query, city, initialCategory));
+    openResults(query, initialCategory);
   };
 
   const pickSuggestion = (slug: string) => {
     setFocused(false);
     setQuery("");
-    navigate(searchUrl("", city, slug));
+    openResults("", slug);
   };
 
   const placeholder = smart

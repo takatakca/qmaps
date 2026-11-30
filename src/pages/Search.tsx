@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
-import { useSearchParams, Link } from "react-router-dom";
+import { lazy, Suspense, useState, useEffect, useMemo } from "react";
+import { useSearchParams, Link, Navigate, useLocation } from "react-router-dom";
 import BusinessCard from "@/components/BusinessCard";
 import BottomNav from "@/components/BottomNav";
 import SearchBar from "@/components/SearchBar";
@@ -21,8 +21,20 @@ import {
 import { useAllCategories, searchCategories } from "@/hooks/useAllCategories";
 import { useDirectoryResults } from "@/hooks/useDirectoryResults";
 
+const DirectoryMap = lazy(() => import("@/components/search/DirectoryMap").catch(() => ({
+  default: () => <p role="alert">La carte est indisponible. Vous pouvez consulter les mêmes résultats dans Liste.</p>,
+})));
+
+export function SearchMapRoute() {
+  const { search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  params.set("vue", "carte");
+  return <Navigate replace to={{ pathname: "/search", search: "?" + params.toString(), hash }} />;
+}
+
 const Search = () => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const onMap = searchParams.get("vue") === "carte";
   const query = searchParams.get("q") || "";
   const city = cityLabelFor(searchParams.get("city") || "");
   const services = useMemo(() => {
@@ -81,6 +93,13 @@ const Search = () => {
     distance_meters: place.distance_meters ??
       (position ? distanceMeters(position, place.latitude, place.longitude) : undefined),
   }));
+
+  const selectView = (map: boolean) => {
+    const next = new URLSearchParams(searchParams);
+    if (map) next.set("vue", "carte");
+    else next.delete("vue");
+    setSearchParams(next, { replace: true });
+  };
 
   const clearFilters = () => {
     setSelectedPrice([]);
@@ -150,6 +169,7 @@ const Search = () => {
           initialValue={query}
           initialCity={city}
           initialCategory={selectedCategory}
+          keepMapView={onMap}
           smart
           onOpenAllCategories={() => setShowCategoryPicker(true)}
         />
@@ -218,7 +238,9 @@ const Search = () => {
             <p aria-live="polite" className="text-sm text-muted-foreground">
               {loading
                 ? "Recherche..."
-                : searchError ? "Recherche indisponible" : `${results.length} ${results.length === 1 ? "résultat affiché" : "résultats affichés"}${query ? ` pour "${query}"` : ""}${city ? ` à ${city}` : ""}`}
+                : searchError ? "Recherche indisponible" : `${results.length} ${results.length === 1
+                  ? (onMap ? "résultat chargé" : "résultat affiché")
+                  : (onMap ? "résultats chargés" : "résultats affichés")}${query ? ` pour "${query}"` : ""}${city ? ` à ${city}` : ""}`}
             </p>
             <select
               aria-label="Trier les résultats"
@@ -232,8 +254,19 @@ const Search = () => {
             </select>
           </div>
 
+          <div role="group" aria-label="Affichage des résultats" className="mb-3 flex gap-2">
+            <Button type="button" size="sm" variant={onMap ? "outline" : "default"} aria-pressed={!onMap} onClick={() => selectView(false)}>Liste</Button>
+            <Button type="button" size="sm" variant={onMap ? "default" : "outline"} aria-pressed={onMap} onClick={() => selectView(true)}>Carte</Button>
+          </div>
+
+          {onMap && !loading && !searchError && results.length > 0 && (
+            <Suspense fallback={<p role="status">Chargement de la carte…</p>}>
+              <DirectoryMap places={page.items} />
+            </Suspense>
+          )}
+
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {results.map((b) => {
+            {!onMap && results.map((b) => {
               const card = mapBusinessToCard({
                 ...b,
                 category_name: categoryNameFromEmbed(b, selectedCategoryName || "Commerce"),

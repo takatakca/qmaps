@@ -1,0 +1,7 @@
+# Carte des résultats QMAPS
+
+La vue Carte représente les fiches déjà chargées par la recherche dans PostgreSQL QMAPS. Elle ne charge pas d’autres pages, ne géocode pas les adresses et ne transmet pas de position à un fournisseur de cartes. À emplacement identique, un seul repère donne accès à toutes les fiches de cet emplacement. Les fiches sans coordonnées valides et les fiches d’exemple reconnues restent accessibles dans la liste seulement.
+
+Le fond vectoriel simplifié est stocké dans le site. Il ne s’agit pas d’une carte routière. Les contours du Québec proviennent de `ne_50m_admin_1_states_provinces` (enregistrement `CA-QC`) et les principaux lacs et cours d’eau de `ne_10m_lakes` et `ne_10m_rivers_lake_centerlines`. Ce fond ne contient aucune fiche QMAPS ni coordonnée de visiteur. [Natural Earth, domaine public](https://www.naturalearthdata.com/about/terms-of-use/) · [Sources vectorielles 5.1.2](https://github.com/nvkelso/natural-earth-vector/tree/f1890d9f152c896d250a77557a5751a93d494776/geojson)
+
+Pour reproduire l’actif `src/assets/maps/quebec.json`, placer ces trois GeoJSON officiels dans un dossier et lancer `python3 scripts/build-quebec-basemap.py /dossier/des/sources src/assets/maps/quebec.json`. L’extrait conserve les eaux principales qui touchent la région, simplifie les tracés à 0,003 degré et arrondit uniquement les coordonnées du fond à quatre décimales. Les coordonnées des fiches ne sont pas arrondies ni déduites par le rendu.

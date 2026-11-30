@@ -1,3 +1,5 @@
+2026-11-30 | Codex | codex/qmaps-owned-directory-map | testé en local, 642 tests et Chromium mobile/bureau réussis | afficher les résultats géolocalisés déjà chargés sur une carte sans service externe | vérifier la CI et le site après publication du web
+
 2026-11-29 | Codex | codex/qmaps-launch-pagination-receipt | documenté | mettre les consignes opérateur à jour après la bascule paginée #81 | suivre le pilote avant la publication du catalogue complet
 
 2026-11-29 | Codex | codex/qmaps-flexs-paged-search-ready → PR #81 | déployé et vérifié | recherche paginée sur les domaines, 24 puis 11 fiches de Montréal sans doublon | le pilote reste à activer dans qmaps-db, puis contrôler les deux domaines
