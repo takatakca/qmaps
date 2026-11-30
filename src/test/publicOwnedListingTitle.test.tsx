@@ -66,6 +66,7 @@ describe("public QMAPS detail", () => {
     expect(host.textContent).toContain(description);
     expect(host.textContent).not.toContain("Fiche d’exemple");
     expect(host.textContent).not.toContain("Fiche de source municipale");
+    expect(host.querySelector('[aria-label="Provenance de la fiche"]')).toBeNull();
     expect(host.querySelector('a[href="/compte?onglet=avis&fiche=' + id + '"]')?.textContent).toBe("Écrire un avis");
     expect(host.querySelector('a[href="/compte?fiche=' + id + '"]')).not.toBeNull();
   });
@@ -94,11 +95,50 @@ describe("public QMAPS detail", () => {
   });
 
   it.each([
+    ["rbq", "rbq-12345678", "CC-BY-4.0", "Liste des licences actives", "https://www.donneesquebec.ca/recherche/dataset/licencesactives", "CC BY 4.0", ccByLicense],
+    ["mtl_shops", "local-123456", "CC-BY-4.0", "Locaux commerciaux et statuts d’occupation", "https://www.donneesquebec.ca/recherche/dataset/vmtl-locaux-commerciaux", "CC BY 4.0", ccByLicense],
+    ["opc", "opc-1234567", "CC-BY-4.0", "Liste des permis et des exemptions en vigueur", "https://www.donneesquebec.ca/recherche/dataset/liste-des-permis-actifs", "CC BY 4.0", ccByLicense],
+    ["sit", "sit-1234567890", "CC-BY-4.0", "Ministère du Tourisme", "https://www.quebec.ca/tourisme-et-loisirs/services-industrie-touristique/accueil-et-informations-touristiques/systeme-information-touristique-quebec-sit-quebec", "CC BY 4.0", ccByLicense],
+    ["shb", "6712973b-2214-4140-ac5a-580b9e470eff", "CC0-1.0", "Entreprendre Sherbrooke", "https://www.donneesquebec.ca/recherche/dataset/repertoire-des-entreprises", "CC0 1.0", "https://creativecommons.org/publicdomain/zero/1.0/deed.fr"],
+    ["osm", "node/123456", "ODbL-1.0", "© les contributeurs d’OpenStreetMap", "https://www.openstreetmap.org/copyright/fr", "ODbL 1.0", "https://opendatacommons.org/licenses/odbl/1-0/"],
+  ])("credits the %s source with fixed links and no inferred details", async (source, reference, licence, label, url, licenceLabel, licenceUrl) => {
+    const id = "869bbbea-37a4-4a76-b6aa-008232bda65c";
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      id, name: "Commerce de recette", city: "Québec",
+      attributes: {
+        qmaps_directory_import: {
+          source, external_id: reference, licence, url: "https://untrusted.example/source",
+          licenceUrl: "https://untrusted.example/licence", label: "Crédit usurpé",
+        },
+      },
+    })));
+    await showPlace(id);
+
+    const credit = host.querySelector('[aria-label="Provenance de la fiche"]');
+    expect(credit).toHaveTextContent("Fiche de base issue d’une source publique");
+    expect(credit).toHaveTextContent(`Référence de la source ${reference}`);
+    expect(credit?.querySelector(`a[href="${url}"]`)).toHaveTextContent(label);
+    expect(credit?.querySelector(`a[href="${licenceUrl}"]`)).toHaveTextContent(licenceLabel);
+    expect(credit?.querySelectorAll("a")).toHaveLength(2);
+    expect(credit).toHaveTextContent("Adaptation par FLEXS et QMAPS. Les horaires et l’exploitant actuel ne sont pas confirmés.");
+    expect(host.querySelector("header p")).toHaveTextContent(/^Québec$/);
+    expect(host).not.toHaveTextContent(/commerce vérifié|ouvert maintenant|fermé|télécharger la base|crédit usurpé/i);
+    expect(host.querySelector('a[href*="untrusted.example"]')).toBeNull();
+  });
+
+  it.each([
     ["missing metadata", undefined],
     ["another source", { source: "on2go.ca", external_id: "013724", licence: "CC-BY-4.0" }],
     ["invalid reference", { ...municipalImport, external_id: "ref-013724" }],
     ["invalid licence", { ...municipalImport, licence: "ODbL-1.0" }],
-  ])("does not add municipal credit with %s", async (_label, marker) => {
+    ["prototype key", { source: "__proto__", licence: "CC-BY-4.0", external_id: "111" }],
+    ["wrong source licence", { source: "osm", licence: "CC-BY-4.0", external_id: "node/123" }],
+    ["a numeric rather than textual reference", { source: "rbq", licence: "CC-BY-4.0", external_id: 123 }],
+    ["a blank reference", { source: "opc", licence: "CC-BY-4.0", external_id: " " }],
+    ["an oversized reference", { source: "sit", licence: "CC-BY-4.0", external_id: "r".repeat(241) }],
+    ["markup in a reference", { source: "shb", licence: "CC0-1.0", external_id: "<script>" }],
+    ["an array marker", ["osm", "ODbL-1.0", "node/123"]],
+  ])("does not add source credit with %s", async (_label, marker) => {
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({
       id, name: "Commerce sans crédit municipal", city: "Montréal",
@@ -107,7 +147,7 @@ describe("public QMAPS detail", () => {
     await showPlace(id);
 
     expect(host).toHaveTextContent("Commerce sans crédit municipal");
-    expect(host).not.toHaveTextContent("Fiche de source municipale");
+    expect(host.querySelector('[aria-label="Provenance de la fiche"]')).toBeNull();
     expect(host.querySelector(`a[href="${municipalSource}"]`)).toBeNull();
     expect(host.querySelector(`a[href="${ccByLicense}"]`)).toBeNull();
   });

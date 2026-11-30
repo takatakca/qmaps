@@ -1,3 +1,9 @@
+2026-11-29 | Codex | codex/qmaps-flexs-api-credits | tests unitaires réussis | projeter les crédits des sept sources sans métadonnées privées, 155 634 références compatibles | exécuter la recette API PostgreSQL en CI
+
+2026-11-29 | Codex | codex/qmaps-flexs-parity | testé sur 155 634 fiches et 12 cas hors ligne | vérifier le cliché FLEXS et comparer les identités exactes d’un export visible QMAPS | raccorder l’export opérateur au contrôle sans publier de données
+
+2026-11-29 | Codex | codex/qmaps-flexs-source-credits | testé | créditer les sept sources de fiches de base FLEXS sans engager de publication | vérifier le web déployé puis le lien de base dérivée avant toute activation ODbL
+
 2026-11-29 | Codex | codex/qmaps-native-public-expiry | tests synthétiques Swift et Kotlin réussis | rétablir une fiche publique native après expiration sans réutiliser une réponse d’un autre compte | vérifier les builds et la recette sur simulateur et émulateur dans la CI native
 
 2026-11-29 | Codex | codex/qmaps-owned-closure-classic | testé | couvrir les anciens comptes Google et relier les conditions à la politique de fermeture | valider les liens bilingues en ligne sans ouvrir de session
