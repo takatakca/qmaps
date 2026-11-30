@@ -1,3 +1,11 @@
+2026-11-30 | Codex | codex/qmaps-checkout-return | 51 tests ciblés réussis, 3 régressions reproduites avant correction | garder le commerce choisi et revérifier l’état enregistré sans déduire un paiement du retour de Checkout | vérifier la CI sans paiement ni appel au fournisseur
+
+2026-11-30 | Codex | codex/qmaps-admin-refresh | 42 tests ciblés réussis | recharger les compteurs et les quatre files de l’administration sans toucher les autres comptes | vérifier la révision web intégrée
+
+2026-11-30 | Codex | codex/qmaps-profile-resume | testé | empêcher le formulaire marchand d’écraser une mise à jour déjà détectée et conserver le brouillon | vérifier la révision web sans écriture en production
+
+2026-11-30 | Codex | codex/qmaps-customer-launch-recovery | testé | reprendre la lecture des avis sans répéter l’envoi et conserver la confirmation d’une écriture réussie | vérifier la reprise invitée sur les deux domaines
+
 2026-11-30 | Codex | codex/qmaps-claim-eligibility-refresh | testé | revérifier si la fiche accepte une demande après un refus ou un conflit | vérifier la CI sans créer de revendication en ligne
 
 2026-11-30 | Codex | codex/qmaps-merchant-support | 19 tests ciblés réussis | relier l’aide de facturation au courriel commerçant publié et au centre d’aide | confirmer la révision intégrée sans envoyer de message ni ouvrir de session de paiement

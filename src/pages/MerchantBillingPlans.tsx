@@ -89,6 +89,8 @@ const MerchantBillingPlans = () => {
       const payload = await readBillingSessionReply(data, error);
       if (request.signal.aborted) return;
       if (payload?.url) {
+        // Billing may order owned businesses differently after the external handoff.
+        if (user) saveMerchantBusinessId(user.id, selectedBizId);
         window.location.href = payload.url;
         return;
       }

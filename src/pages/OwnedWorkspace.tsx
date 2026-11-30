@@ -13,7 +13,7 @@ import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink"
 import OwnedReviews from "@/components/account/OwnedReviews";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Bookmark, Building2, Database, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -21,6 +21,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import OwnedLogin from "@/components/account/OwnedLogin";
 import { exampleListingTitle } from "@/lib/exampleListing";
+import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
   ownedAccountUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
   wantsOwnedListingManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup,
@@ -33,8 +34,11 @@ import {
 } from "@/lib/ownedApi";
 
 function Console({ userId }: { userId: string }) {
+  const cache = useQueryClient();
+  const adminQueries = { queryKey: ownedAdminQueryKey(userId), type: "active" as const };
+  const refreshing = useIsFetching(adminQueries) > 0;
   const status = useQuery({
-    queryKey: ["qmaps-owner-console", userId],
+    queryKey: [...adminQueries.queryKey, "overview"],
     queryFn: () =>
       ownedApi<{
         places: number;
@@ -97,8 +101,8 @@ function Console({ userId }: { userId: string }) {
           </a>
         </p>
       )}
-      <Button onClick={() => void status.refetch()} variant="outline">
-        Actualiser
+      <Button onClick={() => void cache.refetchQueries(adminQueries)} variant="outline" disabled={refreshing}>
+        {refreshing ? "Actualisation…" : "Actualiser"}
       </Button>
     </section>
   );

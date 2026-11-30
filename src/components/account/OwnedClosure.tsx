@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ownedApi } from "@/lib/ownedApi";
+import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
   DELETE_CONFIRMATION_TOKEN,
   STATUS_LABELS_FR,
@@ -133,7 +134,7 @@ function ClosureReview({ id, busy, onFinish }: { id: string; busy: boolean; onFi
 
 export function ClosureQueue({ userId }: { userId: string }) {
   const list = useQuery({
-    queryKey: ["qmaps-owner-closures", userId],
+    queryKey: [...ownedAdminQueryKey(userId), "closures"],
     queryFn: () =>
       ownedApi<(Closure & { user_id: string })[]>("console/closures"),
   });

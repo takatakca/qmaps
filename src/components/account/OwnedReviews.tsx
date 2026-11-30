@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { loadPublicPlaceSection, ownedApi } from "@/lib/ownedApi";
@@ -31,21 +31,28 @@ export default function OwnedReviews({
     queryKey: preview ? ["qmaps-owned-reviews", place, viewer, preview] : ["qmaps-owned-reviews", place, viewer],
     queryFn: ({ signal }) => preview
       ? loadPublicPlaceSection<Review[]>(place, "reviews", preview, signal)
-      : ownedApi<Review[]>(path),
+      : ownedApi<Review[]>(path, "GET", undefined, signal),
+    retry: false,
   });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   const mine = reviews.data?.find((review) => review.mine);
+  const actionsDisabled = busy || !reviews.isSuccess || reviews.isFetching;
   async function save(action: () => Promise<unknown>, success: string) {
+    if (readOnly || sending.current || actionsDisabled) return;
+    sending.current = true;
     setBusy(true);
     setMessage("");
     try {
       await action();
-      await reviews.refetch();
       setMessage(success);
+      // A failed follow-up read must not make an accepted write look unsuccessful.
+      await reviews.refetch({ throwOnError: false });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Action impossible");
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
@@ -56,13 +63,17 @@ export default function OwnedReviews({
   return (
     <section className="space-y-4">
       <h3 className="text-xl font-semibold">Avis de la communauté</h3>
-      {reviews.isPending ? (
-        <p>Chargement des avis…</p>
-      ) : reviews.isError ? (
-        <p role="alert">{reviews.error.message}</p>
-      ) : (
+      {reviews.isPending && <p role="status">Chargement des avis…</p>}
+      {reviews.isError && (
+        <div className="space-y-2">
+          <p role="alert">{reviews.data ? "Impossible d’actualiser les avis." : "Impossible de charger les avis."}</p>
+          <Button type="button" variant="outline" disabled={busy || reviews.isFetching}
+            onClick={() => void reviews.refetch()}>Réessayer la lecture des avis</Button>
+        </div>
+      )}
+      {reviews.data && (
         <>
-          {!reviews.data.length && <p>Aucun avis publié.</p>}
+          {!reviews.isError && !reviews.data.length && <p>Aucun avis publié.</p>}
           {reviews.data.map((review) => (
             <article
               key={review.id}
@@ -77,7 +88,7 @@ export default function OwnedReviews({
                   Réponse du commerce · {review.owner_reply}
                 </p>
               )}
-              {owner && (
+              {owner && !readOnly && (
                 <form
                   className="space-y-2"
                   onSubmit={(e) => {
@@ -101,7 +112,7 @@ export default function OwnedReviews({
                       className="block w-full rounded border p-2"
                     />
                   </label>
-                  <Button disabled={busy} variant="outline">
+                  <Button disabled={actionsDisabled} variant="outline">
                     Publier la réponse
                   </Button>
                 </form>
@@ -153,10 +164,10 @@ export default function OwnedReviews({
                   className="block w-full rounded border p-2"
                 />
               </label>
-              <Button disabled={busy}>Enregistrer mon avis</Button>
+              <Button disabled={actionsDisabled}>Enregistrer mon avis</Button>
               {mine && (
                 <Button
-                  disabled={busy}
+                  disabled={actionsDisabled}
                   type="button"
                   variant="outline"
                   onClick={() =>

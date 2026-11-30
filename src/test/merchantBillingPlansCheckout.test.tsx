@@ -154,6 +154,22 @@ describe("merchant plans Checkout conflicts", () => {
     expect(getSavedMerchantBusinessId(fixtures.user.id)).toBeNull();
   });
 
+  it("pins the selected owned business before an accepted Checkout handoff", async () => {
+    fixtures.businesses.push({ id: "second-business", name: "Autre commerce" });
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash;
+    fixtures.invoke.mockResolvedValue({ data: { url: "#checkout-receipt-fixture" }, error: null });
+    try {
+      await openPlans();
+      expect(getSavedMerchantBusinessId(fixtures.user.id)).toBeNull();
+      await chooseFirstAvailablePlan();
+
+      expect(window.location.hash).toBe("#checkout-receipt-fixture");
+      expect(getSavedMerchantBusinessId(fixtures.user.id)).toBe("qa-business");
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
   it("allows the canceled plan to be selected for server verification", async () => {
     fixtures.status = "canceled";
     fixtures.invoke.mockResolvedValue({ data: { error: "provider_not_configured" }, error: null });
