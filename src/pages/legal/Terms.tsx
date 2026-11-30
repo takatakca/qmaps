@@ -21,7 +21,12 @@ const renderEn = () => (
     <Section title="6. Sponsored ads"><p>Ads are clearly marked "Sponsored". Sponsored placement does not influence the ratings or reviews displayed.</p></Section>
     <Section title="7. Paid subscriptions"><p>Merchant subscriptions are billed via Stripe based on the chosen plan. You can cancel at any time from the billing portal.</p></Section>
     <Section title="8. Liability limits"><p>QMAPS does not guarantee the accuracy of business listings or published reviews. You use the platform at your own risk.</p></Section>
-    <Section title="9. Termination"><p>We may suspend an account that violates these terms. You can close your account at any time via Settings &gt; Close account.</p></Section>
+    <Section title="9. Termination">
+      <p>
+        We may suspend an account that violates these terms. You can close your account at any time by following our{" "}
+        <a href="/account-deletion-policy" className="text-primary underline">account deletion policy</a>.
+      </p>
+    </Section>
     <Section title="10. Governing law"><p>These terms are governed by the laws of the Province of Quebec, Canada.</p></Section>
   </>
 );
@@ -40,7 +45,12 @@ const renderFr = () => (
     <Section title="6. Annonces sponsorisées"><p>Les annonces sont clairement identifiées « Sponsorisé ». Le placement sponsorisé n'influence pas les notes ou avis affichés.</p></Section>
     <Section title="7. Abonnements payants"><p>Les abonnements commerçants sont facturés via Stripe selon le forfait choisi. Vous pouvez annuler à tout moment depuis le portail de facturation.</p></Section>
     <Section title="8. Limites de responsabilité"><p>QMAPS ne garantit pas l'exactitude des fiches commerciales ni des avis publiés. Vous utilisez la plateforme à vos propres risques.</p></Section>
-    <Section title="9. Résiliation"><p>Nous pouvons suspendre un compte enfreignant ces conditions. Vous pouvez fermer votre compte à tout moment via Paramètres &gt; Fermer le compte.</p></Section>
+    <Section title="9. Résiliation">
+      <p>
+        Nous pouvons suspendre un compte enfreignant ces conditions. Vous pouvez fermer votre compte à tout moment en suivant notre{" "}
+        <a href="/account-deletion-policy" className="text-primary underline">politique de suppression de compte</a>.
+      </p>
+    </Section>
     <Section title="10. Droit applicable"><p>Ces conditions sont régies par les lois de la province de Québec, Canada.</p></Section>
   </>
 );
@@ -53,8 +63,9 @@ const Terms = () => (
       fr: "Conditions d'utilisation de la plateforme QMAPS pour les utilisateurs et commerces.",
     }}
     canonicalPath="/terms"
-    lastUpdated="2026-04-25"
+    lastUpdated="2026-11-29"
     reviewHistory={[
+      { date: "2026-11-29", en: "Linked to the account closure instructions.", fr: "Ajout d’un lien vers les instructions de fermeture de compte." },
       { date: "2026-04-25", en: "Initial public terms.", fr: "Conditions d'utilisation publiques initiales." },
       { date: "2026-04-25", en: "Added bilingual version.", fr: "Ajout de la version bilingue." },
     ]}
