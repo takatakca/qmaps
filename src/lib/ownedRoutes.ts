@@ -1,6 +1,7 @@
 import { directorySource, ownedListingPermalink } from "./ownedListingIdentity.mjs";
 
 const merchantTab = "commerces";
+const favoritesTab = "favoris";
 const reviewIntent = "avis";
 const claimIntent = "revendication";
 const managementIntent = "gestion";
@@ -8,6 +9,7 @@ const managementIntent = "gestion";
 export const ownedAccountUrl = "/compte";
 export const ownedSignupUrl = ownedAccountUrl + "?mode=inscription";
 export const ownedMerchantUrl = ownedAccountUrl + "?onglet=" + merchantTab;
+export const ownedFavoritesUrl = ownedAccountUrl + "?onglet=" + favoritesTab;
 export const ownedReviewUrl = ownedAccountUrl + "?onglet=" + reviewIntent;
 
 export function wantsOwnedSignup(params: URLSearchParams) {
@@ -47,6 +49,10 @@ export function wantsOwnedListing(params: URLSearchParams) {
 
 export function wantsOwnedMerchantTab(params: URLSearchParams) {
   return params.get("onglet") === merchantTab;
+}
+
+export function wantsOwnedFavoritesTab(params: URLSearchParams) {
+  return params.getAll("onglet").length === 1 && params.get("onglet") === favoritesTab;
 }
 
 export function wantsOwnedReview(params: URLSearchParams) {

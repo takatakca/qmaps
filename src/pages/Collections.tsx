@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { useSearchParams, Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import BottomNav from "@/components/BottomNav";
 import { Bookmark, Plus, LogIn } from "lucide-react";
@@ -12,6 +12,7 @@ import { useRecommendedBusinesses } from "@/hooks/useRecommendedBusinesses";
 import CollectionContents from "@/components/business/CollectionContents";
 import { useToast } from "@/hooks/use-toast";
 import Seo from "@/components/Seo";
+import { ownedFavoritesUrl } from "@/lib/ownedRoutes";
 
 const Collections = () => {
   const { user } = useAuth();
@@ -24,7 +25,6 @@ const Collections = () => {
 const CollectionIndex = () => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const navigate = useNavigate();
   const { loading, failed, retry, bookmarkCount, bookmarkPreview, customCollections, publicCollections, createCollection } = useCollections();
   const { becauseYouLiked, recommended, loading: recLoading } = useRecommendedBusinesses({ limit: 4 });
   const [creating, setCreating] = useState(false);
@@ -60,6 +60,14 @@ const CollectionIndex = () => {
         {user && <button onClick={() => void handleCreate()} disabled={creating || !draftName.trim()} className="text-sm font-semibold text-primary disabled:text-muted-foreground">CRÉER</button>}
       </div>
 
+      <section className="space-y-2 border-b border-border px-4 py-4" aria-labelledby="directory-favorites-title">
+        <h2 id="directory-favorites-title" className="font-heading text-lg font-bold">Favoris de l’annuaire</h2>
+        <p className="text-sm text-muted-foreground">Retrouvez les commerces enregistrés avec votre compte QMAPS.</p>
+        <Button asChild variant="outline">
+          <Link to={ownedFavoritesUrl}><Bookmark size={16} aria-hidden="true" /> Favoris QMAPS</Link>
+        </Button>
+      </section>
+
       {user && (
         <div className="px-4 py-4 border-b border-border space-y-3 bg-card">
           <Input
@@ -86,8 +94,10 @@ const CollectionIndex = () => {
         {!user ? (
           <div className="text-center py-10">
             <Bookmark size={40} className="mx-auto text-muted-foreground mb-3" />
-            <p className="text-sm text-muted-foreground mb-4">Connectez-vous pour voir vos collections</p>
-            <Button onClick={() => navigate("/auth")} className="rounded-full gap-2"><LogIn size={16} /> Se connecter</Button>
+            <p className="text-sm text-muted-foreground mb-4">Pour retrouver vos anciennes collections, utilisez leur connexion.</p>
+            <Button asChild variant="outline" className="rounded-full gap-2">
+              <Link to="/auth"><LogIn size={16} aria-hidden="true" /> Connexion aux anciennes collections</Link>
+            </Button>
           </div>
         ) : failed ? (
           <Button variant="outline" onClick={() => void retry()}>Recharger les collections</Button>
