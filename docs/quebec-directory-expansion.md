@@ -19,6 +19,8 @@ La projection transférable contient le nom, la municipalité, la région lorsqu
 | Overture Places | Complément pour les établissements absents des jeux sectoriels. Garder le millésime, les crédits par source et le statut fourni. Filtrer par activité, province et qualité plutôt que publier les points bruts. [Places](https://docs.overturemaps.org/guides/places/) · [Attribution](https://docs.overturemaps.org/attribution/) |
 | Registraire des entreprises du Québec | L’export du REQ est CC BY-NC-SA 4.0. Ne pas l’utiliser dans cet annuaire commercial sans autorisation distincte. [Licence du jeu](https://www.donneesquebec.ca/recherche/fr/dataset/registre-des-entreprises) |
 
+Avant d’activer la cohorte OSM, l’opérateur doit fournir et vérifier un lien public vers la base dérivée sous ODbL. Les liens d’attribution et de licence sur les fiches ne remplacent pas ce lien de téléchargement.
+
 411.ca, Pages Jaunes, Canada411 et Yelp ne servent pas de flux d’import libre. Les conditions de 411.ca et de Pages Jaunes encadrent ou interdisent l’extraction et la redistribution commerciale. Yelp offre des intégrations sous licence. L’API Places ordinaire limite la conservation de son contenu à 24 heures. Aucune licence réutilisable pour les listes de RestoMontréal n’a été confirmée. Ces annuaires restent de bonnes références pour les fonctionnalités QMAPS, par exemple les fiches, les catégories, la carte et la revendication. Ne pas reprendre leurs avis, photos ou descriptions sans droits. [411.ca](https://411.ca/terms-and-conditions) · [Pages Jaunes et Canada411](https://solutions.yp.ca/terms-of-use) · [Yelp Canada](https://terms.yelp.com/tos/en_ca/20260101_en_ca/) · [Yelp Places](https://docs.developer.yelp.com/docs/places-faq) · [RestoMontréal](https://www.restomontreal.ca/contact/?lang=fr)
 
 ## Dépôt privé des clichés FLEXS
@@ -28,6 +30,14 @@ L’extraction doit venir de la projection publique FLEXS, ne contenir que les f
 ```text
 id,source,source_ref,name,other_name,city,region,province,trade,category_slug,status
 ```
+
+Avant le chargement, vérifier hors ligne les deux fichiers du même cliché par leurs empreintes, leurs sources et leurs identifiants uniques.
+
+```sh
+python3 -B scripts/verify_flexs_parity.py /chemin/flexs-basic-snapshot.json
+```
+
+Pour contrôler la parité après publication, fournir également `--published /chemin/qmaps-flexs-public.csv`. Ce CSV contient uniquement les colonnes `id,source,source_ref` et les fiches FLEXS visibles en invité dans QMAPS, sans les fiches d’origine QMAPS ou ON2GO. Le contrôle compare les trois champs ensemble, et distingue les entrées manquantes et supplémentaires. « Cliché source vérifié » ne signifie pas que ce CSV a été comparé, ni que les fiches sont visibles en production.
 
 Sur une base PostgreSQL QMAPS autorisée, employer le client local sous le rôle opérateur et sélectionner la base par sa connexion habituelle. Vérifier d’abord une sauvegarde si l’opération se fait dans le cluster de production. [Sauvegarde et récupération](../server/README.md#sauvegarde-et-récupération)
 

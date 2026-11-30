@@ -20,6 +20,20 @@ export async function verifyDirectoryResults(request, owner, customer) {
     assert.equal(response.next, null);
   }
   assert.equal("owner_user_id" in firstResults.items[0], false);
+
+  // Public detail exposes only the validated licence and reference, not all attributes.
+  const detail = "/v1/browser/places/f00d0000-0000-4000-8000-00000000000";
+  const credits = [
+    { source: "rbq", licence: "CC-BY-4.0", external_id: "RBQ-123" },
+    { source: "osm", licence: "ODbL-1.0", external_id: "node/123" },
+    { source: "mtl_food", licence: "CC-BY-4.0", external_id: "12", cohort: "mtl-2026-11-27-v1" },
+  ];
+  for (const [index, credit] of credits.entries()) {
+    const place = await request(detail + (index + 1));
+    assert.deepEqual(place.attributes, { qmaps_directory_import: credit });
+  }
+  await request(detail + "4", "GET", null, undefined, 404);
+  assert.equal("attributes" in await request(detail + "5"), false);
   const exactCategory = firstResults.items[0].business_categories.find(link => link.categories.slug === "contractors").categories;
   for (const [filters, order] of [
     ["q=cafe&category=contractors&price=2&rating=4.5", [1]],
