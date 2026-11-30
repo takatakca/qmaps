@@ -1,4 +1,6 @@
-2026-11-29 | Codex | codex/qmaps-flexs-paged-search-ready | testé en local, non publié | reporter le candidat de recherche paginée #60 sans rouvrir sa PR | attendre le SHA API et deux pages distinctes sur les domaines
+2026-11-29 | Codex | codex/qmaps-launch-pagination-receipt | documenté | mettre les consignes opérateur à jour après la bascule paginée #81 | suivre le pilote avant la publication du catalogue complet
+
+2026-11-29 | Codex | codex/qmaps-flexs-paged-search-ready → PR #81 | déployé et vérifié | recherche paginée sur les domaines, 24 puis 11 fiches de Montréal sans doublon | le pilote reste à activer dans qmaps-db, puis contrôler les deux domaines
 
 2026-11-29 | Codex | codex/qmaps-flexs-bulk-promotion | SQL validé sur PostgreSQL embarqué, non publié | publier par famille le catalogue FLEXS de base et retirer uniquement les fiches du lot | vérifier la recette PostgreSQL/PostGIS et la parité avant toute publication autorisée
 

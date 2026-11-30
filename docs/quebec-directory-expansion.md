@@ -106,7 +106,7 @@ Le rapport opérateur distingue les membres enregistrés, la visibilité actuell
 
 ## Avant publication
 
-1. La recherche publique actuelle télécharge toutes les pages de résultats avant d’afficher les fiches. Déployer et vérifier une recherche paginée côté serveur qui conserve le tri et les filtres, notamment les heures, les services et la proximité. Vérifier les index avec le vrai volume, l’accès invité et le masquage par compte.
+1. La [recherche paginée](https://github.com/takatakca/qmaps/pull/81) est déployée et contrôlée sur les deux domaines. Avant chaque activation, refaire le [contrôle API et web](DEPLOYMENT.md#procédure-actuelle--coolify). Vérifier les index avec le vrai volume, l’accès invité et le masquage par compte, puis contrôler le rendu des fiches et des crédits après l’activation.
 2. Tester une première cohorte avec un comptage complet et des échantillons de plusieurs régions. Ne pas remplacer les fiches originales QMAPS, ON2GO, avis ou revendications. Associer une référence stable à chaque fiche et éviter de fusionner deux succursales de même nom.
 3. Publier les cohortes vérifiées dans PostgreSQL QMAPS. Comparer les comptes par source, confirmer les champs et crédits, et tester la première page et les pages suivantes avant d’élargir. Ne pas annoncer une couverture exhaustive à partir de sources sectorielles.
 
