@@ -1,3 +1,4 @@
+import { FunctionsHttpError } from "@supabase/supabase-js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -5,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MerchantBilling from "@/pages/MerchantBilling";
 import MerchantDashboard from "@/pages/MerchantDashboard";
 
-const fixtures = vi.hoisted(() => ({ status: "canceled", user: { id: "qa-owner" }, toast: vi.fn() }));
+const fixtures = vi.hoisted(() => ({ status: "canceled", user: { id: "qa-owner" }, toast: vi.fn(), invoke: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fixtures.user, loading: false }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fixtures.toast }) }));
 vi.mock("@/components/MerchantBottomNav", () => ({ default: () => null }));
@@ -21,6 +22,7 @@ vi.mock("@/hooks/useMerchantSubscription", () => ({
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    functions: { invoke: fixtures.invoke },
     from: (table: string) => ({ select: () => ({ eq: () => ({ order: () => table === "businesses"
       ? Promise.resolve({ data: [{ id: "qa-business", name: "Commerce de recette", city: "Laval" }], error: null })
       : { limit: async () => ({ data: [
@@ -42,6 +44,7 @@ async function open(path: string) {
         <Route path="/merchant" element={<MerchantDashboard />} />
         <Route path="/merchant/billing" element={<MerchantBilling />} />
         <Route path="/merchant/billing/plans" element={<h1>Plans QMAPS</h1>} />
+        <Route path="/auth" element={<h1>Reconnexion marchand</h1>} />
       </Routes>
     </MemoryRouter>);
   });
@@ -50,6 +53,8 @@ async function open(path: string) {
 describe("merchant subscription cancellation display", () => {
   beforeEach(() => {
     fixtures.status = "canceled";
+    fixtures.invoke.mockReset();
+    fixtures.toast.mockReset();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   });
   afterEach(() => {
@@ -81,6 +86,34 @@ describe("merchant subscription cancellation display", () => {
     expect(host.textContent).toContain("Plan actuel");
     expect(host.textContent).toContain("Période en cours");
     expect(host.textContent).toContain("annulation prévue");
+  });
+
+  it("offers sign-in when the portal receives its documented unauthorized reply", async () => {
+    const response = Response.json({ error: "unauthorized" }, { status: 401 });
+    fixtures.invoke.mockResolvedValue({ data: null, error: new FunctionsHttpError(response) });
+    await open("/merchant/billing");
+    const portal = Array.from(host.querySelectorAll("button")).find(item => item.textContent === "Gérer l'abonnement");
+    expect(portal).toBeDefined();
+    await act(async () => { portal?.click(); });
+    expect(fixtures.invoke).toHaveBeenCalledWith("create-merchant-billing-portal-session", { body: { business_id: "qa-business" } });
+    expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Connexion requise", action: expect.objectContaining({ props: expect.objectContaining({ altText: "Se reconnecter" }) }),
+    }));
+    const action = fixtures.toast.mock.calls[0][0].action;
+    await act(async () => { action.props.onClick(); });
+    expect(host.querySelector("h1")).toHaveTextContent("Reconnexion marchand");
+  });
+
+  it("shows a retryable portal error if the billing invocation rejects", async () => {
+    fixtures.invoke.mockRejectedValue(new TypeError("Network unavailable"));
+    await open("/merchant/billing");
+    const portal = Array.from(host.querySelectorAll("button")).find(item => item.textContent === "Gérer l'abonnement");
+    expect(portal).toBeDefined();
+    await act(async () => { portal?.click(); });
+    expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Impossible d'ouvrir le portail", variant: "destructive",
+    }));
+    expect(portal).toBeEnabled();
   });
 
   it("routes the dashboard's inactive subscription back to billing history", async () => {

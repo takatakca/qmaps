@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Eye, Phone, Globe, MapPin, MessageSquare, Bookmark, Image as ImageIcon, Briefcase, Send, CheckCircle2, Circle, ChevronRight, Sparkles, type LucideIcon } from "lucide-react";
+import { Eye, Phone, Globe, MapPin, MessageSquare, Bookmark, Image as ImageIcon, Briefcase, Send, CheckCircle2, Circle, ChevronRight, Sparkles, type LucideIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/merchantSelection";
@@ -35,28 +36,31 @@ type ChecklistItem = {
 
 const MerchantAnalytics = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const [businessId, setBusinessId] = useState<string | null>(null);
-  const [businessName, setBusinessName] = useState<string>("");
-  const [business, setBusiness] = useState<{ description: string | null; phone: string | null; website: string | null; hours: string | null; photos: string[] | null; image_url: string | null; reviews_count: number } | null>(null);
+  const { user, loading: authLoading } = useAuth();
+  const accountId = authLoading ? null : user?.id ?? null;
   const [days, setDays] = useState<7 | 30>(7);
 
-  useEffect(() => {
-    if (!user) return;
-    void (async () => {
-      const { data } = await supabase
+  const ownership = useQuery({
+    queryKey: ["merchant-analytics-business", accountId],
+    enabled: Boolean(accountId),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!accountId || !user) return null;
+      const { data, error } = await supabase
         .from("businesses")
-        .select("id,name,description,phone,website,hours,photos,image_url,reviews_count")
+        .select("id,name,owner_user_id,description,phone,website,hours,photos,image_url,reviews_count")
         .eq("owner_user_id", user.id)
-        .order("name", { ascending: true });
-      const selected = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(user.id));
-      setBusinessId(selected?.id ?? null);
-      setBusinessName(selected?.name ?? "");
-      setBusiness(selected ?? null);
-    })();
-  }, [user]);
-
-  const { events, totals, loading } = useMerchantAnalytics(businessId, days);
+        .order("name", { ascending: true })
+        .abortSignal(signal);
+      if (error) throw error;
+      if (data?.some(row => row.owner_user_id !== accountId)) throw new Error("Réponse de commerce inattendue.");
+      return data ?? [];
+    },
+  });
+  const business = accountId && user && ownership.isSuccess
+    ? chooseMerchantBusiness(ownership.data, getSavedMerchantBusinessId(user.id))
+    : null;
+  const { events, totals, partial, loading, error, refresh } = useMerchantAnalytics(accountId, business?.id ?? null, days);
 
   const totalEvents = useMemo(
     () => Object.values(totals as unknown as Record<string, number>).reduce((a, b) => a + (b || 0), 0),
@@ -85,7 +89,7 @@ const MerchantAnalytics = () => {
       {
         key: "photos",
         label: "Ajouter au moins 3 photos",
-        description: "Les fiches avec photos génèrent jusqu'à 2× plus de vues.",
+        description: "Présentez votre commerce et vos services avec des photos à jour.",
         done: photoCount >= 3,
         to: "/merchant/photos",
         cta: "Ajouter",
@@ -164,26 +168,32 @@ const MerchantAnalytics = () => {
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
-      <MerchantPageHeader title="Statistiques" subtitle={businessName || undefined} back={-1} />
+      <MerchantPageHeader title="Statistiques" subtitle={business?.name || undefined} back={-1} />
 
       <div className="p-4 space-y-4">
         {/* Range toggle */}
         <div className="flex gap-2">
-          <Button size="sm" variant={days === 7 ? "default" : "outline"} onClick={() => setDays(7)}>7 jours</Button>
-          <Button size="sm" variant={days === 30 ? "default" : "outline"} onClick={() => setDays(30)}>30 jours</Button>
+          <Button size="sm" variant={days === 7 ? "default" : "outline"} aria-pressed={days === 7} onClick={() => setDays(7)}>7 jours</Button>
+          <Button size="sm" variant={days === 30 ? "default" : "outline"} aria-pressed={days === 30} onClick={() => setDays(30)}>30 jours</Button>
         </div>
 
-        {!businessId && !loading ? (
-          <>
-            <Card className="p-6 text-center space-y-3">
-              <p className="text-muted-foreground">Aucune entreprise associée à votre compte.</p>
-              <Button onClick={() => navigate("/merchant/onboarding")}>Réclamer ma fiche</Button>
-            </Card>
-          </>
-        ) : loading ? (
-          <p className="text-muted-foreground text-sm">Chargement...</p>
+        {authLoading || (accountId && ownership.isPending) || loading ? (
+          <p role="status" className="text-muted-foreground text-sm">Chargement des statistiques…</p>
+        ) : ownership.isError || error ? (
+          <Card className="p-6 space-y-3">
+            <p role="alert">Impossible de charger les statistiques.</p>
+            <Button variant="outline" onClick={() => void (ownership.isError ? ownership.refetch() : refresh())}>Réessayer</Button>
+          </Card>
+        ) : !business ? (
+          <Card className="p-6 text-center space-y-3">
+            <p className="text-muted-foreground">Aucune entreprise associée à votre compte.</p>
+            <Button onClick={() => navigate("/merchant/onboarding")}>Réclamer ma fiche</Button>
+          </Card>
         ) : (
           <>
+            {partial && <p role="status" className="text-sm text-muted-foreground">
+              Totaux partiels calculés à partir des 500 événements les plus récents au maximum.
+            </p>}
             {/* Zero-activity hero checklist */}
             {totalEvents === 0 && (
               <ChecklistCard

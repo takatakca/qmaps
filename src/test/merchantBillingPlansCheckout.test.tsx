@@ -1,3 +1,4 @@
+import { FunctionsHttpError } from "@supabase/supabase-js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -71,6 +72,25 @@ describe("merchant plans Checkout conflicts", () => {
     expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Abonnement existant" }));
   });
 
+  it("offers merchant sign-in for a gateway 401 without an Edge Function error field", async () => {
+    const response = Response.json({ code: 401, message: "Invalid JWT" }, { status: 401 });
+    fixtures.invoke.mockResolvedValue({ data: null, error: new FunctionsHttpError(response) });
+    await openPlans();
+    await chooseFirstAvailablePlan();
+    expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Connexion requise", action: expect.objectContaining({ props: expect.objectContaining({ altText: "Se reconnecter" }) }),
+    }));
+  });
+
+  it("does not call a temporary provider failure a missing configuration", async () => {
+    fixtures.invoke.mockRejectedValue(new Error("Temporary upstream 503"));
+    await openPlans();
+    await chooseFirstAvailablePlan();
+    expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Erreur", description: "Impossible de démarrer le paiement.",
+    }));
+  });
+
   it("allows the canceled plan to be selected for server verification", async () => {
     fixtures.status = "canceled";
     fixtures.invoke.mockResolvedValue({ data: { error: "provider_not_configured" }, error: null });
@@ -80,5 +100,6 @@ describe("merchant plans Checkout conflicts", () => {
     expect(fixtures.invoke).toHaveBeenCalledWith("create-merchant-checkout-session", {
       body: { business_id: "qa-business", plan: "starter" },
     });
+    expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Bientôt disponible" }));
   });
 });
