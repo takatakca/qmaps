@@ -140,3 +140,21 @@ Le retrait vise uniquement les fiches créées par le lot choisi. Il désactive 
 sh server/db/imports/run-flexs-basic-directory.sh withdraw open flexs-qc-open-v1
 sh server/db/imports/run-flexs-basic-directory.sh withdraw odbl flexs-qc-odbl-v1
 ~~~
+
+### Ajouter ou retirer des épingles attestées
+
+Cette opération est séparée de la publication du catalogue. Elle ne crée aucune fiche et ne confirme ni les heures ni l’exploitant. Préparer un CSV attesté hors Git à partir des coordonnées officielles de la fiche exacte, avec un reçu qui indique la source, la licence, l’empreinte du fichier officiel et celle du CSV. Vérifier l’identité et le contexte de chaque commerce avant de retenir le point. Ne pas utiliser un centroïde de ville, une adresse approximative ou confidentielle ni les points OpenStreetMap dans cette opération.
+
+L’en-tête exact est `id,source,source_ref,latitude,longitude`. Le format Sherbrooke `flexs_id,source,source_ref,lat,lng` est aussi accepté. L’UUID de la fiche QMAPS doit être l’UUID FLEXS inchangé, sans rapprochement par nom. Sources acceptées : `shb` (CC0 1.0), `mtl_food` et `sit` (CC BY 4.0). L’opérateur compare l’empreinte SHA-256 du CSV à son reçu indépendant et confirme que la fiche est déjà admissible au catalogue public.
+
+~~~sh
+sh server/db/imports/run-verified-map-pins.sh preview pins-shb-2026-11-27 /chemin/sherbrooke-pins.csv "$PINS_SHA256"
+sh server/db/imports/run-verified-map-pins.sh apply pins-shb-2026-11-27 /chemin/sherbrooke-pins.csv "$PINS_SHA256"
+sh server/db/imports/run-verified-map-pins.sh withdraw pins-shb-2026-11-27
+~~~
+
+Utiliser d’abord une base jetable. `preview` ne touche que des objets temporaires et retourne les comptes `input`, `eligible` et `skipped`. `apply` recontrôle sous verrou l’identité, la source et la licence, l’état de la fiche, les deux coordonnées vides et l’absence de revendication en attente ou approuvée. Les absences, références ambiguës, fiches déjà revendiquées ou coordonnées existantes même partielles sont laissées intactes. Le résultat `applied` est le nombre effectivement posé. Conserver le reçu privé du lot et vérifier le rendu de plusieurs épingles sur la carte après application. Vérifier avant de publier que l’aperçu et le contrôle des adresses visent le même CSV.
+
+Pour rejouer le test synthétique, initialiser une base QMAPS jetable nommée `qmaps_verified_map_pins_test`, puis lancer `sh server/test/verified-map-pins.sh` avec sa connexion locale.
+
+**Ordre du retour arrière.** Retirer d’abord les épingles, puis le lot provincial de la [PR #80](https://github.com/takatakca/qmaps/pull/80) ou le pilote concerné. Le retrait des épingles utilise seulement son propre reçu et ne retire que les coordonnées qu’il a posées sur une fiche restée intacte et non revendiquée. Les modifications effectuées par un commerçant et les nouvelles revendications restent en place. Si `preserved` est non nul, examiner ces fiches avant tout retrait du catalogue. Un lot d’épingles retiré ne peut pas être réactivé en répétant son CSV.

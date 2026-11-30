@@ -1,3 +1,5 @@
+2026-11-29 | Codex | codex/qmaps-verified-map-pins | testé sur PostgreSQL et PostGIS jetables, non publié | appliquer et retirer les épingles FLEXS attestées sans créer de fiche | vérifier l’aperçu sur les fiches exactes après activation du catalogue, puis contrôler la carte
+
 2026-11-29 | Codex | codex/qmaps-launch-pagination-receipt | documenté | mettre les consignes opérateur à jour après la bascule paginée #81 | suivre le pilote avant la publication du catalogue complet
 
 2026-11-29 | Codex | codex/qmaps-flexs-paged-search-ready → PR #81 | déployé et vérifié | recherche paginée sur les domaines, 24 puis 11 fiches de Montréal sans doublon | le pilote reste à activer dans qmaps-db, puis contrôler les deux domaines
