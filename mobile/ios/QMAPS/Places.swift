@@ -193,7 +193,7 @@ private struct SavedPlacesView: View {
 struct PlaceView: View {
     @EnvironmentObject var session: Session
     let place: Place
-    @State private var detail: Place?
+    @State private var loadedDetail: PublicPlaceReadResult<Place>?
     @State private var stories: [Story] = []
     @State private var settings: Settings?
     @State private var guest = ""
@@ -204,12 +204,20 @@ struct PlaceView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var message = ""
     @State private var working = false
+    @MainActor private var detail: Place? {
+        guard let loadedDetail, loadedDetail.viewer == session.publicPlaceViewer else { return nil }
+        return loadedDetail.value
+    }
     var body: some View {
         Form {
             Section {
                 Text(place.name).font(.title2.bold()); Text(place.city)
                 if let address = detail?.address { Text(address) }
                 if let desc = detail?.description { Text(desc) }
+                if loadedDetail != nil && detail == nil {
+                    Text("La session a changé. Revenez à la liste, puis rouvrez cette fiche.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Button("Enregistrer dans mes favoris") { Task { await change("bookmark", method: "PUT") } }.disabled(working)
             }
             if let reference = detail?.attributes?.reference {
@@ -236,10 +244,10 @@ struct PlaceView: View {
                     } }.disabled(working || reportDetails.trimmingCharacters(in:.whitespacesAndNewlines).count < 3)
                 }
             }
-            if !stories.isEmpty {
+            if detail != nil && !stories.isEmpty {
                 Section("Actualités") { ForEach(stories) { s in VStack(alignment: .leading) { Text(s.title).font(.headline); Text(s.body) } } }
             }
-            if settings?.waitlist == true {
+            if detail != nil && settings?.waitlist == true {
                 Section("Liste d’attente") {
                     TextField("Nom pour l’accueil", text: $guest)
                     Stepper("Personnes · " + String(party), value: $party, in: 1...30)
@@ -251,12 +259,28 @@ struct PlaceView: View {
             Button("Bloquer", role:.destructive) { Task {
                 if await change("block-publisher", method:"PUT") { dismiss() }
             } }
-        }.navigationTitle("Fiche du commerce").task {
-            do {
-                detail = try await session.request("places/" + place.id)
-                stories = try await session.request("places/" + place.id + "/posts")
-                settings = try await session.request("places/" + place.id + "/guest-settings")
-            } catch { message = error.localizedDescription }
+        }.navigationTitle("Fiche du commerce").task { await loadDetail() }
+    }
+    @MainActor private func loadDetail() async {
+        var loadedViewer: PublicPlaceViewer?
+        do {
+            let result = try await session.publicPlace(place.id)
+            guard result.viewer == session.publicPlaceViewer, !Task.isCancelled else { return }
+            loadedViewer = result.viewer
+            stories = []
+            settings = nil
+            loadedDetail = result
+            let newStories: [Story] = try await session.request("places/" + place.id + "/posts")
+            guard result.viewer == session.publicPlaceViewer, !Task.isCancelled else { return }
+            stories = newStories
+            let newSettings: Settings = try await session.request("places/" + place.id + "/guest-settings")
+            guard result.viewer == session.publicPlaceViewer, !Task.isCancelled else { return }
+            settings = newSettings
+        } catch is CancellationError {
+            // Navigation or an account change made this read obsolete.
+        } catch {
+            guard !Task.isCancelled, loadedViewer == nil || loadedViewer == session.publicPlaceViewer else { return }
+            message = error.localizedDescription
         }
     }
     @discardableResult @MainActor private func change(_ action: String, method: String, payload: [String:Any]? = nil) async -> Bool {

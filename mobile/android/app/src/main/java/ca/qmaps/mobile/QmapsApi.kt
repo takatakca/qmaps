@@ -15,6 +15,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class SessionVault(context: Context) {
+    private companion object {
+        val lock = Any()
+        var generation = 0L
+    }
     private val values = context.getSharedPreferences("qmaps", Context.MODE_PRIVATE)
     private fun key(): SecretKey {
         val keystore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -24,18 +28,42 @@ class SessionVault(context: Context) {
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
     }
-    fun read(): String? = runCatching {
-        val packed = values.getString("session", null)?.split(".") ?: return null
+    private fun readLocked(): String? = runCatching {
+        val packed = values.getString("session", null)?.split(".") ?: return@runCatching null
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(packed[0], Base64.NO_WRAP)))
         String(cipher.doFinal(Base64.decode(packed[1], Base64.NO_WRAP)), Charsets.UTF_8)
     }.getOrNull()
-    fun save(token: String?) {
-        if (token == null) { values.edit().remove("session").apply(); return }
+    fun read(): String? = synchronized(lock) { readLocked() }
+    fun viewer(): PublicPlaceViewer = synchronized(lock) { PublicPlaceViewer(readLocked(), generation) }
+
+    fun save(token: String?) = synchronized(lock) {
+        if (token == null) { clearLocked(); return@synchronized }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, key())
         val packed = listOf(c.iv, c.doFinal(token.toByteArray())).joinToString(".") { Base64.encodeToString(it, Base64.NO_WRAP) }
         values.edit().putString("session", packed).apply()
+        generation++
+        Unit
+    }
+
+    fun clearIfCurrent(expected: String): Boolean = synchronized(lock) {
+        if (readLocked() != expected) return@synchronized false
+        clearLocked()
+        true
+    }
+
+    fun clearIfCurrent(expected: PublicPlaceViewer): PublicPlaceViewer? = synchronized(lock) {
+        if (expected.token == null || generation != expected.generation || readLocked() != expected.token) {
+            return@synchronized null
+        }
+        clearLocked()
+        PublicPlaceViewer(null, generation)
+    }
+
+    private fun clearLocked() {
+        values.edit().remove("session").apply()
+        generation++
     }
 }
 class ApiFailure(val status: Int, message: String, val json: Boolean = false) : Exception(message)
@@ -53,6 +81,11 @@ fun decodeApiFailure(status: Int, contentType: String?, body: String): ApiFailur
 class QmapsApi(private val vault: SessionVault) {
     fun request(path: String, method: String = "GET", payload: JSONObject? = null): Any =
         requestForViewer(path, vault.read(), method, payload)
+
+    fun publicPlace(id: String, viewer: PublicPlaceViewer): PublicPlaceRead<JSONObject> =
+        loadPublicPlace(id, viewer, vault::clearIfCurrent) { path, authorization ->
+            requestForViewer(path, authorization) as JSONObject
+        }
 
     fun requestForViewer(path: String, viewer: String?, method: String = "GET", payload: JSONObject? = null): Any {
         val conn = URL("https://qmaps.ca/api/v1/$path").openConnection() as HttpURLConnection

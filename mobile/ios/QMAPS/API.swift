@@ -6,12 +6,6 @@ enum APIError: LocalizedError {
     case failed(String)
     var errorDescription: String? { if case .failed(let message) = self { return message }; return nil }
 }
-struct APIHTTPError: LocalizedError {
-    let status: Int
-    let message: String?
-    let isJSON: Bool
-    var errorDescription: String? { message ?? "Service indisponible" }
-}
 enum DirectoryReply {
     case page(DirectoryPage)
     case legacy([Place])
@@ -35,8 +29,14 @@ enum Vault {
               let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
-    static func store(_ value: String?) throws {
-        guard let value else { SecItemDelete(base as CFDictionary); return }
+    static func store(_ value: String?, delete: (CFDictionary) -> OSStatus = SecItemDelete) throws {
+        guard let value else {
+            let status = delete(base as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw APIError.failed("Trousseau indisponible")
+            }
+            return
+        }
         let data = Data(value.utf8)
         let updated = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if updated == errSecSuccess { return }
@@ -51,7 +51,20 @@ enum Vault {
 @MainActor
 final class Session: ObservableObject {
     @Published private(set) var token = Vault.read()
-    func apply(_ next: String?) throws { try Vault.store(next); token = next }
+    private var revision: UInt64 = 0
+    var publicPlaceViewer: PublicPlaceViewer { PublicPlaceViewer(token: token, revision: revision) }
+    func apply(_ next: String?) throws {
+        try Vault.store(next)
+        if next != token { revision &+= 1 }
+        token = next
+    }
+    func publicPlace(_ id: String) async throws -> PublicPlaceReadResult<Place> {
+        guard UUID(uuidString: id) != nil else { throw APIError.failed("Fiche introuvable") }
+        return try await readPublicPlace(currentViewer: { self.publicPlaceViewer },
+                                         clearSession: { try self.apply(nil) }) { viewer in
+            try await self.requestForViewer("places/" + id, requestToken: viewer)
+        }
+    }
     func directoryPage(_ filters: DirectoryFilters, after: String?) async throws -> DirectoryReply {
         let viewer = token
         do {
@@ -65,6 +78,16 @@ final class Session: ObservableObject {
         }
     }
     func request<T: Decodable>(_ path: String, method: String = "GET", query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> T {
+        let requestToken = token
+        do {
+            return try await requestForViewer(path, requestToken: requestToken, method: method, query: query, body: body)
+        } catch let error as APIHTTPError where error.status == 401 && requestToken != nil && token == requestToken {
+            try apply(nil)
+            throw error
+        }
+    }
+    private func requestForViewer<T: Decodable>(_ path: String, requestToken: String?, method: String = "GET",
+                                                 query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> T {
         var url = URLComponents(string: "https://qmaps.ca/api/v1/" + path)!
         if !query.isEmpty {
             url.queryItems = query
@@ -72,7 +95,6 @@ final class Session: ObservableObject {
         }
         var req = URLRequest(url: url.url!, timeoutInterval: 18)
         req.httpMethod = method
-        let requestToken = token
         if let requestToken { req.setValue("Bearer " + requestToken, forHTTPHeaderField: "Authorization") }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -82,7 +104,6 @@ final class Session: ObservableObject {
         try Task.checkCancellation()
         guard let res = response as? HTTPURLResponse else { throw APIError.failed("Réponse invalide") }
         guard (200..<300).contains(res.statusCode) else {
-            if res.statusCode == 401 && requestToken != nil && token == requestToken { try apply(nil) }
             let value = try? JSONDecoder().decode(Message.self, from: data)
             throw APIHTTPError(status: res.statusCode, message: value?.error,
                                isJSON: res.mimeType?.lowercased() == "application/json")

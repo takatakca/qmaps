@@ -1,3 +1,5 @@
+2026-11-29 | Codex | codex/qmaps-native-public-expiry | tests synthétiques Swift et Kotlin réussis | rétablir une fiche publique native après expiration sans réutiliser une réponse d’un autre compte | vérifier les builds et la recette sur simulateur et émulateur dans la CI native
+
 2026-11-29 | Codex | codex/qmaps-owned-closure-classic | testé | couvrir les anciens comptes Google et relier les conditions à la politique de fermeture | valider les liens bilingues en ligne sans ouvrir de session
 
 2026-11-29 | Codex | codex/qmaps-owned-closure-policy | testé | distinguer la fermeture des comptes QMAPS et des anciens comptes web dans les politiques bilingues et corriger l’état de la PR #60 dans le guide | valider la CI et les liens publics sans opération sur les comptes

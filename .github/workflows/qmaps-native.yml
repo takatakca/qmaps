@@ -100,6 +100,11 @@ jobs:
         run: |
           swiftc -swift-version 5 QMAPS/Place.swift Tests/DirectoryPagesCheck.swift -o "$RUNNER_TEMP/qmaps-directory-pages"
           "$RUNNER_TEMP/qmaps-directory-pages"
+      - name: Verify expired public listing recovery
+        working-directory: mobile/ios
+        run: |
+          swiftc -swift-version 5 QMAPS/API.swift QMAPS/Place.swift QMAPS/PublicPlaceRead.swift Tests/PublicPlaceReadCheck.swift -o "$RUNNER_TEMP/qmaps-public-place"
+          "$RUNNER_TEMP/qmaps-public-place"
       - name: Compile the SwiftUI app for simulator and iPhone
         working-directory: mobile/ios
         run: |

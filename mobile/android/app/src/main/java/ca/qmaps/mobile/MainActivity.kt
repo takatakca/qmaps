@@ -76,8 +76,25 @@ class MainActivity : Activity() {
                 if(isDestroyed||ticket!=epoch)return@runOnUiThread
                 pending=false;status.text=""
                 result.onSuccess(done).onFailure { error ->
-                    if(error is ApiFailure&&error.status==401&&viewer!=null&&vault.read()==viewer) vault.save(null)
+                    if(error is ApiFailure&&error.status==401&&viewer!=null) vault.clearIfCurrent(viewer)
                     status.text=error.message ?: "Connexion impossible"
+                }
+            }
+        }
+    }
+    private fun readPublicPlace(id: String, done: (JSONObject) -> Unit) {
+        val ticket = epoch
+        val viewer = vault.viewer()
+        pending = true
+        status.text = "Chargement…"
+        worker.submit {
+            val read = api.publicPlace(id, viewer)
+            runOnUiThread {
+                if (isDestroyed || ticket != epoch) return@runOnUiThread
+                pending = false
+                status.text = ""
+                read.resultFor(vault.viewer())?.onSuccess(done)?.onFailure { error ->
+                    status.text = error.message ?: "Connexion impossible"
                 }
             }
         }
@@ -156,8 +173,8 @@ class MainActivity : Activity() {
                         onSuccess = { pages.complete(request, currentViewer, it) },
                         onFailure = { error ->
                             pages.fail(request, currentViewer, error)
-                            if (error is ApiFailure && error.status == 401 && currentViewer != null && vault.read() == viewer) {
-                                vault.save(null)
+                            if (error is ApiFailure && error.status == 401 && viewer != null) {
+                                vault.clearIfCurrent(viewer)
                             }
                         }
                     )
@@ -188,8 +205,7 @@ class MainActivity : Activity() {
     }
     private fun detail(id:String) {
         screen="Fiche";shell("Fiche du commerce")
-        run({api.request("places/$id")}) { result ->
-            val row=result as JSONObject
+        readPublicPlace(id) { row ->
             content.addView(label(row.getString("name"),22f,true))
             content.addView(label(row.getString("city")+" · "+row.getString("address")))
             if(!row.isNull("description"))content.addView(label(row.getString("description")))
