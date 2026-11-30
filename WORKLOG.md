@@ -1,3 +1,5 @@
+2026-11-30 | Codex | codex/qmaps-auth-launch-fixture | prêt pour CI | rejouer les quatre comptes en PostgreSQL jetable et consigner la parité FLEXS en production | confirmer la CI et garder séparées les recettes authentifiée de production et Stripe Sandbox
+
 2026-11-29 | Codex | codex/qmaps-launch-pagination-receipt | documenté | mettre les consignes opérateur à jour après la bascule paginée #81 | suivre le pilote avant la publication du catalogue complet
 
 2026-11-29 | Codex | codex/qmaps-flexs-paged-search-ready → PR #81 | déployé et vérifié | recherche paginée sur les domaines, 24 puis 11 fiches de Montréal sans doublon | le pilote reste à activer dans qmaps-db, puis contrôler les deux domaines
