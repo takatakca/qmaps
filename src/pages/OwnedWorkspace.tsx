@@ -4,8 +4,10 @@ import {
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
+import { ClaimQueue, OwnedClaim } from "@/components/account/OwnedClaims";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
+import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -17,7 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import OwnedLogin from "@/components/account/OwnedLogin";
 import { exampleListingTitle } from "@/lib/exampleListing";
-import { ownedAccountUrl, wantsOwnedMerchantTab, wantsOwnedReview, wantsOwnedSignup } from "@/lib/ownedRoutes";
+import { ownedAccountUrl, ownedListingUrl, wantsOwnedClaim, wantsOwnedMerchantTab, wantsOwnedReview, wantsOwnedSignup } from "@/lib/ownedRoutes";
 import {
   ownedApi,
   QmapsRequestError,
@@ -78,6 +80,7 @@ function Console({ userId }: { userId: string }) {
         <PhotoModeration userId={userId} />
       </section>
       <ClosureQueue userId={userId} />
+      <ClaimQueue key={userId} userId={userId} />
       {version.data && (
         <p>
           Version en ligne ·{" "}
@@ -209,6 +212,19 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             {selected.address ? " · " + selected.address : ""}
           </p>
           {selected.description && <p>{selected.description}</p>}
+          {tab === "merchant" && !selectedExampleTitle && (
+            <OwnedPlaceProfile
+              key={`${user.id}:${selected.id}`}
+              place={selected.id}
+              viewer={user.id}
+              onSave={profile => {
+                setSelected(current => current?.id === profile.id
+                  ? { ...current, name: profile.name, description: profile.description ?? undefined }
+                  : current);
+                void list.refetch();
+              }}
+            />
+          )}
           {reviewMode && reviews}
           <OwnedGallery
             key={"photos-" + selected.id}
@@ -402,7 +418,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     </div>
   );
 }
-function LinkedMarketplace({ user, placeId, reviewEntry }: { user: QmapsUser; placeId: string; reviewEntry: boolean }) {
+function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry }: {
+  user: QmapsUser; placeId: string; reviewEntry: boolean; claimEntry: boolean;
+}) {
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
     queryFn: () => ownedApi<QmapsPlace>("places/" + placeId),
@@ -416,6 +434,12 @@ function LinkedMarketplace({ user, placeId, reviewEntry }: { user: QmapsUser; pl
       <Link className="underline" to="/compte">Retour au catalogue</Link>
     </div>
   );
+  if (claimEntry) return exampleListingTitle(place.data) ? (
+    <section className="space-y-2">
+      <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
+      <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+    </section>
+  ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={place.data} />;
   return <Marketplace user={user} initialPlace={place.data} reviewEntry={reviewEntry} />;
 }
 
@@ -426,7 +450,8 @@ export default function OwnedWorkspace() {
   const linked = params.get("fiche");
   const placeId = linked && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(linked) ? linked : null;
   const merchantEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedMerchantTab(params);
-  const reviewEntry = pathname === ownedAccountUrl && wantsOwnedReview(params);
+  const claimEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedClaim(params);
+  const reviewEntry = pathname === ownedAccountUrl && !claimEntry && wantsOwnedReview(params);
   const loginEntryMode = pathname === ownedAccountUrl && !placeId && !merchantEntry && !reviewEntry && wantsOwnedSignup(params)
     ? "register" : "login";
   const initialTab = merchantEntry ? "merchant" : "catalogue";
@@ -536,6 +561,7 @@ export default function OwnedWorkspace() {
           <>
             {merchantEntry && <p>Connectez-vous ou créez un compte QMAPS pour ajouter votre entreprise à l’annuaire.</p>}
             {reviewEntry && <p>Connectez-vous ou créez un compte QMAPS pour écrire un avis sur un commerce.</p>}
+            {claimEntry && <p>Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche.</p>}
             <OwnedLogin key={loginEntryMode} initialMode={loginEntryMode} onReady={() => void refresh()} />
           </>
         ) : closurePage ? (
@@ -548,9 +574,9 @@ export default function OwnedWorkspace() {
           )
         ) : (
           <>
-            <PublicationTerms key={user.id} userId={user.id} />
+            {!claimEntry && <PublicationTerms key={user.id} userId={user.id} />}
             {placeId
-              ? <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry} />
+              ? <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry} claimEntry={claimEntry} />
               : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
           </>
         )}

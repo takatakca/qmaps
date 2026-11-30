@@ -1,4 +1,6 @@
-2026-11-30 | Codex | codex/qmaps-auth-launch-fixture | prêt pour CI | rejouer les quatre comptes en PostgreSQL jetable et consigner la parité FLEXS en production | confirmer la CI et garder séparées les recettes authentifiée de production et Stripe Sandbox
+2026-11-30 | Codex | codex/qmaps-auth-launch-fixture | testé en CI | rejouer les quatre comptes en PostgreSQL jetable et consigner la parité FLEXS en production | garder séparées les recettes authentifiée de production et Stripe Sandbox
+
+2026-11-29 | Codex | codex/qmaps-claim-owned-directory | tests web ciblés réussis, non déployé | ajouter la revendication vérifiée et l’édition des fiches préinscrites dans PostgreSQL QMAPS | valider les migrations PostgreSQL et le parcours authentifié avant mise en ligne
 
 2026-11-29 | Codex | codex/qmaps-launch-pagination-receipt | documenté | mettre les consignes opérateur à jour après la bascule paginée #81 | suivre le pilote avant la publication du catalogue complet
 
