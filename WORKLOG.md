@@ -1,3 +1,11 @@
+2026-11-30 | Codex | codex/qmaps-merchant-storefront-bridge | recette ciblée réussie | ouvrir la vitrine publique vérifiée depuis le commerce géré | vérifier la CI sans rendre une fiche privée publique
+
+2026-11-30 | Codex | codex/qmaps-closure-confirmation | 34 tests ciblés réussis | lier la confirmation à son dossier et à l’administrateur affiché, et l’effacer à la fermeture du volet | vérifier la CI de la révision intégrée
+
+2026-11-30 | Codex | codex/qmaps-checkout-single-flight | 45 tests ciblés réussis, 3 régressions reproduites avant correction | garder un seul Checkout actif sur la page et ignorer une réponse après l’avoir quittée | vérifier la CI sans appel au fournisseur
+
+2026-11-30 | Codex | codex/qmaps-native-photo-entry | testé | ouvrir la galerie de la bonne fiche native depuis le site public | tester le passage invité, la connexion, le téléversement et l’exclusion des exemples
+
 2026-11-30 | Codex | codex/qmaps-merchant-publish-lifecycle | recette ciblée réussie | empêcher le double envoi d’une actualité et conserver le brouillon en cas de refus | vérifier la CI sans publier de contenu en production
 
 2026-11-30 | Codex | codex/qmaps-sponsored-budget | 21 tests ciblés réussis, 3 régressions reproduites avant correction | conserver le montant indicatif exact dans les deux parcours de brouillon | vérifier la CI sans publication ni paiement

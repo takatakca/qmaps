@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
-import { ownedListingClaimUrl, ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
 
@@ -68,6 +68,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
     </aside>}
     <div className="flex flex-wrap gap-2">
       {!exampleTitle && <Button asChild><Link to={ownedListingReviewUrl(id)}>Écrire un avis</Link></Button>}
+      {!exampleTitle && <Button asChild variant="outline"><Link to={ownedListingPhotoUrl(id)}>Ajouter une photo</Link></Button>}
       <Button asChild variant={exampleTitle ? "default" : "outline"}><Link to={"/compte?fiche=" + id}>Ouvrir cette fiche dans mon compte</Link></Button>
     </div>
     {!exampleTitle && place.claimable === true && <section className="space-y-2 rounded-lg border p-4" aria-label="Gestion de la fiche">
