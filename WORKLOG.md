@@ -1,3 +1,5 @@
+2026-11-30 | Codex | codex/qmaps-pilot-pin-verifier | 28 tests hors ligne réussis, 15/15 correspondances avec le manifeste réel | distinguer le contrôle initial du pilote et la vérification explicite des épingles attestées | vérifier les deux domaines seulement après application opérateur du lot correspondant
+
 2026-11-30 | Codex | codex/qmaps-verified-map-pins → PR #84 | testé sur PostgreSQL et PostGIS jetables, synchronisé avec main, non appliqué | conserver l’opérateur réversible d’épingles et les vérifications de revendication et de lancement | relancer la CI sur la révision intégrée, puis vérifier l’aperçu opérateur avant tout changement en production
 
 2026-11-30 | Codex | codex/qmaps-owned-directory-map | testé en local, 642 tests et Chromium mobile/bureau réussis | afficher les résultats géolocalisés déjà chargés sur une carte sans service externe | vérifier la CI et le site après publication du web

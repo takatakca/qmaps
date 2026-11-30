@@ -1,6 +1,8 @@
 import csv
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
+import json
 import tempfile
 import unittest
 from email.message import Message
@@ -9,7 +11,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from scripts.verify_montreal_pilot import PilotRow, VerificationError, read_json, read_manifest, verify_host
+from scripts.verify_montreal_pilot import PilotRow, VerificationError, main, read_json, read_manifest, read_verified_pins, verify_host
 
 
 ORIGIN = "https://qmaps.ca"
@@ -30,6 +32,10 @@ def uuid(n):
 ALPHA = PilotRow(uuid(1), "270001", 'Café "Le Goût", inc.', "48 rue d’Argenson, local 2")
 BETA = PilotRow(uuid(2), "270002", "Restaurant Bêta", "50 rue d’Argenson")
 EXTRA = PilotRow(uuid(3), "270003", "Restaurant hors manifeste", "52 rue d’Argenson")
+PIN_HEADER = ("id", "source", "source_ref", "latitude", "longitude")
+PIN_ALIAS_HEADER = ("flexs_id", "source", "source_ref", "lat", "lng")
+ALPHA_PIN = (ALPHA.id, "mtl_food", ALPHA.reference, "45.51234567", "-73.51234567")
+BETA_PIN = (BETA.id, "mtl_food", BETA.reference, "45.62345678", "-73.68654321")
 
 
 def manifest_line(entry):
@@ -143,6 +149,61 @@ class ManifestTests(unittest.TestCase):
                 raw = manifest_bytes([manifest_line(ALPHA), manifest_line(duplicate)])
                 read_manifest(self.write(raw))
 
+    def test_reads_same_pin_headers_and_raw_hash_as_operator(self):
+        for header, bom in ((PIN_HEADER, False), (PIN_ALIAS_HEADER, True)):
+            with self.subTest(header=header):
+                extra = (EXTRA.id, "mtl_food", EXTRA.reference, "45.46", "-73.6")
+                raw = manifest_bytes([extra, BETA_PIN, ALPHA_PIN], header, bom=bom)
+                self.assertEqual(read_verified_pins(self.write(raw), hashlib.sha256(raw).hexdigest(), [ALPHA, BETA]),
+                                 {ALPHA.id: (45.51234567, -73.51234567), BETA.id: (45.62345678, -73.68654321)})
+
+    def test_verified_pins_require_all_matching_ids_refs_and_valid_positions(self):
+        for name, rows in (
+            ("wrong ref", [ALPHA_PIN[:2] + ("270099",) + ALPHA_PIN[3:], BETA_PIN]),
+            ("missing pilot id", [ALPHA_PIN]),
+            ("repeated reference", [ALPHA_PIN, (EXTRA.id, *ALPHA_PIN[1:]), BETA_PIN]),
+            ("repeated id", [ALPHA_PIN, ALPHA_PIN, BETA_PIN]),
+            ("not municipal", [(ALPHA.id, "sit", *ALPHA_PIN[2:]), BETA_PIN]),
+            ("not finite", [ALPHA_PIN[:3] + ("NaN", ALPHA_PIN[4]), BETA_PIN]),
+            ("out of bounds", [ALPHA_PIN[:4] + ("-70",), BETA_PIN]),
+        ):
+            with self.subTest(name=name), self.assertRaises(VerificationError):
+                raw = manifest_bytes(rows, PIN_HEADER)
+                read_verified_pins(self.write(raw), hashlib.sha256(raw).hexdigest(), [ALPHA, BETA])
+
+    def test_cli_fails_before_http_without_the_applied_manifest_and_sha(self):
+        pins_raw = manifest_bytes([ALPHA_PIN], PIN_HEADER, bom=True)
+        pins = str(self.write(pins_raw))
+        pilot = str(self.write(manifest_bytes([manifest_line(ALPHA)])))
+        real_sha = hashlib.sha256(pins_raw).hexdigest()
+        for mode, flags in (
+            ("published", ["--verified-pins", pins]),
+            ("published", ["--verified-pins-sha256", real_sha]),
+            ("published", ["--verified-pins", pins, "--verified-pins-sha256", "a" * 64]),
+            ("absent", ["--verified-pins", pins, "--verified-pins-sha256", real_sha]),
+        ):
+            with self.subTest(mode=mode, flags=len(flags)), patch("scripts.verify_montreal_pilot.verify_host") as get_host:
+                with redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(main(["--batch", BATCH, "--state", mode, pilot, *flags]), 2)
+                get_host.assert_not_called()
+                self.assertNotIn(pilot, stderr.getvalue())
+                self.assertNotIn(pins, stderr.getvalue())
+
+    def test_cli_reports_only_the_validated_pin_digest_and_count(self):
+        raw = manifest_bytes([ALPHA_PIN], PIN_HEADER)
+        pins = str(self.write(raw))
+        pilot = str(self.write(manifest_bytes([manifest_line(ALPHA)])))
+        sha = hashlib.sha256(raw).hexdigest()
+        with patch("scripts.verify_montreal_pilot.verify_host", return_value={}) as get_host, redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--batch", BATCH, "--state", "published", "--verified-pins", pins,
+                                   "--verified-pins-sha256", sha, pilot]), 0)
+            self.assertEqual(get_host.call_count, 2)
+            self.assertEqual(get_host.call_args.kwargs["verified_pins"], {ALPHA.id: (45.51234567, -73.51234567)})
+            self.assertEqual(json.loads(output.getvalue())["verified_pin_csv_sha256"], sha)
+            self.assertEqual(json.loads(output.getvalue())["verified_pin_members"], 1)
+            self.assertNotIn(ALPHA.id, output.getvalue())
+            self.assertNotIn(ALPHA_PIN[3], output.getvalue())
+
 
 class TransportTests(unittest.TestCase):
     def test_rejects_redirect_as_an_unauthenticated_get_without_echoing_body(self):
@@ -165,6 +226,31 @@ class TransportTests(unittest.TestCase):
 
 
 class PublicVerificationTests(unittest.TestCase):
+    def test_verified_mode_accepts_only_exact_pin_numbers_in_list_and_detail(self):
+        raw = manifest_bytes([ALPHA_PIN], PIN_HEADER)
+        with tempfile.TemporaryDirectory() as root:
+            pin_csv = Path(root) / "pin.csv"
+            pin_csv.write_bytes(raw)
+            pins = read_verified_pins(pin_csv, hashlib.sha256(raw).hexdigest(), [ALPHA])
+        lat, lng = pins[ALPHA.id]
+        row, place = listing(ALPHA), detail(ALPHA)
+        row.update(latitude=lat, longitude=lng)
+        place.update(latitude=lat, longitude=lng)
+        api = OfflineAPI({None: fixture_page([row])}, {ALPHA.id: place})
+        self.assertEqual(verify_host(ORIGIN, [ALPHA], BATCH, "published", request=api, verified_pins=pins)["cohort_matches"], 1)
+        with self.assertRaises(VerificationError):
+            verify_host(ORIGIN, [ALPHA], BATCH, "published", request=api)
+        for location, key, value in (
+            ("list", "latitude", lat + 0.00000001), ("detail", "longitude", lng + 0.00000001),
+            ("list", "longitude", str(lng)), ("detail", "longitude", float("inf")),
+            ("list", "latitude", None), ("detail", "hours_json", {}),
+        ):
+            with self.subTest(location=location, key=key), self.assertRaises(VerificationError):
+                bad_row = {**row, **({key: value} if location == "list" else {})}
+                bad_detail = {**place, **({key: value} if location == "detail" else {})}
+                api = OfflineAPI({None: fixture_page([bad_row])}, {ALPHA.id: bad_detail})
+                verify_host(ORIGIN, [ALPHA], BATCH, "published", request=api, verified_pins=pins)
+
     def test_reads_both_pages_then_checks_each_public_detail(self):
         first = [listing(ALPHA)] + [unrelated(n) for n in range(100, 123)]
         api = OfflineAPI({None: fixture_page(first, "after_1"), "after_1": fixture_page([listing(BETA)])},
