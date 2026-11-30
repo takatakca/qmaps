@@ -101,6 +101,16 @@ python3 scripts/verify_montreal_pilot.py --batch mtl-2026-11-27-v1 --state publi
 
 La commande contrôle en invité les résultats paginés « Montréal · Restaurants » et chaque détail sur `qmaps.ca` et `www.qmaps.ca`. Elle échoue si la pagination est indisponible ou incomplète, s’il y a un doublon, une fiche supplémentaire du lot ou un crédit divergent. Le résumé ne contient pas les noms ni les adresses. Ouvrir aussi une des fiches publiées dans le navigateur pour vérifier le rendu du crédit et du lien de licence. Après retrait, `absent` confirme une disparition complète seulement. Si le reçu indique des fiches préservées, contrôler leur état séparément et ne pas annoncer le retrait de tout le lot.
 
+Le contrôle `published` exige par défaut deux coordonnées explicitement nulles. Pour vérifier le pilote **seulement après l’application réussie des épingles attestées sur toutes ses fiches**, fournir le CSV montréalais `mtl_food` utilisé pour l’application et la même empreinte SHA-256 consignée dans son reçu privé.
+
+```sh
+python3 scripts/verify_montreal_pilot.py --batch mtl-2026-11-27-v1 --state published \
+  --verified-pins /chemin/epingles-montreal-confirmees.csv --verified-pins-sha256 "$PINS_SHA256" \
+  /chemin/lot-pilote-confirme.csv
+```
+
+Cette option refuse une empreinte différente ou un CSV qui ne contient pas chaque couple UUID et référence municipale du pilote. Elle exige les coordonnées numériques exactes dans la recherche et sur chaque fiche, sur les deux domaines. Les autres contrôles du pilote restent en vigueur. Après un retrait complet des épingles sans retrait des fiches, reprendre le contrôle `published` sans ces options. Les options ne s’appliquent jamais à `absent`.
+
 L’opérateur peut relire son reçu privé sans rejouer l’activation ou le retrait.
 
 ```sh
