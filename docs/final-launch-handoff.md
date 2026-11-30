@@ -1,6 +1,6 @@
 # QMAPS — Final Launch Handoff Pack
 
-_Last reviewed: 2026-11-27_
+_Last reviewed: 2026-11-30_
 
 This is the **single document to hand to the launch owner** when QMAPS is
 ready to publish. It bundles the automated GO status, the manual checks
@@ -68,8 +68,8 @@ See [`docs/admin/README.md`](./admin/README.md) for the index. Direct links:
 
 ## 5. Manual blockers still requiring human verification
 
-- [ ] The expected web revision is served over HTTPS on `qmaps.ca` and `www.qmaps.ca`. Verify the `qmaps.takatak.ca` alias too.
-- [ ] The PostgreSQL API revision, pagination and anonymous `401` are confirmed. The web manifest alone does not satisfy this check.
+- [x] The public web revision, the independent PostgreSQL API revision, pagination and anonymous `401` were confirmed in production on 2026-11-30. Check the exact web and API revisions again after a rollout. [Production evidence](https://github.com/takatakca/qmaps/issues/17#issuecomment-7273014539)
+- [x] The public catalogue matches all 155,634 FLEXS identities, with zero missing, unexpected or duplicate source keys. The 15 pilot entries are included. Do not reimport this snapshot. [Guest parity evidence](https://github.com/takatakca/qmaps/issues/17#issuecomment-7276695589)
 - [ ] [Customer, merchant and administrator checks](verification-authentifiee-qmaps.md) use authorized test accounts.
 - [ ] [Stripe Sandbox](preproduction-verification-stripe-sandbox.md) confirms Checkout, the signed webhook and persistence in isolated staging. No live payment for this verification.
 - [x] Receipt in the four official support, privacy, abuse and business mailboxes at `qmaps.ca` was confirmed in Roundcube on 2026-11-28. [Receipt evidence in issue #41](https://github.com/takatakca/qmaps/issues/41#issuecomment-7238904700)

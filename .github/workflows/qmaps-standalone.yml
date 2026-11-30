@@ -18,8 +18,12 @@ jobs:
           cat > "$RUNNER_TEMP/qmaps-ci-compose.yml" <<'YAML'
           services:
             qmaps-db:
+              labels:
+                ca.qmaps.qa.disposable: authenticated-routing
               volumes: ["./server/test:/opt/qmaps/server/test:ro"]
             qmaps-api:
+              labels:
+                ca.qmaps.qa.disposable: authenticated-routing
               ports: ["127.0.0.1:3102:3000"]
               # The running container must report the revision burned into its image.
               environment:
@@ -53,6 +57,7 @@ jobs:
           compose exec -T qmaps-db psql -X -U postgres -d qmaps -v claims_admin_token_hash="$claims_admin_token_hash" < server/test/claims.sql
           node server/test/claims-live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
           unset QMAPS_TEST_CLAIMS_ADMIN_TOKEN claims_admin_token_hash
+          node server/test/authenticated-routing-live.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)"
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/closure.sql
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/billing-receipts.sql
           archive=$(compose exec -T qmaps-db sh /opt/qmaps/server/db/backup.sh)
