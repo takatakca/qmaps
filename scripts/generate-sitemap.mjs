@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { exampleListings, ownedListingPermalink } from "../src/lib/ownedListingIdentity.mjs";
+import { MONTREAL_SITEMAP_COHORT, MONTREAL_SITEMAP_REVIEW } from "./reviewed-sitemap-pilot.mjs";
 
 export const SITE_ORIGIN = "https://qmaps.ca";
 export const SITEMAP_URL_LIMIT = 50_000;
@@ -10,6 +11,7 @@ const PAGE_SIZE = 250;
 const MAX_PAGES = 2_000;
 const staticPaths = ["/", "/services", "/city/montreal", "/release-notes", "/privacy", "/terms", "/cookies", "/support-policy", "/account-deletion-policy"];
 const allowedStatuses = new Set(["open", "temporarily_closed", "seasonal"]);
+const pilotOrigins = [SITE_ORIGIN, "https://www.qmaps.ca"];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const namespace = "http://www.sitemaps.org/schemas/sitemap/0.9";
 
@@ -22,14 +24,20 @@ export function escapeXml(value) {
     .replace(/'/g, "&apos;");
 }
 
+function hasReviewedMontreal(listing) {
+  const marker = listing?.attributes?.qmaps_directory_import;
+  return marker?.source === "mtl_food" && marker.licence === "CC-BY-4.0" &&
+    marker.cohort === MONTREAL_SITEMAP_COHORT &&
+    typeof marker.external_id === "string" &&
+    MONTREAL_SITEMAP_REVIEW[listing.id] === marker.external_id;
+}
+
 function hasReviewedProvenance(listing) {
   if (Object.hasOwn(exampleListings, listing.id)) return false;
   const marker = listing.attributes?.qmaps_directory_import;
-  // Only import lanes already reviewed for QMAPS publication. No labels,
-  // contacts, source URLs or other row fields are copied into the sitemap.
-  if (typeof marker?.external_id !== "string") return false;
-  return (marker.source === "on2go.ca" && /^[a-z0-9-]{1,100}@[a-z0-9-]{1,40}$/.test(marker.external_id)) ||
-    (marker.source === "mtl_food" && marker.licence === "CC-BY-4.0" && /^[1-9][0-9]{0,19}$/.test(marker.external_id));
+  // Select business URLs only, not private or business-supplied source metadata.
+  return (marker?.source === "on2go.ca" && typeof marker.external_id === "string" &&
+    /^[a-z0-9-]{1,100}@[a-z0-9-]{1,40}$/.test(marker.external_id)) || hasReviewedMontreal(listing);
 }
 
 export function buildSitemapEntries(listings) {
@@ -65,6 +73,34 @@ export function buildSitemapFiles(entries) {
   return files;
 }
 
+async function fetchPublicJson(request, url, label) {
+  const response = await request(url, {
+    headers: { Accept: "application/json", "Cache-Control": "no-cache" },
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (response.status !== 200 || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+    throw new Error(`${label} returned HTTP ${response.status} or a non-JSON response.`);
+  return response.json();
+}
+
+export async function verifyReviewedSitemapPilot({ request = fetch } = {}) {
+  const ids = Object.keys(MONTREAL_SITEMAP_REVIEW);
+  // Each domain is checked sequentially, with at most two anonymous GETs in
+  // flight. This checks only the reviewed 15 IDs and never walks all FLEXS.
+  return Promise.all(pilotOrigins.map(async origin => {
+    for (const id of ids) {
+      const label = `QMAPS reviewed sitemap listing ${origin} ${id}`;
+      const url = new URL("/api/v1/browser/directory/" + id, origin);
+      const listing = await fetchPublicJson(request, url, label);
+      if (listing?.id !== id || !allowedStatuses.has(listing.status) || !hasReviewedMontreal(listing))
+        throw new Error(`${label} no longer matches reviewed provenance and public status.`);
+    }
+    return { origin, verified: ids.length };
+  }));
+}
+
 export async function fetchPublicDirectory({ request = fetch, pageSize = PAGE_SIZE } = {}) {
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > PAGE_SIZE) throw new TypeError("Invalid directory page size.");
   const endpoint = new URL("/api/v1/browser/directory", SITE_ORIGIN);
@@ -72,15 +108,7 @@ export async function fetchPublicDirectory({ request = fetch, pageSize = PAGE_SI
   const listings = [];
   let previous = "";
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const response = await request(new URL(endpoint), {
-      headers: { Accept: "application/json", "Cache-Control": "no-cache" },
-      credentials: "omit",
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (response.status !== 200 || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
-      throw new Error(`QMAPS public directory returned HTTP ${response.status} or a non-JSON response.`);
-    const payload = await response.json();
+    const payload = await fetchPublicJson(request, new URL(endpoint), "QMAPS public directory");
     if (!Array.isArray(payload?.items) || payload.items.length > pageSize)
       throw new Error("QMAPS public directory returned an invalid page.");
     for (const row of payload.items) {
@@ -88,13 +116,15 @@ export async function fetchPublicDirectory({ request = fetch, pageSize = PAGE_SI
         throw new Error("QMAPS public directory returned an invalid or out-of-order listing.");
       previous = row.id;
       if (hasReviewedProvenance(row)) {
+        const marker = row.attributes.qmaps_directory_import;
         listings.push({
           id: row.id,
           status: row.status,
           attributes: { qmaps_directory_import: {
-            source: row.attributes.qmaps_directory_import.source,
-            external_id: row.attributes.qmaps_directory_import.external_id,
-            licence: row.attributes.qmaps_directory_import.licence,
+            source: marker.source,
+            external_id: marker.external_id,
+            licence: marker.licence,
+            ...(marker.source === "mtl_food" ? { cohort: marker.cohort } : {}),
           } },
         });
       }
@@ -132,12 +162,16 @@ export async function generateSitemap({ request = fetch, cwd = process.cwd(), pu
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length && args[0] !== "--publish-static")) {
-    console.error("Usage: node scripts/generate-sitemap.mjs [--publish-static]");
+  const mode = args[0];
+  if (args.length > 1 || (mode && !["--publish-static", "--verify-reviewed-pilot"].includes(mode))) {
+    console.error("Usage: node scripts/generate-sitemap.mjs [--publish-static | --verify-reviewed-pilot]");
     process.exitCode = 2;
   } else {
-    generateSitemap({ publishStatic: args[0] === "--publish-static" }).catch(error => {
-      console.error(error instanceof Error ? error.message : "Sitemap generation failed.");
+    const task = mode === "--verify-reviewed-pilot"
+      ? verifyReviewedSitemapPilot().then(results => console.log(JSON.stringify(results)))
+      : generateSitemap({ publishStatic: mode === "--publish-static" });
+    task.catch(error => {
+      console.error(error instanceof Error ? error.message : "Sitemap verification or generation failed.");
       process.exitCode = 1;
     });
   }

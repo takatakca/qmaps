@@ -8,18 +8,23 @@ import {
   buildSitemapFiles,
   fetchPublicDirectory,
   generateSitemap,
+  verifyReviewedSitemapPilot,
   escapeXml,
   SITEMAP_URL_LIMIT,
 } from "../../scripts/generate-sitemap.mjs";
+import { MONTREAL_SITEMAP_COHORT, MONTREAL_SITEMAP_REVIEW } from "../../scripts/reviewed-sitemap-pilot.mjs";
 
 const id = (n: number) => "10000000-0000-4000-8000-" + String(n).padStart(12, "0");
-type Provenance = { source: string; external_id: string; licence?: string };
+type Provenance = { source: string; external_id: string; licence?: string; cohort?: string };
 const on2go = { source: "on2go.ca", external_id: "pizzeria@montreal" };
-const municipal = { source: "mtl_food", external_id: "13724", licence: "CC-BY-4.0" };
+const [pilotId, reference] = Object.entries<string>(MONTREAL_SITEMAP_REVIEW)[0];
+const municipal = { source: "mtl_food", external_id: reference, licence: "CC-BY-4.0", cohort: MONTREAL_SITEMAP_COHORT };
 const row = (n: number, marker: Provenance = on2go) => ({
   id: id(n), status: "open", city: "Mont-Valin", name: "Ne pas exporter",
   phone: "514-555-0100", attributes: { qmaps_directory_import: marker },
 });
+const pilotRow = (marker: Provenance = municipal) => ({ ...row(3, marker), id: pilotId });
+const pilotUrl = "https://qmaps.ca" + ownedListingUrl(pilotId);
 const page = (items: unknown[], next: string | null = null) => Response.json({ items, next });
 const urls = (...numbers: number[]) => numbers.map(n => "https://qmaps.ca" + ownedListingUrl(id(n)));
 
@@ -29,10 +34,12 @@ describe("PostgreSQL sitemap generation", () => {
 
   it("uses the deployed anonymous keyset and omits details from the projection", async () => {
     const request = vi.fn()
-      .mockResolvedValueOnce(page([row(1), row(2, { ...on2go, source: "unreviewed" })], id(2)))
-      .mockResolvedValueOnce(page([row(3, municipal)]));
+      .mockResolvedValueOnce(page([pilotRow(), row(2, municipal)], id(2)))
+      .mockResolvedValueOnce(page([row(3)]));
     const result = await fetchPublicDirectory({ request, pageSize: 2 });
-    expect(result.map(({ id }) => id)).toEqual([id(1), id(3)]);
+    expect(result.map(({ id }) => id)).toEqual([pilotId, id(3)]);
+    expect(result[0].attributes.qmaps_directory_import).toEqual(municipal);
+    expect(buildSitemapEntries(result).some(({ loc }) => loc === pilotUrl)).toBe(true);
     expect(JSON.stringify(result)).not.toMatch(/Ne pas exporter|514-555|Mont-Valin/);
     expect(request.mock.calls.map(([url]) => String(url))).toEqual([
       "https://qmaps.ca/api/v1/browser/directory?limit=2",
@@ -60,7 +67,7 @@ describe("PostgreSQL sitemap generation", () => {
 
   it("keeps existing public pages and includes only reviewed canonical links", () => {
     const listings = [
-      row(3, municipal), { ...row(1), status: "temporarily_closed" }, row(1),
+      pilotRow(), pilotRow(), row(3, municipal), { ...row(1), status: "temporarily_closed" }, row(1),
       row(2, { ...municipal, licence: "ODbL-1.0" }),
       { ...row(4), status: "permanently_closed" },
       { ...row(5), attributes: {} },
@@ -68,11 +75,64 @@ describe("PostgreSQL sitemap generation", () => {
     ];
     const entries = buildSitemapEntries(listings);
     const xml = buildSitemapFiles(entries).get("sitemap.xml")!;
-    expect(entries.filter(({ loc }) => loc.includes("/business/")).map(({ loc }) => loc)).toEqual(urls(1, 3));
+    expect(entries.filter(({ loc }) => loc.includes("/business/")).map(({ loc }) => loc)).toEqual([pilotUrl, ...urls(1)]);
     expect(entries).toHaveLength(11);
     expect(xml).toContain("<loc>https://qmaps.ca/city/montreal</loc>");
     expect(xml).toContain("<loc>https://qmaps.ca/privacy</loc>");
     expect(xml).not.toMatch(/\/projects|\/search|\/compte|\/city\/mont-valin|<lastmod>|Ne pas exporter/);
+  });
+
+  it("excludes bulk municipal rows and any mismatch in a reviewed identity", () => {
+    const rows = [
+      row(20, municipal), // Exact reviewed marker but an unrelated listing UUID.
+      row(21, { ...municipal, external_id: "900000", cohort: "flexs-qc-open-v1" }),
+      pilotRow({ ...municipal, external_id: "900000" }),
+      pilotRow({ ...municipal, cohort: "flexs-qc-open-v1" }),
+      pilotRow({ ...municipal, cohort: undefined }),
+      pilotRow({ ...municipal, licence: "CC0-1.0" }),
+      pilotRow({ ...municipal, source: "sit" }),
+      { ...pilotRow(), status: "permanently_closed" },
+    ];
+    expect(buildSitemapEntries(rows).map(({ loc }) => loc).filter(loc => loc.includes("/business/"))).toEqual([]);
+  });
+
+  it("checks all 15 exact reviewed identities on both domains without credentials or a directory scan", async () => {
+    const request = vi.fn<(url: URL, options: RequestInit) => Promise<Response>>(async url => {
+      const id = url.pathname.split("/").at(-1)!;
+      return Response.json({
+        ...pilotRow({ ...municipal, external_id: MONTREAL_SITEMAP_REVIEW[id as keyof typeof MONTREAL_SITEMAP_REVIEW] }),
+        id,
+      });
+    });
+    await expect(verifyReviewedSitemapPilot({ request })).resolves.toEqual([
+      { origin: "https://qmaps.ca", verified: 15 },
+      { origin: "https://www.qmaps.ca", verified: 15 },
+    ]);
+    expect(request).toHaveBeenCalledTimes(30);
+    const observed = request.mock.calls.map(([url, options]) => {
+      expect(options.credentials).toBe("omit");
+      expect(options.redirect).toBe("error");
+      expect(new Headers(options.headers).has("authorization")).toBe(false);
+      expect(new Headers(options.headers).has("cookie")).toBe(false);
+      return String(url);
+    });
+    for (const host of ["https://qmaps.ca", "https://www.qmaps.ca"]) {
+      expect(observed.filter(url => url.startsWith(host + "/"))).toEqual(
+        Object.keys(MONTREAL_SITEMAP_REVIEW).map(id => host + "/api/v1/browser/directory/" + id),
+      );
+    }
+  });
+
+  it("fails verification on missing or mismatched public evidence", async () => {
+    await expect(verifyReviewedSitemapPilot({
+      request: async () => Response.json({ error: "Introuvable" }, { status: 404 }),
+    })).rejects.toThrow("404");
+    await expect(verifyReviewedSitemapPilot({
+      request: async () => new Response("<!doctype html>"),
+    })).rejects.toThrow("non-JSON");
+    await expect(verifyReviewedSitemapPilot({
+      request: async () => Response.json(pilotRow({ ...municipal, cohort: undefined })),
+    })).rejects.toThrow("no longer matches reviewed provenance");
   });
 
   it("escapes XML values", () => {
