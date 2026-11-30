@@ -33,6 +33,34 @@ import {
   type QmapsPlace,
 } from "@/lib/ownedApi";
 
+function DashboardVersion({ userId, component }: { userId: string; component: "web" | "api" }) {
+  const version = useQuery({
+    queryKey: [...ownedAdminQueryKey(userId), "release", component],
+    queryFn: async () => {
+      const path = component === "web" ? "/qmaps-release.json" : "/api/v1/release";
+      const response = await fetch(path, { cache: "no-store", credentials: "omit", redirect: "error" });
+      if (!response.ok || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+        throw new Error("Version non vérifiée");
+      }
+      const data: unknown = await response.json();
+      if (!data || typeof data !== "object" || !("sha" in data) || typeof data.sha !== "string" || !/^[a-f0-9]{40}$/.test(data.sha) ||
+          (component === "api" && (!("service" in data) || data.service !== "QMAPS" || !("component" in data) || data.component !== "api"))) {
+        throw new Error("Version non vérifiée");
+      }
+      return data.sha;
+    },
+    retry: false,
+  });
+  return <div>
+    <dt className="font-semibold">{component === "web" ? "Version web" : "Version API"}</dt>
+    <dd>{version.isPending || version.isFetching ? "Vérification…" : version.isError ? "Non vérifiée" : (
+      <a className="break-all font-mono underline" href={"https://github.com/takatakca/qmaps/commit/" + version.data}>
+        {version.data}
+      </a>
+    )}</dd>
+  </div>;
+}
+
 function Console({ userId }: { userId: string }) {
   const cache = useQueryClient();
   const adminQueries = { queryKey: ownedAdminQueryKey(userId), type: "active" as const };
@@ -47,16 +75,6 @@ function Console({ userId }: { userId: string }) {
         database: string;
       }>("console"),
     retry: false,
-  });
-  const version = useQuery({
-    queryKey: ["qmaps-owned-sha"],
-    queryFn: async () => {
-      const r = await fetch("/qmaps-release.json", { cache: "no-store" });
-      if (!r.ok) throw Error();
-      const data = await r.json();
-      if (!/^[a-f0-9]{40}$/.test(data.sha)) throw Error();
-      return data.sha as string;
-    },
   });
   if (status.isPending) return <p>Vérification des accès…</p>;
   if (status.isError) return <p role="alert">{status.error.message}</p>;
@@ -90,17 +108,10 @@ function Console({ userId }: { userId: string }) {
       </section>
       <ClosureQueue userId={userId} />
       <ClaimQueue key={userId} userId={userId} />
-      {version.data && (
-        <p>
-          Version en ligne ·{" "}
-          <a
-            className="underline"
-            href={"https://github.com/takatakca/qmaps/commit/" + version.data}
-          >
-            {version.data.slice(0, 12)}
-          </a>
-        </p>
-      )}
+      <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
+        <DashboardVersion userId={userId} component="web" />
+        <DashboardVersion userId={userId} component="api" />
+      </dl>
       <Button onClick={() => void cache.refetchQueries(adminQueries)} variant="outline" disabled={refreshing}>
         {refreshing ? "Actualisation…" : "Actualiser"}
       </Button>
@@ -130,6 +141,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
   const postSubmission = useRef(false);
+  const placeSubmission = useRef(false);
   const list = useQuery<QmapsPlace[]>(tab === "merchant" ? merchantPlaceQuery(user.id) : {
     queryKey: ["qmaps-owned-places", user.id, tab, search] as const,
     queryFn: () => ownedApi<QmapsPlace[]>(
@@ -384,17 +396,28 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               </summary>
               <form
                 className="mt-4 space-y-2"
+                aria-busy={busy}
                 onSubmit={(e) => {
+                  e.preventDefault();
+                  if (busy || placeSubmission.current) return;
                   const el = e.currentTarget;
-                  const d = form(e);
+                  const d = new FormData(el);
+                  placeSubmission.current = true;
                   void act(async () => {
+                    // The form may have outlived the session in this tab.
+                    // A fresh /me check also works with older QMAPS APIs.
+                    const account = await currentDirectoryAccount();
+                    if (account === null) throw new QmapsRequestError(401,
+                      "Votre session QMAPS a expiré. Reconnectez-vous avant de réessayer. Votre saisie est conservée.");
+                    if (account !== user.id) throw new QmapsRequestError(409,
+                      "La session QMAPS a changé. Retrouvez le compte initial avant de réessayer. Votre saisie est conservée.");
                     await ownedApi("places", "POST", {
                       name: d.get("name"),
                       city: d.get("city"),
                       address: d.get("address"),
                     });
                     el.reset();
-                  }, "Fiche créée");
+                  }, "Fiche créée").finally(() => { placeSubmission.current = false; });
                 }}
               >
                 {[
@@ -409,6 +432,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                       id={"place-" + key}
                       required
                       maxLength={key === "address" ? 250 : 100}
+                      disabled={busy}
                     />
                   </div>
                 ))}

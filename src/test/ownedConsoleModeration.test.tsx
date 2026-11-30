@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
 const api = "/api/v1/browser/";
+const webRelease = "/qmaps-release.json", apiRelease = "/api/v1/release";
+const webSha = "a".repeat(40), apiSha = "b".repeat(40);
 const owner = { id: "qa-owner", handle: "qa-owner", roles: ["admin"] };
 const photo = { id: "b962bb74-d5d0-4d10-bfe3-cc48d86c7782", name: "Commerce de recette", reports: 1 };
 let host: HTMLDivElement;
@@ -29,15 +31,16 @@ afterEach(() => {
 });
 
 async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof photo)[] = [], fixture?: {
-  read?: (url: string) => Response | undefined;
+  read?: (url: string, options?: RequestInit) => Response | undefined;
   sibling?: React.ReactNode;
 }) {
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     expect(options?.method ?? "GET").toBe("GET");
-    const response = fixture?.read?.(url);
+    const response = fixture?.read?.(url, options);
     if (response) return response;
     if (url === api + "me") return Response.json({ ...owner, roles });
-    if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
+    if (url === webRelease) return Response.json({ sha: webSha });
+    if (url === apiRelease) return Response.json({ service: "QMAPS", component: "api", sha: apiSha });
     if (url === api + "console") return consoleStatus === 200
       ? Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" })
       : Response.json({ error: "Accès propriétaire requis" }, { status: consoleStatus });
@@ -92,6 +95,43 @@ describe("owned console moderation navigation", () => {
     expect(host.querySelector("#moderation")).toBeNull();
     expect(host.querySelector('a[href="#moderation"]')).toBeNull();
     expect(reads()).toEqual([api + "me", api + "console"]);
+  });
+
+  const version = (label: string) => [...host.querySelectorAll("dt")]
+    .find(term => term.textContent === label)?.nextElementSibling;
+
+  it("shows separate, independently reported web and API revisions", async () => {
+    const proofReads: string[] = [];
+    await openConsole(owner.roles, 200, [], { read: (url, options) => {
+      if (url === webRelease || url === apiRelease) {
+        proofReads.push(url);
+        expect(options).toEqual(expect.objectContaining({ cache: "no-store", credentials: "omit", redirect: "error" }));
+      }
+      return undefined;
+    } });
+    await vi.waitFor(() => expect(version("Version web")).toHaveTextContent(webSha));
+    await vi.waitFor(() => expect(version("Version API")).toHaveTextContent(apiSha));
+    expect(version("Version web")?.querySelector("a")).toHaveAttribute("href", "https://github.com/takatakca/qmaps/commit/" + webSha);
+    expect(version("Version API")?.querySelector("a")).toHaveAttribute("href", "https://github.com/takatakca/qmaps/commit/" + apiSha);
+    expect(proofReads.sort()).toEqual([apiRelease, webRelease].sort());
+  });
+
+  it.each([
+    ["an older API", () => Response.json({ error: "Introuvable" }, { status: 404 })],
+    ["HTML that returns 200", () => new Response("<html>QMAPS</html>", { headers: { "Content-Type": "text/html" } })],
+    ["another component", () => Response.json({ service: "QMAPS", component: "web", sha: apiSha })],
+    ["a non-string revision", () => Response.json({ service: "QMAPS", component: "api", sha: [apiSha] })],
+  ])("does not use the web revision as API verification for %s", async (_scenario, makeResponse) => {
+    await openConsole(owner.roles, 200, [], { read: url => url === apiRelease ? makeResponse() : undefined });
+    await vi.waitFor(() => expect(version("Version web")).toHaveTextContent(webSha));
+    await vi.waitFor(() => expect(version("Version API")).toHaveTextContent("Non vérifiée"));
+    expect(version("Version API")?.querySelector("a")).toBeNull();
+  });
+
+  it("keeps the API proof visible if the web manifest is invalid", async () => {
+    await openConsole(owner.roles, 200, [], { read: url => url === webRelease ? Response.json({ sha: "main" }) : undefined });
+    await vi.waitFor(() => expect(version("Version API")).toHaveTextContent(apiSha));
+    await vi.waitFor(() => expect(version("Version web")).toHaveTextContent("Non vérifiée"));
   });
 
   it("refreshes every active administration queue as well as the counts, without refreshing unrelated data", async () => {

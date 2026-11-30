@@ -17,6 +17,7 @@ import {
   type SortOption,
   serviceFilters,
   normalizeSearchText,
+  readPortableSearchFilters,
 } from "@/lib/searchFilters";
 import { useAllCategories, searchCategories } from "@/hooks/useAllCategories";
 import { useDirectoryResults } from "@/hooks/useDirectoryResults";
@@ -47,10 +48,8 @@ const Search = () => {
   const [showFilters, setShowFilters] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
 
-  // Filters (initialized from URL)
-  const [selectedPrice, setSelectedPrice] = useState<number[]>([]);
-  const [minRating, setMinRating] = useState<number | null>(null);
-  const [openNow, setOpenNow] = useState(false);
+  // Keep portable filter values in browser history, not location or device state.
+  const { selectedPrice, minRating, openNow } = useMemo(() => readPortableSearchFilters(searchParams), [searchParams]);
   const [radiusKm, setRadiusKm] = useState<number | null>(null);
   const [sortBy, setSortBy] = useState<SortOption>("recommended");
   const [position, setPosition] = useState<Coordinates | null>(null);
@@ -104,19 +103,26 @@ const Search = () => {
   };
 
   const clearFilters = () => {
-    setSelectedPrice([]);
-    setMinRating(null);
-    setOpenNow(false);
     setRadiusKm(null);
-    // Also clear URL category param so refresh keeps cleared state
     const next = new URLSearchParams(searchParams);
-    next.delete("category");
-    next.delete("service");
+    for (const key of ["category", "service", "price", "rating", "open"]) next.delete(key);
     setSearchParams(next, { replace: true });
   };
 
-  const togglePrice = (p: number) => {
-    setSelectedPrice((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]));
+  const setPortableFilter = (key: "open" | "rating", value: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === null) next.delete(key);
+    else next.set(key, value);
+    setSearchParams(next, { replace: true });
+  };
+
+  const togglePrice = (price: number) => {
+    const next = new URLSearchParams(searchParams);
+    const values: number[] = [...selectedPrice];
+    const updated = values.includes(price) ? values.filter(item => item !== price) : [...values, price];
+    next.delete("price");
+    for (const value of updated) next.append("price", String(value));
+    setSearchParams(next, { replace: true });
   };
 
   const handleCategoryChange = (slug: string) => {
@@ -222,8 +228,8 @@ const Search = () => {
           hasPosition={!!position}
           onCategoryChange={handleCategoryChange}
           onTogglePrice={togglePrice}
-          onMinRatingChange={setMinRating}
-          onOpenNowChange={setOpenNow}
+          onMinRatingChange={rating => setPortableFilter("rating", rating === null ? null : String(rating))}
+          onOpenNowChange={enabled => setPortableFilter("open", enabled ? "1" : null)}
           onRadiusChange={setRadiusKm}
           onClearFilters={clearFilters}
         />

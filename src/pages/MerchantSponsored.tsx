@@ -393,6 +393,7 @@ const CampaignCard = ({
   };
 
   const handleExport = () => {
+    if (metrics.loading || metrics.error) return;
     const safeTitle = (campaign.headline || "campagne")
       .toString()
       .toLowerCase()
@@ -461,78 +462,95 @@ const CampaignCard = ({
         </span>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 mt-2 text-center">
-        <Metric
-          label="Impressions"
-          value={metrics.impressions}
-          trend={trendPct(metrics.impressions, metrics.previous?.impressions)}
-        />
-        <Metric
-          label="Clics"
-          value={metrics.clicks}
-          trend={trendPct(metrics.clicks, metrics.previous?.clicks)}
-        />
-        <Metric
-          label="CTR"
-          value={formatCtr(metrics.impressions, metrics.clicks)}
-          tooltip="CTR = clics ÷ impressions. Indique le pourcentage d'utilisateurs qui ont cliqué après avoir vu votre annonce."
-        />
-      </div>
-
-      <div className="flex justify-end mt-2">
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-7 px-2 text-[11px] text-muted-foreground"
-          onClick={handleExport}
-          disabled={metrics.impressions === 0 && metrics.clicks === 0}
-        >
-          <Download size={12} className="mr-1" /> Exporter CSV
-        </Button>
-      </div>
-
-      <div className="mt-3">
-        <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">
-          Par emplacement
-        </p>
-        {metrics.byPlacement.length === 0 ? (
-          <p className="text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1.5">
-            Aucun événement sur cette période.
-          </p>
-        ) : (
-          <div className="space-y-1">
-            {metrics.byPlacement.map((p) => (
-              <div
-                key={p.placement}
-                className="flex items-center justify-between text-xs bg-muted/40 rounded px-2 py-1"
-              >
-                <span className="truncate">
-                  {SPONSORED_PLACEMENT_LABELS[
-                    p.placement as SponsoredPlacement
-                  ] ?? p.placement}
-                </span>
-                <span className="text-muted-foreground tabular-nums">
-                  {p.impressions} imp · {p.clicks} clic ·{" "}
-                  {formatCtr(p.impressions, p.clicks)}
-                </span>
-              </div>
-            ))}
+      {metrics.loading ? (
+        <p role="status" className="mt-3 text-sm text-muted-foreground">Chargement des statistiques…</p>
+      ) : metrics.error ? (
+        <div className="mt-3 space-y-2">
+          <p role="alert" className="text-sm text-destructive">Impossible de charger les statistiques de cette campagne.</p>
+          <Button size="sm" variant="outline" onClick={metrics.refresh}>Réessayer</Button>
+        </div>
+      ) : (
+        <>
+          {metrics.comparisonUnavailable && (
+            <div className="mt-3 space-y-1">
+              <p className="text-xs text-muted-foreground">Comparaison avec la période précédente indisponible.</p>
+              <Button size="sm" variant="ghost" onClick={metrics.refresh}>Réessayer la comparaison</Button>
+            </div>
+          )}
+          <div className="grid grid-cols-3 gap-2 mt-2 text-center">
+            <Metric
+              label="Impressions"
+              value={metrics.impressions}
+              trend={trendPct(metrics.impressions, metrics.previous?.impressions)}
+            />
+            <Metric
+              label="Clics"
+              value={metrics.clicks}
+              trend={trendPct(metrics.clicks, metrics.previous?.clicks)}
+            />
+            <Metric
+              label="CTR"
+              value={formatCtr(metrics.impressions, metrics.clicks)}
+              tooltip="CTR = clics ÷ impressions. Indique le pourcentage d'utilisateurs qui ont cliqué après avoir vu votre annonce."
+            />
           </div>
-        )}
-      </div>
 
-      <div className="mt-3">
-        <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">
-          Activité par jour
-        </p>
-        {metrics.byDay.length === 0 ? (
-          <p className="text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1.5">
-            Aucune activité sur cette période.
-          </p>
-        ) : (
-          <DayActivityBars data={metrics.byDay} />
-        )}
-      </div>
+          <div className="flex justify-end mt-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-[11px] text-muted-foreground"
+              onClick={handleExport}
+              disabled={metrics.impressions === 0 && metrics.clicks === 0}
+            >
+              <Download size={12} className="mr-1" /> Exporter CSV
+            </Button>
+          </div>
+
+          <div className="mt-3">
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">
+              Par emplacement
+            </p>
+            {metrics.byPlacement.length === 0 ? (
+              <p className="text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1.5">
+                Aucun événement sur cette période.
+              </p>
+            ) : (
+              <div className="space-y-1">
+                {metrics.byPlacement.map((p) => (
+                  <div
+                    key={p.placement}
+                    className="flex items-center justify-between text-xs bg-muted/40 rounded px-2 py-1"
+                  >
+                    <span className="truncate">
+                      {SPONSORED_PLACEMENT_LABELS[
+                        p.placement as SponsoredPlacement
+                      ] ?? p.placement}
+                    </span>
+                    <span className="text-muted-foreground tabular-nums">
+                      {p.impressions} imp · {p.clicks} clic ·{" "}
+                      {formatCtr(p.impressions, p.clicks)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-3">
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground mb-1">
+              Activité par jour
+            </p>
+            {metrics.byDay.length === 0 ? (
+              <p className="text-xs text-muted-foreground bg-muted/40 rounded px-2 py-1.5">
+                Aucune activité sur cette période.
+              </p>
+            ) : (
+              <DayActivityBars data={metrics.byDay} />
+            )}
+          </div>
+        </>
+      )}
 
       {isRejected && campaign.admin_note && (
         <div className="mt-3 rounded-lg border border-destructive/30 bg-destructive/10 p-3">

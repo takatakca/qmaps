@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Search as SearchIcon } from "lucide-react";
-import { normalizeSearchText, serviceFilters } from "@/lib/searchFilters";
+import { normalizeSearchText, searchPriceLevels, searchRatingThresholds, serviceFilters } from "@/lib/searchFilters";
 
 interface CategoryOption {
   id: string;
@@ -32,8 +32,6 @@ interface SearchFiltersSheetProps {
   onClearFilters: () => void;
 }
 
-const priceLabels = ["$", "$$", "$$$", "$$$$"];
-const ratingOptions = [3, 3.5, 4, 4.5];
 const radiusOptions = [1, 3, 5, 10];
 
 const SearchFiltersSheet = ({
@@ -125,17 +123,19 @@ const SearchFiltersSheet = ({
           <section>
             <h3 className="mb-2 text-sm font-semibold text-foreground">Prix</h3>
             <div className="flex gap-2">
-              {priceLabels.map((label, index) => (
+              {searchPriceLevels.map((price) => (
                 <button
-                  key={label}
-                  onClick={() => onTogglePrice(index + 1)}
+                  key={price}
+                  type="button"
+                  aria-pressed={selectedPrice.includes(price)}
+                  onClick={() => onTogglePrice(price)}
                   className={`rounded-full border px-3 py-2 text-xs font-medium transition-colors ${
-                    selectedPrice.includes(index + 1)
+                    selectedPrice.includes(price)
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-card text-foreground"
                   }`}
                 >
-                  {label}
+                  {"$".repeat(price)}
                 </button>
               ))}
             </div>
@@ -156,9 +156,11 @@ const SearchFiltersSheet = ({
           <section>
             <h3 className="mb-2 text-sm font-semibold text-foreground">Note minimale</h3>
             <div className="flex flex-wrap gap-2">
-              {ratingOptions.map((rating) => (
+              {searchRatingThresholds.map((rating) => (
                 <button
                   key={rating}
+                  type="button"
+                  aria-pressed={minRating === rating}
                   onClick={() => onMinRatingChange(minRating === rating ? null : rating)}
                   className={`rounded-full border px-3 py-2 text-xs font-medium transition-colors ${
                     minRating === rating
@@ -195,7 +197,7 @@ const SearchFiltersSheet = ({
           </section>
 
           <section>
-            <button
+            <button type="button" aria-pressed={openNow}
               onClick={() => onOpenNowChange(!openNow)}
               className={`w-full rounded-xl border px-4 py-3 text-left text-sm font-medium transition-colors ${
                 openNow ? "border-primary bg-primary/10 text-foreground" : "border-border bg-card text-foreground"

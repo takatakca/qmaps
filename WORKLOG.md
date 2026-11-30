@@ -1,3 +1,11 @@
+2026-11-30 | Codex | codex/qmaps-campaign-metrics | 27 tests ciblés réussis, 4 régressions reproduites avant correction | distinguer les mesures confirmées des lectures en cours ou refusées | vérifier la CI sans modifier les données de campagne
+
+2026-11-30 | Codex | codex/qmaps-admin-versions | 48 tests ciblés réussis | afficher séparément les révisions vérifiables du web et de l’API avec un état explicite si une preuve manque | vérifier la révision intégrée
+
+2026-11-30 | Codex | codex/qmaps-verify-merchant-listing-creation | testé | garder le brouillon et vérifier la session affichée avant de créer une fiche | vérifier la CI sans création réelle
+
+2026-11-30 | Codex | codex/qmaps-next-launch-check | testé | garder le prix, la note et Ouvert maintenant au retour d’une fiche ou dans un lien | vérifier l’envoi des critères et la révision sur les deux domaines
+
 2026-11-30 | Codex | codex/qmaps-checkout-return | 51 tests ciblés réussis, 3 régressions reproduites avant correction | garder le commerce choisi et revérifier l’état enregistré sans déduire un paiement du retour de Checkout | vérifier la CI sans paiement ni appel au fournisseur
 
 2026-11-30 | Codex | codex/qmaps-admin-refresh | 42 tests ciblés réussis | recharger les compteurs et les quatre files de l’administration sans toucher les autres comptes | vérifier la révision web intégrée
