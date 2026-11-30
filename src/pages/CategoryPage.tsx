@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { topPlaces, type DirectoryPlace } from "@/lib/ownedDirectory";
+import { useDirectoryResults } from "@/hooks/useDirectoryResults";
+import { Button } from "@/components/ui/button";
 import { useAllCategories } from "@/hooks/useAllCategories";
 import BottomNav from "@/components/BottomNav";
 import BusinessCard from "@/components/BusinessCard";
@@ -20,33 +21,22 @@ const CategoryPage = () => {
 
   const catalogue = useAllCategories();
   const category = catalogue.categories.find(item => item.slug === categorySlug);
-  const [businesses, setBusinesses] = useState<DirectoryPlace[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [listError, setListError] = useState(false);
-  const unavailable = catalogue.error || listError;
+  const [attempt, setAttempt] = useState(0);
+  const filters = category && !catalogue.error ? new URLSearchParams({
+    category: category.slug,
+    ...(cityLabel ? { city: cityLabel } : {}),
+    sort: "rating",
+  }).toString() : null;
+  const page = useDirectoryResults(filters, attempt);
+  const businesses = page.items;
+  const loading = !catalogue.error && (catalogue.loading || page.loading);
+  const unavailable = catalogue.error || page.failed;
+  const retry = () => setAttempt(value => value + 1);
   const { recommended, loading: recLoading } = useRecommendedBusinesses({
     city: cityLabel,
     category: categorySlug,
     limit: 4,
   });
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setBusinesses([]);
-    setListError(false);
-    if (!category) {
-      setLoading(catalogue.loading);
-      return;
-    }
-    setLoading(true);
-    const filters = new URLSearchParams({ category: category.slug });
-    if (cityLabel) filters.set("city", cityLabel);
-    topPlaces(filters, 30, controller.signal)
-      .then(rows => { if (!controller.signal.aborted) setBusinesses(rows); })
-      .catch(() => { if (!controller.signal.aborted) setListError(true); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [category, catalogue.loading, cityLabel]);
 
   const heading = category?.name || categorySlug;
   const title = cityLabel
@@ -64,7 +54,7 @@ const CategoryPage = () => {
         description={category ? description : `Cette catégorie n'existe pas sur QMaps.`}
         canonicalPath={canonical}
         image={businesses[0]?.image_url || undefined}
-        noindex={!loading && !unavailable && (!category || businesses.length === 0)}
+        noindex={!loading && !unavailable && (!category || (businesses.length === 0 && !page.hasNext))}
         jsonLdId="category"
         jsonLd={category ? {
           "@context": "https://schema.org",
@@ -90,7 +80,7 @@ const CategoryPage = () => {
         </p>
         {cityLabel && category && (
           <Link to={`/c/${categorySlug}`} className="text-xs text-primary underline mt-2 inline-block">
-            Voir tous les {category.name} →
+            Voir cette catégorie partout au Québec →
           </Link>
         )}
         <div className="mt-4"><SearchBar initialCity={cityLabel || ""} initialCategory={categorySlug} /></div>
@@ -104,14 +94,19 @@ const CategoryPage = () => {
         />
       )}
 
-      <section className="px-4 space-y-3">
+      <section className="px-4 space-y-3" aria-label="Résultats de cette catégorie">
         {loading ? (
           <div className="space-y-3">
             <Skeleton className="h-56 w-full" />
             <Skeleton className="h-56 w-full" />
           </div>
         ) : unavailable ? (
-          <p role="alert">Impossible de charger cette catégorie pour le moment.</p>
+          <div className="space-y-2">
+            <p role="alert">{page.sessionChanged
+              ? "La recherche a expiré. Relancez-la pour obtenir les résultats de cette catégorie."
+              : "Impossible de charger cette catégorie pour le moment."}</p>
+            {!catalogue.error && <Button variant="outline" onClick={retry}>Relancer la recherche</Button>}
+          </div>
         ) : !category ? (
           <div className="rounded-xl border border-border bg-card p-6 text-center">
             <p className="text-sm font-medium">Catégorie introuvable</p>
@@ -119,16 +114,22 @@ const CategoryPage = () => {
               Retour à l'accueil
             </Link>
           </div>
-        ) : businesses.length === 0 ? (
+        ) : businesses.length === 0 && !page.hasNext && !page.moreError ? (
           <div className="rounded-xl border border-border bg-card p-6 text-center">
             <p className="text-sm font-medium">
-              Aucune entreprise dans {heading}{cityLabel ? ` à ${cityLabel}` : ""}
+              Aucune entreprise classée dans {heading}{cityLabel ? ` à ${cityLabel}` : ""}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
               <Link to={ownedMerchantUrl} className="text-primary underline">
                 Ajouter une entreprise
               </Link>
             </p>
+            <Link
+              to={cityLabel ? "/search?" + new URLSearchParams({ city: cityLabel }) : "/search"}
+              className="mt-2 inline-block text-xs text-primary underline"
+            >
+              Chercher un commerce par nom
+            </Link>
           </div>
         ) : (
           businesses.map((b) => (
@@ -137,6 +138,21 @@ const CategoryPage = () => {
               business={mapBusinessToCard({ ...b, category_name: category.name })}
             />
           ))
+        )}
+        {category && !loading && !unavailable && (page.hasNext || page.moreError) && (
+          <div className="space-y-2 text-center">
+            {businesses.length === 0 && !page.loadingMore && !page.moreError && (
+              <p role="status" className="text-sm text-muted-foreground">Aucune fiche sur cette page. D’autres résultats sont disponibles.</p>
+            )}
+            {page.moreError && <p role="alert" className="text-sm">Impossible de charger la suite des résultats.</p>}
+            <Button variant="outline" disabled={page.loadingMore} onClick={() => {
+              if (page.hasNext) void page.loadMore();
+              else retry();
+            }}>
+              {page.loadingMore ? "Chargement…" : !page.hasNext ? "Relancer la recherche"
+                : page.moreError ? "Réessayer de charger la suite" : "Voir plus de résultats"}
+            </Button>
+          </div>
         )}
       </section>
 
