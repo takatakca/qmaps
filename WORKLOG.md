@@ -1,3 +1,5 @@
+2026-11-29 | Codex | codex/qmaps-owned-closure-classic | testé | couvrir les anciens comptes Google et relier les conditions à la politique de fermeture | valider les liens bilingues en ligne sans ouvrir de session
+
 2026-11-29 | Codex | codex/qmaps-owned-closure-policy | testé | distinguer la fermeture des comptes QMAPS et des anciens comptes web dans les politiques bilingues et corriger l’état de la PR #60 dans le guide | valider la CI et les liens publics sans opération sur les comptes
 
 2026-11-29 | Codex | codex/qmaps-launch-mailbox-proof | testé | consigner la réception des quatre boîtes officielles et distinguer le délai de réponse | vérifier la CI et conserver le SLA humain comme non vérifié

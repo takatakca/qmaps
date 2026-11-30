@@ -13,7 +13,7 @@ const renderEn = () => (
       <a href="/compte/fermeture" className="underline">Request deletion of your QMAPS account</a>. Use this link if you sign in with a QMAPS handle on the website or in the app.
     </p>
     <p>
-      If you still sign in with an email address on the classic site, you can <a href="/settings/delete-account" className="underline">close your legacy web account in Settings</a>.
+      If you have an account on the classic site, including one you access with Google, you can <a href="/settings/delete-account" className="underline">close your legacy web account in Settings</a>.
     </p>
     <p>Here is how each type of data is handled.</p>
     <Section title="✅ Deleted">
@@ -56,7 +56,7 @@ const renderFr = () => (
       <a href="/compte/fermeture" className="underline">Demander la suppression de mon compte QMAPS</a>. Utilisez ce lien si vous vous connectez avec un identifiant QMAPS sur le site ou dans l’application.
     </p>
     <p>
-      Si vous utilisez encore une adresse courriel pour vous connecter au site classique, vous pouvez <a href="/settings/delete-account" className="underline">fermer votre ancien compte web dans les paramètres</a>.
+      Si vous avez un compte sur le site classique, même si vous vous connectez avec Google, vous pouvez <a href="/settings/delete-account" className="underline">fermer votre ancien compte web dans les paramètres</a>.
     </p>
     <p>Voici comment chaque type de donnée est traité.</p>
     <Section title="✅ Supprimé">
