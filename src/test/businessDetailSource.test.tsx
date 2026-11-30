@@ -28,6 +28,7 @@ vi.mock("@/components/account/OwnedReviews", () => ({ default: () => null }));
 const first = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const second = "e01de00e-6de9-5663-b09b-18284e356a83";
 const endpoint = (id: string) => "/api/v1/browser/places/" + id;
+const postsEndpoint = (id: string) => endpoint(id) + "/posts";
 const place = (id: string, name: string) => Response.json({ id, name, city: "Montréal" });
 const legacyResult = (result: Promise<{ data: null; error: null }>) => {
   legacy.from.mockReturnValue({
@@ -77,12 +78,14 @@ async function mount(path: string) {
 
 describe("business detail catalogue routing", () => {
   it("opens a portable owned link without reading or logging against the legacy catalogue", async () => {
-    const request = vi.fn(async () => place(first, "Vrai établissement QMAPS"));
+    const request = vi.fn(async (url: string, _options: RequestInit) =>
+      url === postsEndpoint(first) ? Response.json([]) : place(first, "Vrai établissement QMAPS"));
     vi.stubGlobal("fetch", request);
     await mount(ownedListingUrl(first));
-    expect(request).toHaveBeenCalledExactlyOnceWith(endpoint(first), expect.objectContaining({
-      method: "GET", credentials: "same-origin",
-    }));
+    expect(request.mock.calls.map(([url, options]) => [url, options.method, options.credentials])).toEqual([
+      [endpoint(first), "GET", "same-origin"],
+      [postsEndpoint(first), "GET", "same-origin"],
+    ]);
     expect(host.querySelector("h1")).toHaveTextContent("Vrai établissement QMAPS");
     expect(document.head.querySelector("link[rel='canonical']")?.getAttribute("href")).toBe("https://qmaps.ca" + ownedListingUrl(first));
     expect(document.head.querySelector("meta[name='robots']")?.getAttribute("content")).toBe("index,follow");
@@ -105,7 +108,8 @@ describe("business detail catalogue routing", () => {
   it("retries an unavailable owned detail with the same source only", async () => {
     const request = vi.fn()
       .mockResolvedValueOnce(Response.json({ error: "Indisponible" }, { status: 503 }))
-      .mockResolvedValueOnce(place(first, "Fiche QMAPS de retour"));
+      .mockResolvedValueOnce(place(first, "Fiche QMAPS de retour"))
+      .mockResolvedValueOnce(Response.json([]));
     vi.stubGlobal("fetch", request);
     await mount(ownedListingUrl(first));
     expect(host.querySelector("h1")).toHaveTextContent("Impossible de charger la fiche");
@@ -114,7 +118,7 @@ describe("business detail catalogue routing", () => {
     await act(async () => retry!.click());
     expect(host.querySelector("h1")).toHaveTextContent("Fiche QMAPS de retour");
     expect(document.head.querySelector("meta[name='robots']")?.getAttribute("content")).toBe("index,follow");
-    expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint(first), endpoint(first)]);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint(first), endpoint(first), postsEndpoint(first)]);
     expect(legacy.from).not.toHaveBeenCalled();
   });
 
@@ -122,7 +126,8 @@ describe("business detail catalogue routing", () => {
     let finishLegacy!: (value: { data: null; error: null }) => void;
     const pending = new Promise<{ data: null; error: null }>(resolve => { finishLegacy = resolve; });
     legacyResult(pending);
-    const request = vi.fn(async () => place(first, "Fallback QMAPS existant"));
+    const request = vi.fn(async (url: string) =>
+      url === postsEndpoint(first) ? Response.json([]) : place(first, "Fallback QMAPS existant"));
     vi.stubGlobal("fetch", request);
     await mount("/business/" + first + "?tab=reviews");
     expect(legacy.from).toHaveBeenCalledExactlyOnceWith("businesses");
@@ -135,8 +140,10 @@ describe("business detail catalogue routing", () => {
 
   it("keeps the same account-scoped visit signal when a directory card is clicked", async () => {
     cache.setQueryData(directoryAccountKey, "account-test");
-    const request = vi.fn(async (_url: string, options: RequestInit) =>
-      options.method === "PUT" ? new Response(null, { status: 204 }) : place(first, "Fiche QMAPS"));
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (options.method === "PUT") return new Response(null, { status: 204 });
+      return url === postsEndpoint(first) ? Response.json([]) : place(first, "Fiche QMAPS");
+    });
     vi.stubGlobal("fetch", request);
     await mount("/search");
     const link = host.querySelector<HTMLAnchorElement>("h3 a");
@@ -153,8 +160,10 @@ describe("business detail catalogue routing", () => {
   it("discards an already loading detail after a second owned link opens", async () => {
     let completeFirst!: (response: Response) => void;
     const initial = new Promise<Response>(resolve => { completeFirst = resolve; });
-    const request = vi.fn((url: string, _options: RequestInit) =>
-      url === endpoint(first) ? initial : Promise.resolve(place(second, "Deuxième fiche")));
+    const request = vi.fn((url: string, _options: RequestInit) => {
+      if (url === endpoint(first)) return initial;
+      return Promise.resolve(url === postsEndpoint(second) ? Response.json([]) : place(second, "Deuxième fiche"));
+    });
     vi.stubGlobal("fetch", request);
     const navigate = await mount(ownedListingUrl(first));
     await act(async () => navigate(ownedListingUrl(second)));
@@ -162,6 +171,7 @@ describe("business detail catalogue routing", () => {
     await act(async () => completeFirst(place(first, "Ancienne navigation")));
     expect(host.querySelector("h1")).toHaveTextContent("Deuxième fiche");
     expect(host).not.toHaveTextContent("Ancienne navigation");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([endpoint(first), endpoint(second), postsEndpoint(second)]);
     expect(legacy.from).not.toHaveBeenCalled();
   });
 });
