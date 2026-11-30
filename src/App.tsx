@@ -13,7 +13,7 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 // Eager: critical public pages
 import Index from "./pages/Index";
 import BusinessDetail from "./pages/BusinessDetail";
-import Search from "./pages/Search";
+import Search, { SearchMapRoute } from "./pages/Search";
 import Auth from "./pages/Auth";
 import NotFound from "./pages/NotFound";
 
@@ -135,6 +135,7 @@ const App = () => (
               <Route path="/auth" element={<Auth />} />
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/search" element={<Search />} />
+              <Route path="/map" element={<SearchMapRoute />} />
               <Route path="/business/:id" element={<BusinessDetail />} />
               <Route path="/c/:categorySlug" element={<CategoryPage />} />
               <Route path="/city/:citySlug" element={<CityPage />} />
