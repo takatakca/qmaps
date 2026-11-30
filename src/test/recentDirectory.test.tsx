@@ -68,12 +68,31 @@ describe("historique réel des consultations", () => {
   it("connects the More menu and never fetches private history for a guest", async () => {
     const request = mockFetch(() => guestResponse());
     await open("/more");
-    const button = [...host.querySelectorAll("button")].find(node => node.textContent?.includes("Récemment consultés"));
-    expect(button).toBeDefined();
-    await act(async () => button!.click());
+    const link = host.querySelector<HTMLAnchorElement>('a[href="/historique"]');
+    expect(link).toHaveTextContent("Récemment consultés");
+    await act(async () => link!.click());
     await waitForText("Connexion par identifiant");
     expect(host).toHaveTextContent("Connectez-vous pour retrouver les fiches");
     expect(request.mock.calls.map(([path]) => path)).toEqual([prefix + "me"]);
+  });
+
+  it("uses actual destinations for actions in the discovery menu", async () => {
+    const request = mockFetch(() => guestResponse());
+    await open("/more");
+    const destinations: Record<string, string> = {
+      "Ajouter un avis": "/compte?onglet=avis",
+      "Ajouter une photo": "/add-photo",
+      "Ajouter une entreprise": "/compte?onglet=commerces",
+      "Paramètres": "/settings",
+      "Centre d'aide": "/support",
+      "Ménage": "/c/cleaning",
+    };
+    const links = [...host.querySelectorAll("a")];
+    for (const [label, target] of Object.entries(destinations)) {
+      expect(links.find(link => link.textContent?.trim() === label)).toHaveAttribute("href", target);
+    }
+    expect(host).not.toHaveTextContent("Check-in");
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("keeps API order, filters dismissed and missing listings, and only loads anonymous detail", async () => {

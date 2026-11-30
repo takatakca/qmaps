@@ -64,13 +64,15 @@ const Search = () => {
 
   const needsCategories = Boolean(selectedCategory || query.trim());
   const waitingCategories = needsCategories && categoriesLoading;
-  const failedCategories = needsCategories && Boolean(categoryError);
+  const failedCategories = Boolean(selectedCategory && categoryError);
+  // Category aliases can enrich a text search, but cannot broaden an explicit filter.
+  const textOnly = Boolean(!selectedCategory && query.trim() && categoryError);
   const filters = useMemo(() => {
     if (waitingCategories || failedCategories) return null;
     if (selectedCategory && !categories.some(category => category.slug === selectedCategory)) return null;
     const params = new URLSearchParams({ q: query, city, sort: sortBy });
     if (selectedCategory) params.set("category", selectedCategory);
-    else if (query.trim()) {
+    else if (query.trim() && !textOnly) {
       for (const category of searchCategories(categories, query, 4)) params.append("match", category.id);
     }
     for (const price of selectedPrice) params.append("price", String(price));
@@ -83,7 +85,7 @@ const Search = () => {
       if (radiusKm !== null) params.set("radius", String(radiusKm));
     }
     return params.toString();
-  }, [waitingCategories, failedCategories, categories, selectedCategory, query, city, sortBy,
+  }, [waitingCategories, failedCategories, textOnly, categories, selectedCategory, query, city, sortBy,
       selectedPrice, minRating, openNow, services, position, radiusKm]);
   const page = useDirectoryResults(filters, attempt);
   const loading = waitingCategories || page.loading;
@@ -141,13 +143,13 @@ const Search = () => {
 
   // Related suggestions for no-results state
   const relatedSuggestions = useMemo(() => {
-    if (!categories.length) return [];
+    if (categoryError || !categories.length) return [];
     const seed = query || selectedCategory;
     if (!seed) return [];
     return searchCategories(categories, normalizeSearchText(seed), 6).filter(
       (c) => c.slug !== selectedCategory,
     );
-  }, [categories, query, selectedCategory]);
+  }, [categories, categoryError, query, selectedCategory]);
 
   const selectedCategoryName =
     categories.find((c) => c.slug === selectedCategory)?.name;
@@ -259,6 +261,10 @@ const Search = () => {
             <Button type="button" size="sm" variant={onMap ? "default" : "outline"} aria-pressed={onMap} onClick={() => selectView(true)}>Carte</Button>
           </div>
 
+          {textOnly && <p role="status" className="mb-3 text-sm text-muted-foreground">
+            Catégories indisponibles. La recherche par texte reste active.
+          </p>}
+
           {onMap && !loading && !searchError && results.length > 0 && (
             <Suspense fallback={<p role="status">Chargement de la carte…</p>}>
               <DirectoryMap places={page.items} />
@@ -279,7 +285,7 @@ const Search = () => {
             {searchError && <div role="alert" className="col-span-full rounded-xl border p-4">
               {page.sessionChanged ? "La recherche a expiré. Relancez-la pour obtenir des résultats à jour." : "Impossible de charger les résultats."}{" "}
               <Button variant="outline" onClick={() => {
-                if (categoryError) retryCategories();
+                if (failedCategories) retryCategories();
                 setAttempt(value => value + 1);
               }}>{page.sessionChanged ? "Relancer la recherche" : "Réessayer"}</Button>
             </div>}

@@ -1,48 +1,46 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import BottomNav from "@/components/BottomNav";
 import {
-  Star, Camera, MapPin, MessageCircle, Bell, Activity,
+  Star, Camera, MessageCircle, Bell, Activity,
   Eye, ChevronRight, Settings, HelpCircle, Store, Briefcase
 } from "lucide-react";
 import foodImg from "@/assets/food-1.jpg";
+import { ownedMerchantUrl, ownedReviewUrl } from "@/lib/ownedRoutes";
 
 const POPULAR_CITIES = ["montreal", "quebec", "laval", "gatineau"];
 const POPULAR_CATEGORIES = [
   { slug: "restaurants", label: "Restaurants" },
   { slug: "cafes", label: "Cafés" },
   { slug: "salons", label: "Salons & beauté" },
-  { slug: "menage", label: "Ménage" },
+  { slug: "cleaning", label: "Ménage" },
 ];
 
 const More = () => {
-  const navigate = useNavigate();
-
   const sections = [
     {
       title: "Découvrir",
       items: [
-        { icon: Briefcase, label: "Services professionnels", action: () => navigate("/services") },
-        { icon: Star, label: "Ajouter un avis", action: () => navigate("/") },
-        { icon: Camera, label: "Ajouter une photo ou vidéo" },
-        { icon: MapPin, label: "Check-in" },
-        { icon: MessageCircle, label: "Messages", action: () => navigate("/messages") },
-        { icon: Bell, label: "Notifications", action: () => navigate("/notifications") },
-        { icon: Activity, label: "Fil d'activité", action: () => navigate("/activity") },
-        { icon: Eye, label: "Récemment consultés", action: () => navigate("/historique") },
+        { icon: Briefcase, label: "Services professionnels", to: "/services" },
+        { icon: Star, label: "Ajouter un avis", to: ownedReviewUrl },
+        { icon: Camera, label: "Ajouter une photo", to: "/add-photo" },
+        { icon: MessageCircle, label: "Messages", to: "/messages" },
+        { icon: Bell, label: "Notifications", to: "/notifications" },
+        { icon: Activity, label: "Fil d'activité", to: "/activity" },
+        { icon: Eye, label: "Récemment consultés", to: "/historique" },
       ],
     },
     {
       title: "QMaps pour entreprises",
       items: [
-        { icon: Store, label: "Ajouter une entreprise", action: () => navigate("/merchant") },
-        { icon: Star, label: "Explorer QMaps Business", action: () => navigate("/merchant") },
+        { icon: Store, label: "Ajouter une entreprise", to: ownedMerchantUrl },
+        { icon: Star, label: "Explorer QMaps Business", to: "/merchant" },
       ],
     },
     {
       title: "Paramètres et support",
       items: [
-        { icon: Settings, label: "Paramètres" },
-        { icon: HelpCircle, label: "Centre d'aide" },
+        { icon: Settings, label: "Paramètres", to: "/settings" },
+        { icon: HelpCircle, label: "Centre d'aide", to: "/support" },
       ],
     },
   ];
@@ -66,9 +64,9 @@ const More = () => {
             )}
             <div className="bg-card rounded-xl border border-border overflow-hidden">
               {section.items.map((item, i) => (
-                <button
+                <Link
                   key={item.label}
-                  onClick={"action" in item ? (item).action : undefined}
+                  to={item.to}
                   className={`w-full flex items-center justify-between px-4 py-3.5 hover:bg-accent/50 transition-colors ${
                     i > 0 ? "border-t border-border" : ""
                   }`}
@@ -77,15 +75,8 @@ const More = () => {
                     <item.icon size={18} className="text-muted-foreground" />
                     <span className="text-sm text-foreground">{item.label}</span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {"badge" in item && typeof (item).badge === "number" && (item).badge > 0 && (
-                      <span className="bg-primary text-primary-foreground text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
-                        {(item).badge}
-                      </span>
-                    )}
-                    <ChevronRight size={16} className="text-muted-foreground" />
-                  </div>
-                </button>
+                  <ChevronRight aria-hidden size={16} className="text-muted-foreground" />
+                </Link>
               ))}
             </div>
           </div>

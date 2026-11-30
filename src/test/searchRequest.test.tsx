@@ -11,16 +11,15 @@ const requests: {
   reply: (rows: object[], next?: string | null) => void;
   fail: (status: number, error?: string) => void;
 }[] = [];
+const categoryLookup = vi.hoisted(() => vi.fn());
+const categories = [{ id: "23455678-0000-4000-a000-000000000001", slug: "restaurants", name: "Restaurants", parent_id: null }];
 vi.mock("@/integrations/supabase/client", async () => {
   const { createClient } = await import("@supabase/supabase-js");
   return { supabase: createClient("https://example.invalid", "test-key", {
     auth: { persistSession: false },
   }) };
 });
-vi.mock("@/hooks/useAllCategories", () => {
-  const categories = [{ id: "23455678-0000-4000-a000-000000000001", slug: "restaurants", name: "Restaurants", parent_id: null }];
-  return { useAllCategories: () => ({ categories, loading: false }), searchCategories: () => categories };
-});
+vi.mock("@/hooks/useAllCategories", () => ({ useAllCategories: categoryLookup, searchCategories: () => categories }));
 vi.mock("@/components/BusinessCard", () => ({
   default: ({ business }: { business: { name: string; isOpen: boolean } }) => <p data-open={business.isOpen}>{business.name}</p>,
 }));
@@ -49,6 +48,7 @@ async function click(label: string) {
 }
 
 beforeEach(() => {
+  categoryLookup.mockReset().mockReturnValue({ categories, loading: false, error: false, retry: vi.fn() });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
     new Promise<Response>(resolve => {
@@ -155,6 +155,41 @@ describe("directory search requests", () => {
     expect(requests[2].url.searchParams.has("after")).toBe(false);
     await act(async () => requests[2].reply([listing("delivery", "Laval delivery")]));
     expect(host).toHaveTextContent("Laval delivery");
+  });
+
+  it("still paginates the same directory text search without taxonomy aliases if lookup fails", async () => {
+    categoryLookup.mockReturnValue({ categories, loading: false, error: true, retry: vi.fn() });
+    const q = "Préparation d'impôts";
+    await mount("/search?" + new URLSearchParams({ q, city: "Laval", service: "Offers Delivery" }));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url.pathname).toBe("/api/v1/browser/directory/results");
+    expect(requests[0].url.searchParams.get("q")).toBe(q);
+    expect(requests[0].url.searchParams.get("city")).toBe("Laval");
+    expect(requests[0].url.searchParams.get("service")).toBe("Offers Delivery");
+    expect(requests[0].url.searchParams.has("match")).toBe(false);
+    expect(requests[0].url.searchParams.has("category")).toBe(false);
+    await act(async () => requests[0].reply([listing("one", "Conseils fiscaux A")], "after-first"));
+    expect(host).toHaveTextContent("Catégories indisponibles. La recherche par texte reste active.");
+    expect(host).toHaveTextContent("Conseils fiscaux A");
+    await click("Voir plus de résultats");
+    expect(requests).toHaveLength(2);
+    const { searchParams } = requests[1].url;
+    expect(searchParams.get("after")).toBe("after-first");
+    searchParams.delete("after");
+    expect(searchParams.toString()).toBe(requests[0].url.searchParams.toString());
+    await act(async () => requests[1].reply([listing("two", "Conseils fiscaux B")]));
+    expect(host).toHaveTextContent("Conseils fiscaux B");
+  });
+
+  it.each([
+    { category: "restaurants", error: true, message: "Impossible de charger les résultats." },
+    { category: "categorie-inconnue", error: false, message: "Aucun résultat trouvé" },
+  ])("does not broaden an explicit $category category when it cannot be verified", async ({ category, error, message }) => {
+    categoryLookup.mockReturnValue({ categories, loading: false, error, retry: vi.fn() });
+    await mount(`/search?category=${category}&q=Pizza`);
+    expect(requests).toHaveLength(0);
+    expect(host).toHaveTextContent(message);
+    expect(host).not.toHaveTextContent("La recherche par texte reste active");
   });
 
   it("loads another page only when asked, retries in place and deduplicates reappearing listings", async () => {
