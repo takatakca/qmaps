@@ -139,6 +139,11 @@ assert.deepEqual(decisions[winner].data, { status: "approved" });
 assert.deepEqual(states[winner], { status: "approved" });
 assert.ok(["pending", "rejected"].includes(states[1 - winner].status));
 assert.deepEqual(await Promise.all([owns(first, "0001"), owns(second, "0001")]), [winner === 0, winner === 1]);
+const ownerSession = [first, second][winner];
+const otherSession = [first, second][1 - winner];
+assert.ok((await data(inAccount("/v1/me/places", ownerSession), { member: ownerSession, browser: true }))
+  .some(({ id }) => id === fixture("0001")));
+await request(inAccount("/v1/me/places", ownerSession), { member: otherSession, browser: true, status: 409 });
 const winningRequest = [firstRequest, secondRequest][winner];
 const losingRequest = [firstRequest, secondRequest][1 - winner];
 assert.deepEqual((await review(winningRequest.id, "approve")).data, { status: "approved" });

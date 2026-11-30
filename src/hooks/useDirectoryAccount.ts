@@ -3,8 +3,8 @@ import { ownedApi, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
 
 export const directoryAccountKey = ["qmaps-bookmark-account"] as const;
 
-export async function currentDirectoryAccount() {
-  try { return (await ownedApi<QmapsUser>("me")).id; }
+export async function currentDirectoryAccount(signal?: AbortSignal) {
+  try { return (await ownedApi<QmapsUser>("me", "GET", undefined, signal)).id; }
   catch (error) {
     if (error instanceof QmapsRequestError && error.status === 401) return null;
     throw error;
@@ -12,5 +12,5 @@ export async function currentDirectoryAccount() {
 }
 
 export const useDirectoryAccount = () => useQuery({
-  queryKey: directoryAccountKey, queryFn: currentDirectoryAccount, retry: false, staleTime: 15000,
+  queryKey: directoryAccountKey, queryFn: ({ signal }) => currentDirectoryAccount(signal), retry: false, staleTime: 15000,
 });

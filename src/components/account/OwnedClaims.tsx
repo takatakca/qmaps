@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
-import { ownedListingUrl, ownedMerchantUrl } from "@/lib/ownedRoutes";
+import { ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
 type Claim = {
@@ -73,7 +73,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       </div>
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
-        <Button asChild><Link to={ownedMerchantUrl}>Ouvrir Mon commerce</Link></Button>
+        <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>
       </div>
       : status === "pending" ? <div className="space-y-2">
         <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>

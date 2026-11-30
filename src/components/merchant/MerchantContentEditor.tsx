@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  merchantContentKey,
   publicContentUrl,
   type BusinessContent,
   type ContentKind,
@@ -17,7 +18,7 @@ const pageSize = 10;
 
 function Editor({ businessId, userId, kind }: EditorProps) {
   const cache = useQueryClient();
-  const key = ["merchant-content", userId, businessId, kind];
+  const key = merchantContentKey(userId, businessId, kind);
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<BusinessContent | "new" | null>(null);
   const [notice, setNotice] = useState("");

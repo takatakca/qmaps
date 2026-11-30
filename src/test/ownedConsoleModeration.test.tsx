@@ -7,6 +7,7 @@ import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
 const api = "/api/v1/browser/";
 const owner = { id: "qa-owner", handle: "qa-owner", roles: ["admin"] };
+const photo = { id: "b962bb74-d5d0-4d10-bfe3-cc48d86c7782", name: "Commerce de recette", reports: 1 };
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
@@ -27,7 +28,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openConsole(roles: string[], consoleStatus = 200) {
+async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof photo)[] = []) {
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     expect(options?.method ?? "GET").toBe("GET");
     if (url === api + "me") return Response.json({ ...owner, roles });
@@ -38,7 +39,8 @@ async function openConsole(roles: string[], consoleStatus = 200) {
     if (url === api + "console/listing-reports") return Response.json([
       { id: "qa-report", target_type: "business", target_id: "qa-place", details: "Signalement de recette", created_at: "2026-11-27" },
     ]);
-    if (url === api + "console/photo-reports" || url === api + "console/closures") return Response.json([]);
+    if (url === api + "console/photo-reports") return Response.json(photos);
+    if (url === api + "console/closures") return Response.json([]);
     if (url === api + "console/claims?account=" + owner.id) return Response.json({ error: "Introuvable" }, { status: 404 });
     throw new Error("Unexpected request in the owned console test");
   });
@@ -84,5 +86,20 @@ describe("owned console moderation navigation", () => {
     expect(host.querySelector("#moderation")).toBeNull();
     expect(host.querySelector('a[href="#moderation"]')).toBeNull();
     expect(reads()).toEqual([api + "me", api + "console"]);
+  });
+
+  it("transitions a failed public image to a private account-scoped preview without taking any action", async () => {
+    const reads = await openConsole(owner.roles, 200, [photo]);
+    const image = () => host.querySelector<HTMLImageElement>('img[alt="Photo signalée de Commerce de recette"]');
+    await vi.waitFor(() => expect(image()).toHaveAttribute("src", "/api/v1/photos/" + photo.id));
+
+    await act(async () => image()!.dispatchEvent(new Event("error")));
+    expect(image()).toHaveAttribute("src", api + "console/photo-reports/" + photo.id + "/preview?account=" + owner.id);
+
+    await act(async () => image()!.dispatchEvent(new Event("error")));
+    expect(image()).toBeNull();
+    expect(host).toHaveTextContent("Impossible d’afficher la photo signalée");
+    expect(host).toHaveTextContent("Conserver la photo");
+    expect(reads()).toContain(api + "console/photo-reports");
   });
 });

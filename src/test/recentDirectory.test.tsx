@@ -1,0 +1,194 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import More from "@/pages/More";
+import RecentDirectory from "@/pages/RecentDirectory";
+import { recentDirectory, recentPlaceLimit } from "@/lib/recentDirectory";
+
+vi.mock("@/components/BottomNav", () => ({ default: () => null }));
+
+const prefix = "/api/v1/browser/";
+const placePath = prefix + "directory/";
+const preferencePath = prefix + "me/directory-preferences";
+const accountA = "ffbb0000-0000-4000-8000-000000000001";
+const accountB = "ffbb0000-0000-4000-8000-000000000002";
+const place = (i: number) => `ffaa0000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+const row = (i: number) => ({ id: place(i), dismissed: false });
+const guestResponse = () => Response.json({ error: "Connexion requise" }, { status: 401 });
+const userResponse = (id: string) => Response.json({ id, handle: "fixture", roles: [] });
+const detail = (id: string, name: string) => Response.json({ id, name, city: "Montréal" });
+let host: HTMLDivElement;
+let root: Root;
+let cache: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  host.remove();
+  focusManager.setFocused(undefined);
+  vi.unstubAllGlobals();
+});
+
+function mockFetch(handler: (path: string, options?: RequestInit) => Response | Promise<Response>) {
+  const request = vi.fn(async (path: string, options?: RequestInit) => handler(path, options));
+  vi.stubGlobal("fetch", request);
+  return request;
+}
+
+async function open(path = "/historique") {
+  await act(async () => root.render(
+    <QueryClientProvider client={cache}>
+      <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route path="/more" element={<More />} />
+          <Route path="/historique" element={<RecentDirectory />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  ));
+}
+
+async function waitForText(text: string) {
+  for (let i = 0; i < 20 && !host.textContent?.includes(text); i += 1) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 4)); });
+  }
+  expect(host).toHaveTextContent(text);
+}
+
+describe("historique réel des consultations", () => {
+  it("connects the More menu and never fetches private history for a guest", async () => {
+    const request = mockFetch(() => guestResponse());
+    await open("/more");
+    const button = [...host.querySelectorAll("button")].find(node => node.textContent?.includes("Récemment consultés"));
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+    await waitForText("Connexion par identifiant");
+    expect(host).toHaveTextContent("Connectez-vous pour retrouver les fiches");
+    expect(request.mock.calls.map(([path]) => path)).toEqual([prefix + "me"]);
+  });
+
+  it("keeps API order, filters dismissed and missing listings, and only loads anonymous detail", async () => {
+    const missing = 3;
+    const dismissed = 4;
+    const request = mockFetch(path => {
+      if (path === prefix + "me") return userResponse(accountA);
+      if (path === preferencePath + "?account=" + accountA)
+        return Response.json([row(2), row(1), row(2), row(missing), { id: "no/foreign-route", dismissed: false }, { ...row(dismissed), dismissed: true }]);
+      if (path === placePath + place(missing)) return Response.json({ error: "Introuvable" }, { status: 404 });
+      if (path === placePath + place(2)) return detail(place(2), "Dernière fiche");
+      if (path === placePath + place(1)) return detail(place(1), "Première fiche");
+      throw new Error("Unexpected request");
+    });
+    await open();
+    await waitForText("Dernière fiche");
+    expect([...host.querySelectorAll("li a")].map(link => link.textContent)).toEqual([
+      "Dernière ficheMontréal", "Première ficheMontréal",
+    ]);
+    expect(host.querySelector("li a")).toHaveAttribute("href", `/business/${place(2)}?annuaire=qmaps`);
+    expect(request.mock.calls.filter(([path]) => path.startsWith(placePath)).map(([path, options]) => [
+      path, options?.credentials, options?.cache,
+    ])).toEqual([2, 1, missing].map(i => [placePath + place(i), "omit", "no-store"]));
+    expect(request.mock.calls[1][1]?.credentials).toBe("same-origin");
+  });
+
+  it("does not render another account’s history during a focus refresh or after switching", async () => {
+    let account = accountA;
+    let finish: (response: Response) => void = () => undefined;
+    let refreshStarted = false;
+    const request = mockFetch(path => {
+      if (path === prefix + "me") {
+        if (account === accountA) return userResponse(accountA);
+        refreshStarted = true;
+        return new Promise(resolve => { finish = resolve; });
+      }
+      if (path === preferencePath + "?account=" + accountA) return Response.json([row(1)]);
+      if (path === preferencePath + "?account=" + accountB) return Response.json([]);
+      if (path === placePath + place(1)) return detail(place(1), "Première fiche");
+      throw new Error("Unexpected request");
+    });
+    await open();
+    await waitForText("Première fiche");
+    account = accountB;
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(refreshStarted).toBe(true);
+    await waitForText("Chargement de vos consultations");
+    expect(host).not.toHaveTextContent("Première fiche");
+    await act(async () => finish(userResponse(accountB)));
+    await waitForText("Aucune consultation à afficher");
+    expect(host).not.toHaveTextContent("Première fiche");
+    expect(request.mock.calls.filter(([path]) => path.startsWith(preferencePath)).map(([path]) => path)).toEqual(
+      [accountA, accountB].map(id => preferencePath + "?account=" + id),
+    );
+  });
+
+  it("shows an error and allows retry when the API rejects the old account or a detail read fails", async () => {
+    let stage = 0;
+    const request = mockFetch(path => {
+      if (path === prefix + "me") return userResponse(accountA);
+      if (path === preferencePath + "?account=" + accountA) {
+        if (stage === 0) return Response.json({ error: "Session modifiée" }, { status: 409 });
+        return Response.json([row(1)]);
+      }
+      if (path === placePath + place(1)) {
+        if (stage === 1) return Response.json({ error: "Indisponible" }, { status: 503 });
+        return detail(place(1), "Première fiche");
+      }
+      throw new Error("Unexpected request");
+    });
+    await open();
+    await waitForText("Impossible de charger vos consultations");
+    expect(request.mock.calls.length).toBe(2);
+    const retry = () => [...host.querySelectorAll("button")].find(node => node.textContent === "Réessayer")!.click();
+    stage = 1;
+    await act(async () => retry());
+    await waitForText("Impossible de charger vos consultations");
+    expect(request.mock.calls.filter(([path]) => path.startsWith(placePath))).toHaveLength(1);
+    stage = 2;
+    await act(async () => retry());
+    await waitForText("Première fiche");
+  });
+
+  it("drops old account results when a detail arrives after a session change", async () => {
+    let owner = accountA;
+    mockFetch(path => {
+      if (path === prefix + "me") return userResponse(owner);
+      if (path === preferencePath + "?account=" + accountA) return Response.json([row(1)]);
+      if (path === placePath + place(1)) {
+        owner = accountB;
+        return detail(place(1), "Ne doit pas apparaître");
+      }
+      throw new Error("Unexpected request");
+    });
+    await open();
+    await waitForText("Impossible de charger vos consultations");
+    expect(host).not.toHaveTextContent("Ne doit pas apparaître");
+  });
+
+  it("bounds the number of public lookups and does not load summaries of demo listings", async () => {
+    const example = "a9bf0001-0000-4000-8000-000000000001";
+    const request = mockFetch(path => {
+      if (path === prefix + "me") return userResponse(accountA);
+      if (path.startsWith(preferencePath))
+        return Response.json([{ id: example, dismissed: false }, ...Array.from({ length: 25 }, (_, i) => row(i + 1))]);
+      if (path === placePath + example) return detail(example, "Bistro de nuit");
+      if (path.startsWith(placePath)) return detail(path.slice(placePath.length), "Réel");
+      throw new Error("Unexpected request");
+    });
+    const result = await recentDirectory(new AbortController().signal);
+    expect(request.mock.calls.filter(([path]) => path.startsWith(placePath))).toHaveLength(recentPlaceLimit);
+    expect(result?.places).toHaveLength(recentPlaceLimit - 1);
+    expect(result?.places.some(item => item.id === example)).toBe(false);
+  });
+});

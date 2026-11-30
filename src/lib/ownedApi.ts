@@ -21,11 +21,13 @@ export async function ownedApi<T>(
   path: string,
   method = "GET",
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch("/api/v1/browser/" + path, {
     method,
     credentials: "same-origin",
     cache: "no-store",
+    ...(signal ? { signal } : {}),
     headers:
       body instanceof Blob || body === undefined
         ? {}

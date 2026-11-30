@@ -3,6 +3,7 @@ import { directorySource, ownedListingPermalink } from "./ownedListingIdentity.m
 const merchantTab = "commerces";
 const reviewIntent = "avis";
 const claimIntent = "revendication";
+const managementIntent = "gestion";
 
 export const ownedAccountUrl = "/compte";
 export const ownedSignupUrl = ownedAccountUrl + "?mode=inscription";
@@ -19,6 +20,17 @@ export function ownedListingReviewUrl(id: string) {
 
 export function ownedListingClaimUrl(id: string) {
   return ownedAccountUrl + "?" + new URLSearchParams({ fiche: id, mode: claimIntent });
+}
+
+export function ownedListingManageUrl(id: string) {
+  return ownedAccountUrl + "?" + new URLSearchParams({
+    onglet: merchantTab, fiche: id, mode: managementIntent,
+  });
+}
+
+export function wantsOwnedListingManagement(params: URLSearchParams) {
+  return params.getAll("mode").length === 1 && params.get("mode") === managementIntent &&
+    params.getAll("onglet").length === 1 && wantsOwnedMerchantTab(params);
 }
 
 export function wantsOwnedClaim(params: URLSearchParams) {

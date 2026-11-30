@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/merchantSelection";
 import MerchantBottomNav from "@/components/MerchantBottomNav";
+import StorefrontActionCard from "@/components/merchant/StorefrontActionCard";
 import StarRating from "@/components/StarRating";
 import EditBasicInfoModal from "@/components/merchant/info/EditBasicInfoModal";
 import EditAddressModal from "@/components/merchant/info/EditAddressModal";
@@ -16,8 +17,8 @@ import EditStatusModal from "@/components/merchant/info/EditStatusModal";
 import {
   Camera, MapPin, Phone, Globe, Clock, ChevronRight, Pencil, Plus, Loader2,
   Star, Lock, Sparkles, Image as ImageIcon, BarChart3, HelpCircle,
-  ClipboardCheck, CheckCircle2, Megaphone, Highlighter, MonitorPlay,
-  ShieldBan, Link2, PhoneCall, ExternalLink
+  ClipboardCheck, CheckCircle2, Highlighter, MonitorPlay,
+  ShieldBan, Link2, ExternalLink
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -266,27 +267,9 @@ const MerchantMarketplace = () => {
           </Button>
         </div>
 
-        {/* ===== CALL TO ACTION ===== */}
-        <div className="bg-card rounded-xl border border-border p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-heading font-bold text-foreground">Appel à l'action</h3>
-            <button onClick={() => navigate("/merchant/cta")} className="text-xs text-primary font-medium">Modifier</button>
-          </div>
-          <div className="bg-accent/30 rounded-lg p-3 mb-3">
-            <div className="flex items-center gap-2">
-              <Megaphone size={16} className="text-primary" />
-              <span className="text-sm font-medium text-foreground">10% de réduction pour les nouveaux clients!</span>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" className="rounded-full flex-1">
-              <PhoneCall size={14} className="mr-1" /> Appeler
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground mt-2">
-            Créez des boutons d'appel à l'action pour encourager les clients à agir. <button className="text-primary font-medium" onClick={() => navigate("/merchant/cta")}>En savoir plus</button>
-          </p>
-        </div>
+        {user && business.owner_user_id === user.id && (
+          <StorefrontActionCard userId={user.id} businessId={business.id} active={business.is_active} />
+        )}
 
         {/* ===== BUSINESS INFO ===== */}
         <div className="bg-card rounded-xl border border-border p-4">

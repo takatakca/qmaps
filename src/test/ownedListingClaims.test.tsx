@@ -63,7 +63,7 @@ describe("claiming a QMAPS listing", () => {
     expect(host.querySelector('a[href="/auth"]')).toBeNull();
   });
 
-  it("submits only the private pending request, then links to Mon commerce after approval", async () => {
+  it("submits only the private pending request, then opens that exact owned editor after approval", async () => {
     let status = "none";
     const request = vi.fn(async (url: string, options: RequestInit) => {
       if (url === api + "me") return Response.json(viewer);
@@ -74,6 +74,17 @@ describe("claiming a QMAPS listing", () => {
         status = "pending";
         return Response.json({ status }, { status: 201 });
       }
+      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url === api + "me/places" + account) return Response.json([
+        { id: claimId, name: "Autre commerce déjà détenu", city: "Laval" },
+        { id: placeId, name: "Restaurant Pilote", city: "Montréal" },
+      ]);
+      if (url === placePath + "/profile" + account) return Response.json({
+        id: placeId, name: "Restaurant Pilote", description: "Une fiche récemment attribuée",
+      });
+      if (url === placePath + "/guest-settings") return Response.json({ waitlist: false });
+      if (url === placePath + "/posts" || url === placePath + "/photos" || url === placePath + "/reviews") return Response.json([]);
+
       throw new Error("Unexpected claim route");
     });
     vi.stubGlobal("fetch", request);
@@ -89,8 +100,17 @@ describe("claiming a QMAPS listing", () => {
     expect(request.mock.calls.filter(([, options]) => options.method === "POST").map(([url]) => url)).toEqual([claimPath]);
     status = "approved";
     await act(async () => button("Actualiser le statut")!.click());
-    await vi.waitFor(() => expect(host.querySelector('a[href="/compte?onglet=commerces"]')).toHaveTextContent("Ouvrir Mon commerce"));
+    const editUrl = `/compte?onglet=commerces&fiche=${placeId}&mode=gestion`;
+    await vi.waitFor(() => expect(host.querySelector(`a[href="${editUrl}"]`)).toHaveTextContent("Gérer cette fiche"));
     expect(host).toHaveTextContent("Votre demande a été approuvée");
+    await act(async () => host.querySelector<HTMLAnchorElement>(`a[href="${editUrl}"]`)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
+    expect(host.querySelector<HTMLInputElement>("#owned-profile-name")?.value).toBe("Restaurant Pilote");
+    expect(host.textContent).not.toContain("Autre commerce déjà détenu");
+    expect(host.querySelector('nav[aria-label="Espace QMAPS"] [aria-pressed="true"]')?.textContent).toBe("Mon commerce");
+    expect(request.mock.calls.filter(([url]) => url.includes("/profile")).map(([url]) => url)).toEqual([
+      placePath + "/profile" + account,
+    ]);
   });
 
   it.each([false, undefined])("does not render a writable form on an ineligible direct link (%s)", async claimable => {

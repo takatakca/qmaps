@@ -4,6 +4,23 @@ import { Button } from "@/components/ui/button";
 import { ownedApi } from "@/lib/ownedApi";
 
 type Report = { id: string; name: string; reports: number };
+
+function ReportedPhoto({ report, userId }: { report: Report; userId: string }) {
+  const [preview, setPreview] = useState<"public" | "private" | "missing">("public");
+  const id = encodeURIComponent(report.id);
+  if (preview === "missing") return <p role="status">Impossible d’afficher la photo signalée.</p>;
+  const src = preview === "public"
+    ? "/api/v1/photos/" + id
+    : `/api/v1/browser/console/photo-reports/${id}/preview?${new URLSearchParams({ account: userId })}`;
+  return <img
+    key={preview}
+    className="max-h-40 rounded"
+    src={src}
+    alt={"Photo signalée de " + report.name}
+    onError={() => setPreview(preview === "public" ? "private" : "missing")}
+  />;
+}
+
 export default function PhotoModeration({ userId }: { userId: string }) {
   const reports = useQuery({
     queryKey: ["qmaps-photo-reports", userId],
@@ -38,11 +55,7 @@ export default function PhotoModeration({ userId }: { userId: string }) {
       ) : (
         reports.data.map((row) => (
           <article key={row.id} className="space-y-2 rounded border p-3">
-            <img
-              className="max-h-40 rounded"
-              src={"/api/v1/photos/" + row.id}
-              alt={"Photo signalée de " + row.name}
-            />
+            <ReportedPhoto key={userId + ":" + row.id} report={row} userId={userId} />
             <p>
               {row.name} · Signalements reçus ({row.reports})
             </p>
