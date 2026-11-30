@@ -1,3 +1,5 @@
+2026-11-30 | Codex | codex/qmaps-verified-restaurant-categories | recette PostgreSQL et API réussie, non publié | classer les restaurants attestés sans modifier les catégories commerçant ni le retrait du catalogue | confirmer la CI de la révision exacte et l’aperçu opérateur sur le registre courant
+
 2026-11-30 | Codex | codex/qmaps-sponsored-drafts-reviewed-sitemap | tests ciblés réussis | enregistrer un brouillon de campagne réel sans le facturer et indexer les quinze fiches montréalaises qui ont été revues | confirmer les deux domaines et la navigation invitée
 
 2026-11-30 | Codex | codex/qmaps-paginate-category-hubs | tests ciblés réussis | utiliser la vraie pagination dans les catégories et ouvrir la recherche complète depuis une ville | vérifier le clic sur les deux domaines

@@ -174,3 +174,19 @@ Utiliser d’abord une base jetable. `preview` ne touche que des objets temporai
 Pour rejouer le test synthétique, initialiser une base QMAPS jetable nommée `qmaps_verified_map_pins_test`, puis lancer `sh server/test/verified-map-pins.sh` avec sa connexion locale.
 
 **Ordre du retour arrière.** Retirer d’abord les épingles, puis le lot provincial de la [PR #80](https://github.com/takatakca/qmaps/pull/80) ou le pilote concerné. Le retrait des épingles utilise seulement son propre reçu et ne retire que les coordonnées qu’il a posées sur une fiche restée intacte et non revendiquée. Les modifications effectuées par un commerçant et les nouvelles revendications restent en place. Si `preserved` est non nul, examiner ces fiches avant tout retrait du catalogue. Un lot d’épingles retiré ne peut pas être réactivé en répétant son CSV.
+
+### Catégorie municipale de restaurant attestée
+
+L’activité FLEXS `Restaurant` ne suffit pas. Elle peut regrouper des commerces de restauration rapide et des vendeurs mobiles. Le registre municipal **Établissements alimentaires** permet un rapprochement exact de la référence numérique, du nom et de la ville. Le premier lot exige le type municipal exact `Restaurant`, le libellé `Montréal` et le statut administratif `Ouvert`. Ce statut ne renseigne pas les heures d’ouverture. Aucun nom ressemblant ni proximité ne suffit. [Source et licence CC BY 4.0](https://donnees.montreal.ca/dataset/etablissements-alimentaires)
+
+La migration PostgreSQL `009-verified-restaurant-categories.sql` ne classe aucune fiche. Elle crée une catégorie d’affichage séparée de `business_categories`. L’API utilise cette relation pour les résultats, les filtres et le détail. Toute catégorie explicite garde la priorité. Une fiche désactivée, revendiquée ou dont l’identité, la provenance ou le nom enregistré a changé perd automatiquement ce classement de source. L’opérateur ne modifie ni la fiche ni ses catégories propres. Le retrait du catalogue continue donc de fonctionner sans retirer le classement au préalable.
+
+Le CSV privé de revue utilise exactement `id,source_ref,reviewed_name_sha256`. La dernière colonne est le SHA-256 du nom littéral FLEXS en UTF-8. Conserver le reçu de préparation indiquant la version, la licence et le SHA-256 du registre officiel et du CSV. Préparer le lot hors ligne avec `scripts/prepare_montreal_verified_categories.py` et les deux empreintes du cliché FLEXS et du fichier municipal revus. Sur l’hébergement QMAPS existant, vérifier le déploiement de la migration et de l’API. Tester d’abord sur une base jetable. Vérifier ensuite le résultat d’aperçu sur le même CSV dont le SHA-256 a été revu, et n’activer que les lignes admissibles.
+
+```sh
+sh server/db/imports/run-verified-restaurant-categories.sh preview qc-mtl-restaurants-2026-11-30 /chemin/restaurants-confirmes.csv "$CATALOGUE_RESTAURANT_SHA256"
+sh server/db/imports/run-verified-restaurant-categories.sh apply qc-mtl-restaurants-2026-11-30 /chemin/restaurants-confirmes.csv "$CATALOGUE_RESTAURANT_SHA256"
+sh server/db/imports/run-verified-restaurant-categories.sh withdraw qc-mtl-restaurants-2026-11-30
+```
+
+L’aperçu ne laisse aucune donnée durable. L’application recontrôle le nom, la provenance, la visibilité, les catégories existantes et les revendications sous verrou. Vérifier la catégorie `restaurants` dans la recherche et sur quelques fiches exactes, sur les deux domaines. Le retrait n’enlève que les liens d’affichage du lot et n’a aucun effet sur la fiche, ses avis ou la classification du commerçant. Rejouer un lot retiré ne le réactive pas.
