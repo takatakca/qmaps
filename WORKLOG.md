@@ -1,3 +1,5 @@
+2026-11-29 | Codex | codex/qmaps-owned-closure-policy | testé | distinguer la fermeture des comptes QMAPS et des anciens comptes web dans les politiques bilingues et corriger l’état de la PR #60 dans le guide | valider la CI et les liens publics sans opération sur les comptes
+
 2026-11-29 | Codex | codex/qmaps-launch-mailbox-proof | testé | consigner la réception des quatre boîtes officielles et distinguer le délai de réponse | vérifier la CI et conserver le SLA humain comme non vérifié
 
 2026-11-27 | Codex | codex/qmaps-owned-console-moderation | testé | ouvrir les signalements de fiches et de photos dans la console PostgreSQL sans passer par l’ancienne connexion | vérifier la CI et le SHA web après fusion

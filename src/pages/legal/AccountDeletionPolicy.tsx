@@ -10,9 +10,12 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
 const renderEn = () => (
   <>
     <p className="text-foreground">
-      <a href="/compte/fermeture" className="underline">Request deletion of your QMAPS mobile account</a>. For a classic web account, use <a href="/settings/delete-account" className="underline">Close account in Settings</a>. Here is
-      how each type of data is handled.
+      <a href="/compte/fermeture" className="underline">Request deletion of your QMAPS account</a>. Use this link if you sign in with a QMAPS handle on the website or in the app.
     </p>
+    <p>
+      If you still sign in with an email address on the classic site, you can <a href="/settings/delete-account" className="underline">close your legacy web account in Settings</a>.
+    </p>
+    <p>Here is how each type of data is handled.</p>
     <Section title="✅ Deleted">
       <ul className="list-disc pl-5 space-y-1">
         <li>Profile (display name, email, avatar)</li>
@@ -50,8 +53,12 @@ const renderEn = () => (
 const renderFr = () => (
   <>
     <p className="text-foreground">
-      <a href="/compte/fermeture" className="underline">Demander la suppression de mon compte mobile QMAPS</a>. Pour un compte du site classique, ouvrez <a href="/settings/delete-account" className="underline">Fermer le compte dans les paramètres</a>. Voici comment chaque type de donnée est traité.
+      <a href="/compte/fermeture" className="underline">Demander la suppression de mon compte QMAPS</a>. Utilisez ce lien si vous vous connectez avec un identifiant QMAPS sur le site ou dans l’application.
     </p>
+    <p>
+      Si vous utilisez encore une adresse courriel pour vous connecter au site classique, vous pouvez <a href="/settings/delete-account" className="underline">fermer votre ancien compte web dans les paramètres</a>.
+    </p>
+    <p>Voici comment chaque type de donnée est traité.</p>
     <Section title="✅ Supprimé">
       <ul className="list-disc pl-5 space-y-1">
         <li>Profil (nom d'affichage, courriel, avatar)</li>
@@ -94,8 +101,9 @@ const AccountDeletionPolicy = () => (
       fr: "Ce qui est supprimé, anonymisé ou conservé lorsque vous fermez votre compte QMAPS.",
     }}
     canonicalPath="/account-deletion-policy"
-    lastUpdated="2026-04-25"
+    lastUpdated="2026-11-29"
     reviewHistory={[
+      { date: "2026-11-29", en: "Clarified the closure links for QMAPS and legacy web accounts.", fr: "Clarification des liens de fermeture des comptes QMAPS et des anciens comptes web." },
       { date: "2026-04-25", en: "Initial account deletion policy.", fr: "Politique initiale de suppression de compte." },
       { date: "2026-04-25", en: "Added bilingual version and retention explanation.", fr: "Ajout de la version bilingue et de l'explication sur la rétention." },
     ]}
