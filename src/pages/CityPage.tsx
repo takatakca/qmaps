@@ -75,6 +75,10 @@ const CityPage = () => {
           Les meilleurs commerces et pros à {cityLabel}.
         </p>
         <div className="mt-4"><SearchBar initialCity={cityLabel || ""} /></div>
+        <Link to={"/search?" + new URLSearchParams({ city: cityLabel })}
+          className="mt-2 inline-block text-sm text-primary underline">
+          Parcourir toutes les fiches à {cityLabel}
+        </Link>
       </header>
 
       <SponsoredListings placement="city" city={cityLabel} />
