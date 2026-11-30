@@ -240,8 +240,12 @@ const CampaignMetricsRow = ({ campaignId }: { campaignId: string }) => {
   if (m.loading) return <p role="status" className="mt-3 text-xs text-muted-foreground">Chargement des statistiques…</p>;
   if (m.error) return (
     <div className="mt-3 space-y-2">
-      <p role="alert" className="text-xs text-destructive">Impossible de charger les statistiques de cette campagne.</p>
-      <Button size="sm" variant="outline" onClick={m.refresh}>Réessayer</Button>
+      <p role="alert" className="text-xs text-destructive">
+        {m.error === "limit"
+          ? "Cette période contient trop d’événements pour afficher des totaux fiables."
+          : "Impossible de charger les statistiques de cette campagne."}
+      </p>
+      {m.error !== "limit" && <Button size="sm" variant="outline" onClick={m.refresh}>Réessayer</Button>}
     </div>
   );
   const hasEvents = m.impressions > 0 || m.clicks > 0;

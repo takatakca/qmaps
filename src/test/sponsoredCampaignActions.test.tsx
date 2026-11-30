@@ -55,13 +55,19 @@ vi.mock("@/integrations/supabase/client", () => {
             return { select: () => ({ eq: async () => ({ data: [fixture.business], error: null }) }) };
           case "sponsored_campaign_events": {
             return { select: () => ({ eq: (_column: string, id: string) => {
-              const query = (period: string) => ({
-                then: (fulfilled: (value: unknown) => unknown, rejected: (error: unknown) => unknown) =>
-                  Promise.resolve(fixture.readMetrics(id, period)).then(fulfilled, rejected),
+              const query = (since?: string, until?: string, after?: string) => ({
+                then: (fulfilled: (value: unknown) => unknown, rejected: (error: unknown) => unknown) => {
+                  const period = !since ? "all" : until && Date.now() - Date.parse(until) > 86400000 ? "previous" : "current";
+                  const result = after ? { data: [], error: null } : fixture.readMetrics(id, period);
+                  return Promise.resolve(result).then(fulfilled, rejected);
+                },
+                gte: (_field: string, value: string) => query(value, until, after),
+                lt: (_field: string, value: string) => query(since, value, after),
+                gt: (_field: string, value: string) => query(since, until, value),
+                order: () => query(since, until, after),
+                limit: () => query(since, until, after),
               });
-              return { ...query("all"), gte: () => ({
-                ...query("current"), lt: () => query("previous"),
-              }) };
+              return query();
             } }) };
           }
           case "sponsored_campaigns":
@@ -140,8 +146,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const impression = { event_type: "impression", placement: "home", created_at: "2026-11-30T12:00:00Z" };
-const clickEvent = { ...impression, event_type: "click" };
+const impression = { id: "event-1", event_type: "impression", placement: "home", created_at: "2026-11-30T12:00:00Z" };
+const clickEvent = { ...impression, id: "event-2", event_type: "click" };
 const deniedMetrics = { data: null, error: { message: "Lecture statistique refusée" } };
 const loadedMetrics = { data: [impression, clickEvent], error: null };
 

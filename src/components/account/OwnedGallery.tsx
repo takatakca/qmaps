@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { loadPublicPlaceSection, ownedApi } from "@/lib/ownedApi";
@@ -30,27 +30,34 @@ export default function OwnedGallery({
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => preview
       ? loadPublicPlaceSection<Page>(place, "photos", preview, signal, pageParam)
-      : ownedApi<Page>(path + "?offset=" + pageParam),
+      : ownedApi<Page>(path + "?offset=" + pageParam, "GET", undefined, signal),
+    retry: false,
     getNextPageParam: (last) => last.next ?? undefined,
   });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const sending = useRef(false);
   const [removal, setRemoval] = useState<string | null>(null);
   async function run(task: () => Promise<unknown>, success: string) {
+    if (readOnly || sending.current) return;
+    sending.current = true;
     setBusy(true);
+    setMessage("");
     try {
       await task();
-      await gallery.refetch();
       setRemoval(null);
       setMessage(success);
+      await gallery.refetch({ throwOnError: false });
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Action impossible");
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
   function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (readOnly || sending.current) return;
     const form = event.currentTarget;
     const file = new FormData(form).get("photo");
     if (!(file instanceof File) || !file.size || file.size > 3 * 1024 * 1024) {
@@ -66,7 +73,7 @@ export default function OwnedGallery({
   return (
     <section className="space-y-3">
       <h3 className="text-xl font-semibold">Photos</h3>
-      {!readOnly && <form className="space-y-2" onSubmit={upload}>
+      {!readOnly && <form className="space-y-2" aria-busy={busy} onSubmit={upload}>
         <label className="block">
           Ajouter une photo au format JPEG ou PNG (3 Mio maximum)
           <input
@@ -74,6 +81,7 @@ export default function OwnedGallery({
             name="photo"
             type="file"
             required
+            disabled={busy}
             accept="image/jpeg,image/png"
           />
         </label>
@@ -82,9 +90,14 @@ export default function OwnedGallery({
         </Button>
       </form>}
       {gallery.isPending ? (
-        <p>Chargement des photos…</p>
+        <p role="status">Chargement des photos…</p>
       ) : gallery.isError ? (
-        <p role="alert">{gallery.error.message}</p>
+        <div className="space-y-2">
+          <p role="alert">{gallery.isFetchNextPageError ? "Impossible de charger la suite des photos."
+            : gallery.data ? "Impossible d’actualiser les photos." : "Impossible de charger les photos."}</p>
+          {!gallery.isFetchNextPageError && <Button type="button" variant="outline" disabled={busy || gallery.isFetching}
+            onClick={() => void gallery.refetch()}>Réessayer la lecture des photos</Button>}
+        </div>
       ) : !photos.length ? (
         <p>Aucune photo publiée.</p>
       ) : null}
@@ -133,7 +146,7 @@ export default function OwnedGallery({
                   >
                     Confirmer le retrait
                   </Button>
-                  <Button variant="outline" onClick={() => setRemoval(null)}>
+                  <Button variant="outline" disabled={busy} onClick={() => setRemoval(null)}>
                     Annuler
                   </Button>
                 </div>
@@ -166,10 +179,11 @@ export default function OwnedGallery({
       {gallery.hasNextPage && (
         <Button
           variant="outline"
-          disabled={gallery.isFetchingNextPage}
-          onClick={() => void gallery.fetchNextPage()}
+          disabled={busy || gallery.isFetching}
+          onClick={() => void gallery.fetchNextPage({ cancelRefetch: false })}
         >
-          Voir plus de photos
+          {gallery.isFetchingNextPage ? "Chargement de la suite…"
+            : gallery.isFetchNextPageError ? "Réessayer de charger la suite" : "Voir plus de photos"}
         </Button>
       )}
       <p role="status">{message}</p>

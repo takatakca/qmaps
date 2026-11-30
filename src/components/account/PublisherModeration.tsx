@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
+import { ownedListingUrl } from "@/lib/ownedRoutes";
 
 export function PublicationTerms({ userId }: { userId: string }) {
   const query = useQuery({
@@ -65,6 +66,8 @@ type Report = {
   details: string;
   created_at: string;
 };
+const listingId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export function PublisherModeration({ userId }: { userId: string }) {
   const query = useQuery({
     queryKey: [...ownedAdminQueryKey(userId), "listing-reports"],
@@ -116,6 +119,12 @@ export function PublisherModeration({ userId }: { userId: string }) {
                 {r.target_id}
               </p>
               <p>{r.details}</p>
+              {r.target_type === "business" && listingId.test(r.target_id) && (
+                <a className="block w-fit text-sm text-primary underline" href={ownedListingUrl(r.target_id)}
+                  target="_blank" rel="noopener noreferrer">
+                  Consulter la fiche publique (nouvel onglet)
+                </a>
+              )}
               <Button
                 disabled={busy}
                 variant="outline"

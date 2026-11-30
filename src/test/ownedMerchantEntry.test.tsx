@@ -79,7 +79,7 @@ function submitCreation() {
   host.querySelector("details form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 }
 
-function listedCreation(session: string | null = "qa-owner") {
+function listedCreation(session: string | null = "qa-owner", list?: () => Response) {
   let current = "qa-owner" as string | null;
   const normal = apiMock();
   const posts = vi.fn(async (_options: RequestInit) => current === "qa-owner"
@@ -90,6 +90,7 @@ function listedCreation(session: string | null = "qa-owner") {
       ? Response.json({ id: current, handle: current, roles: ["user"] })
       : Response.json({ error: "Connexion requise" }, { status: 401 });
     if (url === "/api/v1/browser/places" && options?.method === "POST") return posts(options);
+    if (url === ownedPlacesUrl && list) return list();
     return normal(url, options);
   });
   return { fetchOwned, posts, changeSession: () => { current = session; }, restoreSession: () => { current = "qa-owner"; } };
@@ -164,6 +165,54 @@ describe("entry to the owned merchant catalogue", () => {
     expect(authAndCreate.map(([url, options]) => [url.split("/").at(-1), options?.method])).toEqual([
       ["me", "GET"], ["me", "GET"], ["places", "POST"], ["me", "GET"], ["places", "POST"],
     ]);
+  });
+
+  it("retains the confirmed management link when reloading the catalogue fails, without recreating the listing", async () => {
+    const reads = vi.fn(() => Response.json([ownedPlace]))
+      .mockImplementationOnce(() => Response.json([]))
+      .mockImplementationOnce(() => Response.json({ error: "Liste temporairement indisponible" }, { status: 503 }));
+    const { fetchOwned, posts } = listedCreation("qa-owner", reads);
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune fiche dans cette liste."));
+    fillCreation();
+    await act(async () => submitCreation());
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Liste temporairement indisponible"));
+    expect(host).toHaveTextContent("Fiche créée");
+    const url = ownedListingManageUrl(placeId);
+    expect(host.querySelector(`a[href="${url}"]`)).toHaveTextContent("Gérer la fiche créée");
+    expect(posts).toHaveBeenCalledTimes(1);
+    expect(fetchOwned.mock.calls.some(([path]) => path === ownerProfileUrl)).toBe(false);
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer de charger mes commerces")!;
+    await act(async () => retry.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(ownedPlace.name));
+    expect(reads).toHaveBeenCalledTimes(3);
+    expect(posts).toHaveBeenCalledTimes(1);
+
+    const offset = fetchOwned.mock.calls.length;
+    await act(async () => host.querySelector<HTMLAnchorElement>(`a[href="${url}"]`)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
+    const follow = fetchOwned.mock.calls.slice(offset).map(([path]) => path);
+    expect(follow).toContain(ownerProfileUrl);
+    expect(follow.indexOf(ownedPlacesUrl)).toBeGreaterThanOrEqual(0);
+    expect(follow.indexOf(ownedPlacesUrl)).toBeLessThan(follow.indexOf(ownerProfileUrl));
+    expect(posts).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats a confirmation without a native id as a reason to read, not a management link", async () => {
+    const { fetchOwned, posts } = listedCreation();
+    posts.mockResolvedValueOnce(Response.json({ id: "not-a-listing" }, { status: 201 }));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune fiche dans cette liste."));
+    fillCreation();
+    await act(async () => submitCreation());
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le lien de gestion n’a pas été confirmé."));
+    expect(host.textContent).not.toContain("Gérer la fiche créée");
+    expect(host.querySelector('a[href*="not-a-listing"]')).toBeNull();
+    expect(posts).toHaveBeenCalledTimes(1);
   });
 
   it("does not replace a linked listing with the merchant tab", async () => {

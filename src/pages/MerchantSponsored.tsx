@@ -466,8 +466,14 @@ const CampaignCard = ({
         <p role="status" className="mt-3 text-sm text-muted-foreground">Chargement des statistiques…</p>
       ) : metrics.error ? (
         <div className="mt-3 space-y-2">
-          <p role="alert" className="text-sm text-destructive">Impossible de charger les statistiques de cette campagne.</p>
-          <Button size="sm" variant="outline" onClick={metrics.refresh}>Réessayer</Button>
+          <p role="alert" className="text-sm text-destructive">
+            {metrics.error === "limit"
+              ? range === "7d"
+                ? "Cette période contient trop d’événements pour afficher des totaux fiables."
+                : "Trop d’événements pour afficher des totaux fiables. Choisissez une période plus courte."
+              : "Impossible de charger les statistiques de cette campagne."}
+          </p>
+          {metrics.error !== "limit" && <Button size="sm" variant="outline" onClick={metrics.refresh}>Réessayer</Button>}
         </div>
       ) : (
         <>
