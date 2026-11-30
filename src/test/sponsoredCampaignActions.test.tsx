@@ -14,6 +14,7 @@ const fixture = vi.hoisted(() => ({
     error: { message: string } | null;
   },
   update: vi.fn(),
+  insert: vi.fn(),
   returning: vi.fn(),
   toast: vi.fn(),
 }));
@@ -40,6 +41,7 @@ vi.mock("@/integrations/supabase/client", () => {
 
   return {
     supabase: {
+      auth: { getUser: async () => ({ data: { user: fixture.user }, error: null }) },
       from(table: string) {
         switch (table) {
           case "businesses":
@@ -56,6 +58,7 @@ vi.mock("@/integrations/supabase/client", () => {
                 ? { eq: () => ({ order: async () => campaigns() }) }
                 : { order: () => ({ limit: () => ({ eq: async () => campaigns() }) }) },
               update: fixture.update,
+              insert: fixture.insert,
             };
           default:
             throw new Error("Table de recette inattendue");
@@ -73,12 +76,12 @@ async function open(page: ReactElement) {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<MemoryRouter>{page}</MemoryRouter>);
+    root.render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>{page}</MemoryRouter>);
   });
 }
 
 function button(label: string) {
-  return Array.from(host.querySelectorAll("button"))
+  return Array.from(document.querySelectorAll("button"))
     .find(item => item.textContent?.trim() === label);
 }
 
@@ -88,6 +91,16 @@ async function click(label: string) {
   await act(async () => { action?.click(); });
 }
 
+async function enterBudget(value: string) {
+  const budget = document.querySelector<HTMLInputElement>("#budget");
+  expect(budget).not.toBeNull();
+  if (!budget) throw new Error("Champ du budget introuvable");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(budget, value);
+    budget.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -95,6 +108,10 @@ beforeEach(() => {
   fixture.mutation = { data: null, error: null };
   fixture.returning.mockImplementation(() => ({ maybeSingle: async () => fixture.mutation }));
   fixture.update.mockImplementation(() => ({ eq: () => ({ select: fixture.returning }) }));
+  fixture.insert.mockImplementation(() => ({ select: () => ({ single: async () => ({
+    data: { id: "draft-test", business_id: fixture.business.id, user_id: fixture.user.id, status: "draft" },
+    error: null,
+  }) }) }));
 });
 
 afterEach(() => {
@@ -129,6 +146,34 @@ describe("Actions de campagne sponsorisée", () => {
     expect(fixture.update).toHaveBeenCalledWith({ status: "pending_review" });
     expect(fixture.returning).toHaveBeenCalledWith("id");
     expect(button("Soumettre")).toBeEnabled();
+  });
+
+  it.each(["-2", "1.005"])("ne sauvegarde pas un budget indicatif invalide (%s)", async value => {
+    await open(<MerchantSponsored />);
+    await click("Nouvelle");
+    await enterBudget(value);
+    await click("Créer le brouillon");
+
+    expect(fixture.insert).not.toHaveBeenCalled();
+    const budget = document.querySelector("#budget");
+    expect(budget).toHaveValue(value);
+    expect(budget).toHaveAttribute("aria-invalid", "true");
+    expect(document.querySelector("[role=alert]")).toHaveTextContent("au plus deux décimales");
+  });
+
+  it.each([
+    ["12,50", 1250],
+    ["", null],
+  ])("sauvegarde le budget exact ou son absence (%s)", async (value, cents) => {
+    await open(<MerchantSponsored />);
+    await click("Nouvelle");
+    await enterBudget(value);
+    await click("Créer le brouillon");
+
+    expect(fixture.insert).toHaveBeenCalledWith(expect.objectContaining({
+      business_id: fixture.business.id, status: "draft", daily_budget_cents: cents,
+    }));
+    expect(fixture.toast).toHaveBeenCalledWith({ title: "Brouillon créé" });
   });
 
   it("ne confirme pas une décision administrative lorsque la mutation ne retourne aucune campagne", async () => {
