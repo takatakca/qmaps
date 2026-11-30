@@ -17,6 +17,18 @@ export const serviceFilters = [
   { key: "Wheelchair Accessible", label: "Accessible en fauteuil roulant" },
 ] as const;
 
+export const searchPriceLevels = [1, 2, 3, 4] as const;
+export const searchRatingThresholds = [3, 3.5, 4, 4.5] as const;
+
+export function readPortableSearchFilters(params: URLSearchParams) {
+  const prices = params.getAll("price");
+  return {
+    selectedPrice: searchPriceLevels.filter(price => prices.includes(String(price))),
+    minRating: searchRatingThresholds.find(rating => params.get("rating") === String(rating)) ?? null,
+    openNow: params.get("open") === "1",
+  };
+}
+
 export type SortOption =
   | "recommended"
   | "rating"

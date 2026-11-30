@@ -67,6 +67,34 @@ async function open(path: string) {
   </QueryClientProvider>));
 }
 
+const listingDraft = { name: "Commerce de recette", city: "Montréal", address: "12 rue de recette" };
+
+function fillCreation() {
+  for (const [key, value] of Object.entries(listingDraft)) {
+    host.querySelector<HTMLInputElement>(`#place-${key}`)!.value = value;
+  }
+}
+
+function submitCreation() {
+  host.querySelector("details form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+}
+
+function listedCreation(session: string | null = "qa-owner") {
+  let current = "qa-owner" as string | null;
+  const normal = apiMock();
+  const posts = vi.fn(async (_options: RequestInit) => current === "qa-owner"
+    ? Response.json(ownedPlace, { status: 201 })
+    : Response.json({ error: "Écriture non autorisée dans ce test" }, { status: 409 }));
+  const fetchOwned = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === "/api/v1/browser/me") return current
+      ? Response.json({ id: current, handle: current, roles: ["user"] })
+      : Response.json({ error: "Connexion requise" }, { status: 401 });
+    if (url === "/api/v1/browser/places" && options?.method === "POST") return posts(options);
+    return normal(url, options);
+  });
+  return { fetchOwned, posts, changeSession: () => { current = session; }, restoreSession: () => { current = "qa-owner"; } };
+}
+
 async function settle() {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
@@ -90,6 +118,52 @@ describe("entry to the owned merchant catalogue", () => {
     expect(host.querySelector("summary")?.textContent?.trim()).toBe("Créer ma fiche");
     expect(fetchOwned.mock.calls.map(([url]) => url)).toContain(ownedPlacesUrl);
     expect(fetchOwned.mock.calls.some(([url]) => url.startsWith("/api/v1/browser/places?"))).toBe(false);
+  });
+
+  it.each([
+    ["qa-new-viewer", "La session QMAPS a changé"],
+    [null, "Votre session QMAPS a expiré"],
+  ])("holds creation when the listing form outlives its session (%s)", async (next, message) => {
+    const { fetchOwned, posts, changeSession, restoreSession } = listedCreation(next);
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    fillCreation();
+    changeSession();
+
+    await act(async () => submitCreation());
+    await vi.waitFor(() => expect(host).toHaveTextContent(message));
+    expect(posts).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLInputElement>("#place-name")?.value).toBe(listingDraft.name);
+    expect(host.querySelector<HTMLInputElement>("#place-address")?.value).toBe(listingDraft.address);
+
+    restoreSession();
+    await act(async () => submitCreation());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Fiche créée"));
+    expect(posts).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(posts.mock.calls[0][0].body))).toEqual(listingDraft);
+    expect(host.querySelector<HTMLInputElement>("#place-name")?.value).toBe("");
+    expect(fetchOwned.mock.calls.filter(([url]) => url === "/api/v1/browser/me")).toHaveLength(3);
+  });
+
+  it("keeps a valid listing draft after a temporary create failure and rechecks the session on retry", async () => {
+    const { fetchOwned, posts } = listedCreation();
+    posts.mockResolvedValueOnce(Response.json({ error: "Création temporairement indisponible" }, { status: 503 }));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    fillCreation();
+
+    await act(async () => submitCreation());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Création temporairement indisponible"));
+    expect(host.querySelector<HTMLInputElement>("#place-name")?.value).toBe(listingDraft.name);
+    await act(async () => submitCreation());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Fiche créée"));
+    expect(posts).toHaveBeenCalledTimes(2);
+    const authAndCreate = fetchOwned.mock.calls.filter(([url]) => /\/(me|places)$/.test(url));
+    expect(authAndCreate.map(([url, options]) => [url.split("/").at(-1), options?.method])).toEqual([
+      ["me", "GET"], ["me", "GET"], ["places", "POST"], ["me", "GET"], ["places", "POST"],
+    ]);
   });
 
   it("does not replace a linked listing with the merchant tab", async () => {

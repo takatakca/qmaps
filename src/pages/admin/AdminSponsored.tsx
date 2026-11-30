@@ -237,7 +237,13 @@ const AdminSponsored = () => {
 
 const CampaignMetricsRow = ({ campaignId }: { campaignId: string }) => {
   const m = useSponsoredCampaignMetrics(campaignId, "30d");
-  if (m.loading) return null;
+  if (m.loading) return <p role="status" className="mt-3 text-xs text-muted-foreground">Chargement des statistiques…</p>;
+  if (m.error) return (
+    <div className="mt-3 space-y-2">
+      <p role="alert" className="text-xs text-destructive">Impossible de charger les statistiques de cette campagne.</p>
+      <Button size="sm" variant="outline" onClick={m.refresh}>Réessayer</Button>
+    </div>
+  );
   const hasEvents = m.impressions > 0 || m.clicks > 0;
   // Compact 14-day sparkline: last 14 entries from byDay (already chronologically sorted).
   const sparkDays = m.byDay.slice(-14);

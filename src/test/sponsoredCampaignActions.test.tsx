@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   campaignReadError: null as { message: string } | null,
   emptyCampaigns: false,
   readCampaigns: vi.fn(),
+  readMetrics: vi.fn(),
   mutation: { data: null, error: null } as {
     data: { id: string } | null;
     error: { message: string } | null;
@@ -53,10 +54,15 @@ vi.mock("@/integrations/supabase/client", () => {
           case "businesses":
             return { select: () => ({ eq: async () => ({ data: [fixture.business], error: null }) }) };
           case "sponsored_campaign_events": {
-            const empty = () => Promise.resolve({ data: [], error: null });
-            return { select: () => ({ eq: () => Object.assign(empty(), {
-              gte: () => Object.assign(empty(), { lt: empty }),
-            }) }) };
+            return { select: () => ({ eq: (_column: string, id: string) => {
+              const query = (period: string) => ({
+                then: (fulfilled: (value: unknown) => unknown, rejected: (error: unknown) => unknown) =>
+                  Promise.resolve(fixture.readMetrics(id, period)).then(fulfilled, rejected),
+              });
+              return { ...query("all"), gte: () => ({
+                ...query("current"), lt: () => query("previous"),
+              }) };
+            } }) };
           }
           case "sponsored_campaigns":
             return {
@@ -116,6 +122,8 @@ beforeEach(() => {
   fixture.status = "approved";
   fixture.campaignReadError = null;
   fixture.emptyCampaigns = false;
+  fixture.readMetrics.mockReset();
+  fixture.readMetrics.mockResolvedValue({ data: [], error: null });
   fixture.mutation = { data: null, error: null };
   fixture.returning.mockImplementation(() => ({ maybeSingle: async () => fixture.mutation }));
   fixture.update.mockImplementation(() => ({ eq: () => ({ select: fixture.returning }) }));
@@ -130,6 +138,69 @@ afterEach(() => {
   host?.remove();
   sessionStorage.clear();
   vi.unstubAllGlobals();
+});
+
+const impression = { event_type: "impression", placement: "home", created_at: "2026-11-30T12:00:00Z" };
+const clickEvent = { ...impression, event_type: "click" };
+const deniedMetrics = { data: null, error: { message: "Lecture statistique refusée" } };
+const loadedMetrics = { data: [impression, clickEvent], error: null };
+
+describe("Statistiques de campagne sponsorisée", () => {
+  it("signale une lecture refusée au commerçant sans faux zéros et recharge les valeurs confirmées", async () => {
+    fixture.readMetrics.mockResolvedValueOnce(deniedMetrics).mockResolvedValue(loadedMetrics);
+    await open(<MerchantSponsored />);
+
+    expect(host.querySelector("[role=alert]")).toHaveTextContent("Impossible de charger les statistiques de cette campagne.");
+    expect(host).not.toHaveTextContent("Aucun événement sur cette période.");
+    expect(button("Exporter CSV")).toBeUndefined();
+
+    await click("Réessayer");
+    expect(fixture.readMetrics).toHaveBeenLastCalledWith("campaign-test", "all");
+    expect(host).toHaveTextContent("1 imp · 1 clic");
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(button("Exporter CSV")).toBeEnabled();
+  });
+
+  it("n’exporte pas les anciennes mesures sous une nouvelle période pendant une lecture en cours", async () => {
+    fixture.readMetrics.mockResolvedValue(loadedMetrics);
+    await open(<MerchantSponsored />);
+    expect(button("Exporter CSV")).toBeEnabled();
+
+    let finish!: (value: unknown) => void;
+    fixture.readMetrics.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await click("7 j");
+    expect(host.querySelector("[role=status]")).toHaveTextContent("Chargement des statistiques");
+    expect(host).not.toHaveTextContent("1 imp · 1 clic");
+    expect(button("Exporter CSV")).toBeUndefined();
+
+    await act(async () => { finish({ data: [], error: null }); });
+    expect(host).toHaveTextContent("Aucun événement sur cette période.");
+    expect(button("Exporter CSV")).toBeDisabled();
+  });
+
+  it("conserve les chiffres vérifiés lorsque seule la comparaison échoue", async () => {
+    fixture.readMetrics.mockImplementation(async (_id, period) => period === "previous" ? deniedMetrics : loadedMetrics);
+    await open(<MerchantSponsored />);
+    await click("7 j");
+
+    expect(host).toHaveTextContent("Comparaison avec la période précédente indisponible.");
+    expect(host).toHaveTextContent("1 imp · 1 clic");
+    expect(host).not.toHaveTextContent(/nouveau/i);
+    expect(button("Exporter CSV")).toBeEnabled();
+  });
+
+  it("distingue aussi un refus de lecture des vrais zéros dans la liste administrateur", async () => {
+    fixture.readMetrics.mockResolvedValueOnce(deniedMetrics).mockResolvedValue(loadedMetrics);
+    await open(<AdminSponsored />);
+
+    expect(host.querySelector("[role=alert]")).toHaveTextContent("Impossible de charger les statistiques de cette campagne.");
+    expect(host).not.toHaveTextContent("0 imp");
+
+    await click("Réessayer");
+    expect(fixture.readMetrics).toHaveBeenLastCalledWith("campaign-test", "previous");
+    expect(host).toHaveTextContent("1 imp");
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
 });
 
 describe("Actions de campagne sponsorisée", () => {

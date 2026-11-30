@@ -212,114 +212,130 @@ export const useApprovedSponsoredListings = (params: {
 
 export type SponsoredMetricsRange = "7d" | "30d" | "all";
 
-export interface SponsoredMetricsBreakdown {
+type CampaignMetrics = {
   impressions: number;
   clicks: number;
   ctr: number;
   byPlacement: Array<{ placement: string; impressions: number; clicks: number }>;
   byDay: Array<{ day: string; impressions: number; clicks: number }>;
-  /** Previous equal-length window. Null when range is "all" (no comparable window). */
+  /** Previous equal-length window. Null when unavailable or range is "all". */
   previous: { impressions: number; clicks: number } | null;
+};
+
+export interface SponsoredMetricsBreakdown extends CampaignMetrics {
   loading: boolean;
+  error: boolean;
+  comparisonUnavailable: boolean;
+  refresh: () => void;
 }
+
+const EMPTY_CAMPAIGN_METRICS: CampaignMetrics = {
+  impressions: 0, clicks: 0, ctr: 0, byPlacement: [], byDay: [], previous: null,
+};
 
 export const useSponsoredCampaignMetrics = (
   campaignId?: string | null,
   range: SponsoredMetricsRange = "all",
 ): SponsoredMetricsBreakdown => {
-  const [state, setState] = useState<Omit<SponsoredMetricsBreakdown, "loading">>({
-    impressions: 0,
-    clicks: 0,
-    ctr: 0,
-    byPlacement: [],
-    byDay: [],
-    previous: null,
-  });
-  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const readKey = JSON.stringify([campaignId, range, attempt]);
+  const [result, setResult] = useState<{
+    readKey: string;
+    metrics: CampaignMetrics;
+    error: boolean;
+    comparisonUnavailable: boolean;
+  } | null>(null);
 
   useEffect(() => {
-    if (!campaignId) {
-      setState({
-        impressions: 0,
-        clicks: 0,
-        ctr: 0,
-        byPlacement: [],
-        byDay: [],
-        previous: null,
-      });
-      setLoading(false);
-      return;
-    }
+    if (!campaignId) return;
     let cancelled = false;
     const run = async () => {
-      setLoading(true);
-      const days = range === "7d" ? 7 : range === "30d" ? 30 : null;
-      let q = supabase
-        .from("sponsored_campaign_events")
-        .select("event_type, placement, created_at")
-        .eq("campaign_id", campaignId);
-      let sinceIso: string | null = null;
-      if (days !== null) {
-        sinceIso = new Date(Date.now() - days * 86400000).toISOString();
-        q = q.gte("created_at", sinceIso);
-      }
-      const { data } = await q;
-      if (cancelled) return;
-      const rows = (data) ?? [];
-      const impressions = rows.filter((r) => r.event_type === "impression").length;
-      const clicks = rows.filter((r) => r.event_type === "click").length;
-      const ctr = impressions > 0 ? clicks / impressions : 0;
-
-      const placementMap = new Map<string, { impressions: number; clicks: number }>();
-      const dayMap = new Map<string, { impressions: number; clicks: number }>();
-      for (const r of rows) {
-        const p = (r.placement as string) ?? "unknown";
-        const day = (r.created_at as string).slice(0, 10);
-        const pe = placementMap.get(p) ?? { impressions: 0, clicks: 0 };
-        const de = dayMap.get(day) ?? { impressions: 0, clicks: 0 };
-        if (r.event_type === "impression") {
-          pe.impressions++;
-          de.impressions++;
-        } else if (r.event_type === "click") {
-          pe.clicks++;
-          de.clicks++;
-        }
-        placementMap.set(p, pe);
-        dayMap.set(day, de);
-      }
-      const byPlacement = Array.from(placementMap.entries())
-        .map(([placement, v]) => ({ placement, ...v }))
-        .sort((a, b) => b.impressions - a.impressions);
-      const byDay = Array.from(dayMap.entries())
-        .map(([day, v]) => ({ day, ...v }))
-        .sort((a, b) => a.day.localeCompare(b.day));
-
-      // Previous equal-length window for trend (only for 7d/30d).
-      let previous: { impressions: number; clicks: number } | null = null;
-      if (days !== null && sinceIso) {
-        const prevStart = new Date(Date.now() - 2 * days * 86400000).toISOString();
-        const { data: prevData } = await supabase
+      try {
+        const days = range === "7d" ? 7 : range === "30d" ? 30 : null;
+        const now = Date.now();
+        const sinceIso = days === null ? null : new Date(now - days * 86400000).toISOString();
+        let query = supabase
           .from("sponsored_campaign_events")
-          .select("event_type")
-          .eq("campaign_id", campaignId)
-          .gte("created_at", prevStart)
-          .lt("created_at", sinceIso);
+          .select("event_type, placement, created_at")
+          .eq("campaign_id", campaignId);
+        if (sinceIso) query = query.gte("created_at", sinceIso);
+        const { data, error } = await query;
         if (cancelled) return;
-        const prevRows = (prevData) ?? [];
-        previous = {
-          impressions: prevRows.filter((r) => r.event_type === "impression").length,
-          clicks: prevRows.filter((r) => r.event_type === "click").length,
-        };
+        if (error) throw error;
+        const rows = data ?? [];
+        const impressions = rows.filter(r => r.event_type === "impression").length;
+        const clicks = rows.filter(r => r.event_type === "click").length;
+        const ctr = impressions > 0 ? clicks / impressions : 0;
+
+        const placementMap = new Map<string, { impressions: number; clicks: number }>();
+        const dayMap = new Map<string, { impressions: number; clicks: number }>();
+        for (const row of rows) {
+          const placement = row.placement ?? "unknown";
+          const day = row.created_at.slice(0, 10);
+          const pe = placementMap.get(placement) ?? { impressions: 0, clicks: 0 };
+          const de = dayMap.get(day) ?? { impressions: 0, clicks: 0 };
+          if (row.event_type === "impression") {
+            pe.impressions++;
+            de.impressions++;
+          } else if (row.event_type === "click") {
+            pe.clicks++;
+            de.clicks++;
+          }
+          placementMap.set(placement, pe);
+          dayMap.set(day, de);
+        }
+        const byPlacement = Array.from(placementMap.entries())
+          .map(([placement, value]) => ({ placement, ...value }))
+          .sort((a, b) => b.impressions - a.impressions);
+        const byDay = Array.from(dayMap.entries())
+          .map(([day, value]) => ({ day, ...value }))
+          .sort((a, b) => a.day.localeCompare(b.day));
+
+        let previous: CampaignMetrics["previous"] = null;
+        let comparisonUnavailable = false;
+        if (days !== null && sinceIso) {
+          const previousStart = new Date(now - 2 * days * 86400000).toISOString();
+          try {
+            const { data: previousData, error: previousError } = await supabase
+              .from("sponsored_campaign_events")
+              .select("event_type")
+              .eq("campaign_id", campaignId)
+              .gte("created_at", previousStart)
+              .lt("created_at", sinceIso);
+            if (previousError) throw previousError;
+            const previousRows = previousData ?? [];
+            previous = {
+              impressions: previousRows.filter(row => row.event_type === "impression").length,
+              clicks: previousRows.filter(row => row.event_type === "click").length,
+            };
+          } catch {
+            comparisonUnavailable = true;
+          }
+        }
+
+        if (!cancelled) {
+          setResult({
+            readKey, metrics: { impressions, clicks, ctr, byPlacement, byDay, previous },
+            error: false, comparisonUnavailable,
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setResult({ readKey, metrics: EMPTY_CAMPAIGN_METRICS, error: true, comparisonUnavailable: false });
+        }
       }
-
-      setState({ impressions, clicks, ctr, byPlacement, byDay, previous });
-      setLoading(false);
     };
-    run();
-    return () => {
-      cancelled = true;
-    };
-  }, [campaignId, range]);
+    void run();
+    return () => { cancelled = true; };
+  }, [campaignId, range, readKey]);
 
-  return { ...state, loading };
+  // Do not surface a previous campaign, period or request under the current selection.
+  const current = result?.readKey === readKey ? result : null;
+  return {
+    ...(current?.metrics ?? EMPTY_CAMPAIGN_METRICS),
+    loading: Boolean(campaignId) && current === null,
+    error: current?.error ?? false,
+    comparisonUnavailable: current?.comparisonUnavailable ?? false,
+    refresh: () => setAttempt(value => value + 1),
+  };
 };

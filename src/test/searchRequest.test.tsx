@@ -26,8 +26,15 @@ vi.mock("@/components/BusinessCard", () => ({
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));
 vi.mock("@/components/search/CategoryPickerDialog", () => ({ default: () => null }));
 vi.mock("@/components/search/SearchFiltersSheet", () => ({
-  default: ({ open, onOpenNowChange }: { open: boolean; onOpenNowChange: (value: boolean) => void }) =>
-    open ? <button onClick={() => onOpenNowChange(true)}>Ouvert maintenant</button> : null,
+  default: ({ open, onOpenNowChange, onTogglePrice, onMinRatingChange, onClearFilters }: {
+    open: boolean; onOpenNowChange: (value: boolean) => void; onTogglePrice: (price: number) => void;
+    onMinRatingChange: (value: number) => void; onClearFilters: () => void;
+  }) => open ? <>
+    <button onClick={() => onOpenNowChange(true)}>Ouvert maintenant</button>
+    <button onClick={() => onTogglePrice(2)}>Prix 2</button>
+    <button onClick={() => onMinRatingChange(4.5)}>Note 4,5</button>
+    <button onClick={onClearFilters}>Effacer</button>
+  </> : null,
 }));
 
 const listing = (id: string, name: string) => ({ id, name, city: "Laval" });
@@ -36,7 +43,10 @@ let root: ReturnType<typeof createRoot>;
 
 async function mount(path = "/search") {
   let navigate!: NavigateFunction;
-  function Page() { navigate = useNavigate(); return <Search />; }
+  function Page() {
+    navigate = useNavigate();
+    return <Routes><Route path="/search" element={<Search />} /><Route path="/business/:id" element={<p>Fiche de recette</p>} /></Routes>;
+  }
   await act(async () => root.render(<MemoryRouter initialEntries={[path]}><Page /></MemoryRouter>));
   return navigate;
 }
@@ -76,6 +86,40 @@ afterEach(() => {
 });
 
 describe("directory search requests", () => {
+  it("retains the applied filters when opening a listing and coming back", async () => {
+    const navigate = await mount("/search?city=Laval");
+    await click("Filtres");
+    await click("Prix 2");
+    await click("Note 4,5");
+    await click("Ouvert maintenant");
+    expect(requests.at(-1)?.url.searchParams.getAll("price")).toEqual(["2"]);
+    expect(requests.at(-1)?.url.searchParams.get("rating")).toBe("4.5");
+    expect(requests.at(-1)?.url.searchParams.get("open")).toBe("1");
+    await act(async () => navigate("/business/recette"));
+    expect(host).toHaveTextContent("Fiche de recette");
+    await act(async () => navigate(-1));
+    const restored = requests.at(-1)!.url.searchParams;
+    expect(restored.get("city")).toBe("Laval");
+    expect(restored.getAll("price")).toEqual(["2"]);
+    expect(restored.get("rating")).toBe("4.5");
+    expect(restored.get("open")).toBe("1");
+    await click("Filtres (3)");
+    await click("Effacer");
+    const cleared = requests.at(-1)!.url.searchParams;
+    expect(cleared.get("city")).toBe("Laval");
+    for (const key of ["price", "rating", "open"]) expect(cleared.has(key)).toBe(false);
+  });
+
+  it("reads only valid filter values from a portable search link, without importing coordinates", async () => {
+    await mount("/search?city=Laval&price=3&price=99&price=1&price=3&rating=4&open=1&lat=45.5&lng=-73.6");
+    const request = requests[0].url.searchParams;
+    expect(request.getAll("price")).toEqual(["1", "3"]);
+    expect(request.get("rating")).toBe("4");
+    expect(request.get("open")).toBe("1");
+    expect(request.has("lat")).toBe(false);
+    expect(request.has("lng")).toBe(false);
+  });
+
   it("uses the same paginated results on the map, groups markers and preserves search filters", async () => {
     const firstId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
     const demo = { id: "a9bf0001-0000-4000-8000-000000000002", name: "QMAPS Démo — Café du quartier", city: "Laval", latitude: 45.61, longitude: -73.73 };
