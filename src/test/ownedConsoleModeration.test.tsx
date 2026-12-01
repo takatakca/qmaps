@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof photo)[] = [], fixture?: {
-  read?: (url: string, options?: RequestInit) => Response | undefined;
+  read?: (url: string, options?: RequestInit) => Response | Promise<Response> | undefined;
   sibling?: React.ReactNode;
 }) {
   const request = vi.fn(async (url: string, options?: RequestInit) => {
@@ -43,7 +43,7 @@ async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof
     if (url === apiRelease) return Response.json({ service: "QMAPS", component: "api", sha: apiSha });
     if (url === api + "console") return consoleStatus === 200
       ? Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" })
-      : Response.json({ error: "Accès propriétaire requis" }, { status: consoleStatus });
+      : Response.json({ error: consoleStatus === 401 ? "Connexion requise" : "Accès propriétaire requis" }, { status: consoleStatus });
     if (url === api + "console/listing-reports") return Response.json([
       { id: "qa-report", target_type: "business", target_id: "qa-place", details: "Signalement de recette", created_at: "2026-11-27" },
     ]);
@@ -89,12 +89,45 @@ describe("owned console moderation navigation", () => {
     expect(reads()).toEqual([api + "me"]);
   });
 
-  it("does not show or request queues if the API refuses the owner", async () => {
-    const reads = await openConsole(owner.roles, 403);
-    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Accès propriétaire requis"));
+  const retryAccess = () => [...host.querySelectorAll("button")]
+    .find(button => button.textContent === "Réessayer de vérifier les accès");
+
+  it.each([
+    { status: 401, message: "Connexion requise" },
+    { status: 403, message: "Accès propriétaire requis" },
+  ])("does not bypass an HTTP $status access refusal", async ({ status, message }) => {
+    const reads = await openConsole(owner.roles, status);
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(message));
     expect(host.querySelector("#moderation")).toBeNull();
     expect(host.querySelector('a[href="#moderation"]')).toBeNull();
+    expect(retryAccess()).toBeUndefined();
     expect(reads()).toEqual([api + "me", api + "console"]);
+  });
+
+  it.each(["HTTP 503", "réseau"])("retries only the admin overview when the first access check fails (%s)", async failure => {
+    const overview = api + "console";
+    let calls = 0;
+    let allow!: (response: Response) => void;
+    const nextOverview = new Promise<Response>(resolve => { allow = resolve; });
+    const reads = await openConsole(owner.roles, 200, [], { read: url => {
+      if (url !== overview) return undefined;
+      if (++calls === 1) return failure === "réseau"
+        ? Promise.reject(new TypeError("Réseau indisponible"))
+        : Response.json({ error: "Service indisponible" }, { status: 503 });
+      return nextOverview;
+    } });
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("indisponible"));
+    expect(host.querySelector("#moderation")).toBeNull();
+    expect(reads()).toEqual([api + "me", overview]);
+    expect(retryAccess()).toBeEnabled();
+    await act(async () => retryAccess()!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent("Vérification des accès"));
+    expect(host.querySelector("#moderation")).toBeNull();
+    expect(reads()).toEqual([api + "me", overview, overview]);
+    await act(async () => allow(Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" })));
+    await vi.waitFor(() => expect(host.querySelector("#moderation")).toHaveTextContent("Signalement de recette"));
+    expect(reads().filter(url => url === overview)).toHaveLength(2);
+    expect(reads().filter(url => url === api + "me")).toHaveLength(1);
   });
 
   const version = (label: string) => [...host.querySelectorAll("dt")]

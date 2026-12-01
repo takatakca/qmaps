@@ -11,7 +11,8 @@ vi.mock("@/components/account/OwnedReviews", () => ({ default: () => null }));
 const api = "/api/v1/browser/";
 const owner = { id: "1c94d892-3bc2-5237-99a2-71502232c0cc", handle: "qa-owner", roles: ["user"] };
 const place = { id: "1944a6d1-a00d-49b9-84b0-c480074e3f26", name: "Commerce de recette", city: "Montréal" };
-const posts = api + "places/" + place.id + "/posts";
+const otherPlace = { id: "a2a3ae0f-80fa-44b3-ad30-4bc96ab23c29", name: "Deuxième commerce de recette", city: "Québec" };
+const otherOwner = { ...owner, id: "280cd2cc-aec0-4efa-a18c-083d6b6f5bba" };
 const draft = { title: "Annonce de recette", body: "Nous avons un nouvel horaire." };
 
 let host: HTMLDivElement;
@@ -22,6 +23,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
+  sessionStorage.clear();
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   notifyManager.setNotifyFunction(callback => { act(callback); });
 });
@@ -29,26 +31,27 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   cache.clear();
+  sessionStorage.clear();
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
 });
 
-async function open(publish: (draft: { title: string; body: string }) => Response | Promise<Response>) {
+async function open(publish: (draft: { title: string; body: string }) => Response | Promise<Response>, account = owner, selected = place) {
   const send = vi.fn(publish);
   const request = vi.fn(async (url: string, options: RequestInit) => {
-    if (url === api + "me") return Response.json(owner);
+    if (url === api + "me") return Response.json(account);
     if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
-    if (url === api + "me/places?account=" + owner.id) return Response.json([place]);
+    if (url === api + "me/places?account=" + account.id) return Response.json([place, otherPlace]);
     if (url.endsWith("/guest-settings")) return Response.json({ waitlist: false });
-    if (url.endsWith("/profile?account=" + owner.id)) return Response.json({ id: place.id, name: place.name, description: null });
-    if (url === posts && options.method === "GET") return Response.json([]);
-    if (url === posts && options.method === "POST") return send(JSON.parse(String(options.body)));
+    if (url.endsWith("/profile?account=" + account.id)) return Response.json({ id: selected.id, name: selected.name, description: null });
+    if (url.endsWith("/posts") && options.method === "GET") return Response.json([]);
+    if (url === api + "places/" + selected.id + "/posts" && options.method === "POST") return send(JSON.parse(String(options.body)));
     throw new Error("Unexpected merchant request: " + url);
   });
   vi.stubGlobal("fetch", request);
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter initialEntries={[ownedListingManageUrl(place.id)]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[ownedListingManageUrl(selected.id)]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <OwnedWorkspace />
     </MemoryRouter>
   </QueryClientProvider>));
@@ -60,9 +63,112 @@ async function open(publish: (draft: { title: string; body: string }) => Respons
   return { send, title, body, form, submit };
 }
 
+function restart() {
+  act(() => root.unmount());
+  cache.clear();
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+function button(label: string) {
+  return [...host.querySelectorAll("button")].find(element => element.textContent === label);
+}
+
 const accepted = () => Response.json({ id: "44ec79c7-11f9-402f-9236-2d50cbf4afaf", title: draft.title }, { status: 201 });
 
 describe("publishing from the native merchant workspace", () => {
+  it("restores an explicitly saved draft only to that account and listing, without any publication", async () => {
+    const original = await open(accepted);
+    original.title.value = draft.title;
+    original.body.value = draft.body;
+    expect(button("Enregistrer le brouillon")).toBeDefined();
+    await act(async () => button("Enregistrer le brouillon")!.click());
+    expect(host).toHaveTextContent("Brouillon enregistré dans cet onglet.");
+    expect(original.send).not.toHaveBeenCalled();
+
+    restart();
+    const otherListing = await open(accepted, owner, otherPlace);
+    expect(otherListing.title.value).toBe("");
+    expect(otherListing.body.value).toBe("");
+    expect(otherListing.send).not.toHaveBeenCalled();
+    restart();
+    const secondAccount = await open(accepted, otherOwner);
+    expect(secondAccount.title.value).toBe("");
+    expect(secondAccount.body.value).toBe("");
+    expect(secondAccount.send).not.toHaveBeenCalled();
+    restart();
+    const restored = await open(accepted);
+    expect(restored.title.value).toBe(draft.title);
+    expect(restored.body.value).toBe(draft.body);
+    expect(restored.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps the saved draft after a failed publication and removes it only when publication is confirmed", async () => {
+    let denied = true;
+    const editor = await open(() => denied
+      ? Response.json({ error: "Publication temporairement indisponible" }, { status: 503 })
+      : accepted());
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await act(async () => button("Enregistrer le brouillon")?.click());
+    await act(async () => { editor.submit(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Publication temporairement indisponible"));
+    restart();
+    denied = false;
+    const restored = await open(accepted);
+    expect(restored.title.value).toBe(draft.title);
+    expect(restored.body.value).toBe(draft.body);
+    await act(async () => { restored.submit(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
+    expect(restored.title.value).toBe("");
+    expect(restored.body.value).toBe("");
+    expect(restored.send).toHaveBeenCalledExactlyOnceWith(draft);
+    restart();
+    const blank = await open(accepted);
+    expect(blank.title.value).toBe("");
+    expect(blank.body.value).toBe("");
+  });
+
+  it("cannot erase a newer saved draft when an earlier publication completes after navigation", async () => {
+    let finish!: (result: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const original = await open(() => pending);
+    original.title.value = draft.title;
+    original.body.value = draft.body;
+    await act(async () => button("Enregistrer le brouillon")!.click());
+    await act(async () => { original.submit(); });
+    expect(original.send).toHaveBeenCalledExactlyOnceWith(draft);
+
+    restart();
+    const newEditor = await open(accepted);
+    // Re-saving the same text creates a new local draft after navigation.
+    await act(async () => button("Enregistrer le brouillon")!.click());
+    await act(async () => finish(accepted()));
+    expect(newEditor.send).not.toHaveBeenCalled();
+    restart();
+    const restored = await open(accepted);
+    expect(restored.title.value).toBe(draft.title);
+    expect(restored.body.value).toBe(draft.body);
+    await act(async () => button("Effacer le brouillon")!.click());
+    expect(restored.title.value).toBe("");
+    expect(restored.body.value).toBe("");
+    expect(restored.send).not.toHaveBeenCalled();
+    restart();
+    expect((await open(accepted)).title.value).toBe("");
+  });
+
+  it("does not clear a saved draft on a response without a confirmed publication id", async () => {
+    const editor = await open(() => Response.json({ title: draft.title }, { status: 201 }));
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await act(async () => button("Enregistrer le brouillon")!.click());
+    await act(async () => { editor.submit(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("La publication n’a pas pu être confirmée."));
+    expect(host).not.toHaveTextContent("Actualité publiée");
+    restart();
+    expect((await open(accepted)).body.value).toBe(draft.body);
+  });
+
   it("clears a confirmed publication and cannot send the old text a second time", async () => {
     const { send, title, body, submit } = await open(accepted);
     title.value = draft.title;

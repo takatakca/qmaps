@@ -76,8 +76,19 @@ function Console({ userId }: { userId: string }) {
       }>("console"),
     retry: false,
   });
-  if (status.isPending) return <p>Vérification des accès…</p>;
-  if (status.isError) return <p role="alert">{status.error.message}</p>;
+  if (status.isPending || (status.isError && status.isFetching)) {
+    return <p role="status">Vérification des accès…</p>;
+  }
+  if (status.isError) {
+    const code = status.error instanceof QmapsRequestError ? status.error.status : null;
+    const retryable = code === null || code === 408 || code === 429 || code >= 500;
+    return <section className="space-y-2">
+      <p role="alert">{status.error.message}</p>
+      {retryable && <Button type="button" variant="outline" onClick={() => void status.refetch()}>
+        Réessayer de vérifier les accès
+      </Button>}
+    </section>;
+  }
   return (
     <section className="space-y-5">
       <h2 className="text-2xl font-bold">État de la plateforme</h2>
@@ -120,6 +131,28 @@ function Console({ userId }: { userId: string }) {
 }
 
 type MarketplaceTab = "catalogue" | "saved" | "merchant";
+type PostDraft = { title: string; body: string };
+const postDraftKey = (account: string, place: string) =>
+  `qmaps:post-draft:${encodeURIComponent(account)}:${encodeURIComponent(place)}`;
+
+function readPostDraft(key: string): { text: PostDraft; stored: string } | null {
+  try {
+    const stored = sessionStorage.getItem(key);
+    if (!stored) return null;
+    const text = JSON.parse(stored);
+    if (typeof text?.title === "string" && text.title.length <= 100 &&
+        typeof text.body === "string" && text.body.length <= 2000) return { text, stored };
+  } catch { /* An unavailable or invalid local draft is not a publication. */ }
+  return null;
+}
+
+function clearPostForm(form: HTMLFormElement) {
+  const title = form.querySelector<HTMLInputElement>('input[name="title"]');
+  const body = form.querySelector<HTMLTextAreaElement>('textarea[name="body"]');
+  if (title) title.defaultValue = title.value = "";
+  if (body) body.defaultValue = body.value = "";
+}
+
 const nativePlaceId = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
   ? value.toLowerCase() : null;
 const merchantPlaceQuery = (account: string) => ({
@@ -192,6 +225,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     return new FormData(event.currentTarget);
   };
   const selectedExampleTitle = selected && exampleListingTitle(selected);
+  const draftKey = tab === "merchant" && selected && !selectedExampleTitle ? postDraftKey(user.id, selected.id) : null;
+  const storedDraft = draftKey ? readPostDraft(draftKey) : null;
   const reviewMode = reviewEntry && tab === "catalogue";
   const places = (list.data ?? []).filter(place => !reviewMode || !exampleListingTitle(place));
   const reviews = selected && <OwnedReviews
@@ -317,9 +352,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               <Button disabled={busy}>Joindre la liste d’attente</Button>
             </form>
           )}
-          {tab === "merchant" && (
+          {tab === "merchant" && draftKey && (
             <form
-              key={"publication-" + selected.id}
+              key={draftKey}
               className="space-y-3"
               aria-busy={busy}
               onSubmit={(e) => {
@@ -334,17 +369,24 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                   return;
                 }
                 postSubmission.current = true;
+                const savedAtSubmit = readPostDraft(draftKey)?.stored;
                 void act(async () => {
-                  await ownedApi("places/" + selected.id + "/posts", "POST", { title, body });
-                  submittedForm.reset();
+                  const published = await ownedApi<{ id?: unknown }>("places/" + selected.id + "/posts", "POST", { title, body });
+                  if (!nativePlaceId(published?.id)) throw new QmapsRequestError(502,
+                    "La publication n’a pas pu être confirmée. Votre saisie est conservée.");
+                  try {
+                    if (savedAtSubmit && sessionStorage.getItem(draftKey) === savedAtSubmit) sessionStorage.removeItem(draftKey);
+                  } catch { /* Storage failure does not undo a confirmed publication. */ }
+                  clearPostForm(submittedForm);
                 }, "Actualité publiée").finally(() => {
                   postSubmission.current = false;
                 });
               }}
             >
               <h3 className="font-semibold">Nouvelle actualité</h3>
+              <p className="text-sm text-muted-foreground">Un brouillon reste dans cet onglet. Il n’est ni publié ni synchronisé.</p>
               <Label htmlFor="post-title">Titre</Label>
-              <Input id="post-title" name="title" maxLength={100} required disabled={busy} />
+              <Input id="post-title" name="title" maxLength={100} required disabled={busy} defaultValue={storedDraft?.text.title} />
               <Label htmlFor="post-body">Texte</Label>
               <textarea
                 id="post-body"
@@ -354,8 +396,33 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                 maxLength={2000}
                 disabled={busy}
                 required
+                defaultValue={storedDraft?.text.body}
               />
-              <Button disabled={busy}>Publier</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={busy}>Publier</Button>
+                <Button type="button" variant="outline" disabled={busy} onClick={event => {
+                  if (postSubmission.current || !event.currentTarget.form) return;
+                  const data = new FormData(event.currentTarget.form);
+                  const title = String(data.get("title") ?? "");
+                  const body = String(data.get("body") ?? "");
+                  if ((!title.trim() && !body.trim()) || title.length > 100 || body.length > 2000) {
+                    setNote("Ajoutez un titre ou du texte de longueur valide avant d’enregistrer le brouillon.");
+                    return;
+                  }
+                  try {
+                    sessionStorage.setItem(draftKey, JSON.stringify({ title, body, revision: crypto.randomUUID() }));
+                    setNote("Brouillon enregistré dans cet onglet.");
+                  } catch { setNote("Impossible d’enregistrer le brouillon dans cet onglet. Votre saisie est conservée."); }
+                }}>Enregistrer le brouillon</Button>
+                {storedDraft && <Button type="button" variant="ghost" disabled={busy} onClick={event => {
+                  if (postSubmission.current || !event.currentTarget.form) return;
+                  try {
+                    sessionStorage.removeItem(draftKey);
+                    clearPostForm(event.currentTarget.form);
+                    setNote("Brouillon supprimé de cet onglet.");
+                  } catch { setNote("Impossible de supprimer le brouillon de cet onglet."); }
+                }}>Effacer le brouillon</Button>}
+              </div>
             </form>
           )}
           {posts.data?.map((p) => (
