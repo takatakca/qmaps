@@ -10,7 +10,8 @@ import {
   timeToMinutes,
 } from "@/lib/businessHours";
 
-const at = (iso: string) => new Date(iso);
+// All fixtures below fall in April, when Québec uses UTC−04.
+const at = (iso: string) => new Date(`${iso}-04:00`);
 
 describe("businessHours", () => {
   it("validates HH:MM blocks", () => {

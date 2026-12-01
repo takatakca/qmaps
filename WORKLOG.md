@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-launch-search-sort | done, tests de recette ciblés | retrouver le tri de recherche choisi après une fiche ou une recherche affinée | garder les tris publics et ne pas mettre la distance, la position ou le curseur dans le lien
+
+2026-12-01 | Codex | codex/qmaps-launch-search-sort | done, tests de recette ciblés | confirmer le retrait de la vignette exacte dans la galerie d’administration | garder l’onglet et ne pas retirer de vignette sur un reçu absent ou différent
+
+2026-12-01 | Codex | codex/qmaps-launch-search-sort | done, tests de recette ciblés | afficher les horaires publiés dans le fuseau Québec déjà utilisé par l’API | comparer hiver, été et férié après minuit UTC sans changer d’horaire marchand
+
+2026-12-01 | Codex | codex/qmaps-launch-search-sort | done, tests de recette ciblés | retrouver l’écran de vérification au retour de Checkout après reconnexion | garder uniquement l’intention fixe et ne jamais confirmer le paiement sur ce marqueur
+
 2026-12-01 | Codex | codex/qmaps-launch-gallery-truth | done, tests de recette ciblés | isoler la réponse illisible de la galerie | garder la fiche et relancer le même lot de photos
 
 2026-12-01 | Codex | codex/qmaps-launch-gallery-truth | done, tests de recette ciblés | confirmer le statut et la visibilité du commerce avant d’annoncer le succès | conserver le choix si la ligne confirmée ne correspond pas

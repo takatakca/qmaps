@@ -101,7 +101,7 @@ afterEach(() => {
 
 describe("directory search requests", () => {
   it("keeps explicitly applied filters and the map when submitting new text and city", async () => {
-    await mount("/search?q=brunch&city=Laval&price=3&price=2&price=99&price=3&rating=4&open=1" +
+    await mount("/search?q=brunch&city=Laval&sort=reviews&price=3&price=2&price=99&price=3&rating=4&open=1" +
       "&service=Offers+Delivery&service=forged&vue=carte&lat=45.5&lng=-73.6&after=old-page&radius=9");
     const previous = requests[0];
     await typeSearchField("Recherche intelligente QMAPS", " café ");
@@ -114,6 +114,7 @@ describe("directory search requests", () => {
     for (const params of [next, address]) {
       expect(params.get("q")).toBe("café");
       expect(params.get("city")).toBe("Québec");
+      expect(params.get("sort")).toBe("reviews");
       expect(params.getAll("price")).toEqual(["2", "3"]);
       expect(params.get("rating")).toBe("4");
       expect(params.get("open")).toBe("1");
@@ -168,12 +169,52 @@ describe("directory search requests", () => {
     for (const key of ["price", "rating", "open"]) expect(cleared.has(key)).toBe(false);
   });
 
+  it("restores the chosen portable sort after opening a listing and returning to results", async () => {
+    const navigate = await mount("/search?city=Laval&price=2");
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Trier les résultats"]')!;
+    await act(async () => {
+      select.value = "newest";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(addressFilters().get("sort")).toBe("newest");
+    expect(requests.at(-1)?.url.searchParams.get("sort")).toBe("newest");
+    await act(async () => navigate("/business/recette"));
+    expect(host).toHaveTextContent("Fiche de recette");
+    await act(async () => navigate(-1));
+    expect(host.querySelector('select[aria-label="Trier les résultats"]')).toHaveValue("newest");
+    expect(requests.at(-1)?.url.searchParams.get("sort")).toBe("newest");
+    expect(requests.at(-1)?.url.searchParams.get("price")).toBe("2");
+  });
+
+  it("keeps using distance locally without carrying the sort or coordinates in the return link", async () => {
+    vi.stubGlobal("navigator", { userAgent: navigator.userAgent, geolocation: {
+      getCurrentPosition: (success: PositionCallback) => success({
+        coords: { latitude: 45.5674, longitude: -73.5912 },
+      } as GeolocationPosition),
+    } });
+    const navigate = await mount("/search?city=Laval&sort=rating");
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Trier les résultats"]')!;
+    await act(async () => {
+      select.value = "distance";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    for (const key of ["sort", "lat", "lng"]) expect(addressFilters().has(key)).toBe(false);
+    expect(requests.at(-1)?.url.searchParams.get("sort")).toBe("distance");
+    expect(requests.at(-1)?.url.searchParams.get("lat")).toBe("45.567");
+    expect(requests.at(-1)?.url.searchParams.get("lng")).toBe("-73.591");
+    await act(async () => navigate("/business/recette"));
+    await act(async () => navigate(-1));
+    expect(host.querySelector('select[aria-label="Trier les résultats"]')).toHaveValue("recommended");
+    expect(requests.at(-1)?.url.searchParams.get("lat")).toBeNull();
+  });
+
   it("reads only valid filter values from a portable search link, without importing coordinates", async () => {
-    await mount("/search?city=Laval&price=3&price=99&price=1&price=3&rating=4&open=1&lat=45.5&lng=-73.6");
+    await mount("/search?city=Laval&sort=distance&price=3&price=99&price=1&price=3&rating=4&open=1&lat=45.5&lng=-73.6");
     const request = requests[0].url.searchParams;
     expect(request.getAll("price")).toEqual(["1", "3"]);
     expect(request.get("rating")).toBe("4");
     expect(request.get("open")).toBe("1");
+    expect(request.get("sort")).toBe("recommended");
     expect(request.has("lat")).toBe(false);
     expect(request.has("lng")).toBe(false);
   });

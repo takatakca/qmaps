@@ -18,6 +18,7 @@ import {
   serviceFilters,
   normalizeSearchText,
   readPortableSearchFilters,
+  readPortableSearchSort,
 } from "@/lib/searchFilters";
 import { useAllCategories, searchCategories } from "@/hooks/useAllCategories";
 import { useDirectoryResults } from "@/hooks/useDirectoryResults";
@@ -50,18 +51,21 @@ const Search = () => {
 
   // Keep portable filter values in browser history, not location or device state.
   const { selectedPrice, minRating, openNow } = useMemo(() => readPortableSearchFilters(searchParams), [searchParams]);
+  const portableSort = readPortableSearchSort(searchParams);
   const appliedResultFilters = useMemo(() => {
     // Forward only the canonical values shared by the controls and directory request.
     const params = new URLSearchParams();
     for (const price of selectedPrice) params.append("price", String(price));
     if (minRating) params.set("rating", String(minRating));
     if (openNow) params.set("open", "1");
+    if (portableSort !== "recommended") params.set("sort", portableSort);
     for (const service of services) params.append("service", service);
     return params;
-  }, [selectedPrice, minRating, openNow, services]);
+  }, [selectedPrice, minRating, openNow, portableSort, services]);
   const [radiusKm, setRadiusKm] = useState<number | null>(null);
-  const [sortBy, setSortBy] = useState<SortOption>("recommended");
+  const [distanceSort, setDistanceSort] = useState(false);
   const [position, setPosition] = useState<Coordinates | null>(null);
+  const sortBy: SortOption = portableSort === "recommended" && distanceSort && position ? "distance" : portableSort;
   const { categories, loading: categoriesLoading, error: categoryError, retry: retryCategories } = useAllCategories();
 
   useEffect(() => {
@@ -78,12 +82,13 @@ const Search = () => {
   const filters = useMemo(() => {
     if (waitingCategories || failedCategories) return null;
     if (selectedCategory && !categories.some(category => category.slug === selectedCategory)) return null;
-    const params = new URLSearchParams({ q: query, city, sort: sortBy });
+    const params = new URLSearchParams({ q: query, city });
     if (selectedCategory) params.set("category", selectedCategory);
     else if (query.trim() && !textOnly) {
       for (const category of searchCategories(categories, query, 4)) params.append("match", category.id);
     }
     appliedResultFilters.forEach((value, key) => params.append(key, value));
+    params.set("sort", sortBy);
     if (position && (sortBy === "distance" || radiusKm !== null)) {
       params.set("lat", position.latitude.toFixed(3));
       params.set("lng", position.longitude.toFixed(3));
@@ -106,6 +111,14 @@ const Search = () => {
     if (map) next.set("vue", "carte");
     else next.delete("vue");
     setSearchParams(next, { replace: true });
+  };
+
+  const selectSort = (sort: SortOption) => {
+    setDistanceSort(sort === "distance");
+    const next = new URLSearchParams(searchParams);
+    if (sort === "recommended" || sort === "distance") next.delete("sort");
+    else next.set("sort", sort);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
   };
 
   const clearFilters = () => {
@@ -260,7 +273,7 @@ const Search = () => {
             <select
               aria-label="Trier les résultats"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              onChange={(e) => selectSort(e.target.value as SortOption)}
               className="text-xs bg-card border border-border rounded-full px-3 py-1.5 text-foreground"
             >
               {SORT_OPTIONS.filter(o => o.id !== "distance" || position).map((o) => (
