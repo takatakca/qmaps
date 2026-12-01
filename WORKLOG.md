@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-launch-classic-claim-receipt | done, couverture positive et échecs de recette | confirmer l’attribution ou le transfert après une décision de revendication classique | distinguer la décision du suivi et vérifier la fiche actuelle
+
 2026-12-01 | Codex | codex/qmaps-launch-menu-read | done, inscription et récupération avec réponses de recette | garder le reçu privé jusqu’à son acquittement | confirmer que les raccourcis reviennent après acquittement ou refus
 
 2026-12-01 | Codex | codex/qmaps-launch-menu-read | done, 503 et vrai vide reproduits | distinguer menu marchand inaccessible et menu vide | relire le même commerce sans rejouer d’écriture
