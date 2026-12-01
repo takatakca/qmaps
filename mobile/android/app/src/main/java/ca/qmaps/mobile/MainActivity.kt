@@ -27,6 +27,15 @@ class MainActivity : Activity() {
     private var pending = false
     private var search = ""
     private var searchCity = ""
+    private sealed interface AccountEntry {
+        data object Ordinary : AccountEntry
+        data class AwaitingReceipt(val handle: String) : AccountEntry
+        data class Rejected(val handle: String, val reason: String) : AccountEntry
+        data class Unconfirmed(val handle: String) : AccountEntry
+        data class VerifyLogin(val handle: String) : AccountEntry
+        data class CodeReady(val handle: String, val token: String, val code: String) : AccountEntry
+    }
+    private var accountEntry: AccountEntry = AccountEntry.Ordinary
     private val navy = Color.rgb(19,40,69)
     private val blue = Color.rgb(26,89,172)
     private fun dp(v:Int) = (resources.displayMetrics.density*v).toInt()
@@ -277,7 +286,71 @@ class MainActivity : Activity() {
             }
         }
     }
+    private fun finishAccountSignIn(token: String, handle: String) {
+        val stored = runCatching { vault.save(token) }.isSuccess
+        if (!stored && accountEntry is AccountEntry.CodeReady) {
+            status.text = "La session n’a pas pu être enregistrée. Gardez ce code et réessayez."
+            return
+        }
+        accountEntry = if (stored) AccountEntry.Ordinary else AccountEntry.VerifyLogin(handle)
+        show("Compte")
+        if (!stored) status.text = "La session n’a pas pu être enregistrée. Vérifiez en vous connectant."
+    }
+
+    private fun requestAccountWrite(operation: AccountOperation, handle: String, data: JSONObject) {
+        // A pending write and its receipt belong to the account flow, not to a tab render.
+        val entry = AccountEntry.AwaitingReceipt(handle)
+        accountEntry = entry
+        show("Compte")
+        worker.submit {
+            val result = runCatching { parseAccountReceipt(operation, handle, api.request("accounts/${operation.endpoint}", "POST", data)) }
+            runOnUiThread {
+                if (isDestroyed || accountEntry !== entry) return@runOnUiThread
+                accountEntry = result.fold(
+                    onSuccess = { receipt ->
+                        if (receipt is AccountReceipt.Confirmed && receipt.recoveryCode != null) {
+                            AccountEntry.CodeReady(entry.handle, receipt.token, receipt.recoveryCode)
+                        } else AccountEntry.Unconfirmed(entry.handle)
+                    },
+                    onFailure = { error ->
+                        val failure = error as? ApiFailure
+                        if (unconfirmedAccountWrite(operation, failure?.status, failure?.json == true)) {
+                            AccountEntry.Unconfirmed(entry.handle)
+                        } else AccountEntry.Rejected(entry.handle, error.message ?: "Connexion impossible")
+                    },
+                )
+                if (screen == "Compte") show("Compte")
+            }
+        }
+    }
+
     private fun account() {
+        val entry = accountEntry
+        when (entry) {
+            is AccountEntry.AwaitingReceipt -> {
+                status.text = "Vérification du reçu en cours…"
+                return
+            }
+            is AccountEntry.Unconfirmed -> {
+                content.addView(label("Code de récupération non confirmé", 20f, true))
+                content.addView(label("L’opération a peut-être déjà été effectuée. Essayez de vous connecter avec le mot de passe que vous venez de choisir avant de recommencer."))
+                content.addView(action("Vérifier en me connectant") {
+                    accountEntry = AccountEntry.VerifyLogin(entry.handle)
+                    show("Compte")
+                })
+                return
+            }
+            is AccountEntry.CodeReady -> {
+                content.addView(label("Conservez votre code de récupération", 20f, true))
+                content.addView(label("Enregistrez ce code en lieu sûr. Il sert à retrouver votre compte si vous oubliez votre mot de passe."))
+                content.addView(label(entry.code).apply { setTextIsSelectable(true) })
+                content.addView(action("J’ai enregistré le code") {
+                    finishAccountSignIn(entry.token, entry.handle)
+                })
+                return
+            }
+            AccountEntry.Ordinary, is AccountEntry.VerifyLogin, is AccountEntry.Rejected -> Unit
+        }
         content.addView(action("Supprimer mon compte QMAPS", availableWhileLoading=true) {
             val url = "https://qmaps.ca/compte/fermeture"
             try {
@@ -295,19 +368,39 @@ class MainActivity : Activity() {
             return
         }
         val user=input("Identifiant");val pass=input("Mot de passe (12 caractères minimum)",true)
-        fun submit(mode:String, recovery:String?=null) {
-            val data=JSONObject().put("handle",user.text.toString()).put("password",pass.text.toString())
+        if (entry is AccountEntry.VerifyLogin) user.setText(entry.handle)
+        if (entry is AccountEntry.Rejected) {
+            user.setText(entry.handle)
+            status.text = entry.reason
+        }
+        val render = epoch
+        fun submit(operation: AccountOperation, recovery: String? = null) {
+            if (epoch != render || accountEntry !== entry) return
+            val handle = user.text.toString()
+            val data=JSONObject().put("handle",handle).put("password",pass.text.toString())
             if(recovery!=null)data.put("recovery_code",recovery)
-            run({api.request("accounts/$mode","POST",data)}) {
-                val dto=it as JSONObject;vault.save(dto.getString("token"));show("Compte")
-                if(dto.has("recovery_code")) {
-                    val code=label(dto.getString("recovery_code")).apply{setTextIsSelectable(true);setPadding(dp(16),dp(8),dp(16),dp(8))}
-                    AlertDialog.Builder(this).setTitle("Conservez votre code de récupération").setView(code).setPositiveButton("J’ai enregistré le code",null).show()
+            if (operation.needsRecoveryCode) {
+                requestAccountWrite(operation, handle, data)
+                return
+            }
+            run({ parseAccountReceipt(operation, handle, api.request("accounts/${operation.endpoint}", "POST", data)) }) { result ->
+                when (val receipt = result as AccountReceipt) {
+                    AccountReceipt.Unconfirmed -> status.text = "Connexion non confirmée. Réessayez."
+                    is AccountReceipt.Confirmed -> finishAccountSignIn(receipt.token, handle)
                 }
             }
         }
-        content.addView(action("Se connecter"){submit("login")});content.addView(action("Créer un compte"){submit("register")})
-        val recovery=input("Code de récupération",true);content.addView(action("Remplacer le mot de passe"){submit("recover",recovery.text.toString())})
+        content.addView(action("Se connecter") { submit(AccountOperation.LOGIN) })
+        if (entry is AccountEntry.VerifyLogin) {
+            content.addView(action("Autres options de compte") {
+                accountEntry = AccountEntry.Ordinary
+                show("Compte")
+            })
+            return
+        }
+        content.addView(action("Créer un compte") { submit(AccountOperation.REGISTER) })
+        val recovery=input("Code de récupération",true)
+        content.addView(action("Remplacer le mot de passe") { submit(AccountOperation.RECOVER, recovery.text.toString()) })
     }
     private fun merchant() {
         run({api.request("me/publication-terms")}) { result ->

@@ -5,32 +5,48 @@ struct AccountView: View {
     @State private var handle = ""
     @State private var password = ""
     @State private var code = ""
-    @State private var issued = ""
+    @State private var action: AccountAction = .login
+    @State private var receipt = AccountReceiptGate()
     @State private var message = ""
     @State private var loading = false
     var body: some View {
         Form {
-            if !issued.isEmpty {
-                Section("Code de récupération à conserver") {
-                    Text(issued).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                    Button("J’ai enregistré le code") { issued = "" }
+            if let pending = receipt.pending {
+                switch pending {
+                case .confirmed(let confirmed):
+                    Section("Conservez votre code de récupération") {
+                        Text("Ce code vous permet de remplacer votre mot de passe. Gardez-le dans un endroit privé.")
+                        Text(confirmed.code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                        Button("J’ai enregistré mon code") { acknowledge() }
+                    }
+                case .unconfirmed:
+                    Section("Code de récupération non confirmé") {
+                        Text("Le code de récupération n’a pas été reçu. La demande a peut-être déjà abouti. Essayez de vous connecter avec le mot de passe que vous venez de saisir avant de refaire la demande.")
+                        Button("Retour à la connexion") {
+                            receipt.returnToLogin()
+                            changeAction(.login)
+                        }
+                    }
                 }
-            }
-            if session.token == nil {
-                Section("Compte QMAPS") {
+            } else if session.token == nil {
+                Section(actionTitle) {
                     TextField("Identifiant", text: $handle).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Mot de passe (12 caractères minimum)", text: $password)
-                    Button("Se connecter") { Task { await submit("login") } }
-                    Button("Créer un compte") { Task { await submit("register") } }
-                }
-                Section("Récupération") {
-                    SecureField("Code de récupération", text: $code)
-                    Button("Remplacer le mot de passe") { Task { await submit("recover") } }
+                    if action == .recover {
+                        SecureField("Code de récupération", text: $code)
+                    }
+                    SecureField(action == .recover ? "Nouveau mot de passe (12 caractères minimum)" : "Mot de passe (12 caractères minimum)", text: $password)
+                    Button(actionButton) {
+                        let requested = action
+                        Task { await submit(requested) }
+                    }
+                    if action != .login { Button("Retour à la connexion") { changeAction(.login) } }
+                    if action != .register { Button("Créer un compte") { changeAction(.register) } }
+                    if action != .recover { Button("Mot de passe oublié") { changeAction(.recover) } }
                 }
             } else {
                 NavigationLink("Éditeurs bloqués") { BlockedPublisherView() }
                 Button("Se déconnecter") {
-                    Task { do { let _: Empty = try await session.request("accounts/logout", method:"POST"); try session.apply(nil); issued = ""; message = "" }
+                    Task { do { let _: Empty = try await session.request("accounts/logout", method:"POST"); try session.apply(nil); message = ""; changeAction(.login) }
                         catch { message = error.localizedDescription } }
                 }
             }
@@ -41,15 +57,60 @@ struct AccountView: View {
             if !message.isEmpty { Text(message) }
         }.navigationTitle("Mon compte").disabled(loading)
     }
-    @MainActor private func submit(_ mode:String) async {
-        loading = true; defer { loading = false }
-        var data: [String:Any] = ["handle":handle, "password":password]
-        if mode == "recover" { data["recovery_code"] = code }
+    private var actionTitle: String {
+        switch action {
+        case .login: return "Compte QMAPS"
+        case .register: return "Créer un compte"
+        case .recover: return "Récupération du compte"
+        }
+    }
+    private var actionButton: String {
+        switch action {
+        case .login: return "Se connecter"
+        case .register: return "Confirmer la création du compte"
+        case .recover: return "Remplacer le mot de passe"
+        }
+    }
+    private func changeAction(_ next: AccountAction) {
+        action = next; password = ""; code = ""; message = ""
+    }
+    @MainActor private func acknowledge() {
+        guard session.token == nil else {
+            message = "Une session est déjà ouverte. Votre code reste affiché."
+            return
+        }
         do {
-            let result: AccountResult = try await session.request("accounts/"+mode, method:"POST",body:data)
-            try session.apply(result.token); issued = result.recovery_code ?? ""; message = "Connecté · " + result.handle
+            let active = session
+            if let connected = try receipt.acknowledge(store: { try active.apply($0) }) {
+                changeAction(.login)
+                message = "Connecté · " + connected
+            }
+        } catch {
+            message = "Impossible d’enregistrer la session. Votre code reste affiché."
+        }
+    }
+    @MainActor private func submit(_ action: AccountAction) async {
+        guard self.action == action, !loading, session.token == nil, receipt.pending == nil else { return }
+        loading = true; message = ""; defer { loading = false }
+        let submittedViewer = session.publicPlaceViewer
+        let submittedHandle = handle
+        var data: [String: Any] = ["handle": submittedHandle, "password": password]
+        if action == .recover { data["recovery_code"] = code }
+        do {
+            let result: AccountResult = try await session.request("accounts/" + action.rawValue, method: "POST", body: data)
+            let active = session
+            if let connected = try receipt.receive(result, action: action, handle: submittedHandle, store: { token in
+                guard active.publicPlaceViewer == submittedViewer else { throw AccountReceiptError.unconfirmedLogin }
+                try active.apply(token)
+            }) {
+                message = "Connecté · " + connected
+            }
             password = ""; code = ""
-        } catch { message = error.localizedDescription }
+        } catch {
+            if receipt.recordFailure(action: action, error: error) {
+                password = ""; code = ""
+            } else { message = error.localizedDescription }
+        }
     }
 }
 
