@@ -73,19 +73,26 @@ export const useProjectRequests = () => {
   }, [fetchRequests]);
 
   const createRequest = useCallback(
-    async (input: ProjectRequestInput) => {
-      if (!user) return { error: "Not authenticated" as const, data: null };
-      const payload = { ...input, user_id: user.id };
+    async (input: ProjectRequestInput, id: string) => {
+      if (!user || authLoading) return { error: "Not authenticated" as const, data: null };
+      const payload = { ...input, id, user_id: user.id };
       const { data, error } = await supabase
         .from("project_requests")
         .insert(payload)
         .select()
         .single();
-      if (!error) window.dispatchEvent(new Event(REFRESH_EVENT));
+      if (!error && data?.id === id && data.user_id === user.id) window.dispatchEvent(new Event(REFRESH_EVENT));
       return { data: (data as unknown) as ProjectRequest | null, error: error?.message ?? null };
     },
-    [user],
+    [user, authLoading],
   );
+
+  const readCreatedRequest = useCallback(async (id: string) => {
+    if (!viewer || authLoading) return { data: null, error: loadError };
+    const { data, error } = await supabase.from("project_requests").select("*")
+      .eq("id", id).eq("user_id", viewer).maybeSingle();
+    return { data: data as ProjectRequest | null, error: error ? loadError : null };
+  }, [authLoading, viewer]);
 
   const updateRequest = useCallback(
     async (id: string, patch: Partial<ProjectRequestInput> & { status?: string }) => {
@@ -113,6 +120,7 @@ export const useProjectRequests = () => {
     error: enabled && query.isError ? loadError : null,
     refresh: fetchRequests,
     createRequest,
+    readCreatedRequest,
     updateRequest,
     deleteRequest,
   };

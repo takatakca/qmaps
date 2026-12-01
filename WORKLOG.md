@@ -1,3 +1,9 @@
+2026-12-01 | Codex | codex/qmaps-project-publication-receipts | 74 tests ciblés réussis | confirmer la publication sous le bon compte, relire le même identifiant et signaler les photos non confirmées | vérifier le parcours invité sans créer de projet réel
+
+2026-12-01 | Codex | codex/qmaps-project-publication-receipts | 74 tests ciblés réussis | afficher l’état de revendication enregistré et séparer l’édition du profil et de l’activité | vérifier les éditeurs sans changer la vérification
+
+2026-12-01 | Codex | codex/qmaps-project-publication-receipts | 74 tests ciblés réussis | isoler le journal d’audit par compte et filtre et rendre une panne relançable | vérifier les lectures sans décision réelle
+
 2026-12-01 | Codex | codex/qmaps-verified-claim-receipts | 69 tests ciblés réussis | confirmer la revendication classique sous le bon compte et ne pas rejouer un envoi perdu | vérifier les deux entrées de fiche sur le web sans envoyer de demande
 
 2026-12-01 | Codex | codex/qmaps-launch-project-and-claim | 107 tests ciblés réussis | ouvrir la demande depuis les guides de projets et relancer les lectures privées sous le bon compte | vérifier les boutons en invité sans créer de projet

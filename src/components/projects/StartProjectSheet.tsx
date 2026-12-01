@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { useProjectRequests } from "@/hooks/useProjectRequests";
+import { useProjectRequests, type ProjectRequest, type ProjectRequestInput } from "@/hooks/useProjectRequests";
 import { useProjectCategories } from "@/hooks/useProjectCategories";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
@@ -52,12 +52,24 @@ const SectionHeader = ({
   </div>
 );
 
+type PublicationAttempt = {
+  id: string;
+  viewer: string;
+  input: ProjectRequestInput;
+  photos: File[];
+};
+
+function matchesPublication(row: ProjectRequest | null, attempt: PublicationAttempt) {
+  return row && row.id === attempt.id && row.user_id === attempt.viewer && row.status === "open"
+    && Object.entries(attempt.input).every(([key, expected]) => row[key as keyof ProjectRequest] === expected);
+}
+
 const ProjectComposer = ({ open, onOpenChange, defaultCategoryId }: Props) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const { categories } = useProjectCategories();
-  const { createRequest } = useProjectRequests();
+  const { createRequest, readCreatedRequest } = useProjectRequests();
 
   const [categoryId, setCategoryId] = useState<string | undefined>(defaultCategoryId ?? undefined);
   const [categoryOpen, setCategoryOpen] = useState(false);
@@ -71,11 +83,21 @@ const ProjectComposer = ({ open, onOpenChange, defaultCategoryId }: Props) => {
   const [urgency, setUrgency] = useState("flexible");
   const [contact, setContact] = useState("in_app");
   const [submitting, setSubmitting] = useState(false);
+  const [attempt, setAttempt] = useState<PublicationAttempt | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
+  const [publicationAlert, setPublicationAlert] = useState("");
+  const inFlight = useRef(false);
+  const publicationId = useRef<string | null>(null);
+  const mounted = useRef(false);
   const [files, setFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) setCategoryId(defaultCategoryId ?? undefined);
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (open && !publicationId.current) setCategoryId(defaultCategoryId ?? undefined);
   }, [open, defaultCategoryId]);
 
   const selectedCategory = useMemo(
@@ -110,23 +132,73 @@ const ProjectComposer = ({ open, onOpenChange, defaultCategoryId }: Props) => {
     setFiles(prev => prev.filter((_, i) => i !== idx));
   };
 
-  const uploadMedia = async (projectRequestId: string) => {
-    for (const file of files) {
-      const ext = file.name.split(".").pop() || "jpg";
-      const path = `project-requests/${projectRequestId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-      const { error: upErr } = await supabase.storage.from("photos").upload(path, file);
-      if (upErr) { console.error("media upload failed", upErr); continue; }
-      const { data } = supabase.storage.from("photos").getPublicUrl(path);
-      await supabase.from("project_request_media").insert({
-        project_request_id: projectRequestId,
-        url: data.publicUrl,
-        media_type: file.type.startsWith("video/") ? "video" : "photo",
-      });
+  const uploadMedia = async ({ id, photos }: PublicationAttempt) => {
+    let failed = 0;
+    for (const [index, file] of photos.entries()) {
+      if (!mounted.current) break;
+      try {
+        const ext = file.name.split(".").pop() || "jpg";
+        const path = `project-requests/${id}/${index}.${ext}`;
+        const { error } = await supabase.storage.from("photos").upload(path, file);
+        if (!mounted.current) break;
+        if (error) { failed++; continue; }
+        const { data: media } = supabase.storage.from("photos").getPublicUrl(path);
+        const { data: receipt, error: linkError } = await supabase.from("project_request_media").insert({
+          project_request_id: id,
+          url: media.publicUrl,
+          media_type: "photo",
+        }).select("id,project_request_id,url").single();
+        if (linkError || !receipt?.id || receipt.project_request_id !== id || receipt.url !== media.publicUrl) failed++;
+      } catch {
+        failed++;
+      }
     }
+    return failed;
   };
 
-  const handleSubmit = async () => {
-    if (!user) return;
+  async function resolvePublication(submitted: PublicationAttempt, mode: "send" | "read") {
+    if (inFlight.current || user?.id !== submitted.viewer) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    setCanRetry(false);
+    setPublicationAlert("");
+    try {
+      const { data, error } = mode === "send"
+        ? await createRequest(submitted.input, submitted.id)
+        : await readCreatedRequest(submitted.id);
+      if (!mounted.current) return;
+      if (error || !matchesPublication(data, submitted)) {
+        if (mode === "read" && !error && data === null) {
+          setCanRetry(true);
+          setPublicationAlert("Ce projet n’a pas été trouvé. Vous pouvez réessayer avec le même identifiant.");
+        } else {
+          setPublicationAlert("Publication non confirmée. Vérifiez son statut avant de réessayer.");
+        }
+        return;
+      }
+      const photosFailed = await uploadMedia(submitted);
+      if (!mounted.current) return;
+      toast({
+        title: "Projet publié",
+        description: photosFailed === 1 ? "Une photo n’a pas pu être ajoutée."
+          : photosFailed > 1 ? `${photosFailed} photos n’ont pas pu être ajoutées.`
+          : "Les pros pourront vous envoyer des devis.",
+      });
+      publicationId.current = null;
+      setAttempt(null);
+      reset();
+      onOpenChange(false);
+      navigate(`/projects/${submitted.id}`);
+    } catch {
+      if (mounted.current) setPublicationAlert("Publication non confirmée. Vérifiez son statut avant de réessayer.");
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setSubmitting(false);
+    }
+  }
+
+  const handleSubmit = () => {
+    if (!user || attempt || inFlight.current) return;
     if (!categoryId) {
       toast({ title: "Catégorie requise", description: "Choisissez une catégorie de service.", variant: "destructive" });
       return;
@@ -139,30 +211,27 @@ const ProjectComposer = ({ open, onOpenChange, defaultCategoryId }: Props) => {
       toast({ title: "Localisation requise", description: "Indiquez une ville ou un code postal.", variant: "destructive" });
       return;
     }
-    setSubmitting(true);
-    const { data, error } = await createRequest({
-      category_id: categoryId,
-      title: title.trim(),
-      description: description.trim() || null,
-      city: city.trim() || null,
-      region: region.trim() || null,
-      postal_code: postalCode.trim() || null,
-      budget_min: budgetMin ? Number(budgetMin) : null,
-      budget_max: budgetMax ? Number(budgetMax) : null,
-      urgency,
-      preferred_contact_method: contact,
-    });
-    if (error || !data) {
-      setSubmitting(false);
-      toast({ title: "Erreur", description: error ?? "Impossible de créer le projet", variant: "destructive" });
-      return;
-    }
-    if (files.length > 0) await uploadMedia(data.id);
-    setSubmitting(false);
-    toast({ title: "Projet publié", description: "Les pros pourront vous envoyer des devis." });
-    reset();
-    onOpenChange(false);
-    navigate(`/projects/${data.id}`);
+    const id = publicationId.current ?? crypto.randomUUID();
+    publicationId.current = id;
+    const submitted: PublicationAttempt = {
+      id,
+      viewer: user.id,
+      photos: [...files],
+      input: {
+        category_id: categoryId,
+        title: title.trim(),
+        description: description.trim() || null,
+        city: city.trim() || null,
+        region: region.trim() || null,
+        postal_code: postalCode.trim() || null,
+        budget_min: budgetMin ? Number(budgetMin) : null,
+        budget_max: budgetMax ? Number(budgetMax) : null,
+        urgency,
+        preferred_contact_method: contact,
+      },
+    };
+    setAttempt(submitted);
+    void resolvePublication(submitted, "send");
   };
 
   // Progress count (5 sections)
@@ -174,13 +243,13 @@ const ProjectComposer = ({ open, onOpenChange, defaultCategoryId }: Props) => {
     Number(!!contact);
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={next => { if (next || !inFlight.current) onOpenChange(next); }}>
       <SheetContent side="bottom" className="h-[92vh] overflow-y-auto">
         <SheetHeader className="text-left">
           <SheetTitle className="font-heading text-xl">Démarrer un projet</SheetTitle>
-          <p className="text-xs text-muted-foreground">
+          <SheetDescription className="text-xs text-muted-foreground">
             Décrivez votre besoin — les pros qualifiés du Québec vous enverront leurs devis.
-          </p>
+          </SheetDescription>
           {/* Progress bar */}
           <div className="mt-3 flex items-center gap-2">
             <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
@@ -194,6 +263,7 @@ const ProjectComposer = ({ open, onOpenChange, defaultCategoryId }: Props) => {
         </SheetHeader>
 
         <div className="space-y-6 mt-4 pb-8">
+          <fieldset disabled={Boolean(attempt) || submitting} className="space-y-6">
           {/* 1. Service demandé */}
           <section className="space-y-3">
             <SectionHeader step={1} title="Service demandé" subtitle="Choisissez la catégorie qui décrit le mieux votre besoin." icon={Briefcase} />
@@ -394,9 +464,30 @@ const ProjectComposer = ({ open, onOpenChange, defaultCategoryId }: Props) => {
             </div>
           </section>
 
-          <Button onClick={handleSubmit} disabled={submitting} className="w-full rounded-full h-12 text-sm font-semibold">
-            {submitting ? "Publication..." : "Publier le projet"}
-          </Button>
+          </fieldset>
+          {publicationAlert && <p role="alert" className="text-sm">{publicationAlert}</p>}
+          {attempt ? (
+            <div className="space-y-2">
+              {submitting && <p role="status" className="text-sm">Vérification de la publication…</p>}
+              <Button type="button" variant="outline" disabled={submitting} onClick={() => void resolvePublication(attempt, "read")}>
+                Vérifier la publication
+              </Button>
+              {canRetry && <>
+                <Button type="button" disabled={submitting} onClick={() => void resolvePublication(attempt, "send")}>
+                  Réessayer l’envoi
+                </Button>
+                <Button type="button" variant="ghost" disabled={submitting} onClick={() => {
+                  setCanRetry(false);
+                  setPublicationAlert("");
+                  setAttempt(null);
+                }}>Modifier le brouillon</Button>
+              </>}
+            </div>
+          ) : (
+            <Button type="button" onClick={handleSubmit} className="w-full rounded-full h-12 text-sm font-semibold">
+              Publier le projet
+            </Button>
+          )}
           <p className="text-[10px] text-center text-muted-foreground">
             Gratuit • Recevez des devis de pros qualifiés du Québec.
           </p>

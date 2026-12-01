@@ -138,6 +138,7 @@ const MerchantMarketplace = () => {
   }
 
   const dayNamesFr = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+  const claimConfirmed = business.is_claimed === true;
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
@@ -216,19 +217,19 @@ const MerchantMarketplace = () => {
           <div className="flex items-start gap-3">
             <ClipboardCheck size={28} className="text-primary shrink-0 mt-0.5" />
             <div className="flex-1">
-              <h3 className="font-heading font-bold text-foreground">Il est temps de vérifier votre résumé</h3>
+              <h3 className="font-heading font-bold text-foreground">Résumé de votre fiche</h3>
               <p className="text-sm text-muted-foreground mt-1">
-                Les clients apprécient que les entreprises maintiennent leurs informations à jour. Veuillez confirmer si quelque chose a changé.
+                Relisez les informations présentées aux clients et corrigez-les si nécessaire.
               </p>
               <div className="flex items-center gap-2 mt-3 mb-3">
                 <StarRating rating={business.avg_rating} size={16} />
               </div>
-              <div className="flex items-center gap-2 text-xs text-green-600 mb-3">
-                <CheckCircle2 size={14} />
-                <span>Vérifié par le propriétaire de l'entreprise aujourd'hui</span>
-              </div>
+              <p className="flex items-center gap-2 text-xs text-muted-foreground mb-3">
+                {claimConfirmed && <CheckCircle2 size={14} aria-hidden="true" />}
+                {claimConfirmed ? "Revendication confirmée" : "Revendication non confirmée"}
+              </p>
               <Button size="sm" className="rounded-full" onClick={() => setEditBasic(true)}>
-                Vérifier le résumé
+                Modifier le résumé
               </Button>
             </div>
           </div>
@@ -446,14 +447,14 @@ const MerchantMarketplace = () => {
             muted: "bg-muted-foreground",
           }[meta.tone];
           return (
-            <button onClick={() => setEditStatus(true)} className="w-full bg-card rounded-xl border border-border p-4 text-left hover:border-primary/30 transition-colors">
+            <button type="button" onClick={() => setEditStatus(true)} aria-label="Modifier l’état d’activité"
+              aria-describedby={"merchant-activity-" + business.id}
+              className="w-full bg-card rounded-xl border border-border p-4 text-left hover:border-primary/30 transition-colors">
               <div className="flex items-center gap-3">
                 <div className={`w-3 h-3 rounded-full shrink-0 ${dot}`} />
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-foreground">{meta.label}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {business.is_claimed ? "Entreprise vérifiée par le propriétaire" : "Marquer comme vérifiée"}
-                  </p>
+                  <p id={"merchant-activity-" + business.id} className="text-sm font-medium text-foreground">{meta.label}</p>
+                  <p className="text-xs text-muted-foreground">Modifier l’état d’activité</p>
                 </div>
                 <Pencil size={14} className="text-primary shrink-0" />
               </div>
