@@ -1,3 +1,9 @@
+2026-11-30 | Codex | codex/qmaps-native-post-drafts | 43 tests ciblés réussis | garder un brouillon d’actualité dans le même onglet pour le compte et la fiche concernés | vérifier la CI sans publier en production
+
+2026-12-01 | Codex | codex/qmaps-admin-gate-retry | 43 tests ciblés réussis | reprendre une vérification d’accès indisponible sans ouvrir les files avant autorisation | vérifier la révision intégrée
+
+2026-12-01 | Codex | codex/qmaps-menu-write-receipts | 20 tests ciblés réussis et écritures vérifiées sur PostgreSQL jetable | confirmer les modifications du menu marchand et conserver les saisies non confirmées | vérifier la CI sans modifier les données ni les droits en production
+
 2026-11-30 | Codex | codex/qmaps-campaign-event-pages | 34 tests ciblés réussis, plafond reproduit hors ligne | compter les pages d’événements sans révéler de totaux ou exports partiels | vérifier la CI sans modifier les données ni le schéma
 
 2026-11-30 | Codex | codex/qmaps-admin-report-context | 31 tests ciblés réussis | ouvrir la fiche publique ciblée depuis le signalement sans quitter la file | vérifier la révision intégrée sans modifier les droits ni les données

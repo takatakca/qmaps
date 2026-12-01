@@ -1,0 +1,178 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import MerchantMenu from "@/pages/MerchantMenu";
+import { saveMerchantBusinessId } from "@/lib/merchantSelection";
+
+const fake = vi.hoisted(() => ({ fetch: vi.fn(), toast: vi.fn(), owner: { id: "local-menu-owner" } }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.owner }) }));
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fake.toast }) }));
+vi.mock("@/integrations/supabase/client", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  return { supabase: createClient("https://test.invalid", "test-key", {
+    auth: { persistSession: false }, global: { fetch: fake.fetch },
+  }) };
+});
+
+const originalItem = {
+  id: "local-menu-item", business_id: "selected-shop", name: "Article d’origine",
+  description: null, price_cents: 1250, currency: "CAD", category: "Plat",
+  is_available: true, sort_order: 0, photo_url: null,
+};
+let items: typeof originalItem[];
+let writes: { method: string; url: URL; returned: boolean }[];
+let applyWrite: boolean;
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  fake.toast.mockReset();
+  items = [{ ...originalItem }];
+  writes = [];
+  applyWrite = false;
+  saveMerchantBusinessId(fake.owner.id, "selected-shop");
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  fake.fetch.mockReset().mockImplementation(async (raw: string, options: RequestInit) => {
+    const url = new URL(raw);
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
+      status, headers: { "content-type": "application/json" },
+    });
+    if (url.pathname === "/rest/v1/businesses") {
+      expect(url.searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
+      return json([
+        { id: "first-shop", owner_user_id: fake.owner.id },
+        { id: "selected-shop", owner_user_id: fake.owner.id },
+      ]);
+    }
+    expect(url.pathname).toBe("/rest/v1/business_menu_items");
+    const businessFilter = url.searchParams.get("business_id");
+    if (options.method === "GET") {
+      return json(items.filter(item => "eq." + item.business_id === businessFilter));
+    }
+    const method = options.method ?? "";
+    const returned = new Headers(options.headers).get("prefer")?.includes("return=representation") ?? false;
+    writes.push({ method, url, returned });
+    if (!applyWrite) {
+      return returned
+        ? json({ code: "PGRST116", message: "No matching item", details: "The result contains 0 rows" }, 406)
+        : new Response(null, { status: 204 });
+    }
+    const id = url.searchParams.get("id")?.slice(3);
+    const target = items.find(item => item.id === id);
+    const fields = options.body ? JSON.parse(String(options.body)) : {};
+    let written: typeof originalItem | undefined;
+    if (method === "PATCH" && target) {
+      Object.assign(target, fields);
+      written = target;
+    } else if (method === "DELETE" && target) {
+      items = items.filter(item => item.id !== id);
+      written = target;
+    } else if (method === "POST") {
+      written = { ...originalItem, ...fields, id: "new-item" };
+      items.push(written);
+    }
+    if (!returned) return new Response(null, { status: 204 });
+    if (!written) return json({ code: "PGRST116", details: "The result contains 0 rows" }, 406);
+    return json({ id: written.id, business_id: written.business_id }, method === "POST" ? 201 : 200);
+  });
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+async function open() {
+  await act(async () => root.render(
+    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><MerchantMenu /></MemoryRouter>,
+  ));
+}
+const button = (label: string) => [...document.querySelectorAll("button")].find(item => item.textContent?.trim() === label);
+async function click(label: string) {
+  const target = button(label);
+  expect(target).toBeDefined();
+  await act(async () => target?.click());
+}
+
+const nameField = () => document.querySelector<HTMLInputElement>('[role="dialog"] input');
+async function enterName(name: string) {
+  const target = nameField();
+  expect(target).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(target, name);
+    target?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("keeps the menu draft when a stale edit affects no row", async () => {
+  await open();
+  await click("Modifier");
+  await enterName("Saisie non encore enregistrée");
+  await click("Sauvegarder");
+
+  expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Enregistrement non confirmé" }));
+  expect(fake.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Article mis à jour" }));
+  expect(nameField()).toHaveValue("Saisie non encore enregistrée");
+  expect(writes[0].returned).toBe(true);
+  expect(writes[0].url.searchParams.get("business_id")).toBe("eq.selected-shop");
+});
+
+it.each([
+  ["Supprimer", "DELETE", "Suppression non confirmée"],
+  ["Visible", "PATCH", "Visibilité non confirmée"],
+])("rejects a zero-row %s without reporting success or changing visible items", async (label, method, message) => {
+  await open();
+  await click(label);
+
+  expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: message }));
+  expect(fake.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Article supprimé" }));
+  expect(host).toHaveTextContent("Article d’origine");
+  expect(button("Visible")).toBeDefined();
+  expect(writes[0]).toMatchObject({ method, returned: true });
+  expect(writes[0].url.searchParams.get("business_id")).toBe("eq.selected-shop");
+  expect(writes[0].url.searchParams.get("id")).toBe("eq.local-menu-item");
+});
+
+it("still adds and edits the item for the selected shop on confirmed receipts", async () => {
+  applyWrite = true;
+  await open();
+  await click("Ajouter");
+  await enterName("Nouvel article confirmé");
+  await click("Sauvegarder");
+
+  expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Article ajouté" }));
+  expect(host).toHaveTextContent("Nouvel article confirmé");
+  expect(writes[0]).toMatchObject({ method: "POST", returned: true });
+
+  await click("Modifier");
+  await enterName("Article corrigé");
+  await click("Sauvegarder");
+  expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Article mis à jour" }));
+  expect(host).toHaveTextContent("Article corrigé");
+  expect(writes[1]).toMatchObject({ method: "PATCH", returned: true });
+  expect(writes[1].url.searchParams.get("business_id")).toBe("eq.selected-shop");
+});
+
+it("refreshes public availability and deletion only after the matching item receipt", async () => {
+  applyWrite = true;
+  await open();
+  await click("Visible");
+
+  expect(button("Masqué")).toBeDefined();
+  expect(items[0].is_available).toBe(false);
+  expect(writes[0]).toMatchObject({ method: "PATCH", returned: true });
+  expect(writes[0].url.searchParams.get("business_id")).toBe("eq.selected-shop");
+
+  await click("Supprimer");
+  expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Article supprimé" }));
+  expect(host).not.toHaveTextContent("Article d’origine");
+  expect(writes[1]).toMatchObject({ method: "DELETE", returned: true });
+  expect(items).toHaveLength(0);
+});

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/merchantSelection";
@@ -38,6 +38,14 @@ const emptyDraft = (): Draft => ({
   is_available: true,
   sort_order: 0,
 });
+
+type MenuWriteReceipt = Pick<Tables<"business_menu_items">, "id" | "business_id">;
+
+function requireMenuReceipt(data: MenuWriteReceipt | null, error: unknown, businessId: string, itemId?: string) {
+  if (error || !data?.id || data.business_id !== businessId || (itemId && data.id !== itemId)) {
+    throw new Error("menu_write_not_confirmed");
+  }
+}
 
 const MerchantMenu = () => {
   const navigate = useNavigate();
@@ -107,7 +115,7 @@ const MerchantMenu = () => {
     });
 
   const handleSave = async () => {
-    if (!business || !editing) return;
+    if (!business || !user || business.owner_user_id !== user.id || !editing) return;
     if (!editing.name.trim()) {
       toast({ title: "Nom requis", variant: "destructive" });
       return;
@@ -121,8 +129,7 @@ const MerchantMenu = () => {
       toast({ title: "Prix invalide", variant: "destructive" });
       return;
     }
-    const payload = {
-      business_id: business.id,
+    const changes = {
       name: editing.name.trim(),
       description: editing.description.trim() || null,
       category: editing.category.trim() || null,
@@ -132,40 +139,51 @@ const MerchantMenu = () => {
       sort_order: editing.sort_order ?? 0,
     };
     setSaving(true);
-    const res = editing.id
-      ? await supabase.from("business_menu_items").update(payload).eq("id", editing.id)
-      : await supabase.from("business_menu_items").insert(payload);
-    setSaving(false);
-    if (res.error) {
-      toast({ title: "Erreur", description: res.error.message, variant: "destructive" });
-      return;
+    try {
+      const write = editing.id
+        ? supabase.from("business_menu_items").update(changes).eq("id", editing.id).eq("business_id", business.id)
+        : supabase.from("business_menu_items").insert({ ...changes, business_id: business.id });
+      const { data, error } = await write.select("id,business_id").maybeSingle();
+      requireMenuReceipt(data, error, business.id, editing.id);
+
+      toast({ title: editing.id ? "Article mis à jour" : "Article ajouté" });
+      setEditing(null);
+      void fetchAll();
+    } catch {
+      reportUnconfirmed("Enregistrement non confirmé");
+    } finally {
+      setSaving(false);
     }
-    toast({ title: editing.id ? "Article mis à jour" : "Article ajouté" });
-    setEditing(null);
-    fetchAll();
   };
 
+  const reportUnconfirmed = (title: string) => toast({
+    title, description: "Vérifiez le menu avant de réessayer.", variant: "destructive",
+  });
+
   const handleDelete = async (id: string) => {
-    if (!confirm("Supprimer cet article du menu?")) return;
-    const { error } = await supabase.from("business_menu_items").delete().eq("id", id);
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-      return;
+    if (!business || !user || business.owner_user_id !== user.id || !confirm("Supprimer cet article du menu?")) return;
+    try {
+      const { data, error } = await supabase.from("business_menu_items").delete()
+        .eq("id", id).eq("business_id", business.id).select("id,business_id").maybeSingle();
+      requireMenuReceipt(data, error, business.id, id);
+      toast({ title: "Article supprimé" });
+      void fetchAll();
+    } catch {
+      reportUnconfirmed("Suppression non confirmée");
     }
-    toast({ title: "Article supprimé" });
-    fetchAll();
   };
 
   const toggleAvailability = async (item: MenuItem) => {
-    const { error } = await supabase
-      .from("business_menu_items")
-      .update({ is_available: !item.is_available })
-      .eq("id", item.id);
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-      return;
+    if (!business || !user || business.owner_user_id !== user.id) return;
+    try {
+      const { data, error } = await supabase.from("business_menu_items")
+        .update({ is_available: !item.is_available })
+        .eq("id", item.id).eq("business_id", business.id).select("id,business_id").maybeSingle();
+      requireMenuReceipt(data, error, business.id, item.id);
+      void fetchAll();
+    } catch {
+      reportUnconfirmed("Visibilité non confirmée");
     }
-    fetchAll();
   };
 
   if (loading) {
@@ -246,6 +264,7 @@ const MerchantMenu = () => {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{editing?.id ? "Modifier l'article" : "Nouvel article"}</DialogTitle>
+            <DialogDescription>Enregistrez les modifications pour mettre à jour votre menu.</DialogDescription>
           </DialogHeader>
           {editing && (
             <div className="space-y-3">
