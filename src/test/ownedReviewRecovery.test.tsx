@@ -7,7 +7,7 @@ import OwnedReviews from "@/components/account/OwnedReviews";
 const listing = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const reviewPath = "/api/v1/browser/places/" + listing + "/reviews";
 const unavailable = () => Response.json({ error: "Service indisponible" }, { status: 503 });
-const saved = { id: "review-test", rating: 5, body: "Très belle expérience", author: "Client de recette", owner_reply: null, mine: true };
+const saved = { id: "2155ce85-5e7d-4df4-a0ea-61ff93cc77bd", rating: 5, body: "Très belle expérience", author: "Client de recette", owner_reply: null, mine: true };
 let root: Root;
 let host: HTMLDivElement;
 let client: QueryClient;
@@ -72,6 +72,66 @@ describe("native listing review recovery", () => {
     ]);
   });
 
+  it.each([null, {}, {id: "incorrect"}, {id: "0338ccbf-ebaa-42de-8630-bbc39b4f9eba"}])(
+    "requires a receipt for the exact existing review before confirming its update (%j)",
+    async receipt => {
+      const request = vi.fn(async (_url: string, options: RequestInit) => options.method === "PUT"
+        ? Response.json(receipt)
+        : Response.json([saved]));
+      vi.stubGlobal("fetch", request);
+      await mount();
+      await shown("Modifier mon avis");
+      const form = host.querySelector("form")!;
+      draft(form);
+      await act(async () => { submit(form); });
+      await shown("La modification de l’avis n’a pas été confirmée.");
+      expect(host).not.toHaveTextContent("Avis enregistré");
+      expect(button("Enregistrer mon avis")).toBeDisabled();
+      expect(button("Retirer mon avis")).toBeDisabled();
+      expect(form.querySelector("textarea")).toHaveValue(saved.body);
+      await act(async () => button("Réessayer la lecture des avis")!.click());
+      await shown("Modifier mon avis");
+      expect(button("Enregistrer mon avis")).toBeEnabled();
+      expect(request.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "PUT", "GET"]);
+    },
+  );
+
+  it("does not treat an empty response as a created review", async () => {
+    const request = vi.fn(async (_url: string, options: RequestInit) => options.method === "PUT"
+      ? new Response(null, { status: 204 })
+      : Response.json([]));
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await shown("Écrire un avis");
+    const form = host.querySelector("form")!;
+    draft(form);
+    await act(async () => { submit(form); });
+    await shown("La modification de l’avis n’a pas été confirmée.");
+    expect(host).not.toHaveTextContent("Avis enregistré");
+    expect(request.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "PUT"]);
+  });
+
+  it.each([false, true])("requires a 204 for removal or reply (owner=%s)", async owner => {
+    const request = vi.fn(async (_url: string, options: RequestInit) => options.method === "GET"
+      ? Response.json([{ ...saved, mine: !owner }])
+      : Response.json({ ok: true }));
+    vi.stubGlobal("fetch", request);
+    await mount(false, owner);
+    await shown(owner ? "Publier la réponse" : "Retirer mon avis");
+    if (owner) {
+      const form = host.querySelector("form")!;
+      draft(form, "Merci de votre visite");
+      await act(async () => { submit(form); });
+    } else {
+      await act(async () => button("Retirer mon avis")!.click());
+    }
+    await shown("La modification de l’avis n’a pas été confirmée.");
+    expect(host).not.toHaveTextContent("Avis retiré");
+    expect(host).not.toHaveTextContent("Réponse publiée");
+    expect(button("Réessayer la lecture des avis")).toBeEnabled();
+    expect(request.mock.calls.map(([, options]) => options.method)).toEqual(["GET", owner ? "PUT" : "DELETE"]);
+  });
+
   it("does not repeat a saved review if its follow-up read fails", async () => {
     let hasSaved = false;
     let allowRead = false;
@@ -94,7 +154,7 @@ describe("native listing review recovery", () => {
       submit(form);
     });
     expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1);
-    await act(async () => finishSave(new Response(null, { status: 204 })));
+    await act(async () => finishSave(Response.json({ id: saved.id })));
     await shown("Avis enregistré");
     await shown("Impossible d’actualiser les avis");
     expect(button("Enregistrer mon avis")).toBeDisabled();

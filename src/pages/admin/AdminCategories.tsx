@@ -11,6 +11,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
 import { errorMessage } from "@/lib/errors";
@@ -107,9 +108,11 @@ const AdminCategories = () => {
     const v = validateCategoryInput(normalized, { id: editing?.id });
     if (!v.ok) { toast({ title: "Validation", description: v.errors.join(" "), variant: "destructive" }); return; }
     if (editing) {
-      const { error } = await supabase.from("categories").update(normalized).eq("id", editing.id);
+      // The form cannot edit taxonomy type. The create default must not replace a stored service type.
+      const { category_type: _type, ...changes } = normalized;
+      const { error } = await supabase.from("categories").update(changes).eq("id", editing.id);
       if (error) { toast({ title: "Erreur", description: error.message, variant: "destructive" }); return; }
-      await audit("category_updated", editing.id, { changes: normalized });
+      await audit("category_updated", editing.id, { changes });
       toast({ title: "Catégorie mise à jour" });
     } else {
       const { data, error } = await supabase.from("categories").insert(normalized).select("id").single();
@@ -254,6 +257,9 @@ const AdminCategories = () => {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{editing ? "Modifier la catégorie" : "Nouvelle catégorie"}</DialogTitle>
+            <DialogDescription>
+              {editing ? "Le type de catégorie existant est conservé." : "La nouvelle catégorie sera de type commerce."}
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Inbox, MapPin, Clock, CheckCheck } from "lucide-react";
+import { Inbox, MapPin, Clock, CheckCheck } from "lucide-react";
 import MerchantBottomNav from "@/components/MerchantBottomNav";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ const formatDate = (iso: string) => {
 
 const MerchantLeads = () => {
   const navigate = useNavigate();
-  const { leads, loading, refresh } = useMerchantLeads();
+  const { leads, loading, error, refresh } = useMerchantLeads();
   const [quoteFor, setQuoteFor] = useState<string | null>(null);
 
   return (
@@ -27,6 +27,11 @@ const MerchantLeads = () => {
 
         {loading ? (
           <p className="text-sm text-muted-foreground">Chargement...</p>
+        ) : error ? (
+          <div className="space-y-2">
+            <p role="alert">{error}</p>
+            <Button type="button" variant="outline" onClick={() => void refresh()}>Réessayer</Button>
+          </div>
         ) : leads.length === 0 ? (
           <div className="text-center py-16">
             <Inbox size={40} className="mx-auto text-muted-foreground mb-3" />
