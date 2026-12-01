@@ -41,6 +41,13 @@ The check runs on loopback with disposable directory data and no live
 accounts. It does not replace checking both public domains after release
 or the separate authenticated and Stripe Sandbox recipes.
 
+The independent PostgreSQL job also opens the built app in Chromium
+against its disposable Compose stack for the ownership journey. It uses
+synthetic accounts on loopback and keeps the claim separate from any
+live listing. This is an authenticated test-environment result, not a
+confirmation that the production API or its corresponding routes have
+been promoted.
+
 ---
 
 ## Phase 9A — Behavioural smoke flows
