@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-verified-claim-decision-read | done, reprise de lecture et recette ajoutées | relire la file admin après perte du reçu d’attribution | vérifier le vrai changement PostgreSQL sans rejouer la décision
+
 2026-12-01 | Codex | codex/qmaps-launch-client-readonly | done, lecture scindée et tests | rendre la vérification production des clients strictement en lecture seule | garder les écritures de recette sur la pile PostgreSQL jetable
 
 2026-12-01 | Codex | codex/qmaps-launch-profile-revision | done, correctif et scénarios de recette | empêcher deux onglets marchands d’écraser la même fiche | confirmer le conflit et conserver le brouillon dans le vrai parcours de gestion

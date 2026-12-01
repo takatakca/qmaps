@@ -6,7 +6,10 @@ import { bounded, waitFor, withLoopbackChromium } from "./chromium-loopback.mjs"
 
 // Only the disposable CI fixture creator should feed this process. Never take
 // credentials on the command line or emit its contents on a pass or a failure.
-assert.equal(process.argv[3], "-", "Usage: node scripts/verify-chromium-ownership.mjs dist -");
+const [buildDir, stdin, mode, ...extra] = process.argv.slice(2);
+assert.ok(stdin === "-" && (mode === undefined || mode === "--approval-receipt-lost") && extra.length === 0,
+  "Usage: node scripts/verify-chromium-ownership.mjs dist - [--approval-receipt-lost]");
+const loseApprovalReceipt = mode === "--approval-receipt-lost";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const role = row => row && typeof row.handle === "string" && /^qa-[a-z0-9_-]{3,37}$/.test(row.handle) &&
   typeof row.password === "string" && (12 <= row.password.length && row.password.length <= 256);
@@ -32,13 +35,14 @@ assert.ok(fixture && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(fixture.apiOrigin) &
   uuid.test(fixture.place?.id) && typeof fixture.place?.name === "string" &&
   fixture.place.name.trim().length > 0 && fixture.place.name.length <= 100,
 "Invalid loopback fixture metadata");
-const dist = await realpath(resolve(process.argv[2] ?? "dist"));
+const dist = await realpath(resolve(buildDir));
 await access(join(dist, "index.html"));
 const { id, name } = fixture.place;
 const publicPath = `/business/${id}?annuaire=qmaps`;
 const claimPath = `/compte?fiche=${id}&mode=revendication`;
 const managePath = `/compte?onglet=commerces&fiche=${id}&mode=gestion`;
 const api = "/api/v1/browser/";
+const claimsPath = api + "console/claims";
 const updatedName = `${name} — vérifiée`;
 const termsPath = api + "me/publication-terms";
 const postsPath = `${api}places/${id}/posts`;
@@ -52,6 +56,10 @@ const approval = new RegExp(`^${api}console/claims/([0-9a-f-]{36})/approve$`, "i
 const writable = (path, method) => writeRoutes.has(`${method} ${path}`) ||
   (method === "POST" && uuid.test(approval.exec(path)?.[1] ?? ""));
 const receipts = [];
+let targetClaim;
+let approvalAttempts = 0;
+let lostApproval = false;
+let verifiedQueueAfterLoss = false;
 let acceptedTerms = false;
 let publishedId = null;
 let guestRead = false;
@@ -73,6 +81,13 @@ const site = createServer(async (req, res) => {
     if (path.startsWith(api)) {
       if (!read && !writable(path, req.method)) return refuse(res, 405);
       if (!read && req.headers.origin !== `http://127.0.0.1:${site.address().port}`) return refuse(res, 403);
+      const claimId = req.method === "POST" ? approval.exec(path)?.[1] : undefined;
+      const account = url.searchParams.get("account");
+      const afterLostApproval = lostApproval;
+      if (claimId) {
+        if (claimId !== targetClaim?.id || url.search !== targetClaim.search) return refuse(res, 403);
+        approvalAttempts++;
+      }
       const headers = { origin: "https://qmaps.ca" }; // Local test adapter only, not a change to the production origin gate.
       for (const key of ["cookie", "content-type"]) if (req.headers[key]) headers[key] = req.headers[key];
       const body = read ? undefined : await collect(req, 128_000);
@@ -84,7 +99,21 @@ const site = createServer(async (req, res) => {
       const cookies = upstream.headers.getSetCookie();
       if (cookies.length) responseHeaders["set-cookie"] = cookies;
       if (!read) receipts.push({ path, method: req.method, status: upstream.status });
-      // Examine only publication receipts, never authentication bodies.
+      // Examine only the synthetic claims and publication replies, never authentication bodies.
+      if (path === claimsPath && req.method === "GET" && uuid.test(account ?? "") &&
+          url.search === `?account=${account}` && upstream.status === 200) {
+        const queue = parseFixtureJson(output);
+        if (Array.isArray(queue)) {
+          const row = queue.find(claim => claim?.placeId === id);
+          if (!targetClaim && uuid.test(row?.id ?? "")) targetClaim = { id: row.id, search: url.search };
+          if (afterLostApproval && url.search === targetClaim?.search && !row &&
+              queue.every(claim => claim?.id !== targetClaim.id)) verifiedQueueAfterLoss = true;
+        }
+      }
+      if (loseApprovalReceipt && claimId && upstream.status === 200 && parseFixtureJson(output)?.status === "approved") {
+        lostApproval = true;
+        return refuse(res, 503);
+      }
       if (path === termsPath && req.method === "PUT" && upstream.status === 200) {
         const version = parseFixtureJson(body)?.version;
         const response = parseFixtureJson(output);
@@ -171,7 +200,15 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await waitFor("approval requires an explicit confirmation", () => evaluate(`${confirm}?.disabled === true`));
   await click(`(${requestRow})?.querySelector('input[type="checkbox"]')`, "verify that the claimant represents this business");
   await click(confirm, "approve the exact synthetic claim");
-  await waitFor("approved claim receipt", () => text("Demande approuvée. La fiche a été attribuée."));
+  const approvedMessage = "Demande approuvée. La fiche a été attribuée.";
+  if (loseApprovalReceipt) {
+    await waitFor("unconfirmed approval message", () => text("Le serveur n’a pas confirmé cette décision."));
+    await waitFor("fresh account-scoped claim queue no longer lists the synthetic request", async () =>
+      lostApproval && verifiedQueueAfterLoss && !(await exists(requestRow)));
+    assert.equal(await text(approvedMessage), false, "A missing receipt must not announce a confirmed decision");
+  } else {
+    await waitFor("approved claim receipt", () => text(approvedMessage));
+  }
   await logout();
 
   await goto(claimPath);
@@ -208,6 +245,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     })`));
   assert.equal(cdp.writes(), 0, "Unexpected browser write attempted");
   assert.equal(receipts.filter(event => event.path === `${api}places/${id}/claim` && event.status === 200).length, 1);
+  assert.equal(approvalAttempts, 1, "Only one approval request may reach the synthetic API");
   assert.equal(receipts.filter(event => approval.test(event.path) && event.status === 200).length, 1);
   assert.equal(receipts.filter(event => event.path === `${api}places/${id}/profile` && event.status === 200).length, 1);
   assert.deepEqual(receipts.filter(event => event.path === termsPath),
@@ -215,5 +253,6 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   assert.deepEqual(receipts.filter(event => event.path === postsPath),
     [{ path: postsPath, method: "POST", status: 201 }]);
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
+  if (loseApprovalReceipt) console.log("Chromium recovery smoke passed: lost approval receipt, account-scoped queue refresh, no resubmission");
   console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");
 }, { writable });
