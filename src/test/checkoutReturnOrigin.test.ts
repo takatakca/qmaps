@@ -6,10 +6,10 @@ import {
 } from "../../supabase/functions/_shared/checkout-return-origin";
 
 describe("Stripe checkout / portal return-origin boundaries", () => {
-  it("defaults to qmaps.ca rather than trusting the Referer header", () => {
+  it("defaults to qmaps.ca only when the Origin header is absent", () => {
     expect(resolveCheckoutReturnOrigin(null, null)).toBe(QMAPS_RETURN_ORIGIN);
-    expect(resolveCheckoutReturnOrigin("null", null)).toBe(QMAPS_RETURN_ORIGIN);
-    expect(resolveCheckoutReturnOrigin("https://attacker.example", null)).toBe(QMAPS_RETURN_ORIGIN);
+    expect(resolveCheckoutReturnOrigin("null", null)).toBeNull();
+    expect(resolveCheckoutReturnOrigin("https://unconfigured.example", null)).toBeNull();
   });
 
   it("permits the production domain and explicitly allowed HTTPS preview domains", () => {
@@ -33,17 +33,17 @@ describe("Stripe checkout / portal return-origin boundaries", () => {
       "",
     ]) {
       expect(normalizedHttpsOrigin(value)).toBeNull();
-      expect(resolveCheckoutReturnOrigin(value, null)).toBe(QMAPS_RETURN_ORIGIN);
+      expect(resolveCheckoutReturnOrigin(value, null)).toBeNull();
     }
     // A lookalike is syntactically a valid HTTPS origin, but is NOT
     // authorized by QMAPS's allowlist unless an operator explicitly adds it.
     expect(resolveCheckoutReturnOrigin("https://qmaps.ca.evil.example", null))
-      .toBe(QMAPS_RETURN_ORIGIN);
+      .toBeNull();
   });
 
   it("ignores invalid extra origins rather than letting request headers widen the allowlist", () => {
     expect(
       resolveCheckoutReturnOrigin("https://attacker.example", "https://qmaps.ca@attacker.example,http://attacker.example"),
-    ).toBe(QMAPS_RETURN_ORIGIN);
+    ).toBeNull();
   });
 });

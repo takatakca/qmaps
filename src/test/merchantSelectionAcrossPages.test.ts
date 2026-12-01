@@ -32,8 +32,11 @@ describe("QMAPS merchant identity-scoped selection across routes", () => {
   it("forces server-side owner filtering before consuming selected IDs on every affected page", () => {
     for (const path of routes) {
       const code = read(path);
-      expect(code, path).toContain('.eq("owner_user_id", user.id)');
-      expect(code, path).toContain("getSavedMerchantBusinessId(user.id)");
+      const keyedGallery = path === "src/pages/MerchantPhotos.tsx";
+      const owner = keyedGallery ? "ownerId" : "user.id";
+      if (keyedGallery) expect(code, path).toContain("key={user.id} ownerId={user.id}");
+      expect(code, path).toContain(`.eq("owner_user_id", ${owner})`);
+      expect(code, path).toContain(`getSavedMerchantBusinessId(${owner})`);
       expect(code, path).toContain("chooseMerchantBusiness(");
     }
   });

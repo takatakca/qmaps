@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-review-history-and-launch | done, 155 tests ciblés | offrir la connexion et distinguer une panne de lecture des avis d’une vraie liste vide | vérifier les deux sites et un seul affichage par avis, même sans fiche
+
+2026-12-01 | Codex | codex/qmaps-review-history-and-launch | done, 155 tests ciblés | confirmer la fiche et l’ordre exacts des photos avant d’annoncer la sauvegarde | relancer le GET seul et conserver la saisie si le reçu manque
+
+2026-12-01 | Codex | codex/qmaps-review-history-and-launch | done, 155 tests ciblés | permettre la pause d’une campagne dont la fiche n’est pas lisible | vérifier en recette PostgreSQL sans révéler la fiche
+
+2026-12-01 | Codex | codex/qmaps-review-history-and-launch | done, 155 tests ciblés | ne pas détourner le retour d’une préproduction oubliée vers qmaps.ca | refuser l’origine navigateur inconnue avant tout appel Stripe simulé
+
 2026-12-01 | Codex | codex/qmaps-deletion-and-launch-receipts | 135 tests ciblés réussis | reprendre la fermeture de compte après connexion et confirmer un reçu exact | conserver le brouillon et relire une écriture incertaine sans la rejouer
 
 2026-12-01 | Codex | codex/qmaps-deletion-and-launch-receipts | 135 tests ciblés réussis | ne pas conserver l’ancien repère après le déménagement d’une fiche marchande | vérifier le retrait du point et préserver le point pour un ajout de local seul

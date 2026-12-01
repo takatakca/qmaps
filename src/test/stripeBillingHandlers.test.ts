@@ -132,6 +132,61 @@ describe.each([
   });
 });
 
+describe.each([
+  "create-merchant-checkout-session",
+  "create-merchant-billing-portal-session",
+] as const)("%s browser return origin", route => {
+  const origin = "https://local-qmaps-preproduction.test.invalid";
+  async function run(configured: boolean) {
+    const from = vi.fn((table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({
+      data: table === "businesses" ? { id: businessId, owner_user_id: userId } : {
+        provider: "stripe", provider_subscription_id: "sub_local_origin_fixture", provider_customer_id: "cus_local_origin_fixture",
+      },
+      error: null,
+    }) }) }) }));
+    const merchant = {
+      auth: { getUser: async () => ({ data: { user: { id: userId } }, error: null }) },
+      from,
+    };
+    const retrieve = vi.fn().mockResolvedValue({
+      id: "sub_local_origin_fixture", customer: "cus_local_origin_fixture", status: "canceled",
+    });
+    const create = vi.fn().mockResolvedValue({ id: "cs_local_origin_fixture", url: "https://stripe.test.invalid/fixture" });
+    const handler = loadHandler(route, merchant, {
+      checkout: { sessions: { create } },
+      billingPortal: { sessions: { create } },
+      subscriptions: { retrieve },
+    }, configured ? { QMAPS_ALLOWED_RETURN_ORIGINS: origin } : {});
+    const reply = await handler(new Request(origin + "/" + route, {
+      method: "POST",
+      headers: { Authorization: "Bearer local-origin-session", "Content-Type": "application/json", origin },
+      body: JSON.stringify({ business_id: businessId, plan: "pro" }),
+    }));
+    return { reply, from, retrieve, create };
+  }
+
+  it("rejects an unconfigured staging origin rather than using the production site", async () => {
+    const { reply, from, retrieve, create } = await run(false);
+
+    expect(reply.status).toBe(400);
+    expect(await reply.json()).toMatchObject({ error: "return_origin_not_allowed" });
+    expect(from).toHaveBeenCalledExactlyOnceWith("businesses");
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("keeps all return URLs on the explicitly configured staging origin", async () => {
+    const { reply, create } = await run(true);
+
+    expect(reply.status).toBe(200);
+    const destinations = route === "create-merchant-checkout-session" ? {
+      success_url: origin + "/merchant/billing?checkout=success",
+      cancel_url: origin + "/merchant/billing/plans?checkout=cancel",
+    } : { return_url: origin + "/merchant/billing" };
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(destinations));
+  });
+});
+
 const recordedStripeSubscription = {
   provider: "stripe", provider_subscription_id: "sub_existing", provider_customer_id: "cus_existing",
 };

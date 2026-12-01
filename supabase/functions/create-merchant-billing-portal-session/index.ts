@@ -72,6 +72,20 @@ Deno.serve(async (req) => {
       });
     }
 
+    const origin = resolveCheckoutReturnOrigin(
+      req.headers.get("origin"),
+      Deno.env.get("QMAPS_ALLOWED_RETURN_ORIGINS"),
+    );
+    if (!origin) {
+      return new Response(
+        JSON.stringify({
+          error: "return_origin_not_allowed",
+          message: "Cette adresse n’est pas autorisée pour la facturation QMAPS.",
+        }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     const { data: sub, error: subscriptionError } = await supabase
       .from("merchant_subscriptions")
       .select("provider_customer_id")
@@ -90,11 +104,6 @@ Deno.serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, { apiVersion: "2024-06-20" });
-    const origin = resolveCheckoutReturnOrigin(
-      req.headers.get("origin"),
-      Deno.env.get("QMAPS_ALLOWED_RETURN_ORIGINS"),
-    );
-
     const portal = await stripe.billingPortal.sessions.create({
       customer: sub.provider_customer_id,
       return_url: `${origin}/merchant/billing`,

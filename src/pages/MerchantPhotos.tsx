@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
-import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Plus, Trash2, Star, Link as LinkIcon, ChevronUp, ChevronDown, Camera } from "lucide-react";
+import { Plus, Trash2, Star, Link as LinkIcon, ChevronUp, ChevronDown, Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
@@ -18,41 +17,78 @@ import {
 } from "@/lib/businessPhotos";
 import type { Tables } from "@/integrations/supabase/types";
 
-const MerchantPhotos = () => {
-  const navigate = useNavigate();
-  const { user } = useAuth();
+type PhotoListing = Pick<Tables<"businesses">, "id" | "photos">;
+const NOT_CONFIRMED = "La mise à jour des photos n’a pas été confirmée.";
+
+const GalleryStatus = ({ children }: { children: React.ReactNode }) => (
+  <div className="min-h-screen bg-background max-w-lg mx-auto">
+    <MerchantPageHeader title="Photos & Vidéos" back={-1} />
+    <div className="text-center py-16 text-muted-foreground">{children}</div>
+  </div>
+);
+
+const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
+  const active = useRef(true);
+  const inFlight = useRef(false);
 
-  const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
+  const [business, setBusiness] = useState<PhotoListing | null>(null);
   const [photos, setPhotos] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [readStatus, setReadStatus] = useState<"loading" | "unavailable" | "ready">("loading");
+  const [retry, setRetry] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [urlDraft, setUrlDraft] = useState("");
 
   useEffect(() => {
-    if (!user) return;
-    supabase
-      .from("businesses")
-      .select("*")
-      .eq("owner_user_id", user.id)
-      .order("name", { ascending: true })
-      .then(({ data, error }) => {
-        if (error) toast({ title: "Erreur", description: error.message, variant: "destructive" });
-        const owned = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(user.id));
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from("businesses")
+          .select("id,photos").eq("owner_user_id", ownerId).order("name", { ascending: true });
+        if (cancelled) return;
+        if (error || !Array.isArray(data)) throw new Error("Gallery unavailable");
+        const owned = chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
         setBusiness(owned);
         setPhotos(dedupePhotoUrls(owned?.photos || []));
-        setLoading(false);
-      });
-  }, [user]);
+        setReadStatus("ready");
+      } catch {
+        if (!cancelled) setReadStatus("unavailable");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [ownerId, retry]);
+
+  const runPhotoAction = async (action: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setSaveError("");
+    try {
+      await action();
+    } catch {
+      if (active.current) setSaveError(NOT_CONFIRMED);
+    } finally {
+      inFlight.current = false;
+      if (active.current) setBusy(false);
+    }
+  };
 
   const persist = async (next: string[]) => {
-    if (!business) return false;
-    setSaving(true);
-    const { error } = await supabase.from("businesses").update({ photos: next }).eq("id", business.id);
-    setSaving(false);
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
+    if (!business || !active.current) return false;
+    const { data, error } = await supabase.from("businesses")
+      .update({ photos: next }).eq("id", business.id).eq("owner_user_id", ownerId)
+      .select("id,photos").single();
+    if (!active.current) return false;
+    if (error || data?.id !== business.id || !Array.isArray(data.photos) || data.photos.length !== next.length
+      || !data.photos.every((photo, index) => photo === next[index])) {
+      setSaveError(NOT_CONFIRMED);
       return false;
     }
     setPhotos(next);
@@ -66,18 +102,21 @@ const MerchantPhotos = () => {
     const ext = file.name.split(".").pop() || "jpg";
     const path = `business-photos/${business.id}/${Date.now()}.${ext}`;
 
-    const { error: uploadErr } = await supabase.storage.from("photos").upload(path, file);
-    if (uploadErr) {
-      toast({ title: "Erreur d'envoi", description: uploadErr.message, variant: "destructive" });
-      return;
-    }
-    const { data: urlData } = supabase.storage.from("photos").getPublicUrl(path);
-    const result = addPhotoUrl(photos, urlData.publicUrl);
-    if (!result.ok) {
-      toast({ title: "Photo déjà ajoutée", variant: "destructive" });
-      return;
-    }
-    if (await persist(result.urls)) toast({ title: "Photo ajoutée!" });
+    await runPhotoAction(async () => {
+      const { error: uploadErr } = await supabase.storage.from("photos").upload(path, file);
+      if (!active.current) return;
+      if (uploadErr) {
+        setSaveError("Impossible de téléverser cette photo.");
+        return;
+      }
+      const { data: urlData } = supabase.storage.from("photos").getPublicUrl(path);
+      const result = addPhotoUrl(photos, urlData.publicUrl);
+      if (!result.ok) {
+        setSaveError("Impossible d’ajouter ce fichier à la galerie.");
+        return;
+      }
+      if (await persist(result.urls)) toast({ title: "Photo ajoutée!" });
+    });
   };
 
   const handleAddByUrl = async () => {
@@ -90,58 +129,66 @@ const MerchantPhotos = () => {
       });
       return;
     }
-    if (await persist(result.urls)) {
-      setUrlDraft("");
-      toast({ title: "Photo ajoutée!" });
-    }
+    await runPhotoAction(async () => {
+      if (await persist(result.urls)) {
+        setUrlDraft("");
+        toast({ title: "Photo ajoutée!" });
+      }
+    });
   };
 
   const handleDelete = async (url: string) => {
     if (!confirm("Supprimer cette photo?")) return;
-    if (await persist(removePhotoUrl(photos, url))) toast({ title: "Photo supprimée" });
+    await runPhotoAction(async () => {
+      if (await persist(removePhotoUrl(photos, url))) toast({ title: "Photo supprimée" });
+    });
   };
 
   const handleSetCover = async (url: string) => {
-    if (await persist(movePhotoToFront(photos, url))) toast({ title: "Photo de couverture mise à jour" });
+    await runPhotoAction(async () => {
+      if (await persist(movePhotoToFront(photos, url))) toast({ title: "Photo de couverture mise à jour" });
+    });
   };
 
   const handleMove = async (i: number, dir: -1 | 1) => {
-    await persist(reorderPhotos(photos, i, i + dir));
+    await runPhotoAction(async () => { await persist(reorderPhotos(photos, i, i + dir)); });
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background max-w-lg mx-auto">
-        <MerchantPageHeader title="Photos & Vidéos" back={-1} />
-        <div className="text-center py-16 text-muted-foreground">Chargement...</div>
-      </div>
-    );
+  if (readStatus === "loading") return <GalleryStatus>Chargement...</GalleryStatus>;
+  if (readStatus === "unavailable") {
+    return <GalleryStatus>
+      <p role="alert">Impossible de charger les photos du commerce.</p>
+      <Button variant="outline" className="mt-3" onClick={() => { setReadStatus("loading"); setRetry(value => value + 1); }}>Réessayer</Button>
+    </GalleryStatus>;
   }
+  if (!business) return <GalleryStatus>Aucune fiche marchande à gérer.</GalleryStatus>;
 
   return (
     <div className="min-h-screen bg-background pb-10 max-w-lg mx-auto">
       <MerchantPageHeader title="Photos & Vidéos" back={-1} />
 
       <div className="px-4 pt-4 space-y-3">
-        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
-        <Button variant="default" className="w-full gap-2 rounded-xl" onClick={() => fileRef.current?.click()} disabled={saving}>
+        <input ref={fileRef} type="file" accept="image/*" disabled={busy} className="hidden" onChange={handleUpload} />
+        <Button variant="default" className="w-full gap-2 rounded-xl" onClick={() => fileRef.current?.click()} disabled={busy}>
           <Plus size={16} /> Téléverser une photo
         </Button>
 
         <div className="flex gap-2">
           <Input
             value={urlDraft}
+            disabled={busy}
             onChange={(e) => setUrlDraft(e.target.value)}
             placeholder="https://… (ajouter par URL)"
             className="flex-1"
           />
-          <Button variant="outline" onClick={handleAddByUrl} disabled={saving || !isValidPhotoUrl(urlDraft)} className="gap-1">
+          <Button variant="outline" onClick={handleAddByUrl} disabled={busy || !isValidPhotoUrl(urlDraft)} className="gap-1">
             <LinkIcon size={14} /> Ajouter
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
           La première photo sert de couverture. Réorganisez avec les flèches ou marquez une photo comme couverture.
         </p>
+        {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
       </div>
 
       <div className="px-4 pt-4">
@@ -166,18 +213,18 @@ const MerchantPhotos = () => {
                 <div className="flex-1 min-w-0">
                   <p className="text-xs text-muted-foreground truncate">{url}</p>
                   <div className="flex items-center gap-1 mt-2 flex-wrap">
-                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => handleMove(i, -1)} disabled={i === 0 || saving} aria-label="Monter">
+                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => handleMove(i, -1)} disabled={i === 0 || busy} aria-label="Monter">
                       <ChevronUp size={14} />
                     </Button>
-                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => handleMove(i, 1)} disabled={i === photos.length - 1 || saving} aria-label="Descendre">
+                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => handleMove(i, 1)} disabled={i === photos.length - 1 || busy} aria-label="Descendre">
                       <ChevronDown size={14} />
                     </Button>
                     {i !== 0 && (
-                      <Button size="sm" variant="outline" className="h-7 px-2 gap-1" onClick={() => handleSetCover(url)} disabled={saving}>
+                      <Button size="sm" variant="outline" className="h-7 px-2 gap-1" onClick={() => handleSetCover(url)} disabled={busy}>
                         <Star size={12} /> Couverture
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => handleDelete(url)} disabled={saving} aria-label="Supprimer">
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => handleDelete(url)} disabled={busy} aria-label="Supprimer">
                       <Trash2 size={14} />
                     </Button>
                   </div>
@@ -189,6 +236,13 @@ const MerchantPhotos = () => {
       </div>
     </div>
   );
+};
+
+const MerchantPhotos = () => {
+  const { user, loading } = useAuth();
+  if (loading) return <GalleryStatus>Chargement...</GalleryStatus>;
+  if (!user) return <GalleryStatus>Connectez-vous pour gérer vos photos.</GalleryStatus>;
+  return <OwnedMerchantPhotos key={user.id} ownerId={user.id} />;
 };
 
 export default MerchantPhotos;
