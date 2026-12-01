@@ -57,6 +57,7 @@ private final class NoNativeRedirect: NSObject, URLSessionTaskDelegate, @uncheck
 final class Session: ObservableObject {
     @Published private(set) var token = Vault.read()
     @Published private var waitlist = GuestWaitlistTracker()
+    @Published private var listingReports = ListingReportTracker()
     private var revision: UInt64 = 0
     var publicPlaceViewer: PublicPlaceViewer { PublicPlaceViewer(token: token, revision: revision) }
     func apply(_ next: String?) throws {
@@ -64,6 +65,7 @@ final class Session: ObservableObject {
         if next != token {
             revision &+= 1
             waitlist = GuestWaitlistTracker()
+            listingReports = ListingReportTracker()
         }
         token = next
     }
@@ -120,8 +122,24 @@ final class Session: ObservableObject {
         }
         waitlist.finish(attempt, viewer: publicPlaceViewer, outcome: outcome)
     }
+    func listingReportPhase(_ key: ListingReportTracker.Key) -> ListingReportTracker.Phase? {
+        listingReports.phase(key, viewer: publicPlaceViewer)
+    }
+    func reopenConfirmedListingReport(_ key: ListingReportTracker.Key) {
+        listingReports.reopenConfirmed(key, viewer: publicPlaceViewer)
+    }
+    func submitReport(_ key: ListingReportTracker.Key, viewer: PublicPlaceViewer, draft: ListingReportDraft) async {
+        guard publicPlaceViewer == viewer, let attempt = listingReports.begin(key, viewer: viewer, draft: draft) else { return }
+        let outcome = await submitListingReport(viewer: attempt.viewer, currentViewer: { self.publicPlaceViewer },
+                                                clearSession: { try self.apply(nil) }) { token in
+            let reply = try await self.postOnce("places/" + attempt.key.placeID + "/report", token: token, body: attempt.draft)
+            return ListingReportOutcome.read(status: reply.status, contentType: reply.mime, data: reply.data,
+                                             declaresBody: reply.declaresBody)
+        }
+        listingReports.finish(attempt, viewer: publicPlaceViewer, outcome: outcome)
+    }
     private func postOnce<Payload: Encodable>(_ path: String, token: String, body: Payload) async throws
-    -> (status: Int, mime: String?, data: Data) {
+    -> (status: Int, mime: String?, data: Data, declaresBody: Bool) {
         var request = URLRequest(url: URL(string: "https://qmaps.ca/api/v1/" + path)!, timeoutInterval: 18)
         request.httpMethod = "POST"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -130,7 +148,9 @@ final class Session: ObservableObject {
         request.httpBody = try JSONEncoder().encode(body)
         let (data, response) = try await URLSession.shared.data(for: request, delegate: NoNativeRedirect())
         guard let http = response as? HTTPURLResponse else { throw APIError.failed("Réponse invalide") }
-        return (http.statusCode, http.value(forHTTPHeaderField: "Content-Type"), data)
+        let declaresBody = http.value(forHTTPHeaderField: "Transfer-Encoding") != nil
+            || (http.value(forHTTPHeaderField: "Content-Length").map { $0 != "0" } ?? false)
+        return (http.statusCode, http.value(forHTTPHeaderField: "Content-Type"), data, declaresBody)
     }
     func directoryPage(_ filters: DirectoryFilters, after: String?) async throws -> DirectoryReply {
         let viewer = token

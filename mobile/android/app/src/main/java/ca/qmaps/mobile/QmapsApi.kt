@@ -112,9 +112,22 @@ class QmapsApi(private val vault: SessionVault) {
             classifyGuestWaitlistReply(strictPostReply(path, bearer, placedDraft.payload()))
         }
 
-    private fun strictPostReply(path: String, bearer: String, payload: JSONObject): MerchantWriteReply =
+    fun submitReport(key: ListingReportKey, details: String, viewer: PublicPlaceViewer): ListingReportOutcome =
+        submitListingReport(key, details, viewer, vault::viewer) { path, bearer, subject, reason ->
+            val payload = JSONObject().put("subject", subject).put("details", reason)
+            classifyListingReportReply(strictPostReply(path, bearer, payload, verifyNoContent = true))
+        }
+
+    private fun strictPostReply(
+        path: String, bearer: String, payload: JSONObject, verifyNoContent: Boolean = false
+    ): MerchantWriteReply =
         withResponse(path, bearer, "POST", payload, streamBody = true) { conn ->
             val status = conn.responseCode
+            if (status == 204 && verifyNoContent) {
+                check(conn.getHeaderField("Transfer-Encoding") == null)
+                check(conn.getHeaderField("Content-Length")?.trim()?.let { it == "0" } != false)
+                check(conn.inputStream.use { it.read() == -1 })
+            }
             val response = when (status) {
                 201 -> conn.inputStream
                 in 400..499 -> conn.errorStream
