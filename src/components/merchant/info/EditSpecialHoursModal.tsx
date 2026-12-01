@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -19,15 +19,9 @@ import type { Tables } from "@/integrations/supabase/types";
 interface Props {
   open: boolean;
   onClose: () => void;
-  business: Tables<"businesses">;
+  business: Pick<Tables<"businesses">, "id" | "special_hours">;
   onSaved: () => void;
 }
-
-const HOURS_OPTIONS = Array.from({ length: 24 * 2 }, (_, i) => {
-  const h = Math.floor(i / 2).toString().padStart(2, "0");
-  const m = i % 2 === 0 ? "00" : "30";
-  return `${h}:${m}`;
-});
 
 const todayKey = () => formatDateKey(new Date());
 
@@ -150,11 +144,11 @@ const EditSpecialHoursModal = ({ open, onClose, business, onSaved }: Props) => {
       <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="font-heading text-xl font-bold">Heures spéciales</DialogTitle>
+          <DialogDescription>
+            Définissez des horaires pour des jours fériés ou des évènements. Ils remplacent les heures hebdomadaires
+            uniquement pour ces dates.
+          </DialogDescription>
         </DialogHeader>
-        <p className="text-sm text-muted-foreground mb-3">
-          Définissez des horaires pour des jours fériés ou des évènements. Ils remplacent les heures hebdomadaires
-          uniquement pour ces dates.
-        </p>
 
         <div className="flex gap-2 mb-4">
           <Input
@@ -200,24 +194,32 @@ const EditSpecialHoursModal = ({ open, onClose, business, onSaved }: Props) => {
                       {day.blocks.map((b, idx) => (
                         <div key={idx} className="flex gap-2 items-end">
                           <div className="flex-1">
-                            <label className="text-[11px] text-muted-foreground">De</label>
-                            <select
+                            <label htmlFor={`special-hour-${date}-${idx}-open`} className="text-[11px] text-muted-foreground">De</label>
+                            <Input
+                              id={`special-hour-${date}-${idx}-open`}
+                              aria-label={`Ouverture ${date}, plage ${idx + 1}`}
+                              type="time"
+                              step={60}
                               value={b.open}
+                              disabled={saving}
                               onChange={(e) => updateBlock(date, idx, { open: e.target.value })}
-                              className="w-full rounded-lg border border-input bg-background px-2 py-1.5 text-sm"
-                            >
-                              {HOURS_OPTIONS.map((h) => <option key={h} value={h}>{h}</option>)}
-                            </select>
+                              className="h-9 text-sm"
+                            />
                           </div>
                           <div className="flex-1">
-                            <label className="text-[11px] text-muted-foreground">À{b.close < b.open ? " (lendemain)" : ""}</label>
-                            <select
+                            <label htmlFor={`special-hour-${date}-${idx}-close`} className="text-[11px] text-muted-foreground">
+                              À{b.open && b.close && b.close < b.open ? " (lendemain)" : ""}
+                            </label>
+                            <Input
+                              id={`special-hour-${date}-${idx}-close`}
+                              aria-label={`Fermeture ${date}, plage ${idx + 1}`}
+                              type="time"
+                              step={60}
                               value={b.close}
+                              disabled={saving}
                               onChange={(e) => updateBlock(date, idx, { close: e.target.value })}
-                              className="w-full rounded-lg border border-input bg-background px-2 py-1.5 text-sm"
-                            >
-                              {HOURS_OPTIONS.map((h) => <option key={h} value={h}>{h}</option>)}
-                            </select>
+                              className="h-9 text-sm"
+                            />
                           </div>
                           {day.blocks.length > 1 && (
                             <button

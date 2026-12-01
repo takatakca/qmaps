@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Plus, Trash2, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -21,15 +22,9 @@ import type { Tables } from "@/integrations/supabase/types";
 interface Props {
   open: boolean;
   onClose: () => void;
-  business: Tables<"businesses">;
+  business: Pick<Tables<"businesses">, "id" | "hours_json">;
   onSaved: () => void;
 }
-
-const HOURS_OPTIONS = Array.from({ length: 24 * 2 }, (_, i) => {
-  const h = Math.floor(i / 2).toString().padStart(2, "0");
-  const m = i % 2 === 0 ? "00" : "30";
-  return `${h}:${m}`;
-});
 
 const EditHoursModal = ({ open, onClose, business, onSaved }: Props) => {
   const { toast } = useToast();
@@ -120,10 +115,10 @@ const EditHoursModal = ({ open, onClose, business, onSaved }: Props) => {
       <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="font-heading text-xl font-bold">Heures d'ouverture</DialogTitle>
+          <DialogDescription>
+            Définissez vos heures hebdomadaires. Vous pouvez ajouter une seconde plage par jour pour les pauses.
+          </DialogDescription>
         </DialogHeader>
-        <p className="text-sm text-muted-foreground mb-2">
-          Définissez vos heures hebdomadaires. Vous pouvez ajouter une seconde plage par jour pour les pauses.
-        </p>
 
         <div className="space-y-5">
           {DAYS.map((d) => {
@@ -148,24 +143,32 @@ const EditHoursModal = ({ open, onClose, business, onSaved }: Props) => {
                     {day.blocks.map((b, idx) => (
                       <div key={idx} className="flex gap-2 items-end">
                         <div className="flex-1">
-                          <label className="text-[11px] text-muted-foreground">De</label>
-                          <select
+                          <label htmlFor={`weekly-hour-${d}-${idx}-open`} className="text-[11px] text-muted-foreground">De</label>
+                          <Input
+                            id={`weekly-hour-${d}-${idx}-open`}
+                            aria-label={`Ouverture ${DAY_LABELS_FR[d]}, plage ${idx + 1}`}
+                            type="time"
+                            step={60}
                             value={b.open}
+                            disabled={saving}
                             onChange={(e) => updateBlock(d, idx, { open: e.target.value })}
-                            className="w-full rounded-lg border border-input bg-background px-2 py-1.5 text-sm"
-                          >
-                            {HOURS_OPTIONS.map((h) => <option key={h} value={h}>{h}</option>)}
-                          </select>
+                            className="h-9 text-sm"
+                          />
                         </div>
                         <div className="flex-1">
-                          <label className="text-[11px] text-muted-foreground">À{b.close < b.open ? " (lendemain)" : ""}</label>
-                          <select
+                          <label htmlFor={`weekly-hour-${d}-${idx}-close`} className="text-[11px] text-muted-foreground">
+                            À{b.open && b.close && b.close < b.open ? " (lendemain)" : ""}
+                          </label>
+                          <Input
+                            id={`weekly-hour-${d}-${idx}-close`}
+                            aria-label={`Fermeture ${DAY_LABELS_FR[d]}, plage ${idx + 1}`}
+                            type="time"
+                            step={60}
                             value={b.close}
+                            disabled={saving}
                             onChange={(e) => updateBlock(d, idx, { close: e.target.value })}
-                            className="w-full rounded-lg border border-input bg-background px-2 py-1.5 text-sm"
-                          >
-                            {HOURS_OPTIONS.map((h) => <option key={h} value={h}>{h}</option>)}
-                          </select>
+                            className="h-9 text-sm"
+                          />
                         </div>
                         {day.blocks.length > 1 && (
                           <button

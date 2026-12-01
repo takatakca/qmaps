@@ -6,7 +6,9 @@ import { Badge } from "@/components/ui/badge";
 import { CheckCircle2, XCircle, AlertCircle, ExternalLink, FileText } from "lucide-react";
 import {
   LAUNCH_CHECK_GROUPS,
+  PWA_ASSETS,
   computeEnvStates,
+  matchesLaunchAsset,
   type LaunchCheckItem,
   type LaunchCheckState,
 } from "@/lib/launchChecks";
@@ -49,7 +51,9 @@ const CheckCard = ({
             <StatusIcon state={state} />
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm">{it.label}</span>
+                {it.id.startsWith("legal:") && it.path ? (
+                  <a className="text-sm underline" href={it.path} target="_blank" rel="noopener noreferrer">{it.label}</a>
+                ) : <span className="text-sm">{it.label}</span>}
                 <StatusBadge state={state} />
               </div>
               {it.detail && (
@@ -63,12 +67,13 @@ const CheckCard = ({
   </Card>
 );
 
-const checkUrl = async (path: string): Promise<LaunchCheckState> => {
+const checkAsset = async (asset: (typeof PWA_ASSETS)[number], signal: AbortSignal): Promise<LaunchCheckState> => {
   try {
-    const res = await fetch(path, { method: "GET", cache: "no-store" });
-    return res.ok ? "ok" : "fail";
+    const res = await fetch(asset.path, { method: "GET", cache: "no-store", credentials: "omit", redirect: "error", signal });
+    if (res.status !== 200 || res.redirected) return "fail";
+    return matchesLaunchAsset(asset.id, res.headers.get("Content-Type"), await res.text()) ? "ok" : "fail";
   } catch {
-    return "fail";
+    return "unknown";
   }
 };
 
@@ -88,18 +93,10 @@ const AdminLaunchStatus = () => {
   );
 
   useEffect(() => {
-    void (async () => {
-      const next: Record<string, LaunchCheckState> = {};
-      for (const group of LAUNCH_CHECK_GROUPS) {
-        if (group.id !== "pwa" && group.id !== "legal") continue;
-        for (const item of group.items) {
-          if (item.path) {
-            next[item.id] = await checkUrl(item.path);
-          }
-        }
-      }
-      setRuntimeStates(next);
-    })();
+    const controller = new AbortController();
+    void Promise.all(PWA_ASSETS.map(async asset => [asset.id, await checkAsset(asset, controller.signal)] as const))
+      .then(entries => { if (!controller.signal.aborted) setRuntimeStates(Object.fromEntries(entries)); });
+    return () => controller.abort();
   }, []);
 
   const states: Record<string, LaunchCheckState> = {

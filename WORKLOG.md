@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-confirm-profile-and-launch | 145 tests ciblés réussis | confirmer la sauvegarde du nom sous le bon compte | préserver la saisie et relire une écriture incertaine sans la rejouer
+
+2026-12-01 | Codex | codex/qmaps-confirm-profile-and-launch | 145 tests ciblés réussis | afficher et enregistrer exactement les minutes des horaires hebdomadaires et exceptionnels | vérifier les deux éditeurs sans modifier d’horaire réel
+
+2026-12-01 | Codex | codex/qmaps-confirm-profile-and-launch | 145 tests ciblés réussis | distinguer les ressources de lancement valides d’une page de repli | vérifier les trois formats sur les deux domaines, garder la lecture légale manuelle
+
+2026-12-01 | Codex | codex/qmaps-confirm-profile-and-launch | 145 tests ciblés réussis | conserver les dates reçues sur l’article unique lors d’une annulation Stripe Basil | vérifier les événements simulés, sans paiement ni appel Stripe
+
 2026-12-01 | Codex | codex/qmaps-launch-account-actions | 79 tests ciblés réussis | distinguer connexion, panne et liste de notifications vide chez le client | vérifier le retour à la page et le reçu de lecture avant tout changement d’affichage
 
 2026-12-01 | Codex | codex/qmaps-launch-account-actions | 79 tests ciblés réussis | ne pas proposer de nouvelle fiche ou afficher le mauvais compte lors d’une panne du catalogue marchand | relire les commerces sans écriture

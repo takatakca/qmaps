@@ -25,7 +25,7 @@ export interface LaunchCheckItem {
   label: string;
   /** Default state when no runtime signal is available. */
   defaultState: LaunchCheckState;
-  /** Optional path/URL the item refers to (used by the UI to fetch). */
+  /** Optional path for an automatic asset check or for manual inspection. */
   path?: string;
   /** Optional helper text shown under the row. */
   detail?: string;
@@ -51,6 +51,33 @@ export const PWA_ASSETS = [
   { id: "sitemap", label: "sitemap.xml", path: "/sitemap.xml" },
 ] as const;
 
+type PwaAssetId = (typeof PWA_ASSETS)[number]["id"];
+const SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9";
+
+export function matchesLaunchAsset(asset: PwaAssetId, contentType: string | null, body: string): boolean {
+  const type = contentType?.split(";")[0].trim().toLowerCase();
+  if (asset === "manifest") {
+    if (type !== "application/manifest+json" && type !== "application/json") return false;
+    try {
+      const value = JSON.parse(body);
+      return typeof value?.name === "string" && !!value.name.trim() &&
+        typeof value.start_url === "string" && !!value.start_url.trim() &&
+        Array.isArray(value.icons) && value.icons.some(icon => typeof icon?.src === "string" && !!icon.src.trim());
+    } catch {
+      return false;
+    }
+  }
+  if (asset === "robots") {
+    return type === "text/plain" && !body.trimStart().startsWith("<") && /^[\t ]*user-agent[\t ]*:[\t ]*[^#\s]/im.test(body);
+  }
+  if (type !== "application/xml" && type !== "text/xml") return false;
+  const root = new DOMParser().parseFromString(body, "application/xml").documentElement;
+  if (root?.namespaceURI !== SITEMAP_NS || (root.localName !== "urlset" && root.localName !== "sitemapindex")) return false;
+  const entry = root.localName === "urlset" ? "url" : "sitemap";
+  return [...root.children].some(child => child.namespaceURI === SITEMAP_NS && child.localName === entry &&
+    [...child.children].some(node => node.namespaceURI === SITEMAP_NS && node.localName === "loc" && !!node.textContent?.trim()));
+}
+
 const pwaGroup: LaunchCheckGroup = {
   id: "pwa",
   title: "PWA & SEO",
@@ -69,7 +96,7 @@ const legalGroup: LaunchCheckGroup = {
     id: `legal:${r}`,
     label: r,
     path: r,
-    defaultState: "unknown",
+    defaultState: "manual",
   })),
 };
 
