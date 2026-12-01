@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -24,36 +24,77 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_evidence_url: "L'URL de preuve doit commencer par http(s)://",
 };
 
-const ClaimBusinessModal = ({ businessId, businessName, open, onOpenChange }: ClaimBusinessModalProps) => {
-  const { user } = useAuth();
+type ClaimViewer = { id: string; email?: string };
+type ReadState = "checking" | "ready" | "pending" | "failed";
+const receiptFields = "id,business_id,user_id,status";
+
+function isPendingClaim(row: { id: string; business_id: string; user_id: string; status: string } | null,
+  place: string, viewer: string) {
+  return Boolean(row && typeof row.id === "string" && row.id.trim()
+    && row.business_id === place && row.user_id === viewer && row.status === "pending");
+}
+
+const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<ClaimBusinessModalProps, "open"> & {
+  viewer: ClaimViewer | null;
+}) => {
   const navigate = useNavigate();
   const { toast } = useToast();
 
   const [contactName, setContactName] = useState("");
-  const [email, setEmail] = useState(user?.email || "");
+  const [email, setEmail] = useState(viewer?.email || "");
   const [phone, setPhone] = useState("");
   const [message, setMessage] = useState("");
   const [evidenceUrl, setEvidenceUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [pendingExisting, setPendingExisting] = useState(false);
+  const [readState, setReadState] = useState<ReadState>(viewer ? "checking" : "ready");
+  const [attempt, setAttempt] = useState(0);
+  const [submissionError, setSubmissionError] = useState("");
+  const [mustVerify, setMustVerify] = useState(false);
+  const inFlight = useRef(false);
+  const mounted = useRef(false);
+  const viewerId = viewer?.id;
 
   useEffect(() => {
-    if (!open || !user) return;
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!viewerId) return;
+    const request = new AbortController();
     void (async () => {
-      const { data } = await supabase
-        .from("business_claim_requests")
-        .select("id")
-        .eq("business_id", businessId)
-        .eq("user_id", user.id)
-        .eq("status", "pending")
-        .limit(1)
-        .maybeSingle();
-      setPendingExisting(!!data);
+      try {
+        const { data, error } = await supabase
+          .from("business_claim_requests")
+          .select(receiptFields)
+          .eq("business_id", businessId)
+          .eq("user_id", viewerId)
+          .eq("status", "pending")
+          .limit(1)
+          .abortSignal(request.signal)
+          .maybeSingle();
+        if (request.signal.aborted) return;
+        if (error || (data !== null && !isPendingClaim(data, businessId, viewerId))) {
+          setReadState("failed");
+          return;
+        }
+        setReadState(data === null ? "ready" : "pending");
+        setMustVerify(false);
+      } catch {
+        if (!request.signal.aborted) setReadState("failed");
+      }
     })();
-  }, [open, user, businessId]);
+    return () => request.abort();
+  }, [attempt, viewerId, businessId]);
+
+  function verifyStatus() {
+    setReadState("checking");
+    setAttempt(value => value + 1);
+  }
 
   const handleSubmit = async () => {
-    if (!user) {
+    if (inFlight.current || readState !== "ready" || mustVerify) return;
+    if (!viewerId) {
       onOpenChange(false);
       navigate("/auth");
       return;
@@ -70,26 +111,35 @@ const ClaimBusinessModal = ({ businessId, businessName, open, onOpenChange }: Cl
       return;
     }
 
+    inFlight.current = true;
     setSubmitting(true);
-    const { error } = await supabase.from("business_claim_requests").insert({
-      business_id: businessId,
-      user_id: user.id,
-      status: "pending",
-      ...result.data,
-    });
-    setSubmitting(false);
+    setSubmissionError("");
+    try {
+      const { data, error } = await supabase.from("business_claim_requests").insert({
+        business_id: businessId,
+        user_id: viewerId,
+        status: "pending",
+        ...result.data,
+      }).select(receiptFields).single();
+      if (!mounted.current) return;
+      if (error || !isPendingClaim(data, businessId, viewerId)) throw new Error("Unconfirmed claim");
 
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-      return;
+      setReadState("pending");
+      toast({ title: "Demande envoyée", description: "Notre équipe vérifiera votre demande." });
+      onOpenChange(false);
+    } catch {
+      if (mounted.current) {
+        setSubmissionError("L’envoi n’a pas été confirmé. Votre saisie est conservée.");
+        setMustVerify(true);
+      }
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setSubmitting(false);
     }
-    toast({ title: "Demande envoyée", description: "Notre équipe vérifiera votre demande." });
-    setPendingExisting(true);
-    onOpenChange(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={next => { if (next || !inFlight.current) onOpenChange(next); }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -100,35 +150,44 @@ const ClaimBusinessModal = ({ businessId, businessName, open, onOpenChange }: Cl
           </DialogDescription>
         </DialogHeader>
 
-        {pendingExisting ? (
-          <p className="text-sm text-muted-foreground py-4">
+        {readState === "checking" ? (
+          <p role="status" className="text-sm">Vérification de votre demande…</p>
+        ) : readState === "failed" ? (
+          <div className="space-y-2">
+            <p role="alert" className="text-sm">Impossible de vérifier votre demande de revendication.</p>
+            <Button type="button" variant="outline" onClick={verifyStatus}>Réessayer</Button>
+          </div>
+        ) : readState === "pending" ? (
+          <p role="status" className="text-sm text-muted-foreground py-4">
             Votre demande de revendication est en cours de vérification.
           </p>
         ) : (
           <div className="space-y-3">
             <div>
               <label className="text-xs text-muted-foreground">Votre nom *</label>
-              <Input value={contactName} maxLength={100} onChange={(e) => setContactName(e.target.value)} />
+              <Input value={contactName} disabled={submitting} maxLength={100} onChange={(e) => setContactName(e.target.value)} />
             </div>
             <div>
               <label className="text-xs text-muted-foreground">Courriel professionnel *</label>
-              <Input type="email" value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} />
+              <Input type="email" value={email} disabled={submitting} maxLength={254} onChange={(e) => setEmail(e.target.value)} />
             </div>
             <div>
               <label className="text-xs text-muted-foreground">Téléphone</label>
-              <Input value={phone} maxLength={30} onChange={(e) => setPhone(e.target.value)} />
+              <Input value={phone} disabled={submitting} maxLength={30} onChange={(e) => setPhone(e.target.value)} />
             </div>
             <div>
               <label className="text-xs text-muted-foreground">URL de preuve (facture, site officiel…)</label>
-              <Input value={evidenceUrl} maxLength={500} onChange={(e) => setEvidenceUrl(e.target.value)} placeholder="https://…" />
+              <Input value={evidenceUrl} disabled={submitting} maxLength={500} onChange={(e) => setEvidenceUrl(e.target.value)} placeholder="https://…" />
             </div>
             <div>
               <label className="text-xs text-muted-foreground">Message</label>
-              <Textarea value={message} rows={3} maxLength={500} onChange={(e) => setMessage(e.target.value)} placeholder="Expliquez votre lien avec le commerce…" />
+              <Textarea value={message} disabled={submitting} rows={3} maxLength={500} onChange={(e) => setMessage(e.target.value)} placeholder="Expliquez votre lien avec le commerce…" />
             </div>
+            {submissionError && <p role="alert" className="text-sm">{submissionError}</p>}
+            {mustVerify && <Button type="button" variant="outline" onClick={verifyStatus}>Vérifier le statut</Button>}
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>Annuler</Button>
-              <Button onClick={handleSubmit} disabled={submitting}>
+              <Button type="button" onClick={handleSubmit} disabled={submitting || mustVerify}>
                 {submitting && <Loader2 size={14} className="animate-spin mr-2" />}
                 Envoyer la demande
               </Button>
@@ -138,6 +197,11 @@ const ClaimBusinessModal = ({ businessId, businessName, open, onOpenChange }: Cl
       </DialogContent>
     </Dialog>
   );
+};
+
+const ClaimBusinessModal = ({ open, ...props }: ClaimBusinessModalProps) => {
+  const { user } = useAuth();
+  return open ? <ClaimDialog key={JSON.stringify([props.businessId, user?.id])} viewer={user ?? null} {...props} /> : null;
 };
 
 export default ClaimBusinessModal;
