@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-auth-confirmation-and-launch | done, 143 tests ciblés | confirmer la session classique et conserver le courriel entre formulaires | vérifier les retours client, l’inscription à confirmer et les erreurs sans compte réel
+
+2026-12-01 | Codex | codex/qmaps-auth-confirmation-and-launch | done, 143 tests ciblés | confirmer le logo et les points forts exacts avant d’annoncer le succès | préserver la saisie sous le compte et la fiche édités
+
+2026-12-01 | Codex | codex/qmaps-auth-confirmation-and-launch | done, 143 tests ciblés | retrouver un ancien profil admin par UUID via les colonnes déjà autorisées | confirmer la lecture sans courriel en PostgreSQL jetable
+
+2026-12-01 | Codex | codex/qmaps-auth-confirmation-and-launch | done, 143 tests ciblés | distinguer panne Auth et session expirée pour Checkout et le portail | vérifier le 503 sans déclencher de session Stripe
+
 2026-12-01 | Codex | codex/qmaps-review-history-and-launch | done, 155 tests ciblés | offrir la connexion et distinguer une panne de lecture des avis d’une vraie liste vide | vérifier les deux sites et un seul affichage par avis, même sans fiche
 
 2026-12-01 | Codex | codex/qmaps-review-history-and-launch | done, 155 tests ciblés | confirmer la fiche et l’ordre exacts des photos avant d’annoncer la sauvegarde | relancer le GET seul et conserver la saisie si le reçu manque

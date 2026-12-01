@@ -100,6 +100,38 @@ describe("merchant Stripe sessions", () => {
 describe.each([
   "create-merchant-checkout-session",
   "create-merchant-billing-portal-session",
+] as const)("%s Auth service checks", route => {
+  it.each([
+    { label: "Auth network failure", authError: { status: 0 }, status: 503, code: "auth_unavailable" },
+    { label: "Auth server failure", authError: { status: 503 }, status: 503, code: "auth_unavailable" },
+    { label: "Auth rate limit", authError: { status: 429 }, status: 503, code: "auth_unavailable" },
+    { label: "expired access token", authError: { status: 401 }, status: 401, code: "unauthorized" },
+  ])("handles $label without confirming identity or creating a session", async fixture => {
+    const getUser = vi.fn().mockResolvedValue({ data: { user: null }, error: fixture.authError });
+    const from = vi.fn();
+    const create = vi.fn();
+    const handler = loadHandler(route, { auth: { getUser }, from }, {
+      checkout: { sessions: { create } },
+      billingPortal: { sessions: { create } },
+    });
+
+    const response = await handler(new Request("https://local-qmaps.test.invalid/" + route, {
+      method: "POST",
+      headers: { Authorization: "Bearer local-session-token", "Content-Type": "application/json" },
+      body: JSON.stringify({ business_id: businessId, plan: "pro" }),
+    }));
+
+    expect(response.status).toBe(fixture.status);
+    expect(await response.json()).toMatchObject({ error: fixture.code });
+    expect(getUser).toHaveBeenCalledExactlyOnceWith("local-session-token");
+    expect(from).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe.each([
+  "create-merchant-checkout-session",
+  "create-merchant-billing-portal-session",
 ] as const)("%s ownership checks", route => {
   it.each([
     { label: "ownership read unavailable", data: null, error: { code: "57P01", message: "Temporary database failure" }, status: 500, code: "internal_error" },
