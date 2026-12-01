@@ -47,6 +47,13 @@ enum Vault {
     }
 }
 
+private final class NoMerchantPlaceRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 @MainActor
 final class Session: ObservableObject {
     @Published private(set) var token = Vault.read()
@@ -62,6 +69,21 @@ final class Session: ObservableObject {
         return try await readPublicPlace(currentViewer: { self.publicPlaceViewer },
                                          clearSession: { try self.apply(nil) }) { viewer in
             try await self.requestForViewer("places/" + id, requestToken: viewer)
+        }
+    }
+    func createMerchantPlace(_ attempt: MerchantPlaceCreationGate.Attempt) async -> MerchantPlaceCreationResponse {
+        await submitMerchantPlace(attempt, currentViewer: { self.publicPlaceViewer },
+                                  clearSession: { try self.apply(nil) }) { token in
+            var request = URLRequest(url: URL(string: "https://qmaps.ca/api/v1/places")!, timeoutInterval: 18)
+            request.httpMethod = "POST"
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.httpBody = try JSONEncoder().encode(attempt.draft.body)
+            let (data, response) = try await URLSession.shared.data(for: request, delegate: NoMerchantPlaceRedirect())
+            guard let http = response as? HTTPURLResponse else { return .unconfirmed }
+            return MerchantPlaceCreationResponse.read(status: http.statusCode,
+                contentType: http.value(forHTTPHeaderField: "Content-Type"), data: data, submitted: attempt.draft)
         }
     }
     func directoryPage(_ filters: DirectoryFilters, after: String?) async throws -> DirectoryReply {

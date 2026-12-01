@@ -9,7 +9,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.View
 import android.widget.*
 import org.json.JSONArray
@@ -27,6 +29,8 @@ class MainActivity : Activity() {
     private var pending = false
     private var search = ""
     private var searchCity = ""
+    private val merchantCreation = MerchantPlaceCreation()
+    private var merchantFormChanged: ((MerchantPlaceOutcome) -> Unit)? = null
     private sealed interface AccountEntry {
         data object Ordinary : AccountEntry
         data class AwaitingReceipt(val handle: String) : AccountEntry
@@ -56,13 +60,13 @@ class MainActivity : Activity() {
         text=title; isAllCaps=false; setTextColor(blue)
         setOnClickListener { if(availableWhileLoading || !pending) fn() }
     }
-    private fun input(hintText:String, secret:Boolean=false) = EditText(this).apply {
+    private fun input(hintText:String, secret:Boolean=false, target: LinearLayout = content) = EditText(this).apply {
         hint=hintText; isSingleLine=true; contentDescription=hintText
         if(secret) inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        content.addView(this)
+        target.addView(this)
     }
     private fun shell(title:String) {
-        epoch++; pending=false
+        epoch++; pending=false; merchantFormChanged=null
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(249,250,252)) }
         root.setOnApplyWindowInsetsListener { v,i -> v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i }
         val header=label("QMAPS",26f,true).apply { setTextColor(Color.WHITE);setBackgroundColor(navy);setPadding(dp(20),dp(12),dp(20),dp(12)) }
@@ -403,9 +407,11 @@ class MainActivity : Activity() {
         content.addView(action("Remplacer le mot de passe") { submit(AccountOperation.RECOVER, recovery.text.toString()) })
     }
     private fun merchant() {
-        run({api.request("me/publication-terms")}) { result ->
+        val viewer = vault.viewer()
+        run({api.requestForViewer("me/publication-terms", viewer.token)}) { result ->
+            if (vault.viewer() != viewer) return@run
             val rules=result as JSONObject
-            if (rules.getBoolean("accepted")) merchantForm() else {
+            if (rules.getBoolean("accepted")) merchantForm(viewer) else {
                 content.addView(label("Pour publier, vous devez accepter les conditions de QMAPS."))
                 content.addView(action("Lire les conditions de publication") {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://qmaps.ca/terms")))
@@ -416,23 +422,141 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun merchantForm() {
-        val name=input("Nom du commerce");val city=input("Ville");val address=input("Adresse")
-        content.addView(action("Créer ma fiche"){
-            val data=JSONObject().put("name",name.text.toString()).put("city",city.text.toString()).put("address",address.text.toString())
-            run({api.request("places","POST",data)}){show("Commerce")}
-        })
-        run({api.request("me/places")}) { result ->
-            val rows=result as JSONArray
-            for(i in 0 until rows.length()) {
-                val row=rows.getJSONObject(i)
-                content.addView(label(row.getString("name"),20f,true))
-                val title=input("Titre de l’actualité");val message=input("Texte de l’actualité")
-                content.addView(action("Publier l’actualité"){
-                    val data=JSONObject().put("title",title.text.toString()).put("body",message.text.toString())
-                    run({api.request("places/"+row.getString("id")+"/posts","POST",data)}){status.text="Actualité publiée"}
-                })
+    private fun merchantForm(viewer: PublicPlaceViewer) {
+        val ticket = epoch
+        merchantCreation.attach(viewer)
+        val name = input("Nom du commerce")
+        val city = input("Ville")
+        val address = input("Adresse")
+        val note = label("", 14f).also(content::addView)
+        var reading = false
+        var readFailed = false
+        var rendering = false
+        lateinit var refresh: () -> Unit
+        lateinit var render: () -> Unit
+
+        fun current() = !isDestroyed && ticket == epoch && vault.viewer() == viewer
+
+        val create = action("Créer ma fiche") {
+            if (!current()) return@action
+            val attempt = merchantCreation.begin(viewer) ?: return@action
+            render()
+            worker.submit {
+                val result = api.createMerchantPlace(attempt.draft, attempt.viewer)
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    if (result is MerchantPlaceOutcome.SessionRejected) {
+                        val guest = clearExpiredMerchantPlaceSession(attempt.viewer, result, vault::viewer, vault::clearIfCurrent)
+                        if (guest != null) {
+                            merchantCreation.attach(guest)
+                            show("Compte")
+                            status.text = result.message
+                        } else {
+                            merchantCreation.finish(vault.viewer(), attempt, MerchantPlaceOutcome.ViewerChanged)
+                        }
+                        return@runOnUiThread
+                    }
+                    if (merchantCreation.finish(vault.viewer(), attempt, result)) {
+                        merchantFormChanged?.invoke(result)
+                    }
+                }
+            }
+        }.also(content::addView)
+        val reload = action("Actualiser mes commerces") { refresh() }.also(content::addView)
+        val reviewed = action("J’ai vérifié mes commerces") {
+            if (current() && !reading) {
+                merchantCreation.acknowledgeReview(viewer)
+                render()
+            }
+        }.also(content::addView)
+        val owned = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also(content::addView)
+
+        render = {
+            val state = merchantCreation.outcome
+            val draft = merchantCreation.draft
+            rendering = true
+            listOf(name to draft.name, city to draft.city, address to draft.address).forEach { (field, value) ->
+                if (field.text.toString() != value) field.setText(value)
+                field.isEnabled = !merchantCreation.sending
+            }
+            rendering = false
+            create.isEnabled = merchantCreation.canSubmit
+            reload.text = if (state == MerchantPlaceOutcome.Unconfirmed) "Vérifier mes commerces" else "Actualiser mes commerces"
+            reload.visibility = if (state == MerchantPlaceOutcome.Unconfirmed || readFailed || merchantCreation.requiresRefresh) View.VISIBLE else View.GONE
+            reload.isEnabled = !reading && !merchantCreation.sending
+            reviewed.visibility = if (state == MerchantPlaceOutcome.Unconfirmed && merchantCreation.checkedAfterUnconfirmed) View.VISIBLE else View.GONE
+            reviewed.isEnabled = !reading
+            val confirmation = when {
+                merchantCreation.sending -> "Création en cours…"
+                state is MerchantPlaceOutcome.Confirmed -> "Fiche créée."
+                state is MerchantPlaceOutcome.Rejected -> state.message
+                state == MerchantPlaceOutcome.Unconfirmed ->
+                    "Création non confirmée. La fiche existe peut-être déjà. Vérifiez vos commerces avant une nouvelle tentative."
+                else -> ""
+            }
+            val listStatus = when {
+                reading -> "Lecture de vos commerces…"
+                readFailed -> "Impossible d’actualiser vos commerces."
+                else -> ""
+            }
+            note.text = listOf(confirmation, listStatus).filter(String::isNotEmpty).joinToString("\n")
+        }
+
+        refresh = refresh@{
+            if (!current() || reading || merchantCreation.sending) return@refresh
+            val requested = merchantCreation.outcome
+            reading = true
+            readFailed = false
+            render()
+            worker.submit {
+                val result = runCatching {
+                    check(vault.viewer() == viewer)
+                    val rows = api.requestForViewer("me/places", viewer.token) as JSONArray
+                    (0 until rows.length()).map { i ->
+                        val row = rows.getJSONObject(i)
+                        row.getString("id") to row.getString("name")
+                    }
+                }
+                runOnUiThread {
+                    if (!current()) return@runOnUiThread
+                    reading = false
+                    result.onSuccess { places ->
+                        if (!merchantCreation.acceptOwnedList(viewer, requested, places.map { it.first })) {
+                            readFailed = true
+                            render()
+                            return@runOnUiThread
+                        }
+                        owned.removeAllViews()
+                        for ((id, placeName) in places) {
+                            owned.addView(label(placeName,20f,true))
+                            val title=input("Titre de l’actualité", target=owned)
+                            val message=input("Texte de l’actualité", target=owned)
+                            owned.addView(action("Publier l’actualité"){
+                                val data=JSONObject().put("title",title.text.toString()).put("body",message.text.toString())
+                                run({api.request("places/$id/posts","POST",data)}){status.text="Actualité publiée"}
+                            })
+                        }
+                    }.onFailure { readFailed = true }
+                    render()
+                }
             }
         }
+
+        val updates = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (rendering) return
+                merchantCreation.edit(viewer, MerchantPlaceDraft(name.text.toString(), city.text.toString(), address.text.toString()))
+                render()
+            }
+        }
+        listOf(name, city, address).forEach { it.addTextChangedListener(updates) }
+        merchantFormChanged = { result ->
+            render()
+            if (result is MerchantPlaceOutcome.Confirmed) refresh()
+        }
+        render()
+        refresh()
     }
 }

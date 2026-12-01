@@ -142,40 +142,104 @@ struct MerchantView: View {
     @State private var name = ""
     @State private var city = ""
     @State private var address = ""
-    @State private var message = ""
-    @State private var working = false
+    @State private var readMessage = ""
+    @State private var readTicket = 0
+    @State private var creation = MerchantPlaceCreationGate()
+
+    private var draft: MerchantPlaceDraft { MerchantPlaceDraft(name: name, city: city, address: address) }
     var body: some View {
         Form {
             if session.token == nil { Text("Connectez-vous dans Compte pour accéder à votre espace commerçant.") }
-            else if let rules, !rules.accepted {
-                Link("Lire les conditions de publication", destination:URL(string:"https://qmaps.ca/terms")!)
-                Button("J’accepte les conditions de publication") { Task {
-                    do {
-                        let _:PublisherTerms = try await session.request("me/publication-terms",method:"PUT",body:["version":rules.version])
-                        await reload()
-                    } catch {message=error.localizedDescription}
-                } }
-            } else if rules?.accepted == true {
-                Section("Créer ma fiche") {
-                    TextField("Nom du commerce",text:$name); TextField("Ville",text:$city); TextField("Adresse",text:$address)
-                    Button("Créer ma fiche") { Task { await create() } }.disabled(working)
+            else if creation.viewer == session.publicPlaceViewer {
+                if let rules, !rules.accepted {
+                    Link("Lire les conditions de publication", destination:URL(string:"https://qmaps.ca/terms")!)
+                    Button("J’accepte les conditions de publication") { Task {
+                        let viewer = session.publicPlaceViewer
+                        do {
+                            let _: PublisherTerms = try await session.request("me/publication-terms", method:"PUT", body:["version":rules.version])
+                            await reload(viewer)
+                        } catch {
+                            if viewer == session.publicPlaceViewer { readMessage = error.localizedDescription }
+                        }
+                    } }
+                } else if rules?.accepted == true {
+                    Section("Créer ma fiche") {
+                        Group {
+                            TextField("Nom du commerce", text: $name); TextField("Ville", text: $city); TextField("Adresse", text: $address)
+                        }.disabled(creation.sending)
+                        Button("Créer ma fiche") {
+                            let submitted = draft, viewer = session.publicPlaceViewer
+                            Task { await create(submitted, viewer: viewer) }
+                        }
+                            .disabled(creation.sending || creation.awaitingVerification || !draft.complete)
+                    }
+                    Section("Mes commerces") {
+                        ForEach(owned) { place in NavigationLink(place.name) { PublishView(place: place) } }
+                    }
+                } else if readMessage.isEmpty {
+                    ProgressView()
                 }
-                Section("Mes commerces") {
-                    ForEach(owned) { place in NavigationLink(place.name) { PublishView(place: place) } }
+                if creation.awaitingVerification {
+                    Text("La création n’a pas été confirmée. Votre saisie est conservée.")
+                    Button("Vérifier mes commerces") { Task {
+                        let viewer = session.publicPlaceViewer
+                        let read = await reload(viewer)
+                        creation.recordOwnedRead(read, viewer: viewer)
+                    } }
+                    if creation.reviewedOwnedList {
+                        Button("Continuer après vérification") { creation.continueAfterReview() }
+                    }
+                }
+                if case .outcome(.confirmed) = creation.phase { Text("Fiche créée") }
+                if case .outcome(.rejected(let message)) = creation.phase { Text(message) }
+                if !readMessage.isEmpty {
+                    Text(readMessage)
+                    Button("Actualiser mes commerces") { Task { await reload(session.publicPlaceViewer) } }
                 }
             }
-            if !message.isEmpty { Text(message) }
-        }.navigationTitle("Commerce").task(id:session.token) { await reload() }
+        }.navigationTitle("Commerce").task(id: session.publicPlaceViewer) {
+            let viewer = session.publicPlaceViewer
+            if creation.useViewer(viewer) {
+                owned = []; rules = nil; readMessage = ""; name = ""; city = ""; address = ""
+            }
+            await reload(viewer)
+        }
     }
-    @MainActor private func reload() async {
-        guard session.token != nil else {owned=[]; rules=nil; return}
-        do { rules = try await session.request("me/publication-terms"); owned = try await session.request("me/places") } catch { message=error.localizedDescription }
+
+    @discardableResult @MainActor private func reload(_ viewer: PublicPlaceViewer) async -> Bool {
+        guard viewer == session.publicPlaceViewer, viewer.token != nil else { return false }
+        readTicket += 1
+        let ticket = readTicket
+        do {
+            let terms: PublisherTerms = try await session.request("me/publication-terms")
+            guard viewer == session.publicPlaceViewer, ticket == readTicket else { return false }
+            rules = terms
+            let places: [Place] = try await session.request("me/places")
+            guard viewer == session.publicPlaceViewer, ticket == readTicket else { return false }
+            owned = places
+            if case .outcome(.confirmed(let receipt)) = creation.phase,
+               !places.contains(where: { $0.id == receipt.id }) {
+                readMessage = "La fiche créée n’apparaît pas encore dans la liste. Actualisez-la sans renvoyer la création."
+            } else {
+                readMessage = ""
+            }
+            return true
+        } catch {
+            if viewer == session.publicPlaceViewer, ticket == readTicket { readMessage = error.localizedDescription }
+            return false
+        }
     }
-    @MainActor private func create() async {
-        working=true; defer {working=false}
-        do { let _:Empty = try await session.request("places",method:"POST",body:["name":name,"city":city,"address":address])
-            name="";city="";address="";message="Fiche créée";await reload()
-        } catch {message=error.localizedDescription}
+
+    @MainActor private func create(_ submitted: MerchantPlaceDraft, viewer: PublicPlaceViewer) async {
+        guard rules?.accepted == true, viewer == session.publicPlaceViewer,
+              let attempt = creation.begin(submitted, viewer: viewer) else { return }
+        let response = await session.createMerchantPlace(attempt)
+        guard creation.finish(attempt, viewer: session.publicPlaceViewer, response: response) else { return }
+        if case .confirmed = response {
+            if draft == attempt.draft { name = ""; city = ""; address = "" }
+            // Refresh is read-only. Its failure must not cancel the receipt.
+            await reload(attempt.viewer)
+        }
     }
 }
 struct PublishView: View {
