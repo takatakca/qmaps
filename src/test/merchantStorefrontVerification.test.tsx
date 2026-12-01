@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MerchantMarketplace from "@/pages/MerchantMarketplace";
 import MerchantPhotos from "@/pages/MerchantPhotos";
+import MerchantHighlights from "@/pages/MerchantHighlights";
+import MerchantMore from "@/pages/MerchantMore";
 
 const fake = vi.hoisted(() => ({ owner: { id: "pro-de-recette" }, fetch: vi.fn(), toast: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.owner, loading: false }) }));
@@ -23,8 +25,10 @@ const listing = {
   photos: [], amenities: [], is_claimed: false, image_url: "https://photos.invalid/couverture-initiale.jpg",
 };
 const newCoverPath = "https://test.invalid/storage/v1/object/public/photos/business-covers/";
+const logoUrl = "https://photos.invalid/logo-commerce.png";
 let claimed: boolean;
 let readBusinesses: (owner: string) => Response | Promise<Response>;
+let readLogo: (id: string) => Response;
 let coverReply: (image: string) => Response | Promise<Response>;
 let host: HTMLDivElement;
 let root: Root;
@@ -36,6 +40,7 @@ beforeEach(() => {
   claimed = false;
   fake.owner = { id: listing.owner_user_id };
   readBusinesses = () => Response.json([{ ...listing, is_claimed: claimed }]);
+  readLogo = () => Response.json({ logo_url: logoUrl, profile_highlights: [] });
   coverReply = image => Response.json({ ...listing, image_url: image });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -54,6 +59,7 @@ beforeEach(() => {
     expect(options.method).toBe("GET");
     if (url.pathname === "/rest/v1/businesses") {
       expect(url.searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
+      if (url.searchParams.get("select") === "logo_url,profile_highlights") return readLogo(url.searchParams.get("id") ?? "");
       return readBusinesses(fake.owner.id);
     }
     return Response.json([]);
@@ -71,13 +77,15 @@ function CurrentLocation() {
   return <output aria-label="Adresse de recette">{pathname + search}</output>;
 }
 
-async function show(waitForListing = true) {
+async function show(waitForListing = true, start = "/merchant/marketplace") {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter initialEntries={["/merchant/marketplace"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[start]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <CurrentLocation />
       <Routes>
         <Route path="/merchant/marketplace" element={<MerchantMarketplace />} />
         <Route path="/merchant/photos" element={<MerchantPhotos />} />
+        <Route path="/merchant/highlights" element={<MerchantHighlights />} />
+        <Route path="/merchant/more" element={<MerchantMore />} />
         <Route path="*" element={null} />
       </Routes>
     </MemoryRouter>
@@ -117,6 +125,74 @@ it("ouvre l’onglet marchand qui affiche réellement les avis", async () => {
   await clickButton("Voir les avis");
   expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\?tab=reviews$/);
   expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+async function clickStorefrontLogo() {
+  const label = [...host.querySelectorAll("span")].find(element => element.textContent?.trim() === "Ajouter logo");
+  const button = label?.closest("button");
+  expect(button).toBeEnabled();
+  await act(async () => button?.click());
+}
+
+it("ouvre le véritable éditeur de logo sur la fiche affichée dans la Vitrine", async () => {
+  await show();
+  readBusinesses = () => Response.json([{ ...listing, id: "autre-commerce" }, listing]);
+  readLogo = id => {
+    expect(id).toBe(`eq.${listing.id}`);
+    return Response.json({ logo_url: logoUrl, profile_highlights: [] });
+  };
+  await clickStorefrontLogo();
+  expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/highlights$/);
+  await vi.waitFor(() => expect(host.querySelector('input[type="url"]')).toHaveValue(logoUrl));
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it("n’ouvre aucun formulaire de logo pour une autre fiche si la fiche ciblée n’est plus au catalogue", async () => {
+  await show();
+  readBusinesses = () => Response.json([{ ...listing, id: "autre-commerce" }]);
+  await clickStorefrontLogo();
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Cette fiche n’est plus disponible."));
+  expect(host.querySelector('input[type="url"]')).toBeNull();
+  expect(fake.fetch.mock.calls.some(([input]) => new URL(String(input)).searchParams.get("select") === "logo_url,profile_highlights")).toBe(false);
+});
+
+it("garde le raccourci du logo lié au compte qui a ouvert la fiche", async () => {
+  await show();
+  await clickStorefrontLogo();
+  await vi.waitFor(() => expect(host.querySelector('input[type="url"]')).toHaveValue(logoUrl));
+  const reads = fake.fetch.mock.calls.length;
+  fake.owner = { id: "autre-pro" };
+  await show(false);
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Cette fiche n’est plus disponible.");
+  expect(host.querySelector('input[type="url"]')).toBeNull();
+  expect(fake.fetch.mock.calls).toHaveLength(reads);
+});
+
+it("ouvre aussi le véritable éditeur de logo depuis le menu Plus", async () => {
+  await show(false, "/merchant/more");
+  await clickButton("Logo");
+  expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/highlights$/);
+  await vi.waitFor(() => expect(host.querySelector('input[type="url"]')).toHaveValue(logoUrl));
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it("affiche le logo HTTPS enregistré et revient à l’initiale si l’image ne charge pas", async () => {
+  readBusinesses = () => Response.json([{ ...listing, logo_url: logoUrl }]);
+  await show();
+  const logo = host.querySelector(`img[src="${logoUrl}"]`);
+  expect(logo).not.toBeNull();
+  await act(async () => logo!.dispatchEvent(new Event("error")));
+  expect(host.querySelector(`img[src="${logoUrl}"]`)).toBeNull();
+  expect(host.querySelector('[aria-label="Logo du commerce"]')).toHaveTextContent(/^C$/);
+  expect(coverImage()).toHaveAttribute("src", listing.image_url);
+});
+
+it("affiche l’initiale sans charger un logo HTTP", async () => {
+  readBusinesses = () => Response.json([{ ...listing, logo_url: "http://photos.invalid/logo.png" }]);
+  await show();
+  const preview = host.querySelector('[aria-label="Logo du commerce"]');
+  expect(preview).toHaveTextContent(/^C$/);
+  expect(preview?.querySelector("img")).toBeNull();
 });
 
 it.each(["Ajouter photo", "plus de la galerie", "Voir tout →"])("ouvre la galerie confirmée du même commerce depuis %s sans écrire", async control => {

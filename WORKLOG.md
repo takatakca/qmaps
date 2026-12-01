@@ -1,3 +1,9 @@
+2026-12-01 | Codex | codex/qmaps-launch-storefront-and-filters | done, recette marchande avec deux fiches | ouvrir depuis la Vitrine le vrai éditeur de logo du commerce affiché | garder les autres médias et éviter toute écriture à l’ouverture
+
+2026-12-01 | Codex | codex/qmaps-launch-storefront-and-filters | done, recette admin avec retours tardifs | isoler les changements de filtre dans les annonces admin | une réponse tardive ne remplace pas la file active
+
+2026-12-01 | Codex | codex/qmaps-launch-storefront-and-filters | done, tests de repères classiques | afficher une adresse sans proposer un itinéraire invalide sur les fiches classiques | conserver cartes et itinéraires pour les coordonnées confirmées
+
 2026-12-01 | Codex | codex/qmaps-launch-browser-ci | done, tests ciblés et reprise Chromium | isoler une réponse illisible du bloc Avis sur la fiche publique | relire seulement les avis et garder la fiche visible
 
 2026-12-01 | Codex | codex/qmaps-launch-browser-ci | done, navigateur réel sur build local | rejouer les parcours publics dans Chromium sur le build de la CI | garder la recette locale distincte des vérifications en ligne
