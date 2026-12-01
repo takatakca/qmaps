@@ -12,6 +12,7 @@ import {
 } from "@/lib/businessHours";
 import { STATUS_LABELS, type BusinessStatus } from "@/lib/businessStatus";
 import { attributesToDisplayLabels } from "@/lib/businessAttributes";
+import { publicListingDirections } from "@/lib/publicListingDirections";
 
 interface BusinessInfoTabProps {
   attributes?: unknown;
@@ -30,8 +31,8 @@ interface BusinessInfoTabProps {
   paymentMethods?: string[] | null;
   languages?: string[] | null;
   accessibility?: string[] | null;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 const Section = ({ title, items }: { title: string; items: string[] }) =>
@@ -77,7 +78,8 @@ const BusinessInfoTab = ({
   const structuredAmenities = attributesToDisplayLabels({ attributes, amenities });
   const amenityItems = structuredAmenities.length > 0 ? structuredAmenities : amenities ?? [];
   const fullAddress = `${address}\n${city}${region ? `, ${region}` : ""}${postalCode ? ` ${postalCode}` : ""}`;
-  const mapUrl = `https://maps.google.com/maps?q=${latitude},${longitude}&z=15&output=embed`;
+  const directionsUrl = publicListingDirections(latitude, longitude);
+  const mapUrl = directionsUrl ? `https://maps.google.com/maps?q=${latitude},${longitude}&z=15&output=embed` : null;
   const week = parseWeeklyHours(hoursJson);
   const special = parseSpecialHours(specialHours);
   const now = new Date();
@@ -174,15 +176,17 @@ const BusinessInfoTab = ({
       )}
 
       {/* Map */}
-      <div className="mt-4 rounded-xl overflow-hidden border border-border">
-        <iframe
-          src={mapUrl}
-          className="w-full h-40"
-          loading="lazy"
-          title="Carte"
-          style={{ border: 0 }}
-        />
-      </div>
+      {mapUrl && (
+        <div className="mt-4 rounded-xl overflow-hidden border border-border">
+          <iframe
+            src={mapUrl}
+            className="w-full h-40"
+            loading="lazy"
+            title="Carte"
+            style={{ border: 0 }}
+          />
+        </div>
+      )}
 
       {/* Address */}
       <div className="py-4">
@@ -190,16 +194,21 @@ const BusinessInfoTab = ({
       </div>
 
       {/* Get directions */}
-      <div className="flex items-center justify-between py-3 border-t border-border">
-        <span className="text-sm font-semibold text-foreground">Obtenir l'itinéraire</span>
+      {directionsUrl ? (
         <a
-          href={`https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`}
+          className="flex items-center justify-between gap-2 py-3 border-t border-border text-sm font-semibold text-foreground hover:underline"
+          href={directionsUrl}
           target="_blank"
           rel="noopener noreferrer"
         >
-          <MapPin size={18} className="text-muted-foreground" />
+          Obtenir l'itinéraire
+          <MapPin size={18} className="text-muted-foreground" aria-hidden="true" />
         </a>
-      </div>
+      ) : (
+        <p className="py-3 border-t border-border text-sm text-muted-foreground">
+          Carte et itinéraire indisponibles pour ce commerce.
+        </p>
+      )}
 
       {/* Suggest edit */}
       <Button variant="outline" className="w-full rounded-full gap-2 mt-2">

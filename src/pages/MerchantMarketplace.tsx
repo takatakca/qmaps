@@ -16,13 +16,14 @@ import EditAmenitiesModal from "@/components/merchant/info/EditAmenitiesModal";
 import EditStatusModal from "@/components/merchant/info/EditStatusModal";
 import {
   Camera, MapPin, Phone, Globe, Clock, ChevronRight, Pencil, Plus, Loader2,
-  Star, Lock, Sparkles, Image as ImageIcon, BarChart3, HelpCircle,
+  Star, Lock, Image as ImageIcon, BarChart3, HelpCircle,
   ClipboardCheck, CheckCircle2, Highlighter, MonitorPlay,
   ShieldBan, Link2, ExternalLink
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { readBusinessStatus, STATUS_LABELS } from "@/lib/businessStatus";
+import { publicContentUrl } from "@/lib/businessContent";
 import type { Tables } from "@/integrations/supabase/types";
 
 const MerchantMarketplace = () => {
@@ -38,6 +39,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
   const { toast } = useToast();
   const coverRef = useRef<HTMLInputElement>(null);
   const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
   const [categories, setCategories] = useState<Tables<"categories">[]>([]);
   const [loading, setLoading] = useState(true);
   const [readFailed, setReadFailed] = useState(false);
@@ -117,6 +119,11 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
     navigate("/merchant/photos", { state: { merchantGallery: { ownerId: user.id, businessId: business.id } } });
   };
 
+  const openLogoEditor = () => {
+    if (business?.owner_user_id !== user.id) return;
+    navigate("/merchant/highlights", { state: { merchantLogo: { ownerId: user.id, businessId: business.id } } });
+  };
+
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.currentTarget;
     const file = input.files?.[0];
@@ -181,6 +188,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
 
   const dayNamesFr = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
   const claimConfirmed = business.is_claimed === true;
+  const logo = publicContentUrl(business.logo_url);
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
@@ -205,9 +213,12 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
           >
             {uploadingCover ? <Loader2 size={16} className="animate-spin text-muted-foreground" /> : <Camera size={16} className="text-foreground" />}
           </button>
-          {/* Business logo placeholder */}
-          <div className="absolute top-3 left-3 w-10 h-10 rounded-full bg-card/80 border border-border flex items-center justify-center">
-            <span className="text-xs font-bold text-foreground">{business.name.charAt(0)}</span>
+          <div role="img" aria-label="Logo du commerce" className="absolute top-3 left-3 w-10 h-10 rounded-full bg-card/80 border border-border flex items-center justify-center overflow-hidden">
+            {logo && logo !== failedLogo ? (
+              <img src={logo} alt="" className="w-full h-full object-contain" onError={() => setFailedLogo(logo)} />
+            ) : (
+              <span className="text-xs font-bold text-foreground">{business.name.charAt(0)}</span>
+            )}
           </div>
         </div>
         {/* Business info overlay */}
@@ -243,10 +254,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
           </div>
           <span className="text-xs text-foreground font-medium">Voir les avis</span>
         </button>
-        <button onClick={() => navigate("/merchant/optimization")} className="flex flex-col items-center gap-1.5 relative">
-          <span className="absolute -top-1 right-0 bg-primary text-primary-foreground text-[9px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-0.5">
-            <Sparkles size={8} /> Upgrade
-          </span>
+        <button type="button" onClick={openLogoEditor} className="flex flex-col items-center gap-1.5">
           <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
             <ImageIcon size={20} className="text-foreground" />
           </div>

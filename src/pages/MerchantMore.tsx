@@ -136,7 +136,7 @@ const MerchantMore = () => {
             <MenuItem icon={Link2} label="QMAPS Connect" onClick={() => navigate("/merchant/connect")} />
             <MenuItem icon={PhoneCall} label="Appel à l'action" onClick={() => navigate("/merchant/cta")} />
             <MenuItem icon={Award} label="Points forts de l'entreprise" onClick={() => navigate("/merchant/highlights")} />
-            <MenuItem icon={Image} label="Logo" onClick={() => navigate("/merchant/photos")} />
+            <MenuItem icon={Image} label="Logo" onClick={() => navigate("/merchant/highlights")} />
             <MenuItem icon={Play} label="Diaporama" locked onClick={() => navigate("/merchant/upgrade")} />
             <MenuItem icon={ShieldOff} label="Supprimer les pubs concurrentes" locked onClick={() => navigate("/merchant/upgrade")} />
             <MenuItem icon={Package} label="Grouper & Économiser" arrow onClick={() => navigate("/merchant/upgrade")} />

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import OwnedBusinessPanel from "@/components/merchant/OwnedBusinessPanel";
 import { highlights } from "@/lib/profileHighlights";
@@ -143,8 +143,9 @@ function ProfileEditor({
   );
 }
 export default function MerchantHighlights() {
+  const state = useLocation().state as { merchantLogo?: { ownerId?: unknown; businessId?: unknown } } | null;
   return (
-    <OwnedBusinessPanel title="Logo et points forts">
+    <OwnedBusinessPanel title="Logo et points forts" target={state?.merchantLogo}>
       {(businessId, userId) => (
         <ProfileEditor businessId={businessId} userId={userId} />
       )}

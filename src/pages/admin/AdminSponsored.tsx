@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
@@ -48,36 +48,51 @@ interface Row {
 
 const canApproveCampaign = (row: Row) => !!row.business && isSponsoredDraftPlacement(row.placement);
 
+type CampaignFilter = SponsoredStatus | "all";
+type CampaignScope = { filter: CampaignFilter; attempt: number };
+type CampaignRead = { scope: CampaignScope; rows: Row[] | null };
+
 const AdminSponsored = () => {
   const { user } = useAuth();
-  const [rows, setRows] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<SponsoredStatus | "all">("pending_review");
-  const [notes, setNotes] = useState<Record<string, string>>({});
+  return user ? <SponsoredForModerator key={user.id} reviewer={user.id} /> : <AdminLayout title="Sponsorisé">{null}</AdminLayout>;
+};
 
-  const fetchRows = async () => {
-    setLoading(true);
-    let query = supabase
-      .from("sponsored_campaigns")
-      .select(`*, business:businesses(id, name, city)`)
-      .order("created_at", { ascending: false })
-      .limit(100);
-    if (filter !== "all") query = query.eq("status", filter);
-    const { data } = await query;
-    setRows(
-      (data ?? []).flatMap((row) => {
-        if (!isSponsoredStatus(row.status) || !isSponsoredPlacement(row.placement)) return [];
-        // Campaign moderation may still be required when the related listing is not readable.
-        return [{ ...row, status: row.status, placement: row.placement, business: row.business ?? null }];
-      }),
-    );
-    setLoading(false);
-  };
+function SponsoredForModerator({ reviewer }: { reviewer: string }) {
+  const [filter, setFilter] = useState<CampaignFilter>("pending_review");
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<CampaignRead | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const active = useRef(false);
+  const scope = useMemo<CampaignScope>(() => ({ filter, attempt }), [filter, attempt]);
+  const current = read?.scope === scope ? read : null;
 
   useEffect(() => {
-    void fetchRows();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter]);
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        let query = supabase.from("sponsored_campaigns").select(`*, business:businesses(id, name, city)`)
+          .order("created_at", { ascending: false }).limit(100);
+        if (scope.filter !== "all") query = query.eq("status", scope.filter);
+        const { data, error } = await query;
+        if (cancelled) return;
+        if (error || !Array.isArray(data)) throw new Error("Liste des campagnes non confirmée");
+        const rows = data.flatMap((row) => {
+          if (!isSponsoredStatus(row.status) || !isSponsoredPlacement(row.placement)) return [];
+          // Campaign moderation may still be required when the related listing is not readable.
+          return [{ ...row, status: row.status, placement: row.placement, business: row.business ?? null }];
+        });
+        setRead({ scope, rows });
+      } catch {
+        if (!cancelled) setRead({ scope, rows: null });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [scope]);
 
   const updateStatus = async (row: Row, status: SponsoredStatus) => {
     if (status === "approved" && !canApproveCampaign(row)) return;
@@ -100,7 +115,7 @@ const AdminSponsored = () => {
     } = {
       status,
       reviewed_at: new Date().toISOString(),
-      reviewed_by: user?.id ?? null,
+      reviewed_by: reviewer,
     };
     if (status === "rejected") patch.admin_note = rejectionNote;
     else if (draftNote) patch.admin_note = draftNote;
@@ -114,6 +129,7 @@ const AdminSponsored = () => {
       if (error) throw new Error(error.message);
       if (!data) throw new Error("La campagne n’a pas été modifiée.");
     } catch (error) {
+      if (!active.current) return;
       toast({
         title: "Impossible de modifier la campagne",
         description: error instanceof Error ? error.message : "Veuillez réessayer.",
@@ -121,8 +137,9 @@ const AdminSponsored = () => {
       });
       return;
     }
+    if (!active.current) return;
     toast({ title: `Campagne ${SPONSORED_STATUS_LABELS[status].toLowerCase()}` });
-    await fetchRows();
+    setAttempt(value => value + 1);
   };
 
   const FILTERS: (SponsoredStatus | "all")[] = [
@@ -150,13 +167,18 @@ const AdminSponsored = () => {
           ))}
         </div>
 
-        {loading ? (
-          <p className="text-sm text-muted-foreground">Chargement...</p>
-        ) : rows.length === 0 ? (
+        {!current ? (
+          <p role="status" className="text-sm text-muted-foreground">Chargement...</p>
+        ) : current.rows === null ? (
+          <div className="space-y-2">
+            <p role="alert">Impossible de charger les campagnes.</p>
+            <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>Réessayer</Button>
+          </div>
+        ) : current.rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">Aucune campagne.</p>
         ) : (
           <div className="space-y-3">
-            {rows.map((r) => (
+            {current.rows.map((r) => (
               <div key={r.id} className="bg-card border border-border rounded-lg p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -250,7 +272,7 @@ const AdminSponsored = () => {
       </div>
     </AdminLayout>
   );
-};
+}
 
 const CampaignMetricsRow = ({ campaignId }: { campaignId: string }) => {
   const m = useSponsoredCampaignMetrics(campaignId, "30d");
