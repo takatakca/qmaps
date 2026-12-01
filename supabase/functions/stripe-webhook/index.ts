@@ -169,22 +169,22 @@ Deno.serve(async (req) => {
     switch (event.type) {
       case "checkout.session.completed": {
         const session = event.data.object as Stripe.Checkout.Session;
-        businessId =
-          (session.metadata?.business_id as string) ||
-          (session.client_reference_id as string) ||
-          null;
-        userId = (session.metadata?.user_id as string) || null;
-        plan = (session.metadata?.plan as string) || null;
-        if (businessId && userId && plan && session.subscription) {
-          const subId =
-            typeof session.subscription === "string"
-              ? session.subscription
-              : session.subscription.id;
-          const sub = await retrieveSubscription(subId);
-          // A delayed Checkout describes the original purchase, not the current entitlement.
-          // Keep the original plan in the receipt, but apply the current verified subscription.
-          subscription = subscriptionState(sub, verifiedSubscriptionPlan(sub, subId, businessId, userId));
+        businessId = session.metadata?.business_id || null;
+        userId = session.metadata?.user_id || null;
+        plan = session.metadata?.plan || null;
+        // Other Stripe Checkouts can have a client reference too. Only use it
+        // as a legacy business ID when QMAPS's user and plan metadata are present.
+        if (!businessId && (!userId || !plan)) break;
+        businessId ??= session.client_reference_id || null;
+        const subId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+        if (!businessId || !userId || !plan || !subId) {
+          // Do not turn an incomplete QMAPS Checkout into a permanent receipt.
+          throw new Error("Incomplete QMAPS Checkout subscription target");
         }
+        const sub = await retrieveSubscription(subId);
+        // A delayed Checkout describes the original purchase, not the current entitlement.
+        // Keep the original plan in the receipt, but apply the current verified subscription.
+        subscription = subscriptionState(sub, verifiedSubscriptionPlan(sub, subId, businessId, userId));
         break;
       }
       case "customer.subscription.created":

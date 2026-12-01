@@ -16,7 +16,7 @@ export default function OwnedBusinessPanel({
   children,
 }: {
   title: string;
-  children: (businessId: string, userId: string) => React.ReactNode;
+  children: (businessId: string, userId: string, businessActive: boolean) => React.ReactNode;
 }) {
   const { user } = useAuth();
   const userId = user?.id;
@@ -76,7 +76,7 @@ export default function OwnedBusinessPanel({
               <p className="text-sm">Cette fiche est en brouillon.</p>
             )}
             <div key={userId + business.id}>
-              {children(business.id, userId)}
+              {children(business.id, userId, business.is_active === true)}
             </div>
           </>
         )}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -10,6 +10,14 @@ import { Check, X, Loader2, ExternalLink } from "lucide-react";
 import { buildAdminAuditLogPayload } from "@/lib/adminAudit";
 import { errorMessage } from "@/lib/errors";
 import { buildOwnerTransferRequest } from "@/lib/ownerTransfers";
+
+interface ClaimBusiness {
+  id: string;
+  name: string;
+  city: string | null;
+  is_claimed: boolean;
+  owner_user_id: string | null;
+}
 
 interface ClaimRequestRow {
   id: string;
@@ -24,8 +32,14 @@ interface ClaimRequestRow {
   admin_note: string | null;
   reviewed_at: string | null;
   created_at: string;
-  business?: { name: string; city: string | null; is_claimed: boolean; owner_user_id: string | null } | null;
+  business?: ClaimBusiness | null;
 }
+
+const BUSINESS_FIELDS = "id,name,city,is_claimed,owner_user_id";
+const confirmedBusiness = (value: ClaimBusiness | null | undefined, id: string): value is ClaimBusiness =>
+  value?.id === id && typeof value.is_claimed === "boolean" &&
+  (value.owner_user_id === null || (typeof value.owner_user_id === "string" && value.owner_user_id.length > 0));
+const claimBusiness = (row: ClaimRequestRow) => confirmedBusiness(row.business, row.business_id) ? row.business : null;
 
 const STATUS_LABEL: Record<string, string> = {
   pending: "En attente",
@@ -41,24 +55,44 @@ const AdminClaims = () => {
   const [filter, setFilter] = useState<"pending" | "approved" | "rejected" | "all">("pending");
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [working, setWorking] = useState<string | null>(null);
+  const [readingBusiness, setReadingBusiness] = useState<Record<string, boolean>>({});
+  const contextReads = useRef(new Set<string>());
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     let q = supabase
       .from("business_claim_requests")
-      .select("*, business:business_id(name,city,is_claimed,owner_user_id)")
+      .select(`*, business:business_id(${BUSINESS_FIELDS})`)
       .order("created_at", { ascending: false })
       .limit(100);
     if (filter !== "all") q = q.eq("status", filter);
     const { data } = await q;
     setRows((data as ClaimRequestRow[]) ?? []);
     setLoading(false);
+  }, [filter]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const recheckBusiness = async (row: ClaimRequestRow) => {
+    if (!user || contextReads.current.has(row.id)) return;
+    contextReads.current.add(row.id);
+    setReadingBusiness(current => ({ ...current, [row.id]: true }));
+    try {
+      const { data, error } = await supabase.from("businesses").select(BUSINESS_FIELDS)
+        .eq("id", row.business_id).maybeSingle();
+      if (error || !confirmedBusiness(data, row.business_id)) throw new Error("Fiche non vérifiée");
+      setRows(current => current.map(item => item.id === row.id && item.business_id === row.business_id ? { ...item, business: data } : item));
+    } catch {
+      toast({ title: "Fiche non vérifiée", description: "La fiche associée ne peut pas être confirmée.", variant: "destructive" });
+    } finally {
+      contextReads.current.delete(row.id);
+      setReadingBusiness(({ [row.id]: _finished, ...current }) => current);
+    }
   };
 
-  useEffect(() => { void load(); }, [filter]);
-
   const decide = async (row: ClaimRequestRow, decision: "approved" | "rejected") => {
-    if (!user) return;
+    const business = claimBusiness(row);
+    if (!user || (decision === "approved" && !business)) return;
     if (!confirm(decision === "approved" ? "Approuver cette revendication?" : "Rejeter cette revendication?")) return;
 
     setWorking(row.id);
@@ -83,8 +117,8 @@ const AdminClaims = () => {
     let transferred = false;
     let transferRequested = false;
 
-    if (decision === "approved" && row.business) {
-      const existingOwner = row.business.owner_user_id;
+    if (decision === "approved" && business) {
+      const existingOwner = business.owner_user_id;
       if (!existingOwner || existingOwner === row.user_id) {
         const update: Record<string, unknown> = { is_claimed: true };
         if (!existingOwner) update.owner_user_id = row.user_id;
@@ -186,13 +220,14 @@ const AdminClaims = () => {
         <p className="text-muted-foreground">Aucune demande.</p>
       ) : (
         <div className="space-y-3">
-          {rows.map((row) => (
-            <Card key={row.id} className="p-4 space-y-2">
+          {rows.map((row) => {
+            const business = claimBusiness(row);
+            return <Card key={row.id} className="p-4 space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold text-foreground">{row.business?.name ?? row.business_id}</p>
+                  <p className="font-semibold text-foreground">{business?.name ?? row.business_id}</p>
                   <p className="text-xs text-muted-foreground">
-                    {row.business?.city ?? ""} · {new Date(row.created_at).toLocaleDateString("fr-CA")}
+                    {business?.city ?? ""} · {new Date(row.created_at).toLocaleDateString("fr-CA")}
                   </p>
                 </div>
                 <span className="text-[10px] uppercase font-bold px-2 py-1 rounded-full bg-secondary text-secondary-foreground">
@@ -214,6 +249,15 @@ const AdminClaims = () => {
 
               {row.status === "pending" ? (
                 <>
+                  {!business && (
+                    <div className="space-y-2">
+                      <p className="text-sm text-muted-foreground">Fiche non vérifiée. L’approbation est indisponible.</p>
+                      <Button type="button" size="sm" variant="outline" disabled={working === row.id || readingBusiness[row.id]}
+                        onClick={() => void recheckBusiness(row)}>
+                        {readingBusiness[row.id] ? "Lecture en cours…" : "Relire la fiche"}
+                      </Button>
+                    </div>
+                  )}
                   <Textarea
                     value={notes[row.id] ?? ""}
                     onChange={(e) => setNotes({ ...notes, [row.id]: e.target.value })}
@@ -226,7 +270,7 @@ const AdminClaims = () => {
                       {working === row.id ? <Loader2 size={12} className="animate-spin mr-1" /> : <X size={12} className="mr-1" />}
                       Rejeter
                     </Button>
-                    <Button size="sm" onClick={() => decide(row, "approved")} disabled={working === row.id}>
+                    <Button size="sm" onClick={() => decide(row, "approved")} disabled={working === row.id || !business}>
                       {working === row.id ? <Loader2 size={12} className="animate-spin mr-1" /> : <Check size={12} className="mr-1" />}
                       Approuver
                     </Button>
@@ -235,8 +279,8 @@ const AdminClaims = () => {
               ) : row.admin_note ? (
                 <p className="text-xs text-muted-foreground border-t pt-2">Note: {row.admin_note}</p>
               ) : null}
-            </Card>
-          ))}
+            </Card>;
+          })}
         </div>
       )}
     </AdminLayout>

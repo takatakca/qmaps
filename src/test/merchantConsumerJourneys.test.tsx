@@ -28,6 +28,7 @@ let stored: BusinessContent[];
 let refuse: boolean;
 let failList: boolean;
 let failListAfterWrite: boolean;
+let activeBusiness: boolean;
 let replaceReceipt: ((row: BusinessContent) => unknown) | undefined;
 const button = (label: string) =>
   Array.from(host.querySelectorAll("button")).find(
@@ -46,6 +47,7 @@ beforeEach(() => {
   refuse = false;
   failList = false;
   failListAfterWrite = false;
+  activeBusiness = true;
   replaceReceipt = undefined;
   db.fetch
     .mockReset()
@@ -57,7 +59,7 @@ beforeEach(() => {
           headers: { "content-type": "application/json" },
         });
       if (url.pathname.endsWith("/businesses"))
-        return json([{ id: "shop", name: "Commerce démo", is_active: true }]);
+        return json([{ id: "shop", name: "Commerce démo", is_active: activeBusiness }]);
       if (!url.pathname.endsWith("/business_content"))
         throw new Error("Unexpected endpoint");
       if (init.method === "POST") {
@@ -80,7 +82,7 @@ beforeEach(() => {
       const rows = stored.filter(
         (r) =>
           "eq." + r.kind === url.searchParams.get("kind") &&
-          (!url.searchParams.has("is_published") || r.is_published),
+          (!url.searchParams.has("is_published") || (r.is_published && activeBusiness)),
       );
       return json(rows);
     });
@@ -112,10 +114,11 @@ async function input(el: HTMLInputElement, value: string) {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-async function showForm() {
-  await render(<MerchantContentEditor kind="action" />);
-  await vi.waitFor(() => expect(button("Créer le bouton")).toBeDefined());
-  await click(button("Créer le bouton")!);
+async function showForm(kind: "action" | "post" = "action") {
+  await render(<MerchantContentEditor kind={kind} />);
+  const create = kind === "action" ? "Créer le bouton" : "Créer une publication";
+  await vi.waitFor(() => expect(button(create)).toBeDefined());
+  await click(button(create)!);
   await input(
     host.querySelector('input:not([type="url"]):not([type="checkbox"])')!,
     "Voir le menu",
@@ -221,4 +224,25 @@ it("updates the exact existing shop button and confirms its new public destinati
   expect(params.get("id")).toBe("eq.bouton-de-recette");
   expect(params.get("kind")).toBe("eq.action");
   expect(params.get("select")).toBe("id,business_id,kind,title,body,link_url,is_published");
+});
+
+it.each(["action", "post"] as const)("keeps prepared %s content visibly private until the listing is active", async kind => {
+  activeBusiness = false;
+  await showForm(kind);
+  const option = host.querySelector('input[type="checkbox"]')?.closest("label")?.textContent;
+  await click(button("Enregistrer")!);
+  await vi.waitFor(() => expect(host.querySelector('[role="status"]')).not.toBeNull());
+  expect(stored[0]).toMatchObject({ kind, business_id: "shop", is_published: true });
+  expect(host.querySelector('[role="status"]')).not.toHaveTextContent("Publication enregistrée.");
+  expect(host.querySelector('[role="status"]')).toHaveTextContent("Contenu préparé pour la publication.");
+  expect(option).toContain("Rendre visible une fois la fiche active");
+  await vi.waitFor(() => expect(host.querySelector("article")).toHaveTextContent("Non visible · fiche inactive"));
+  expect(host.querySelector('a[href="/business/shop"]')).toBeNull();
+  expect(db.fetch.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+
+  activeBusiness = true;
+  await act(async () => cache.refetchQueries({ queryKey: ["content-businesses", "owner"] }));
+  await vi.waitFor(() => expect(host.querySelector("article")).toHaveTextContent("Publié"));
+  expect(host.querySelector('a[href="/business/shop"]')).not.toBeNull();
+  expect(db.fetch.mock.calls.filter(([, options]) => options.method !== "GET")).toHaveLength(1);
 });

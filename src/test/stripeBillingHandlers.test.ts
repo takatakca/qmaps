@@ -507,6 +507,31 @@ describe("Stripe webhook acknowledgement", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
+  it("acknowledges an unrelated Checkout with a client reference without recording a QMAPS receipt", async () => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    const response = await deliver("checkout.session.completed", {
+      client_reference_id: businessId, metadata: {}, subscription: null,
+    }, "evt_unrelated_checkout");
+
+    expect(response.status).toBe(200);
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { missing: "subscription", metadata: { business_id: businessId, user_id: userId, plan: "pro" }, subscription: null },
+    { missing: "merchant", metadata: { business_id: businessId, plan: "pro" }, subscription: "sub_mock" },
+    { missing: "plan", metadata: { business_id: businessId, user_id: userId }, subscription: "sub_mock" },
+  ])("does not record a QMAPS Checkout receipt without its $missing", async ({ metadata, subscription }) => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    const response = await deliver("checkout.session.completed", { metadata, subscription }, "evt_incomplete_checkout");
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "handler_error" });
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it("loads its Stripe subscription before the Checkout event transaction", async () => {
     const { deliver, retrieve, rpc } = webhookFixture();
 
