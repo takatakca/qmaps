@@ -528,7 +528,6 @@ async function route(req, res) {
   if (path === "/v1/me/places" && method === "GET") {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
-    res.setHeader("Cache-Control", "private, no-store");
     return reply(
       res,
       200,

@@ -26,8 +26,7 @@ async function request(path, { method = "GET", member, body, status = 200, brows
   const cache = response.headers.get("cache-control")?.split(",").map((directive) => directive.trim());
   assert.ok(cache?.includes("no-store"));
   if (path.includes("/waitlist/queue") && response.ok) assert.ok(cache?.includes("private"));
-  if (path.startsWith("/v1/browser/me/places?") && response.ok)
-    assert.deepEqual(new Set(cache), new Set(["private", "no-store"]));
+  if (path.startsWith("/v1/browser/me/places?") && response.ok) assert.deepEqual(cache, ["no-store"]);
   return { status: response.status, data: response.status === 204 ? null : await response.json() };
 }
 
