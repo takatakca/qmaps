@@ -98,6 +98,21 @@ it("affiche la photo enregistrée seulement après le reçu exact et respecte l�
   expect([...host.querySelectorAll("img")].map(image => image.src)).toEqual([original, next]);
 });
 
+it("change la première photo de la galerie sans modifier la bannière du commerce", async () => {
+  fake.fetch.mockResolvedValueOnce(Response.json([{ ...business, photos: [original, next] }]));
+  await render();
+  expect(host).toHaveTextContent("Pour modifier la bannière, retournez dans la Vitrine.");
+  expect(host).not.toHaveTextContent("sert de couverture");
+  expect(host.querySelector("li")).toHaveTextContent("Première photo");
+  await act(async () => button("Mettre en première position")?.click());
+
+  expect(fake.toast).toHaveBeenCalledWith({ title: "Ordre des photos mis à jour" });
+  expect([...host.querySelectorAll("li img")].map(image => (image as HTMLImageElement).src)).toEqual([next, original]);
+  const writes = fake.fetch.mock.calls.filter(([, options]) => options.method === "PATCH");
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0][1].body))).toEqual({ photos: [next, original] });
+});
+
 it("écarte la réponse tardive de l’ancienne galerie après un changement de compte", async () => {
   const other = { id: "second-commerce", photos: ["https://photos.invalid/autre.jpg"] };
   let finish!: () => void;

@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -30,6 +31,15 @@ interface Claim {
 const CLIENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const AdminBusinesses = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get("tab") === "claims" ? "claims" : "businesses";
+  const selectTab = (value: string) => {
+    if (tab === value || (value !== "claims" && value !== "businesses")) return;
+    const next = new URLSearchParams(searchParams);
+    if (value === "claims") next.set("tab", "claims");
+    else next.delete("tab");
+    setSearchParams(next);
+  };
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [clientDrafts, setClientDrafts] = useState<Record<string, string>>({});
@@ -176,7 +186,7 @@ const AdminBusinesses = () => {
 
   return (
     <AdminLayout title="Entreprises">
-      <Tabs defaultValue="businesses">
+      <Tabs value={tab} onValueChange={selectTab}>
         <TabsList>
           <TabsTrigger value="businesses">Entreprises</TabsTrigger>
           <TabsTrigger value="claims">Réclamations ({claims.length})</TabsTrigger>

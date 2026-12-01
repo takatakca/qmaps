@@ -69,6 +69,7 @@ const Search = () => {
   const [position, setPosition] = useState<Coordinates | null>(null);
   const sortBy: SortOption = portableSort === "recommended" && distanceSort && position ? "distance" : portableSort;
   const { categories, loading: categoriesLoading, error: categoryError, retry: retryCategories } = useAllCategories();
+  const selectedCategoryInfo = categories.find(category => category.slug === selectedCategory);
 
   useEffect(() => {
     let active = true;
@@ -79,11 +80,11 @@ const Search = () => {
   const needsCategories = !invalidLength && Boolean(selectedCategory || query.trim());
   const waitingCategories = needsCategories && categoriesLoading;
   const failedCategories = !invalidLength && Boolean(selectedCategory && categoryError);
+  const missingCategory = !invalidLength && Boolean(selectedCategory) && !categoriesLoading && !categoryError && !selectedCategoryInfo;
   // Category aliases can enrich a text search, but cannot broaden an explicit filter.
   const textOnly = !invalidLength && Boolean(!selectedCategory && query.trim() && categoryError);
   const filters = useMemo(() => {
-    if (invalidLength || waitingCategories || failedCategories) return null;
-    if (selectedCategory && !categories.some(category => category.slug === selectedCategory)) return null;
+    if (invalidLength || waitingCategories || failedCategories || missingCategory) return null;
     const params = new URLSearchParams({ q: query.trim(), city });
     if (selectedCategory) params.set("category", selectedCategory);
     else if (query.trim() && !textOnly) {
@@ -97,7 +98,7 @@ const Search = () => {
       if (radiusKm !== null) params.set("radius", String(radiusKm));
     }
     return params.toString();
-  }, [invalidLength, waitingCategories, failedCategories, textOnly, categories, selectedCategory, query, city, sortBy,
+  }, [invalidLength, waitingCategories, failedCategories, missingCategory, textOnly, categories, selectedCategory, query, city, sortBy,
       appliedResultFilters, position, radiusKm]);
   const page = useDirectoryResults(filters, attempt);
   const loading = waitingCategories || page.loading;
@@ -178,8 +179,7 @@ const Search = () => {
     );
   }, [categories, categoryError, query, selectedCategory]);
 
-  const selectedCategoryName =
-    categories.find((c) => c.slug === selectedCategory)?.name;
+  const selectedCategoryName = selectedCategoryInfo?.name;
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-5xl mx-auto">
@@ -268,6 +268,7 @@ const Search = () => {
             <p aria-live="polite" className="text-sm text-muted-foreground">
               {invalidLength ? "Corrigez la recherche ou la ville, puis sélectionnez Rechercher." : loading
                 ? "Recherche..."
+                : missingCategory ? "Catégorie indisponible"
                 : searchError ? "Recherche indisponible" : `${results.length} ${results.length === 1
                   ? (onMap ? "résultat chargé" : "résultat affiché")
                   : (onMap ? "résultats chargés" : "résultats affichés")}${query ? ` pour "${query}"` : ""}${city ? ` à ${city}` : ""}`}
@@ -317,7 +318,13 @@ const Search = () => {
                 setAttempt(value => value + 1);
               }}>{page.sessionChanged ? "Relancer la recherche" : "Réessayer"}</Button>
             </div>}
-            {!invalidLength && !loading && !searchError && !page.hasNext && !page.moreError && results.length === 0 && (
+            {missingCategory && <div className="col-span-full space-y-2 rounded-xl border p-4">
+              <p role="alert">Cette catégorie n’est plus disponible.</p>
+              <Button type="button" variant="outline" onClick={() => handleCategoryChange("")}>
+                Retirer le filtre de catégorie
+              </Button>
+            </div>}
+            {!invalidLength && !missingCategory && !loading && !searchError && !page.hasNext && !page.moreError && results.length === 0 && (
               <div className="col-span-full rounded-2xl border border-border bg-card p-6 space-y-5">
                 <div className="text-center">
                   <p className="font-heading text-base font-semibold text-foreground">

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { Plus, Trash2, Star, Link as LinkIcon, ChevronUp, ChevronDown, Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import type { Tables } from "@/integrations/supabase/types";
 
 type PhotoListing = Pick<Tables<"businesses">, "id" | "photos">;
 const NOT_CONFIRMED = "La mise à jour des photos n’a pas été confirmée.";
+const LISTING_UNAVAILABLE = "Cette fiche n’est plus disponible dans votre galerie.";
 
 const GalleryStatus = ({ children }: { children: React.ReactNode }) => (
   <div className="min-h-screen bg-background max-w-lg mx-auto">
@@ -27,7 +29,7 @@ const GalleryStatus = ({ children }: { children: React.ReactNode }) => (
   </div>
 );
 
-const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
+const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string; requestedBusinessId?: string }) => {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const active = useRef(true);
@@ -54,7 +56,9 @@ const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
           .select("id,photos").eq("owner_user_id", ownerId).order("name", { ascending: true });
         if (cancelled) return;
         if (error || !Array.isArray(data)) throw new Error("Gallery unavailable");
-        const owned = chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
+        const owned = requestedBusinessId
+          ? data.find(row => row.id === requestedBusinessId) ?? null
+          : chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
         setBusiness(owned);
         setPhotos(dedupePhotoUrls(owned?.photos || []));
         setReadStatus("ready");
@@ -63,7 +67,7 @@ const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
       }
     })();
     return () => { cancelled = true; };
-  }, [ownerId, retry]);
+  }, [ownerId, requestedBusinessId, retry]);
 
   const runPhotoAction = async (action: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -144,9 +148,9 @@ const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
     });
   };
 
-  const handleSetCover = async (url: string) => {
+  const handleMoveToFront = async (url: string) => {
     await runPhotoAction(async () => {
-      if (await persist(movePhotoToFront(photos, url))) toast({ title: "Photo de couverture mise à jour" });
+      if (await persist(movePhotoToFront(photos, url))) toast({ title: "Ordre des photos mis à jour" });
     });
   };
 
@@ -161,7 +165,9 @@ const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
       <Button variant="outline" className="mt-3" onClick={() => { setReadStatus("loading"); setRetry(value => value + 1); }}>Réessayer</Button>
     </GalleryStatus>;
   }
-  if (!business) return <GalleryStatus>Aucune fiche marchande à gérer.</GalleryStatus>;
+  if (!business) return <GalleryStatus>{requestedBusinessId
+    ? LISTING_UNAVAILABLE
+    : "Aucune fiche marchande à gérer."}</GalleryStatus>;
 
   return (
     <div className="min-h-screen bg-background pb-10 max-w-lg mx-auto">
@@ -186,7 +192,8 @@ const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          La première photo sert de couverture. Réorganisez avec les flèches ou marquez une photo comme couverture.
+          La première photo s’affiche en tête de la galerie. Réorganisez les photos avec les flèches.
+          Pour modifier la bannière, retournez dans la Vitrine.
         </p>
         {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
       </div>
@@ -206,7 +213,7 @@ const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
                   <img src={url} alt="" className="w-20 h-20 rounded-lg object-cover" onError={(e) => ((e.target as HTMLImageElement).src = "/placeholder.svg")} />
                   {i === 0 && (
                     <span className="absolute -top-1 -left-1 bg-primary text-primary-foreground text-[10px] px-1.5 py-0.5 rounded-full inline-flex items-center gap-0.5">
-                      <Star size={8} className="fill-current" /> Couv.
+                      <Star size={8} className="fill-current" /> Première photo
                     </span>
                   )}
                 </div>
@@ -220,8 +227,8 @@ const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
                       <ChevronDown size={14} />
                     </Button>
                     {i !== 0 && (
-                      <Button size="sm" variant="outline" className="h-7 px-2 gap-1" onClick={() => handleSetCover(url)} disabled={busy}>
-                        <Star size={12} /> Couverture
+                      <Button size="sm" variant="outline" className="h-7 px-2 gap-1" onClick={() => handleMoveToFront(url)} disabled={busy}>
+                        <Star size={12} /> Mettre en première position
                       </Button>
                     )}
                     <Button size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => handleDelete(url)} disabled={busy} aria-label="Supprimer">
@@ -240,9 +247,16 @@ const OwnedMerchantPhotos = ({ ownerId }: { ownerId: string }) => {
 
 const MerchantPhotos = () => {
   const { user, loading } = useAuth();
+  const state = useLocation().state as { merchantGallery?: { ownerId?: unknown; businessId?: unknown } } | null;
   if (loading) return <GalleryStatus>Chargement...</GalleryStatus>;
   if (!user) return <GalleryStatus>Connectez-vous pour gérer vos photos.</GalleryStatus>;
-  return <OwnedMerchantPhotos key={user.id} ownerId={user.id} />;
+  const intent = state?.merchantGallery;
+  if (intent && (intent.ownerId !== user.id || typeof intent.businessId !== "string" || !intent.businessId)) {
+    return <GalleryStatus>{LISTING_UNAVAILABLE}</GalleryStatus>;
+  }
+  const requestedBusinessId = typeof intent?.businessId === "string" ? intent.businessId : undefined;
+  return <OwnedMerchantPhotos key={JSON.stringify([user.id, requestedBusinessId])}
+    ownerId={user.id} requestedBusinessId={requestedBusinessId} />;
 };
 
 export default MerchantPhotos;

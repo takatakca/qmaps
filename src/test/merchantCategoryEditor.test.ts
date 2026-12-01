@@ -39,9 +39,9 @@ describe("Phase 3 — vitrine edit modals", () => {
     expect(src).toContain("business.hours");
   });
 
-  it("MerchantMarketplace photo/cover upload surfaces DB update errors", () => {
+  it("MerchantMarketplace delegates gallery writes and still checks cover update errors", () => {
     const src = read("src/pages/MerchantMarketplace.tsx");
-    expect(src).toMatch(/error: updateErr[\s\S]+update\(\{\s*photos:/);
+    expect(src).not.toMatch(/update\(\{\s*photos:/);
     expect(src).toMatch(/error: updateErr[\s\S]+update\(\{\s*image_url:/);
   });
 });

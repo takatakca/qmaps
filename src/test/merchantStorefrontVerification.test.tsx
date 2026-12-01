@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MerchantMarketplace from "@/pages/MerchantMarketplace";
+import MerchantPhotos from "@/pages/MerchantPhotos";
 
 const fake = vi.hoisted(() => ({ owner: { id: "pro-de-recette" }, fetch: vi.fn(), toast: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.owner, loading: false }) }));
@@ -72,7 +73,14 @@ function CurrentLocation() {
 
 async function show(waitForListing = true) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><CurrentLocation /><MerchantMarketplace /></MemoryRouter>
+    <MemoryRouter initialEntries={["/merchant/marketplace"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <CurrentLocation />
+      <Routes>
+        <Route path="/merchant/marketplace" element={<MerchantMarketplace />} />
+        <Route path="/merchant/photos" element={<MerchantPhotos />} />
+        <Route path="*" element={null} />
+      </Routes>
+    </MemoryRouter>
   </QueryClientProvider>));
   if (waitForListing) await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent(listing.name));
 }
@@ -109,6 +117,51 @@ it("ouvre l’onglet marchand qui affiche réellement les avis", async () => {
   await clickButton("Voir les avis");
   expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\?tab=reviews$/);
   expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it.each(["Ajouter photo", "plus de la galerie", "Voir tout →"])("ouvre la galerie confirmée du même commerce depuis %s sans écrire", async control => {
+  await show();
+  const visibleImage = "https://photos.invalid/galerie-commerce-courant.png";
+  const otherImage = "https://photos.invalid/galerie-autre.png";
+  // The next read may return another owned row first. Keep this exact storefront.
+  readBusinesses = () => Response.json([
+    { ...listing, id: "autre-commerce", photos: [otherImage] },
+    { ...listing, photos: [visibleImage] },
+  ]);
+  if (control === "plus de la galerie") {
+    const heading = [...host.querySelectorAll("h3")].find(element => element.textContent === "Photos et vidéos");
+    const buttons = heading?.parentElement?.parentElement?.querySelectorAll("button");
+    expect(buttons).toHaveLength(2);
+    await act(async () => buttons![1].click());
+  } else {
+    await clickButton(control);
+  }
+  expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/photos$/);
+  expect(host).toHaveTextContent("Téléverser une photo");
+  expect(host.querySelector("img")).toHaveAttribute("src", visibleImage);
+  expect(host.querySelector(`img[src="${otherImage}"]`)).toBeNull();
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it("n’ouvre pas une autre galerie si la fiche choisie n’est plus dans le catalogue marchand", async () => {
+  await show();
+  readBusinesses = () => Response.json([{ ...listing, id: "autre-commerce", photos: [] }]);
+  await clickButton("Voir tout →");
+  expect(host).toHaveTextContent("Cette fiche n’est plus disponible dans votre galerie.");
+  expect(host).not.toHaveTextContent("Téléverser une photo");
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it("ne réaffecte pas un lien de galerie de la Vitrine après un changement de compte", async () => {
+  await show();
+  await clickButton("Voir tout →");
+  expect(host).toHaveTextContent("Téléverser une photo");
+  const reads = fake.fetch.mock.calls.length;
+  fake.owner = { id: "autre-pro" };
+  await show(false);
+  expect(host).toHaveTextContent("Cette fiche n’est plus disponible dans votre galerie.");
+  expect(host).not.toHaveTextContent("Téléverser une photo");
+  expect(fake.fetch.mock.calls).toHaveLength(reads);
 });
 
 it("ouvre la visibilité et l’état d’activité sans proposer de vérification", async () => {
@@ -173,7 +226,7 @@ const coverImage = () => host.querySelector(`img[alt="${listing.name}"]`);
 const successTitle = "Photo de couverture mise à jour!";
 
 async function submitCover() {
-  const field = host.querySelectorAll<HTMLInputElement>('input[type="file"]')[1];
+  const field = host.querySelector<HTMLInputElement>('input[type="file"]:last-of-type')!;
   const file = new File(["recette"], "couverture.png", { type: "image/png" });
   Object.defineProperty(field, "files", { configurable: true, value: [file] });
   await act(async () => field.dispatchEvent(new Event("change", { bubbles: true })));
