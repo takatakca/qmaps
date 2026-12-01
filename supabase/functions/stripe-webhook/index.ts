@@ -35,6 +35,15 @@ function mapStatus(stripeStatus: string): string {
   }
 }
 
+function verifiedSubscriptionPlan(sub: Stripe.Subscription, expectedId: string, businessId: string, userId: string): string {
+  const plan = sub.metadata?.plan;
+  if (sub.id !== expectedId || sub.metadata?.business_id !== businessId ||
+      sub.metadata?.user_id !== userId || !plan) {
+    throw new Error("Stripe subscription no longer matches the event target");
+  }
+  return plan;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -126,7 +135,9 @@ Deno.serve(async (req) => {
               ? session.subscription
               : session.subscription.id;
           const sub = await retrieveSubscription(subId);
-          subscription = subscriptionState(sub, plan);
+          // A delayed Checkout describes the original purchase, not the current entitlement.
+          // Keep the original plan in the receipt, but apply the current verified subscription.
+          subscription = subscriptionState(sub, verifiedSubscriptionPlan(sub, subId, businessId, userId));
         }
         break;
       }
@@ -143,11 +154,7 @@ Deno.serve(async (req) => {
           const sub = event.type === "customer.subscription.deleted"
             ? snapshot
             : await retrieveSubscription(snapshot.id);
-          const currentPlan = sub.metadata?.plan;
-          if (sub.id !== snapshot.id || sub.metadata?.business_id !== businessId ||
-              sub.metadata?.user_id !== userId || !currentPlan) {
-            throw new Error("Stripe subscription no longer matches the event target");
-          }
+          const currentPlan = verifiedSubscriptionPlan(sub, snapshot.id, businessId, userId);
           plan = currentPlan;
           subscription = subscriptionState(sub, currentPlan);
         }

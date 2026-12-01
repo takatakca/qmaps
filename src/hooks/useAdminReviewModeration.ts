@@ -217,23 +217,32 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
 
   const recompute = useCallback(
     async (reviewId: string) => {
-      try {
-        await supabase.functions.invoke("analyze-review-risk", {
-          body: { review_id: reviewId, force: true },
-        });
-      } catch {
-        // ignore — function may be unavailable
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) throw new Error("Session administrateur non confirmée");
+      const { data, error } = await supabase.functions.invoke<unknown>("analyze-review-risk", {
+        body: { review_id: reviewId, force: true },
+      });
+      // The function may return an error envelope or a cached score with HTTP 200.
+      if (error || !data || typeof data !== "object" || "error" in data ||
+        !("review_id" in data) || data.review_id !== reviewId ||
+        !("source" in data) || (data.source !== "rules" && data.source !== "rules+ai") ||
+        !("risk_score" in data) || typeof data.risk_score !== "number" ||
+        !Number.isFinite(data.risk_score) || data.risk_score < 0 || data.risk_score > 100) {
+        throw new Error("Analyse non confirmée");
       }
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        await supabase.from("review_moderation_actions").insert({
+      try {
+        const { error: auditError } = await supabase.from("review_moderation_actions").insert({
           review_id: reviewId,
           actor_user_id: user.id,
           action: "recompute_score",
           metadata: {},
         });
+        return !auditError;
+      } catch {
+        return false;
+      } finally {
+        refresh();
       }
-      refresh();
     },
     [refresh]
   );

@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import MerchantContentEditor from "@/components/merchant/MerchantContentEditor";
 import BusinessContentFeed from "@/components/business/BusinessContentFeed";
-import type { BusinessContent } from "@/lib/businessContent";
+import { merchantContentKey, type BusinessContent } from "@/lib/businessContent";
 
 const db = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({
@@ -26,6 +26,9 @@ let host: HTMLDivElement;
 let cache: QueryClient;
 let stored: BusinessContent[];
 let refuse: boolean;
+let failList: boolean;
+let failListAfterWrite: boolean;
+let replaceReceipt: ((row: BusinessContent) => unknown) | undefined;
 const button = (label: string) =>
   Array.from(host.querySelectorAll("button")).find(
     (b) => b.textContent === label,
@@ -41,6 +44,9 @@ beforeEach(() => {
   });
   stored = [];
   refuse = false;
+  failList = false;
+  failListAfterWrite = false;
+  replaceReceipt = undefined;
   db.fetch
     .mockReset()
     .mockImplementation(async (raw: string, init: RequestInit) => {
@@ -57,9 +63,20 @@ beforeEach(() => {
       if (init.method === "POST") {
         if (refuse) return json({ code: "42501", message: "Denied" }, 403);
         const row = JSON.parse(String(init.body));
-        stored.push({ ...row, created_at: "2026-11-21T00:00:00Z" });
-        return json({ id: row.id }, 201);
+        const confirmed = { ...row, created_at: "2026-11-21T00:00:00Z" };
+        if (!replaceReceipt) stored.push(confirmed);
+        if (failListAfterWrite) failList = true;
+        return json(replaceReceipt ? replaceReceipt(confirmed) : confirmed, 201);
       }
+      if (init.method === "PATCH") {
+        const index = stored.findIndex(row => "eq." + row.id === url.searchParams.get("id")
+          && "eq." + row.business_id === url.searchParams.get("business_id")
+          && "eq." + row.kind === url.searchParams.get("kind"));
+        if (index < 0) return json({ code: "PGRST116", message: "No matching content" }, 406);
+        stored[index] = { ...stored[index], ...JSON.parse(String(init.body)) };
+        return json(stored[index]);
+      }
+      if (failList) return json({ message: "Service temporairement indisponible" }, 503);
       const rows = stored.filter(
         (r) =>
           "eq." + r.kind === url.searchParams.get("kind") &&
@@ -139,4 +156,69 @@ it("keeps the merchant draft and reports a refused save", async () => {
     "https://example.ca/menu",
   );
   expect(stored).toHaveLength(0);
+});
+
+it("keeps the action draft visible through a failed list refetch and retries without writing", async () => {
+  await showForm();
+  failList = true;
+  await act(async () => cache.refetchQueries({ queryKey: merchantContentKey("owner", "shop", "action") }));
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Le contenu est indisponible."));
+  expect(host.querySelector('input[type="url"]')).toHaveValue("https://example.ca/menu");
+  expect(button("Enregistrer")).toBeDisabled();
+  failList = false;
+  await click(button("Réessayer")!);
+  await vi.waitFor(() => expect(button("Enregistrer")).toBeEnabled());
+  expect(host.querySelector('input[type="url"]')).toHaveValue("https://example.ca/menu");
+  expect(host.querySelector('input[type="checkbox"]')).toBeChecked();
+  expect(db.fetch.mock.calls.filter(([, options]) => options.method !== "GET")).toHaveLength(0);
+});
+
+it("keeps the exact saved confirmation visible if refreshing the list fails", async () => {
+  await showForm();
+  failListAfterWrite = true;
+  await click(button("Enregistrer")!);
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Le contenu est indisponible."));
+  expect(host.querySelector('[role="status"]')).toHaveTextContent("Publication enregistrée.");
+  expect(host.querySelector("form")).toBeNull();
+  failList = false;
+  await click(button("Réessayer")!);
+  await vi.waitFor(() => expect(host).toHaveTextContent("Voir le menu"));
+  expect(db.fetch.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+});
+
+it.each(["missing fields", "different destination", "unpublished"])("keeps the action draft on a conflicting receipt (%s)", async kind => {
+  replaceReceipt = row =>
+    kind === "missing fields" ? { id: row.id }
+      : kind === "different destination" ? { ...row, link_url: "https://example.ca/autre" }
+        : { ...row, is_published: false };
+  await showForm();
+  await click(button("Enregistrer")!);
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Enregistrement non confirmé."));
+  expect(host.querySelector('input[type="url"]')).toHaveValue("https://example.ca/menu");
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(stored).toHaveLength(0);
+});
+
+it("updates the exact existing shop button and confirms its new public destination", async () => {
+  stored.push({
+    id: "bouton-de-recette", business_id: "shop", kind: "action", title: "Voir le menu",
+    body: "", link_url: "https://example.ca/menu", is_published: true, created_at: "2026-11-21T00:00:00Z",
+  });
+  await render(<MerchantContentEditor kind="action" />);
+  await vi.waitFor(() => expect(button("Modifier")).toBeEnabled());
+  await click(button("Modifier")!);
+  await input(host.querySelector('input[type="url"]')!, "https://example.ca/nouveau-menu");
+  await click(button("Enregistrer")!);
+  await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent("Publication enregistrée."));
+  expect(stored).toHaveLength(1);
+  expect(stored[0].link_url).toBe("https://example.ca/nouveau-menu");
+  const writes = db.fetch.mock.calls.filter(([, options]) => options.method !== "GET");
+  expect(writes).toHaveLength(1);
+  const [path, options] = writes[0];
+  const params = new URL(String(path)).searchParams;
+  expect(options.method).toBe("PATCH");
+  expect(params.get("business_id")).toBe("eq.shop");
+  expect(params.get("id")).toBe("eq.bouton-de-recette");
+  expect(params.get("kind")).toBe("eq.action");
+  expect(params.get("select")).toBe("id,business_id,kind,title,body,link_url,is_published");
 });

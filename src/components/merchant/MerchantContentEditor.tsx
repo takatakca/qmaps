@@ -15,6 +15,7 @@ import OwnedBusinessPanel from "./OwnedBusinessPanel";
 
 type EditorProps = { businessId: string; userId: string; kind: ContentKind };
 const pageSize = 10;
+const receiptColumns = "id,business_id,kind,title,body,link_url,is_published";
 
 function Editor({ businessId, userId, kind }: EditorProps) {
   const cache = useQueryClient();
@@ -37,42 +38,40 @@ function Editor({ businessId, userId, kind }: EditorProps) {
       return data;
     },
   });
-  if (content.isPending) return <p>Chargement…</p>;
-  if (content.isError)
-    return (
-      <p role="alert">
-        Le contenu est indisponible.{" "}
-        <Button variant="outline" onClick={() => content.refetch()}>
-          Réessayer
-        </Button>
-      </p>
-    );
-  const rows = content.data;
+  const rows = content.data ?? [];
   return (
     <div className="space-y-4">
       {notice && <p role="status">{notice}</p>}
+      {content.isPending && <p>Chargement…</p>}
+      {content.isError && (
+        <div className="space-y-2">
+          <p role="alert">Le contenu est indisponible.</p>
+          <Button type="button" variant="outline" disabled={content.isFetching}
+            onClick={() => void content.refetch()}>
+            Réessayer
+          </Button>
+        </div>
+      )}
       {editing ? (
         <ContentForm
           key={editing === "new" ? "new" : editing.id}
           row={editing === "new" ? null : editing}
           businessId={businessId}
           kind={kind}
+          canSave={content.isSuccess && !content.isFetching}
           onCancel={() => setEditing(null)}
-          onSaved={async (published) => {
-            await Promise.all([
-              cache.invalidateQueries({ queryKey: key }),
-              cache.invalidateQueries({
-                queryKey: ["public-content", businessId],
-              }),
-            ]);
+          onSaved={(published) => {
             setEditing(null);
             setPage(0);
             setNotice(
               published ? "Publication enregistrée." : "Brouillon enregistré.",
             );
+            // A read failure cannot undo the exact write already confirmed.
+            void cache.invalidateQueries({ queryKey: key });
+            void cache.invalidateQueries({ queryKey: ["public-content", businessId] });
           }}
         />
-      ) : (
+      ) : content.isSuccess && (
         <>
           {rows.slice(0, pageSize).map((row) => (
             <article className="rounded-xl border p-4 space-y-2" key={row.id}>
@@ -135,14 +134,16 @@ function ContentForm({
   row,
   businessId,
   kind,
+  canSave,
   onCancel,
   onSaved,
 }: {
   row: BusinessContent | null;
   businessId: string;
   kind: ContentKind;
+  canSave: boolean;
   onCancel: () => void;
-  onSaved: (published: boolean) => Promise<void>;
+  onSaved: (published: boolean) => void;
 }) {
   const [id] = useState(() => row?.id ?? crypto.randomUUID());
   const [title, setTitle] = useState(row?.title ?? "");
@@ -154,7 +155,7 @@ function ContentForm({
   const [error, setError] = useState("");
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (lock.current) return;
+    if (!canSave || lock.current) return;
     const link = publicContentUrl(url.trim());
     if (
       !title.trim() ||
@@ -176,28 +177,29 @@ function ContentForm({
     try {
       const table = supabase.from("business_content");
       const write = row
-        ? table.update(values).eq("business_id", businessId).eq("id", id)
+        ? table.update(values).eq("business_id", businessId).eq("id", id).eq("kind", kind)
         : table.insert({ ...values, business_id: businessId, id, kind });
-      const result = await write.select("id").single();
+      const result = await write.select(receiptColumns).single();
+      let receipt = result.data;
       if (result.error) {
         // A committed insert can lose its acknowledgement. Only accept the exact persisted draft.
         if (row || result.error.code !== "23505") throw result.error;
-        const { data } = await table
-          .select("*")
+        const lookup = await table
+          .select(receiptColumns)
           .eq("id", id)
           .eq("business_id", businessId)
+          .eq("kind", kind)
           .single();
-        if (
-          !data ||
-          data.kind !== kind ||
-          data.title !== values.title ||
-          data.body !== values.body ||
-          data.link_url !== link ||
-          data.is_published !== published
-        )
-          throw result.error;
+        if (lookup.error) throw lookup.error;
+        receipt = lookup.data;
       }
-      await onSaved(published);
+      if (!receipt || receipt.id !== id || receipt.business_id !== businessId || receipt.kind !== kind
+        || receipt.title !== values.title || receipt.body !== values.body
+        || receipt.link_url !== link || receipt.is_published !== published) {
+        setError("Enregistrement non confirmé. Votre saisie est conservée.");
+        return;
+      }
+      onSaved(published);
     } catch {
       setError("Enregistrement impossible. Votre saisie est conservée.");
     } finally {
@@ -206,13 +208,14 @@ function ContentForm({
     }
   }
   return (
-    <form onSubmit={save} className="space-y-4">
+    <form onSubmit={save} className="space-y-4" aria-busy={busy}>
       <label className="block">
         {kind === "action" ? "Texte du bouton" : "Titre"}
         <Input
           required
           maxLength={100}
           value={title}
+          disabled={busy}
           onChange={(e) => setTitle(e.target.value)}
         />
       </label>
@@ -221,6 +224,7 @@ function ContentForm({
         <Textarea
           maxLength={2000}
           value={body}
+          disabled={busy}
           onChange={(e) => setBody(e.target.value)}
         />
       </label>
@@ -231,6 +235,7 @@ function ContentForm({
           required={kind === "action"}
           maxLength={2048}
           value={url}
+          disabled={busy}
           onChange={(e) => setUrl(e.target.value)}
         />
       </label>
@@ -238,13 +243,14 @@ function ContentForm({
         <input
           type="checkbox"
           checked={published}
+          disabled={busy}
           onChange={(e) => setPublished(e.target.checked)}
         />
         Publier sur la fiche du commerce
       </label>
       {error && <p role="alert">{error}</p>}
       <div className="flex gap-3">
-        <Button disabled={busy}>
+        <Button disabled={busy || !canSave}>
           {busy ? "Enregistrement…" : "Enregistrer"}
         </Button>
         <Button
