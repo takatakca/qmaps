@@ -44,7 +44,7 @@ so the in-app `/admin/launch-status` page and this doc stay aligned.
 
 - [ ] `<Seo>` per route with unique title (<60) + description (<160)
 - [ ] `public/robots.txt` references `/sitemap.xml`
-- [ ] `public/manifest.webmanifest` valid (name, start_url, display, icons)
+- [ ] `public/manifest.json` valid (name, start_url, display, icons)
 - [ ] All five legal routes load unauthenticated:
   - `/privacy`, `/terms`, `/cookies`, `/account-deletion-policy`, `/support-policy`
 - [ ] Footers in `/settings` and `/more` link all five

@@ -41,7 +41,7 @@ Pour confirmer seulement les identités revues sur les deux domaines, lancer `no
 | 2 | `/search` | Search page renders, results load | NOT CHECKED |
 | 3 | `/sitemap.xml` | Returns XML, no admin/merchant routes | NOT CHECKED |
 | 4 | `/robots.txt` | Returns text, disallows private areas | NOT CHECKED |
-| 5 | `/manifest.webmanifest` | Returns valid JSON manifest | NOT CHECKED |
+| 5 | `/manifest.json` | Returns valid JSON manifest | NOT CHECKED |
 | 6 | One known business detail page | Loads with name, photos, reviews | NOT CHECKED |
 | 7 | 404 page (`/__does-not-exist__`) | French copy, links to `/`, `noindex` | NOT CHECKED |
 

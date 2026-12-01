@@ -88,7 +88,7 @@ deploy automatically when pushed.
 - Load `/`, `/search`, a known `/business/:id`, `/release-notes`.
 - Sign in as a test user, view `/profile`, sign out.
 - Sign in as admin, open `/admin`, `/admin/audit-logs`.
-- Verify `robots.txt`, `sitemap.xml`, `manifest.webmanifest` resolve.
+- Verify `robots.txt`, `sitemap.xml`, `manifest.json` resolve.
 
 ### Rollback steps
 1. In the Lovable publish dialog, select a previous published version

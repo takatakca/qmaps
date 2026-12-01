@@ -6,8 +6,8 @@ import AdminLaunchStatus from "@/pages/admin/AdminLaunchStatus";
 vi.mock("@/components/Seo", () => ({ default: () => null }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 
-const labels = ["Manifest (/manifest.webmanifest)", "robots.txt", "sitemap.xml"];
-const paths = ["/manifest.webmanifest", "/robots.txt", "/sitemap.xml"];
+const labels = ["Manifest (/manifest.json)", "robots.txt", "sitemap.xml"];
+const paths = ["/manifest.json", "/robots.txt", "/sitemap.xml"];
 const docs = ["/privacy", "/terms", "/cookies", "/account-deletion-policy", "/support-policy"];
 const manifest = JSON.stringify({ name: "QMAPS", start_url: "/", icons: [{ src: "/icons/icon-192.png" }] });
 const content = (body: string, type: string, status = 200) => new Response(body, { status, headers: { "Content-Type": type } });
@@ -48,7 +48,7 @@ describe("Classic launch resource verification", () => {
 
   it("rejects 200 documents without the expected manifest, robots or sitemap contents", async () => {
     await mount({
-      "/manifest.webmanifest": () => content("{}", "application/manifest+json"),
+      "/manifest.json": () => content("{}", "application/manifest+json"),
       "/robots.txt": () => content("User-agent:\nAllow: /", "text/plain"),
       "/sitemap.xml": () => content('<feed xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>', "application/xml"),
     });
@@ -57,7 +57,7 @@ describe("Classic launch resource verification", () => {
 
   it("reports standard complete assets and limits the check to anonymous direct reads", async () => {
     await mount({
-      "/manifest.webmanifest": () => content(manifest, "application/json; charset=utf-8"),
+      "/manifest.json": () => content(manifest, "application/json; charset=utf-8"),
       "/robots.txt": () => content("User-agent: *\nAllow: /\n", "text/plain"),
       "/sitemap.xml": () => content(sitemap, "text/xml; charset=utf-8"),
     });
@@ -67,16 +67,16 @@ describe("Classic launch resource verification", () => {
 
   it("accepts a sitemap index without claiming that an unavailable asset is missing", async () => {
     await mount({
-      "/manifest.webmanifest": () => { throw new TypeError("Réseau indisponible"); },
+      "/manifest.json": () => { throw new TypeError("Réseau indisponible"); },
       "/sitemap.xml": () => content('<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://qmaps.ca/sitemap-1.xml</loc></sitemap></sitemapindex>', "application/xml"),
     });
-    expect(row("Manifest (/manifest.webmanifest)")).toHaveTextContent("Inconnu");
+    expect(row("Manifest (/manifest.json)")).toHaveTextContent("Inconnu");
     expect(row("sitemap.xml")).toHaveTextContent("OK");
   });
 
   it("does not certify a partial or redirected response even with the right payload", async () => {
     await mount({
-      "/manifest.webmanifest": () => content(manifest, "application/manifest+json", 206),
+      "/manifest.json": () => content(manifest, "application/manifest+json", 206),
       "/robots.txt": () => {
         const response = content("User-agent: *\nAllow: /", "text/plain");
         Object.defineProperty(response, "redirected", { value: true });
