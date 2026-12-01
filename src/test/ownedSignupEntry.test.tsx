@@ -131,6 +131,41 @@ describe("entry to the owned account", () => {
     expect(host.querySelector("output")).toBeNull();
   });
 
+  it.each([
+    ["register", () => Response.json({}, { status: 201 })],
+    ["register", () => new Response(null, { status: 204 })],
+    ["recover", () => Response.json({ recovery_code: "wrong-shape" })],
+    ["recover", () => new Response("<html>Erreur</html>", { status: 200 })],
+  ] as const)("does not complete %s without a valid one-time recovery receipt", async (mode, response) => {
+    let authenticated = false;
+    const write = api + "accounts/" + mode;
+    const request = await open(mode === "register" ? ownedSignupUrl : ownedFavoritesUrl, async url => {
+      if (url === api + "me") return authenticated ? Response.json(account) : Response.json({}, { status: 401 });
+      if (url === write) {
+        authenticated = true;
+        return response();
+      }
+      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url === `${api}me/bookmarks?account=${account.id}` || url.startsWith(api + "places?")) return Response.json([]);
+      throw new Error("Unexpected account request");
+    });
+    if (mode === "recover") await act(async () => button("Mot de passe oublié")!.click());
+    await act(async () => {
+      type("q-handle", account.handle);
+      type("q-pass", "synthetic-new-password");
+      if (mode === "recover") type("q-recovery", "R".repeat(43));
+    });
+    await act(async () => { submit(); });
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Le code de récupération n’a pas été reçu");
+    expect(host.querySelector("output")).toBeNull();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", write]);
+    await act(async () => button("Retour à la connexion")!.click());
+    expect(heading()).toHaveTextContent("Connexion par identifiant");
+    expect(host.querySelector("#q-handle")).toHaveValue(account.handle);
+    expect(password()).toHaveValue("");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", write]);
+  });
+
   it("unlocks the signup form and switches again after a server refusal", async () => {
     const result = pendingResponse();
     await open(ownedSignupUrl, async url => {

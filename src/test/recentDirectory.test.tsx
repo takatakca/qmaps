@@ -124,6 +124,34 @@ describe("historique réel des consultations", () => {
     ]);
   });
 
+  it("keeps an unconfirmed signup receipt visible instead of opening history on focus", async () => {
+    let authenticated = false;
+    const signup = prefix + "accounts/register";
+    const request = mockFetch(path => {
+      if (path === prefix + "me") return authenticated ? userResponse(accountA) : guestResponse();
+      if (path === signup) {
+        authenticated = true;
+        return Response.json({}, { status: 201 });
+      }
+      if (path === preferencePath + "?account=" + accountA) return Response.json([]);
+      throw new Error("Unexpected request");
+    });
+    await open();
+    await waitForText("Connexion par identifiant");
+    await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "Créer un compte")!.click());
+    await act(async () => {
+      host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await waitForText("Code de récupération non confirmé");
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Le code de récupération n’a pas été reçu");
+    expect(request.mock.calls.map(([path]) => path)).toEqual([prefix + "me", signup]);
+  });
+
   it("uses actual destinations for actions in the discovery menu", async () => {
     const request = mockFetch(() => guestResponse());
     await open("/more");

@@ -1,3 +1,7 @@
+2026-11-30 | Codex | codex/qmaps-account-confirmation-next | 108 tests ciblés réussis | afficher une inscription ou une récupération non confirmée sans ouvrir silencieusement l’espace | vérifier la portée des reçus simulés sur les deux domaines sans créer de compte
+
+2026-11-30 | Codex | codex/qmaps-account-confirmation-next | 108 tests ciblés réussis | conserver le brouillon de profil et attendre un reçu exact avant de confirmer la modification | vérifier la CI sans éditer de fiche réelle
+
 2026-11-30 | Codex | codex/qmaps-stripe-terminal-order | 53 tests ciblés et recette PostgreSQL réussis | conserver le nouvel abonnement quand arrive un ancien événement d’annulation ou d’expiration | vérifier le webhook simulé et les reçus sur PostgreSQL jetable
 
 2026-11-30 | Codex | codex/qmaps-launch-customer-reliability | 134 tests ciblés réussis | relancer les résultats de ville et la taxonomie de catégorie après une panne | vérifier les relances en lecture seule sur les deux domaines
