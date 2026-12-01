@@ -35,10 +35,10 @@ type BillingHistoryRead = { businessId: string; attempt: number } & (
 
 const MerchantBilling = () => {
   const { user } = useAuth();
-  return <MerchantBillingForViewer key={user?.id ?? "guest"} userId={user?.id} />;
+  return <MerchantBillingForViewer key={user?.id ?? "guest"} user={user} />;
 };
 
-const MerchantBillingForViewer = ({ userId }: { userId?: string }) => {
+const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["user"] }) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
@@ -58,7 +58,7 @@ const MerchantBillingForViewer = ({ userId }: { userId?: string }) => {
 
   useEffect(() => {
     let cancelled = false;
-    if (!userId) {
+    if (!user) {
       setBusinessId(null);
       return;
     }
@@ -66,7 +66,7 @@ const MerchantBillingForViewer = ({ userId }: { userId?: string }) => {
       const { data, error } = await supabase
         .from("businesses")
         .select("id")
-        .eq("owner_user_id", userId)
+        .eq("owner_user_id", user.id)
         .order("name", { ascending: true });
       if (cancelled) return;
       if (error) {
@@ -74,11 +74,11 @@ const MerchantBillingForViewer = ({ userId }: { userId?: string }) => {
         toast({ title: "Erreur de facturation", description: error.message, variant: "destructive" });
         return;
       }
-      const selected = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(userId));
+      const selected = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(user.id));
       setBusinessId(selected?.id ?? null);
     })();
     return () => { cancelled = true; };
-  }, [userId]);
+  }, [user?.id]);
 
   useEffect(() => {
     if (!businessId) return;
