@@ -13,16 +13,19 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import OwnedBusinessPanel from "./OwnedBusinessPanel";
 
-type EditorProps = { businessId: string; userId: string; kind: ContentKind };
+type EditorProps = { businessId: string; userId: string; kind: ContentKind; businessActive: boolean };
 const pageSize = 10;
 const receiptColumns = "id,business_id,kind,title,body,link_url,is_published";
 
-function Editor({ businessId, userId, kind }: EditorProps) {
+function Editor({ businessId, userId, kind, businessActive }: EditorProps) {
   const cache = useQueryClient();
   const key = merchantContentKey(userId, businessId, kind);
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<BusinessContent | "new" | null>(null);
-  const [notice, setNotice] = useState("");
+  const [savedPublication, setSavedPublication] = useState<boolean | null>(null);
+  const notice = savedPublication === null ? "" : !savedPublication ? "Brouillon enregistré."
+    : businessActive ? "Publication enregistrée."
+      : "Contenu préparé pour la publication. Il n’est pas visible tant que la fiche est inactive.";
   const content = useQuery({
     queryKey: [...key, page],
     queryFn: async () => {
@@ -58,14 +61,13 @@ function Editor({ businessId, userId, kind }: EditorProps) {
           row={editing === "new" ? null : editing}
           businessId={businessId}
           kind={kind}
+          businessActive={businessActive}
           canSave={content.isSuccess && !content.isFetching}
           onCancel={() => setEditing(null)}
           onSaved={(published) => {
             setEditing(null);
             setPage(0);
-            setNotice(
-              published ? "Publication enregistrée." : "Brouillon enregistré.",
-            );
+            setSavedPublication(published);
             // A read failure cannot undo the exact write already confirmed.
             void cache.invalidateQueries({ queryKey: key });
             void cache.invalidateQueries({ queryKey: ["public-content", businessId] });
@@ -76,13 +78,13 @@ function Editor({ businessId, userId, kind }: EditorProps) {
           {rows.slice(0, pageSize).map((row) => (
             <article className="rounded-xl border p-4 space-y-2" key={row.id}>
               <p className="text-xs text-muted-foreground">
-                {row.is_published ? "Publié" : "Brouillon"}
+                {row.is_published ? businessActive ? "Publié" : "Non visible · fiche inactive" : "Brouillon"}
               </p>
               <h2 className="font-semibold">{row.title}</h2>
               <Button
                 variant="outline"
                 onClick={() => {
-                  setNotice("");
+                  setSavedPublication(null);
                   setEditing(row);
                 }}
               >
@@ -93,7 +95,7 @@ function Editor({ businessId, userId, kind }: EditorProps) {
           {(kind === "post" || !rows.length) && (
             <Button
               onClick={() => {
-                setNotice("");
+                setSavedPublication(null);
                 setEditing("new");
               }}
             >
@@ -118,12 +120,11 @@ function Editor({ businessId, userId, kind }: EditorProps) {
               </Button>
             </div>
           )}
-          <Link
-            className="block text-primary underline"
-            to={`/business/${businessId}`}
-          >
-            Voir la fiche
-          </Link>
+          {businessActive && (
+            <Link className="block text-primary underline" to={`/business/${businessId}`}>
+              Voir la fiche
+            </Link>
+          )}
         </>
       )}
     </div>
@@ -134,6 +135,7 @@ function ContentForm({
   row,
   businessId,
   kind,
+  businessActive,
   canSave,
   onCancel,
   onSaved,
@@ -141,6 +143,7 @@ function ContentForm({
   row: BusinessContent | null;
   businessId: string;
   kind: ContentKind;
+  businessActive: boolean;
   canSave: boolean;
   onCancel: () => void;
   onSaved: (published: boolean) => void;
@@ -246,7 +249,7 @@ function ContentForm({
           disabled={busy}
           onChange={(e) => setPublished(e.target.checked)}
         />
-        Publier sur la fiche du commerce
+        {businessActive ? "Publier sur la fiche du commerce" : "Rendre visible une fois la fiche active"}
       </label>
       {error && <p role="alert">{error}</p>}
       <div className="flex gap-3">
@@ -271,8 +274,8 @@ export default function MerchantContentEditor({ kind }: { kind: ContentKind }) {
     <OwnedBusinessPanel
       title={kind === "action" ? "Bouton d’action" : "Publications du commerce"}
     >
-      {(businessId, userId) => (
-        <Editor businessId={businessId} userId={userId} kind={kind} />
+      {(businessId, userId, businessActive) => (
+        <Editor businessId={businessId} userId={userId} kind={kind} businessActive={businessActive} />
       )}
     </OwnedBusinessPanel>
   );

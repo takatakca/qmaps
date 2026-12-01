@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-compose-and-launch | done, 190 tests ciblés | chercher un destinataire au-delà des 25 premiers profils et reprendre après connexion | confirmer une lecture ou un seul fil sans envoyer de message réel
+
+2026-12-01 | Codex | codex/qmaps-compose-and-launch | done, 190 tests ciblés | distinguer contenu préparé et publication visible sur une fiche active | vérifier bouton et publication lors d’une activation simulée, sans seconde écriture
+
+2026-12-01 | Codex | codex/qmaps-compose-and-launch | done, 190 tests ciblés | bloquer l’approbation classique quand la fiche associée ne peut pas être vérifiée | permettre seulement une relecture ciblée ou un refus indépendant
+
+2026-12-01 | Codex | codex/qmaps-compose-and-launch | done, 190 tests ciblés | empêcher un reçu de Checkout hors périmètre ou incomplet | permettre la relivraison d’un événement QMAPS incomplet sans écriture
+
 2026-12-01 | Codex | codex/qmaps-auth-confirmation-and-launch | done, 143 tests ciblés | confirmer la session classique et conserver le courriel entre formulaires | vérifier les retours client, l’inscription à confirmer et les erreurs sans compte réel
 
 2026-12-01 | Codex | codex/qmaps-auth-confirmation-and-launch | done, 143 tests ciblés | confirmer le logo et les points forts exacts avant d’annoncer le succès | préserver la saisie sous le compte et la fiche édités
