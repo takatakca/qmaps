@@ -152,6 +152,8 @@ const Listing = () => {
     </main>;
   }
 
+  const canRequestClaim = !exampleTitle && !business.is_claimed && (!user || business.owner_user_id !== user.id);
+  const openClaim = () => setClaimOpen(true);
   const website = businessWebsite(business.website);
   const seoTitle = `${business.name}${business.city ? ` · ${business.city}` : ""} | QMaps`;
   const seoDescription = (business.description?.trim()
@@ -243,13 +245,13 @@ const Listing = () => {
       <GuestRequests key={"guest-" + business.id} businessId={business.id} />
       <BusinessTrustBadges business={business} />
 
-      {!business.is_claimed && (!user || business.owner_user_id !== user.id) && (
+      {canRequestClaim && (
         <div className="mx-4 mt-3 p-3 rounded-xl border border-border bg-secondary/40 flex items-center justify-between gap-2">
           <div className="text-xs">
             <p className="font-semibold text-foreground">Vous êtes le propriétaire?</p>
             <p className="text-muted-foreground">Revendiquez ce commerce pour le gérer.</p>
           </div>
-          <Button size="sm" variant="outline" className="gap-1 shrink-0" onClick={() => setClaimOpen(true)}>
+          <Button size="sm" variant="outline" className="gap-1 shrink-0" onClick={openClaim}>
             <ShieldCheck size={14} /> Revendiquer
           </Button>
         </div>
@@ -352,7 +354,8 @@ const Listing = () => {
       <SimilarBusinessesSection businessId={business.id} />
 
       {/* Nearby */}
-      <BusinessNearbySection currentBusinessId={business.id} city={business.city} isClaimed={business.is_claimed} />
+      <BusinessNearbySection currentBusinessId={business.id} city={business.city}
+        onClaim={canRequestClaim ? openClaim : undefined} />
 
       {/* Report listing */}
       <div id="report-business" className="px-4 mt-4 flex justify-center">
@@ -361,12 +364,14 @@ const Listing = () => {
 
       <BottomNav />
 
-      <ClaimBusinessModal
-        businessId={business.id}
-        businessName={business.name}
-        open={claimOpen}
-        onOpenChange={setClaimOpen}
-      />
+      {canRequestClaim && (
+        <ClaimBusinessModal
+          businessId={business.id}
+          businessName={business.name}
+          open={claimOpen}
+          onOpenChange={setClaimOpen}
+        />
+      )}
     </div>
   );
 };

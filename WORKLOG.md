@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-launch-project-and-claim | 107 tests ciblés réussis | ouvrir la demande depuis les guides de projets et relancer les lectures privées sous le bon compte | vérifier les boutons en invité sans créer de projet
+
+2026-12-01 | Codex | codex/qmaps-launch-project-and-claim | 107 tests ciblés réussis | diriger les deux boutons de revendication vers la même vérification | confirmer qu’ouvrir la fiche ne crée aucune demande
+
+2026-12-01 | Codex | codex/qmaps-launch-project-and-claim | 107 tests ciblés réussis | confirmer le lien TAKATAK exact avant d’annoncer l’association | vérifier les refus, le brouillon et la relecture seule en recette
+
+2026-12-01 | Codex | codex/qmaps-launch-project-and-claim | 107 tests ciblés réussis | enregistrer les reçus Stripe anciens et Basil sans modifier le plan | vérifier les événements simulés sans Stripe réel
+
 2026-12-01 | Codex | codex/qmaps-native-news-receipts | recettes Kotlin, Swift et PostgreSQL réussies | vérifier le reçu de publication et relire seulement le fil du bon commerce en cas de doute | vérifier les builds natifs et le SHA web sans publier en boutique
 
 2026-12-01 | Codex | codex/qmaps-launch-customer-merchant-checks | 73 tests ciblés réussis | garder les réponses tardives et les brouillons sous le bon devis | vérifier les relances en lecture sans envoyer de message réel

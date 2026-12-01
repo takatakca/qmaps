@@ -5,22 +5,18 @@ import StarRating from "@/components/StarRating";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import type { Tables } from "@/integrations/supabase/types";
-import { useClaimBusiness } from "@/hooks/useClaimBusiness";
-import { useToast } from "@/hooks/use-toast";
 
 interface BusinessNearbySectionProps {
   currentBusinessId: string;
   city: string;
-  isClaimed: boolean;
+  onClaim?: () => void;
 }
 
 const priceLabels = ["$", "$$", "$$$", "$$$$"];
 
-const BusinessNearbySection = ({ currentBusinessId, city, isClaimed }: BusinessNearbySectionProps) => {
+const BusinessNearbySection = ({ currentBusinessId, city, onClaim }: BusinessNearbySectionProps) => {
   const navigate = useNavigate();
   const [nearby, setNearby] = useState<Tables<"businesses">[]>([]);
-  const { status, requestClaim } = useClaimBusiness(currentBusinessId);
-  const { toast } = useToast();
 
   useEffect(() => {
     let current = true;
@@ -89,7 +85,7 @@ const BusinessNearbySection = ({ currentBusinessId, city, isClaimed }: BusinessN
       )}
 
       {/* Claim business CTA */}
-      {!isClaimed && (
+      {onClaim && (
         <div className="px-4 py-6 bg-secondary/30 border-t border-border">
           <h3 className="font-heading text-xl font-bold text-foreground mb-2">
             Vous travaillez dans ce commerce?
@@ -97,23 +93,8 @@ const BusinessNearbySection = ({ currentBusinessId, city, isClaimed }: BusinessN
           <p className="text-sm text-muted-foreground mb-4">
             Revendiquez votre page pour répondre aux avis et messages de vos clients.
           </p>
-          <Button
-            className="w-full rounded-full font-semibold"
-            onClick={async () => {
-              try {
-                await requestClaim();
-                toast({ title: "Demande envoyée", description: "Votre demande de revendication est en attente de validation." });
-              } catch (error) {
-                if (error instanceof Error && error.message === "claim-pending") {
-                  toast({ title: "Déjà en attente", description: "Votre demande de revendication est déjà en cours de traitement." });
-                  return;
-                }
-                navigate("/auth");
-              }
-            }}
-            disabled={status === "pending"}
-          >
-            {status === "pending" ? "Demande en attente" : "Revendiquer ce commerce"}
+          <Button type="button" className="w-full rounded-full font-semibold" onClick={onClaim}>
+            Revendiquer ce commerce
           </Button>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -33,6 +33,8 @@ const AdminBusinesses = () => {
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [clientDrafts, setClientDrafts] = useState<Record<string, string>>({});
+  const [linkPending, setLinkPending] = useState<Record<string, boolean>>({});
+  const linkWrites = useRef(new Set<string>());
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
 
@@ -72,17 +74,49 @@ const AdminBusinesses = () => {
     void load();
   };
 
+  const showConfirmedClientLink = (id: string, clientId: string | null) => {
+    setBusinesses(rows => rows.map(row => row.id === id ? { ...row, takatak_client_id: clientId } : row));
+  };
+
+  const refreshClientLink = async (id: string) => {
+    try {
+      const { data, error } = await supabase.from("businesses").select("id,takatak_client_id").eq("id", id).maybeSingle();
+      if (!error && data?.id === id && (data.takatak_client_id === null || CLIENT_ID.test(data.takatak_client_id))) {
+        showConfirmedClientLink(id, data.takatak_client_id);
+      }
+    } catch { /* Keep the draft if the separate read cannot verify the current link. */ }
+  };
+
   const saveClientLink = async (business: Business) => {
-    const clientId = (clientDrafts[business.id] ?? business.takatak_client_id ?? "").trim();
+    if (linkWrites.current.has(business.id)) return;
+    const clientId = (clientDrafts[business.id] ?? business.takatak_client_id ?? "").trim().toLowerCase();
     if (clientId && !CLIENT_ID.test(clientId)) {
       toast({ title: "Identifiant invalide", description: "L'espace TAKATAK doit être un UUID, ou vide pour retirer le lien.", variant: "destructive" });
       return;
     }
-    const { error } = await supabase.from("businesses").update({ takatak_client_id: clientId || null }).eq("id", business.id);
-    if (error) toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    else {
+    linkWrites.current.add(business.id);
+    setLinkPending(current => ({ ...current, [business.id]: true }));
+    const value = clientId || null;
+    try {
+      let update = supabase.from("businesses").update({ takatak_client_id: value }).eq("id", business.id);
+      update = business.takatak_client_id === null
+        ? update.is("takatak_client_id", null)
+        : update.eq("takatak_client_id", business.takatak_client_id);
+      const { data, error } = await update.select("id,takatak_client_id").maybeSingle();
+      if (error || data?.id !== business.id || data.takatak_client_id !== value) throw new Error("Lien non confirmé");
+      showConfirmedClientLink(business.id, value);
+      setClientDrafts(current => {
+        if (current[business.id]?.trim().toLowerCase() !== clientId) return current;
+        const { [business.id]: _submitted, ...remaining } = current;
+        return remaining;
+      });
       toast({ title: clientId ? "Espace TAKATAK enregistré" : "Lien TAKATAK retiré" });
-      void load();
+    } catch {
+      toast({ title: "Association non confirmée", description: "Votre saisie est conservée. Vérifiez le dernier lien connu avant de réessayer.", variant: "destructive" });
+      await refreshClientLink(business.id);
+    } finally {
+      linkWrites.current.delete(business.id);
+      setLinkPending(({ [business.id]: _finished, ...current }) => current);
     }
   };
 
@@ -112,17 +146,22 @@ const AdminBusinesses = () => {
                     {b.is_claimed && <Badge variant="outline">Revendiquée</Badge>}
                   </div>
                   <p className="text-sm text-muted-foreground">{b.city}</p>
-                  {b.takatak_client_id ? <Badge variant="outline">Espace TAKATAK enregistré</Badge> : null}
+                  {b.takatak_client_id ? (
+                    <p className="text-xs text-muted-foreground">Dernier lien connu <span className="break-all font-mono">{b.takatak_client_id}</span></p>
+                  ) : null}
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <input
                     aria-label={`Espace TAKATAK pour ${b.name}`}
                     className="h-9 w-64 rounded-md border border-input bg-background px-2 text-xs"
                     placeholder="UUID espace TAKATAK"
+                    disabled={linkPending[b.id]}
                     value={clientDrafts[b.id] ?? b.takatak_client_id ?? ""}
                     onChange={(event) => setClientDrafts((current) => ({ ...current, [b.id]: event.target.value }))}
                   />
-                  <Button size="sm" variant="outline" onClick={() => void saveClientLink(b)}>Lier</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={linkPending[b.id]} onClick={() => void saveClientLink(b)}>
+                    {linkPending[b.id] ? "Enregistrement…" : "Lier"}
+                  </Button>
                   <Button size="sm" variant={b.is_active ? "outline" : "default"} onClick={() => toggleActive(b.id, b.is_active)}>
                     {b.is_active ? "Désactiver" : "Réactiver"}
                   </Button>

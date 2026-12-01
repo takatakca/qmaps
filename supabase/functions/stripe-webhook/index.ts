@@ -44,6 +44,23 @@ function verifiedSubscriptionPlan(sub: Stripe.Subscription, expectedId: string, 
   return plan;
 }
 
+// Webhook event payloads follow the endpoint's Stripe API version, not the pinned SDK.
+type VersionedInvoice = Stripe.Invoice & {
+  parent?: {
+    type: string;
+    subscription_details?: { metadata?: Stripe.Metadata | null } | null;
+  } | null;
+};
+
+function invoiceSubscriptionMetadata(invoice: VersionedInvoice) {
+  if (invoice.parent) {
+    return invoice.parent.type === "subscription_details"
+      ? invoice.parent.subscription_details?.metadata
+      : null;
+  }
+  return invoice.subscription_details?.metadata;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -162,10 +179,10 @@ Deno.serve(async (req) => {
       }
       case "invoice.payment_succeeded":
       case "invoice.payment_failed": {
-        const invoice = event.data.object as Stripe.Invoice;
-        businessId = (invoice.subscription_details?.metadata?.business_id as string) || null;
-        userId = (invoice.subscription_details?.metadata?.user_id as string) || null;
-        plan = (invoice.subscription_details?.metadata?.plan as string) || null;
+        const metadata = invoiceSubscriptionMetadata(event.data.object as VersionedInvoice);
+        businessId = metadata?.business_id || null;
+        userId = metadata?.user_id || null;
+        plan = metadata?.plan || null;
         // Status will follow via subscription.updated; we just log this event below.
         break;
       }
