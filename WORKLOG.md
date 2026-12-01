@@ -1,4 +1,4 @@
-2026-11-30 | Codex | codex/qmaps-native-merchant-creation | recettes Kotlin et Swift réussies, compilation SDK 36 réussie | confirmer la création d’une fiche seulement avec reçu et conserver le formulaire sinon | vérifier la CI Android et iOS sans publier en boutique
+2026-11-30 | Codex | codex/qmaps-native-merchant-creation | recettes Kotlin et Swift réussies, compilation SDK 36 réussie | confirmer la création d’une fiche seulement avec reçu et retrouver la connexion si la session d’origine a expiré | vérifier la CI Android et iOS sans publier en boutique
 
 2026-11-30 | Codex | codex/qmaps-launch-flow-recovery | 189 tests ciblés réussis | attendre le reçu prévu pour un avis, un retrait ou une réponse | vérifier la connexion et les reçus simulés sur les deux domaines
 

@@ -6,6 +6,7 @@ import ca.qmaps.mobile.MerchantPlaceOutcome
 import ca.qmaps.mobile.MerchantPlaceReply
 import ca.qmaps.mobile.PublicPlaceViewer
 import ca.qmaps.mobile.classifyMerchantPlaceReply
+import ca.qmaps.mobile.clearExpiredMerchantPlaceSession
 import ca.qmaps.mobile.submitMerchantPlace
 
 private const val PLACE_ID = "50e23367-37f1-4898-9fa7-08bf1ca85466"
@@ -38,6 +39,55 @@ fun verifyMerchantPlaceCreationModel() {
 
     val viewer = PublicPlaceViewer("fixture-a", 1)
     val changed = PublicPlaceViewer("fixture-a", 2)
+    val switched = PublicPlaceViewer("fixture-b", 2)
+
+    fun expiryCase(
+        result: MerchantPlaceOutcome,
+        expectedClearCalls: Int,
+        expectedGuest: PublicPlaceViewer? = null,
+        changeDuringPost: PublicPlaceViewer? = null,
+        changeBeforeClear: PublicPlaceViewer? = null,
+        changeAfterClear: PublicPlaceViewer? = null
+    ) {
+        var current = viewer
+        var postCount = 0
+        var clearCount = 0
+        val outcome = submitMerchantPlace(viewer, { current }) { token ->
+            check(token == viewer.token) { "Creation cannot retry as guest or a different account" }
+            postCount++
+            changeDuringPost?.let { current = it }
+            result
+        }
+        changeBeforeClear?.let { current = it }
+        val guest = clearExpiredMerchantPlaceSession(viewer, outcome, { current }) { expected ->
+            clearCount++
+            check(expected == viewer)
+            if (current != expected) null else {
+                val cleared = PublicPlaceViewer(null, viewer.generation + 1)
+                current = changeAfterClear ?: cleared
+                cleared
+            }
+        }
+        check(postCount == 1 && clearCount == expectedClearCalls && guest == expectedGuest)
+        check(current == (changeAfterClear ?: expectedGuest ?: changeBeforeClear ?: changeDuringPost ?: viewer))
+    }
+
+    val expired = classify(401, data = mapOf("error" to "Session expirée"))
+    val invalid = classify(401, data = mapOf("error" to "Session invalide"))
+    check(expired == MerchantPlaceOutcome.SessionRejected("Session expirée"))
+    check(invalid == MerchantPlaceOutcome.SessionRejected("Session invalide"))
+    expiryCase(expired, expectedClearCalls = 1, expectedGuest = PublicPlaceViewer(null, 2))
+    expiryCase(invalid, expectedClearCalls = 1, expectedGuest = PublicPlaceViewer(null, 2))
+    expiryCase(classify(401, "text/html", mapOf("error" to "Session expirée")), expectedClearCalls = 0)
+    expiryCase(classify(401, data = null), expectedClearCalls = 0)
+    expiryCase(classify(401, data = mapOf("error" to "Session expirée ")), expectedClearCalls = 0)
+    expiryCase(classify(403, data = mapOf("error" to "Session invalide")), expectedClearCalls = 0)
+    expiryCase(expired, expectedClearCalls = 0, changeDuringPost = switched)
+    expiryCase(expired, expectedClearCalls = 0, changeDuringPost = changed)
+    expiryCase(invalid, expectedClearCalls = 1, changeBeforeClear = switched)
+    expiryCase(invalid, expectedClearCalls = 1, changeBeforeClear = changed)
+    expiryCase(invalid, expectedClearCalls = 1, changeAfterClear = PublicPlaceViewer("fixture-b", 3))
+
     var current = viewer
     var sends = 0
     val transport = submitMerchantPlace(viewer, { current }) {
@@ -107,4 +157,7 @@ fun verifyMerchantPlaceCreation() {
     }
     check(parse("""{"error":"Ville requise"}""", 400) == MerchantPlaceOutcome.Rejected("Ville requise"))
     check(parse("""{'error':'Ville requise'}""", 400) == MerchantPlaceOutcome.Unconfirmed)
+    check(parse("""{"error":"Session expirée"}""", 401) == MerchantPlaceOutcome.SessionRejected("Session expirée"))
+    check(parse("""{"error":"Session expirée"}""", 401, "text/html") == MerchantPlaceOutcome.Unconfirmed)
+    check(parse("""{'error':'Session expirée'}""", 401) == MerchantPlaceOutcome.Unconfirmed)
 }

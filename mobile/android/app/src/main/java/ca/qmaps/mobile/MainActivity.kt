@@ -444,7 +444,19 @@ class MainActivity : Activity() {
             worker.submit {
                 val result = api.createMerchantPlace(attempt.draft, attempt.viewer)
                 runOnUiThread {
-                    if (!isDestroyed && merchantCreation.finish(vault.viewer(), attempt, result)) {
+                    if (isDestroyed) return@runOnUiThread
+                    if (result is MerchantPlaceOutcome.SessionRejected) {
+                        val guest = clearExpiredMerchantPlaceSession(attempt.viewer, result, vault::viewer, vault::clearIfCurrent)
+                        if (guest != null) {
+                            merchantCreation.attach(guest)
+                            show("Compte")
+                            status.text = result.message
+                        } else {
+                            merchantCreation.finish(vault.viewer(), attempt, MerchantPlaceOutcome.ViewerChanged)
+                        }
+                        return@runOnUiThread
+                    }
+                    if (merchantCreation.finish(vault.viewer(), attempt, result)) {
                         merchantFormChanged?.invoke(result)
                     }
                 }

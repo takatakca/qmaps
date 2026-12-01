@@ -22,6 +22,7 @@ data class MerchantPlaceReply(val status: Int, val contentType: String?, val bod
 sealed interface MerchantPlaceOutcome {
     data class Confirmed(val id: String, val name: String, val city: String) : MerchantPlaceOutcome
     data class Rejected(val message: String) : MerchantPlaceOutcome
+    data class SessionRejected(val message: String) : MerchantPlaceOutcome
     data object Unconfirmed : MerchantPlaceOutcome
     data object ViewerChanged : MerchantPlaceOutcome
 }
@@ -59,6 +60,9 @@ fun classifyMerchantPlaceReply(
     if (!json) return MerchantPlaceOutcome.Unconfirmed
     if (reply.status in 400..499) {
         val message = readStrings(reply.body, setOf("error"))?.get("error")
+        if (reply.status == 401 && (message == "Session expirée" || message == "Session invalide")) {
+            return MerchantPlaceOutcome.SessionRejected(message)
+        }
         return message?.takeIf { it.isNotBlank() && it.length <= 400 }
             ?.let(MerchantPlaceOutcome::Rejected) ?: MerchantPlaceOutcome.Unconfirmed
     }
@@ -81,6 +85,17 @@ fun submitMerchantPlace(
     if (currentViewer() != viewer) return MerchantPlaceOutcome.ViewerChanged
     val outcome = runCatching { send(bearer) }.getOrElse { MerchantPlaceOutcome.Unconfirmed }
     return outcome.takeIf { currentViewer() == viewer } ?: MerchantPlaceOutcome.ViewerChanged
+}
+
+fun clearExpiredMerchantPlaceSession(
+    viewer: PublicPlaceViewer,
+    outcome: MerchantPlaceOutcome,
+    currentViewer: () -> PublicPlaceViewer,
+    clearIfCurrent: (PublicPlaceViewer) -> PublicPlaceViewer?
+): PublicPlaceViewer? {
+    if (viewer.token == null || outcome !is MerchantPlaceOutcome.SessionRejected) return null
+    // The vault compares the captured token and generation together under its lock.
+    return clearIfCurrent(viewer)?.takeIf { it.token == null && currentViewer() == it }
 }
 
 /** Holds one draft and write per session, independently of the currently mounted tab. */

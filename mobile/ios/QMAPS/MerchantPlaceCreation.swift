@@ -23,6 +23,7 @@ struct MerchantPlaceReceipt: Decodable, Equatable {
 enum MerchantPlaceCreationResponse: Equatable {
     case confirmed(MerchantPlaceReceipt)
     case rejected(String)
+    case expiredSession
     case unconfirmed
 
     static func read(status: Int, contentType: String?, data: Data,
@@ -41,6 +42,9 @@ enum MerchantPlaceCreationResponse: Equatable {
         if [400, 401, 403, 404, 409, 422, 429].contains(status),
            let refusal = try? decoder.decode(Refusal.self, from: data),
            !refusal.error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if APIHTTPError(status: status, message: refusal.error, isJSON: true).rejectedSession {
+                return .expiredSession
+            }
             return .rejected(refusal.error)
         }
         return .unconfirmed
@@ -92,5 +96,31 @@ struct MerchantPlaceCreationGate {
         guard awaitingVerification, reviewedOwnedList else { return }
         phase = .idle
         reviewedOwnedList = false
+    }
+}
+
+// An authenticated creation is never replayed, even after a rejected session.
+// Clear only the account generation to which that single POST was sent.
+@MainActor
+func submitMerchantPlace(
+    _ attempt: MerchantPlaceCreationGate.Attempt,
+    currentViewer: () -> PublicPlaceViewer,
+    clearSession: () throws -> Void,
+    post: (String) async throws -> MerchantPlaceCreationResponse
+) async -> MerchantPlaceCreationResponse {
+    guard currentViewer() == attempt.viewer, let token = attempt.viewer.token, !Task.isCancelled else {
+        return .unconfirmed
+    }
+    do {
+        let result = try await post(token)
+        guard currentViewer() == attempt.viewer else { return .unconfirmed }
+        if result == .expiredSession {
+            do { try clearSession() }
+            catch { return .rejected(error.localizedDescription) }
+        }
+        return result
+    } catch {
+        // A transport failure does not prove the server never inserted it.
+        return .unconfirmed
     }
 }

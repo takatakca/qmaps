@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct MerchantPlaceCreationCheck {
-    static func main() {
+    @MainActor static func main() async {
         let draft = MerchantPlaceDraft(name: "  Café de recette\u{FEFF}", city: "\u{A0}Montréal\n", address: "  Adresse de recette ")
         precondition(draft.body == ["name": "Café de recette", "city": "Montréal", "address": "Adresse de recette"])
         let confirmedBody = #"{"id":"f1990000-1234-4012-8012-000000000001","name":"Café de recette","city":"Montréal"}"#
@@ -60,6 +60,64 @@ struct MerchantPlaceCreationCheck {
         precondition(gate.phase == .outcome(confirmation))
         precondition(gate.useViewer(PublicPlaceViewer(token: nil, revision: 4)))
         precondition(gate.phase == .idle)
-        print("iOS merchant place receipt, preserved drafts, read-only recheck and viewer isolation verified")
+        let expired = read(401, #"{"error":"Session expirée"}"#)
+        precondition(expired == .expiredSession)
+        precondition(read(401, #"{"error":"Session invalide"}"#) == .expiredSession)
+        let proxy401 = read(401, #"{"error":"Session expirée"}"#, "text/html")
+        let other401 = read(401, #"{"error":"Connexion requise"}"#)
+        precondition(proxy401 == .unconfirmed)
+        precondition(other401 == .rejected("Connexion requise"))
+
+        // A fake or delayed 401 cannot clear another session or trigger a POST retry.
+        var active = a
+        var sends = 0
+        var clears = 0
+        func clear() {
+            clears += 1
+            active = PublicPlaceViewer(token: nil, revision: 4)
+        }
+        for fake in [proxy401, other401] {
+            let result = await submitMerchantPlace(first, currentViewer: { active }, clearSession: clear) { token in
+                precondition(token == a.token)
+                sends += 1
+                return fake
+            }
+            precondition(result == fake && active == a && clears == 0)
+        }
+        for newer in [b, expiredA] {
+            active = a
+            let result = await submitMerchantPlace(first, currentViewer: { active }, clearSession: clear) { token in
+                precondition(token == a.token)
+                sends += 1
+                active = newer
+                return expired
+            }
+            precondition(result == .unconfirmed && active == newer && clears == 0)
+        }
+        let skipped = await submitMerchantPlace(first, currentViewer: { active }, clearSession: clear) { _ in
+            preconditionFailure("Changed viewer must not dispatch a POST")
+        }
+        precondition(skipped == .unconfirmed && sends == 4 && clears == 0)
+        active = a
+        let refused = await submitMerchantPlace(first, currentViewer: { active }, clearSession: clear) { token in
+            precondition(token == a.token)
+            sends += 1
+            return expired
+        }
+        precondition(refused == .expiredSession && sends == 5 && clears == 1 && active.token == nil)
+
+        struct VaultUnavailable: LocalizedError {
+            var errorDescription: String? { "Trousseau indisponible" }
+        }
+        active = a
+        let vaultFailed = await submitMerchantPlace(first, currentViewer: { active },
+                                                   clearSession: { throw VaultUnavailable() }) { _ in
+            sends += 1
+            return expired
+        }
+        precondition(vaultFailed == .rejected("Trousseau indisponible") && active == a && sends == 6)
+
+
+        print("iOS merchant place receipt, draft preservation, viewer isolation and one-shot session expiry verified")
     }
 }

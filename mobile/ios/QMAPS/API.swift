@@ -72,10 +72,8 @@ final class Session: ObservableObject {
         }
     }
     func createMerchantPlace(_ attempt: MerchantPlaceCreationGate.Attempt) async -> MerchantPlaceCreationResponse {
-        guard publicPlaceViewer == attempt.viewer, let token = attempt.viewer.token, !Task.isCancelled else {
-            return .unconfirmed
-        }
-        do {
+        await submitMerchantPlace(attempt, currentViewer: { self.publicPlaceViewer },
+                                  clearSession: { try self.apply(nil) }) { token in
             var request = URLRequest(url: URL(string: "https://qmaps.ca/api/v1/places")!, timeoutInterval: 18)
             request.httpMethod = "POST"
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -83,14 +81,9 @@ final class Session: ObservableObject {
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.httpBody = try JSONEncoder().encode(attempt.draft.body)
             let (data, response) = try await URLSession.shared.data(for: request, delegate: NoMerchantPlaceRedirect())
-            guard publicPlaceViewer == attempt.viewer, let http = response as? HTTPURLResponse else {
-                return .unconfirmed
-            }
+            guard let http = response as? HTTPURLResponse else { return .unconfirmed }
             return MerchantPlaceCreationResponse.read(status: http.statusCode,
                 contentType: http.value(forHTTPHeaderField: "Content-Type"), data: data, submitted: attempt.draft)
-        } catch {
-            // A transport failure does not prove the server never inserted it.
-            return .unconfirmed
         }
     }
     func directoryPage(_ filters: DirectoryFilters, after: String?) async throws -> DirectoryReply {
