@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     private var merchantFormChanged: ((MerchantPlaceOutcome) -> Unit)? = null
     private val merchantNews = MerchantNewsPublication()
     private val merchantNewsChanged = mutableMapOf<String, () -> Unit>()
+    private val guestWaitlist = GuestWaitlist()
+    private var guestWaitlistChanged: ((GuestWaitlist.Attempt, GuestWaitlistOutcome) -> Unit)? = null
     private sealed interface AccountEntry {
         data object Ordinary : AccountEntry
         data class AwaitingReceipt(val handle: String) : AccountEntry
@@ -70,6 +72,7 @@ class MainActivity : Activity() {
     private fun shell(title:String) {
         epoch++; pending=false; merchantFormChanged=null
         merchantNewsChanged.clear()
+        guestWaitlistChanged = null
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(249,250,252)) }
         root.setOnApplyWindowInsetsListener { v,i -> v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i }
         val header=label("QMAPS",26f,true).apply { setTextColor(Color.WHITE);setBackgroundColor(navy);setPadding(dp(20),dp(12),dp(20),dp(12)) }
@@ -252,17 +255,98 @@ class MainActivity : Activity() {
                 if(vault.read()==null)show("Compte") else run({api.request("places/$id/bookmark","PUT")}){status.text="Fiche enregistrée"}
             })
             run({api.request("places/$id/guest-settings")}) { settings ->
-                if((settings as JSONObject).optBoolean("waitlist")) {
-                    val nom=input("Nom pour l’accueil");val groupe=input("Nombre de personnes");groupe.inputType=InputType.TYPE_CLASS_NUMBER;groupe.setText("2")
-                    content.addView(action("Joindre la liste d’attente"){
-                        if(vault.read()==null)show("Compte") else {
-                            val data=JSONObject().put("name",nom.text.toString()).put("party_size",groupe.text.toString().toIntOrNull() ?: 0)
-                            run({api.request("places/$id/waitlist","POST",data)}){status.text="Demande envoyée"}
+                if ((settings as JSONObject).optBoolean("waitlist")) guestWaitlistForm(id)
+            }
+        }
+    }
+
+    private fun guestWaitlistForm(placeId: String) {
+        if (!isCanonicalMerchantId(placeId)) return
+        val viewer = vault.viewer()
+        val ticket = epoch
+        guestWaitlist.attach(viewer)
+        val name = input("Nom pour l’accueil")
+        val party = input("Nombre de personnes").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        val note = label("", 14f).also(content::addView)
+        var rendering = false
+        var validation: String? = null
+        lateinit var render: () -> Unit
+
+        fun current() = !isDestroyed && ticket == epoch && vault.viewer() == viewer
+
+        val join = action("Joindre la liste d’attente") {
+            if (!current()) return@action
+            if (viewer.token == null) { show("Compte"); return@action }
+            validation = guestWaitlist.state(placeId).draft.validationError()
+            val attempt = guestWaitlist.begin(viewer, placeId)
+            render()
+            if (attempt == null) return@action
+            worker.submit {
+                val outcome = api.joinGuestWaitlist(attempt.placeId, attempt.draft, attempt.viewer)
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    if (outcome is GuestWaitlistOutcome.SessionRejected) {
+                        val guest = clearExpiredGuestWaitlistSession(attempt.viewer, outcome, vault::viewer, vault::clearIfCurrent)
+                        if (guest != null) {
+                            guestWaitlist.attach(guest)
+                            if (vault.viewer() == guest) guestWaitlistChanged?.invoke(attempt, outcome)
+                        } else {
+                            guestWaitlist.finish(vault.viewer(), attempt, GuestWaitlistOutcome.ViewerChanged)
                         }
-                    })
+                        return@runOnUiThread
+                    }
+                    if (guestWaitlist.finish(vault.viewer(), attempt, outcome))
+                        guestWaitlistChanged?.invoke(attempt, outcome)
+                }
+            }
+        }.also(content::addView)
+
+        render = render@{
+            if (!current()) return@render
+            val state = guestWaitlist.state(placeId)
+            val locked = guestWaitlist.locked(placeId)
+            rendering = true
+            listOf(name to state.draft.name, party to state.draft.partySize).forEach { (field, value) ->
+                if (field.text.toString() != value) field.setText(value)
+                field.isEnabled = !locked
+            }
+            rendering = false
+            join.isEnabled = !locked
+            join.text = when (state.outcome) {
+                is GuestWaitlistOutcome.Pending -> "Demande en attente"
+                GuestWaitlistOutcome.Unconfirmed -> "Envoi non confirmé"
+                else -> "Joindre la liste d’attente"
+            }
+            note.text = when (val result = state.outcome) {
+                is GuestWaitlistOutcome.Pending -> "Votre demande est en attente auprès du commerce."
+                GuestWaitlistOutcome.Unconfirmed ->
+                    "La demande a peut-être été reçue. Demandez au commerce de vérifier avant de faire une autre demande."
+                is GuestWaitlistOutcome.Rejected -> result.message
+                else -> if (guestWaitlist.sending(placeId)) "Envoi de la demande…" else validation.orEmpty()
+            }
+        }
+
+        val updates = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (!rendering && current()) {
+                    validation = null
+                    guestWaitlist.edit(viewer, placeId, GuestWaitlistDraft(name.text.toString(), party.text.toString()))
+                    render()
                 }
             }
         }
+        listOf(name, party).forEach { it.addTextChangedListener(updates) }
+        guestWaitlistChanged = { attempt, outcome ->
+            if (ticket == epoch && attempt.placeId == placeId && attempt.viewer == viewer) {
+                if (outcome is GuestWaitlistOutcome.SessionRejected) {
+                    show("Compte")
+                    status.text = outcome.message
+                } else render()
+            }
+        }
+        render()
     }
     private fun creditLink(title: String, url: String) = action(title, availableWhileLoading = true) {
         try {

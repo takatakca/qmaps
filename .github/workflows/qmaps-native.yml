@@ -103,7 +103,7 @@ jobs:
       - name: Verify expired public listing recovery
         working-directory: mobile/ios
         run: |
-          swiftc -swift-version 5 QMAPS/API.swift QMAPS/Place.swift QMAPS/PublicPlaceRead.swift QMAPS/MerchantPlaceCreation.swift Tests/PublicPlaceReadCheck.swift -o "$RUNNER_TEMP/qmaps-public-place"
+          swiftc -swift-version 5 QMAPS/API.swift QMAPS/Place.swift QMAPS/PublicPlaceRead.swift QMAPS/MerchantPlaceCreation.swift QMAPS/GuestWaitlistSubmission.swift Tests/PublicPlaceReadCheck.swift -o "$RUNNER_TEMP/qmaps-public-place"
           "$RUNNER_TEMP/qmaps-public-place"
       - name: Verify native account receipts
         working-directory: mobile/ios
@@ -115,6 +115,11 @@ jobs:
         run: |
           swiftc -swift-version 5 QMAPS/PublicPlaceRead.swift QMAPS/MerchantPlaceCreation.swift Tests/MerchantPlaceCreationCheck.swift -o "$RUNNER_TEMP/qmaps-merchant-receipt"
           "$RUNNER_TEMP/qmaps-merchant-receipt"
+      - name: Verify native waitlist request receipts
+        working-directory: mobile/ios
+        run: |
+          swiftc -swift-version 5 QMAPS/PublicPlaceRead.swift QMAPS/GuestWaitlistSubmission.swift Tests/GuestWaitlistSubmissionCheck.swift -o "$RUNNER_TEMP/qmaps-guest-waitlist"
+          "$RUNNER_TEMP/qmaps-guest-waitlist"
       - name: Compile the SwiftUI app for simulator and iPhone
         working-directory: mobile/ios
         run: |
