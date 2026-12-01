@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { topPlaces, type DirectoryPlace } from "@/lib/ownedDirectory";
 import BottomNav from "@/components/BottomNav";
+import { Button } from "@/components/ui/button";
 import BusinessCard from "@/components/BusinessCard";
 import Seo from "@/components/Seo";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,40 +13,34 @@ import { ownedMerchantUrl } from "@/lib/ownedRoutes";
 import SearchBar from "@/components/SearchBar";
 import DirectoryRecommendations from "@/components/recommendations/DirectoryRecommendations";
 import { useRecommendedBusinesses } from "@/hooks/useRecommendedBusinesses";
-import type { Tables } from "@/integrations/supabase/types";
+type CityResult = { city: string; attempt: number; places: DirectoryPlace[] | null };
+const noPlaces: DirectoryPlace[] = [];
 
 const CityPage = () => {
   const { citySlug = "" } = useParams();
   const cityLabel = cityLabelFromSlug(citySlug);
-  const [businesses, setBusinesses] = useState<DirectoryPlace[]>([]);
-  const [categories, setCategories] = useState<Pick<Tables<"categories">, "id" | "name" | "slug">[]>([]);
-  const [error, setError] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<CityResult>();
+  const current = result?.city === cityLabel && result.attempt === attempt ? result : undefined;
+  const businesses = current?.places ?? noPlaces;
+  const loading = !current;
+  const error = current?.places === null;
+  const categories = useMemo(() => [...new Map(businesses.flatMap(row => row.business_categories.map(
+    ({ categories: category }) => [category.id, category] as const,
+  ))).values()].slice(0, 12), [businesses]);
   const { recommended, loading: recLoading, retryUnavailable } = useRecommendedBusinesses({ city: cityLabel, limit: 4 });
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    setError(false);
-    setBusinesses([]);
-    setCategories([]);
     topPlaces(new URLSearchParams({ city: cityLabel }), 20, controller.signal)
-      .then(rows => {
-        if (controller.signal.aborted) return;
-        setBusinesses(rows);
-        const localCategories = new Map(rows.flatMap(row => row.business_categories.map(
-          ({ categories: category }) => [category.id, category] as const
-        )));
-        setCategories([...localCategories.values()].slice(0, 12));
-        setLoading(false);
+      .then(places => {
+        if (!controller.signal.aborted) setResult({ city: cityLabel, attempt, places });
       })
       .catch(() => {
-        if (controller.signal.aborted) return;
-        setError(true);
-        setLoading(false);
+        if (!controller.signal.aborted) setResult({ city: cityLabel, attempt, places: null });
       });
     return () => controller.abort();
-  }, [cityLabel]);
+  }, [cityLabel, attempt]);
 
   const title = `Meilleures entreprises à ${cityLabel} | QMaps`;
   const description = `Découvrez restaurants, services, boutiques et pros locaux à ${cityLabel} sur QMaps. Avis, photos et recommandations.`;
@@ -108,7 +103,10 @@ const CityPage = () => {
             <Skeleton className="h-56 w-full" />
           </div>
         ) : error ? (
-          <p role="alert">Impossible de charger les commerces de cette ville.</p>
+          <div className="space-y-2">
+            <p role="alert">Impossible de charger les commerces de cette ville.</p>
+            <Button variant="outline" onClick={() => setAttempt(value => value + 1)}>Réessayer de charger les commerces</Button>
+          </div>
         ) : businesses.length === 0 ? (
           <div className="rounded-xl border border-border bg-card p-6 text-center">
             <p className="text-sm font-medium">Aucun commerce trouvé à {cityLabel}</p>

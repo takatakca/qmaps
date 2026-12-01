@@ -162,6 +162,40 @@ describe("city and category continuation", () => {
     expect(search?.getAttribute("href")).toBe("/search?city=Montr%C3%A9al");
   });
 
+  it("recovers the same city after a failed read without presenting empty results", async () => {
+    topPlaces.mockRejectedValueOnce(new Error("Lecture interrompue"));
+    topPlaces.mockResolvedValueOnce([place("p-one", "Première fiche")]);
+    await open("/city/montreal");
+    expect(host.querySelector("[role='alert']")).toHaveTextContent("Impossible de charger les commerces de cette ville");
+    expectNoMerchantAction();
+    const retry = findButton("Réessayer de charger les commerces");
+    expect(retry).toBeEnabled();
+    await act(async () => retry!.click());
+    expect(topPlaces).toHaveBeenNthCalledWith(2, new URLSearchParams({ city: "Montréal" }), 20, expect.any(AbortSignal));
+    expect(host.querySelector("[data-business]")).toHaveTextContent("Première fiche");
+    expect(host.querySelector("[role='alert']")).toBeNull();
+  });
+
+  it("rereads the taxonomy before retrieving the same filtered category", async () => {
+    const retry = vi.fn(() => {
+      useAllCategories.mockReturnValue({ categories: [restaurants], loading: false, error: false, retry });
+    });
+    useAllCategories.mockReturnValue({ categories: [], loading: false, error: true, retry });
+    directoryResults.mockResolvedValue({ items: [place("p-one", "Première fiche")], next: null });
+    await open("/city/montreal/restaurants");
+    expect(host.querySelector("[role='alert']")).toHaveTextContent("Impossible de charger cette catégorie");
+    expectNoMerchantAction();
+    expect(directoryResults).not.toHaveBeenCalled();
+    const retryButton = findButton("Recharger les catégories");
+    expect(retryButton).toBeEnabled();
+    await act(async () => retryButton!.click());
+    expect(retry).toHaveBeenCalledOnce();
+    // Re-render after the mocked hook publishes its new status.
+    await open("/city/montreal/restaurants");
+    expect(directoryResults).toHaveBeenCalledExactlyOnceWith(filters, expect.any(AbortSignal));
+    expect(host.querySelector("[data-business]")).toHaveTextContent("Première fiche");
+  });
+
   it("links the limited city selection to the full paginated search", async () => {
     await open("/city/montreal");
     const search = [...host.querySelectorAll("a")].find(link => link.textContent === "Parcourir toutes les fiches à Montréal");
