@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedGallery from "@/components/account/OwnedGallery";
+import ErrorBoundary from "@/components/ErrorBoundary";
 
 const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const galleryPath = "/api/v1/browser/places/" + id + "/photos";
@@ -29,7 +30,10 @@ afterEach(() => {
 
 async function mount(readOnly = true) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <OwnedGallery place={id} viewer="qa-gallery" readOnly={readOnly} publicCredentials={readOnly ? "omit" : undefined} />
+    <ErrorBoundary>
+      <h1>Fiche de recette</h1>
+      <OwnedGallery place={id} viewer="qa-gallery" readOnly={readOnly} publicCredentials={readOnly ? "omit" : undefined} />
+    </ErrorBoundary>
   </QueryClientProvider>));
 }
 const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label);
@@ -70,6 +74,39 @@ describe("QMAPS public and account gallery recovery", () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(request.mock.calls.map(([path, options]) => [path, options.credentials])).toEqual([
       [galleryPath + "?offset=0", "omit"], [galleryPath + "?offset=12", "omit"], [galleryPath + "?offset=12", "omit"],
+    ]);
+  });
+
+  it("keeps the listing visible and retries only the gallery after an unreadable first page", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ photos: null, next: null }))
+      .mockResolvedValueOnce(gallery(["recovered"]));
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await until(() => expect(host).toHaveTextContent("Impossible de charger les photos."));
+    expect(host).toHaveTextContent("Fiche de recette");
+    expect(host).not.toHaveTextContent("Aucune photo publiée.");
+    await act(async () => button("Réessayer la lecture des photos")!.click());
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/recovered"]));
+    expect(request.mock.calls.map(([path, options]) => [path, options.method, options.credentials])).toEqual([
+      [galleryPath + "?offset=0", "GET", "omit"], [galleryPath + "?offset=0", "GET", "omit"],
+    ]);
+  });
+
+  it("keeps the first page and retries the same continuation if its cursor does not advance", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(gallery(["first"], 12)).mockResolvedValueOnce(gallery(["unverified"], 12))
+      .mockResolvedValueOnce(gallery(["recovered"]));
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await until(() => expect(button("Voir plus de photos")).toBeEnabled());
+    await act(async () => button("Voir plus de photos")!.click());
+    await until(() => expect(button("Réessayer de charger la suite")).toBeEnabled());
+    expect(urls()).toEqual(["/api/v1/photos/first"]);
+    await act(async () => button("Réessayer de charger la suite")!.click());
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/first", "/api/v1/photos/recovered"]));
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      galleryPath + "?offset=0", galleryPath + "?offset=12", galleryPath + "?offset=12",
     ]);
   });
 

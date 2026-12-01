@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-launch-gallery-truth | done, tests de recette ciblés | isoler la réponse illisible de la galerie | garder la fiche et relancer le même lot de photos
+
+2026-12-01 | Codex | codex/qmaps-launch-gallery-truth | done, tests de recette ciblés | confirmer le statut et la visibilité du commerce avant d’annoncer le succès | conserver le choix si la ligne confirmée ne correspond pas
+
+2026-12-01 | Codex | codex/qmaps-launch-gallery-truth | done, tests de recette ciblés | reprendre la lecture de la file des projets admin sans prétendre qu’elle est vide | refaire seulement le même GET et garder le tri
+
+2026-12-01 | Codex | codex/qmaps-launch-gallery-truth | done, tests de recette ciblés | distinguer la fiche de facturation indisponible du plan gratuit au retour de Checkout | relire le commerce puis son abonnement et son reçu sans relancer Checkout
+
 2026-12-01 | Codex | codex/qmaps-merchant-storefront-login-return | done, 97 tests ciblés et TypeScript | reprendre la vitrine marchande après connexion | garder la destination fixe et les droits inchangés
 
 2026-12-01 | Codex | codex/qmaps-native-blocked-publishers-launch | done, recettes Swift/Kotlin/PostgreSQL et compilation Android SDK 36, CI en cours | isoler les éditeurs bloqués à la session courante | vérifier que le même écran propose seulement une reprise de lecture

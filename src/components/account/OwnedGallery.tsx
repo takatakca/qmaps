@@ -12,6 +12,22 @@ type Photo = {
 };
 type Page = { photos: Photo[]; next: number | null };
 
+function readGalleryPage(value: unknown, offset: number): Page {
+  const invalid = () => new Error("Page de galerie illisible");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
+  const { photos, next } = value as Record<string, unknown>;
+  if (!Array.isArray(photos) || (next !== null &&
+    (typeof next !== "number" || !Number.isSafeInteger(next) || next <= offset))) throw invalid();
+  return {
+    photos: photos.map(row => {
+      if (!row || typeof row !== "object" || Array.isArray(row) ||
+        typeof row.id !== "string" || !row.id.trim()) throw invalid();
+      return { id: row.id, merchant_photo: row.merchant_photo === true, mine: row.mine === true, cover: row.cover === true };
+    }),
+    next: typeof next === "number" ? next : null,
+  };
+}
+
 export default function OwnedGallery({
   place,
   viewer,
@@ -28,9 +44,9 @@ export default function OwnedGallery({
   const gallery = useInfiniteQuery({
     queryKey: preview ? ["qmaps-gallery", place, viewer, preview] : ["qmaps-gallery", place, viewer],
     initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => preview
-      ? loadPublicPlaceSection<Page>(place, "photos", preview, signal, pageParam)
-      : ownedApi<Page>(path + "?offset=" + pageParam, "GET", undefined, signal),
+    queryFn: async ({ pageParam, signal }) => readGalleryPage(preview
+      ? await loadPublicPlaceSection<unknown>(place, "photos", preview, signal, pageParam)
+      : await ownedApi<unknown>(path + "?offset=" + pageParam, "GET", undefined, signal), pageParam),
     retry: false,
     getNextPageParam: (last) => last.next ?? undefined,
   });
