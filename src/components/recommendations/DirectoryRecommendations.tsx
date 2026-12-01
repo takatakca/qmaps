@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import BusinessCard from "@/components/BusinessCard";
+import { Button } from "@/components/ui/button";
 import { mapBusinessToCard, type BusinessCardSource } from "@/lib/business";
 import { formatRecommendationReasons, type RecommendationReasonCode } from "@/lib/recommendations";
 import { useDirectoryAccount } from "@/hooks/useDirectoryAccount";
@@ -20,16 +21,17 @@ interface Props {
   items: RecommendationItem[];
   showReasonChips?: boolean;
   loading?: boolean;
+  onRetry?: () => Promise<void>;
 }
 
-export default function DirectoryRecommendations({ title, subtitle, items, showReasonChips = true, loading }: Props) {
+export default function DirectoryRecommendations({ title, subtitle, items, showReasonChips = true, loading, onRetry }: Props) {
   const account = useDirectoryAccount();
   const cache = useQueryClient();
   const { toast } = useToast();
   const [dismissed, setDismissed] = useState<Record<string, string[]>>({});
   const scope = account.data ?? "guest";
   const visible = items.filter(item => !dismissed[scope]?.includes(item.business.id));
-  if (!loading && visible.length === 0) return null;
+  if (!loading && !onRetry && visible.length === 0) return null;
 
   async function dismiss(id: string) {
     setDismissed(previous => ({ ...previous, [scope]: [...(previous[scope] ?? []), id] }));
@@ -49,8 +51,11 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
         <h2 className="font-heading text-lg font-bold text-foreground">{title}</h2>
         {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
       </div>
-      {loading ? <p className="text-xs text-muted-foreground py-4">Chargement…</p> :
-        visible.map(item => (
+      {loading ? <p role="status" className="text-xs text-muted-foreground py-4">Chargement…</p> :
+        onRetry ? <div className="space-y-2">
+          <p role="alert" className="text-sm text-muted-foreground">Recommandations temporairement indisponibles.</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => void onRetry()}>Réessayer les recommandations</Button>
+        </div> : visible.map(item => (
           <div key={item.business.id}>
             <BusinessCard ownedDirectory business={mapBusinessToCard(item.business)} />
             <div className="flex items-center justify-end gap-2 mt-1 px-1">

@@ -16,7 +16,7 @@ const Activity = () => {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<Tab>("all");
   const { all, friends, nearby, loading } = useActivityFeed();
-  const { trending, loading: recLoading } = useRecommendedBusinesses({ limit: 4 });
+  const { trending, loading: recLoading, retryUnavailable } = useRecommendedBusinesses({ limit: 4 });
 
   const tabs: { key: Tab; label: string }[] = [
     { key: "all", label: "TOUT" },
@@ -79,6 +79,7 @@ const Activity = () => {
 
             items={trending.slice(0, 4).map((b) => ({ business: b, reasonCodes: ["popular"] }))}
             loading={recLoading}
+            onRetry={retryUnavailable}
           />
         </div>
       ) : (

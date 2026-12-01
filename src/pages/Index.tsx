@@ -76,7 +76,7 @@ const Index = () => {
   const { t } = useLang();
   const listings = useHomeListings(10);
   const { businesses: nearbyBusinesses, loading: nearbyLoading, error: nearbyError } = useOwnedNearbyBusinesses(6);
-  const { recommended, trending, loading: recLoading } = useRecommendedBusinesses({ limit: 5 });
+  const { recommended, trending, loading: recLoading, retryUnavailable } = useRecommendedBusinesses({ limit: 5 });
 
   return (
     <div className="min-h-screen bg-background pb-24">
@@ -176,6 +176,7 @@ const Index = () => {
             subtitle="Découvrez des commerces de l’annuaire QMAPS"
 
             loading={recLoading}
+            onRetry={retryUnavailable}
             items={recommended.map((r) => ({ business: r.business, reasonCodes: r.reasonCodes }))}
           />
           <DirectoryRecommendations
