@@ -12,7 +12,6 @@ enum DirectoryReply {
 }
 struct PublisherTerms: Decodable { let accepted: Bool; let version: String }
 struct BlockedPublisher: Identifiable, Decodable { let id, label: String }
-struct Story: Identifiable, Decodable { let id, title, body: String }
 struct Settings: Decodable { let reservations, waitlist: Bool }
 struct Empty: Decodable {}
 struct Message: Decodable { let error: String }
@@ -47,7 +46,7 @@ enum Vault {
     }
 }
 
-private final class NoMerchantPlaceRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class NoMerchantRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -72,18 +71,44 @@ final class Session: ObservableObject {
         }
     }
     func createMerchantPlace(_ attempt: MerchantPlaceCreationGate.Attempt) async -> MerchantPlaceCreationResponse {
-        await submitMerchantPlace(attempt, currentViewer: { self.publicPlaceViewer },
+        await merchantWrite("places", viewer: attempt.viewer, body: attempt.draft.body) {
+            MerchantPlaceCreationResponse.read(status: $0, contentType: $1, data: $2, submitted: attempt.draft)
+        }
+    }
+    func publishMerchantNews(_ placeID: String, attempt: MerchantNewsCreationGate.Attempt) async -> MerchantNewsCreationResponse {
+        guard isMerchantReceiptID(placeID) else { return .rejected("Fiche introuvable") }
+        return await merchantWrite("places/" + placeID + "/posts", viewer: attempt.viewer, body: attempt.draft.body) {
+            MerchantNewsCreationResponse.read(status: $0, contentType: $1, data: $2, submitted: attempt.draft)
+        }
+    }
+    func readMerchantNews(_ placeID: String, viewer: PublicPlaceViewer) async throws -> [Story] {
+        guard isMerchantReceiptID(placeID) else { throw APIError.failed("Fiche introuvable") }
+        return try await verifyMerchantNewsFeed(viewer: viewer, currentViewer: { self.publicPlaceViewer },
+                                               clearSession: { try self.apply(nil) }) { token in
+            var request = URLRequest(url: URL(string: "https://qmaps.ca/api/v1/places/" + placeID + "/posts")!, timeoutInterval: 18)
+            request.httpMethod = "GET"
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await URLSession.shared.data(for: request, delegate: NoMerchantRedirect())
+            guard let http = response as? HTTPURLResponse else { throw APIError.failed("Réponse invalide") }
+            return (http.statusCode, http.value(forHTTPHeaderField: "Content-Type"), data)
+        }
+    }
+    private func merchantWrite<Receipt: MerchantWriteReceipt>(
+        _ path: String, viewer: PublicPlaceViewer, body: [String: String],
+        decode: (Int, String?, Data) -> MerchantWriteResponse<Receipt>
+    ) async -> MerchantWriteResponse<Receipt> {
+        await submitMerchantWrite(viewer: viewer, currentViewer: { self.publicPlaceViewer },
                                   clearSession: { try self.apply(nil) }) { token in
-            var request = URLRequest(url: URL(string: "https://qmaps.ca/api/v1/places")!, timeoutInterval: 18)
+            var request = URLRequest(url: URL(string: "https://qmaps.ca/api/v1/" + path)!, timeoutInterval: 18)
             request.httpMethod = "POST"
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.httpBody = try JSONEncoder().encode(attempt.draft.body)
-            let (data, response) = try await URLSession.shared.data(for: request, delegate: NoMerchantPlaceRedirect())
+            request.httpBody = try JSONEncoder().encode(body)
+            let (data, response) = try await URLSession.shared.data(for: request, delegate: NoMerchantRedirect())
             guard let http = response as? HTTPURLResponse else { return .unconfirmed }
-            return MerchantPlaceCreationResponse.read(status: http.statusCode,
-                contentType: http.value(forHTTPHeaderField: "Content-Type"), data: data, submitted: attempt.draft)
+            return decode(http.statusCode, http.value(forHTTPHeaderField: "Content-Type"), data)
         }
     }
     func directoryPage(_ filters: DirectoryFilters, after: String?) async throws -> DirectoryReply {

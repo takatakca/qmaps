@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-native-news-receipts | recettes Kotlin, Swift et PostgreSQL réussies | vérifier le reçu de publication et relire seulement le fil du bon commerce en cas de doute | vérifier les builds natifs et le SHA web sans publier en boutique
+
 2026-12-01 | Codex | codex/qmaps-launch-customer-merchant-checks | 73 tests ciblés réussis | garder les réponses tardives et les brouillons sous le bon devis | vérifier les relances en lecture sans envoyer de message réel
 
 2026-12-01 | Codex | codex/qmaps-launch-customer-merchant-checks | 73 tests ciblés réussis | réserver les annonces ciblées aux pages qui correspondent | vérifier des annonces simulées sur les deux domaines sans compter d’impression réelle

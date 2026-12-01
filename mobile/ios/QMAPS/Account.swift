@@ -145,12 +145,13 @@ struct MerchantView: View {
     @State private var readMessage = ""
     @State private var readTicket = 0
     @State private var creation = MerchantPlaceCreationGate()
+    @State private var newsEdits: [String: MerchantNewsEditor] = [:]
 
     private var draft: MerchantPlaceDraft { MerchantPlaceDraft(name: name, city: city, address: address) }
     var body: some View {
         Form {
             if session.token == nil { Text("Connectez-vous dans Compte pour accéder à votre espace commerçant.") }
-            else if creation.viewer == session.publicPlaceViewer {
+            else if let viewer = creation.viewer, viewer == session.publicPlaceViewer {
                 if let rules, !rules.accepted {
                     Link("Lire les conditions de publication", destination:URL(string:"https://qmaps.ca/terms")!)
                     Button("J’accepte les conditions de publication") { Task {
@@ -174,7 +175,12 @@ struct MerchantView: View {
                             .disabled(creation.sending || creation.awaitingVerification || !draft.complete)
                     }
                     Section("Mes commerces") {
-                        ForEach(owned) { place in NavigationLink(place.name) { PublishView(place: place) } }
+                        ForEach(owned) { place in
+                            NavigationLink(place.name) {
+                                PublishView(place: place, viewer: viewer, editor: newsEditor(place.id, viewer: viewer),
+                                            canStart: { !newsEdits.values.contains(where: { $0.gate.sending }) })
+                            }
+                        }
                     }
                 } else if readMessage.isEmpty {
                     ProgressView()
@@ -201,9 +207,19 @@ struct MerchantView: View {
             let viewer = session.publicPlaceViewer
             if creation.useViewer(viewer) {
                 owned = []; rules = nil; readMessage = ""; name = ""; city = ""; address = ""
+                newsEdits = [:]
             }
             await reload(viewer)
         }
+    }
+
+    private func newsEditor(_ placeID: String, viewer: PublicPlaceViewer) -> Binding<MerchantNewsEditor> {
+        Binding(
+            get: { viewer == creation.viewer ? newsEdits[placeID] ?? MerchantNewsEditor() : MerchantNewsEditor() },
+            set: { next in
+                if viewer == creation.viewer, viewer == session.publicPlaceViewer { newsEdits[placeID] = next }
+            }
+        )
     }
 
     @discardableResult @MainActor private func reload(_ viewer: PublicPlaceViewer) async -> Bool {
@@ -242,22 +258,101 @@ struct MerchantView: View {
         }
     }
 }
+struct MerchantNewsEditor {
+    var title = ""
+    var text = ""
+    var gate = MerchantNewsCreationGate()
+    var stories: [Story]?
+    var readMessage = ""
+    var readTicket = 0
+
+    var draft: MerchantNewsDraft { MerchantNewsDraft(title: title, text: text) }
+}
+
 struct PublishView: View {
     @EnvironmentObject var session: Session
     let place: Place
-    @State private var title = ""
-    @State private var text = ""
-    @State private var message = ""
-    @State private var working=false
+    let viewer: PublicPlaceViewer
+    @Binding var editor: MerchantNewsEditor
+    let canStart: () -> Bool
+
     var body: some View {
         Form {
-            Section(place.name) { TextField("Titre de l’actualité",text:$title); TextField("Texte de l’actualité",text:$text,axis:.vertical) }
-            Button("Publier l’actualité") { Task {
-                working=true;defer {working=false}
-                do { let _:Empty = try await session.request("places/"+place.id+"/posts",method:"POST",body:["title":title,"body":text]);message="Actualité publiée";title="";text="" }
-                catch { message=error.localizedDescription }
-            } }.disabled(working)
-            if !message.isEmpty {Text(message)}
-        }.navigationTitle("Actualité")
+            if viewer != session.publicPlaceViewer || viewer.token == nil {
+                Text("Reconnectez-vous dans Compte pour publier une actualité.")
+            } else if editor.gate.viewer == viewer {
+                Section(place.name) {
+                    TextField("Titre de l’actualité", text: $editor.title)
+                    TextField("Texte de l’actualité", text: $editor.text, axis: .vertical)
+                }.disabled(editor.gate.sending)
+                Button("Publier l’actualité") {
+                    let submitted = editor.draft
+                    Task { await publish(submitted) }
+                }.disabled(!canStart() || editor.gate.sending || editor.gate.awaitingVerification || !editor.draft.complete)
+                if editor.gate.awaitingVerification {
+                    Text("La publication n’a pas été confirmée. Votre saisie est conservée.")
+                    Button("Relire les actualités") { Task { await reload() } }
+                    if editor.gate.reviewedOwnedList {
+                        Button("Continuer après vérification") { editor.gate.continueAfterReview() }
+                    }
+                }
+                if case .outcome(.confirmed) = editor.gate.phase { Text("Actualité publiée") }
+                if case .outcome(.rejected(let message)) = editor.gate.phase { Text(message) }
+                if !editor.readMessage.isEmpty {
+                    Text(editor.readMessage)
+                    if !editor.gate.awaitingVerification {
+                        Button("Actualiser les actualités") { Task { await reload() } }
+                    }
+                }
+                if let stories = editor.stories {
+                    Section("Actualités de la fiche") {
+                        if stories.isEmpty { Text("Aucune actualité affichée.") }
+                        ForEach(Array(stories.prefix(10))) { story in
+                            VStack(alignment: .leading) {
+                                Text(story.title).font(.headline)
+                                Text(story.body)
+                            }
+                        }
+                    }
+                }
+            }
+        }.navigationTitle("Actualité").task {
+            if viewer == session.publicPlaceViewer { _ = editor.gate.useViewer(viewer) }
+        }
+    }
+
+    @MainActor private func publish(_ submitted: MerchantNewsDraft) async {
+        guard viewer == session.publicPlaceViewer, canStart(),
+              let attempt = editor.gate.begin(submitted, viewer: viewer) else { return }
+        editor.readTicket += 1 // An earlier read cannot verify this new attempt.
+        editor.readMessage = ""
+        let response = await session.publishMerchantNews(place.id, attempt: attempt)
+        guard editor.gate.finish(attempt, viewer: session.publicPlaceViewer, response: response) else { return }
+        if case .confirmed = response {
+            if editor.draft == attempt.draft { editor.title = ""; editor.text = "" }
+            // An unavailable list does not invalidate the confirmed receipt.
+            await reload()
+        }
+    }
+
+    @MainActor private func reload() async {
+        guard viewer == session.publicPlaceViewer, viewer.token != nil else { return }
+        editor.readTicket += 1
+        let ticket = editor.readTicket
+        do {
+            let stories = try await session.readMerchantNews(place.id, viewer: viewer)
+            guard viewer == session.publicPlaceViewer, ticket == editor.readTicket else { return }
+            editor.stories = stories
+            editor.gate.recordOwnedRead(true, viewer: viewer)
+            if case .outcome(.confirmed(let receipt)) = editor.gate.phase,
+               !stories.contains(where: { $0.id == receipt.id && $0.title.utf8.elementsEqual(receipt.title.utf8) }) {
+                editor.readMessage = "L’actualité confirmée n’apparaît pas encore. Actualisez sans la republier."
+            } else {
+                editor.readMessage = ""
+            }
+        } catch {
+            guard viewer == session.publicPlaceViewer, ticket == editor.readTicket else { return }
+            editor.readMessage = "Impossible de relire les actualités. Actualisez sans republier."
+        }
     }
 }

@@ -90,28 +90,45 @@ class QmapsApi(private val vault: SessionVault) {
 
     fun createMerchantPlace(draft: MerchantPlaceDraft, viewer: PublicPlaceViewer): MerchantPlaceOutcome =
         submitMerchantPlace(viewer, vault::viewer) { bearer ->
-            withResponse("places", bearer, "POST", draft.payload(), streamBody = true) { conn ->
-                val status = conn.responseCode
-                val response = when (status) {
-                    201 -> conn.inputStream
-                    in 400..499 -> conn.errorStream
-                    else -> null
-                }
-                val body = response?.let { input ->
-                    InputStreamReader(input, Charsets.UTF_8.newDecoder()).use { reader ->
-                        val chars = CharArray(8193)
-                        var length = 0
-                        while (length < chars.size) {
-                            val next = reader.read(chars, length, chars.size - length)
-                            if (next < 0) break
-                            length += next
-                        }
-                        check(length < chars.size)
-                        String(chars, 0, length)
-                    }
-                }.orEmpty()
-                classifyMerchantPlaceReply(draft, MerchantPlaceReply(status, conn.contentType, body))
+            classifyMerchantPlaceReply(draft, merchantPostReply("places", bearer, draft.payload()))
+        }
+
+    fun publishMerchantNews(placeId: String, draft: MerchantNewsDraft, viewer: PublicPlaceViewer): MerchantNewsOutcome =
+        submitMerchantNews(viewer, vault::viewer) { bearer ->
+            check(isCanonicalMerchantId(placeId))
+            classifyMerchantNewsReply(draft, merchantPostReply("places/$placeId/posts", bearer, draft.payload()))
+        }
+
+    fun merchantNewsFeed(placeId: String, viewer: PublicPlaceViewer): List<MerchantNewsPost> {
+        check(isCanonicalMerchantId(placeId) && viewer.token != null && vault.viewer() == viewer)
+        return withResponse("places/$placeId/posts", viewer.token, "GET", null) { conn ->
+            check(conn.responseCode == 200 && isMerchantJson(conn.contentType))
+            readMerchantNewsFeed(InputStreamReader(conn.inputStream, Charsets.UTF_8.newDecoder()))
+        }
+    }
+
+    private fun merchantPostReply(path: String, bearer: String, payload: JSONObject): MerchantWriteReply =
+        withResponse(path, bearer, "POST", payload, streamBody = true) { conn ->
+            val status = conn.responseCode
+            val response = when (status) {
+                201 -> conn.inputStream
+                in 400..499 -> conn.errorStream
+                else -> null
             }
+            val body = response?.let { input ->
+                InputStreamReader(input, Charsets.UTF_8.newDecoder()).use { reader ->
+                    val chars = CharArray(8193)
+                    var length = 0
+                    while (length < chars.size) {
+                        val next = reader.read(chars, length, chars.size - length)
+                        if (next < 0) break
+                        length += next
+                    }
+                    check(length < chars.size)
+                    String(chars, 0, length)
+                }
+            }.orEmpty()
+            MerchantWriteReply(status, conn.contentType, body)
         }
 
     fun requestForViewer(path: String, viewer: String?, method: String = "GET", payload: JSONObject? = null): Any =
