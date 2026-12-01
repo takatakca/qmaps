@@ -127,7 +127,18 @@ const JS_DAY_TO_KEY: DayKey[] = [
   "saturday",
 ];
 
-export const dayKeyForDate = (d: Date): DayKey => JS_DAY_TO_KEY[d.getDay()];
+// Match the directory API's Québec civil clock, independent of the device.
+const quebecClock = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Toronto", calendar: "iso8601", numberingSystem: "latn",
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+const quebecDateParts = (date: Date) => Object.fromEntries(
+  quebecClock.formatToParts(date).map(({ type, value }) => [type, value]),
+);
+const civilDate = (key: string) => new Date(`${key}T00:00:00Z`);
+
+export const dayKeyForDate = (d: Date): DayKey => JS_DAY_TO_KEY[civilDate(formatDateKey(d)).getUTCDay()];
 
 export const isOpenAt = (week: WeeklyHours, date: Date): boolean =>
   isOpenAtWithSpecialHours(week, null, date);
@@ -154,10 +165,8 @@ export type SpecialHours = Record<string, DayHours>;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 export const formatDateKey = (date: Date): string => {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  const { year, month, day } = quebecDateParts(date);
+  return `${year}-${month}-${day}`;
 };
 
 export const parseSpecialHours = (raw: unknown): SpecialHours | null => {
@@ -187,19 +196,24 @@ export const getHoursForDate = (
   special: SpecialHours | null,
   date: Date,
 ): { day: DayHours | null; isSpecial: boolean } => {
-  const key = formatDateKey(date);
-  if (special && special[key]) return { day: special[key], isSpecial: true };
-  if (week) return { day: week[dayKeyForDate(date)] ?? null, isSpecial: false };
-  return { day: null, isSpecial: false };
+  return getCivilHours(week, special, formatDateKey(date));
 };
+
+function getCivilHours(week: WeeklyHours | null, special: SpecialHours | null, key: string) {
+  if (special && special[key]) return { day: special[key], isSpecial: true };
+  if (week) return { day: week[JS_DAY_TO_KEY[civilDate(key).getUTCDay()]] ?? null, isSpecial: false };
+  return { day: null, isSpecial: false };
+}
 
 export const isOpenAtWithSpecialHours = (
   week: WeeklyHours | null,
   special: SpecialHours | null,
   date: Date,
 ): boolean => {
-  const today = getHoursForDate(week, special, date);
-  const minutes = date.getHours() * 60 + date.getMinutes();
+  const { year, month, day, hour, minute } = quebecDateParts(date);
+  const todayKey = `${year}-${month}-${day}`;
+  const today = getCivilHours(week, special, todayKey);
+  const minutes = Number(hour) * 60 + Number(minute);
   const openToday = !today.day?.closed && today.day?.blocks.some(block => {
     if (!isValidBlock(block)) return false;
     const open = timeToMinutes(block.open);
@@ -208,10 +222,10 @@ export const isOpenAtWithSpecialHours = (
   });
   // A dated override sets the hours of the whole calendar day.
   if (openToday || today.isSpecial) return Boolean(openToday);
-  const yesterday = new Date(date);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const { day } = getHoursForDate(week, special, yesterday);
-  return Boolean(day && !day.closed && day.blocks.some(block =>
+  const yesterday = civilDate(todayKey);
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  const { day: previousDay } = getCivilHours(week, special, yesterday.toISOString().slice(0, 10));
+  return Boolean(previousDay && !previousDay.closed && previousDay.blocks.some(block =>
     isValidBlock(block) && block.close < block.open && minutes < timeToMinutes(block.close)
   ));
 };

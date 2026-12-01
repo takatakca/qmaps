@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -18,6 +18,8 @@ const AdminPhotos = () => {
   const [bizPhotos, setBizPhotos] = useState<Photo[]>([]);
   const [revPhotos, setRevPhotos] = useState<Photo[]>([]);
   const [loading, setLoading] = useState(true);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const deletingRef = useRef(false);
   const { toast } = useToast();
 
   const load = useCallback(async () => {
@@ -34,10 +36,25 @@ const AdminPhotos = () => {
   useEffect(() => { void load(); }, [load]);
 
   const del = async (table: "business_photos" | "review_photos", id: string) => {
-    if (!confirm("Supprimer cette photo ?")) return;
-    const { error } = await supabase.from(table).delete().eq("id", id);
-    if (error) toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    else { toast({ title: "Photo supprimée" }); void load(); }
+    if (deletingRef.current || !confirm("Supprimer cette photo ?")) return;
+    deletingRef.current = true;
+    setDeleting(`${table}:${id}`);
+    try {
+      const { data, error } = await supabase.from(table).delete().eq("id", id).select("id").maybeSingle();
+      if (error || data?.id !== id) throw new Error("Photo removal not confirmed");
+      const setPhotos = table === "business_photos" ? setBizPhotos : setRevPhotos;
+      setPhotos(photos => photos.filter(photo => photo.id !== id));
+      toast({ title: "Photo retirée de la galerie" });
+    } catch {
+      toast({
+        title: "Suppression non confirmée",
+        description: "Actualisez la galerie avant de réessayer.",
+        variant: "destructive",
+      });
+    } finally {
+      deletingRef.current = false;
+      setDeleting(null);
+    }
   };
 
   const renderGrid = (photos: Photo[], table: "business_photos" | "review_photos") => (
@@ -49,8 +66,8 @@ const AdminPhotos = () => {
           <Card key={p.id} className="overflow-hidden">
             <img src={p.url} alt="" className="w-full aspect-square object-cover" />
             <div className="p-2">
-              <Button size="sm" variant="destructive" className="w-full" onClick={() => del(table, p.id)}>
-                Supprimer
+              <Button size="sm" variant="destructive" className="w-full" disabled={deleting !== null} onClick={() => void del(table, p.id)}>
+                {deleting === `${table}:${p.id}` ? "Suppression…" : "Supprimer"}
               </Button>
             </div>
           </Card>

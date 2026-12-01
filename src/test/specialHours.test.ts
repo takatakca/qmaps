@@ -21,7 +21,14 @@ const baseWeek = (): WeeklyHours =>
 
 describe("special hours", () => {
   it("formatDateKey produces YYYY-MM-DD", () => {
-    expect(formatDateKey(new Date(2026, 11, 25, 10))).toBe("2026-12-25");
+    expect(formatDateKey(new Date("2026-12-25T10:00:00-05:00"))).toBe("2026-12-25");
+  });
+
+  it("uses the Québec holiday date before midnight even after midnight UTC", () => {
+    const beforeLocalMidnight = new Date("2026-12-26T02:00:00Z");
+    const holidays = parseSpecialHours({ "2026-12-25": { closed: true, note: "Noël" } });
+    expect(formatDateKey(beforeLocalMidnight)).toBe("2026-12-25");
+    expect(getHoursForDate(baseWeek(), holidays, beforeLocalMidnight)).toEqual({ day: holidays!["2026-12-25"], isSpecial: true });
   });
 
   it("parses valid special hours and rejects bad keys", () => {
@@ -49,7 +56,7 @@ describe("special hours", () => {
       "2026-12-25": { closed: true, blocks: [] },
     });
     // Friday Dec 25, 2026 — normally open
-    const date = new Date(2026, 11, 25, 12, 0);
+    const date = new Date("2026-12-25T12:00:00-05:00");
     expect(isOpenAtWithSpecialHours(week, special, date)).toBe(false);
   });
 
@@ -59,13 +66,13 @@ describe("special hours", () => {
       "2026-12-26": { closed: false, blocks: [{ open: "10:00", close: "14:00" }] },
     });
     // Saturday Dec 26, 2026 — normally closed
-    const date = new Date(2026, 11, 26, 12, 0);
+    const date = new Date("2026-12-26T12:00:00-05:00");
     expect(isOpenAtWithSpecialHours(week, special, date)).toBe(true);
   });
 
   it("getHoursForDate falls back to weekly when no special", () => {
     const week = baseWeek();
-    const res = getHoursForDate(week, null, new Date(2026, 11, 21, 10)); // Monday
+    const res = getHoursForDate(week, null, new Date("2026-12-21T10:00:00-05:00")); // Monday
     expect(res.isSpecial).toBe(false);
     expect(res.day?.closed).toBe(false);
   });
@@ -73,11 +80,11 @@ describe("special hours", () => {
   it("uses the prior night's dated hours across a year boundary and honours a holiday closure", () => {
     const night = { closed: false, blocks: [{ open: "16:00", close: "03:00" }] };
     const special = parseSpecialHours({ "2026-12-31": night });
-    const afterMidnight = new Date(2027, 0, 1, 2, 30);
+    const afterMidnight = new Date("2027-01-01T02:30:00-05:00");
     expect(isOpenAtWithSpecialHours(null, special, afterMidnight)).toBe(true);
     const holiday = { ...special, "2027-01-01": { closed: true, blocks: [] } };
     expect(isOpenAtWithSpecialHours(null, holiday, afterMidnight)).toBe(false);
-    expect(isOpenAtWithSpecialHours(null, special, new Date(2027, 0, 1, 3))).toBe(false);
+    expect(isOpenAtWithSpecialHours(null, special, new Date("2027-01-01T03:00:00-05:00"))).toBe(false);
   });
 
   it("invalid block times are filtered out", () => {

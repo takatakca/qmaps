@@ -36,6 +36,12 @@ export type SortOption =
   | "newest"
   | "distance";
 
+export function readPortableSearchSort(params: URLSearchParams): Exclude<SortOption, "distance"> {
+  const [sort, duplicate] = params.getAll("sort");
+  return duplicate === undefined && (sort === "rating" || sort === "reviews" || sort === "newest")
+    ? sort : "recommended";
+}
+
 export const SORT_OPTIONS: { id: SortOption; label: string }[] = [
   { id: "recommended", label: "Recommandés" },
   { id: "rating", label: "Mieux notés" },

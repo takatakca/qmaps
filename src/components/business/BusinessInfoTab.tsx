@@ -4,6 +4,7 @@ import {
   DAYS,
   DAY_LABELS_FR,
   dayKeyForDate,
+  formatDateKey,
   formatDayHours,
   formatSpecialHoursForDate,
   parseSpecialHours,
@@ -82,8 +83,7 @@ const BusinessInfoTab = ({
   const now = new Date();
   const today = week ? dayKeyForDate(now) : null;
   const todaySpecial = formatSpecialHoursForDate(special, now);
-  const todaySpecialNote =
-    special && special[`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`]?.note;
+  const todaySpecialNote = special?.[formatDateKey(now)]?.note;
 
   const statusMeta = status && status !== "open" && status !== "hidden" ? STATUS_LABELS[status] : null;
   const statusBannerClass = statusMeta ? STATUS_BANNER_TONE[statusMeta.tone] ?? "bg-muted text-foreground border-border" : "";

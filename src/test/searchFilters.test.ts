@@ -73,7 +73,7 @@ describe("matchesAmenityFilter", () => {
 describe("isBusinessOpenNow", () => {
   it("keeps an explicit closure even during an overnight shift", () => {
     const hours_json = { monday: { closed: false, blocks: [{ open: "16:00", close: "03:00" }] } };
-    const now = new Date(2026, 10, 17, 2);
+    const now = new Date("2026-11-17T02:00:00-05:00");
     const row = make({ hours_json, status: "open" });
     expect(isBusinessOpenNow(row, now)).toBe(true);
     expect(isBusinessOpenNow({ ...row, status: "temporarily_closed" }, now)).toBe(false);
@@ -81,6 +81,12 @@ describe("isBusinessOpenNow", () => {
   it("falls back to is_open boolean", () => {
     expect(isBusinessOpenNow(make({ is_open: true, hours: null }))).toBe(true);
     expect(isBusinessOpenNow(make({ is_open: false, hours: null }))).toBe(false);
+  });
+  it("uses Québec opening hours instead of the viewer’s civil hour", () => {
+    const row = make({ hours_json: { monday: { closed: false, blocks: [{ open: "11:00", close: "14:00" }] } } });
+    expect(isBusinessOpenNow(row, new Date("2026-12-07T17:00:00Z"))).toBe(true);
+    expect(isBusinessOpenNow(row, new Date("2026-12-07T19:00:00Z"))).toBe(false);
+    expect(isBusinessOpenNow(row, new Date("2026-07-06T15:00:00Z"))).toBe(true);
   });
   it("respects explicit closed text", () => {
     expect(isBusinessOpenNow(make({ is_open: true, hours: "Fermé aujourd'hui" }))).toBe(false);

@@ -11,7 +11,8 @@ interface Props {
 const ProtectedMerchantRoute = ({ children }: Props) => {
   const { user, loading: authLoading, isMerchant, refreshRoles } = useAuth();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const loginPath = merchantLoginPath(pathname, search);
   const [checking, setChecking] = useState(true);
   const [authorizedOwnerId, setAuthorizedOwnerId] = useState<string | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -25,7 +26,7 @@ const ProtectedMerchantRoute = ({ children }: Props) => {
     setAuthorizedOwnerId(null);
 
     if (!user) {
-      navigate(merchantLoginPath(pathname), { replace: true });
+      navigate(loginPath, { replace: true });
       setChecking(false);
       return;
     }
@@ -65,7 +66,7 @@ const ProtectedMerchantRoute = ({ children }: Props) => {
     };
     void check();
     return () => { cancelled = true; };
-  }, [user?.id, authLoading, isMerchant, retryVersion, navigate, pathname]);
+  }, [user?.id, authLoading, isMerchant, retryVersion, navigate, pathname, loginPath]);
 
   if (authLoading || checking) {
     return (

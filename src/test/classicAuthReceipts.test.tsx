@@ -70,6 +70,7 @@ async function render(path = "/auth?next=my-reviews") {
         <Route path="/merchant/menu" element={<p>Menu commerçant</p>} />
         <Route path="/merchant/sponsored" element={<ProtectedMerchantRoute><p>Annonces privées</p></ProtectedMerchantRoute>} />
         <Route path="/merchant/marketplace" element={<ProtectedMerchantRoute><p>Vitrine marchande protégée</p></ProtectedMerchantRoute>} />
+        <Route path="/merchant/billing" element={<ProtectedMerchantRoute><p>Facturation marchande protégée</p></ProtectedMerchantRoute>} />
       </Routes>
     </MemoryRouter>,
   ));
@@ -220,6 +221,32 @@ describe("connexion et inscription classiques", () => {
     expect(host).toHaveTextContent("Vitrine marchande protégée");
     expect(host).not.toHaveTextContent("Espace commerçant");
     expect(fake.refreshRoles).toHaveBeenCalledTimes(1);
+  });
+
+  it("reprend le retour Checkout après confirmation du profil marchand sans conserver les autres paramètres", async () => {
+    fixtureRole([{ role: "merchant" }], null);
+    fake.refreshRoles.mockImplementationOnce(async () => {
+      fake.currentUser = user;
+      fake.isMerchant = true;
+    });
+    await render("/merchant/billing?checkout=success&plan=pro");
+    expect(host.querySelector("output")).toHaveTextContent(/^\/auth\?role=merchant&next=merchant-checkout-return$/);
+    expect(host).not.toHaveTextContent("Facturation marchande protégée");
+    expect(fake.from).not.toHaveBeenCalled();
+
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press("Connexion professionnelle");
+
+    expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/billing\?checkout=success$/);
+    expect(host).toHaveTextContent("Facturation marchande protégée");
+    expect(fake.refreshRoles).toHaveBeenCalledExactlyOnceWith();
+  });
+
+  it("reprend la facturation ordinaire quand le marqueur Checkout n’est pas un retour unique reconnu", async () => {
+    await render("/merchant/billing?checkout=success&checkout=cancel");
+    expect(host.querySelector("output")).toHaveTextContent(/^\/auth\?role=merchant&next=merchant-billing$/);
+    expect(fake.from).not.toHaveBeenCalled();
   });
 
   it("revient au menu demandé seulement après confirmation du profil marchand", async () => {
