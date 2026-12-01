@@ -58,7 +58,7 @@ jobs:
           cp supabase/config.toml "$RUNNER_TEMP/qmaps-clean/supabase/config.toml"
           # Keep the local email catcher, on a test-only port separate from the
           # runner's default local Supabase port.
-          printf '\n[inbucket]\nport = 25491\n' >> "$RUNNER_TEMP/qmaps-clean/supabase/config.toml"
+          printf '\n[local_smtp]\nport = 25491\n' >> "$RUNNER_TEMP/qmaps-clean/supabase/config.toml"
           supabase start --workdir "$RUNNER_TEMP/qmaps-clean" --exclude realtime,imgproxy,studio,postgres-meta,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/qmaps-start.log"
           supabase status --workdir "$RUNNER_TEMP/qmaps-clean" -o json > "$RUNNER_TEMP/qmaps-ephemeral.json"
       - name: Rebuild QMAPS and verify that a second installation keeps existing rows
