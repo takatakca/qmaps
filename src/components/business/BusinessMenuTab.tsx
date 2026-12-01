@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Utensils } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import {
   filterAvailableMenuItems,
@@ -12,32 +13,52 @@ interface Props {
   businessId: string;
 }
 
+type MenuRead = { businessId: string; attempt: number } & (
+  { status: "ready"; items: MenuItem[] } | { status: "failed" }
+);
+
 const BusinessMenuTab = ({ businessId }: Props) => {
-  const [items, setItems] = useState<MenuItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<MenuRead | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
+    const request = new AbortController();
+    const { signal } = request;
+    const scope = { businessId, attempt };
     (async () => {
-      const { data } = await supabase
-        .from("business_menu_items")
-        .select("*")
-        .eq("business_id", businessId)
-        .eq("is_available", true);
-      if (!cancelled) {
-        setItems((data as MenuItem[]) ?? []);
-        setLoading(false);
+      try {
+        const { data, error } = await supabase
+          .from("business_menu_items")
+          .select("id,business_id,name,description,price_cents,currency,category,photo_url,is_available,sort_order")
+          .eq("business_id", businessId)
+          .eq("is_available", true)
+          .abortSignal(signal);
+        if (!signal.aborted) {
+          setLoaded(error || !Array.isArray(data)
+            ? { ...scope, status: "failed" }
+            : { ...scope, status: "ready", items: data });
+        }
+      } catch {
+        if (!signal.aborted) setLoaded({ ...scope, status: "failed" });
       }
     })();
-    return () => { cancelled = true; };
-  }, [businessId]);
+    return () => request.abort();
+  }, [businessId, attempt]);
 
-  if (loading) {
-    return <div className="py-10 text-center text-sm text-muted-foreground">Chargement du menu…</div>;
+  const current = loaded?.businessId === businessId && loaded.attempt === attempt ? loaded : null;
+  if (!current) {
+    return <div role="status" className="py-10 text-center text-sm text-muted-foreground">Chargement du menu…</div>;
+  }
+  if (current.status === "failed") {
+    return (
+      <div className="space-y-2 py-10 text-center">
+        <p role="alert" className="text-sm text-foreground">Impossible de charger le menu.</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Réessayer</Button>
+      </div>
+    );
   }
 
-  const visible = filterAvailableMenuItems(items);
+  const visible = filterAvailableMenuItems(current.items);
   if (visible.length === 0) {
     return (
       <div className="py-10 text-center">

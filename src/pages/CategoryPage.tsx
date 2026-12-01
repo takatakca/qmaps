@@ -105,7 +105,9 @@ const CategoryPage = () => {
             <p role="alert">{page.sessionChanged
               ? "La recherche a expiré. Relancez-la pour obtenir les résultats de cette catégorie."
               : "Impossible de charger cette catégorie pour le moment."}</p>
-            {!catalogue.error && <Button variant="outline" onClick={retry}>Relancer la recherche</Button>}
+            {catalogue.error
+              ? <Button variant="outline" onClick={catalogue.retry}>Recharger les catégories</Button>
+              : <Button variant="outline" onClick={retry}>Relancer la recherche</Button>}
           </div>
         ) : !category ? (
           <div className="rounded-xl border border-border bg-card p-6 text-center">

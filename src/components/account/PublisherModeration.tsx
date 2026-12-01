@@ -15,7 +15,7 @@ export function PublicationTerms({ userId }: { userId: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function accept() {
-    if (!query.data) return;
+    if (!query.isSuccess || query.data.accepted) return;
     setBusy(true);
     setError("");
     try {
@@ -29,7 +29,8 @@ export function PublicationTerms({ userId }: { userId: string }) {
       setBusy(false);
     }
   }
-  if (query.data?.accepted || query.isPending) return null;
+  // A failed refetch can keep previously accepted data in the cache.
+  if (query.isPending || (query.isSuccess && query.data.accepted)) return null;
   return (
     <section className="space-y-2 rounded-lg border p-4">
       {query.error ? (

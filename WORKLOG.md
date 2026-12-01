@@ -1,3 +1,9 @@
+2026-11-30 | Codex | codex/qmaps-launch-customer-reliability | 134 tests ciblés réussis | relancer les résultats de ville et la taxonomie de catégorie après une panne | vérifier les relances en lecture seule sur les deux domaines
+
+2026-11-30 | Codex | codex/qmaps-launch-customer-reliability | 134 tests ciblés réussis | distinguer un menu public indisponible d’un menu réellement vide | vérifier les lectures hors production sans toucher au menu réel
+
+2026-11-30 | Codex | codex/qmaps-launch-customer-reliability | 134 tests ciblés réussis | ne pas masquer une suspension de publication derrière un ancien consentement | vérifier la CI sans changer de statut réel
+
 2026-11-30 | Codex | codex/qmaps-account-action-recovery | 202 tests ciblés réussis | conserver le code de récupération tant qu’il n’a pas été confirmé dans l’historique | vérifier l’entrée invitée et les deux parcours sur les deux domaines sans créer de compte
 
 2026-11-30 | Codex | codex/qmaps-account-action-recovery | 202 tests ciblés réussis | bloquer le double envoi d’une revendication et retrouver son statut après un reçu perdu | vérifier la CI sans envoyer de revendication réelle

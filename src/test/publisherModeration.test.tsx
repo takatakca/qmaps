@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PublisherModeration } from "@/components/account/PublisherModeration";
+import { PublicationTerms, PublisherModeration } from "@/components/account/PublisherModeration";
 
 const queue = "/api/v1/browser/console/listing-reports";
 const listing = { id: "e351bb72-6cbd-4de5-8c01-65afb1b6ff99", target_type: "business", target_id: "1944a6d1-a00d-49b9-84b0-c480074e3f26", details: "Premier signalement", created_at: "2026-11-30" };
@@ -27,11 +27,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(fetcher: (url: string, init: RequestInit) => Promise<Response>) {
+async function mount(fetcher: (url: string, init: RequestInit) => Promise<Response>, content = <PublisherModeration userId="qa-admin" />) {
   const requests = vi.fn(fetcher);
   vi.stubGlobal("fetch", requests);
   await act(async () => root.render(
-    <QueryClientProvider client={cache}><PublisherModeration userId="qa-admin" /></QueryClientProvider>,
+    <QueryClientProvider client={cache}>{content}</QueryClientProvider>,
   ));
   return () => requests.mock.calls.map(([url, options]) => [options.method, url]);
 }
@@ -41,6 +41,49 @@ async function click(label: string) {
   expect(button, label).toBeEnabled();
   await act(async () => button!.click());
 }
+
+describe("publisher terms after an administrator action", () => {
+  const account = "qa-publisher";
+  const key = ["publication-terms", account] as const;
+  const route = "/api/v1/browser/me/publication-terms";
+  const version = "2026-11-21";
+
+  it.each([
+    { code: 403, message: "Publication suspendue" },
+    { code: 503, message: "Service indisponible" },
+  ])("does not conceal a current HTTP $code result behind previous acceptance", async ({ code, message }) => {
+    let failed = false;
+    const requests = await mount(async (url, options) => {
+      if (url !== route || options.method !== "GET") throw new Error("Unexpected publication request");
+      return failed ? Response.json({ error: message }, { status: code }) : Response.json({ version, accepted: true });
+    }, <PublicationTerms userId={account} />);
+    await vi.waitFor(() => expect(cache.getQueryData(key)).toEqual({ version, accepted: true }));
+    expect(host).toBeEmptyDOMElement();
+
+    failed = true;
+    await act(async () => { await cache.invalidateQueries({ queryKey: key, exact: true }); });
+    expect(cache.getQueryData(key)).toEqual({ version, accepted: true });
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(message));
+    expect(host.querySelector("button")).toBeNull();
+    expect(requests()).toEqual([["GET", route], ["GET", route]]);
+  });
+
+  it("still offers acceptance when the current response allows it, then hides the panel after confirmation", async () => {
+    let accepted = false;
+    const requests = await mount(async (url, options) => {
+      if (url !== route) throw new Error("Unexpected publication request");
+      if (options.method === "PUT") {
+        expect(JSON.parse(String(options.body))).toEqual({ version });
+        accepted = true;
+      } else expect(options.method).toBe("GET");
+      return Response.json({ version, accepted });
+    }, <PublicationTerms userId={account} />);
+    await vi.waitFor(() => expect(host.querySelector('a[href="/terms"]')).toHaveTextContent("Lire les conditions"));
+    await click("J’accepte les conditions de publication");
+    await vi.waitFor(() => expect(host).toBeEmptyDOMElement());
+    expect(requests()).toEqual([["GET", route], ["PUT", route], ["GET", route]]);
+  });
+});
 
 describe("admin moderation of listing reports", () => {
   it("shows only the canonical public listing of a valid business report without leaving the queue", async () => {
