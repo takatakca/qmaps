@@ -25,6 +25,7 @@ let receipt: "exact" | "absent" | "wrong-order";
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  fake.owner = { id: "pro-de-recette" };
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   catalogueFailed = false;
@@ -95,4 +96,29 @@ it("affiche la photo enregistrée seulement après le reçu exact et respecte l�
   expect(new URL(String(fake.fetch.mock.calls[1][0])).searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
   expect(urlField()).toHaveValue("");
   expect([...host.querySelectorAll("img")].map(image => image.src)).toEqual([original, next]);
+});
+
+it("écarte la réponse tardive de l’ancienne galerie après un changement de compte", async () => {
+  const other = { id: "second-commerce", photos: ["https://photos.invalid/autre.jpg"] };
+  let finish!: () => void;
+  const slow = new Promise<void>(resolve => { finish = resolve; });
+  const scopes: string[] = [];
+  fake.fetch.mockImplementation(async (input: string, options: RequestInit) => {
+    expect(options.method).toBe("GET");
+    const ownerId = new URL(input).searchParams.get("owner_user_id");
+    expect(["eq.pro-de-recette", "eq.autre-pro"]).toContain(ownerId);
+    scopes.push(ownerId!);
+    if (ownerId === "eq.pro-de-recette") {
+      await slow;
+      return Response.json([business]);
+    }
+    return Response.json([other]);
+  });
+  await render();
+  fake.owner = { id: "autre-pro" };
+  await render();
+  expect(host.querySelector("img")).toHaveAttribute("src", other.photos[0]);
+  await act(async () => finish());
+  expect(host.querySelector("img")).toHaveAttribute("src", other.photos[0]);
+  expect(scopes).toEqual(["eq.pro-de-recette", "eq.autre-pro"]);
 });
