@@ -14,6 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   formatPriceCents,
   groupMenuItemsByCategory,
+  parseMenuPriceCents,
   type MenuItem,
 } from "@/lib/menuItems";
 import type { Tables } from "@/integrations/supabase/types";
@@ -56,6 +57,7 @@ const MerchantMenu = () => {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
+  const [priceInvalid, setPriceInvalid] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const menuFileRef = useRef<HTMLInputElement>(null);
 
@@ -101,14 +103,18 @@ const MerchantMenu = () => {
 
   useEffect(() => { fetchAll(); }, [user]);
 
-  const startNew = () => setEditing(emptyDraft());
+  const openDraft = (draft: Draft) => {
+    setPriceInvalid(false);
+    setEditing(draft);
+  };
+  const startNew = () => openDraft(emptyDraft());
   const startEdit = (item: MenuItem) =>
-    setEditing({
+    openDraft({
       id: item.id,
       name: item.name,
       description: item.description ?? "",
       category: item.category ?? "",
-      price_dollars: item.price_cents != null ? (item.price_cents / 100).toFixed(2) : "",
+      price_dollars: item.price_cents != null ? (item.price_cents / 100).toFixed(2).replace(".", ",") : "",
       photo_url: item.photo_url ?? "",
       is_available: item.is_available !== false,
       sort_order: item.sort_order ?? 0,
@@ -124,16 +130,17 @@ const MerchantMenu = () => {
       toast({ title: "URL de photo invalide", description: "L'URL doit commencer par http(s)://", variant: "destructive" });
       return;
     }
-    const priceNum = editing.price_dollars.trim() === "" ? null : Number(editing.price_dollars);
-    if (priceNum != null && (!Number.isFinite(priceNum) || priceNum < 0)) {
-      toast({ title: "Prix invalide", variant: "destructive" });
+    const priceCents = parseMenuPriceCents(editing.price_dollars);
+    if (priceCents === undefined) {
+      setPriceInvalid(true);
       return;
     }
+    setPriceInvalid(false);
     const changes = {
       name: editing.name.trim(),
       description: editing.description.trim() || null,
       category: editing.category.trim() || null,
-      price_cents: priceNum != null ? Math.round(priceNum * 100) : null,
+      price_cents: priceCents,
       photo_url: editing.photo_url.trim() || null,
       is_available: editing.is_available,
       sort_order: editing.sort_order ?? 0,
@@ -296,13 +303,24 @@ const MerchantMenu = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-muted-foreground">Prix (CAD)</label>
+                  <label htmlFor="menu-price" className="text-xs text-muted-foreground">Prix (CAD)</label>
                   <Input
+                    id="menu-price"
                     value={editing.price_dollars}
                     inputMode="decimal"
-                    onChange={(e) => setEditing({ ...editing, price_dollars: e.target.value })}
-                    placeholder="12.99"
+                    aria-invalid={priceInvalid}
+                    aria-describedby={priceInvalid ? "menu-price-error" : undefined}
+                    onChange={(e) => {
+                      setEditing({ ...editing, price_dollars: e.target.value });
+                      setPriceInvalid(false);
+                    }}
+                    placeholder="12,99"
                   />
+                  {priceInvalid && (
+                    <p id="menu-price-error" role="alert" className="mt-1 text-xs text-destructive">
+                      Entrez un prix en CAD avec au plus deux décimales, par exemple 12,50, ou laissez le champ vide.
+                    </p>
+                  )}
                 </div>
               </div>
               <div>

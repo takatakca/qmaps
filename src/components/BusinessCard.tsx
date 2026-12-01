@@ -1,10 +1,10 @@
 import DirectoryBookmark from "./business/DirectoryBookmark";
 import BookmarkButton from "./business/BookmarkButton";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import StarRating from "./StarRating";
 import { getCategoryImage } from "@/lib/categoryImages";
 import { exampleListingTitle } from "@/lib/exampleListing";
-import { ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedListingSearchState, ownedListingUrl } from "@/lib/ownedRoutes";
 import type { Business } from "@/types";
 
 interface BusinessCardProps {
@@ -13,6 +13,7 @@ interface BusinessCardProps {
 }
 
 const BusinessCard = ({ business, ownedDirectory = false }: BusinessCardProps) => {
+  const location = useLocation();
   const bookmarkClass = "absolute z-10 top-3 right-3 w-9 h-9 bg-card/95 rounded-full flex items-center justify-center shadow-soft";
   const exampleTitle = exampleListingTitle(business);
   const displayName = exampleTitle ?? business.name;
@@ -42,7 +43,11 @@ const BusinessCard = ({ business, ownedDirectory = false }: BusinessCardProps) =
         )}
       </div>
       <div className="p-3.5">
-        <h3 className="font-heading font-semibold text-foreground"><Link className="after:absolute after:inset-0 focus-visible:underline" to={ownedDirectory ? ownedListingUrl(business.id) : `/business/${business.id}`}>{displayName}</Link></h3>
+        <h3 className="font-heading font-semibold text-foreground">
+          <Link className="after:absolute after:inset-0 focus-visible:underline"
+            to={ownedDirectory ? ownedListingUrl(business.id) : `/business/${business.id}`}
+            state={ownedDirectory ? ownedListingSearchState(location) : undefined}>{displayName}</Link>
+        </h3>
         {exampleTitle && <span className="text-xs text-muted-foreground">Fiche d’exemple</span>}
         <div className="flex items-center gap-2 mt-1">
           <StarRating rating={business.rating} />

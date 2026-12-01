@@ -1,10 +1,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BusinessDetail from "@/pages/BusinessDetail";
 import BusinessCard from "@/components/BusinessCard";
+import DirectoryMap from "@/components/search/DirectoryMap";
 import { directoryAccountKey } from "@/hooks/useDirectoryAccount";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 
@@ -61,6 +62,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function TestCatalogue() {
+  const location = useLocation();
+  const mapped = new URLSearchParams(location.search).get("vue") === "carte";
+  return <>
+    <output aria-label="Recherche en cours">{location.pathname + location.search}</output>
+    {mapped ? <DirectoryMap places={[{ id: first, name: "Fiche QMAPS", city: "Montréal", address: "",
+      latitude: 45.51, longitude: -73.57 }]} /> : <BusinessCard ownedDirectory business={{
+      id: first, name: "Fiche QMAPS", category: "Restaurants", image: "/placeholder.svg",
+      rating: 0, reviewCount: 0, neighborhood: "Montréal", priceLevel: "", isOpen: false,
+      address: "", phone: "", hours: "", description: "", amenities: [], photos: [],
+    }} />}
+  </>;
+}
+
 async function mount(path: string) {
   let navigate!: NavigateFunction;
   function Detail() { navigate = useNavigate(); return <BusinessDetail />; }
@@ -68,11 +83,7 @@ async function mount(path: string) {
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/business/:id" element={<Detail />} />
-        <Route path="/search" element={<BusinessCard ownedDirectory business={{
-          id: first, name: "Fiche QMAPS", category: "Restaurants", image: "/placeholder.svg",
-          rating: 0, reviewCount: 0, neighborhood: "Montréal", priceLevel: "", isOpen: false,
-          address: "", phone: "", hours: "", description: "", amenities: [], photos: [],
-        }} />} />
+        <Route path="/search" element={<TestCatalogue />} />
       </Routes>
     </MemoryRouter>
   </QueryClientProvider>));
@@ -92,11 +103,42 @@ describe("business detail catalogue routing", () => {
     expect(request).toHaveBeenCalledWith(accountEndpoint, expect.objectContaining({ method: "GET" }));
     expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
     expect(host.querySelector("h1")).toHaveTextContent("Vrai établissement QMAPS");
+    expect([...host.querySelectorAll("a")].find(link => link.textContent === "Retour à la recherche"))
+      .toHaveAttribute("href", "/search?city=Montr%C3%A9al");
     expect(document.head.querySelector("link[rel='canonical']")?.getAttribute("href")).toBe("https://qmaps.ca" + ownedListingUrl(first));
     expect(document.head.querySelector("meta[name='robots']")?.getAttribute("content")).toBe("index,follow");
     expect(legacy.from).not.toHaveBeenCalled();
     expect(legacy.reviews).not.toHaveBeenCalled();
     expect(legacy.profileView).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "/search?q=pizza&city=Laval&price=2&rating=4&open=1",
+    "/search?q=pizza&city=Laval&price=2&rating=4&open=1&vue=carte",
+    "/search",
+  ])("keeps the list or map filters via the actual detail return link (%s)", async search => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url === accountEndpoint ? guest() : url === postsEndpoint(first) ? Response.json([]) : place(first, "Fiche QMAPS")));
+    await mount(search);
+    const link = host.querySelector<HTMLAnchorElement>('a[href="' + ownedListingUrl(first) + '"]')!;
+    expect(link).toHaveTextContent("Fiche QMAPS");
+    await act(async () => link.click());
+    const back = [...host.querySelectorAll("a")].find(link => link.textContent === "Retour à la recherche");
+    expect(back).toHaveAttribute("href", search);
+    expect(document.head.querySelector("link[rel='canonical']")).toHaveAttribute("href", "https://qmaps.ca" + ownedListingUrl(first));
+    await act(async () => back!.click());
+    expect(host.querySelector("output")).toHaveTextContent(search);
+  });
+
+  it("keeps the original search filters if an opened listing is unavailable", async () => {
+    const search = "/search?city=Laval&price=2";
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Indisponible" }, { status: 503 })));
+    await mount(search);
+    const link = host.querySelector<HTMLAnchorElement>('a[href="' + ownedListingUrl(first) + '"]')!;
+    await act(async () => link.click());
+    expect(host.querySelector("h1")).toHaveTextContent("Impossible de charger la fiche");
+    const back = [...host.querySelectorAll("a")].find(link => link.textContent === "Retour à la recherche");
+    expect(back).toHaveAttribute("href", search);
   });
 
   it("records a direct visit for the freshly verified account, without cached identity", async () => {

@@ -21,7 +21,7 @@ const originalItem = {
   is_available: true, sort_order: 0, photo_url: null,
 };
 let items: typeof originalItem[];
-let writes: { method: string; url: URL; returned: boolean }[];
+let writes: { method: string; url: URL; returned: boolean; priceCents?: number | null }[];
 let applyWrite: boolean;
 let host: HTMLDivElement;
 let root: Root;
@@ -56,7 +56,8 @@ beforeEach(() => {
     }
     const method = options.method ?? "";
     const returned = new Headers(options.headers).get("prefer")?.includes("return=representation") ?? false;
-    writes.push({ method, url, returned });
+    const fields = options.body ? JSON.parse(String(options.body)) : {};
+    writes.push({ method, url, returned, priceCents: fields.price_cents });
     if (!applyWrite) {
       return returned
         ? json({ code: "PGRST116", message: "No matching item", details: "The result contains 0 rows" }, 406)
@@ -64,7 +65,6 @@ beforeEach(() => {
     }
     const id = url.searchParams.get("id")?.slice(3);
     const target = items.find(item => item.id === id);
-    const fields = options.body ? JSON.parse(String(options.body)) : {};
     let written: typeof originalItem | undefined;
     if (method === "PATCH" && target) {
       Object.assign(target, fields);
@@ -175,4 +175,44 @@ it("refreshes public availability and deletion only after the matching item rece
   expect(host).not.toHaveTextContent("Article d’origine");
   expect(writes[1]).toMatchObject({ method: "DELETE", returned: true });
   expect(items).toHaveLength(0);
+});
+
+
+const priceField = () => document.querySelector<HTMLInputElement>('[role="dialog"] input[inputmode="decimal"]');
+async function enterPrice(price: string) {
+  const target = priceField();
+  expect(target).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(target, price);
+    target?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it.each([
+  ["12,50", 1250],
+  ["0", 0],
+  ["", null],
+])("writes the exact CAD price for %s without conflating free and unpriced items", async (text, cents) => {
+  applyWrite = true;
+  await open();
+  await click("Modifier");
+  await enterPrice(text);
+  await click("Sauvegarder");
+
+  expect(writes[0]).toMatchObject({ method: "PATCH", priceCents: cents, returned: true });
+  expect(items[0].price_cents).toBe(cents);
+  expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Article mis à jour" }));
+});
+
+it.each(["1.005", "1e2", "21474836,48"])("rejects the invalid CAD price %s before a write and retains the draft", async text => {
+  applyWrite = true;
+  await open();
+  await click("Modifier");
+  await enterPrice(text);
+  await click("Sauvegarder");
+
+  expect(writes).toHaveLength(0);
+  expect(priceField()).toHaveValue(text);
+  expect(priceField()).toHaveAttribute("aria-invalid", "true");
+  expect(document.querySelector("[role=alert]")).toHaveTextContent("au plus deux décimales");
 });

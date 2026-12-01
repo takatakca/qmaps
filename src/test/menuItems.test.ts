@@ -5,6 +5,7 @@ import {
   formatPriceCents,
   groupMenuItemsByCategory,
   normalizeMenuCategory,
+  parseMenuPriceCents,
   sortMenuItems,
   type MenuItem,
 } from "@/lib/menuItems";
@@ -17,6 +18,21 @@ const item = (over: Partial<MenuItem>): MenuItem => ({
 });
 
 describe("menuItems helpers", () => {
+  it("parses whole or fractional CAD amounts into exact integer cents without rounding", () => {
+    expect(parseMenuPriceCents(" 12,50 ")).toBe(1250);
+    expect(parseMenuPriceCents("12.50")).toBe(1250);
+    expect(parseMenuPriceCents(",5")).toBe(50);
+    expect(parseMenuPriceCents("0,01")).toBe(1);
+    expect(parseMenuPriceCents("0")).toBe(0);
+    expect(parseMenuPriceCents(" ")).toBeNull();
+    expect(parseMenuPriceCents("21474836,47")).toBe(2147483647);
+  });
+
+  it.each(["1e2", "1.005", "-1", "12,34.5", "21474836,48", "NaN", "."])(
+    "rejects invalid or out-of-range CAD text %s",
+    input => expect(parseMenuPriceCents(input)).toBeUndefined(),
+  );
+
   it("formats CAD price from cents", () => {
     const out = formatPriceCents(1299, "CAD");
     expect(out).toMatch(/12,99/);

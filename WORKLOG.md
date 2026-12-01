@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-menu-cad-price | 38 tests ciblés réussis, 4 régressions reproduites avant correction | accepter la virgule et préserver le prix exact du menu en cents | vérifier la CI sans écrire dans le menu de production
+
+2026-12-01 | Codex | codex/qmaps-closure-receipt | 51 tests ciblés réussis | conserver la confirmation d’une fermeture même si la file ne se recharge pas | vérifier la CI sans effectuer de fermeture réelle
+
+2026-11-30 | Codex | codex/qmaps-storefront-proof-retry | 50 tests ciblés réussis | distinguer une visibilité inconnue d’une fiche non publique et relancer la vérification | confirmer la CI sans modifier les droits
+
+2026-11-30 | Codex | codex/qmaps-native-storefront-next | testé | garder la recherche d’origine dans le lien de retour d’une fiche de la liste ou de la carte | vérifier le clic et le retour sur les deux domaines
+
 2026-12-01 | Codex | codex/qmaps-classic-projects-gate | testé localement | expliquer l’accès classique avant toute saisie de projet et reprendre le formulaire après connexion | vérifier les liens invités sans créer de projet ni changer les comptes
 
 2026-12-01 | Codex | codex/qmaps-checkout-webhook-contract | 42 tests ciblés et reçus vérifiés sur PostgreSQL jetable | reproduire le transfert Checkout vers webhook, la relivraison et le reçu unique sans fournisseur | conserver séparée la preuve Stripe Sandbox

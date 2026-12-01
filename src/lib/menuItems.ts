@@ -24,6 +24,18 @@ export const normalizeMenuCategory = (category: string | null | undefined): stri
   return trimmed.length === 0 ? DEFAULT_CATEGORY_LABEL : trimmed;
 };
 
+/** Blank is unpriced; zero is free. Invalid text never rounds into a different price. */
+export const parseMenuPriceCents = (value: string): number | null | undefined => {
+  const text = value.trim();
+  if (!text) return null;
+
+  const amount = /^(\d{0,8})(?:[.,](\d{1,2}))?$/.exec(text);
+  if (!amount) return undefined;
+
+  const cents = Number(amount[1]) * 100 + Number((amount[2] ?? "").padEnd(2, "0"));
+  return cents <= 2_147_483_647 ? cents : undefined;
+};
+
 export const formatPriceCents = (
   priceCents: number | null | undefined,
   currency: string | null | undefined = "CAD",

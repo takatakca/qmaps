@@ -53,6 +53,18 @@ export function ownedListingUrl(id: string) {
   return ownedListingPermalink(id);
 }
 
+export function ownedListingSearchState({ pathname, search }: { pathname: string; search: string }) {
+  return pathname === "/search" ? { directorySearch: search } : undefined;
+}
+
+export function ownedListingReturnToSearch(state: unknown, city?: string) {
+  const search = state && typeof state === "object" && "directorySearch" in state ? state.directorySearch : undefined;
+  // A return hint is only a query string for the fixed local /search route.
+  const query = typeof search === "string" && (search === "" || search.startsWith("?")) ? search
+    : city ? "?" + new URLSearchParams({ city }) : "";
+  return { pathname: "/search", search: query };
+}
+
 export function wantsOwnedListing(params: URLSearchParams) {
   return params.get("annuaire") === directorySource;
 }

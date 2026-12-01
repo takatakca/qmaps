@@ -17,17 +17,30 @@ export default function OwnedPublicListingLink({ place, viewer }: { place: strin
         headers: { Accept: "application/json" },
         signal,
       });
-      if (response.status !== 200 ||
-        response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
-        return false;
-      const data: { id?: unknown } | null = await response.json();
-      return data?.id === place;
+      if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
+        throw new Error("Unexpected storefront response");
+      const data: { id?: unknown; error?: unknown } | null = await response.json();
+      if (response.status === 200 && data?.id === place) return "public";
+      if (response.status === 404 && data?.error === "Introuvable") return "not-public";
+      throw new Error("Unconfirmed storefront response");
     },
     retry: false,
     gcTime: 0,
     refetchOnMount: "always",
   });
-  if (!publicListing.isFetchedAfterMount || !publicListing.isSuccess || publicListing.data !== true) return null;
+  if (!publicListing.isFetchedAfterMount || publicListing.isFetching) return <p className="text-sm text-muted-foreground" role="status">
+    Vérification de la fiche publique…
+  </p>;
+  if (publicListing.data !== "public" || !publicListing.isSuccess) {
+    const nonpublic = publicListing.isSuccess && publicListing.data === "not-public";
+    return <div className="space-y-2 text-sm">
+      {nonpublic ? <p role="status">Cette fiche n’est pas accessible au public.</p>
+        : <p role="alert">La visibilité publique de cette fiche n’a pas pu être vérifiée.</p>}
+      <Button type="button" variant="outline" onClick={() => void publicListing.refetch()}>
+        Vérifier de nouveau la fiche publique
+      </Button>
+    </div>;
+  }
   return <Button asChild variant="outline">
     <Link to={ownedListingUrl(place)} target="_blank" rel="noopener noreferrer">
       Voir la fiche publique <span className="sr-only">(nouvel onglet)</span>

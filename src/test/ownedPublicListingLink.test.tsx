@@ -68,6 +68,39 @@ describe("the merchant's link to the exact public storefront", () => {
     expect(host.querySelector("a")).toBeNull();
   });
 
+  it("rechecks a temporarily unavailable storefront without treating it as a private listing", async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: "Service indisponible" }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ id: place }));
+    vi.stubGlobal("fetch", request);
+    await render();
+    await vi.waitFor(() => expect(host).toHaveTextContent("La visibilité publique de cette fiche n’a pas pu être vérifiée."));
+    expect(host).not.toHaveTextContent("Cette fiche n’est pas accessible au public.");
+    expect(host.querySelector("a")).toBeNull();
+    const retry = host.querySelector<HTMLButtonElement>("button")!;
+    await act(async () => retry.click());
+    await vi.waitFor(() => expect(host.querySelector("a")).toHaveAttribute("href", canonical));
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({ method: "GET", credentials: "omit", cache: "no-store" }));
+  });
+
+  it("suspends a previous public link during a fresh check and only uses a confirmed native 404 as nonpublic", async () => {
+    let finish!: (value: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ id: place })).mockReturnValueOnce(pending);
+    vi.stubGlobal("fetch", request);
+    await render();
+    await vi.waitFor(() => expect(host.querySelector("a")).toHaveAttribute("href", canonical));
+    let reread!: Promise<void>;
+    await act(async () => { reread = cache.refetchQueries({ queryKey: ["qmaps-owned-public-listing", "qa-merchant", place], exact: true }); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérification de la fiche publique…"));
+    expect(host.querySelector("a")).toBeNull();
+    await act(async () => { finish(Response.json({ error: "Introuvable" }, { status: 404 })); await reread; });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’est pas accessible au public."));
+    expect(host.querySelector("a")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("does not reuse a previous viewer's proof while another account loads", async () => {
     let resolveOther!: (response: Response) => void;
     const pending = new Promise<Response>(resolve => { resolveOther = resolve; });

@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import BottomNav from "@/components/BottomNav";
 import Seo from "@/components/Seo";
 import OwnedGallery from "@/components/account/OwnedGallery";
@@ -12,7 +12,7 @@ import { directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
 import { loadPublicPlace, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
-import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
 
@@ -23,6 +23,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
 }) {
   const [loaded, setLoaded] = useState<{ id: string; result: Result } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const { state } = useLocation();
   const preview = useId();
   const cache = useQueryClient();
   useEffect(() => {
@@ -60,7 +61,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
         setAttempt(value => value + 1);
         if (legacyUnavailable) void retryLegacy?.();
       }}>Réessayer</Button>}
-      <Link className="block underline" to="/search">Retour à la recherche</Link>
+      <Link className="block underline" to={ownedListingReturnToSearch(state)}>Retour à la recherche</Link>
       <BottomNav />
     </main>;
   }
@@ -70,7 +71,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const credit = exampleTitle ? null : flexsSourceCredit(place.attributes);
   return <main className="mx-auto max-w-2xl space-y-6 px-5 py-6 pb-24">
     <Seo title={name + " · " + place.city + " | QMAPS"} description={place.description || name + " à " + place.city} canonicalPath={ownedListingUrl(id)} noindex={Boolean(exampleTitle)} />
-    <Link className="text-sm underline" to={"/search?" + new URLSearchParams({ city: place.city })}>Retour à la recherche</Link>
+    <Link className="text-sm underline" to={ownedListingReturnToSearch(state, place.city)}>Retour à la recherche</Link>
     <header className="space-y-2">
       <h1 className="font-heading text-3xl font-bold">{name}</h1>
       {exampleTitle && <p className="text-sm text-muted-foreground">Fiche d’exemple</p>}
