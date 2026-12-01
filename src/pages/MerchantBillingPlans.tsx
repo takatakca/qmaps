@@ -30,29 +30,46 @@ const ctaLabel = (cta: PlanDefinition["cta"]): string => {
   }
 };
 
+type BusinessChoice = Pick<Tables<"businesses">, "id" | "name">;
+type BusinessRead =
+  | { ownerId: string; state: "loading" | "error" }
+  | { ownerId: string; state: "ready"; businesses: BusinessChoice[]; selectedBizId: string | null };
+
 const MerchantBillingPlans = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { user, loading: authLoading } = useAuth();
-  const [businesses, setBusinesses] = useState<Pick<Tables<"businesses">, "id" | "name">[]>([]);
-  const [selectedBizId, setSelectedBizId] = useState<string | null>(null);
+  const ownerId = authLoading ? null : user?.id ?? null;
+  const [businessRead, setBusinessRead] = useState<BusinessRead | null>(null);
+  const [businessReadAttempt, setBusinessReadAttempt] = useState(0);
+  const ownerBusinessRead = businessRead?.ownerId === ownerId ? businessRead : null;
+  const businesses = ownerBusinessRead?.state === "ready" ? ownerBusinessRead.businesses : [];
+  const selectedBizId = ownerBusinessRead?.state === "ready" ? ownerBusinessRead.selectedBizId : null;
   const [checkoutLoading, setCheckoutLoading] = useState<PlanKey | null>(null);
   const checkoutRequest = useRef<AbortController | null>(null);
   const { plan: currentPlan, status: subscriptionStatus, loading: subLoading, error: subscriptionError, refresh: refreshSubscription } = useMerchantSubscription(selectedBizId);
 
   useEffect(() => {
-    if (authLoading || !user) return;
-    (async () => {
-      const { data } = await supabase
-        .from("businesses")
-        .select("id, name")
-        .eq("owner_user_id", user.id);
-      const list = data || [];
-      setBusinesses(list);
-      const selected = chooseMerchantBusiness(list, getSavedMerchantBusinessId(user.id));
-      setSelectedBizId(selected?.id ?? null);
+    if (!ownerId) return;
+    let cancelled = false;
+    setBusinessRead({ ownerId, state: "loading" });
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("businesses")
+          .select("id, name")
+          .eq("owner_user_id", ownerId);
+        if (cancelled) return;
+        if (error || !Array.isArray(data)) throw new Error("Lecture des commerces non confirmée");
+        const businesses = data;
+        const selected = chooseMerchantBusiness(businesses, getSavedMerchantBusinessId(ownerId));
+        setBusinessRead({ ownerId, state: "ready", businesses, selectedBizId: selected?.id ?? null });
+      } catch {
+        if (!cancelled) setBusinessRead({ ownerId, state: "error" });
+      }
     })();
-  }, [user, authLoading]);
+    return () => { cancelled = true; };
+  }, [ownerId, businessReadAttempt]);
 
   useEffect(() => () => {
     checkoutRequest.current?.abort();
@@ -174,6 +191,19 @@ const MerchantBillingPlans = () => {
           activés prochainement.
         </div>
 
+        {(authLoading || (ownerId && (!ownerBusinessRead || ownerBusinessRead.state === "loading"))) && (
+          <p role="status" className="text-sm text-muted-foreground">Chargement de vos commerces…</p>
+        )}
+        {ownerBusinessRead?.state === "error" && (
+          <div role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive space-y-2">
+            <p>Impossible de charger vos commerces. Réessayez pour poursuivre.</p>
+            <Button size="sm" variant="outline" onClick={() => setBusinessReadAttempt(attempt => attempt + 1)}>Réessayer</Button>
+          </div>
+        )}
+        {ownerBusinessRead?.state === "ready" && !businesses.length && (
+          <p className="text-sm text-muted-foreground">Aucune fiche admissible. Réclamez d’abord une entreprise pour souscrire.</p>
+        )}
+
         {businesses.length > 1 && (
           <div className="flex flex-wrap gap-2">
             {businesses.map((b) => (
@@ -184,8 +214,10 @@ const MerchantBillingPlans = () => {
                 disabled={checkoutLoading !== null}
                 onClick={() => {
                   if (checkoutRequest.current) return;
-                  setSelectedBizId(b.id);
-                  if (user) saveMerchantBusinessId(user.id, b.id);
+                  setBusinessRead(current => current?.state === "ready" && current.ownerId === ownerId
+                    ? { ...current, selectedBizId: b.id }
+                    : current);
+                  if (ownerId) saveMerchantBusinessId(ownerId, b.id);
                 }}
                 className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
                   selectedBizId === b.id
@@ -207,7 +239,7 @@ const MerchantBillingPlans = () => {
         )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {PLANS.map((p) => {
-            const isCurrent = !subLoading && subscriptionStatus !== "canceled" &&
+            const isCurrent = !!selectedBizId && !subLoading && subscriptionStatus !== "canceled" &&
               subscriptionStatus !== "incomplete" && currentPlan === p.key;
             const cta: PlanDefinition["cta"] = isCurrent ? "current" : p.cta;
             const isLoading = checkoutLoading === p.key;
@@ -264,7 +296,7 @@ const MerchantBillingPlans = () => {
                     {isLoading ? (
                       <Loader2 size={16} className="animate-spin" />
                     ) : (
-                      ctaLabel(cta)
+                      cta === "current" && !isCurrent ? p.name : ctaLabel(cta)
                     )}
                   </Button>
                 </CardContent>

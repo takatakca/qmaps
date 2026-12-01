@@ -26,6 +26,7 @@ interface Review {
   hidden_reason?: string | null;
 }
 
+const STATUS_LABELS = { all: "Tous", visible: "Non masqués", hidden: "Masqués" } as const;
 const STATUS_OPTIONS = ["all", "visible", "hidden"] as const;
 
 const AdminReviews = () => {
@@ -41,7 +42,9 @@ const AdminReviews = () => {
     let q = supabase.from("reviews")
       .select("id,rating,body,created_at,business_id,user_id,moderation_status,hidden_reason")
       .order("created_at", { ascending: false }).limit(150);
-    if (statusFilter !== "all") q = q.eq("moderation_status", statusFilter);
+    // Match the existing public review policy: `trusted` and `needs_review` are not hidden.
+    if (statusFilter === "visible") q = q.neq("moderation_status", "hidden");
+    if (statusFilter === "hidden") q = q.eq("moderation_status", "hidden");
     const { data } = await q;
     setReviews((data as Review[]) || []);
     setLoading(false);
@@ -96,9 +99,9 @@ const AdminReviews = () => {
         <Select value={statusFilter} onValueChange={(value) => {
           if (isOneOf(value, STATUS_OPTIONS)) setStatusFilter(value);
         }}>
-          <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="w-44" aria-label="Visibilité des avis"><SelectValue /></SelectTrigger>
           <SelectContent>
-            {STATUS_OPTIONS.map((s) => <SelectItem key={s} value={s}>{s === "all" ? "Tous" : s}</SelectItem>)}
+            {STATUS_OPTIONS.map((s) => <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>)}
           </SelectContent>
         </Select>
         <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Rechercher…" className="flex-1 min-w-[200px]" />
