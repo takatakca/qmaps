@@ -63,8 +63,9 @@ const AdminSponsored = () => {
     const { data } = await query;
     setRows(
       (data ?? []).flatMap((row) => {
-        if (!isSponsoredStatus(row.status) || !isSponsoredPlacement(row.placement) || !row.business) return [];
-        return [{ ...row, status: row.status, placement: row.placement, business: row.business }];
+        if (!isSponsoredStatus(row.status) || !isSponsoredPlacement(row.placement)) return [];
+        // Campaign moderation may still be required when the related listing is not readable.
+        return [{ ...row, status: row.status, placement: row.placement, business: row.business ?? null }];
       }),
     );
     setLoading(false);
@@ -75,7 +76,9 @@ const AdminSponsored = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
 
-  const updateStatus = async (id: string, status: SponsoredStatus) => {
+  const updateStatus = async (row: Row, status: SponsoredStatus) => {
+    if (status === "approved" && !row.business) return;
+    const { id } = row;
     if (status === "rejected" && !(notes[id] && notes[id].trim())) {
       toast({
         title: "Note requise",
@@ -155,8 +158,11 @@ const AdminSponsored = () => {
                       {r.headline || "Sans titre"}
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      {r.business?.name ?? r.business_id}
-                      {r.business?.city ? ` · ${r.business.city}` : ""}
+                      {r.business ? (
+                        <>{r.business.name}{r.business.city ? ` · ${r.business.city}` : ""}</>
+                      ) : (
+                        <>Fiche du commerce non visible · <span className="break-all font-mono">{r.business_id}</span></>
+                      )}
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">
                       Owner: {r.user_id.slice(0, 8)}... · Placement:{" "}
@@ -196,15 +202,15 @@ const AdminSponsored = () => {
                 <div className="flex flex-wrap gap-2 mt-3">
                   <Button
                     size="sm"
-                    onClick={() => updateStatus(r.id, "approved")}
-                    disabled={r.status === "approved"}
+                    onClick={() => updateStatus(r, "approved")}
+                    disabled={r.status === "approved" || !r.business}
                   >
                     Approuver
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => updateStatus(r.id, "rejected")}
+                    onClick={() => updateStatus(r, "rejected")}
                     disabled={r.status === "rejected"}
                   >
                     Rejeter
@@ -212,7 +218,7 @@ const AdminSponsored = () => {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => updateStatus(r.id, "paused")}
+                    onClick={() => updateStatus(r, "paused")}
                     disabled={r.status === "paused"}
                   >
                     Mettre en pause
@@ -220,7 +226,7 @@ const AdminSponsored = () => {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => updateStatus(r.id, "ended")}
+                    onClick={() => updateStatus(r, "ended")}
                     disabled={r.status === "ended"}
                   >
                     Terminer

@@ -31,7 +31,7 @@ S’il existe des doublons, bloquer cette mise à jour et préserver l’histori
 | `STRIPE_WEBHOOK_SECRET` | Secret de signature de la destination Sandbox qui pointe vers cette fonction. |
 | `STRIPE_STARTER_PRICE_ID`, `STRIPE_PRO_PRICE_ID`, `STRIPE_PREMIUM_PRICE_ID` | Identifiants des tarifs récurrents actifs de ce Sandbox, associés à leurs plans respectifs. |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | Variables fournies à l’exécution par le projet Supabase de préproduction. Les deux fonctions de session utilisent la clé anonyme avec le jeton du marchand. Le webhook utilise la clé de service. |
-| `QMAPS_ALLOWED_RETURN_ORIGINS` | Origine HTTPS exacte de la préproduction, sans chemin. Si plusieurs origines autorisées sont nécessaires, les séparer par des virgules. |
+| `QMAPS_ALLOWED_RETURN_ORIGINS` | Origine HTTPS exacte de la préproduction, sans chemin. Si plusieurs origines autorisées sont nécessaires, les séparer par des virgules. Une origine navigateur non autorisée bloque l’ouverture de Checkout ou du portail, sans générer de retour vers la production. |
 
 Déposer les valeurs sensibles dans les secrets serveur de préproduction. Dans les tickets, captures et journaux, noter uniquement si chaque variable est configurée. Écarter les clés, secrets de signature, jetons, cookies, en-têtes d’autorisation, URL de sessions Stripe et données de carte.
 

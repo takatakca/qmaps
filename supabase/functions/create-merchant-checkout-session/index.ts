@@ -100,6 +100,20 @@ Deno.serve(async (req) => {
       });
     }
 
+    const origin = resolveCheckoutReturnOrigin(
+      req.headers.get("origin"),
+      Deno.env.get("QMAPS_ALLOWED_RETURN_ORIGINS"),
+    );
+    if (!origin) {
+      return new Response(
+        JSON.stringify({
+          error: "return_origin_not_allowed",
+          message: "Cette adresse n’est pas autorisée pour la facturation QMAPS.",
+        }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     const priceId = planToPriceId(plan);
     if (!priceId) {
       return new Response(
@@ -143,11 +157,6 @@ Deno.serve(async (req) => {
       }
       customer = currentCustomer;
     }
-
-    const origin = resolveCheckoutReturnOrigin(
-      req.headers.get("origin"),
-      Deno.env.get("QMAPS_ALLOWED_RETURN_ORIGINS"),
-    );
 
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",

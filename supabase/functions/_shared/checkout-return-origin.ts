@@ -3,6 +3,7 @@
  *
  * No request header can add an allowed host. Extra preview/staging hosts
  * must be explicitly configured as a server-side comma-separated allowlist.
+ * Only callers without an Origin header get the canonical production fallback.
  */
 export const QMAPS_RETURN_ORIGIN = "https://qmaps.ca";
 
@@ -32,12 +33,13 @@ export function normalizedHttpsOrigin(value: string): string | null {
 export function resolveCheckoutReturnOrigin(
   requestOrigin: string | null,
   extraAllowedOrigins: string | null | undefined,
-): string {
+): string | null {
+  if (requestOrigin === null) return QMAPS_RETURN_ORIGIN;
   const allowed = new Set([QMAPS_RETURN_ORIGIN, "https://www.qmaps.ca"]);
   for (const entry of (extraAllowedOrigins ?? "").split(",")) {
     const valid = normalizedHttpsOrigin(entry);
     if (valid) allowed.add(valid);
   }
-  const supplied = requestOrigin ? normalizedHttpsOrigin(requestOrigin) : null;
-  return supplied && allowed.has(supplied) ? supplied : QMAPS_RETURN_ORIGIN;
+  const supplied = normalizedHttpsOrigin(requestOrigin);
+  return supplied && allowed.has(supplied) ? supplied : null;
 }

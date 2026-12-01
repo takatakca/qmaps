@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
   user: { id: "merchant-test" },
   business: { id: "business-test", name: "Commerce de recette", city: "Montréal" },
   status: "approved",
+  adminBusinessVisible: true,
   campaignPlacement: "all",
   campaignReadError: null as { message: string } | null,
   emptyCampaigns: false,
@@ -40,7 +41,7 @@ vi.mock("@/integrations/supabase/client", () => {
     id: "campaign-test",
     business_id: fixture.business.id,
     user_id: fixture.user.id,
-    business: fixture.business,
+    business: fixture.adminBusinessVisible ? fixture.business : null,
     placement: fixture.campaignPlacement,
     status: fixture.status,
     headline: "Campagne de recette",
@@ -156,6 +157,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.status = "approved";
+  fixture.adminBusinessVisible = true;
   fixture.campaignPlacement = "all";
   fixture.campaignReadError = null;
   fixture.emptyCampaigns = false;
@@ -470,6 +472,27 @@ describe("Actions de campagne sponsorisée", () => {
       business_id: fixture.business.id, status: "draft", daily_budget_cents: cents,
     }));
     expect(fixture.toast).toHaveBeenCalledWith({ title: "Brouillon créé" });
+  });
+
+  it("laisse modérer une campagne dont la fiche est masquée, sans autoriser son approbation", async () => {
+    fixture.adminBusinessVisible = false;
+    fixture.status = "pending_review";
+    fixture.mutation = { data: { id: "campaign-test" }, error: null };
+    await open(<AdminSponsored />);
+
+    expect(host).toHaveTextContent("Campagne de recette");
+    expect(host).toHaveTextContent("Fiche du commerce non visible");
+    expect(host).toHaveTextContent(fixture.business.id);
+    expect(host).not.toHaveTextContent(fixture.business.name);
+    expect(button("Approuver")).toBeDisabled();
+    await click("Approuver");
+    expect(fixture.update).not.toHaveBeenCalled();
+
+    expect(button("Terminer")).toBeEnabled();
+    expect(button("Rejeter")).toBeEnabled();
+    await click("Mettre en pause");
+    expect(fixture.update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "paused" }));
+    expect(fixture.toast).toHaveBeenCalledWith({ title: "Campagne en pause" });
   });
 
   it("ne confirme pas une décision administrative lorsque la mutation ne retourne aucune campagne", async () => {
