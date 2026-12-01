@@ -8,9 +8,13 @@ import ProtectedMerchantRoute from "@/components/ProtectedMerchantRoute";
 
 const fake = vi.hoisted(() => ({
   signIn: vi.fn(), signUp: vi.fn(), getUser: vi.fn(), refreshRoles: vi.fn(), from: vi.fn(), toast: vi.fn(),
+  currentUser: null as { id: string } | null, isMerchant: false,
 }));
 vi.mock("@/hooks/useAuth", () => ({
-  useAuth: () => ({ signIn: fake.signIn, signUp: fake.signUp, refreshRoles: fake.refreshRoles, user: null }),
+  useAuth: () => ({
+    signIn: fake.signIn, signUp: fake.signUp, refreshRoles: fake.refreshRoles,
+    user: fake.currentUser, isMerchant: fake.isMerchant,
+  }),
 }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fake.toast }) }));
 vi.mock("@/integrations/supabase/client", () => ({
@@ -27,6 +31,8 @@ let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.resetAllMocks();
+  fake.currentUser = null;
+  fake.isMerchant = false;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   fake.signIn.mockResolvedValue(receipt);
@@ -63,6 +69,7 @@ async function render(path = "/auth?next=my-reviews") {
         <Route path="/merchant/onboarding" element={<p>Configuration commerçant</p>} />
         <Route path="/merchant/menu" element={<p>Menu commerçant</p>} />
         <Route path="/merchant/sponsored" element={<ProtectedMerchantRoute><p>Annonces privées</p></ProtectedMerchantRoute>} />
+        <Route path="/merchant/marketplace" element={<ProtectedMerchantRoute><p>Vitrine marchande protégée</p></ProtectedMerchantRoute>} />
       </Routes>
     </MemoryRouter>,
   ));
@@ -188,6 +195,31 @@ describe("connexion et inscription classiques", () => {
     expect(host).not.toHaveTextContent("Annonces privées");
     expect(fake.signIn).not.toHaveBeenCalled();
     expect(fake.from).not.toHaveBeenCalled();
+  });
+
+  it("conserve l’intention Vitrine sans exposer l’espace marchand à un invité", async () => {
+    await render("/merchant/marketplace");
+    expect(host.querySelector("output")).toHaveTextContent("/auth?role=merchant&next=merchant-marketplace");
+    expect(submit()).toHaveTextContent("Connexion professionnelle");
+    expect(host).not.toHaveTextContent("Vitrine marchande protégée");
+    expect(fake.signIn).not.toHaveBeenCalled();
+    expect(fake.from).not.toHaveBeenCalled();
+  });
+
+  it("reprend la Vitrine initialement demandée après validation de la session et du rôle", async () => {
+    fixtureRole([{ role: "merchant" }], null);
+    fake.refreshRoles.mockImplementationOnce(async () => {
+      fake.currentUser = user;
+      fake.isMerchant = true;
+    });
+    await render("/merchant/marketplace");
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press("Connexion professionnelle");
+    expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/marketplace$/);
+    expect(host).toHaveTextContent("Vitrine marchande protégée");
+    expect(host).not.toHaveTextContent("Espace commerçant");
+    expect(fake.refreshRoles).toHaveBeenCalledTimes(1);
   });
 
   it("revient au menu demandé seulement après confirmation du profil marchand", async () => {
