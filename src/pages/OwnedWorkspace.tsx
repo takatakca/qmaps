@@ -11,6 +11,7 @@ import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink";
 import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
+import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -292,8 +293,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     return new FormData(event.currentTarget);
   };
   const selectedExampleTitle = selected && exampleListingTitle(selected);
-  const waitlistQueueAvailable = tab === "merchant" && selected && list.isSuccess && list.isFetchedAfterMount &&
-    list.data.find(place => place.id === selected.id)?.waitlist_queue_available === true;
+  const managedPlace = tab === "merchant" && selected && list.isSuccess && list.isFetchedAfterMount
+    ? list.data.find(place => place.id === selected.id) : undefined;
+  const waitlistQueueAvailable = managedPlace?.waitlist_queue_available === true;
   const draftKey = tab === "merchant" && selected && !selectedExampleTitle ? postDraftKey(user.id, selected.id) : null;
   const storedDraft = draftKey ? readPostDraft(draftKey) : null;
   const postAttempt = draftKey
@@ -452,6 +454,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           {selected.description && <p>{selected.description}</p>}
           {tab === "merchant" && !selectedExampleTitle &&
             <OwnedPublicListingLink place={selected.id} viewer={user.id} />}
+          {waitlistQueueAvailable && !selectedExampleTitle &&
+            managedPlace?.waitlist_settings_available === true &&
+            <OwnedWaitlistSettings key={`${user.id}:${selected.id}`} place={selected.id} viewer={user.id} />}
           {waitlistQueueAvailable && !selectedExampleTitle &&
             <OwnedWaitlistQueue place={selected.id} viewer={user.id} />}
           {tab === "merchant" && !selectedExampleTitle && (

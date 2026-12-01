@@ -43,17 +43,20 @@ const { id, name } = fixture.place;
 const publicPath = `/business/${id}?annuaire=qmaps`;
 const claimPath = `/compte?fiche=${id}&mode=revendication`;
 const managePath = `/compte?onglet=commerces&fiche=${id}&mode=gestion`;
+const waitlistPath = `/compte?onglet=attente&fiche=${id}`;
 const api = "/api/v1/browser/";
 const claimsPath = api + "console/claims";
 const updatedName = `${name} — vérifiée`;
 const termsPath = api + "me/publication-terms";
 const postsPath = `${api}places/${id}/posts`;
+const settingsPath = `${api}places/${id}/guest-settings`;
 const postTitle = `Actualité de recette — ${id.slice(0, 8)}`;
 const postBody = "Première actualité publiée par le propriétaire de la fiche de recette.";
 const writeRoutes = new Set([
   `POST ${api}accounts/login`, `POST ${api}accounts/logout`, `POST ${api}places/${id}/claim`, `PUT ${api}places/${id}/profile`,
   `PUT ${termsPath}`, `POST ${postsPath}`,
 ]);
+if (loseApprovalReceipt) writeRoutes.add(`PUT ${settingsPath}`);
 const approval = new RegExp(`^${api}console/claims/([0-9a-f-]{36})/approve$`, "i");
 const writable = (path, method) => writeRoutes.has(`${method} ${path}`) ||
   (method === "POST" && uuid.test(approval.exec(path)?.[1] ?? ""));
@@ -68,6 +71,9 @@ let postAttempts = 0;
 let lostPostSession;
 let verifiedPostAfterLoss = false;
 let guestRead = false;
+let settingsAttempts = 0;
+const settingsReceipts = [];
+let guestWaitlist = null;
 function parseFixtureJson(buffer) {
   try { return JSON.parse(buffer); } catch { return undefined; }
 }
@@ -95,6 +101,7 @@ const site = createServer(async (req, res) => {
       const account = url.searchParams.get("account");
       const afterLostApproval = lostApproval;
       const afterLostPost = lostPostSession;
+      const previousSettings = settingsReceipts.at(-1);
       if (claimId) {
         if (claimId !== targetClaim?.id || url.search !== targetClaim.search) return refuse(res, 403);
         approvalAttempts++;
@@ -103,6 +110,13 @@ const site = createServer(async (req, res) => {
       for (const key of ["cookie", "content-type"]) if (req.headers[key]) headers[key] = req.headers[key];
       const body = read ? undefined : await collect(req, 128_000);
       if (path === postsPath && req.method === "POST") postAttempts++;
+      const setting = path === settingsPath && req.method === "PUT" ? parseFixtureJson(body) : undefined;
+      if (path === settingsPath && req.method === "PUT") {
+        const expectedWaitlist = [true, false][settingsAttempts++];
+        if (typeof expectedWaitlist !== "boolean" || setting?.waitlist !== expectedWaitlist ||
+            setting.reservations !== true || setting.waitlist_only !== true || !headers.cookie || !uuid.test(account ?? "") ||
+            url.search !== `?account=${account}`) return refuse(res, 422);
+      }
       const upstream = await fetch(fixture.apiOrigin + path.slice(4) + url.search, {
         method: req.method, headers, body, redirect: "error", signal: AbortSignal.timeout(8_000),
       });
@@ -150,6 +164,16 @@ const site = createServer(async (req, res) => {
       if (path === postsPath && req.method === "GET" && publishedId && upstream.status === 200) {
         if (afterLostPost && headers.cookie === afterLostPost && hasPublishedPost(output)) verifiedPostAfterLoss = true;
         if (!headers.cookie) guestRead = hasPublishedPost(output);
+      }
+      if (setting && upstream.status === 204) settingsReceipts.push({
+        waitlist: setting.waitlist, session: headers.cookie, readBack: false,
+      });
+      if (path === settingsPath && req.method === "GET" && previousSettings && upstream.status === 200) {
+        const actual = parseFixtureJson(output);
+        if (actual?.reservations === true && actual.waitlist === previousSettings.waitlist) {
+          if (headers.cookie === previousSettings.session) previousSettings.readBack = true;
+          if (!headers.cookie) guestWaitlist = actual.waitlist;
+        }
       }
       res.writeHead(upstream.status, responseHeaders);
       return res.end(output);
@@ -260,6 +284,27 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await waitFor("the owner sees the confirmed post", () => evaluate(`
     [...document.querySelectorAll('h3')].some(node => node.textContent === ${literal(postTitle)})`));
 
+  const waitlistLink = `([...document.querySelectorAll('a')].find(link =>
+    link.getAttribute('href') === ${literal(waitlistPath)} && link.textContent.trim() === 'Joindre la liste d’attente'))`;
+  if (loseApprovalReceipt) {
+    const openWaitlist = "Activer la liste d’attente";
+    const closeWaitlist = "Désactiver la liste d’attente";
+    await waitFor("closed intake before the owner opts in", () => text("La liste d’attente est fermée."));
+    await click(button(openWaitlist), "activate waitlist intake on this exact listing");
+    await waitFor("owner confirms intake open and reservations unchanged", async () =>
+      settingsReceipts[0]?.readBack && await text("La liste d’attente est ouverte."));
+    await logout();
+    await goto(publicPath);
+    await waitFor("the guest sees the waitlist link for this exact listing", async () =>
+      guestWaitlist === true && await exists(waitlistLink));
+
+    await goto(managePath);
+    await login(fixture.applicant);
+    await click(button(closeWaitlist), "deactivate waitlist intake without changing reservations");
+    await waitFor("owner confirms intake closed and reservations unchanged", async () =>
+      settingsReceipts[1]?.readBack && await text("La liste d’attente est fermée."));
+  }
+
   await logout();
   await goto(publicPath);
   await waitFor("guest reads the exact updated listing", () => evaluate(`document.querySelector('h1')?.textContent === ${literal(updatedName)}`));
@@ -270,6 +315,11 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
         post.querySelector('h3')?.textContent === ${literal(postTitle)} &&
         post.querySelector('p')?.textContent === ${literal(postBody)};
     })`));
+  if (loseApprovalReceipt) {
+    await waitFor("a fresh guest read confirms the listing no longer offers waitlist intake", async () =>
+      guestWaitlist === false && !(await exists(waitlistLink)));
+    assert.equal(settingsAttempts, 2, "Only the two explicit waitlist changes may reach the synthetic API");
+  }
   assert.equal(cdp.writes(), 0, "Unexpected browser write attempted");
   assert.equal(receipts.filter(event => event.path === `${api}places/${id}/claim` && event.status === 200).length, 1);
   assert.equal(approvalAttempts, 1, "Only one approval request may reach the synthetic API");
@@ -284,4 +334,5 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   if (loseApprovalReceipt) console.log("Chromium recovery smoke passed: lost approval receipt, account-scoped queue refresh, no resubmission");
   console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");
   if (loseApprovalReceipt) console.log("Chromium post recovery passed: matched publication UUID after lost receipt");
+  if (loseApprovalReceipt) console.log("Chromium waitlist intake passed: owner toggled intake, preserved reservations and verified the guest link");
 }, { writable });

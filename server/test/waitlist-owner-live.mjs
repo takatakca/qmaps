@@ -80,6 +80,22 @@ await request(settings(listing), { method: "PUT", member: owner, body: settingsO
 assert.deepEqual(await payload(settings(listing)), settingsOn);
 assert.deepEqual(await payload(settings(sameOwnerListing)), settingsOff);
 
+// A waitlist-only request must not overwrite a reservation setting that
+// changed after the browser read it. A retry keeps the same saved state.
+const isolatedSettings = settings(differentOwnerListing);
+await request(isolatedSettings, { method: "PUT", member: other,
+  body: { reservations: true, waitlist: false }, status: 204 });
+const changeOnlyWaitlist = { reservations: false, waitlist: true, waitlist_only: true };
+for (let attempt = 0; attempt < 2; attempt++) {
+  await request(isolatedSettings + accountQuery(other), { method: "PUT", member: other,
+    browser: true, body: changeOnlyWaitlist, status: 204 });
+  assert.deepEqual(await payload(isolatedSettings), { reservations: true, waitlist: true });
+}
+await request(isolatedSettings + accountQuery(owner), { method: "PUT", member: other,
+  browser: true, body: { ...changeOnlyWaitlist, waitlist: false }, status: 409 });
+assert.deepEqual(await payload(isolatedSettings), { reservations: true, waitlist: true });
+console.log("QMAPS waitlist-only settings passed: stale reservations preserved and changed account refused");
+
 const sendGuest = (member, name, party_size, target = listing) => payload(`${place(target)}/waitlist`, {
   method: "POST", member, body: { name, party_size }, status: 201,
 });

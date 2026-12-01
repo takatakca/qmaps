@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-merchant-waitlist-switch | done, commande et recette ajoutées | permettre au commerçant d’ouvrir ou fermer la liste d’attente de sa fiche | préserver les réservations et confirmer l’état par relecture
+
 2026-12-01 | Codex | codex/qmaps-merchant-post-reconcile | done, preuve HTTP et reprise web ajoutées | éviter de republier après la perte du reçu d’une actualité | faire correspondre la demande exacte et garder une reprise en lecture seule avec l’ancienne API
 
 2026-12-01 | Codex | codex/qmaps-verified-claim-decision-read | done, reprise de lecture et recette ajoutées | relire la file admin après perte du reçu d’attribution | vérifier le vrai changement PostgreSQL sans rejouer la décision

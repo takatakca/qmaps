@@ -19,6 +19,7 @@ export type QmapsPlace = {
   longitude?: number | null;
   claimable?: boolean;
   waitlist_queue_available?: boolean;
+  waitlist_settings_available?: boolean;
   storefront_action?: unknown;
 };
 export async function ownedApi<T>(
