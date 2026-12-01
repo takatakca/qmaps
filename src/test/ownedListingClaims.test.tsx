@@ -113,6 +113,96 @@ describe("claiming a QMAPS listing", () => {
     ]);
   });
 
+  function claimForm() {
+    const form = host.querySelector("form")!;
+    for (const [name, value] of Object.entries(claimContact))
+      form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!.value = value;
+    return () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  }
+
+  function claimRequests(handle: (method: string) => Response | Promise<Response>) {
+    return vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath) return handle(String(options.method));
+      throw new Error("Unexpected claim route");
+    });
+  }
+
+  it("ignores a second submit before React can disable the form", async () => {
+    let complete!: (response: Response) => void;
+    const reply = new Promise<Response>(resolve => { complete = resolve; });
+    const request = claimRequests(method => method === "POST" ? reply : Response.json({ status: "none" }));
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    const submit = claimForm();
+    await act(async () => { submit(); submit(); });
+    const posts = request.mock.calls.filter(([url, options]) => url === claimPath && options.method === "POST");
+    await act(async () => complete(Response.json({ status: "pending" }, { status: 201 })));
+    expect(posts).toHaveLength(1);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+  });
+
+  it.each(["network", "unconfirmed reply"])("recovers a submitted claim after %s without submitting again", async mode => {
+    let sent = false;
+    const request = claimRequests(method => {
+      if (method === "GET") return Response.json({ status: sent ? "pending" : "none" });
+      sent = true;
+      if (mode === "network") return Promise.reject(new TypeError("Failed to fetch"));
+      return Response.json({ status: "unknown" }, { status: 201 });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    const submit = claimForm();
+    await act(async () => submit());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(host.querySelector("form")).toBeNull();
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
+      "GET", "POST", "GET",
+    ]);
+  });
+
+  it("keeps the contact draft after an ambiguous write and an unavailable read", async () => {
+    let reads = 0;
+    const request = claimRequests(method => {
+      if (method === "POST") return Response.json({ error: "Réponse indisponible" }, { status: 503 });
+      reads += 1;
+      return reads === 2
+        ? Response.json({ error: "Le statut est momentanément indisponible." }, { status: 503 })
+        : Response.json({ status: "none" });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    const submit = claimForm();
+    await act(async () => submit());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le statut est momentanément indisponible."));
+    expect(button("Envoyer la demande")).toBeUndefined();
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    for (const [name, value] of Object.entries(claimContact))
+      expect(host.querySelector(`[name="${name}"]`)).toHaveValue(value);
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
+      "GET", "POST", "GET", "GET",
+    ]);
+  });
+
+  it("offers a read-only retry instead of declaring an unknown claim status ineligible", async () => {
+    let valid = false;
+    const request = claimRequests(() => Response.json({ status: valid ? "none" : "unconfirmed" }));
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier le statut de votre demande."));
+    expect(host).not.toHaveTextContent("Cette fiche ne peut pas faire l’objet d’une demande de gestion.");
+    expect(host.querySelector("form")).toBeNull();
+    valid = true;
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual(["GET", "GET"]);
+  });
+
   it.each([false, undefined])("does not render a writable form on an ineligible direct link (%s)", async claimable => {
     const request = vi.fn(async (url: string) => {
       if (url === api + "me") return Response.json(viewer);

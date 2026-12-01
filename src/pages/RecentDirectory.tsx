@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, History } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -11,14 +12,19 @@ import { recentDirectory, recentPlaceLimit } from "@/lib/recentDirectory";
 
 export default function RecentDirectory() {
   const cache = useQueryClient();
+  const [holdingRecovery, setHoldingRecovery] = useState(false);
   const history = useQuery({
     queryKey: ["qmaps-recent-directory"],
     queryFn: ({ signal }) => recentDirectory(signal),
     retry: false,
     refetchOnMount: "always",
-    refetchOnWindowFocus: "always",
+    // A successful registration/recovery changes the cookie before its one-time
+    // receipt is acknowledged. Do not replace the form on focus or reconnect.
+    refetchOnWindowFocus: holdingRecovery ? false : "always",
+    refetchOnReconnect: !holdingRecovery,
     gcTime: 0,
   });
+  const showLogin = holdingRecovery || (!history.isError && history.data === null);
   return (
     <main className="mx-auto min-h-screen max-w-lg bg-background pb-24">
       <Seo title="Récemment consultés | QMAPS" description="Votre historique privé sur QMAPS."
@@ -30,19 +36,19 @@ export default function RecentDirectory() {
         <h1 className="font-heading text-xl font-bold">Récemment consultés</h1>
       </header>
       <section className="space-y-4 px-4 py-5" aria-label="Historique des fiches">
-        {history.isPending || (history.isFetching && history.data !== null) ? <p role="status">Chargement de vos consultations…</p>
+        {showLogin ? (
+            <>
+              <p>Connectez-vous pour retrouver les fiches que vous avez consultées.</p>
+              <OwnedLogin onRecoveryFlowChange={setHoldingRecovery} onReady={() => {
+                void cache.invalidateQueries({ queryKey: directoryAccountKey });
+                void history.refetch();
+              }} />
+            </>
+          ) : history.isPending || history.isFetching ? <p role="status">Chargement de vos consultations…</p>
           : history.isError ? (
             <>
               <p role="alert">Impossible de charger vos consultations.</p>
               <Button variant="outline" onClick={() => void history.refetch()}>Réessayer</Button>
-            </>
-          ) : history.data === null ? (
-            <>
-              <p>Connectez-vous pour retrouver les fiches que vous avez consultées.</p>
-              <OwnedLogin onReady={() => {
-                void cache.invalidateQueries({ queryKey: directoryAccountKey });
-                void history.refetch();
-              }} />
             </>
           ) : (
             <>

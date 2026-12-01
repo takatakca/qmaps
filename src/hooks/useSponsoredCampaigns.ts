@@ -1,7 +1,10 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { CampaignMetricsLimitError, visitSponsoredCampaignEvents } from "@/lib/sponsoredCampaignMetricsPaging";
-import { isSponsoredPlacement, isSponsoredStatus, type SponsoredPlacement, type SponsoredStatus } from "@/lib/sponsored";
+import {
+  isSponsoredDraftPlacement, isSponsoredPlacement, isSponsoredStatus,
+  type SponsoredDraftPlacement, type SponsoredPlacement, type SponsoredStatus,
+} from "@/lib/sponsored";
 
 export interface SponsoredCampaign {
   id: string;
@@ -25,7 +28,7 @@ export interface SponsoredCampaign {
 
 type SponsoredDraftInput = {
   business_id: string;
-  placement: SponsoredPlacement;
+  placement: SponsoredDraftPlacement;
   headline?: string;
   description?: string;
   target_city?: string | null;
@@ -35,6 +38,7 @@ type SponsoredDraftInput = {
 
 /** Persist an unsubmitted campaign using the authenticated, RLS-scoped client. */
 export async function createSponsoredCampaignDraft(params: SponsoredDraftInput, expectedOwnerId?: string) {
+  if (!isSponsoredDraftPlacement(params.placement)) throw new Error("unsupported_sponsored_placement");
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user || (expectedOwnerId != null && user.id !== expectedOwnerId)) {
     throw new Error("not_authenticated");

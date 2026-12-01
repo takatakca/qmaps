@@ -9,6 +9,14 @@ export type SponsoredPlacement =
   | "business_detail"
   | "all";
 
+// Keep legacy placement values readable, but only offer slots with public renderers.
+export const SPONSORED_DRAFT_PLACEMENTS = ["all", "home", "category", "city"] as const satisfies readonly SponsoredPlacement[];
+export type SponsoredDraftPlacement = (typeof SPONSORED_DRAFT_PLACEMENTS)[number];
+
+export function isSponsoredDraftPlacement(value: string): value is SponsoredDraftPlacement {
+  return (SPONSORED_DRAFT_PLACEMENTS as readonly string[]).includes(value);
+}
+
 export type SponsoredStatus =
   | "draft"
   | "pending_review"

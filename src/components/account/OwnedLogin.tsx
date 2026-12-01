@@ -5,8 +5,9 @@ import { Label } from "@/components/ui/label";
 import { ownedApi } from "@/lib/ownedApi";
 
 type Mode = "login" | "register" | "recover";
-export default function OwnedLogin({ onReady, initialMode = "login" }: {
+export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode = "login" }: {
   onReady: () => void;
+  onRecoveryFlowChange?: (active: boolean) => void;
   initialMode?: "login" | "register";
 }) {
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -30,6 +31,9 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
     pending.current = true;
     setBusy(true);
     setError("");
+    const recoveryFlow = mode !== "login";
+    let awaitingAcknowledgement = false;
+    if (recoveryFlow) onRecoveryFlowChange?.(true);
     try {
       const r = await ownedApi<{ recovery_code?: string }>(
         "accounts/" + mode,
@@ -42,11 +46,14 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
       );
       setPassword("");
       setCode("");
-      if (r.recovery_code) setIssued(r.recovery_code);
-      else onReady();
+      if (r.recovery_code) {
+        setIssued(r.recovery_code);
+        awaitingAcknowledgement = true;
+      } else onReady();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Connexion impossible");
     } finally {
+      if (recoveryFlow && !awaitingAcknowledgement) onRecoveryFlowChange?.(false);
       pending.current = false;
       setBusy(false);
     }
@@ -68,6 +75,7 @@ export default function OwnedLogin({ onReady, initialMode = "login" }: {
           onClick={() => {
             setIssued("");
             onReady();
+            onRecoveryFlowChange?.(false);
           }}
         >
           J’ai enregistré mon code
