@@ -23,12 +23,13 @@ async function claimStatus(result, expected) {
   if (status === "not_found") throw new ApiError(404, "Fiche ou demande introuvable");
   if (status === "conflict") throw new ApiError(409, "La demande n’est plus disponible");
   if (!expected.includes(status)) throw new Error("Unexpected QMAPS claim status");
+  if (status === "superseded") return { status: "rejected", reason: "superseded" };
   return { status };
 }
 
 export function readClaim(db, placeId) {
-  return claimStatus(db.query("SELECT public.qmaps_place_claim_status($1) AS status", [placeId]),
-    ["none", "pending", "approved", "rejected"]);
+  return claimStatus(db.query("SELECT public.qmaps_place_claim_state($1) AS status", [placeId]),
+    ["none", "pending", "approved", "rejected", "superseded"]);
 }
 
 export function submitClaim(db, placeId, input) {

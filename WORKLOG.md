@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-claim-terminal | done, résultat terminal et recette de concurrence ajoutés | mettre fin aux demandes concurrentes quand une autre revendication est approuvée | conserver l’historique et distinguer l’attribution d’un refus manuel
+
 2026-12-01 | Codex | codex/qmaps-merchant-waitlist-switch | done, commande et recette ajoutées | permettre au commerçant d’ouvrir ou fermer la liste d’attente de sa fiche | préserver les réservations et confirmer l’état par relecture
 
 2026-12-01 | Codex | codex/qmaps-merchant-post-reconcile | done, preuve HTTP et reprise web ajoutées | éviter de republier après la perte du reçu d’une actualité | faire correspondre la demande exacte et garder une reprise en lecture seule avec l’ancienne API
