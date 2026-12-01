@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-classic-projects-gate | testé localement | expliquer l’accès classique avant toute saisie de projet et reprendre le formulaire après connexion | vérifier les liens invités sans créer de projet ni changer les comptes
+
+2026-12-01 | Codex | codex/qmaps-checkout-webhook-contract | 42 tests ciblés et reçus vérifiés sur PostgreSQL jetable | reproduire le transfert Checkout vers webhook, la relivraison et le reçu unique sans fournisseur | conserver séparée la preuve Stripe Sandbox
+
+2026-11-30 | Codex | codex/qmaps-native-publication-recovery | 45 tests ciblés réussis | garder la confirmation sur la fiche publiée et relancer la lecture sans republier | vérifier la CI sans publication en production
+
+2026-11-30 | Codex | codex/qmaps-project-launch | testé | permettre de relire le bon projet classique sans le présenter comme introuvable | vérifier la CI et l’entrée invitée sur les deux domaines
+
 2026-11-30 | Codex | codex/qmaps-recommendation-retry | testé | empêcher le retour de recommandations masquées après une lecture échouée et relancer dans le bon compte | vérifier la version et la reprise en invité sur les deux domaines
 
 2026-11-30 | Codex | codex/qmaps-native-post-drafts | 43 tests ciblés réussis | garder un brouillon d’actualité dans le même onglet pour le compte et la fiche concernés | vérifier la CI sans publier en production

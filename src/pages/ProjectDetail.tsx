@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, MapPin, DollarSign, Clock, MessageSquare, Mail, Phone, Tag } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -22,36 +23,42 @@ const contactLabels: Record<string, { label: string; icon: typeof MessageSquare 
 
 const ProjectDetail = () => {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+  if (loading) return <ProjectReadStatus />;
+  return <ProjectRecord key={JSON.stringify([user?.id ?? null, id ?? null])} id={id} viewer={user?.id} />;
+};
+
+function ProjectReadStatus() {
+  return <div className="min-h-screen bg-background flex items-center justify-center">
+    <p role="status" className="text-muted-foreground text-sm">Chargement du projet…</p>
+  </div>;
+}
+
+function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
   const { toast } = useToast();
   const navigate = useNavigate();
-
-  const [request, setRequest] = useState<ProjectRequest | null>(null);
-  const [loadingReq, setLoadingReq] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const project = useQuery({
+    queryKey: ["classic-project-detail", viewer ?? null, id],
+    enabled: Boolean(id),
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      if (!id) return null;
+      const { data, error } = await supabase.from("project_requests").select("*")
+        .eq("id", id).abortSignal(signal).maybeSingle();
+      if (error) throw error;
+      if (data && data.id !== id) throw new Error("Projet non confirmé");
+      return data as ProjectRequest | null;
+    },
+  });
+  const request = !project.isError ? project.data : null;
   const [categoryName, setCategoryName] = useState<string | null>(null);
   const [businesses, setBusinesses] = useState<Record<string, BusinessLite>>({});
-  const { quotes, loading, sendQuoteMessage, fetchQuoteMessages } = useProjectQuotes(id);
+  const { quotes, loading, sendQuoteMessage, fetchQuoteMessages } = useProjectQuotes(request?.id);
   const [openQuoteId, setOpenQuoteId] = useState<string | null>(null);
   const [thread, setThread] = useState<ProjectQuoteMessage[]>([]);
   const [reply, setReply] = useState("");
   const [sending, setSending] = useState(false);
-
-  useEffect(() => {
-    if (!id) return;
-    setLoadingReq(true);
-    setLoadError(null);
-    supabase
-      .from("project_requests")
-      .select("*")
-      .eq("id", id)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (error) setLoadError(error.message);
-        setRequest((data as unknown) as ProjectRequest | null);
-        setLoadingReq(false);
-      });
-  }, [id]);
 
   useEffect(() => {
     if (!request?.category_id) {
@@ -104,32 +111,28 @@ const ProjectDetail = () => {
     setThread(data);
   };
 
-  if (loadingReq) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <p className="text-muted-foreground text-sm">Chargement...</p>
-      </div>
-    );
-  }
+  if (id && (project.isPending || (project.isError && project.isFetching))) return <ProjectReadStatus />;
 
   if (!request) {
+    const failed = project.isError;
     return (
       <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto px-4 pt-6">
-        <button onClick={() => navigate(-1)} className="w-9 h-9 rounded-full bg-card border border-border flex items-center justify-center mb-3">
-          <ArrowLeft size={18} />
+        <button type="button" aria-label="Retour" onClick={() => navigate(-1)} className="w-9 h-9 rounded-full bg-card border border-border flex items-center justify-center mb-3">
+          <ArrowLeft size={18} aria-hidden />
         </button>
-        <h1 className="font-heading text-lg font-bold text-foreground">Projet introuvable</h1>
-        <p className="text-sm text-muted-foreground mt-2">
-          {loadError
-            ? "Une erreur est survenue."
-            : "Ce projet n'existe pas ou vous n'y avez pas accès."}
+        <h1 className="font-heading text-lg font-bold text-foreground">{failed ? "Impossible de charger le projet" : "Projet introuvable"}</h1>
+        <p className="text-sm text-muted-foreground mt-2" role={failed ? "alert" : undefined}>
+          {failed ? "La lecture a échoué. Vous pouvez réessayer." : "Ce projet n’existe pas ou vous n’y avez pas accès."}
         </p>
-        <Button className="mt-4" onClick={() => navigate("/projects")}>Retour aux projets</Button>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {failed && <Button type="button" variant="outline" onClick={() => void project.refetch({ cancelRefetch: false })}>Réessayer la lecture du projet</Button>}
+          <Button type="button" onClick={() => navigate("/projects")}>Retour aux projets</Button>
+        </div>
       </div>
     );
   }
 
-  const isOwner = user?.id === request.user_id;
+  const isOwner = viewer === request.user_id;
   const contact = contactLabels[request.preferred_contact_method] ?? contactLabels.in_app;
   const ContactIcon = contact.icon;
 
@@ -201,7 +204,7 @@ const ProjectDetail = () => {
                 quote={q}
                 business={businesses[q.business_id]}
                 isOwner={isOwner}
-                currentUserId={user?.id}
+                currentUserId={viewer}
                 onOpenThread={() => openThread(q.id)}
                 expanded={openQuoteId === q.id}
                 thread={openQuoteId === q.id ? thread : []}
@@ -217,7 +220,7 @@ const ProjectDetail = () => {
       <BottomNav />
     </div>
   );
-};
+}
 
 interface QuoteCardProps {
   quote: ProjectQuote;
