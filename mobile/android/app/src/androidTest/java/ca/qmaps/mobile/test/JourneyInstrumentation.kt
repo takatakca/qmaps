@@ -35,15 +35,31 @@ class JourneyInstrumentation : Instrumentation() {
             verifyMerchantNewsPublication()
             verifyGuestWaitlist()
             verifyListingReport()
+            verifyBlockedPublishers()
             verifyDirectoryPages()
             verifyPublicPlaceRead()
+            verifyCatalogueStartupRetry()
             val launch = Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             val activity = startActivitySync(launch)
             try {
                 fun sceneRoot() = activity.window.decorView
-                awaitScreen("Catalogue chargé") {
-                    sceneRoot().findViewById<View>(R.id.catalogue_place)?.isShown == true && sceneRoot().findText("Chargement…") == null
+                val startupRetry = CatalogueStartupRetry()
+                awaitScreen("Catalogue chargé", diagnostics = {
+                    onUi { catalogueDiagnostics(sceneRoot(), startupRetry.attempted) }
+                }) {
+                    val root = sceneRoot()
+                    val loading = root.findText("Chargement…") != null
+                    // A passing run still needs the originally required visible card.
+                    val ready = root.findViewById<View>(R.id.catalogue_place)?.isShown == true && !loading
+                    if (!ready) {
+                        val onCatalogue = root.isAttachedToWindow && root.isShown &&
+                            root.findViewWithTag<EditText>("qmaps-city-search")?.isShown == true &&
+                            root.findText("Rechercher") != null
+                        val retry = root.findText("Réessayer")?.takeIf { it.isEnabled && it.isClickable }
+                        startupRetry.clickOnce(onCatalogue, loading, retry?.let { { it.performClick() } })
+                    }
+                    ready
                 }
                 fun searchCity(value: String) = onUi {
                     val field = checkNotNull(sceneRoot().findViewWithTag<EditText>("qmaps-city-search"))
@@ -112,7 +128,16 @@ class JourneyInstrumentation : Instrumentation() {
         return checkNotNull(result).getOrThrow()
     }
 
-    private fun awaitScreen(name: String, ready: () -> Boolean) {
+    private fun catalogueDiagnostics(root: View, attempted: Boolean): String =
+        "attached=${root.isAttachedToWindow}, shown=${root.isShown}, focused=${root.hasWindowFocus()}, " +
+            "catalogue=${root.findViewWithTag<EditText>("qmaps-city-search") != null}, " +
+            "cardFound=${root.findViewById<View>(R.id.catalogue_place) != null}, " +
+            "cardShown=${root.findViewById<View>(R.id.catalogue_place)?.isShown == true}, " +
+            "loading=${root.findText("Chargement…") != null}, retry=${root.findText("Réessayer") != null}, " +
+            "restart=${root.findText("Relancer la recherche") != null}, " +
+            "empty=${root.findText("Aucun commerce.") != null}, retryAttempted=$attempted"
+
+    private fun awaitScreen(name: String, diagnostics: (() -> String)? = null, ready: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 45000
         while (SystemClock.elapsedRealtime() < deadline) {
             if (onUi(ready)) {
@@ -121,7 +146,8 @@ class JourneyInstrumentation : Instrumentation() {
             }
             SystemClock.sleep(200)
         }
-        error("Écran non chargé : $name")
+        val suffix = diagnostics?.let { " (${it()})" }.orEmpty()
+        error("Écran non chargé : $name$suffix")
     }
 
     private fun capture(activity: Activity, name: String) {

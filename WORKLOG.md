@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-native-blocked-publishers-launch | done, recettes Swift/Kotlin/PostgreSQL et compilation Android SDK 36, CI en cours | isoler les éditeurs bloqués à la session courante | vérifier que le même écran propose seulement une reprise de lecture
+
 2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, 1 304 tests web, recette PostgreSQL | relancer les actualités de la fiche après une panne | ne refaire que le GET des actualités
 
 2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, 1 304 tests web, recette PostgreSQL | reprendre les favoris et les collections classiques après connexion | ouvrir seulement une collection autorisée
