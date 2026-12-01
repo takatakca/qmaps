@@ -1,3 +1,9 @@
+2026-11-30 | Codex | codex/qmaps-launch-flow-recovery | 189 tests ciblés réussis | attendre le reçu prévu pour un avis, un retrait ou une réponse | vérifier la connexion et les reçus simulés sur les deux domaines
+
+2026-11-30 | Codex | codex/qmaps-launch-flow-recovery | 189 tests ciblés réussis | distinguer une indisponibilité des demandes de projet d’une liste vide | relire zones et devis sans renvoyer d’offre
+
+2026-11-30 | Codex | codex/qmaps-launch-flow-recovery | 189 tests ciblés réussis | préserver le type commerce ou service lors d’une modification de catégorie | vérifier l’édition et l’historique sans écrire de catégorie réelle
+
 2026-11-30 | Codex | codex/qmaps-bookmark-confirmation | 223 tests ciblés réussis | confirmer un retrait de favori une seule fois puis relancer la lecture sans rejouer le retrait | vérifier les deux domaines
 
 2026-11-30 | Codex | codex/qmaps-bookmark-confirmation | 223 tests ciblés réussis | conserver la saisie boutique et publications en cas de panne de relecture | vérifier le reçu exact de la publication

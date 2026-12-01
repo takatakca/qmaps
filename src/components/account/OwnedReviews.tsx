@@ -12,6 +12,15 @@ type Review = {
   owner_reply: string | null;
   mine: boolean;
 };
+const reviewIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const noContentReceipt = (value: unknown) => value === undefined;
+function reviewReceipt(value: unknown, expectedId?: string) {
+  return !!value && typeof value === "object" && "id" in value &&
+    typeof value.id === "string" && reviewIdPattern.test(value.id) &&
+    (expectedId === undefined || value.id === expectedId);
+}
+const unconfirmed = "La modification de l’avis n’a pas été confirmée.";
+
 export default function OwnedReviews({
   place,
   owner,
@@ -36,21 +45,35 @@ export default function OwnedReviews({
   });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [needsRead, setNeedsRead] = useState(false);
   const sending = useRef(false);
   const mine = reviews.data?.find((review) => review.mine);
-  const actionsDisabled = busy || !reviews.isSuccess || reviews.isFetching;
-  async function save(action: () => Promise<unknown>, success: string) {
+  const actionsDisabled = busy || needsRead || !reviews.isSuccess || reviews.isFetching;
+  async function refreshReviews() {
+    const result = await reviews.refetch({ throwOnError: false });
+    if (result.isSuccess) setNeedsRead(false);
+  }
+  function markUnconfirmed() {
+    setMessage(unconfirmed);
+    setNeedsRead(true);
+  }
+  async function save(action: () => Promise<unknown>, confirmed: (receipt: unknown) => boolean, success: string) {
     if (readOnly || sending.current || actionsDisabled) return;
     sending.current = true;
     setBusy(true);
     setMessage("");
     try {
-      await action();
+      const receipt = await action();
+      if (!confirmed(receipt)) {
+        markUnconfirmed();
+        return;
+      }
       setMessage(success);
       // A failed follow-up read must not make an accepted write look unsuccessful.
       await reviews.refetch({ throwOnError: false });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Action impossible");
+      if (error instanceof SyntaxError) markUnconfirmed();
+      else setMessage(error instanceof Error ? error.message : "Action impossible");
     } finally {
       sending.current = false;
       setBusy(false);
@@ -64,11 +87,11 @@ export default function OwnedReviews({
     <section className="space-y-4">
       <h3 className="text-xl font-semibold">Avis de la communauté</h3>
       {reviews.isPending && <p role="status">Chargement des avis…</p>}
-      {reviews.isError && (
+      {(reviews.isError || needsRead) && (
         <div className="space-y-2">
-          <p role="alert">{reviews.data ? "Impossible d’actualiser les avis." : "Impossible de charger les avis."}</p>
+          {reviews.isError && <p role="alert">{reviews.data ? "Impossible d’actualiser les avis." : "Impossible de charger les avis."}</p>}
           <Button type="button" variant="outline" disabled={busy || reviews.isFetching}
-            onClick={() => void reviews.refetch()}>Réessayer la lecture des avis</Button>
+            onClick={() => void refreshReviews()}>Réessayer la lecture des avis</Button>
         </div>
       )}
       {reviews.data && (
@@ -98,7 +121,7 @@ export default function OwnedReviews({
                         ownedApi(path + "/" + review.id + "/reply", "PUT", {
                           body: data.get("reply"),
                         }),
-                      "Réponse publiée",
+                      noContentReceipt, "Réponse publiée",
                     );
                   }}
                 >
@@ -131,7 +154,7 @@ export default function OwnedReviews({
                       rating: Number(data.get("rating")),
                       body: data.get("review"),
                     }),
-                  "Avis enregistré",
+                  receipt => reviewReceipt(receipt, mine?.id), "Avis enregistré",
                 );
               }}
             >
@@ -171,7 +194,7 @@ export default function OwnedReviews({
                   type="button"
                   variant="outline"
                   onClick={() =>
-                    void save(() => ownedApi(path, "DELETE"), "Avis retiré")
+                    void save(() => ownedApi(path, "DELETE"), noContentReceipt, "Avis retiré")
                   }
                 >
                   Retirer mon avis

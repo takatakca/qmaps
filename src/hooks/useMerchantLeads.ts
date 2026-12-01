@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import type { ProjectRequest } from "@/hooks/useProjectRequests";
@@ -17,118 +18,85 @@ interface ServiceArea {
 
 const REFRESH_EVENT = "qmaps:project-quotes-updated";
 
-/**
- * Returns project requests visible to the current merchant, filtered to
- * the merchant's service areas (city / region / postal prefix) when at
- * least one area is configured. Radius matching is intentionally left
- * out for now — geocoded coordinates aren't always present on requests.
- *
- * RLS already restricts visibility to matching service categories, so
- * this hook focuses on geographic narrowing + enrichment.
- */
+const loadError = "Impossible de charger les demandes de projet.";
+
+function matchesArea(req: ProjectRequest, areas: ServiceArea[]): boolean {
+  if (!areas.length) return true; // Confirmed no areas configured → don't filter.
+  return areas.some(area =>
+    (!area.city || (req.city ?? "").toLowerCase() === area.city.toLowerCase())
+    && (!area.region || (req.region ?? "").toLowerCase() === area.region.toLowerCase())
+    && (!area.postal_code_prefix
+      || (req.postal_code ?? "").toUpperCase().startsWith(area.postal_code_prefix.toUpperCase()))
+  );
+}
+
+async function loadLeads(owner: string, signal: AbortSignal): Promise<MerchantLead[]> {
+  const owned = await supabase.from("businesses").select("id").eq("owner_user_id", owner).abortSignal(signal);
+  if (owned.error || !Array.isArray(owned.data)) throw new Error(loadError);
+  const ownedIds = owned.data.map(business => business.id);
+
+  let areas: ServiceArea[] = [];
+  let quoted = new Set<string>();
+  if (ownedIds.length) {
+    const [areasResult, quotesResult] = await Promise.all([
+      supabase.from("merchant_service_areas")
+        .select("business_id, city, region, postal_code_prefix").in("business_id", ownedIds).abortSignal(signal),
+      supabase.from("project_quotes")
+        .select("project_request_id").in("business_id", ownedIds).abortSignal(signal),
+    ]);
+    // Unknown service areas or existing quotes are not the same as none.
+    if (areasResult.error || quotesResult.error
+      || !Array.isArray(areasResult.data) || !Array.isArray(quotesResult.data)) throw new Error(loadError);
+    areas = areasResult.data;
+    quoted = new Set(quotesResult.data.map(quote => quote.project_request_id));
+  }
+
+  // Existing RLS restricts category visibility. This read also narrows to open requests.
+  const { data, error } = await supabase.from("project_requests")
+    .select("*").neq("user_id", owner).eq("status", "open").order("created_at", { ascending: false })
+    .limit(200).abortSignal(signal);
+  if (error || !Array.isArray(data)) throw new Error(loadError);
+  const inArea: ProjectRequest[] = data.filter(request => matchesArea(request, areas));
+
+  const catIds = [...new Set(inArea.flatMap(request => request.category_id ? [request.category_id] : []))];
+  const catMap = new Map<string, string>();
+  if (catIds.length) {
+    const categories = await supabase.from("categories").select("id, name").in("id", catIds).abortSignal(signal);
+    // Category labels are optional embellishment, not a prerequisite to quote.
+    if (!categories.error && Array.isArray(categories.data))
+      for (const category of categories.data) catMap.set(category.id, category.name);
+  }
+
+  return inArea.map(request => ({
+    ...request,
+    category_name: catMap.get(request.category_id ?? "") ?? null,
+    already_quoted: quoted.has(request.id),
+  }));
+}
+
 export const useMerchantLeads = () => {
   const { user } = useAuth();
-  const [leads, setLeads] = useState<MerchantLead[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const matchesArea = (req: ProjectRequest, areas: ServiceArea[]): boolean => {
-    if (areas.length === 0) return true; // no areas configured → don't filter
-    return areas.some(a => {
-      const cityOk = a.city ? (req.city ?? "").toLowerCase() === a.city.toLowerCase() : true;
-      const regionOk = a.region ? (req.region ?? "").toLowerCase() === a.region.toLowerCase() : true;
-      const postalOk = a.postal_code_prefix
-        ? (req.postal_code ?? "").toUpperCase().startsWith(a.postal_code_prefix.toUpperCase())
-        : true;
-      // Require at least one of city/region/postal to actually match (not all default-true)
-      const hasAnyConstraint = !!(a.city || a.region || a.postal_code_prefix);
-      if (!hasAnyConstraint) return true;
-      return cityOk && regionOk && postalOk;
-    });
-  };
-
-  const fetchLeads = useCallback(async () => {
-    if (!user) {
-      setLeads([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-
-    // 1. Owned businesses + their service areas + existing quotes
-    const ownedRes = await supabase
-      .from("businesses")
-      .select("id")
-      .eq("owner_user_id", user.id);
-    const ownedIds = (ownedRes.data ?? []).map((b: { id: string }) => b.id);
-
-    let areas: ServiceArea[] = [];
-    let quotedRequestIds = new Set<string>();
-    if (ownedIds.length > 0) {
-      const [areasRes, quotesRes] = await Promise.all([
-        supabase
-          .from("merchant_service_areas")
-          .select("business_id, city, region, postal_code_prefix")
-          .in("business_id", ownedIds),
-        supabase
-          .from("project_quotes")
-          .select("project_request_id")
-          .in("business_id", ownedIds),
-      ]);
-      areas = ((areasRes.data ?? []) as unknown as ServiceArea[]);
-      quotedRequestIds = new Set(
-        ((quotesRes.data ?? []) as unknown as { project_request_id: string }[])
-          .map(q => q.project_request_id),
-      );
-    }
-
-    // 2. Open project requests (RLS narrows to matching service categories)
-    const { data, error } = await supabase
-      .from("project_requests")
-      .select("*")
-      .neq("user_id", user.id)
-      .eq("status", "open")
-      .order("created_at", { ascending: false })
-      .limit(200);
-
-    if (error) {
-      setError(error.message);
-      setLeads([]);
-      setLoading(false);
-      return;
-    }
-
-    const rows = (data ?? []) as unknown as ProjectRequest[];
-    const inArea = rows.filter(r => matchesArea(r, areas));
-
-    // 3. Enrich with category names
-    const catIds = Array.from(new Set(inArea.map(r => r.category_id).filter(Boolean) as string[]));
-    const catMap: Record<string, string> = {};
-    if (catIds.length > 0) {
-      const { data: cats } = await supabase
-        .from("categories")
-        .select("id, name")
-        .in("id", catIds);
-      (cats ?? []).forEach((c: { id: string; name: string }) => { catMap[c.id] = c.name; });
-    }
-
-    const enriched: MerchantLead[] = inArea.map(r => ({
-      ...r,
-      category_name: r.category_id ? catMap[r.category_id] ?? null : null,
-      already_quoted: quotedRequestIds.has(r.id),
-    }));
-
-    setLeads(enriched);
-    setError(null);
-    setLoading(false);
-  }, [user]);
+  const owner = user?.id;
+  const { data, isPending, isFetching, isError, refetch } = useQuery({
+    queryKey: ["merchant-project-leads", owner],
+    queryFn: ({ signal }) => loadLeads(owner!, signal),
+    enabled: !!owner,
+    retry: false,
+  });
+  const refresh = useCallback(() => {
+    if (owner) return refetch({ cancelRefetch: false });
+  }, [owner, refetch]);
 
   useEffect(() => {
-    fetchLeads();
-    const handler = () => fetchLeads();
+    const handler = () => { void refresh(); };
     window.addEventListener(REFRESH_EVENT, handler);
     return () => window.removeEventListener(REFRESH_EVENT, handler);
-  }, [fetchLeads]);
+  }, [refresh]);
 
-  return { leads, loading, error, refresh: fetchLeads };
+  return {
+    leads: !isError ? data ?? [] : [],
+    loading: !!owner && (isPending || isFetching),
+    error: isError ? loadError : null,
+    refresh,
+  };
 };
