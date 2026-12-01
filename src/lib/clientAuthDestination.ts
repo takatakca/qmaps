@@ -6,6 +6,7 @@ export function clientAuthDestination(intent: string | null) {
     case "console": return "/console";
     case "project": return "/projects/new";
     case "notifications": return "/notifications";
+    case "profile-edit": return "/edit-profile";
     default: return "/";
   }
 }

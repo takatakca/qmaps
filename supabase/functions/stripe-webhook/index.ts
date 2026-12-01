@@ -61,6 +61,40 @@ function invoiceSubscriptionMetadata(invoice: VersionedInvoice) {
   return invoice.subscription_details?.metadata;
 }
 
+type SubscriptionItemPeriod = Stripe.SubscriptionItem & {
+  current_period_start?: number;
+  current_period_end?: number;
+};
+
+function periodDate(seconds?: number): string | null {
+  if (!Number.isSafeInteger(seconds) || !seconds || seconds < 0) return null;
+  const date = new Date(seconds * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function subscriptionPeriod(sub: Stripe.Subscription) {
+  // Older API responses provide subscription-level dates. Preserve them as-is.
+  if (sub.current_period_start || sub.current_period_end) {
+    return {
+      current_period_start: periodDate(sub.current_period_start),
+      current_period_end: periodDate(sub.current_period_end),
+    };
+  }
+
+  // Basil moves the period to each item. QMAPS Checkout creates a single item;
+  // a partial or multi-item list is not evidence of a shared period.
+  const items = sub.items;
+  const item = items?.has_more === false && Array.isArray(items.data) && items.data.length === 1
+    ? items.data[0] as SubscriptionItemPeriod
+    : undefined;
+  const start = periodDate(item?.current_period_start);
+  const end = periodDate(item?.current_period_end);
+  if (!start || !end || Date.parse(end) <= Date.parse(start)) {
+    return { current_period_start: null, current_period_end: null };
+  }
+  return { current_period_start: start, current_period_end: end };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -127,12 +161,7 @@ Deno.serve(async (req) => {
       provider_customer_id:
         typeof sub.customer === "string" ? sub.customer : sub.customer.id,
       provider_subscription_id: sub.id,
-      current_period_start: sub.current_period_start
-        ? new Date(sub.current_period_start * 1000).toISOString()
-        : null,
-      current_period_end: sub.current_period_end
-        ? new Date(sub.current_period_end * 1000).toISOString()
-        : null,
+      ...subscriptionPeriod(sub),
       cancel_at_period_end: !!sub.cancel_at_period_end,
     });
     let subscription: ReturnType<typeof subscriptionState> | null = null;

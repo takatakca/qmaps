@@ -285,6 +285,62 @@ describe("Stripe webhook acknowledgement", () => {
     expect(rpc).toHaveBeenCalledOnce();
   });
 
+  const itemPeriod = {
+    current_period_start: Date.parse("2026-12-01T00:00:00Z") / 1_000,
+    current_period_end: Date.parse("2027-01-01T00:00:00Z") / 1_000,
+  };
+
+  it("preserves a terminal Basil subscription's billing dates from its sole item without a provider read", async () => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    const response = await deliver("customer.subscription.deleted", {
+      ...subscription("canceled"),
+      items: { data: [itemPeriod], has_more: false },
+    });
+
+    expect(response.status).toBe(200);
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_subscription: expect.objectContaining({
+        status: "canceled",
+        current_period_start: "2026-12-01T00:00:00.000Z",
+        current_period_end: "2027-01-01T00:00:00.000Z",
+      }),
+    }));
+  });
+
+  it("preserves legacy top-level period dates over a different item window", async () => {
+    const { deliver, rpc } = webhookFixture();
+    const response = await deliver("customer.subscription.deleted", {
+      ...subscription("canceled"),
+      current_period_start: Date.parse("2026-11-01T00:00:00Z") / 1_000,
+      current_period_end: Date.parse("2026-12-01T00:00:00Z") / 1_000,
+      items: { data: [itemPeriod], has_more: false },
+    });
+
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_subscription: expect.objectContaining({
+        current_period_start: "2026-11-01T00:00:00.000Z", current_period_end: "2026-12-01T00:00:00.000Z",
+      }),
+    }));
+  });
+
+  it.each([
+    ["multiple", { data: [itemPeriod, { ...itemPeriod, current_period_end: itemPeriod.current_period_end + 3600 }], has_more: false }],
+    ["unconfirmed", { data: [itemPeriod], has_more: true }],
+    ["missing", { has_more: false }],
+    ["invalid", { data: [{ ...itemPeriod, current_period_end: itemPeriod.current_period_start - 1 }], has_more: false }],
+  ])("does not invent a shared billing window with %s subscription items", async (_description, items) => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    const response = await deliver("customer.subscription.deleted", { ...subscription("canceled"), items });
+
+    expect(response.status).toBe(200);
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_subscription: expect.objectContaining({ current_period_start: null, current_period_end: null }),
+    }));
+  });
+
   it("keeps a canceled subscription canceled when an older active delivery arrives", async () => {
     const { deliver, retrieve, rpc } = webhookFixture();
     retrieve.mockResolvedValueOnce(subscription("canceled"));
