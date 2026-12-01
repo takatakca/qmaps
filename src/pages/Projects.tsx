@@ -19,7 +19,7 @@ const serviceCategories: { slug: string; icon: typeof Truck; label: string }[] =
   { slug: "movers", icon: Truck, label: "Déménageurs" },
   { slug: "cleaning", icon: Sparkles, label: "Nettoyage" },
   { slug: "plumbers", icon: Droplets, label: "Plombiers" },
-  { slug: "auto-repair", icon: Wrench, label: "Réparation" },
+  { slug: "handyman", icon: Wrench, label: "Réparation" },
   { slug: "electricians", icon: Zap, label: "Électriciens" },
   { slug: "auto-repair", icon: Car, label: "Auto" },
   { slug: "contractors", icon: HardHat, label: "Entrepreneurs" },
@@ -27,38 +27,38 @@ const serviceCategories: { slug: string; icon: typeof Truck; label: string }[] =
 ];
 
 const projectItems = [
-  { icon: Sparkles, name: "Nettoyage résidentiel" },
-  { icon: Wrench, name: "Homme à tout faire" },
-  { icon: HardHat, name: "Entrepreneurs généraux" },
+  { icon: Sparkles, name: "Nettoyage résidentiel", slug: "cleaning" },
+  { icon: Wrench, name: "Homme à tout faire", slug: "handyman" },
+  { icon: HardHat, name: "Entrepreneurs généraux", slug: "contractors" },
 ];
 
 const curatedSections = [
   {
     title: "Transformez votre intérieur",
     items: [
-      { img: cafeImg, title: "Rénovez votre cuisine", cta: "Trouver des pros" },
-      { img: restaurantImg, title: "Embellissez l'espace", cta: "Trouver des pros" },
+      { img: cafeImg, title: "Rénovez votre cuisine", slug: "contractors", cta: "Trouver des pros" },
+      { img: restaurantImg, title: "Embellissez l'espace", slug: "handyman", cta: "Trouver des pros" },
     ],
   },
   {
     title: "Créez un espace extérieur",
     items: [
-      { img: salonImg, title: "Profitez du plein air", cta: "Trouver des pros" },
-      { img: cleaningImg, title: "Coin détente", cta: "Trouver des pros" },
+      { img: salonImg, title: "Profitez du plein air", slug: null, cta: "Trouver des pros" },
+      { img: cleaningImg, title: "Coin détente", slug: null, cta: "Trouver des pros" },
     ],
   },
   {
     title: "Entretien extérieur",
     items: [
-      { img: cleaningImg, title: "Devancez les fuites", cta: "Trouver des couvreurs" },
-      { img: cafeImg, title: "Gardez la forme", cta: "Trouver des pros" },
+      { img: cleaningImg, title: "Devancez les fuites", slug: "roofing", cta: "Trouver des couvreurs" },
+      { img: cafeImg, title: "Gardez la forme", slug: null, cta: "Trouver des pros" },
     ],
   },
   {
     title: "Rafraîchissez votre intérieur",
     items: [
-      { img: restaurantImg, title: "Chaleur ou fraîcheur", cta: "Trouver HVAC" },
-      { img: salonImg, title: "Rénovez le décor", cta: "Trouver des peintres" },
+      { img: restaurantImg, title: "Chaleur ou fraîcheur", slug: "hvac", cta: "Trouver HVAC" },
+      { img: salonImg, title: "Rénovez le décor", slug: null, cta: "Trouver des peintres" },
     ],
   },
 ];
@@ -66,19 +66,14 @@ const curatedSections = [
 const Projects = () => {
   const navigate = useNavigate();
   const isNewProject = useLocation().pathname === "/projects/new";
-  const { user } = useAuth();
-  const { requests } = useProjectRequests();
+  const { user, loading: authLoading } = useAuth();
+  const { requests, loading, error, refresh } = useProjectRequests();
   const { categories } = useProjectCategories();
   const [startOpen, setStartOpen] = useState(false);
   const [presetCategoryId, setPresetCategoryId] = useState<string | null>(null);
 
-  const openWithSlug = (slug: string) => {
-    if (slug === "__more__") {
-      setPresetCategoryId(null);
-    } else {
-      const match = categories.find(c => c.slug === slug);
-      setPresetCategoryId(match?.id ?? null);
-    }
+  const openWithSlug = (slug: string | null) => {
+    setPresetCategoryId(slug && slug !== "__more__" ? categories.find(category => category.slug === slug)?.id ?? null : null);
     setStartOpen(true);
   };
 
@@ -95,7 +90,7 @@ const Projects = () => {
             <h1 className="font-heading text-2xl font-bold text-foreground">Projets QMAPS</h1>
             <p className="text-muted-foreground text-sm mt-1">Engagez un professionnel local</p>
           </div>
-          <Button onClick={() => { setPresetCategoryId(null); setStartOpen(true); }} size="sm" className="rounded-full gap-1 shrink-0">
+          <Button onClick={() => openWithSlug(null)} size="sm" className="rounded-full gap-1 shrink-0">
             <Plus size={14} /> Démarrer
           </Button>
         </div>
@@ -113,15 +108,19 @@ const Projects = () => {
         </div>
 
         {/* My recent project requests */}
-        {user && requests.length > 0 && (
-          <div className="mt-7">
-            <h2 className="font-heading text-lg font-bold text-foreground mb-3">Mes projets</h2>
-            <div className="space-y-2">
-              {requests.slice(0, 5).map(r => (
-                <ProjectRequestCard key={r.id} request={r} to={`/projects/${r.id}`} />
+        {!authLoading && user && (
+          <section className="mt-7 space-y-2" aria-labelledby="my-projects-heading">
+            <h2 id="my-projects-heading" className="font-heading text-lg font-bold text-foreground">Mes projets</h2>
+            {loading ? <p role="status" className="text-sm text-muted-foreground">Chargement de vos projets…</p>
+              : error ? <>
+                  <p role="alert" className="text-sm">Impossible de charger vos projets.</p>
+                  <Button type="button" variant="outline" onClick={() => void refresh()}>Relire mes projets</Button>
+                </>
+              : requests.length === 0 ? <p className="text-sm text-muted-foreground">Vous n’avez publié aucun projet.</p>
+              : requests.slice(0, 5).map(request => (
+                <ProjectRequestCard key={request.id} request={request} to={`/projects/${request.id}`} />
               ))}
-            </div>
-          </div>
+          </section>
         )}
         <h2 className="font-heading text-lg font-bold text-foreground mt-8 mb-4">Quoi de neuf sur votre liste?</h2>
         <div className="space-y-4">
@@ -134,8 +133,8 @@ const Projects = () => {
                 <p className="text-sm font-semibold text-foreground">{item.name}</p>
               </div>
               <div className="flex gap-2">
-                <Button size="sm" className="rounded-full text-xs h-8" onClick={() => setStartOpen(true)}>Commencer</Button>
-                <Button size="sm" variant="outline" className="rounded-full text-xs h-8" onClick={() => setStartOpen(true)}>Ajouter au plan</Button>
+                <Button size="sm" className="rounded-full text-xs h-8" onClick={() => openWithSlug(item.slug)}>Commencer</Button>
+                <Button size="sm" variant="outline" className="rounded-full text-xs h-8" onClick={() => openWithSlug(item.slug)}>Ajouter au plan</Button>
               </div>
             </div>
           ))}
@@ -150,7 +149,8 @@ const Projects = () => {
                 <div key={i} className="min-w-[180px] flex-shrink-0">
                   <img src={item.img} alt={item.title} className="w-full h-28 rounded-xl object-cover" />
                   <p className="text-sm font-semibold text-foreground mt-2">{item.title}</p>
-                  <Button variant="outline" size="sm" className="rounded-full text-xs mt-1.5 h-8">{item.cta}</Button>
+                  <Button type="button" variant="outline" size="sm" className="rounded-full text-xs mt-1.5 h-8"
+                    onClick={() => openWithSlug(item.slug)}>{item.cta}</Button>
                 </div>
               ))}
             </div>

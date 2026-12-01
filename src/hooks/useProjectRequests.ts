@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 
@@ -38,41 +39,35 @@ export interface ProjectRequestInput {
 }
 
 const REFRESH_EVENT = "qmaps:project-requests-updated";
+const noRequests: ProjectRequest[] = [];
+const loadError = "Impossible de charger vos projets.";
 
 /**
  * Manages the current user's project requests (briefs they posted).
  */
 export const useProjectRequests = () => {
-  const { user } = useAuth();
-  const [requests, setRequests] = useState<ProjectRequest[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchRequests = useCallback(async () => {
-    if (!user) {
-      setRequests([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const { data, error } = await supabase
-      .from("project_requests")
-      .select("*")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false });
-    if (error) {
-      setError(error.message);
-      setRequests([]);
-    } else {
-      setRequests((data ?? []) as unknown as ProjectRequest[]);
-      setError(null);
-    }
-    setLoading(false);
-  }, [user]);
+  const { user, loading: authLoading } = useAuth();
+  const viewer = user?.id;
+  const enabled = Boolean(viewer && !authLoading);
+  const query = useQuery({
+    queryKey: ["classic-project-requests", enabled ? viewer : undefined],
+    enabled,
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.from("project_requests").select("*")
+        .eq("user_id", viewer!).order("created_at", { ascending: false }).abortSignal(signal);
+      if (error || !Array.isArray(data) || data.some(project => project.user_id !== viewer)) throw new Error(loadError);
+      return data as ProjectRequest[];
+    },
+  });
+  const { refetch } = query;
+  const fetchRequests = useCallback(() => {
+    if (enabled) return refetch({ cancelRefetch: false });
+  }, [enabled, refetch]);
 
   useEffect(() => {
-    fetchRequests();
-    const handler = () => fetchRequests();
+    const handler = () => { void fetchRequests(); };
     window.addEventListener(REFRESH_EVENT, handler);
     return () => window.removeEventListener(REFRESH_EVENT, handler);
   }, [fetchRequests]);
@@ -113,9 +108,9 @@ export const useProjectRequests = () => {
   }, []);
 
   return {
-    requests,
-    loading,
-    error,
+    requests: enabled && !query.isError ? query.data ?? noRequests : noRequests,
+    loading: enabled && (query.isPending || query.isFetching),
+    error: enabled && query.isError ? loadError : null,
     refresh: fetchRequests,
     createRequest,
     updateRequest,

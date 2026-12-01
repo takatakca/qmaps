@@ -380,6 +380,41 @@ describe("Stripe webhook acknowledgement", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
+  it.each(["invoice.payment_succeeded", "invoice.payment_failed"])(
+    "records %s using the Basil invoice parent without changing the subscription",
+    async eventType => {
+      const { deliver, retrieve, rpc } = webhookFixture();
+      const eventId = "evt_invoice_parent_fixture";
+      const amountPaid = eventType === "invoice.payment_succeeded" ? 4900 : 0;
+      const response = await deliver(eventType, {
+        parent: { type: "subscription_details", subscription_details: { metadata: subscription().metadata } },
+        amount_due: 4900, amount_paid: amountPaid, currency: "cad",
+      }, eventId);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ received: true });
+      expect(retrieve).not.toHaveBeenCalled();
+      expect(rpc).toHaveBeenCalledExactlyOnceWith("qmaps_apply_stripe_billing_event", {
+        p_event_id: eventId, p_event_type: eventType, p_business_id: businessId, p_user_id: userId,
+        p_subscription: null,
+        p_metadata: { raw_type: eventType, plan: "pro", amount_due: 4900, amount_paid: amountPaid, currency: "cad" },
+      });
+    },
+  );
+
+  it("does not use unrelated quote or invoice-level metadata as subscription receipt scope", async () => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    const response = await deliver("invoice.payment_succeeded", {
+      parent: { type: "quote_details", quote_details: { quote: "quote_local_fixture" }, subscription_details: null },
+      metadata: subscription().metadata,
+      amount_due: 1000, amount_paid: 1000, currency: "cad",
+    });
+
+    expect(response.status).toBe(200);
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it("stores an invoice receipt without changing the subscription", async () => {
     const { deliver, retrieve, rpc } = webhookFixture();
     const response = await deliver("invoice.payment_succeeded", {
