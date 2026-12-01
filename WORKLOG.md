@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-launch-browser-publication | done, garde Chromium branchée sur PostgreSQL jetable | rejouer la première publication après la revendication d’un commerce | vérifier les conditions, le reçu et la lecture du même contenu en invité
+
 2026-12-01 | Codex | codex/qmaps-launch-classic-claim-receipt | done, couverture positive et échecs de recette | confirmer l’attribution ou le transfert après une décision de revendication classique | distinguer la décision du suivi et vérifier la fiche actuelle
 
 2026-12-01 | Codex | codex/qmaps-launch-menu-read | done, inscription et récupération avec réponses de recette | garder le reçu privé jusqu’à son acquittement | confirmer que les raccourcis reviennent après acquittement ou refus

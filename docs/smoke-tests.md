@@ -46,9 +46,11 @@ authenticated and Stripe Sandbox recipes.
 The independent PostgreSQL job also opens the built app in Chromium
 against its disposable Compose stack for the ownership journey. It uses
 synthetic accounts on loopback and keeps the claim separate from any
-live listing. This is an authenticated test-environment result, not a
-confirmation that the production API or its corresponding routes have
-been promoted.
+live listing. After approval, the new owner edits the listing, accepts
+the current publication terms and publishes a first post. The guest
+reload must show the same listing and the post identified by the write
+receipt, with no session sent to the API. This is a test-environment
+result, not confirmation of the corresponding production routes.
 
 ---
 

@@ -40,13 +40,25 @@ const claimPath = `/compte?fiche=${id}&mode=revendication`;
 const managePath = `/compte?onglet=commerces&fiche=${id}&mode=gestion`;
 const api = "/api/v1/browser/";
 const updatedName = `${name} — vérifiée`;
+const termsPath = api + "me/publication-terms";
+const postsPath = `${api}places/${id}/posts`;
+const postTitle = `Actualité de recette — ${id.slice(0, 8)}`;
+const postBody = "Première actualité publiée par le propriétaire de la fiche de recette.";
 const writeRoutes = new Set([
   `POST ${api}accounts/login`, `POST ${api}accounts/logout`, `POST ${api}places/${id}/claim`, `PUT ${api}places/${id}/profile`,
+  `PUT ${termsPath}`, `POST ${postsPath}`,
 ]);
 const approval = new RegExp(`^${api}console/claims/([0-9a-f-]{36})/approve$`, "i");
 const writable = (path, method) => writeRoutes.has(`${method} ${path}`) ||
   (method === "POST" && uuid.test(approval.exec(path)?.[1] ?? ""));
 const receipts = [];
+let acceptedTerms = false;
+let publishedId = null;
+let guestRead = false;
+function parseFixtureJson(buffer) {
+  try { return JSON.parse(buffer); } catch { return undefined; }
+}
+
 const mime = new Map([[".html", "text/html"], [".js", "application/javascript"], [".css", "text/css"],
   [".json", "application/json"], [".png", "image/png"], [".svg", "image/svg+xml"], [".woff2", "font/woff2"]]);
 function refuse(res, status) {
@@ -72,6 +84,23 @@ const site = createServer(async (req, res) => {
       const cookies = upstream.headers.getSetCookie();
       if (cookies.length) responseHeaders["set-cookie"] = cookies;
       if (!read) receipts.push({ path, method: req.method, status: upstream.status });
+      // Examine only publication receipts, never authentication bodies.
+      if (path === termsPath && req.method === "PUT" && upstream.status === 200) {
+        const version = parseFixtureJson(body)?.version;
+        const response = parseFixtureJson(output);
+        acceptedTerms = typeof version === "string" && version.length > 0 &&
+          response?.version === version && response.accepted === true;
+      }
+      if (path === postsPath && req.method === "POST" && upstream.status === 201) {
+        const response = parseFixtureJson(output);
+        if (typeof response?.id === "string" && uuid.test(response.id) && response.title === postTitle)
+          publishedId = response.id;
+      }
+      if (path === postsPath && req.method === "GET" && !req.headers.cookie && publishedId && upstream.status === 200) {
+        const posts = parseFixtureJson(output);
+        guestRead = Array.isArray(posts) && posts.some(post =>
+          post?.id === publishedId && post.title === postTitle && post.body === postBody);
+      }
       res.writeHead(upstream.status, responseHeaders);
       return res.end(output);
     }
@@ -153,12 +182,38 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await type("#owned-profile-name", updatedName);
   await click(button("Enregistrer les modifications"), "save owned listing profile");
   await waitFor("owned profile write receipt", () => text("Fiche enregistrée."));
+
+  await waitFor("the synthetic listing has no published posts", () => text("Aucune actualité publiée."));
+  const termsButton = button("J’accepte les conditions de publication");
+  await click(termsButton, "accept publication terms as the new owner");
+  await waitFor("the terms receipt is confirmed and the controls are dismissed", async () =>
+    acceptedTerms && !(await exists(termsButton)));
+  await type("#post-title", postTitle);
+  await type("#post-body", postBody);
+  const postForm = `(${find("#post-title")})?.form ?? document.createElement('form')`;
+  await click(button("Publier", postForm), "submit first publication on the claimed listing");
+  await waitFor("the exact publication receipt", async () => !!publishedId && await text("Actualité publiée"));
+  await waitFor("the owner sees the confirmed post", () => evaluate(`
+    [...document.querySelectorAll('h3')].some(node => node.textContent === ${literal(postTitle)})`));
+
   await logout();
   await goto(publicPath);
   await waitFor("guest reads the exact updated listing", () => evaluate(`document.querySelector('h1')?.textContent === ${literal(updatedName)}`));
+  await waitFor("guest reads the same published post without a session", async () => guestRead && await evaluate(`
+    [...document.querySelectorAll('article')].some(post => {
+      const section = post.closest('section');
+      return section?.querySelector('h2')?.textContent === 'Actualités du commerce' &&
+        post.querySelector('h3')?.textContent === ${literal(postTitle)} &&
+        post.querySelector('p')?.textContent === ${literal(postBody)};
+    })`));
   assert.equal(cdp.writes(), 0, "Unexpected browser write attempted");
   assert.equal(receipts.filter(event => event.path === `${api}places/${id}/claim` && event.status === 200).length, 1);
   assert.equal(receipts.filter(event => approval.test(event.path) && event.status === 200).length, 1);
   assert.equal(receipts.filter(event => event.path === `${api}places/${id}/profile` && event.status === 200).length, 1);
+  assert.deepEqual(receipts.filter(event => event.path === termsPath),
+    [{ path: termsPath, method: "PUT", status: 200 }]);
+  assert.deepEqual(receipts.filter(event => event.path === postsPath),
+    [{ path: postsPath, method: "POST", status: 201 }]);
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
+  console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");
 }, { writable });
