@@ -1,9 +1,9 @@
 import { useId, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import geometry from "@/assets/maps/quebec.json";
-import { ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedListingSearchState, ownedListingUrl } from "@/lib/ownedRoutes";
 import {
   directoryMapLocations, directoryMapProjection, fitDirectoryMap, mapHeight, mapWidth, type MapPlace,
 } from "@/lib/directoryMap";
@@ -16,6 +16,7 @@ function shape(paths: number[][][], project: ReturnType<typeof directoryMapProje
 }
 
 export default function DirectoryMap({ places }: { places: readonly MapPlace[] }) {
+  const returnState = ownedListingSearchState(useLocation());
   const heading = useId();
   const selection = useId();
   const [chosen, choose] = useState<string | null>(null);
@@ -75,7 +76,7 @@ export default function DirectoryMap({ places }: { places: readonly MapPlace[] }
           <h3 className="font-semibold">{selected.places.length === 1 ? "Fiche à cet emplacement" : `${selected.places.length} fiches au même emplacement`}</h3>
           <ul className="space-y-2">
             {selected.places.map(place => <li key={place.id} className="min-w-0 break-words">
-              <Link className="inline-block font-medium text-primary underline underline-offset-2" to={ownedListingUrl(place.id)}>{place.name}</Link>
+              <Link className="inline-block font-medium text-primary underline underline-offset-2" to={ownedListingUrl(place.id)} state={returnState}>{place.name}</Link>
               <p className="text-sm text-muted-foreground">{[place.address, place.city].filter(Boolean).join(" · ")}</p>
             </li>)}
           </ul>

@@ -27,14 +27,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture() {
+function fixture({ readAfterFinish, finishReply }: {
+  readAfterFinish?: (attempt: number) => Response | undefined;
+  finishReply?: () => Response;
+} = {}) {
   let completed = false;
+  let refreshes = 0;
   const requests = vi.fn(async (url: string, options: RequestInit) => {
-    if (url === queue && options.method === "GET") return Response.json(completed ? [first] : [first, second]);
+    if (url === queue && options.method === "GET") return completed
+      ? readAfterFinish?.(++refreshes) ?? Response.json([first]) : Response.json([first, second]);
     if (url === `${queue}/${second.id}/finish` && options.method === "POST") {
       expect(JSON.parse(String(options.body))).toEqual({ confirmation: second.id });
-      completed = true;
-      return new Response(null, { status: 204 });
+      const response = finishReply?.() ?? new Response(null, { status: 204 });
+      completed = response.status === 204;
+      return response;
     }
     throw new Error("Unexpected closure queue request");
   });
@@ -116,5 +122,40 @@ describe("admin account closure review", () => {
     expect(controls(0).input).toHaveValue("");
     expect(controls(0).button).toBeDisabled();
     expect(requests()).toEqual([["GET", queue], ["GET", queue]]);
+  });
+
+  it("keeps the confirmed closure visible if reloading fails and retries only the queue read", async () => {
+    const requests = fixture({ readAfterFinish: attempt => attempt === 1
+      ? Response.json({ error: "Lecture de la file indisponible" }, { status: 503 }) : undefined });
+    await open();
+    const b = controls(1);
+    await setOpen(b.details, true);
+    await type(b.input, second.id);
+    await act(async () => b.button.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Lecture de la file indisponible"));
+    expect(host.querySelector('[role="status"]')).toHaveTextContent(`Fermeture confirmée pour la demande ${second.id}`);
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer de charger les demandes");
+    await vi.waitFor(() => expect(retry).toBeEnabled());
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(first.user_id));
+    expect(host).not.toHaveTextContent(second.user_id);
+    expect(host.querySelector('[role="status"]')).toHaveTextContent(`Fermeture confirmée pour la demande ${second.id}`);
+    expect(requests()).toEqual([["GET", queue], ["POST", `${queue}/${second.id}/finish`], ["GET", queue], ["GET", queue]]);
+  });
+
+  it.each([
+    { status: 409, message: "Une vérification est encore nécessaire." },
+    { status: 200, message: "Le serveur n’a pas confirmé la demande." },
+  ])("does not claim success without the expected closure receipt ($status)", async ({ status, message }) => {
+    const requests = fixture({ finishReply: () => Response.json({ error: "Une vérification est encore nécessaire." }, { status }) });
+    await open();
+    const b = controls(1);
+    await setOpen(b.details, true);
+    await type(b.input, second.id);
+    await act(async () => b.button.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(message));
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(host).toHaveTextContent(second.user_id);
+    expect(requests()).toEqual([["GET", queue], ["POST", `${queue}/${second.id}/finish`], ["GET", queue]]);
   });
 });

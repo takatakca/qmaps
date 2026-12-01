@@ -140,16 +140,21 @@ export function ClosureQueue({ userId }: { userId: string }) {
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [receipt, setReceipt] = useState<{ userId: string; id: string; operation: "start" | "finish" } | null>(null);
   async function process(id: string, operation: "start" | "finish", confirmation?: string) {
     if (busy || (operation === "finish" && confirmation !== id)) return;
     setBusy(true);
     setError("");
+    setReceipt(null);
     try {
-      await ownedApi(
+      const response = await ownedApi<unknown>(
         "console/closures/" + id + "/" + operation,
         "POST",
         operation === "finish" ? { confirmation } : undefined,
       );
+      // The closure API confirms a completed action with HTTP 204, distinct from the queue read.
+      if (response !== undefined) throw new Error("Le serveur n’a pas confirmé la demande.");
+      setReceipt({ userId, id, operation });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Mise à jour impossible");
     } finally {
@@ -160,10 +165,18 @@ export function ClosureQueue({ userId }: { userId: string }) {
   return (
     <section className="space-y-2">
       <h3 className="text-xl font-semibold">Demandes de fermeture</h3>
+      {receipt?.userId === userId && <p role="status">
+        {receipt.operation === "finish" ? "Fermeture confirmée" : "Prise en charge confirmée"} pour la demande {receipt.id}.
+      </p>}
       {list.isPending ? (
         <p>Chargement…</p>
       ) : list.isError ? (
-        <p role="alert">{list.error.message}</p>
+        <div className="space-y-2">
+          <p role="alert">{list.error.message}</p>
+          <Button type="button" variant="outline" disabled={busy || list.isFetching} onClick={() => void list.refetch()}>
+            Réessayer de charger les demandes
+          </Button>
+        </div>
       ) : list.data.length === 0 ? (
         <p>Aucune demande en attente de traitement.</p>
       ) : (
