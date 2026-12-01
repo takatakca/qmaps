@@ -30,28 +30,29 @@ class JourneyInstrumentation : Instrumentation() {
     override fun onStart() {
         val result = runCatching {
             verifyFlexsSourceCredit()
+            verifyAccountReceipt()
             verifyDirectoryPages()
             verifyPublicPlaceRead()
             val launch = Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             val activity = startActivitySync(launch)
             try {
-                val root = activity.window.decorView
+                fun sceneRoot() = activity.window.decorView
                 awaitScreen("Catalogue chargé") {
-                    root.findViewById<View>(R.id.catalogue_place)?.isShown == true && root.findText("Chargement…") == null
+                    sceneRoot().findViewById<View>(R.id.catalogue_place)?.isShown == true && sceneRoot().findText("Chargement…") == null
                 }
                 fun searchCity(value: String) = onUi {
-                    val field = checkNotNull(root.findViewWithTag<EditText>("qmaps-city-search"))
+                    val field = checkNotNull(sceneRoot().findViewWithTag<EditText>("qmaps-city-search"))
                     field.setText(value)
-                    check(checkNotNull(root.findText("Rechercher")).performClick())
+                    check(checkNotNull(sceneRoot().findText("Rechercher")).performClick())
                 }
                 searchCity("Qmaps-ville-inexistante-zz")
                 awaitScreen("Aucun commerce dans cette ville") {
-                    root.findText("Aucun commerce.") != null && root.findViewById<View>(R.id.catalogue_place) == null
+                    sceneRoot().findText("Aucun commerce.") != null && sceneRoot().findViewById<View>(R.id.catalogue_place) == null
                 }
                 searchCity("  Montreal  ")
                 awaitScreen("Résultats de Montréal") {
-                    val first = root.findViewById<View>(R.id.catalogue_place)
+                    val first = sceneRoot().findViewById<View>(R.id.catalogue_place)
                     val results = first?.parent as? ViewGroup ?: return@awaitScreen false
                     val cards = (0 until results.childCount).map(results::getChildAt)
                         .filter { it.id == R.id.catalogue_place }
@@ -60,26 +61,34 @@ class JourneyInstrumentation : Instrumentation() {
                         val city = Normalizer.normalize(label.text, Normalizer.Form.NFD)
                             .replace(Regex("\\p{M}+"), "")
                         city.equals("Montreal", ignoreCase = true)
-                    } && root.findText("Chargement…") == null
+                    } && sceneRoot().findText("Chargement…") == null
                 }
                 searchCity("")
-                awaitScreen("Retour au catalogue") {
-                    root.findViewById<View>(R.id.catalogue_place)?.isShown == true && root.findText("Chargement…") == null
+                // PixelCopy may span several frames. Recheck the actual catalogue
+                // in the same UI tick that opens its first card.
+                fun readyCatalogueCard(): View? {
+                    if (activity.isFinishing || activity.isDestroyed) return null
+                    val frame = sceneRoot()
+                    if (!frame.isAttachedToWindow || !frame.isShown) return null
+                    val city = frame.findViewWithTag<EditText>("qmaps-city-search")
+                    if (city?.text?.isEmpty() != true || frame.findText("Rechercher") == null ||
+                        frame.findText("Chargement…") != null) return null
+                    return frame.findViewById<View>(R.id.catalogue_place)?.takeIf { it.isShown }
                 }
+                awaitScreen("Retour au catalogue avec recherche réinitialisée") { readyCatalogueCard() != null }
                 capture(activity, "accueil")
-                onUi {
-                    check(root.findText("Rechercher") != null)
-                    check(root.findViewById<View>(R.id.catalogue_place).performClick())
+                awaitScreen("Ouverture d’une fiche depuis le catalogue") {
+                    readyCatalogueCard()?.performClick() == true
                 }
                 awaitScreen("Fiche chargée") {
-                    root.findText("Enregistrer dans mes favoris") != null &&
-                        root.findText("Chargement…") == null
+                    sceneRoot().findText("Enregistrer dans mes favoris") != null &&
+                        sceneRoot().findText("Chargement…") == null
                 }
                 capture(activity, "fiche")
-                onUi { check(checkNotNull(root.findText("Compte")).performClick()) }
+                onUi { check(checkNotNull(sceneRoot().findText("Compte")).performClick()) }
                 awaitScreen("Compte") {
-                    root.findText("Se connecter") != null &&
-                        root.findText("Supprimer mon compte QMAPS") != null
+                    sceneRoot().findText("Se connecter") != null &&
+                        sceneRoot().findText("Supprimer mon compte QMAPS") != null
                 }
                 capture(activity, "compte")
             } finally {

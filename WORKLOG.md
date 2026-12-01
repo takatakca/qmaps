@@ -1,3 +1,7 @@
+2026-11-30 | Codex | codex/qmaps-native-account-receipts | recettes Swift et Kotlin réussies | confirmer le code avant d’ouvrir la session Android ou iOS et conserver un reçu non confirmé | vérifier Swift, Android et les lancements CI
+
+2026-11-30 | Codex | codex/qmaps-native-account-receipts | compilation SDK 36 réussie | attendre le catalogue Android réinitialisé avant la capture et le clic | vérifier sur émulateur sans affaiblir les assertions
+
 2026-11-30 | Codex | codex/qmaps-launch-publication-confirmation | 72 tests ciblés réussis | conserver la révision du commerçant si ses catégories ou son activation ne sont pas confirmées | vérifier la publication en recette et la connexion invitée sur les deux domaines
 
 2026-11-30 | Codex | codex/qmaps-launch-publication-confirmation | 72 tests ciblés réussis | ne pas présenter une file de modération indisponible comme vide | vérifier une relance en lecture et le refus d’accès invité
