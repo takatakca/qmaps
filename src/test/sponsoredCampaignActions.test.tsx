@@ -20,6 +20,7 @@ const fixture = vi.hoisted(() => ({
   readCampaigns: vi.fn(),
   readMetrics: vi.fn(),
   simulateApproval: false,
+  hiddenBeforeEligible: false,
   publicDelay: undefined as Promise<void> | undefined,
   mutation: { data: null, error: null } as {
     data: { id: string } | null;
@@ -83,14 +84,25 @@ vi.mock("@/integrations/supabase/client", () => {
               select: (columns: string) => columns.includes("avg_rating") ? {
                 eq: (field: string, status: string) => ({
                   in: (_field: string, placements: string[]) => {
-                    const query = (targets: Record<string, string | null> = {}) => ({
-                      limit: () => query(targets),
-                      is: (column: string, value: null) => query({ ...targets, [column]: value }),
+                    const query = (targets: Record<string, string | null> = {}, max = Infinity, activeOnly = false) => ({
+                      limit: (count: number) => query(targets, count, activeOnly),
+                      eq: (column: string, value: boolean) => query(targets, max, column === "business.is_active" && value),
+                      is: (column: string, value: null) => query({ ...targets, [column]: value }, max, activeOnly),
                       or: (filter: string) => {
                         const rule = filter.split(",")[1].split(".eq.");
-                        return query({ ...targets, [rule[0]]: rule[1] });
+                        return query({ ...targets, [rule[0]]: rule[1] }, max, activeOnly);
                       },
                       then: async (resolve: (result: unknown) => unknown) => {
+                        if (fixture.hiddenBeforeEligible) {
+                          const rows = [
+                            ...["a", "b", "c"].map(id => ({ ...campaign(), id, headline: "Annonce sans fiche", business: null })),
+                            { ...campaign(), id: "inactive", headline: "Annonce de fiche inactive", business: { ...fixture.business, is_active: false } },
+                            { ...campaign(), id: "eligible", headline: "Annonce visible après trois fiches masquées", business: { ...fixture.business, is_active: true } },
+                          ];
+                          return resolve({ data: rows.filter(row =>
+                            (!columns.includes("businesses!inner") || row.business !== null)
+                            && (!activeOnly || row.business?.is_active === true)).slice(0, max), error: null });
+                        }
                         const draft = fixture.insert.mock.calls[0]?.[0];
                         const eligible = (key: string) =>
                           !(key in targets) || draft?.[key] == null || draft[key] === targets[key];
@@ -164,6 +176,7 @@ beforeEach(() => {
   fixture.campaignReadError = null;
   fixture.emptyCampaigns = false;
   fixture.simulateApproval = false;
+  fixture.hiddenBeforeEligible = false;
   fixture.publicDelay = undefined;
   fixture.readBusinesses.mockReset();
   fixture.readBusinesses.mockResolvedValue({ data: [fixture.business], error: null });
@@ -281,6 +294,16 @@ describe("Ciblage public de campagne", () => {
       headline: "Annonce générale de recette" }, fixture.user.id);
     await open(<PublicSlot />);
     expect(host).toHaveTextContent("Annonce générale de recette");
+  });
+
+  it("applique le plafond après l’exclusion des fiches absentes ou inactives", async () => {
+    fixture.hiddenBeforeEligible = true;
+    await open(<PublicSlot />);
+    expect(host).toHaveTextContent("Annonce visible après trois fiches masquées");
+    expect(host).not.toHaveTextContent("Annonce de fiche inactive");
+    expect(host).not.toHaveTextContent("Annonce sans fiche");
+    expect(fixture.insert).not.toHaveBeenCalled();
+    expect(fixture.update).not.toHaveBeenCalled();
   });
 
   it("ne rend pas l’ancienne annonce dans la nouvelle ville avant la fin de la lecture", async () => {

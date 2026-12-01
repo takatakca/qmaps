@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/tooltip";
 import { toast } from "@/hooks/use-toast";
 import {
+  isSponsoredDraftPlacement,
   isSponsoredPlacement,
   isSponsoredStatus,
   SPONSORED_PLACEMENT_LABELS,
@@ -44,6 +45,8 @@ interface Row {
   created_at: string;
   business: { id: string; name: string; city: string } | null;
 }
+
+const canApproveCampaign = (row: Row) => !!row.business && isSponsoredDraftPlacement(row.placement);
 
 const AdminSponsored = () => {
   const { user } = useAuth();
@@ -77,7 +80,7 @@ const AdminSponsored = () => {
   }, [filter]);
 
   const updateStatus = async (row: Row, status: SponsoredStatus) => {
-    if (status === "approved" && !row.business) return;
+    if (status === "approved" && !canApproveCampaign(row)) return;
     const { id } = row;
     if (status === "rejected" && !(notes[id] && notes[id].trim())) {
       toast({
@@ -172,6 +175,11 @@ const AdminSponsored = () => {
                         ? ` · Budget: ${(r.daily_budget_cents / 100).toFixed(2)} $/jour`
                         : ""}
                     </p>
+                    {!isSponsoredDraftPlacement(r.placement) && (
+                      <p className="text-xs text-muted-foreground mt-2">
+                        Cet emplacement historique n’est pas diffusé. L’approbation est indisponible.
+                      </p>
+                    )}
                     {r.description && (
                       <p className="text-sm mt-2">{r.description}</p>
                     )}
@@ -203,7 +211,7 @@ const AdminSponsored = () => {
                   <Button
                     size="sm"
                     onClick={() => updateStatus(r, "approved")}
-                    disabled={r.status === "approved" || !r.business}
+                    disabled={r.status === "approved" || !canApproveCampaign(r)}
                   >
                     Approuver
                   </Button>

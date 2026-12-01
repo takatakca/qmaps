@@ -10,7 +10,7 @@ struct APIHTTPError: LocalizedError {
     }
 }
 
-struct PublicPlaceViewer: Equatable {
+struct PublicPlaceViewer: Equatable, Sendable {
     let token: String?
     let revision: UInt64
 }
@@ -54,4 +54,44 @@ func readPublicPlace<Value>(
         guard guest.token == nil else { throw CancellationError() }
         return try await read(as: guest)
     }
+}
+
+enum PublicPlaceSupplement<Value> {
+    case idle, loading, available(Value), unavailable
+
+    var value: Value? {
+        if case .available(let result) = self { return result }
+        return nil
+    }
+    var isLoading: Bool { if case .loading = self { return true }; return false }
+    var isUnavailable: Bool { if case .unavailable = self { return true }; return false }
+}
+
+@MainActor
+func readPublicPlaceSupplement<Value>(
+    viewer: PublicPlaceViewer,
+    currentViewer: () -> PublicPlaceViewer,
+    read: @MainActor () async throws -> Value,
+    record: (PublicPlaceSupplement<Value>) -> Void
+) async {
+    func stillCurrent() -> Bool { !Task.isCancelled && currentViewer() == viewer }
+    guard stillCurrent() else { return }
+    record(.loading)
+    do {
+        let value = try await read()
+        if stillCurrent() { record(.available(value)) }
+    } catch {
+        if stillCurrent() { record(.unavailable) }
+    }
+}
+
+// A slow or unavailable news feed must not hold up independent availability.
+@MainActor
+func loadPublicPlaceSupplements(
+    news: @escaping @MainActor @Sendable () async -> Void,
+    availability: @escaping @MainActor @Sendable () async -> Void
+) async {
+    async let newsTask: Void = news()
+    async let availabilityTask: Void = availability()
+    _ = await (newsTask, availabilityTask)
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import BottomNav from "@/components/BottomNav";
@@ -6,7 +6,7 @@ import { Bookmark, Plus, LogIn } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { useCollections } from "@/hooks/useCollections";
+import { useCollections, type CollectionAttempt } from "@/hooks/useCollections";
 import DirectoryRecommendations from "@/components/recommendations/DirectoryRecommendations";
 import { useRecommendedBusinesses } from "@/hooks/useRecommendedBusinesses";
 import CollectionContents from "@/components/business/CollectionContents";
@@ -25,7 +25,7 @@ const Collections = () => {
 const CollectionIndex = () => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const { loading, failed, retry, bookmarkCount, bookmarkPreview, customCollections, publicCollections, createCollection } = useCollections();
+  const { loading, failed, retry, bookmarkCount, bookmarkPreview, customCollections, publicCollections, createCollection, readCreatedCollection } = useCollections();
   const { becauseYouLiked, recommended, loading: recLoading, retryUnavailable } = useRecommendedBusinesses({ limit: 4 });
   const [creating, setCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
@@ -33,18 +33,39 @@ const CollectionIndex = () => {
   const showRecs = !!user && bookmarkCount > 0;
   const recItems = (becauseYouLiked.length > 0 ? becauseYouLiked : recommended).slice(0, 4);
 
-  const handleCreate = async () => {
-    const name = draftName.trim();
-    if (!name) return;
+  const [pending, setPending] = useState<{ attempt: CollectionAttempt; canRetry: boolean } | null>(null);
+  const work = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const canCreate = !creating && Boolean(draftName.trim()) && (!pending || pending.canRetry);
+
+  const runCollectionAttempt = async (mode: "create" | "read") => {
+    if (!user || work.current || (mode === "create" && !canCreate) || (mode === "read" && !pending)) return;
+    const attempt = mode === "read" && pending ? pending.attempt : {
+      id: pending?.attempt.id ?? crypto.randomUUID(), name: draftName.trim(), isPublic: draftPublic,
+    };
+    work.current = true;
     setCreating(true);
     try {
-      await createCollection(name, draftPublic);
+      if (mode === "create") await createCollection(attempt);
+      else if (!await readCreatedCollection(attempt)) {
+        if (mounted.current) setPending({ attempt, canRetry: true });
+        return;
+      }
+      if (!mounted.current) return;
+      setPending(null);
       setDraftName("");
       setDraftPublic(false);
     } catch {
-      toast({ title: "Impossible de créer la collection.", variant: "destructive" });
+      if (!mounted.current) return;
+      setPending({ attempt, canRetry: false });
+      toast({ title: "Création de la collection non confirmée.", variant: "destructive" });
     } finally {
-      setCreating(false);
+      work.current = false;
+      if (mounted.current) setCreating(false);
     }
   };
 
@@ -57,7 +78,7 @@ const CollectionIndex = () => {
       />
       <div className="sticky top-0 z-20 bg-card border-b border-border flex items-center justify-between px-4 py-3">
         <h1 className="font-heading text-xl font-bold text-foreground">Collections</h1>
-        {user && <button onClick={() => void handleCreate()} disabled={creating || !draftName.trim()} className="text-sm font-semibold text-primary disabled:text-muted-foreground">CRÉER</button>}
+        {user && <button onClick={() => void runCollectionAttempt("create")} disabled={!canCreate} className="text-sm font-semibold text-primary disabled:text-muted-foreground">CRÉER</button>}
       </div>
 
       <section className="space-y-2 border-b border-border px-4 py-4" aria-labelledby="directory-favorites-title">
@@ -74,14 +95,22 @@ const CollectionIndex = () => {
             value={draftName}
             onChange={(e) => setDraftName(e.target.value)}
             placeholder="Créer une collection"
+            disabled={creating || (pending !== null && !pending.canRetry)}
           />
           <div className="flex items-center justify-between rounded-xl border border-border px-3 py-3">
             <div>
               <p className="text-sm font-medium text-foreground">Collection publique</p>
               <p className="text-xs text-muted-foreground">Permettre aux autres utilisateurs de la découvrir</p>
             </div>
-            <Switch checked={draftPublic} onCheckedChange={setDraftPublic} />
+            <Switch checked={draftPublic} onCheckedChange={setDraftPublic} disabled={creating || (pending !== null && !pending.canRetry)} />
           </div>
+          {pending && <div className="space-y-2">
+            <p role="status">{pending.canRetry ? "Aucune collection trouvée pour cette tentative. Vous pouvez corriger la saisie ou réessayer."
+              : "La création n’a pas été confirmée. Vérifiez cette collection avant de réessayer."}</p>
+            <Button type="button" variant="outline" disabled={creating} onClick={() => void runCollectionAttempt("read")}>
+              Vérifier la collection
+            </Button>
+          </div>}
         </div>
       )}
 
@@ -131,7 +160,7 @@ const CollectionIndex = () => {
               </div>
             ))}
 
-            <button disabled={creating || !draftName.trim()} onClick={() => void handleCreate()} className="min-w-[160px] flex-shrink-0 flex flex-col items-center justify-center h-36 rounded-xl border-2 border-dashed border-border disabled:opacity-50">
+            <button disabled={!canCreate} onClick={() => void runCollectionAttempt("create")} className="min-w-[160px] flex-shrink-0 flex flex-col items-center justify-center h-36 rounded-xl border-2 border-dashed border-border disabled:opacity-50">
               <Plus size={32} className="text-muted-foreground mb-1" />
               <span className="text-sm font-semibold text-foreground">Créer</span>
             </button>

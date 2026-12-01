@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ChevronRight, LogOut, AlertCircle, Building2 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import BottomNav from "@/components/BottomNav";
-import { STATUS_LABELS_FR, type AccountDeletionStatus } from "@/lib/accountDeletion";
+import { STATUS_LABELS_FR } from "@/lib/accountDeletion";
 
 const settingsItems = [
   { label: "Notifications push", path: "" },
@@ -19,29 +19,36 @@ const settingsItems = [
   { label: "Fermer le compte", path: "/settings/delete-account", danger: true },
 ];
 
-interface PendingRequest {
-  id: string;
-  status: AccountDeletionStatus;
-  requested_at: string;
-}
-
 const Settings = () => {
   const navigate = useNavigate();
-  const { user, signOut, isMerchant } = useAuth();
-  const [pending, setPending] = useState<PendingRequest | null>(null);
-
-  useEffect(() => {
-    if (!user) return;
-    supabase
-      .from("account_deletion_requests")
-      .select("id, status, requested_at")
-      .eq("user_id", user.id)
-      .in("status", ["pending", "processing"])
-      .order("requested_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-      .then(({ data }) => setPending((data as PendingRequest) ?? null));
-  }, [user]);
+  const { user, loading, signOut, isMerchant } = useAuth();
+  const accountId = !loading ? user?.id : undefined;
+  const closure = useQuery({
+    queryKey: ["classic-settings-closure", accountId],
+    enabled: Boolean(accountId),
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      if (!accountId) throw new Error("Compte non vérifié");
+      const { data, error } = await supabase.from("account_deletion_requests")
+        .select("id,user_id,status,requested_at")
+        .eq("user_id", accountId)
+        .in("status", ["pending", "processing"])
+        .order("requested_at", { ascending: false })
+        .limit(1)
+        .abortSignal(signal);
+      if (error || !Array.isArray(data) || data.length > 1) throw new Error("État non vérifié");
+      if (data.length === 0) return null;
+      const row = data[0];
+      if (!row || row.user_id !== accountId || typeof row.id !== "string" || !row.id ||
+          (row.status !== "pending" && row.status !== "processing") ||
+          typeof row.requested_at !== "string" || !Number.isFinite(Date.parse(row.requested_at))) {
+        throw new Error("État non vérifié");
+      }
+      return { status: row.status, requestedAt: row.requested_at } as const;
+    },
+  });
+  const pending = accountId && closure.isSuccess && !closure.isFetching ? closure.data : null;
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
@@ -49,6 +56,15 @@ const Settings = () => {
         <button onClick={() => navigate(-1)}><ArrowLeft size={22} className="text-foreground" /></button>
         <h1 className="font-heading text-lg font-bold text-foreground">Paramètres</h1>
       </div>
+
+      {accountId && closure.isError && (
+        <div className="mx-4 mt-4 space-y-1 rounded-xl border p-3 text-sm">
+          <p role="alert">Impossible de vérifier la demande de fermeture.</p>
+          <button type="button" className="text-primary underline" disabled={closure.isFetching} onClick={() => void closure.refetch()}>
+            {closure.isFetching ? "Vérification…" : "Relire l’état"}
+          </button>
+        </div>
+      )}
 
       {pending && (
         <button
@@ -63,7 +79,7 @@ const Settings = () => {
             </p>
             <p className="text-xs text-muted-foreground mt-0.5">
               Statut : {STATUS_LABELS_FR[pending.status]} · Soumise le{" "}
-              {new Date(pending.requested_at).toLocaleDateString("fr-CA")}
+              {new Date(pending.requestedAt).toLocaleDateString("fr-CA")}
             </p>
           </div>
           <ChevronRight size={16} className="text-muted-foreground shrink-0 mt-0.5" />

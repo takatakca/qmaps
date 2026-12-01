@@ -52,7 +52,7 @@ Configurer la version d’API de la destination pour correspondre à celle utili
 
 1. **Annulation Checkout.** Se connecter comme marchand de recette et ouvrir `/merchant/billing/plans` en préproduction. Choisir un plan et vérifier que Stripe affiche le Sandbox attendu ainsi que le tarif et la périodicité configurés. Quitter Checkout avec son lien de retour. Vérifier le retour sur l’origine de préproduction, à `/merchant/billing/plans?checkout=cancel`, et confirmer que le plan gratuit est inchangé.
 2. **Abonnement.** Relancer Checkout depuis la même fiche et terminer le parcours avec une carte de test. Vérifier le retour sur cette même origine à `/merchant/billing?checkout=success`. Recharger la facturation après la livraison du webhook et vérifier le plan choisi. Un retour sur un domaine de production signale une configuration d’origine à corriger.
-3. **Persistance et preuve Stripe.** Dans Stripe Sandbox, ouvrir la livraison de `checkout.session.completed` issue de l’abonnement et vérifier son code 2xx. Dans la base de préproduction, vérifier le plan et le statut dans `merchant_subscriptions`, puis le reçu portant le même identifiant d’événement et la même fiche dans `merchant_billing_events`. Utiliser les extraits SQL existants en filtrant sur la fiche ou l’événement de recette. Un 2xx seul ne prouve pas que le reçu existe. Une livraison générique qui ne porte pas les métadonnées QMAPS ne remplace pas celle créée par Checkout. [Requêtes de vérification](production-verification-sql.md)
+3. **Persistance et preuve Stripe.** Dans Stripe Sandbox, ouvrir la livraison de `checkout.session.completed` issue de l’abonnement et vérifier son code 2xx. Dans la base de préproduction, vérifier le plan et le statut dans `merchant_subscriptions`, puis le reçu portant le même identifiant d’événement et la même fiche dans `merchant_billing_events`. Utiliser la requête de préproduction ci-dessous. Un 2xx seul ne prouve pas que le reçu existe. Une livraison générique qui ne porte pas les métadonnées QMAPS ne remplace pas celle créée par Checkout. [Vérifier le reçu Sandbox](#vérifier-le-reçu-sandbox)
 4. **Rediffusion.** Une fois le reçu confirmé, renvoyer ce même événement depuis Stripe Sandbox. Confirmer la réponse 200 avec `duplicate: true`, un seul reçu pour cet identifiant et un abonnement inchangé. En base, la même transaction enregistre le reçu et toute mise à jour d’abonnement pour un événement donné, même en cas de rediffusion simultanée de ce même identifiant. Les tests locaux couvrent aussi l’échec de cette transaction, qui ne laisse pas de reçu empêchant une nouvelle tentative. Cela ne détermine pas l’ordre de deux événements différents. [Tests du webhook](../src/test/stripeBillingHandlers.test.ts) · [Livraison des webhooks Stripe](https://docs.stripe.com/webhooks)
 5. **Abonnement déjà en cours, portail et annulation.** Avec l’abonnement de recette reconnu en base, essayer de choisir un autre plan. L’application doit revenir à la facturation et aucun nouveau Checkout ne doit s’ouvrir. Depuis `/merchant/billing`, ouvrir « Gérer l’abonnement » et vérifier que le portail Sandbox présente le même abonnement. L’annuler suivant la configuration du portail. Après livraison du webhook de souscription, vérifier `cancel_at_period_end` ou `status = canceled`, selon le mode d’annulation, dans Supabase et dans l’interface QMAPS. Une annulation programmée ne rend pas encore l’abonnement terminal. Après une annulation effective confirmée, vérifier qu’un nouveau Checkout peut s’ouvrir, puis le quitter sans payer.
 6. **Isolation.** Depuis une autre session marchande de test, vérifier que les données de facturation de la première fiche sont inaccessibles. En PostgreSQL jetable, les tests vérifient dans les deux sens que chaque marchand voit son propre abonnement et son reçu, jamais ceux de l’autre. Ils vérifient aussi que les rôles applicatifs ne peuvent pas créer de reçus Stripe et que les écritures manuelles autorisées restent possibles. Cette recette locale ne remplace pas le contrôle en préproduction. [Tests des droits sur les reçus](../server/test/billing-receipts.sql)
@@ -62,6 +62,33 @@ Le test automatisé simule aussi une première livraison active reçue après l�
 La vérification Checkout protège un abonnement Stripe déjà enregistré dans QMAPS. Elle ne remplace pas une protection contre deux premiers Checkouts simultanés, avant que le webhook soit traité.
 
 Pour distinguer les deux états d’annulation dans QMAPS, vérifier que l’annulation programmée laisse « Plan actuel » et « annulation prévue ». Quand le statut enregistré passe à `canceled`, le tableau marchand indique « Abonnement inactif » et la facturation indique « Dernier abonnement », sans période en cours. Vérifier l’historique et le lien « Voir les plans ». Si le client Stripe est enregistré, vérifier que le bouton du portail est toujours visible et ouvre le portail Sandbox configuré.
+
+## Vérifier le reçu Sandbox
+
+Après avoir confirmé le projet isolé, exécuter cette lecture **uniquement dans la base de préproduction**. Remplacer les identifiants par ceux de la fiche, du marchand et de la livraison Checkout de cette recette et choisir le plan attendu.
+
+```sql
+with recette as (
+  select '<fiche_de_recette>'::uuid as fiche,
+         '<marchand_de_recette>'::uuid as marchand,
+         '<evenement_checkout_sandbox>'::text as evenement,
+         '<starter_pro_ou_premium>'::text as plan
+)
+select
+  (select count(*) from public.merchant_billing_events e
+    where e.business_id = r.fiche and e.user_id = r.marchand
+      and e.provider = 'stripe' and e.provider_event_id = r.evenement
+      and e.event_type = 'checkout.session.completed' and e.metadata->>'plan' = r.plan
+  ) as recus_checkout,
+  exists (select 1 from public.merchant_subscriptions s
+    where s.business_id = r.fiche and s.user_id = r.marchand
+      and s.provider = 'stripe' and s.plan = r.plan and s.status in ('active', 'trialing')
+      and nullif(btrim(s.provider_subscription_id), '') is not null
+  ) as plan_stripe_enregistre
+from recette r;
+```
+
+Attendre un seul reçu et un plan Stripe enregistré avant de confirmer l’étape 3. Ces deux résultats ne contiennent ni données client ni identifiants Stripe. Après rediffusion du même événement, le nombre de reçus doit rester à un et l’état de l’abonnement doit rester inchangé.
 
 ## Consigner les résultats et nettoyer
 
