@@ -23,9 +23,11 @@ const originalItem = {
 let items: typeof originalItem[];
 let writes: { method: string; url: URL; returned: boolean; priceCents?: number | null }[];
 let applyWrite: boolean;
+let loseWriteReceipt: boolean;
 let businessesUnavailable: boolean;
 let itemsUnavailable: boolean;
 let uploadPending: Promise<Response> | undefined;
+let writePending: Promise<void> | undefined;
 let host: HTMLDivElement;
 let root: Root;
 
@@ -36,9 +38,11 @@ beforeEach(() => {
   items = [{ ...originalItem }];
   writes = [];
   applyWrite = false;
+  loseWriteReceipt = false;
   businessesUnavailable = false;
   itemsUnavailable = false;
   uploadPending = undefined;
+  writePending = undefined;
   saveMerchantBusinessId(fake.owner.id, "selected-shop");
   host = document.createElement("div");
   document.body.append(host);
@@ -70,6 +74,7 @@ beforeEach(() => {
     const returned = new Headers(options.headers).get("prefer")?.includes("return=representation") ?? false;
     const fields = options.body ? JSON.parse(String(options.body)) : {};
     writes.push({ method, url, returned, priceCents: fields.price_cents });
+    if (writePending) await writePending;
     if (!applyWrite) {
       return returned
         ? json({ code: "PGRST116", message: "No matching item", details: "The result contains 0 rows" }, 406)
@@ -88,7 +93,7 @@ beforeEach(() => {
       written = { ...originalItem, ...fields, id: "new-item" };
       items.push(written);
     }
-    if (!returned) return new Response(null, { status: 204 });
+    if (!returned || loseWriteReceipt) return new Response(null, { status: 204 });
     if (!written) return json({ code: "PGRST116", details: "The result contains 0 rows" }, 406);
     return json({ id: written.id, business_id: written.business_id }, method === "POST" ? 201 : 200);
   });
@@ -178,6 +183,8 @@ it("distingue le changement confirmé de la relecture du menu en échec", async 
   expect(host).not.toHaveTextContent("Aucun article au menu.");
   expect(button("Modifier")?.disabled ?? true).toBe(true);
   expect(button("Supprimer")?.disabled ?? true).toBe(true);
+  await click("Modifier");
+  expect(nameField()).toBeNull();
 
   const beforeRetry = fake.fetch.mock.calls.length;
   itemsUnavailable = false;
@@ -187,6 +194,8 @@ it("distingue le changement confirmé de la relecture du menu en échec", async 
     ["GET", "/rest/v1/business_menu_items", "eq.selected-shop"],
   ]);
   expect(writes).toHaveLength(1);
+  await click("Modifier");
+  expect(document.querySelector('[role="dialog"] [role="switch"]')).toHaveAttribute("aria-checked", "false");
 });
 
 const nameField = () => document.querySelector<HTMLInputElement>('[role="dialog"] input');
@@ -199,6 +208,73 @@ async function enterName(name: string) {
   });
 }
 
+function pauseMenuWrite() {
+  let finish!: () => void;
+  writePending = new Promise(resolve => { finish = resolve; });
+  return () => act(async () => {
+    writePending = undefined;
+    finish();
+  });
+}
+
+it("ne republie pas un article lorsqu’on tente de le modifier pendant son masquage", async () => {
+  applyWrite = true;
+  await open();
+  const finish = pauseMenuWrite();
+  await click("Visible");
+  expect(writes).toHaveLength(1);
+  await click("Modifier");
+  const editingTooEarly = Boolean(nameField());
+  await finish();
+  expect(items[0].is_available).toBe(false);
+  if (!editingTooEarly) await click("Modifier");
+  await enterName("Article renommé sans le republier");
+  await click("Sauvegarder");
+
+  expect(items[0]).toMatchObject({ name: "Article renommé sans le republier", is_available: false });
+  expect(editingTooEarly).toBe(false);
+  expect(button("Masqué")).toBeEnabled();
+  expect(writes.map(write => write.method)).toEqual(["PATCH", "PATCH"]);
+});
+
+it("bloque une deuxième suppression jusqu’à la confirmation et à la relecture", async () => {
+  applyWrite = true;
+  await open();
+  const finish = pauseMenuWrite();
+  await click("Supprimer");
+  await click("Supprimer");
+  await finish();
+  expect(writes.map(write => write.method)).toEqual(["DELETE"]);
+  expect(fake.toast).toHaveBeenCalledExactlyOnceWith({ title: "Article supprimé" });
+  expect(host).not.toHaveTextContent("Article d’origine");
+});
+
+it("garde le menu en lecture seule quand un masquage est appliqué mais que son reçu et la relecture échouent", async () => {
+  applyWrite = true;
+  loseWriteReceipt = true;
+  await open();
+  itemsUnavailable = true;
+  const beforeWrite = fake.fetch.mock.calls.length;
+  await click("Visible");
+  expect(items[0].is_available).toBe(false);
+  expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Visibilité non confirmée" }));
+  expect(requestsSince(beforeWrite)).toEqual([
+    ["PATCH", "/rest/v1/business_menu_items", "eq.selected-shop"],
+    ["GET", "/rest/v1/business_menu_items", "eq.selected-shop"],
+  ]);
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger le menu.");
+  expect(button("Modifier")).toBeDisabled();
+  await click("Modifier");
+  expect(nameField()).toBeNull();
+
+  const beforeRetry = fake.fetch.mock.calls.length;
+  itemsUnavailable = false;
+  await click("Réessayer");
+  expect(requestsSince(beforeRetry)).toEqual([["GET", "/rest/v1/business_menu_items", "eq.selected-shop"]]);
+  expect(writes).toHaveLength(1);
+  expect(button("Masqué")).toBeEnabled();
+});
+
 it("keeps the menu draft when a stale edit affects no row", async () => {
   await open();
   await click("Modifier");
@@ -210,6 +286,29 @@ it("keeps the menu draft when a stale edit affects no row", async () => {
   expect(nameField()).toHaveValue("Saisie non encore enregistrée");
   expect(writes[0].returned).toBe(true);
   expect(writes[0].url.searchParams.get("business_id")).toBe("eq.selected-shop");
+});
+
+it("permet de reprendre une relecture échouée sans quitter le brouillon ni renvoyer sa sauvegarde", async () => {
+  await open();
+  await click("Modifier");
+  await enterName("Brouillon conservé pendant la reprise");
+  itemsUnavailable = true;
+  const beforeWrite = fake.fetch.mock.calls.length;
+  await click("Sauvegarder");
+  expect(nameField()).toHaveValue("Brouillon conservé pendant la reprise");
+  expect(button("Sauvegarder")).toBeDisabled();
+  expect(document.querySelector('[role="dialog"] [role="alert"]')).toHaveTextContent("Votre saisie est conservée.");
+
+  itemsUnavailable = false;
+  await click("Relire le menu");
+  expect(nameField()).toHaveValue("Brouillon conservé pendant la reprise");
+  expect(button("Sauvegarder")).toBeEnabled();
+  expect(requestsSince(beforeWrite)).toEqual([
+    ["PATCH", "/rest/v1/business_menu_items", "eq.selected-shop"],
+    ["GET", "/rest/v1/business_menu_items", "eq.selected-shop"],
+    ["GET", "/rest/v1/business_menu_items", "eq.selected-shop"],
+  ]);
+  expect(writes).toHaveLength(1);
 });
 
 it.each([
