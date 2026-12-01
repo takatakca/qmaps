@@ -9,10 +9,14 @@ on:
 jobs:
   lint-test-build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -52,6 +56,10 @@ jobs:
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_SUPABASE_PUBLISHABLE_KEY: qmaps-ci-placeholder
           VITE_SUPABASE_PROJECT_ID: qmaps-ci
+
+
+      - name: Select packaged Chrome for the loopback smoke test
+        run: sh scripts/select-ci-chrome.sh
 
       - name: Exercise the built guest app in Chromium
         timeout-minutes: 3

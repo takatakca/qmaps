@@ -33,8 +33,8 @@ VITE_SUPABASE_PROJECT_ID=qmaps-ci bun run build
 node scripts/verify-chromium-launch.mjs dist
 ```
 
-Use Node.js 22 or newer and a Chromium-family browser. Set `CHROME_BIN` to
-the browser executable if Chrome or Chromium is not on the default path.
+The CI jobs provision Chrome explicitly. For a local run, use Node.js 22
+or newer and set `CHROME_BIN` if Chrome or Chromium is not on the default path.
 In a disposable container without a working browser sandbox, set
 `CHROME_NO_SANDBOX=1` for this loopback-only check.
 The check runs on loopback with disposable directory data and no live
@@ -46,9 +46,11 @@ authenticated and Stripe Sandbox recipes.
 The independent PostgreSQL job also opens the built app in Chromium
 against its disposable Compose stack for the ownership journey. It uses
 synthetic accounts on loopback and keeps the claim separate from any
-live listing. This is an authenticated test-environment result, not a
-confirmation that the production API or its corresponding routes have
-been promoted.
+live listing. After approval, the new owner edits the listing, accepts
+the current publication terms and publishes a first post. The guest
+reload must show the same listing and the post identified by the write
+receipt, with no session sent to the API. This is a test-environment
+result, not confirmation of the corresponding production routes.
 
 ---
 
