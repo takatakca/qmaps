@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-verified-claim-receipts | 69 tests ciblés réussis | confirmer la revendication classique sous le bon compte et ne pas rejouer un envoi perdu | vérifier les deux entrées de fiche sur le web sans envoyer de demande
+
 2026-12-01 | Codex | codex/qmaps-launch-project-and-claim | 107 tests ciblés réussis | ouvrir la demande depuis les guides de projets et relancer les lectures privées sous le bon compte | vérifier les boutons en invité sans créer de projet
 
 2026-12-01 | Codex | codex/qmaps-launch-project-and-claim | 107 tests ciblés réussis | diriger les deux boutons de revendication vers la même vérification | confirmer qu’ouvrir la fiche ne crée aucune demande
