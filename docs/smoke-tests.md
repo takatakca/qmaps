@@ -1,10 +1,10 @@
 # QMaps — Production Smoke Test Checklist (Phase 9A)
 
 Lightweight, manual + automated smoke coverage for the main app surfaces.
-Run after every notable deploy. Programmatic part lives in
-`src/test/smoke-routes.test.ts` and asserts the routes below are wired in
-`src/App.tsx`. The behavioural checks are manual until a full E2E harness
-(Playwright/Cypress) is added in a later phase.
+Run after every notable deploy. The route inventory test
+`src/test/smoke-routes.test.ts` asserts the routes below are wired in
+`src/App.tsx`. CI also exercises a guest flow in Chromium against the
+built app. The other behavioural checks still require their own evidence.
 
 For RLS-specific regression, see `docs/sponsored-rls-regression.md` and the
 **Phase 9B** section at the bottom of this file.
@@ -19,6 +19,27 @@ bunx vitest run src/test/smoke-routes.test.ts
 
 The test fails if any route in `SMOKE_ROUTES` (below) is missing from
 `App.tsx`. When you add new top-level routes, mirror them here.
+
+---
+
+## Run the built-app browser check
+
+Build `dist/` first, with the same local placeholder settings as the CI build:
+
+```sh
+VITE_SUPABASE_URL=http://127.0.0.1:54321 \
+VITE_SUPABASE_PUBLISHABLE_KEY=qmaps-ci-placeholder \
+VITE_SUPABASE_PROJECT_ID=qmaps-ci bun run build
+node scripts/verify-chromium-launch.mjs dist
+```
+
+Use Node.js 22 or newer and a Chromium-family browser. Set `CHROME_BIN` to
+the browser executable if Chrome or Chromium is not on the default path.
+In a disposable container without a working browser sandbox, set
+`CHROME_NO_SANDBOX=1` for this loopback-only check.
+The check runs on loopback with disposable directory data and no live
+accounts. It does not replace checking both public domains after release
+or the separate authenticated and Stripe Sandbox recipes.
 
 ---
 

@@ -53,6 +53,10 @@ jobs:
           VITE_SUPABASE_PUBLISHABLE_KEY: qmaps-ci-placeholder
           VITE_SUPABASE_PROJECT_ID: qmaps-ci
 
+      - name: Exercise the built guest app in Chromium
+        timeout-minutes: 3
+        run: node scripts/verify-chromium-launch.mjs dist
+
       - name: Go / No-Go (JSON)
         run: bun run go:no-go:json
         env:
