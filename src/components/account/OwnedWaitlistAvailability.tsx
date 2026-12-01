@@ -1,13 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import OwnedWaitlistForm from "@/components/account/OwnedWaitlistForm";
-import { ownedApi } from "@/lib/ownedApi";
+import type { BrowserReadCredentials } from "@/lib/browserSession";
+import { loadPublicPlaceSection } from "@/lib/ownedApi";
+import { ownedListingWaitlistUrl } from "@/lib/ownedRoutes";
 
-export default function OwnedWaitlistAvailability({ place, viewer }: { place: string; viewer: string }) {
+type Props = { place: string } & (
+  { viewer: string; showDisabled?: boolean } | { publicCredentials: BrowserReadCredentials }
+);
+
+export default function OwnedWaitlistAvailability(props: Props) {
+  const { place } = props;
+  const scope = "publicCredentials" in props ? ["public", props.publicCredentials] : ["account", props.viewer];
   const availability = useQuery({
-    queryKey: ["qmaps-owned-waitlist-availability", viewer, place],
+    queryKey: ["qmaps-owned-waitlist-availability", ...scope, place],
     queryFn: async ({ signal }) => {
-      const settings = await ownedApi<unknown>(`places/${encodeURIComponent(place)}/guest-settings`, "GET", undefined, signal);
+      const credentials = "publicCredentials" in props ? props.publicCredentials : "same-origin";
+      const settings = await loadPublicPlaceSection<unknown>(place, "guest-settings", credentials, signal);
       if (!settings || typeof settings !== "object" || !("waitlist" in settings) || typeof settings.waitlist !== "boolean") {
         throw new Error("Disponibilité non vérifiée");
       }
@@ -27,5 +37,10 @@ export default function OwnedWaitlistAvailability({ place, viewer }: { place: st
       </Button>
     </div>;
   }
-  return availability.data === true ? <OwnedWaitlistForm key={`${viewer}:${place}`} place={place} /> : null;
+  if (!availability.data) return "showDisabled" in props && props.showDisabled
+    ? <p>Ce commerce ne propose pas de liste d’attente en ce moment.</p> : null;
+  if ("publicCredentials" in props) return (
+    <Button asChild variant="outline"><Link to={ownedListingWaitlistUrl(place)}>Joindre la liste d’attente</Link></Button>
+  );
+  return <OwnedWaitlistForm key={`${props.viewer}:${place}`} place={place} />;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -41,6 +41,19 @@ const confirmedBusiness = (value: ClaimBusiness | null | undefined, id: string):
   (value.owner_user_id === null || (typeof value.owner_user_id === "string" && value.owner_user_id.length > 0));
 const claimBusiness = (row: ClaimRequestRow) => confirmedBusiness(row.business, row.business_id) ? row.business : null;
 
+const PAGE_SIZE = 100;
+const CLAIM_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const CLAIM_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+type ClaimFilter = "pending" | "approved" | "rejected" | "all";
+type ClaimCursor = { time: string; id: string };
+type ClaimPageScope = { viewer: string | undefined; filter: ClaimFilter; after: ClaimCursor | null };
+
+function claimCursor(row: ClaimRequestRow | undefined): ClaimCursor | null {
+  if (!row || !CLAIM_ID.test(row.id) || !CLAIM_TIME.test(row.created_at)) return null;
+  // Keep the PostgreSQL microsecond precision for the next boundary.
+  return { time: row.created_at, id: row.id };
+}
+
 const STATUS_LABEL: Record<string, string> = {
   pending: "En attente",
   approved: "Approuvée",
@@ -52,26 +65,68 @@ const AdminClaims = () => {
   const { toast } = useToast();
   const [rows, setRows] = useState<ClaimRequestRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<"pending" | "approved" | "rejected" | "all">("pending");
+  const [filter, setFilter] = useState<ClaimFilter>("pending");
+  const [pages, setPages] = useState<(ClaimCursor | null)[]>([null]);
+  const [next, setNext] = useState<ClaimCursor | null>(null);
+  const [readFailed, setReadFailed] = useState(false);
+  const [readScope, setReadScope] = useState<ClaimPageScope | null>(null);
+  const after = pages[pages.length - 1];
+  const scope = useMemo<ClaimPageScope>(() => ({ viewer: user?.id, filter, after }), [user?.id, filter, after]);
+  const activeRead = useRef<ClaimPageScope | null>(null);
+  const readVersion = useRef(0);
+  const fetching = loading || readScope !== scope;
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [working, setWorking] = useState<string | null>(null);
   const [readingBusiness, setReadingBusiness] = useState<Record<string, boolean>>({});
   const contextReads = useRef(new Set<string>());
 
   const load = useCallback(async () => {
+    if (!scope.viewer || activeRead.current !== scope) return;
+    const ticket = ++readVersion.current;
     setLoading(true);
-    let q = supabase
-      .from("business_claim_requests")
-      .select(`*, business:business_id(${BUSINESS_FIELDS})`)
-      .order("created_at", { ascending: false })
-      .limit(100);
-    if (filter !== "all") q = q.eq("status", filter);
-    const { data } = await q;
-    setRows((data as ClaimRequestRow[]) ?? []);
-    setLoading(false);
-  }, [filter]);
+    setReadFailed(false);
+    try {
+      let q = supabase.from("business_claim_requests")
+        .select(`*, business:business_id(${BUSINESS_FIELDS})`)
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE + 1);
+      if (scope.after) {
+        const { time, id } = scope.after;
+        q = q.or(`created_at.lt.${time},and(created_at.eq.${time},id.lt.${id})`);
+      }
+      if (scope.filter !== "all") q = q.eq("status", scope.filter);
+      const { data, error } = await q;
+      if (ticket !== readVersion.current) return;
+      if (error || !Array.isArray(data)) throw new Error("Lecture non confirmée");
+      const page = data as ClaimRequestRow[];
+      const cursor = page.length > PAGE_SIZE ? claimCursor(page[PAGE_SIZE - 1]) : null;
+      if (page.length > PAGE_SIZE && !cursor) throw new Error("Curseur non confirmé");
+      setRows(page.slice(0, PAGE_SIZE));
+      setNext(cursor);
+    } catch {
+      if (ticket === readVersion.current) {
+        setReadFailed(true);
+        setNext(null);
+      }
+    } finally {
+      if (ticket === readVersion.current) {
+        setReadScope(scope);
+        setLoading(false);
+      }
+    }
+  }, [scope]);
 
-  useEffect(() => { void load(); }, [load]);
+  const retireRead = useCallback((retired: ClaimPageScope) => {
+    if (activeRead.current === retired) {
+      activeRead.current = null;
+      readVersion.current++;
+    }
+  }, []);
+
+  useEffect(() => {
+    activeRead.current = scope;
+    void load();
+    return () => retireRead(scope);
+  }, [load, retireRead, scope]);
 
   const recheckBusiness = async (row: ClaimRequestRow) => {
     if (!user || contextReads.current.has(row.id)) return;
@@ -204,7 +259,9 @@ const AdminClaims = () => {
         {(["pending", "approved", "rejected", "all"] as const).map((f) => (
           <button
             key={f}
-            onClick={() => setFilter(f)}
+            type="button"
+            disabled={working !== null}
+            onClick={() => { setFilter(f); setPages([null]); }}
             className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
               filter === f ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground"
             }`}
@@ -214,10 +271,15 @@ const AdminClaims = () => {
         ))}
       </div>
 
-      {loading ? (
-        <p className="text-muted-foreground">Chargement...</p>
+      {fetching ? (
+        <p role="status" className="text-muted-foreground">Chargement…</p>
+      ) : readFailed ? (
+        <div className="space-y-2">
+          <p role="alert">Impossible de lire les demandes.</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Réessayer</Button>
+        </div>
       ) : rows.length === 0 ? (
-        <p className="text-muted-foreground">Aucune demande.</p>
+        <p className="text-muted-foreground">{pages.length > 1 ? "Aucune demande sur cette page." : "Aucune demande."}</p>
       ) : (
         <div className="space-y-3">
           {rows.map((row) => {
@@ -282,6 +344,15 @@ const AdminClaims = () => {
             </Card>;
           })}
         </div>
+      )}
+      {(pages.length > 1 || (!fetching && next)) && (
+        <nav aria-label="Pages de revendications" className="flex items-center justify-between gap-2 mt-4">
+          <Button type="button" size="sm" variant="outline" disabled={fetching || working !== null || pages.length === 1}
+            onClick={() => setPages(current => current.slice(0, -1))}>Page précédente</Button>
+          <span className="text-sm text-muted-foreground">Page {pages.length}</span>
+          <Button type="button" size="sm" variant="outline" disabled={fetching || working !== null || !next}
+            onClick={() => { if (next) setPages(current => [...current, next]); }}>Page suivante</Button>
+        </nav>
       )}
     </AdminLayout>
   );

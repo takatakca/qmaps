@@ -47,7 +47,7 @@ async function showPlace(id: string) {
   const fetchPlace = globalThis.fetch;
   vi.stubGlobal("fetch", (url: string, options: RequestInit) => url === accountPath
     ? Promise.resolve(Response.json({ error: "Connexion requise" }, { status: 401 }))
-    : fetchPlace(url, options));
+    : url.endsWith("/guest-settings") ? Promise.resolve(Response.json({ waitlist: false })) : fetchPlace(url, options));
   await act(async () => root.render(<QueryClientProvider client={cache}><MemoryRouter>
     <PublicOwnedListing id={id} legacyUnavailable={false} retryLegacy={vi.fn()} />
   </MemoryRouter></QueryClientProvider>));

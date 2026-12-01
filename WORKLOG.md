@@ -1,3 +1,13 @@
+2026-12-01 | Codex | codex/qmaps-launch-recovery-next | done, 1 228 tests sur la suite complète | confirmer la session du lien de réinitialisation classique | vérifier avec l’événement Auth synthétique et bloquer une session remplacée
+
+2026-12-01 | Codex | codex/qmaps-launch-recovery-next | done, 1 228 tests sur la suite complète | ouvrir la liste d’attente depuis la fiche publique qui la propose | garder la fiche après connexion et revérifier sans inscription réelle
+
+2026-12-01 | Codex | codex/qmaps-launch-recovery-next | done, 1 228 tests sur la suite complète | conserver le brouillon du menu pendant le téléversement | ignorer la réponse tardive après annulation
+
+2026-12-01 | Codex | codex/qmaps-launch-recovery-next | done, 1 228 tests sur la suite complète | rendre les anciennes revendications accessibles dans la file classique | paginer sans sauter une demande en recette PostgreSQL
+
+2026-12-01 | Codex | codex/qmaps-launch-recovery-next | done, 1 228 tests sur la suite complète | refuser un événement webhook du mauvais mode Stripe | avant toute lecture ou écriture en simulation
+
 2026-12-01 | Codex | codex/qmaps-visibility-and-launch | done, 265 tests ciblés | confirmer la désactivation et la réactivation classiques au bon état | vérifier le rôle admin existant et rejouer seulement la lecture si le reçu manque
 
 2026-12-01 | Codex | codex/qmaps-visibility-and-launch | done, 265 tests ciblés | relancer la disponibilité de la liste d’attente sans envoyer de demande | ne montrer le formulaire qu’après confirmation sur la même fiche

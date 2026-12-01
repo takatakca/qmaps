@@ -125,6 +125,17 @@ Deno.serve(async (req) => {
     return new Response("Invalid signature", { status: 400, headers: corsHeaders });
   }
 
+  // Invoice receipts and deletions may not make a Stripe API request, so
+  // verify that a signed event agrees with the configured key's known mode.
+  const keyMode = /^(?:sk|rk)_(test|live)_/.exec(stripeKey)?.[1];
+  if (keyMode && event.livemode !== (keyMode === "live")) {
+    console.warn("Stripe webhook event mode does not match the configured API key");
+    return new Response(JSON.stringify({ error: "provider_mode_mismatch" }), {
+      status: 503,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
   try {
     const admin = createClient(
       Deno.env.get("SUPABASE_URL")!,

@@ -328,7 +328,11 @@ const checkoutSession = {
   subscription: "sub_mock", client_reference_id: businessId, metadata: { user_id: userId, plan: "pro" },
 };
 
-function webhookFixture(failure?: "lookup" | "transaction" | "retrieve", existing = false) {
+function webhookFixture(
+  failure?: "lookup" | "transaction" | "retrieve",
+  existing = false,
+  overrides: Record<string, string> = {},
+) {
   const error = { code: "XX000", message: "Mock storage failure" };
   const lookup = vi.fn().mockResolvedValue({
     data: existing ? { id: "existing-billing-event" } : null,
@@ -344,17 +348,17 @@ function webhookFixture(failure?: "lookup" | "transaction" | "retrieve", existin
   if (failure === "retrieve") retrieve.mockRejectedValue(new Error("Mock provider read failure"));
   const constructEventAsync = vi.fn();
   const stripe = { webhooks: { constructEventAsync }, subscriptions: { retrieve } };
-  const handler = loadHandler("stripe-webhook", supabase, stripe);
+  const handler = loadHandler("stripe-webhook", supabase, stripe, overrides);
   const request = () => new Request("https://qmaps.ca/stripe-webhook", {
     method: "POST",
     headers: { "stripe-signature": "local-test-signature" },
     body: "{}",
   });
-  const deliver = (type = "customer.subscription.updated", object: object = subscription(), id = "evt_mock") => {
-    constructEventAsync.mockResolvedValueOnce({ id, type, data: { object } });
+  const deliver = (type = "customer.subscription.updated", object: object = subscription(), id = "evt_mock", livemode?: boolean) => {
+    constructEventAsync.mockResolvedValueOnce({ id, type, livemode, data: { object } });
     return handler(request());
   };
-  return { deliver, retrieve, rpc };
+  return { deliver, lookup, retrieve, rpc };
 }
 
 describe("Stripe webhook acknowledgement", () => {
@@ -616,6 +620,43 @@ describe("Stripe webhook acknowledgement", () => {
     expect(response.status).toBe(200);
     expect(retrieve).not.toHaveBeenCalled();
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  const invoice = {
+    subscription_details: { metadata: subscription().metadata }, amount_due: 4900, amount_paid: 4900, currency: "cad",
+  };
+
+  it.each([
+    ["standard Sandbox key with a live event", "sk_test_local_fixture", true],
+    ["restricted Sandbox key with a live event", "rk_test_local_fixture", true],
+    ["standard live key with a Sandbox event", "sk_live_local_fixture", false],
+    ["restricted live key with a Sandbox event", "rk_live_local_fixture", false],
+  ])("rejects a signed invoice using a %s before checking or writing receipts", async (_description, key, livemode) => {
+    const { deliver, lookup, retrieve, rpc } = webhookFixture(undefined, false, { STRIPE_SECRET_KEY: key });
+
+    const response = await deliver("invoice.payment_succeeded", invoice, "evt_mock_wrong_mode", livemode);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "provider_mode_mismatch" });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sk_test_local_fixture", false],
+    ["rk_test_local_fixture", false],
+    ["sk_live_local_fixture", true],
+    ["rk_live_local_fixture", true],
+  ])("records a signed invoice when its event and configured Stripe key have the same mode", async (key, livemode) => {
+    const { deliver, rpc } = webhookFixture(undefined, false, { STRIPE_SECRET_KEY: key });
+
+    const response = await deliver("invoice.payment_succeeded", invoice, "evt_mock_same_mode", livemode);
+
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_event_id: "evt_mock_same_mode", p_business_id: businessId, p_subscription: null,
+    }));
   });
 
   it("stores an invoice receipt without changing the subscription", async () => {

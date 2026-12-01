@@ -37,6 +37,8 @@ Déposer les valeurs sensibles dans les secrets serveur de préproduction. Dans 
 
 Dans Stripe Sandbox, configurer une destination webhook vers `/functions/v1/stripe-webhook` sur l’hôte du projet de préproduction et activer le portail client du Sandbox. La configuration QMAPS définit `verify_jwt = false` pour ce webhook, qui vérifie la signature Stripe. Les fonctions Checkout et portail exigent une session Supabase valide et vérifient la propriété de la fiche. [Configuration des fonctions](../supabase/config.toml)
 
+Si un événement signé ne correspond pas au mode test ou live de la clé API Stripe configurée, le webhook renvoie `503` (`provider_mode_mismatch`) sans enregistrer de reçu. Vérifier alors que la clé et la destination correspondent au même Sandbox QMAPS. Un mode test cohérent ne confirme pas à lui seul le compte ni le Sandbox ciblé.
+
 Configurer la version d’API de la destination pour correspondre à celle utilisée par les fonctions (`2024-06-20`). Abonner la destination aux événements consommés par le code.
 
 - `checkout.session.completed`

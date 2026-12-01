@@ -60,23 +60,50 @@ const MerchantMenu = () => {
   const [priceInvalid, setPriceInvalid] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const menuFileRef = useRef<HTMLInputElement>(null);
+  const imageUpload = useRef<symbol | null>(null);
+  const ownerId = user?.id;
+
+  useEffect(() => {
+    setEditing(null);
+    setUploadingImage(false);
+    return () => { imageUpload.current = null; };
+  }, [ownerId]);
+
+  const updateDraft = (changes: Partial<Draft>) => {
+    setEditing(current => current ? { ...current, ...changes } : current);
+  };
+
+  const dismissDraft = () => {
+    imageUpload.current = null;
+    setUploadingImage(false);
+    setEditing(null);
+  };
 
   const handleMenuImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.length || !business || !editing) return;
+    if (!e.target.files?.length || !business || business.owner_user_id !== ownerId || !editing || imageUpload.current || saving) return;
     const file = e.target.files[0];
     e.target.value = "";
     const ext = file.name.split(".").pop() || "jpg";
     const path = `businesses/${business.id}/menu/${Date.now()}.${ext}`;
+    const upload = Symbol();
+    imageUpload.current = upload;
     setUploadingImage(true);
-    const { error: uploadErr } = await supabase.storage.from("photos").upload(path, file);
-    if (uploadErr) {
-      setUploadingImage(false);
-      toast({ title: "Erreur d'envoi", description: uploadErr.message, variant: "destructive" });
-      return;
+    try {
+      const { error: uploadErr } = await supabase.storage.from("photos").upload(path, file);
+      if (imageUpload.current !== upload) return;
+      if (uploadErr) throw uploadErr;
+      const { data: urlData } = supabase.storage.from("photos").getPublicUrl(path);
+      updateDraft({ photo_url: urlData.publicUrl });
+    } catch {
+      if (imageUpload.current === upload) {
+        toast({ title: "Impossible de téléverser la photo", description: "Votre saisie est conservée.", variant: "destructive" });
+      }
+    } finally {
+      if (imageUpload.current === upload) {
+        imageUpload.current = null;
+        setUploadingImage(false);
+      }
     }
-    const { data: urlData } = supabase.storage.from("photos").getPublicUrl(path);
-    setEditing({ ...editing, photo_url: urlData.publicUrl });
-    setUploadingImage(false);
   };
 
   const fetchAll = async () => {
@@ -104,6 +131,8 @@ const MerchantMenu = () => {
   useEffect(() => { fetchAll(); }, [user]);
 
   const openDraft = (draft: Draft) => {
+    imageUpload.current = null;
+    setUploadingImage(false);
     setPriceInvalid(false);
     setEditing(draft);
   };
@@ -121,7 +150,7 @@ const MerchantMenu = () => {
     });
 
   const handleSave = async () => {
-    if (!business || !user || business.owner_user_id !== user.id || !editing) return;
+    if (!business || !user || business.owner_user_id !== user.id || !editing || imageUpload.current || saving) return;
     if (!editing.name.trim()) {
       toast({ title: "Nom requis", variant: "destructive" });
       return;
@@ -267,7 +296,7 @@ const MerchantMenu = () => {
         )}
       </div>
 
-      <Dialog open={!!editing} onOpenChange={(v) => !v && setEditing(null)}>
+      <Dialog open={!!editing} onOpenChange={(v) => !v && dismissDraft()}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{editing?.id ? "Modifier l'article" : "Nouvel article"}</DialogTitle>
@@ -280,7 +309,7 @@ const MerchantMenu = () => {
                 <Input
                   value={editing.name}
                   maxLength={120}
-                  onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                  onChange={(e) => updateDraft({ name: e.target.value })}
                 />
               </div>
               <div>
@@ -289,7 +318,7 @@ const MerchantMenu = () => {
                   value={editing.description}
                   rows={3}
                   maxLength={500}
-                  onChange={(e) => setEditing({ ...editing, description: e.target.value })}
+                  onChange={(e) => updateDraft({ description: e.target.value })}
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -298,7 +327,7 @@ const MerchantMenu = () => {
                   <Input
                     value={editing.category}
                     maxLength={60}
-                    onChange={(e) => setEditing({ ...editing, category: e.target.value })}
+                    onChange={(e) => updateDraft({ category: e.target.value })}
                     placeholder="Plats, Boissons…"
                   />
                 </div>
@@ -311,7 +340,7 @@ const MerchantMenu = () => {
                     aria-invalid={priceInvalid}
                     aria-describedby={priceInvalid ? "menu-price-error" : undefined}
                     onChange={(e) => {
-                      setEditing({ ...editing, price_dollars: e.target.value });
+                      updateDraft({ price_dollars: e.target.value });
                       setPriceInvalid(false);
                     }}
                     placeholder="12,99"
@@ -330,7 +359,8 @@ const MerchantMenu = () => {
                     <img src={editing.photo_url} alt="" className="w-full h-full object-cover rounded-lg" onError={(e) => ((e.target as HTMLImageElement).src = "/placeholder.svg")} />
                     <button
                       type="button"
-                      onClick={() => setEditing({ ...editing, photo_url: "" })}
+                      onClick={() => updateDraft({ photo_url: "" })}
+                      disabled={uploadingImage || saving}
                       className="absolute -top-1 -right-1 bg-destructive text-destructive-foreground rounded-full w-5 h-5 flex items-center justify-center"
                       aria-label="Retirer la photo"
                     >
@@ -342,17 +372,19 @@ const MerchantMenu = () => {
                   ref={menuFileRef}
                   type="file"
                   accept="image/*"
+                  disabled={uploadingImage || saving}
                   className="hidden"
                   onChange={handleMenuImageUpload}
                 />
                 <div className="flex gap-2">
-                  <Button type="button" variant="outline" size="sm" className="gap-1" onClick={() => menuFileRef.current?.click()} disabled={uploadingImage}>
+                  <Button type="button" variant="outline" size="sm" className="gap-1" onClick={() => menuFileRef.current?.click()} disabled={uploadingImage || saving}>
                     {uploadingImage ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Téléverser
                   </Button>
                 </div>
                 <Input
                   value={editing.photo_url}
-                  onChange={(e) => setEditing({ ...editing, photo_url: e.target.value })}
+                  onChange={(e) => updateDraft({ photo_url: e.target.value })}
+                  disabled={uploadingImage || saving}
                   placeholder="ou collez une URL https://…"
                   className="mt-2"
                 />
@@ -361,12 +393,12 @@ const MerchantMenu = () => {
                 <span className="text-sm">Disponible</span>
                 <Switch
                   checked={editing.is_available}
-                  onCheckedChange={(v) => setEditing({ ...editing, is_available: v })}
+                  onCheckedChange={(v) => updateDraft({ is_available: v })}
                 />
               </div>
               <div className="flex gap-3 justify-end pt-2">
-                <Button variant="outline" onClick={() => setEditing(null)} disabled={saving}>Annuler</Button>
-                <Button onClick={handleSave} disabled={saving}>
+                <Button variant="outline" onClick={dismissDraft} disabled={saving}>Annuler</Button>
+                <Button onClick={handleSave} disabled={saving || uploadingImage}>
                   {saving ? <Loader2 size={14} className="animate-spin mr-2" /> : null}
                   Sauvegarder
                 </Button>

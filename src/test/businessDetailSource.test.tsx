@@ -33,6 +33,8 @@ const accountEndpoint = "/api/v1/browser/me";
 const visitEndpoint = (id: string) => accountEndpoint + "/directory-preferences/" + id;
 const guest = () => Response.json({ error: "Connexion requise" }, { status: 401 });
 const postsEndpoint = (id: string) => endpoint(id) + "/posts";
+const guestSettingsEndpoint = (id: string) => endpoint(id) + "/guest-settings";
+const noWaitlist = () => Response.json({ waitlist: false });
 const place = (id: string, name: string) => Response.json({ id, name, city: "Montréal" });
 const legacyResult = (result: Promise<{ data: null; error: null }>) => {
   legacy.from.mockReturnValue({
@@ -93,11 +95,13 @@ async function mount(path: string) {
 describe("business detail catalogue routing", () => {
   it("opens a portable owned link without reading or logging against the legacy catalogue", async () => {
     const request = vi.fn(async (url: string, _options: RequestInit) =>
-      url === accountEndpoint ? guest() : url === postsEndpoint(first) ? Response.json([]) : place(first, "Vrai établissement QMAPS"));
+      url === accountEndpoint ? guest() : url === postsEndpoint(first) ? Response.json([]) :
+        url === guestSettingsEndpoint(first) ? noWaitlist() : place(first, "Vrai établissement QMAPS"));
     vi.stubGlobal("fetch", request);
     await mount(ownedListingUrl(first));
     expect(request.mock.calls.filter(([url]) => url !== accountEndpoint).map(([url, options]) => [url, options.method, options.credentials])).toEqual([
       [endpoint(first), "GET", "same-origin"],
+      [guestSettingsEndpoint(first), "GET", "same-origin"],
       [postsEndpoint(first), "GET", "same-origin"],
     ]);
     expect(request).toHaveBeenCalledWith(accountEndpoint, expect.objectContaining({ method: "GET" }));
@@ -177,7 +181,8 @@ describe("business detail catalogue routing", () => {
     cache.setQueryData(directoryAccountKey, "account-stale");
     const request = vi.fn(async (url: string, options: RequestInit) => {
       if (options.credentials === "same-origin") return Response.json({ error: "Session expirée" }, { status: 401 });
-      return url === postsEndpoint(first) ? Response.json([]) : place(first, "Fiche publique de secours");
+      return url === postsEndpoint(first) ? Response.json([]) :
+        url === guestSettingsEndpoint(first) ? noWaitlist() : place(first, "Fiche publique de secours");
     });
     vi.stubGlobal("fetch", request);
     await mount(ownedListingUrl(first));
@@ -185,6 +190,7 @@ describe("business detail catalogue routing", () => {
     expect(request.mock.calls.map(([url, options]) => [url, options.method, options.credentials])).toEqual([
       [endpoint(first), "GET", "same-origin"],
       [endpoint(first), "GET", "omit"],
+      [guestSettingsEndpoint(first), "GET", "omit"],
       [postsEndpoint(first), "GET", "omit"],
     ]);
   });
@@ -204,7 +210,8 @@ describe("business detail catalogue routing", () => {
     const request = vi.fn()
       .mockResolvedValueOnce(Response.json({ error: "Indisponible" }, { status: 503 }))
       .mockResolvedValueOnce(place(first, "Fiche QMAPS de retour"))
-      .mockImplementation(async (url: string) => url === accountEndpoint ? guest() : Response.json([]));
+      .mockImplementation(async (url: string) => url === accountEndpoint ? guest() :
+        url === guestSettingsEndpoint(first) ? noWaitlist() : Response.json([]));
     vi.stubGlobal("fetch", request);
     await mount(ownedListingUrl(first));
     expect(host.querySelector("h1")).toHaveTextContent("Impossible de charger la fiche");
@@ -213,7 +220,9 @@ describe("business detail catalogue routing", () => {
     await act(async () => retry!.click());
     expect(host.querySelector("h1")).toHaveTextContent("Fiche QMAPS de retour");
     expect(document.head.querySelector("meta[name='robots']")?.getAttribute("content")).toBe("index,follow");
-    expect(request.mock.calls.filter(([url]) => url !== accountEndpoint).map(([url]) => url)).toEqual([endpoint(first), endpoint(first), postsEndpoint(first)]);
+    expect(request.mock.calls.filter(([url]) => url !== accountEndpoint).map(([url]) => url)).toEqual([
+      endpoint(first), endpoint(first), guestSettingsEndpoint(first), postsEndpoint(first),
+    ]);
     expect(legacy.from).not.toHaveBeenCalled();
   });
 
@@ -284,7 +293,8 @@ describe("business detail catalogue routing", () => {
     const request = vi.fn((url: string, _options: RequestInit) => {
       if (url === endpoint(first)) return initial;
       if (url === accountEndpoint) return Promise.resolve(guest());
-      return Promise.resolve(url === postsEndpoint(second) ? Response.json([]) : place(second, "Deuxième fiche"));
+      return Promise.resolve(url === postsEndpoint(second) ? Response.json([]) :
+        url === guestSettingsEndpoint(second) ? noWaitlist() : place(second, "Deuxième fiche"));
     });
     vi.stubGlobal("fetch", request);
     const navigate = await mount(ownedListingUrl(first));
@@ -293,7 +303,9 @@ describe("business detail catalogue routing", () => {
     await act(async () => completeFirst(place(first, "Ancienne navigation")));
     expect(host.querySelector("h1")).toHaveTextContent("Deuxième fiche");
     expect(host).not.toHaveTextContent("Ancienne navigation");
-    expect(request.mock.calls.filter(([url]) => url !== accountEndpoint).map(([url]) => url)).toEqual([endpoint(first), endpoint(second), postsEndpoint(second)]);
+    expect(request.mock.calls.filter(([url]) => url !== accountEndpoint).map(([url]) => url)).toEqual([
+      endpoint(first), endpoint(second), guestSettingsEndpoint(second), postsEndpoint(second),
+    ]);
     expect(legacy.from).not.toHaveBeenCalled();
   });
 });
