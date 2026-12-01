@@ -46,7 +46,7 @@ const AdminReviewModeration = () => {
   const [riskLevel, setRiskLevel] = useState<ReviewRiskLevel | "all">("all");
   const [status, setStatus] = useState<ReviewModerationStatus | "all">("all");
   const [search, setSearch] = useState("");
-  const { items, loading, updateStatus, recompute, addNote } = useAdminReviewModeration({
+  const { items, loading, queueUnavailable, refresh, updateStatus, recompute, addNote } = useAdminReviewModeration({
     riskLevel,
     status,
   });
@@ -165,14 +165,16 @@ const AdminReviewModeration = () => {
       </div>
 
       {loading ? (
-        <p className="text-sm text-muted-foreground">Chargement…</p>
+        <p role="status" className="text-sm text-muted-foreground">Chargement…</p>
+      ) : queueUnavailable ? (
+        <div className="space-y-2 rounded-lg border p-4">
+          <p role="alert" className="text-sm">Impossible de charger les avis pour la modération.</p>
+          <Button type="button" variant="outline" onClick={refresh}>Réessayer de charger les avis</Button>
+        </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-8 text-center">
-          <p className="text-sm font-medium text-foreground">Aucun avis flaggé</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            {search.trim()
-              ? "Aucun résultat pour cette recherche."
-              : "Tous les avis correspondant aux filtres sont propres."}
+          <p className="text-sm font-medium text-foreground">
+            {search.trim() ? "Aucun résultat pour cette recherche." : "Aucun avis à examiner pour ces filtres."}
           </p>
         </div>
       ) : (

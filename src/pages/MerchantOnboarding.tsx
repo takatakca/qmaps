@@ -1,5 +1,5 @@
 import { businessWebsite } from "@/lib/businessWebsite";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -44,6 +44,8 @@ const MerchantOnboarding = () => {
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
   const [checkingExisting, setCheckingExisting] = useState(true);
+  const [publishError, setPublishError] = useState("");
+  const publishing = useRef(false);
 
   // Business fields
   const [businessName, setBusinessName] = useState("");
@@ -389,56 +391,62 @@ const MerchantOnboarding = () => {
   };
 
   const handlePublish = async () => {
-    if (!businessId || !user || loading) return;
+    if (!businessId || !user || loading || publishing.current) return;
+    publishing.current = true;
     setLoading(true);
-    const { data: savedCategories, error: categoriesError } = await supabase
-      .from("business_categories").select("category_id").eq("business_id", businessId).limit(1);
-    if (categoriesError || !savedCategories?.length) {
-      setLoading(false);
-      setStep(3);
-      toast({
-        title: "Catégories manquantes",
-        description: categoriesError?.message || "Ajoutez une catégorie à votre fiche avant de la publier.",
-        variant: "destructive",
-      });
-      return;
-    }
-    // A resumed draft may predate the merchant-role write. Do not activate
-    // the business until its owner has their real merchant entitlement.
-    const { error: entitlementError } = await supabase.from("user_roles").upsert(
-      { user_id: user.id, role: "merchant" },
-      { onConflict: "user_id,role", ignoreDuplicates: true },
-    );
-    if (entitlementError) {
-      setLoading(false);
-      toast({ title: "Accès commerçant non confirmé", description: entitlementError.message, variant: "destructive" });
-      return;
-    }
+    setPublishError("");
     try {
-      await refreshRoles();
-    } catch (error) {
+      const { data: savedCategories, error: categoriesError } = await supabase
+        .from("business_categories").select("category_id").eq("business_id", businessId).limit(1);
+      if (categoriesError || !Array.isArray(savedCategories) || savedCategories.some(row => typeof row?.category_id !== "string")) {
+        setPublishError("Impossible de vérifier les catégories enregistrées. Réessayez depuis cette étape.");
+        return;
+      }
+      if (!savedCategories.length) {
+        setStep(3);
+        toast({
+          title: "Catégories manquantes",
+          description: "Ajoutez une catégorie à votre fiche avant de la publier.",
+          variant: "destructive",
+        });
+        return;
+      }
+      // A resumed draft may predate the merchant-role write. Do not activate
+      // the business until its owner has their real merchant entitlement.
+      const { error: entitlementError } = await supabase.from("user_roles").upsert(
+        { user_id: user.id, role: "merchant" },
+        { onConflict: "user_id,role", ignoreDuplicates: true },
+      );
+      if (entitlementError) {
+        setPublishError("Accès commerçant non confirmé. Réessayez depuis cette étape.");
+        return;
+      }
+      try {
+        await refreshRoles();
+      } catch {
+        setPublishError("Droits non vérifiés. Réessayez depuis cette étape.");
+        return;
+      }
+      const { data: receipt, error } = await supabase
+        .from("businesses")
+        .update({ is_active: true })
+        .eq("id", businessId)
+        .eq("owner_user_id", user.id)
+        .select("id,is_active")
+        .maybeSingle();
+      const published = receipt?.id === businessId && receipt.is_active === true;
+      if (error || !published) {
+        setPublishError("Publication non confirmée. Vos informations sont conservées.");
+        return;
+      }
+      toast({ title: "Profil publié!", description: "Bienvenue sur QMAPS Professional." });
+      navigate("/merchant", { replace: true });
+    } catch {
+      setPublishError("Publication non confirmée. Vos informations sont conservées.");
+    } finally {
+      publishing.current = false;
       setLoading(false);
-      toast({ title: "Droits non vérifiés", description: error instanceof Error ? error.message : "Veuillez réessayer.", variant: "destructive" });
-      return;
     }
-    const { data: published, error } = await supabase
-      .from("businesses")
-      .update({ is_active: true })
-      .eq("id", businessId)
-      .eq("owner_user_id", user.id)
-      .select("id")
-      .maybeSingle();
-    setLoading(false);
-    if (error || !published) {
-      toast({
-        title: "Publication non confirmée",
-        description: error?.message || "Impossible de publier ce commerce. Réessayez.",
-        variant: "destructive",
-      });
-      return;
-    }
-    toast({ title: "Profil publié!", description: "Bienvenue sur QMAPS Professional." });
-    navigate("/merchant", { replace: true });
   };
 
   if (authLoading || checkingExisting) {
@@ -453,6 +461,7 @@ const MerchantOnboarding = () => {
       <div className="px-4 pt-4">
         <button
           onClick={() => step > 0 ? setStep(step - 1) : navigate(-1)}
+          disabled={loading}
           className="w-9 h-9 rounded-full bg-card border border-border flex items-center justify-center"
           aria-label="Retour"
         >
@@ -765,9 +774,12 @@ const MerchantOnboarding = () => {
             {loading ? <><Loader2 size={16} className="animate-spin" /> Enregistrement...</> : <>Continuer <ChevronRight size={16} /></>}
           </Button>
         ) : (
-          <Button onClick={handlePublish} disabled={loading} className="w-full rounded-full gap-2 bg-gradient-to-r from-primary to-accent">
-            <Check size={16} /> Publier mon profil
-          </Button>
+          <>
+            {publishError && <p role="alert" className="mb-2 text-sm text-destructive">{publishError}</p>}
+            <Button onClick={handlePublish} disabled={loading} className="w-full rounded-full gap-2 bg-gradient-to-r from-primary to-accent">
+              <Check size={16} /> Publier mon profil
+            </Button>
+          </>
         )}
       </div>
     </div>

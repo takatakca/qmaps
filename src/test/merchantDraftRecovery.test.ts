@@ -24,7 +24,7 @@ describe("Merchant draft recovery and category save durability", () => {
 
   it("does not publish a draft with missing categories", () => {
     expect(source).toContain('.from("business_categories").select("category_id").eq("business_id", businessId).limit(1)');
-    expect(source).toContain("if (categoriesError || !savedCategories?.length)");
+    expect(source).toContain("if (!savedCategories.length)");
     expect(source).toContain("setStep(3)");
     expect(source).toContain('.update({ is_active: true })');
   });

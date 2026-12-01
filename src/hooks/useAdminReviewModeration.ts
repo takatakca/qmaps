@@ -3,7 +3,7 @@
  *
  * RLS guards everything; this hook is only useful to admins.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/hooks/useAuth";
@@ -31,53 +31,58 @@ export interface ModerationFilters {
   toDate?: string | null; // ISO
 }
 
+type ReviewQueueRequest = ModerationFilters & { account?: string; isAdmin: boolean; attempt: number };
+// A null items value means that this specific queue read could not be confirmed.
+type ReviewQueueRead = { request: ReviewQueueRequest; items: FlaggedReview[] | null };
+const EMPTY_QUEUE: FlaggedReview[] = [];
+
 export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
-  const { isAdmin } = useAuth();
-  const [items, setItems] = useState<FlaggedReview[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { isAdmin, user } = useAuth();
+  const [read, setRead] = useState<ReviewQueueRead | null>(null);
   const [tick, setTick] = useState(0);
+  const { riskLevel, status, signalType, businessId, fromDate, toDate } = filters;
+  const request = useMemo<ReviewQueueRequest>(() => ({
+    account: user?.id, isAdmin, attempt: tick, riskLevel, status, signalType, businessId, fromDate, toDate,
+  }), [user?.id, isAdmin, tick, riskLevel, status, signalType, businessId, fromDate, toDate]);
 
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
-    if (!isAdmin) {
-      setItems([]);
-      return;
-    }
+    if (!request.isAdmin) return;
     let cancelled = false;
     (async () => {
-      setLoading(true);
       try {
         let query = supabase
           .from("review_trust_scores")
           .select("*")
           .order("updated_at", { ascending: false })
           .limit(100);
-        if (filters.riskLevel && filters.riskLevel !== "all") {
-          query = query.eq("risk_level", filters.riskLevel);
+        if (request.riskLevel && request.riskLevel !== "all") {
+          query = query.eq("risk_level", request.riskLevel);
         }
-        if (filters.status && filters.status !== "all") {
-          query = query.eq("status", filters.status);
+        if (request.status && request.status !== "all") {
+          query = query.eq("status", request.status);
         }
-        if (filters.fromDate) query = query.gte("updated_at", filters.fromDate);
-        if (filters.toDate) query = query.lte("updated_at", filters.toDate);
+        if (request.fromDate) query = query.gte("updated_at", request.fromDate);
+        if (request.toDate) query = query.lte("updated_at", request.toDate);
 
-        const { data: scores } = await query;
-        const trustList = (scores ?? []);
+        const { data: trustList, error: scoresError } = await query;
+        if (scoresError || !Array.isArray(trustList)) throw new Error("Review score read failed");
         if (trustList.length === 0) {
-          if (!cancelled) setItems([]);
+          if (!cancelled) setRead({ request, items: [] });
           return;
         }
 
         const reviewIds = trustList.map((t) => t.review_id);
-        const { data: reviews } = await supabase
+        const { data: reviews, error: reviewsError } = await supabase
           .from("reviews")
           .select("id, body, rating, user_id, business_id, moderation_status, created_at")
           .in("id", reviewIds);
 
-        let filteredReviews = reviews ?? [];
-        if (filters.businessId) {
-          filteredReviews = filteredReviews.filter((r) => r.business_id === filters.businessId);
+        if (reviewsError || !Array.isArray(reviews)) throw new Error("Review detail read failed");
+        let filteredReviews = reviews;
+        if (request.businessId) {
+          filteredReviews = filteredReviews.filter((r) => r.business_id === request.businessId);
         }
 
         const businessIds = Array.from(new Set(filteredReviews.map((r) => r.business_id)));
@@ -94,45 +99,35 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
           .from("review_moderation_signals")
           .select("*")
           .in("review_id", reviewIds);
-        if (filters.signalType && filters.signalType !== "all") {
-          signalQuery = signalQuery.eq("signal_type", filters.signalType);
+        if (request.signalType && request.signalType !== "all") {
+          signalQuery = signalQuery.eq("signal_type", request.signalType);
         }
-        const { data: signals } = await signalQuery;
+        const { data: signals, error: signalsError } = await signalQuery;
+        if (signalsError || !Array.isArray(signals)) throw new Error("Review signal read failed");
 
         const result: FlaggedReview[] = filteredReviews.map((r) => {
           const trust = trustList.find((t) => t.review_id === r.id);
           const biz = (businesses ?? []).find((b) => b.id === r.business_id) ?? null;
           const usr = (profiles ?? []).find((p) => p.id === r.user_id) ?? null;
-          const sig = ((signals ?? [])).filter((s) => s.review_id === r.id);
+          const sig = signals.filter((s) => s.review_id === r.id);
           return { trust, review: r, business: biz, user: usr, signals: sig };
         });
 
         // If signal filter active, drop reviews with no matching signals
         const final =
-          filters.signalType && filters.signalType !== "all"
+          request.signalType && request.signalType !== "all"
             ? result.filter((r) => r.signals.length > 0)
             : result;
 
-        if (!cancelled) setItems(final);
+        if (!cancelled) setRead({ request, items: final });
       } catch {
-        if (!cancelled) setItems([]);
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setRead({ request, items: null });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [
-    isAdmin,
-    filters.riskLevel,
-    filters.status,
-    filters.signalType,
-    filters.businessId,
-    filters.fromDate,
-    filters.toDate,
-    tick,
-  ]);
+  }, [request]);
 
   const updateStatus = useCallback(
     async (
@@ -259,5 +254,11 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
     []
   );
 
-  return { items, loading, refresh, updateStatus, recompute, addNote };
+  const current = read?.request === request ? read : null;
+  return {
+    items: current?.items ?? EMPTY_QUEUE,
+    loading: isAdmin && current === null,
+    queueUnavailable: current?.items === null,
+    refresh, updateStatus, recompute, addNote,
+  };
 };
