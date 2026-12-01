@@ -160,3 +160,31 @@ await readModeration("paused");
 assert.deepEqual(await request(publicCampaign), []);
 assert.deepEqual(await request(campaignPath(byCampaign)), []);
 console.log("Passed Classic sponsored draft, submission, approval, public eligibility and pause without payment");
+
+// Verify the menu contract used by the browser, including the public read after a merchant edit.
+const itemTable = table + "business_menu_items";
+const itemPath = params => itemTable + "?" + new URLSearchParams(params);
+const menuRow = await request(itemPath({ select: "id,business_id" }), {
+  method: "POST", expected: 201, session: owner, single: true,
+  body: { business_id: business, name: "Menu de recette", is_available: true, price_cents: 425 },
+});
+assert.match(menuRow.id, /^[0-9a-f-]{36}$/i);
+assert.equal(menuRow.business_id, business);
+const menuIdentity = { id: "eq." + menuRow.id, business_id: "eq." + business };
+const publicMenu = itemPath({ ...menuIdentity, is_available: "eq.true", select: "id,name" });
+const ownerMenu = itemPath({ ...menuIdentity, select: "id,business_id,name,is_available" });
+const changeMenu = itemPath({ ...menuIdentity, select: "id,business_id" });
+const menuName = "Menu de recette renommé";
+assert.deepEqual(await request(publicMenu), [{ id: menuRow.id, name: "Menu de recette" }]);
+assert.deepEqual(await request(changeMenu, { method: "PATCH", session: owner, body: { is_available: false }, single: true }), menuRow);
+assert.equal((await request(ownerMenu, { session: owner, single: true })).is_available, false);
+assert.deepEqual(await request(publicMenu), []);
+assert.deepEqual(await request(ownerMenu, { session: secondOwner }), []);
+assert.deepEqual(await request(changeMenu, {
+  method: "PATCH", session: owner, body: { name: menuName, is_available: false }, single: true,
+}), menuRow);
+assert.deepEqual(await request(ownerMenu, { session: owner, single: true }), { ...menuRow, name: menuName, is_available: false });
+assert.deepEqual(await request(publicMenu), []);
+assert.deepEqual(await request(changeMenu, { method: "DELETE", session: owner, single: true }), menuRow);
+assert.deepEqual(await request(ownerMenu, { session: owner }), []);
+console.log("Passed Classic menu hide, rename while hidden, owner isolation and deletion");

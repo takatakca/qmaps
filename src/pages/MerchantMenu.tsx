@@ -67,9 +67,11 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
   const [uploadingImage, setUploadingImage] = useState(false);
   const menuFileRef = useRef<HTMLInputElement>(null);
   const imageUpload = useRef<symbol | null>(null);
+  const menuWrite = useRef(false);
   const reads = useRef({ active: false, businesses: 0, menu: 0 });
   const ownMenu = menu && menu.businessId === business?.id ? menu : null;
   const menuReady = ownMenu?.status === "ready";
+  const canEdit = menuReady && !saving;
 
   const updateDraft = (changes: Partial<Draft>) => {
     setEditing(current => current ? { ...current, ...changes } : current);
@@ -82,7 +84,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
   };
 
   const handleMenuImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.length || !business || !menuReady || !editing || imageUpload.current || saving) return;
+    if (!e.target.files?.length || !business || !menuReady || !editing || imageUpload.current || menuWrite.current) return;
     const file = e.target.files[0];
     e.target.value = "";
     const ext = file.name.split(".").pop() || "jpg";
@@ -174,7 +176,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
   }, [fetchBusiness]);
 
   const openDraft = (draft: Draft) => {
-    if (!menuReady) return;
+    if (!menuReady || menuWrite.current) return;
     imageUpload.current = null;
     setUploadingImage(false);
     setPriceInvalid(false);
@@ -193,8 +195,29 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
       sort_order: item.sort_order ?? 0,
     });
 
+  const runMenuWrite = async (businessId: string, failureTitle: string, write: () => Promise<void>) => {
+    if (!reads.current.active || !menuReady || menuWrite.current) return;
+    menuWrite.current = true;
+    setSaving(true);
+    try {
+      await write();
+    } catch {
+      if (reads.current.active) toast({
+        title: failureTitle, description: "Vérifiez le menu avant de réessayer.", variant: "destructive",
+      });
+    } finally {
+      try {
+        // A missing receipt does not prove the write failed. Read back; never replay.
+        await fetchMenu(businessId);
+      } finally {
+        menuWrite.current = false;
+        if (reads.current.active) setSaving(false);
+      }
+    }
+  };
+
   const handleSave = async () => {
-    if (!business || !menuReady || !editing || imageUpload.current || saving) return;
+    if (!business || !menuReady || !editing || imageUpload.current || menuWrite.current) return;
     if (!editing.name.trim()) {
       toast({ title: "Nom requis", variant: "destructive" });
       return;
@@ -218,8 +241,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
       is_available: editing.is_available,
       sort_order: editing.sort_order ?? 0,
     };
-    setSaving(true);
-    try {
+    await runMenuWrite(business.id, "Enregistrement non confirmé", async () => {
       const write = editing.id
         ? supabase.from("business_menu_items").update(changes).eq("id", editing.id).eq("business_id", business.id)
         : supabase.from("business_menu_items").insert({ ...changes, business_id: business.id });
@@ -229,44 +251,29 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
 
       toast({ title: editing.id ? "Article mis à jour" : "Article ajouté" });
       setEditing(null);
-      void fetchMenu(business.id);
-    } catch {
-      if (reads.current.active) reportUnconfirmed("Enregistrement non confirmé");
-    } finally {
-      setSaving(false);
-    }
+    });
   };
 
-  const reportUnconfirmed = (title: string) => toast({
-    title, description: "Vérifiez le menu avant de réessayer.", variant: "destructive",
-  });
-
   const handleDelete = async (id: string) => {
-    if (!business || !menuReady || !confirm("Supprimer cet article du menu?")) return;
-    try {
+    if (!business || !menuReady || menuWrite.current || !confirm("Supprimer cet article du menu?")) return;
+    await runMenuWrite(business.id, "Suppression non confirmée", async () => {
       const { data, error } = await supabase.from("business_menu_items").delete()
         .eq("id", id).eq("business_id", business.id).select("id,business_id").maybeSingle();
       if (!reads.current.active) return;
       requireMenuReceipt(data, error, business.id, id);
       toast({ title: "Article supprimé" });
-      void fetchMenu(business.id);
-    } catch {
-      if (reads.current.active) reportUnconfirmed("Suppression non confirmée");
-    }
+    });
   };
 
   const toggleAvailability = async (item: MenuItem) => {
     if (!business || !menuReady) return;
-    try {
+    await runMenuWrite(business.id, "Visibilité non confirmée", async () => {
       const { data, error } = await supabase.from("business_menu_items")
         .update({ is_available: !item.is_available })
         .eq("id", item.id).eq("business_id", business.id).select("id,business_id").maybeSingle();
       if (!reads.current.active) return;
       requireMenuReceipt(data, error, business.id, item.id);
-      void fetchMenu(business.id);
-    } catch {
-      if (reads.current.active) reportUnconfirmed("Visibilité non confirmée");
-    }
+    });
   };
 
   if (loading) {
@@ -289,7 +296,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
 
   return (
     <div className="min-h-screen bg-background max-w-lg mx-auto pb-12">
-      <MerchantPageHeader title="Menu" back="/merchant" right={<Button size="sm" onClick={startNew} disabled={!menuReady} className="gap-1"><Plus size={14} /> Ajouter</Button>} />
+      <MerchantPageHeader title="Menu" back="/merchant" right={<Button size="sm" onClick={startNew} disabled={!canEdit} className="gap-1"><Plus size={14} /> Ajouter</Button>} />
 
       <div className="px-4 pt-4 space-y-6">
         {ownMenu?.status === "failed" ? (
@@ -299,10 +306,11 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
             <Button type="button" variant="outline" onClick={() => void fetchMenu(business.id)}>Réessayer</Button>
           </div>
         ) : !menuReady && <p role="status" className="text-sm text-muted-foreground">Chargement du menu…</p>}
+        {menuReady && saving && !editing && <p role="status" className="text-sm text-muted-foreground">Modification du menu…</p>}
         {menuReady && grouped.length === 0 ? (
           <div className="text-center py-12">
             <p className="text-sm text-muted-foreground mb-3">Aucun article au menu.</p>
-            <Button onClick={startNew} variant="outline" className="rounded-full gap-2">
+            <Button onClick={startNew} disabled={!canEdit} variant="outline" className="rounded-full gap-2">
               <Plus size={14} /> Ajouter un premier article
             </Button>
           </div>
@@ -333,21 +341,21 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
                       <div className="flex items-center gap-3 mt-2">
                         <button
                           onClick={() => toggleAvailability(item)}
-                          disabled={!menuReady}
+                          disabled={!canEdit}
                           className="text-xs text-muted-foreground inline-flex items-center gap-1"
                         >
                           {item.is_available ? <><Eye size={12} /> Visible</> : <><EyeOff size={12} /> Masqué</>}
                         </button>
                         <button
                           onClick={() => startEdit(item)}
-                          disabled={!menuReady}
+                          disabled={!canEdit}
                           className="text-xs text-primary inline-flex items-center gap-1"
                         >
                           <Pencil size={12} /> Modifier
                         </button>
                         <button
                           onClick={() => handleDelete(item.id)}
-                          disabled={!menuReady}
+                          disabled={!canEdit}
                           className="text-xs text-destructive inline-flex items-center gap-1"
                         >
                           <Trash2 size={12} /> Supprimer
@@ -370,6 +378,13 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
           </DialogHeader>
           {editing && (
             <div className="space-y-3">
+              {ownMenu?.status === "failed" && (
+                <div className="space-y-2">
+                  <p role="alert">Impossible de charger le menu. Votre saisie est conservée.</p>
+                  <Button type="button" variant="outline" disabled={saving}
+                    onClick={() => void fetchMenu(business.id)}>Relire le menu</Button>
+                </div>
+              )}
               <div>
                 <label className="text-xs text-muted-foreground">Nom *</label>
                 <Input
@@ -443,7 +458,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
                   onChange={handleMenuImageUpload}
                 />
                 <div className="flex gap-2">
-                  <Button type="button" variant="outline" size="sm" className="gap-1" onClick={() => menuFileRef.current?.click()} disabled={uploadingImage || saving}>
+                  <Button type="button" variant="outline" size="sm" className="gap-1" onClick={() => menuFileRef.current?.click()} disabled={!canEdit || uploadingImage}>
                     {uploadingImage ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Téléverser
                   </Button>
                 </div>
@@ -464,7 +479,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
               </div>
               <div className="flex gap-3 justify-end pt-2">
                 <Button variant="outline" onClick={dismissDraft} disabled={saving}>Annuler</Button>
-                <Button onClick={handleSave} disabled={saving || uploadingImage}>
+                <Button onClick={handleSave} disabled={!canEdit || uploadingImage}>
                   {saving ? <Loader2 size={14} className="animate-spin mr-2" /> : null}
                   Sauvegarder
                 </Button>
