@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-merchant-storefront-login-return | done, 97 tests ciblés et TypeScript | reprendre la vitrine marchande après connexion | garder la destination fixe et les droits inchangés
+
 2026-12-01 | Codex | codex/qmaps-native-blocked-publishers-launch | done, recettes Swift/Kotlin/PostgreSQL et compilation Android SDK 36, CI en cours | isoler les éditeurs bloqués à la session courante | vérifier que le même écran propose seulement une reprise de lecture
 
 2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, 1 304 tests web, recette PostgreSQL | relancer les actualités de la fiche après une panne | ne refaire que le GET des actualités
