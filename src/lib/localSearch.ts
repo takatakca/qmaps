@@ -9,6 +9,14 @@ export const cityLabelFor = (value: string) =>
 export const cityLabelFromSlug = (slug: string) =>
   cityName(slug) || titleCase(slug);
 
+// Match the directory results API after trimming and canonicalizing the city name.
+export function directorySearchLengthErrors(query: string, city: string) {
+  return {
+    query: query.trim().length > 150 ? "La recherche ne peut pas dépasser 150 caractères." : null,
+    city: cityLabelFor(city).length > 120 ? "La ville ne peut pas dépasser 120 caractères." : null,
+  };
+}
+
 /** Match the exact city name used by the corresponding public city page. */
 export const cityPageLabelFor = (value: string) => cityLabelFromSlug(slugify(value));
 

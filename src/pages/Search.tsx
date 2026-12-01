@@ -8,7 +8,7 @@ import CategoryPickerDialog from "@/components/search/CategoryPickerDialog";
 import { SlidersHorizontal, X, LayoutGrid, FilePlus2, Store } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { distanceMeters, getCurrentPosition, type Coordinates } from "@/lib/geo";
-import { cityLabelFor } from "@/lib/localSearch";
+import { cityLabelFor, directorySearchLengthErrors } from "@/lib/localSearch";
 import { ownedMerchantUrl } from "@/lib/ownedRoutes";
 import { categoryNameFromEmbed, mapBusinessToCard } from "@/lib/business";
 import Seo from "@/components/Seo";
@@ -39,6 +39,8 @@ const Search = () => {
   const onMap = searchParams.get("vue") === "carte";
   const query = searchParams.get("q") || "";
   const city = cityLabelFor(searchParams.get("city") || "");
+  const lengthErrors = directorySearchLengthErrors(query, city);
+  const invalidLength = Boolean(lengthErrors.query || lengthErrors.city);
   const services = useMemo(() => {
     const selected = searchParams.getAll("service");
     return serviceFilters.map(option => option.key).filter(key => selected.includes(key));
@@ -74,15 +76,15 @@ const Search = () => {
     return () => { active = false; };
   }, []);
 
-  const needsCategories = Boolean(selectedCategory || query.trim());
+  const needsCategories = !invalidLength && Boolean(selectedCategory || query.trim());
   const waitingCategories = needsCategories && categoriesLoading;
-  const failedCategories = Boolean(selectedCategory && categoryError);
+  const failedCategories = !invalidLength && Boolean(selectedCategory && categoryError);
   // Category aliases can enrich a text search, but cannot broaden an explicit filter.
-  const textOnly = Boolean(!selectedCategory && query.trim() && categoryError);
+  const textOnly = !invalidLength && Boolean(!selectedCategory && query.trim() && categoryError);
   const filters = useMemo(() => {
-    if (waitingCategories || failedCategories) return null;
+    if (invalidLength || waitingCategories || failedCategories) return null;
     if (selectedCategory && !categories.some(category => category.slug === selectedCategory)) return null;
-    const params = new URLSearchParams({ q: query, city });
+    const params = new URLSearchParams({ q: query.trim(), city });
     if (selectedCategory) params.set("category", selectedCategory);
     else if (query.trim() && !textOnly) {
       for (const category of searchCategories(categories, query, 4)) params.append("match", category.id);
@@ -95,7 +97,7 @@ const Search = () => {
       if (radiusKm !== null) params.set("radius", String(radiusKm));
     }
     return params.toString();
-  }, [waitingCategories, failedCategories, textOnly, categories, selectedCategory, query, city, sortBy,
+  }, [invalidLength, waitingCategories, failedCategories, textOnly, categories, selectedCategory, query, city, sortBy,
       appliedResultFilters, position, radiusKm]);
   const page = useDirectoryResults(filters, attempt);
   const loading = waitingCategories || page.loading;
@@ -264,7 +266,7 @@ const Search = () => {
         <div className="mt-4">
           <div className="flex items-center justify-between mb-3 gap-2">
             <p aria-live="polite" className="text-sm text-muted-foreground">
-              {loading
+              {invalidLength ? "Corrigez la recherche ou la ville, puis sélectionnez Rechercher." : loading
                 ? "Recherche..."
                 : searchError ? "Recherche indisponible" : `${results.length} ${results.length === 1
                   ? (onMap ? "résultat chargé" : "résultat affiché")
@@ -315,7 +317,7 @@ const Search = () => {
                 setAttempt(value => value + 1);
               }}>{page.sessionChanged ? "Relancer la recherche" : "Réessayer"}</Button>
             </div>}
-            {!loading && !searchError && !page.hasNext && !page.moreError && results.length === 0 && (
+            {!invalidLength && !loading && !searchError && !page.hasNext && !page.moreError && results.length === 0 && (
               <div className="col-span-full rounded-2xl border border-border bg-card p-6 space-y-5">
                 <div className="text-center">
                   <p className="font-heading text-base font-semibold text-foreground">
