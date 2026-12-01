@@ -20,6 +20,7 @@ import {
   type SponsoredStatus,
 } from "@/lib/sponsored";
 import MerchantBottomNav from "@/components/MerchantBottomNav";
+import { cityPageLabelFor } from "@/lib/localSearch";
 import { parseOptionalSponsoredBudgetCents, sponsoredBudgetError } from "@/lib/sponsoredBudget";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -100,6 +101,7 @@ const MerchantSponsored = () => {
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [budgetInvalid, setBudgetInvalid] = useState(false);
+  const [cityInvalid, setCityInvalid] = useState(false);
   const [form, setForm] = useState({
     headline: "",
     description: "",
@@ -135,11 +137,11 @@ const MerchantSponsored = () => {
   const handleCreate = async () => {
     if (!activeBusinessId) return;
     const budgetCents = parseOptionalSponsoredBudgetCents(form.dailyBudget);
-    if (budgetCents === undefined) {
-      setBudgetInvalid(true);
-      return;
-    }
-    setBudgetInvalid(false);
+    const targetCity = cityPageLabelFor(form.target_city);
+    const invalidCity = Boolean(form.target_city.trim()) && !targetCity;
+    setBudgetInvalid(budgetCents === undefined);
+    setCityInvalid(invalidCity);
+    if (invalidCity || budgetCents === undefined) return;
     setSubmitting(true);
     try {
       await createDraft({
@@ -147,7 +149,7 @@ const MerchantSponsored = () => {
         placement: form.placement,
         headline: form.headline || undefined,
         description: form.description || undefined,
-        target_city: form.target_city || null,
+        target_city: targetCity || null,
         daily_budget_cents: budgetCents,
       });
       setForm({
@@ -269,11 +271,19 @@ const MerchantSponsored = () => {
                       <Input
                         id="city"
                         value={form.target_city}
-                        onChange={(e) =>
-                          setForm({ ...form, target_city: e.target.value })
-                        }
+                        aria-invalid={cityInvalid}
+                        aria-describedby={cityInvalid ? "target-city-error" : undefined}
+                        onChange={(e) => {
+                          setForm({ ...form, target_city: e.target.value });
+                          setCityInvalid(false);
+                        }}
                         placeholder="Ex: Montréal"
                       />
+                      {cityInvalid && (
+                        <p id="target-city-error" role="alert" className="text-xs text-destructive mt-1">
+                          Indiquez un nom de ville valide ou laissez le champ vide.
+                        </p>
+                      )}
                     </div>
                     <div>
                       <Label htmlFor="budget">Budget quotidien CAD (optionnel)</Label>

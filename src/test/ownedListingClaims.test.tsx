@@ -307,4 +307,41 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([action]);
     expect(host.querySelector('a[href^="/admin"]')).toBeNull();
   });
+
+  it.each([
+    { decision: "approve", returned: "pending" },
+    { decision: "approve", returned: "rejected" },
+    { decision: "reject", returned: "approved" },
+    { decision: "approve", returned: null },
+  ])("does not announce $decision when the server confirms $returned instead", async ({ decision, returned }) => {
+    const row = { id: claimId, placeId, placeName: "Restaurant Pilote", ...claimContact, createdAt: "2026-11-30T12:00:00Z" };
+    const queue = api + "console/claims" + account;
+    const action = api + "console/claims/" + claimId + "/" + decision + account;
+    const request = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...viewer, roles: ["admin"] });
+      if (url === api + "console") return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" });
+      if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
+      if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
+      if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route)) return Response.json([]);
+      if (url === queue && options?.method === "GET") return Response.json([row]);
+      if (url === action && options?.method === "POST") return returned === null
+        ? new Response(null, { status: 204 }) : Response.json({ status: returned });
+      throw new Error("Unexpected console claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/console");
+    await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
+    await act(async () => button("Examiner la demande")!.click());
+    if (decision === "reject") await act(async () => button("Refuser")!.click());
+    const confirmation = decision === "approve" ? "Confirmer l’attribution" : "Confirmer le refus";
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => button(confirmation)!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Le serveur n’a pas confirmé cette décision."));
+    await vi.waitFor(() => expect(request.mock.calls.filter(([url, options]) => url === queue && options?.method === "GET")).toHaveLength(2));
+    expect(host).not.toHaveTextContent("La fiche a été attribuée");
+    expect(host).not.toHaveTextContent("Demande refusée.");
+    expect(host).toHaveTextContent(row.placeName);
+    expect(button(confirmation)).toBeDisabled();
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([action]);
+  });
 });

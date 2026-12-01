@@ -11,13 +11,12 @@ import { useAuth } from "@/hooks/useAuth";
 import { createSponsoredCampaignDraft } from "@/hooks/useSponsoredCampaigns";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { cityLabelFromSlug } from "@/lib/localSearch";
+import { cityPageLabelFor } from "@/lib/localSearch";
 import {
   chooseMerchantBusiness,
   getSavedMerchantBusinessId,
   saveMerchantBusinessId,
 } from "@/lib/merchantSelection";
-import { slugify } from "@/lib/seo";
 import { parseOptionalSponsoredBudgetCents, sponsoredBudgetError } from "@/lib/sponsoredBudget";
 
 const STEPS = ["Annonce", "Diffusion", "Vérification"] as const;
@@ -73,7 +72,7 @@ const AdDraftWizard = ({ user }: { user: { id: string } }) => {
     return () => { current = false; };
   }, [user.id]);
 
-  const targetCity = placement === "city" ? cityLabelFromSlug(slugify(city)) : "";
+  const targetCity = placement === "city" ? cityPageLabelFor(city) : "";
   const budgetCents = parseOptionalSponsoredBudgetCents(budget);
 
   const advance = async (event: FormEvent<HTMLFormElement>) => {

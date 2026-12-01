@@ -9,6 +9,9 @@ export const cityLabelFor = (value: string) =>
 export const cityLabelFromSlug = (slug: string) =>
   cityName(slug) || titleCase(slug);
 
+/** Match the exact city name used by the corresponding public city page. */
+export const cityPageLabelFor = (value: string) => cityLabelFromSlug(slugify(value));
+
 // Raw PostgREST OR values require quoting. Escape literal LIKE wildcards too.
 const quote = (value: string) => '"' + value.replace(/["\\]/g, "\\$&") + '"';
 const literal = (value: string) => value.replace(/[\\%_]/g, "\\$&").replace(/\*/g, " ");
