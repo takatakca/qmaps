@@ -92,7 +92,8 @@ Deno.serve(async (req) => {
       .select("id, owner_user_id, name")
       .eq("id", businessId)
       .maybeSingle();
-    if (bizErr || !biz || biz.owner_user_id !== userId) {
+    if (bizErr) throw new Error("Unable to verify business ownership");
+    if (!biz || biz.owner_user_id !== userId) {
       return new Response(JSON.stringify({ error: "forbidden" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },

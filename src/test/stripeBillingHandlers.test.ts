@@ -97,6 +97,41 @@ describe("merchant Stripe sessions", () => {
   });
 });
 
+describe.each([
+  "create-merchant-checkout-session",
+  "create-merchant-billing-portal-session",
+] as const)("%s ownership checks", route => {
+  it.each([
+    { label: "ownership read unavailable", data: null, error: { code: "57P01", message: "Temporary database failure" }, status: 500, code: "internal_error" },
+    { label: "business absent", data: null, error: null, status: 403, code: "forbidden" },
+    { label: "different owner", data: { id: businessId, owner_user_id: "other-local-owner" }, error: null, status: 403, code: "forbidden" },
+  ])("returns the appropriate failure for $label without creating a session", async fixture => {
+    const getUser = vi.fn().mockResolvedValue({ data: { user: { id: userId } }, error: null });
+    const readOwner = vi.fn().mockResolvedValue({ data: fixture.data, error: fixture.error });
+    const filter = vi.fn(() => ({ maybeSingle: readOwner }));
+    const from = vi.fn(() => ({ select: () => ({ eq: filter }) }));
+    const create = vi.fn();
+    const handler = loadHandler(route, { auth: { getUser }, from }, {
+      checkout: { sessions: { create } },
+      billingPortal: { sessions: { create } },
+    });
+
+    const response = await handler(new Request("https://local-qmaps.test.invalid/" + route, {
+      method: "POST",
+      headers: { Authorization: "Bearer local-session-token", "Content-Type": "application/json" },
+      body: JSON.stringify({ business_id: businessId, plan: "pro" }),
+    }));
+
+    expect(response.status).toBe(fixture.status);
+    expect(await response.json()).toEqual({ error: fixture.code });
+    expect(getUser).toHaveBeenCalledExactlyOnceWith("local-session-token");
+    expect(from).toHaveBeenCalledExactlyOnceWith("businesses");
+    expect(filter).toHaveBeenCalledExactlyOnceWith("id", businessId);
+    expect(readOwner).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+  });
+});
+
 const recordedStripeSubscription = {
   provider: "stripe", provider_subscription_id: "sub_existing", provider_customer_id: "cus_existing",
 };
