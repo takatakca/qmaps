@@ -14,6 +14,7 @@ import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, decideClaim, readClaim, submitClaim } from "./claims.mjs";
+import { decideWaitlist, ownerWaitlist, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
   account,
   ApiError,
@@ -37,6 +38,7 @@ const placeRoute = new RegExp(
   "i",
 );
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
+const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
 const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")/(approve|reject))?$",
   "i",
@@ -208,6 +210,18 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  const waitlist = ownerWaitlistRoute.exec(path);
+  if (waitlist && (waitlist[2] ? method === "PATCH" : method === "GET")) {
+    const viewer = requireUser(id);
+    res.setHeader("Cache-Control", "private, no-store");
+    checkExpectedAccount(url.searchParams, viewer);
+    if (!waitlist[2]) {
+      const cursor = waitlistCursor(url.searchParams);
+      return reply(res, 200, await scoped(viewer, db => ownerWaitlist(db, waitlist[1], viewer, cursor), { readOnly: true }));
+    }
+    const transition = waitlistTransition(await body(req));
+    return reply(res, 200, await scoped(viewer, db => decideWaitlist(db, waitlist[1], viewer, waitlist[2], transition)));
+  }
   const placeClaim = placeClaimRoute.exec(path);
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
@@ -520,7 +534,7 @@ async function route(req, res) {
       (
         await scoped(id, (db) =>
           db.query(
-            "SELECT id,name,city FROM public.businesses WHERE owner_user_id=$1 ORDER BY name",
+            "SELECT id,name,city,true AS waitlist_queue_available FROM public.businesses WHERE owner_user_id=$1 ORDER BY name",
             [id],
           ),
         )

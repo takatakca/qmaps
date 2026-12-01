@@ -10,6 +10,7 @@ import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink";
+import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistForm from "@/components/account/OwnedWaitlistForm";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -159,7 +160,13 @@ const nativePlaceId = (value: unknown) => typeof value === "string" && /^[0-9a-f
   ? value.toLowerCase() : null;
 const merchantPlaceQuery = (account: string) => ({
   queryKey: ["qmaps-owned-places", account, "merchant"] as const,
-  queryFn: () => ownedApi<QmapsPlace[]>("me/places?" + new URLSearchParams({ account })),
+  queryFn: async () => {
+    const places = await ownedApi<QmapsPlace[]>("me/places?" + new URLSearchParams({ account }));
+    if (!Array.isArray(places) || places.some(place => !place || typeof place.id !== "string"))
+      throw new Error("Impossible de vérifier vos commerces.");
+    return places;
+  },
+  staleTime: 0,
   retry: false as const,
 });
 
@@ -229,6 +236,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     return new FormData(event.currentTarget);
   };
   const selectedExampleTitle = selected && exampleListingTitle(selected);
+  const waitlistQueueAvailable = tab === "merchant" && selected && list.isSuccess && list.isFetchedAfterMount &&
+    list.data.find(place => place.id === selected.id)?.waitlist_queue_available === true;
   const draftKey = tab === "merchant" && selected && !selectedExampleTitle ? postDraftKey(user.id, selected.id) : null;
   const storedDraft = draftKey ? readPostDraft(draftKey) : null;
   const reviewMode = reviewEntry && tab === "catalogue";
@@ -279,6 +288,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           {selected.description && <p>{selected.description}</p>}
           {tab === "merchant" && !selectedExampleTitle &&
             <OwnedPublicListingLink place={selected.id} viewer={user.id} />}
+          {waitlistQueueAvailable && !selectedExampleTitle &&
+            <OwnedWaitlistQueue place={selected.id} viewer={user.id} />}
           {tab === "merchant" && !selectedExampleTitle && (
             <OwnedPlaceProfile
               key={`${user.id}:${selected.id}`}
