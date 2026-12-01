@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Loader2, Check, X } from "lucide-react";
-import { buildAdminAuditLogPayload } from "@/lib/adminAudit";
 import { OWNER_TRANSFER_STATUS_LABELS, type OwnerTransferStatus } from "@/lib/ownerTransfers";
 
 interface TransferRow {
@@ -32,71 +31,73 @@ const AdminOwnerTransfers = () => {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [working, setWorking] = useState<string | null>(null);
 
-  const load = async () => {
-    setLoading(true);
-    let q = supabase
-      .from("business_owner_transfer_requests")
-      .select("*, business:business_id(name,city)")
-      .order("created_at", { ascending: false })
-      .limit(100);
-    if (filter !== "all") q = q.eq("status", filter);
-    const { data } = await q;
-    setRows((data ?? []) as unknown as TransferRow[]);
-    setLoading(false);
-  };
+  const [readFailed, setReadFailed] = useState(false);
+  const readTicket = useRef(0);
+  const writing = useRef(false);
+  const invalidateReads = useCallback(() => { readTicket.current++; }, []);
 
-  useEffect(() => { void load(); }, [filter]);
+  const load = useCallback(async () => {
+    const ticket = ++readTicket.current;
+    setLoading(true);
+    setReadFailed(false);
+    try {
+      let query = supabase.from("business_owner_transfer_requests")
+        .select("id,business_id,claim_request_id,current_owner_user_id,requested_owner_user_id,status,reason,admin_note,created_at")
+        .order("created_at", { ascending: false }).limit(100);
+      if (filter !== "all") query = query.eq("status", filter);
+      const { data, error } = await query;
+      if (error || !data) throw new Error("Transfer list unavailable");
+      if (readTicket.current !== ticket) return;
+      const transfers = data as TransferRow[];
+      const ids = [...new Set(transfers.map(row => row.business_id))];
+      // The transfer table has no PostgREST relationship to businesses.
+      const { data: businesses, error: businessError } = ids.length
+        ? await supabase.from("businesses").select("id,name,city").in("id", ids)
+        : { data: [], error: null };
+      if (businessError || !businesses) throw new Error("Transfer businesses unavailable");
+      const byId = new Map<string, NonNullable<TransferRow["business"]>>();
+      for (const row of businesses) byId.set(row.id, { name: row.name, city: row.city });
+      if (readTicket.current === ticket) {
+        setRows(transfers.map(row => ({ ...row, business: byId.get(row.business_id) ?? null })));
+      }
+    } catch {
+      if (readTicket.current === ticket) setReadFailed(true);
+    } finally {
+      if (readTicket.current === ticket) setLoading(false);
+    }
+  }, [filter]);
+
+  useEffect(() => {
+    void load();
+    return invalidateReads;
+  }, [load, invalidateReads]);
 
   const decide = async (row: TransferRow, decision: "approved" | "rejected") => {
-    if (!user) return;
-    if (!confirm(decision === "approved" ? "Approuver le transfert?" : "Rejeter le transfert?")) return;
+    if (!user || writing.current || !confirm(decision === "approved" ? "Approuver le transfert?" : "Rejeter le transfert?")) return;
+    writing.current = true;
     setWorking(row.id);
     const adminNote = (notes[row.id] ?? row.admin_note ?? "").trim() || null;
-
-    const { error } = await supabase
-      .from("business_owner_transfer_requests")
-      .update({
-        status: decision,
-        admin_note: adminNote,
-        reviewed_by: user.id,
-        reviewed_at: new Date().toISOString(),
-      })
-      .eq("id", row.id);
-
-    if (error) {
-      setWorking(null);
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-      return;
-    }
-
-    if (decision === "approved") {
-      const { error: bizErr } = await supabase
-        .from("businesses")
-        .update({ owner_user_id: row.requested_owner_user_id, is_claimed: true })
-        .eq("id", row.business_id);
-      if (bizErr) {
-        toast({ title: "Avertissement", description: `Mise à jour commerce: ${bizErr.message}`, variant: "destructive" });
+    try {
+      const { data, error } = await supabase.rpc("qmaps_decide_owner_transfer", {
+        p_request: row.id, p_decision: decision, p_note: adminNote,
+      });
+      if (data === "stale" || error || data !== decision) {
+        toast({ title: "Décision non confirmée", description: data === "stale"
+          ? "La demande ou le propriétaire a changé. Vérifiez la file actualisée."
+          : error?.code === "PGRST202" ? "Le service de décision n’est pas encore disponible."
+            : "Vérifiez la file avant de réessayer.", variant: "destructive" });
+        await load();
+        return;
       }
+      toast({ title: decision === "approved" ? "Transfert approuvé" : "Transfert rejeté" });
+      await load();
+    } catch {
+      toast({ title: "Décision non confirmée", description: "Vérifiez la file avant de réessayer.", variant: "destructive" });
+      await load();
+    } finally {
+      writing.current = false;
+      setWorking(null);
     }
-
-    const action = decision === "approved" ? "owner_transfer_approved" : "owner_transfer_rejected";
-    const auditPayload = buildAdminAuditLogPayload({
-      adminUserId: user.id,
-      action,
-      targetType: "business_owner_transfer_request",
-      targetId: row.id,
-      metadata: {
-        business_id: row.business_id,
-        requested_owner_user_id: row.requested_owner_user_id,
-        previous_owner_user_id: row.current_owner_user_id,
-      },
-    });
-    const { error: auditErr } = await supabase.from("admin_audit_logs").insert(auditPayload);
-    if (auditErr) toast({ title: "Avertissement audit", description: auditErr.message, variant: "destructive" });
-
-    setWorking(null);
-    toast({ title: decision === "approved" ? "Transfert approuvé" : "Transfert rejeté" });
-    await load();
   };
 
   return (
@@ -105,6 +106,7 @@ const AdminOwnerTransfers = () => {
         {(["pending", "approved", "rejected", "all"] as const).map((f) => (
           <button
             key={f}
+            disabled={working !== null}
             onClick={() => setFilter(f)}
             className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
               filter === f ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground"
@@ -116,7 +118,12 @@ const AdminOwnerTransfers = () => {
       </div>
 
       {loading ? (
-        <p className="text-muted-foreground">Chargement...</p>
+        <p role="status" className="text-muted-foreground">Chargement…</p>
+      ) : readFailed ? (
+        <div className="space-y-2">
+          <p role="alert">Impossible de charger les demandes de transfert.</p>
+          <Button type="button" variant="outline" onClick={() => void load()}>Réessayer</Button>
+        </div>
       ) : rows.length === 0 ? (
         <p className="text-muted-foreground">Aucune demande.</p>
       ) : (
@@ -152,11 +159,11 @@ const AdminOwnerTransfers = () => {
                     maxLength={500}
                   />
                   <div className="flex justify-end gap-2">
-                    <Button size="sm" variant="outline" onClick={() => decide(row, "rejected")} disabled={working === row.id}>
+                    <Button size="sm" variant="outline" onClick={() => decide(row, "rejected")} disabled={working !== null}>
                       {working === row.id ? <Loader2 size={12} className="animate-spin mr-1" /> : <X size={12} className="mr-1" />}
                       Rejeter
                     </Button>
-                    <Button size="sm" onClick={() => decide(row, "approved")} disabled={working === row.id}>
+                    <Button size="sm" onClick={() => decide(row, "approved")} disabled={working !== null}>
                       {working === row.id ? <Loader2 size={12} className="animate-spin mr-1" /> : <Check size={12} className="mr-1" />}
                       Approuver
                     </Button>

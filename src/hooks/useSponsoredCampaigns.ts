@@ -39,6 +39,10 @@ type SponsoredDraftInput = {
 /** Persist an unsubmitted campaign using the authenticated, RLS-scoped client. */
 export async function createSponsoredCampaignDraft(params: SponsoredDraftInput, expectedOwnerId?: string) {
   if (!isSponsoredDraftPlacement(params.placement)) throw new Error("unsupported_sponsored_placement");
+  if (params.placement === "home" && (params.target_city || params.target_category_id)) {
+    // The homepage has no verified city or category context.
+    throw new Error("unsupported_sponsored_targeting");
+  }
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user || (expectedOwnerId != null && user.id !== expectedOwnerId)) {
     throw new Error("not_authenticated");
@@ -165,54 +169,65 @@ export interface ApprovedSponsoredListing extends SponsoredCampaign {
   } | null;
 }
 
+const noSponsoredListings: ApprovedSponsoredListing[] = [];
+
 export const useApprovedSponsoredListings = (params: {
   placement: SponsoredPlacement;
   city?: string | null;
   categoryId?: string | null;
   limit?: number;
 }) => {
-  const { placement, city, categoryId, limit = 3 } = params;
-  const [listings, setListings] = useState<ApprovedSponsoredListing[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { placement, limit = 3 } = params;
+  const city = params.city?.trim() || null;
+  const categoryId = params.categoryId?.trim() || null;
+  const scope = JSON.stringify([placement, city, categoryId, limit]);
+  const [result, setResult] = useState<{ scope: string; listings: ApprovedSponsoredListing[] } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
-      setLoading(true);
-      let query = supabase
-        .from("sponsored_campaigns")
-        .select(
-          `*, business:businesses(id, name, image_url, avg_rating, reviews_count, city, address)`,
-        )
-        .eq("status", "approved")
-        .in("placement", [placement, "all"])
-        .limit(limit);
+      try {
+        let query = supabase
+          .from("sponsored_campaigns")
+          .select(
+            `*, business:businesses(id, name, image_url, avg_rating, reviews_count, city, address)`,
+          )
+          .eq("status", "approved")
+          .in("placement", [placement, "all"])
+          .limit(limit);
 
-      if (city) query = query.or(`target_city.is.null,target_city.eq.${city}`);
-      if (categoryId)
-        query = query.or(
-          `target_category_id.is.null,target_category_id.eq.${categoryId}`,
-        );
+        // A page without a local context may display only untargeted campaigns.
+        query = city ? query.or(`target_city.is.null,target_city.eq.${city}`) : query.is("target_city", null);
+        query = categoryId
+          ? query.or(`target_category_id.is.null,target_category_id.eq.${categoryId}`)
+          : query.is("target_category_id", null);
 
-      const { data } = await query;
-      if (cancelled) return;
-      const now = new Date();
-      const filtered = (data ?? []).flatMap((row) => {
-        if (!isSponsoredStatus(row.status) || !isSponsoredPlacement(row.placement) || !row.business) return [];
-        if (row.starts_at && new Date(row.starts_at) > now) return [];
-        if (row.ends_at && new Date(row.ends_at) < now) return [];
-        return [{ ...row, status: row.status, placement: row.placement, business: row.business }];
-      });
-      setListings(filtered);
-      setLoading(false);
+        const { data, error } = await query;
+        if (cancelled) return;
+        const now = new Date();
+        const listings = error ? [] : (data ?? []).flatMap((row) => {
+          if (row.status !== "approved" || !isSponsoredPlacement(row.placement) || !row.business) return [];
+          if (row.placement !== placement && row.placement !== "all") return [];
+          if ((row.target_city != null && row.target_city !== city)
+            || (row.target_category_id != null && row.target_category_id !== categoryId)) return [];
+          if (row.starts_at && new Date(row.starts_at) > now) return [];
+          if (row.ends_at && new Date(row.ends_at) < now) return [];
+          return [{ ...row, status: row.status as SponsoredStatus, placement: row.placement, business: row.business }];
+        });
+        setResult({ scope, listings });
+      } catch {
+        if (!cancelled) setResult({ scope, listings: noSponsoredListings });
+      }
     };
-    run();
+    void run();
     return () => {
       cancelled = true;
     };
-  }, [placement, city, categoryId, limit]);
+  }, [placement, city, categoryId, limit, scope]);
 
-  return { listings, loading };
+  // Do not render or count impressions from the previous page on the new slot.
+  const current = result?.scope === scope ? result : null;
+  return { listings: current?.listings ?? noSponsoredListings, loading: !current };
 };
 
 export type SponsoredMetricsRange = "7d" | "30d" | "all";

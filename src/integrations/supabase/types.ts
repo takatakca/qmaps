@@ -2121,6 +2121,10 @@ export type Database = {
       }
     }
     Functions: {
+      qmaps_decide_owner_transfer: {
+        Args: { p_request: string; p_decision: string; p_note?: string }
+        Returns: string
+      }
       _postgis_deprecate: {
         Args: { newname: string; oldname: string; version: string }
         Returns: undefined

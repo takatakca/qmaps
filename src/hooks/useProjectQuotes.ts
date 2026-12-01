@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { trackBusinessEvent } from "@/lib/analytics";
@@ -33,6 +34,8 @@ export interface CreateQuoteInput {
 }
 
 const REFRESH_EVENT = "qmaps:project-quotes-updated";
+const noQuotes: ProjectQuote[] = [];
+const loadError = "Impossible de charger les devis.";
 
 /**
  * Reads/writes quotes attached to a single project request.
@@ -40,35 +43,33 @@ const REFRESH_EVENT = "qmaps:project-quotes-updated";
  */
 export const useProjectQuotes = (projectRequestId?: string) => {
   const { user } = useAuth();
-  const [quotes, setQuotes] = useState<ProjectQuote[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchQuotes = useCallback(async () => {
-    if (!projectRequestId) {
-      setQuotes([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const { data, error } = await supabase
-      .from("project_quotes")
-      .select("*")
-      .eq("project_request_id", projectRequestId)
-      .order("created_at", { ascending: false });
-    if (error) {
-      setError(error.message);
-      setQuotes([]);
-    } else {
-      setQuotes((data ?? []) as unknown as ProjectQuote[]);
-      setError(null);
-    }
-    setLoading(false);
-  }, [projectRequestId]);
+  const viewer = user?.id;
+  const enabled = Boolean(viewer && projectRequestId);
+  const query = useQuery({
+    queryKey: ["classic-project-quotes", viewer, projectRequestId],
+    enabled,
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase
+        .from("project_quotes")
+        .select("*")
+        .eq("project_request_id", projectRequestId!)
+        .order("created_at", { ascending: false })
+        .abortSignal(signal);
+      if (error || !Array.isArray(data) || data.some(quote => quote.project_request_id !== projectRequestId)) {
+        throw new Error(loadError);
+      }
+      return data as ProjectQuote[];
+    },
+  });
+  const { refetch } = query;
+  const fetchQuotes = useCallback(() => {
+    if (enabled) return refetch({ cancelRefetch: false });
+  }, [enabled, refetch]);
 
   useEffect(() => {
-    fetchQuotes();
-    const handler = () => fetchQuotes();
+    const handler = () => { void fetchQuotes(); };
     window.addEventListener(REFRESH_EVENT, handler);
     return () => window.removeEventListener(REFRESH_EVENT, handler);
   }, [fetchQuotes]);
@@ -102,16 +103,16 @@ export const useProjectQuotes = (projectRequestId?: string) => {
     return { error: error?.message ?? null };
   }, []);
 
-  const fetchQuoteMessages = useCallback(async (quoteId: string) => {
+  const fetchQuoteMessages = useCallback(async (quoteId: string, signal: AbortSignal) => {
     const { data, error } = await supabase
       .from("project_quote_messages")
       .select("*")
       .eq("quote_id", quoteId)
-      .order("created_at", { ascending: true });
-    return {
-      data: ((data ?? []) as unknown) as ProjectQuoteMessage[],
-      error: error?.message ?? null,
-    };
+      .order("created_at", { ascending: true }).abortSignal(signal);
+    if (error || !Array.isArray(data)) {
+      return { data: [], error: "Impossible de charger la discussion." };
+    }
+    return { data: data as ProjectQuoteMessage[], error: null };
   }, []);
 
   const sendQuoteMessage = useCallback(
@@ -131,9 +132,9 @@ export const useProjectQuotes = (projectRequestId?: string) => {
   );
 
   return {
-    quotes,
-    loading,
-    error,
+    quotes: !query.isError ? query.data ?? noQuotes : noQuotes,
+    loading: enabled && (query.isPending || query.isFetching),
+    error: query.isError ? loadError : null,
     refresh: fetchQuotes,
     createQuote,
     updateQuoteStatus,
