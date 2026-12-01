@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +12,13 @@ type Draft = ProfileFields & { baseline: ProfileFields };
 const fields = (profile: OwnedProfile): ProfileFields => ({ name: profile.name, description: profile.description ?? "" });
 const sameFields = (a: ProfileFields, b: ProfileFields) => a.name === b.name && a.description === b.description;
 
+function verifiedProfile(value: unknown, place: string): OwnedProfile | null {
+  if (!value || typeof value !== "object" || !("id" in value) || value.id !== place
+    || !("name" in value) || typeof value.name !== "string" || !value.name.trim()
+    || !("description" in value) || (value.description !== null && typeof value.description !== "string")) return null;
+  return { id: value.id, name: value.name, description: typeof value.description === "string" ? value.description : null };
+}
+
 function ProfileEditor({ profile, refreshing, failedRefresh, retry, save }: {
   profile: OwnedProfile;
   refreshing: boolean;
@@ -22,6 +29,7 @@ function ProfileEditor({ profile, refreshing, failedRefresh, retry, save }: {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
   const current = fields(profile);
   const { name, description } = draft ?? current;
   const changes = { name: name.trim(), description: description.trim() };
@@ -35,7 +43,8 @@ function ProfileEditor({ profile, refreshing, failedRefresh, retry, save }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSave) return;
+    if (!canSave || saving.current) return;
+    saving.current = true;
     setBusy(true);
     setStatus(null);
     try {
@@ -45,6 +54,7 @@ function ProfileEditor({ profile, refreshing, failedRefresh, retry, save }: {
     } catch (error) {
       setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -86,17 +96,27 @@ export default function OwnedPlaceProfile({ place, viewer, onSave }: {
   const queryKey = ["qmaps-owned-place-profile", viewer, place] as const;
   const result = useQuery({
     queryKey,
-    queryFn: ({ signal }) => ownedApi<OwnedProfile>(endpoint, "GET", undefined, signal),
+    queryFn: async ({ signal }) => {
+      const profile = verifiedProfile(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+      if (!profile) throw new Error("Profil non confirmé.");
+      return profile;
+    },
     retry: false,
     gcTime: 0,
   });
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
   if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement de la fiche à modifier…</p>;
-  if (!result.data || denied) return <p role="alert">Impossible de charger le formulaire de modification.</p>;
+  if (!result.data || denied) return <div className="space-y-2">
+    <p role="alert">Impossible de charger le formulaire de modification.</p>
+    {!denied && <Button type="button" variant="outline" disabled={result.isFetching}
+      onClick={() => void result.refetch()}>Réessayer</Button>}
+  </div>;
   return <ProfileEditor key={`${viewer}:${place}`} profile={result.data} refreshing={result.isFetching}
     failedRefresh={result.isError} retry={() => void result.refetch()} save={async changes => {
-      const updated = await ownedApi<OwnedProfile>(endpoint, "PUT", changes);
+      const updated = verifiedProfile(await ownedApi<unknown>(endpoint, "PUT", changes), place);
+      if (!updated || !sameFields(fields(updated), changes))
+        throw new Error("Les modifications n’ont pas été confirmées. Votre brouillon est conservé.");
       // A GET started during the save must not replace the freshly saved values.
       await cache.cancelQueries({ queryKey, exact: true });
       cache.setQueryData(queryKey, updated);

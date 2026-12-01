@@ -19,11 +19,11 @@ let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient;
 
-async function mount(onSave?: Parameters<typeof OwnedPlaceProfile>[0]["onSave"]) {
+async function mount(onSave?: Parameters<typeof OwnedPlaceProfile>[0]["onSave"], expectForm = true) {
   await act(async () => root.render(<QueryClientProvider client={client}>
     <OwnedPlaceProfile place={place} viewer={viewer} onSave={onSave} />
   </QueryClientProvider>));
-  await vi.waitFor(() => expect(host.querySelector("form")).not.toBeNull());
+  if (expectForm) await vi.waitFor(() => expect(host.querySelector("form")).not.toBeNull());
 }
 
 beforeEach(() => {
@@ -63,6 +63,57 @@ describe("édition dans Mon commerce", () => {
     expect(api).toHaveBeenNthCalledWith(1, endpoint, "GET", undefined, expect.any(AbortSignal));
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", { name: saved.name, description: saved.description });
     expect(onSave).toHaveBeenCalledWith(saved);
+  });
+
+  it.each(["unavailable", "incorrect listing"])("retries the initial profile read when %s", async scenario => {
+    const profile = { id: place, name: "Marché", description: null };
+    if (scenario === "unavailable") api.mockRejectedValueOnce(new QmapsRequestError(503, "Service indisponible"));
+    else api.mockResolvedValueOnce({ ...profile, id: viewer, name: "Autre commerce" });
+    api.mockResolvedValueOnce(profile);
+    await mount(undefined, false);
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger le formulaire de modification."));
+    expect(host.querySelector("form")).toBeNull();
+
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+    expect(retry).toBeEnabled();
+    await act(async () => retry?.click());
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(profile.name));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "GET"]);
+  });
+
+  it.each([
+    undefined,
+    { id: viewer, name: "Nouvelle enseigne", description: null },
+    { id: place, name: "Ancienne enseigne", description: null },
+    { id: place, name: "Nouvelle enseigne" },
+  ])("keeps the local draft and cache unchanged on an unconfirmed write (%j)", async reply => {
+    const initial = { id: place, name: "Ancienne enseigne", description: null };
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(reply);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, "Nouvelle enseigne"));
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Les modifications n’ont pas été confirmées."));
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Nouvelle enseigne");
+    expect(onSave).not.toHaveBeenCalled();
+    expect(client.getQueryData(["qmaps-owned-place-profile", viewer, place])).toEqual(initial);
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+  });
+
+  it("does not repeat a PUT when two submits arrive before React renders", async () => {
+    let finish!: (profile: { id: string; name: string; description: null }) => void;
+    const writing = new Promise(resolve => { finish = resolve; });
+    const saved = { id: place, name: "Nouvelle enseigne", description: null };
+    api.mockResolvedValueOnce({ ...saved, name: "Marché" }).mockReturnValue(writing);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, saved.name));
+    const submit = () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => { submit(); submit(); });
+    await act(async () => finish(saved));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Fiche enregistrée."));
   });
 
   it("shows the newly verified profile when the merchant has not edited the form", async () => {

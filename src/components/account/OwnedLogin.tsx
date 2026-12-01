@@ -2,9 +2,11 @@ import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ownedApi } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 type Mode = "login" | "register" | "recover";
+type RecoveryReceipt = { code: string } | "unconfirmed";
+const recoveryCodePattern = /^[A-Za-z0-9_-]{43}$/;
 export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode = "login" }: {
   onReady: () => void;
   onRecoveryFlowChange?: (active: boolean) => void;
@@ -14,7 +16,7 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
   const [handle, setHandle] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
-  const [issued, setIssued] = useState("");
+  const [receipt, setReceipt] = useState<RecoveryReceipt | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -32,10 +34,10 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
     setBusy(true);
     setError("");
     const recoveryFlow = mode !== "login";
-    let awaitingAcknowledgement = false;
+    let recoveryScreenOpened = false;
     if (recoveryFlow) onRecoveryFlowChange?.(true);
     try {
-      const r = await ownedApi<{ recovery_code?: string }>(
+      const response = await ownedApi<{ recovery_code?: unknown } | undefined>(
         "accounts/" + mode,
         "POST",
         {
@@ -46,19 +48,45 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
       );
       setPassword("");
       setCode("");
-      if (r.recovery_code) {
-        setIssued(r.recovery_code);
-        awaitingAcknowledgement = true;
+      if (recoveryFlow) {
+        const recoveryCode = response?.recovery_code;
+        setReceipt(typeof recoveryCode === "string" && recoveryCodePattern.test(recoveryCode)
+          ? { code: recoveryCode } : "unconfirmed");
+        recoveryScreenOpened = true;
       } else onReady();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Connexion impossible");
+      // A lost or invalid reply can arrive after the password change was committed.
+      // Have the user verify their login before offering another recovery write.
+      const refused = e instanceof QmapsRequestError && e.status >= 400 && e.status < 500;
+      if (recoveryFlow && !refused) {
+        setPassword("");
+        setCode("");
+        setReceipt("unconfirmed");
+        recoveryScreenOpened = true;
+      } else setError(e instanceof QmapsRequestError ? e.message : "Connexion impossible");
     } finally {
-      if (recoveryFlow && !awaitingAcknowledgement) onRecoveryFlowChange?.(false);
+      if (recoveryFlow && !recoveryScreenOpened) onRecoveryFlowChange?.(false);
       pending.current = false;
       setBusy(false);
     }
   }
-  if (issued)
+  if (receipt === "unconfirmed") return (
+    <section className="space-y-4">
+      <h2 className="text-xl font-bold">Code de récupération non confirmé</h2>
+      <p role="alert">
+        Le code de récupération n’a pas été reçu. La demande a peut-être déjà abouti.
+        Essayez de vous connecter avec le mot de passe que vous venez de saisir avant de refaire la demande.
+      </p>
+      <Button type="button" onClick={() => {
+        setReceipt(null);
+        change("login");
+        onRecoveryFlowChange?.(false);
+      }}>
+        Retour à la connexion
+      </Button>
+    </section>
+  );
+  if (receipt)
     return (
       <section className="space-y-4">
         <h2 className="text-xl font-bold">
@@ -69,11 +97,11 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
           endroit privé.
         </p>
         <output className="block select-all break-all rounded-md border p-3 font-mono">
-          {issued}
+          {receipt.code}
         </output>
         <Button
           onClick={() => {
-            setIssued("");
+            setReceipt(null);
             onReady();
             onRecoveryFlowChange?.(false);
           }}
