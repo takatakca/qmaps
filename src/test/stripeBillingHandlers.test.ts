@@ -307,6 +307,18 @@ describe("Stripe webhook acknowledgement", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
+  it("forwards the verified Stripe incomplete_expired state distinctly from ordinary incomplete", async () => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    retrieve.mockResolvedValueOnce(subscription("incomplete_expired"));
+
+    expect((await deliver()).status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_subscription: expect.objectContaining({
+        status: "incomplete", raw_stripe_status: "incomplete_expired",
+      }),
+    }));
+  });
+
   it("does not accept a current subscription attached to another business", async () => {
     const { deliver, retrieve, rpc } = webhookFixture();
     retrieve.mockResolvedValueOnce({
@@ -462,7 +474,8 @@ describe("local Checkout to webhook handoff", () => {
       p_event_id: eventId, p_event_type: eventType, p_business_id: businessId, p_user_id: userId,
       p_metadata: { plan: "pro", raw_type: eventType },
       p_subscription: {
-        plan: "pro", status: "active", provider_customer_id: customerId, provider_subscription_id: subscriptionId,
+        plan: "pro", status: "active", raw_stripe_status: "active",
+        provider_customer_id: customerId, provider_subscription_id: subscriptionId,
         current_period_start: "2026-12-01T00:00:00.000Z", current_period_end: "2027-01-01T00:00:00.000Z",
         cancel_at_period_end: false,
       },
