@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
+import { Button } from "@/components/ui/button";
 import { publicContentUrl } from "@/lib/businessContent";
 import { loadPublicPlaceSection } from "@/lib/ownedApi";
 
@@ -34,26 +35,32 @@ export default function PublicPlacePosts({ id, credentials }: {
   credentials: BrowserReadCredentials;
 }) {
   const heading = useId();
-  const [result, setResult] = useState<Result | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{
+    id: string; credentials: BrowserReadCredentials; attempt: number; result: Result;
+  } | null>(null);
+  const result = loaded?.id === id && loaded.credentials === credentials && loaded.attempt === attempt
+    ? loaded.result : null;
 
   useEffect(() => {
     const request = new AbortController();
-    setResult(null);
+    const commit = (result: Result) => {
+      if (!request.signal.aborted) setLoaded({ id, credentials, attempt, result });
+    };
     loadPublicPlaceSection<unknown>(id, "posts", credentials, request.signal)
-      .then(value => {
-        if (!request.signal.aborted) setResult({ posts: publicPosts(value) });
-      })
-      .catch(() => {
-        if (!request.signal.aborted) setResult({ unavailable: true });
-      });
+      .then(value => commit({ posts: publicPosts(value) }))
+      .catch(() => commit({ unavailable: true }));
     return () => request.abort();
-  }, [id, credentials]);
+  }, [id, credentials, attempt]);
 
   if (!result) return null;
   if ("unavailable" in result) {
-    return <p role="status" className="text-sm text-muted-foreground">
-      Actualités du commerce indisponibles pour le moment.
-    </p>;
+    return <div className="space-y-2">
+      <p role="status" className="text-sm text-muted-foreground">Actualités du commerce indisponibles pour le moment.</p>
+      <Button type="button" size="sm" variant="outline" onClick={() => setAttempt(value => value + 1)}>
+        Réessayer les actualités
+      </Button>
+    </div>;
   }
   if (result.posts.length === 0) return null;
 

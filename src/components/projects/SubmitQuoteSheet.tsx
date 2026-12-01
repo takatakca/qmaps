@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useEffect, useState } from "react";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useProjectQuotes } from "@/hooks/useProjectQuotes";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { useEffect } from "react";
+import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/merchantSelection";
 
 interface MerchantBusiness {
   id: string;
@@ -25,29 +25,48 @@ interface Props {
   onSubmitted?: () => void;
 }
 
-const SubmitQuoteSheet = ({ open, onOpenChange, projectRequestId, onSubmitted }: Props) => {
+const SubmitQuoteSheet = (props: Props) => {
   const { user } = useAuth();
+  return <QuoteForm key={JSON.stringify([user?.id, props.projectRequestId])} {...props} ownerId={user?.id} />;
+};
+
+const QuoteForm = ({ open, onOpenChange, projectRequestId, onSubmitted, ownerId }: Props & { ownerId?: string }) => {
   const { toast } = useToast();
   const { createQuote } = useProjectQuotes(projectRequestId);
 
   const [businesses, setBusinesses] = useState<MerchantBusiness[]>([]);
   const [businessId, setBusinessId] = useState<string | undefined>();
+  const [catalogue, setCatalogue] = useState<"loading" | "unavailable" | "ready">("loading");
+  const [retry, setRetry] = useState(0);
   const [message, setMessage] = useState("");
   const [priceMin, setPriceMin] = useState("");
   const [priceMax, setPriceMax] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!user || !open) return;
-    supabase.from("businesses").select("id, name").eq("owner_user_id", user.id).then(({ data }) => {
-      const list = (data ?? []) as MerchantBusiness[];
-      setBusinesses(list);
-      if (list.length > 0 && !businessId) setBusinessId(list[0].id);
-    });
-  }, [user, open, businessId]);
+    if (!ownerId || !open) return;
+    setCatalogue("loading");
+    const request = new AbortController();
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from("businesses").select("id,name")
+          .eq("owner_user_id", ownerId).order("name").order("id").abortSignal(request.signal);
+        if (request.signal.aborted) return;
+        if (error || !Array.isArray(data)) throw new Error("Catalogue unavailable");
+        setBusinesses(data);
+        setBusinessId(previous => chooseMerchantBusiness(data, previous ?? getSavedMerchantBusinessId(ownerId))?.id);
+        setCatalogue("ready");
+      } catch {
+        if (!request.signal.aborted) setCatalogue("unavailable");
+      }
+    })();
+    return () => request.abort();
+  }, [ownerId, open, retry]);
+
+  const canSend = Boolean(ownerId && catalogue === "ready" && businessId && businesses.some(business => business.id === businessId));
 
   const handleSubmit = async () => {
-    if (!businessId) {
+    if (!canSend || !businessId || submitting) {
       toast({ title: "Choisissez une entreprise", variant: "destructive" });
       return;
     }
@@ -90,12 +109,15 @@ const SubmitQuoteSheet = ({ open, onOpenChange, projectRequestId, onSubmitted }:
       <SheetContent side="bottom" className="h-[80vh] overflow-y-auto">
         <SheetHeader>
           <SheetTitle>Envoyer un devis</SheetTitle>
+          <SheetDescription>Choisissez le commerce qui enverra l’offre.</SheetDescription>
         </SheetHeader>
 
         <div className="space-y-4 mt-4 pb-8">
           <div>
             <Label className="text-xs">Entreprise</Label>
-            <Select value={businessId} onValueChange={setBusinessId}>
+            <Select value={businessId ?? ""} disabled={!canSend || submitting} onValueChange={value => {
+              if (businesses.some(business => business.id === value)) setBusinessId(value);
+            }}>
               <SelectTrigger><SelectValue placeholder="Choisir" /></SelectTrigger>
               <SelectContent>
                 {businesses.map(b => (
@@ -104,6 +126,21 @@ const SubmitQuoteSheet = ({ open, onOpenChange, projectRequestId, onSubmitted }:
               </SelectContent>
             </Select>
           </div>
+          {!ownerId ? <p>Connectez-vous pour choisir votre commerce.</p> : catalogue === "loading" ? (
+            <p role="status" className="text-sm text-muted-foreground">Chargement de vos commerces…</p>
+          ) : catalogue === "unavailable" ? (
+            <div className="space-y-2">
+              <p role="alert">Impossible de charger vos commerces.</p>
+              <Button type="button" variant="outline" onClick={() => {
+                setCatalogue("loading");
+                setRetry(value => value + 1);
+              }}>Réessayer</Button>
+            </div>
+          ) : businesses.length === 0 && (
+            <p className="text-xs text-muted-foreground text-center">
+              Vous devez posséder une entreprise pour envoyer un devis.
+            </p>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -122,14 +159,9 @@ const SubmitQuoteSheet = ({ open, onOpenChange, projectRequestId, onSubmitted }:
               placeholder="Présentez votre offre..." />
           </div>
 
-          <Button onClick={handleSubmit} disabled={submitting || businesses.length === 0} className="w-full rounded-full">
+          <Button onClick={handleSubmit} disabled={submitting || !canSend} className="w-full rounded-full">
             {submitting ? "Envoi..." : "Envoyer le devis"}
           </Button>
-          {businesses.length === 0 && (
-            <p className="text-xs text-muted-foreground text-center">
-              Vous devez posséder une entreprise pour envoyer un devis.
-            </p>
-          )}
         </div>
       </SheetContent>
     </Sheet>
