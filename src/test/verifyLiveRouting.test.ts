@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { verifyApiRelease, verifyDirectoryPages, verifyLiveRouting } from "../../scripts/verify-live-routing.mjs";
+import { verifyApiRelease, verifyClaimRouting, verifyDirectoryPages, verifyLiveRouting } from "../../scripts/verify-live-routing.mjs";
 
 function apiResponse(url: string) {
   if (url.endsWith("/health")) return Response.json({ service: "QMAPS", database: "PostgreSQL" });
@@ -54,6 +54,41 @@ describe("QMAPS live routing smoke", () => {
     const results = await verifyLiveRouting(request);
     expect(results).toHaveLength(12);
     expect(results.filter(result => result.error)).toHaveLength(2);
+  });
+
+  describe("opt-in claim routes on the public domains", () => {
+    const place = "b1230000-0000-4000-a000-000000000001";
+
+    it("checks three protected routes on each public domain without a session or mutation", async () => {
+      const request = vi.fn(async (_url: string, options: RequestInit) => {
+        expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
+        expect(new Headers(options.headers).has("Authorization")).toBe(false);
+        expect(new Headers(options.headers).has("Cookie")).toBe(false);
+        return Response.json({ error: "Connexion requise" }, { status: 401 });
+      });
+      const expected = ["https://qmaps.ca", "https://www.qmaps.ca"].flatMap(origin => [
+        `${origin}/api/v1/browser/places/${place}/claim`,
+        `${origin}/api/v1/browser/places/${place}/profile`,
+        `${origin}/api/v1/browser/console/claims`,
+      ]);
+      expect(await verifyClaimRouting(place, request)).toEqual(expected.map(url => ({ url, error: null })));
+      expect(request).toHaveBeenCalledTimes(6);
+    });
+
+    it("reports missing routes instead of treating them as successful guest protection", async () => {
+      const request = vi.fn(async (url: string) => url.endsWith("/console/claims")
+        ? Response.json({ error: "Introuvable" }, { status: 404 }) : apiResponse(url));
+      const results = await verifyClaimRouting(place, request);
+      expect(results.filter(row => row.error).map(row => row.error))
+        .toEqual([expect.stringContaining("HTTP 404"), expect.stringContaining("HTTP 404")]);
+      expect(request).toHaveBeenCalledTimes(6);
+    });
+
+    it("rejects an invalid listing identifier before sending any request", async () => {
+      const request = vi.fn();
+      await expect(verifyClaimRouting("restaurant", request)).rejects.toThrow("UUID");
+      expect(request).not.toHaveBeenCalled();
+    });
   });
 
   describe("opt-in API revision proof", () => {

@@ -8,6 +8,8 @@ Le workflow indépendant PostgreSQL lance le même vérificateur sur une pile de
 
 Ce contrôle vérifie le comportement du code et du schéma. Il ne valide pas les comptes autorisés sur l’hébergement de production ni un paiement Stripe Sandbox.
 
+Avant de tester les revendications, utiliser le [contrôle anonyme des routes](launch-evidence.md#contrôle-reproductible-des-routes-de-revendication). Il distingue une route qui refuse l’invité (`401`) d’une route absente de l’API servie (`404`).
+
 ## Vérifier un rôle séparément
 
 Le parcours client en production est [déjà documenté](https://github.com/takatakca/qmaps/issues/6#issuecomment-7208896100). Les deux modes ci-dessous peuvent être exécutés indépendamment sans reprendre ce parcours. Ils ne font aucune écriture métier. Ils ouvrent et ferment seulement les sessions du compte dédié.

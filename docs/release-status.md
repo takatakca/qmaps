@@ -1,6 +1,6 @@
 # QMAPS — Release Status (stakeholder-facing)
 
-_Last reviewed: 2026-11-27_
+_Last reviewed: 2026-12-01_
 
 This document is the **single page to share with non-technical
 stakeholders** (founders, ops, partners) when reporting where the
@@ -9,6 +9,8 @@ release stands. A machine-generated snapshot of the same shape lives in
 to refresh it).
 
 ---
+
+For the counted launch checklist and the exact distinction between production and test evidence, see [Launch evidence](./launch-evidence.md).
 
 ## 1. Current release-candidate status
 
@@ -39,15 +41,15 @@ For the launch owner handoff pack and final sign-off form, see:
 - [`docs/release-archive-index.md`](./release-archive-index.md)
 - [`docs/release-artifact-process.md`](./release-artifact-process.md)
 
-## 3. Manual launch blockers
+## 3. Outstanding launch evidence
 
-- [ ] Confirm the deployed web and API SHA separately and verify pagination on the [existing Coolify deployment](DEPLOYMENT.md).
+- [ ] Confirm the serving API has the current launch routes and verify the database migrations and media on that release. The [launch evidence](./launch-evidence.md) records the separate web and API SHAs, directory pagination, and the current claim-route failures.
 - [ ] Exercise the [authorized customer, merchant and admin accounts](verification-authentifiee-qmaps.md).
 - [ ] Confirm Checkout and webhook behavior in [Stripe Sandbox in staging](preproduction-verification-stripe-sandbox.md). No real payment.
 - [x] The four official support, privacy, abuse and business mailboxes at `qmaps.ca` received mail in Roundcube on 2026-11-28. [Receipt evidence in issue #41](https://github.com/takatakca/qmaps/issues/41#issuecomment-7238904700)
 - [ ] Confirm ongoing mailbox monitoring and the human response-time SLA. The receipt check did not verify human replies or response times.
 - [ ] `docs/mobile-qa-checklist.md` walked on real iOS + Android
-- [ ] Owner sign-off in `docs/app-store-readiness.md`
+- [ ] [Owner sign-off](./final-owner-signoff.md) after the launch evidence is complete.
 
 ## 4. Key URLs and routes
 

@@ -25,6 +25,7 @@ bun run go:no-go:report   # writes JSON to docs/go-no-go-report.generated.json
 
 | Purpose | Path |
 |---------|------|
+| Counted release evidence and remaining work | [Launch evidence](./launch-evidence.md) |
 | Current deployment and rollback | [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md#procédure-actuelle--coolify) |
 | Go / No-Go command guide | [`docs/go-no-go.md`](./go-no-go.md) |
 | Release status (stakeholder) | [`docs/release-status.md`](./release-status.md) |

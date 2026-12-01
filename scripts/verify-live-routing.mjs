@@ -1,10 +1,10 @@
 import { pathToFileURL } from "node:url";
 
-const origins = [
+const publicOrigins = [
   "https://qmaps.ca",
   "https://www.qmaps.ca",
-  "https://qmaps.takatak.ca",
 ];
+const origins = [...publicOrigins, "https://qmaps.takatak.ca"];
 const needsSession = (body) => body?.error === "Connexion requise";
 const checks = [
   {
@@ -25,6 +25,8 @@ const checks = [
 async function readJson(url, status, request) {
   try {
     const response = await request(url, {
+      method: "GET",
+      credentials: "omit",
       redirect: "manual",
       signal: AbortSignal.timeout(8000),
       headers: { Accept: "application/json", "Cache-Control": "no-cache" },
@@ -62,6 +64,23 @@ const pageMatches = (body) => Array.isArray(body?.items) && body.items.length > 
   body.items.length <= smokePageSize && body.items.every(row => typeof row?.id === "string" &&
     idShape.test(row.id) && inMontreal(row.city)) &&
   (body.next === null || opaqueCursor(body.next));
+
+function requireListingId(placeId) {
+  if (typeof placeId !== "string" || !idShape.test(placeId))
+    throw new TypeError("Un UUID complet de fiche publique est requis pour vérifier les revendications.");
+}
+
+// Only proves that the deployed QMAPS browser routes exist and refuse guests.
+// A protected route is not an authenticated claim, edit, or moderation receipt.
+export async function verifyClaimRouting(placeId, request = fetch) {
+  requireListingId(placeId);
+  const place = "/api/v1/browser/places/" + placeId;
+  const paths = [place + "/claim", place + "/profile", "/api/v1/browser/console/claims"];
+  return Promise.all(publicOrigins.flatMap(origin => paths.map(async path => {
+    const url = origin + path;
+    return { url, error: await verify(url, { status: 401, matches: needsSession }, request) };
+  })));
+}
 
 // This stricter opt-in check never treats the legacy catalogue as evidence
 // that pagination is deployed. Montréal currently has more than 12 listings.
@@ -111,18 +130,22 @@ export async function verifyApiRelease(expectedSha, request = fetch) {
 async function runCli(args) {
   let pages = false;
   let sha;
+  let claimPlace;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--directory-pages" && !pages) pages = true;
     else if (args[i] === "--api-sha" && sha === undefined) sha = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA]");
+    else if (args[i] === "--claim-routes" && claimPlace === undefined) claimPlace = args[++i] ?? "";
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--claim-routes UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
     throw new TypeError("Un SHA Git API complet de 40 caractères hexadécimaux minuscules est requis.");
+  if (claimPlace !== undefined) requireListingId(claimPlace);
   return (await Promise.all([
     verifyLiveRouting(),
     pages ? verifyDirectoryPages() : [],
     sha === undefined ? [] : verifyApiRelease(sha),
+    claimPlace === undefined ? [] : verifyClaimRouting(claimPlace),
   ])).flat();
 }
 
