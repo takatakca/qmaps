@@ -12,10 +12,15 @@ for (const target of [origin, db]) {
 const apiKey = config.ANON_KEY || config.PUBLISHABLE_KEY;
 assert.ok(apiKey, "Missing public key for the local stack");
 
-async function request(path, { method = "GET", session, body, expected = 200 } = {}) {
+async function request(path, { method = "GET", session, body, expected = 200, single = false } = {}) {
+  const endpoint = new URL(path, origin);
+  assert.equal(endpoint.origin, origin.origin, "This smoke test only talks to the disposable API");
   const headers = { apikey: apiKey, "Content-Type": "application/json", Prefer: "return=representation" };
+  if (single) headers.Accept = "application/vnd.pgrst.object+json";
   if (session) headers.Authorization = "Bearer " + session.access_token;
-  const response = await fetch(new URL(path, origin), { method, headers, body: JSON.stringify(body) });
+  const response = await fetch(endpoint, {
+    method, headers, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(10_000),
+  });
   assert.equal(response.status, expected, method + " " + path);
   return response.json();
 }
@@ -34,10 +39,10 @@ const secondOwner = await signInNewUser();
 const customer = await signInNewUser();
 const business = randomUUID();
 const otherBusiness = randomUUID();
-// The fixture assigns existing Auth identities to two active listings. All journey writes use their sessions.
+// The fixture assigns existing Auth identities to two active, claimed listings. All journey writes use their sessions.
 execFileSync("psql", [db.href, "-X", "-v", "ON_ERROR_STOP=1", "-v", "business=" + business,
   "-v", "second=" + otherBusiness, "-v", "owner=" + owner.user.id, "-v", "other=" + secondOwner.user.id], {
-  input: "insert into public.businesses(id,name,address,owner_user_id,is_active) values (:'business','Restaurant de test','Rue Test',:'owner',true),(:'second','Autre restaurant','Rue Test',:'other',true);",
+  input: "insert into public.businesses(id,name,address,owner_user_id,is_active,is_claimed) values (:'business','Restaurant de test','Rue Test',:'owner',true,true),(:'second','Autre restaurant','Rue Test',:'other',true,true);",
 });
 console.log("Passed account creation and password sign-in for three local users");
 
@@ -86,3 +91,72 @@ await request(collectionPath, { method: "PATCH", session: customer, body: { is_p
 assert.equal((await request(summaryPath))[0].preview[0].businesses.name, "Restaurant de test");
 assert.deepEqual(await request(table + "bookmarks?user_id=eq." + customer.user.id, { session: secondOwner }), []);
 console.log("Passed saved listing, private collection isolation, public preview and exact count");
+
+// Classic sponsored moderation uses the same Data API representations as the web.
+// Only the administrator role is assigned by the fixture; all campaign writes use real Auth sessions.
+const moderator = await signInNewUser();
+execFileSync("psql", [db.href, "-X", "-v", "ON_ERROR_STOP=1", "-v", "moderator=" + moderator.user.id], {
+  input: "insert into public.user_roles(user_id,role) values (:'moderator','admin');",
+});
+
+const campaigns = table + "sponsored_campaigns";
+const campaignPath = params => campaigns + "?" + new URLSearchParams(params);
+const title = "Annonce Classic de recette";
+const draft = await request(campaignPath({ select: "id,business_id,user_id,status" }), {
+  method: "POST", expected: 201, session: owner, single: true,
+  body: { business_id: business, user_id: owner.user.id, placement: "home", status: "draft", headline: title },
+});
+assert.match(draft.id, /^[0-9a-f-]{36}$/i);
+assert.deepEqual(draft, { id: draft.id, business_id: business, user_id: owner.user.id, status: "draft" });
+const byCampaign = { id: "eq." + draft.id };
+const publicCampaign = campaignPath({
+  ...byCampaign,
+  select: "*,business:businesses!inner(id,name,image_url,avg_rating,reviews_count,city,address)",
+  status: "eq.approved", placement: "in.(home,all)", "business.is_active": "eq.true",
+  target_city: "is.null", target_category_id: "is.null", limit: "3",
+});
+assert.deepEqual(await request(campaignPath(byCampaign)), []);
+assert.deepEqual(await request(publicCampaign), []);
+
+assert.deepEqual(await request(campaignPath({
+  ...byCampaign, business_id: "eq." + business, placement: "eq.home", status: "eq.draft", select: "id",
+}), { method: "PATCH", session: owner, single: true, body: { status: "pending_review" } }), { id: draft.id });
+assert.deepEqual(await request(campaignPath(byCampaign), { session: secondOwner }), []);
+assert.deepEqual(await request(campaignPath(byCampaign)), []);
+assert.deepEqual(await request(publicCampaign), []);
+
+function readModeration(status) {
+  return request(campaignPath({
+    ...byCampaign, status: "eq." + status,
+    select: "id,business_id,status,updated_at,business:businesses(id,is_active,is_claimed)",
+  }), { session: moderator, single: true });
+}
+
+async function moderate(row, status, adminNote) {
+  assert.equal(row.id, draft.id);
+  assert.equal(row.business_id, business);
+  assert.deepEqual(row.business, { id: business, is_active: true, is_claimed: true });
+  assert.ok(typeof row.updated_at === "string" && row.updated_at.length > 0);
+  const receipt = await request(campaignPath({
+    id: "eq." + row.id, status: "eq." + row.status, updated_at: "eq." + row.updated_at,
+    select: "id,status,reviewed_by,admin_note",
+  }), {
+    method: "PATCH", session: moderator, single: true,
+    body: { status, reviewed_by: moderator.user.id, reviewed_at: new Date().toISOString(), admin_note: adminNote },
+  });
+  assert.deepEqual(receipt, { id: draft.id, status, reviewed_by: moderator.user.id, admin_note: adminNote });
+}
+
+await moderate(await readModeration("pending_review"), "approved", "Recette Classic approuvée");
+const visible = await request(publicCampaign);
+assert.equal(visible.length, 1);
+assert.equal(visible[0].id, draft.id);
+assert.equal(visible[0].business.id, business);
+assert.equal(visible[0].headline, title);
+assert.equal(visible[0].daily_budget_cents, null);
+
+await moderate(await readModeration("approved"), "paused", "Recette Classic en pause");
+await readModeration("paused");
+assert.deepEqual(await request(publicCampaign), []);
+assert.deepEqual(await request(campaignPath(byCampaign)), []);
+console.log("Passed Classic sponsored draft, submission, approval, public eligibility and pause without payment");

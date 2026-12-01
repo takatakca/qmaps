@@ -43,10 +43,21 @@ interface Row {
   reviewed_at: string | null;
   reviewed_by: string | null;
   created_at: string;
-  business: { id: string; name: string; city: string } | null;
+  updated_at: string;
+  business: { id: string; name: string; city: string; is_active: boolean; is_claimed: boolean } | null;
 }
 
-const canApproveCampaign = (row: Row) => !!row.business && isSponsoredDraftPlacement(row.placement);
+function approvalBlock(row: Row): string | null {
+  if (!isSponsoredDraftPlacement(row.placement))
+    return "Cet emplacement historique n’est pas diffusé. L’approbation est indisponible.";
+  const business = row.business;
+  if (!business || business.id !== row.business_id || typeof business.is_active !== "boolean" || typeof business.is_claimed !== "boolean")
+    return "L’état de la fiche n’a pas été confirmé. L’approbation est indisponible.";
+  if (!business.is_active) return "Ce commerce est masqué. L’approbation est indisponible.";
+  if (!business.is_claimed) return "Ce commerce n’est pas revendiqué. L’approbation est indisponible.";
+  return null;
+}
+const hasRevision = (row: Row) => typeof row.updated_at === "string" && row.updated_at.length > 0;
 
 type CampaignFilter = SponsoredStatus | "all";
 type CampaignScope = { filter: CampaignFilter; attempt: number };
@@ -62,6 +73,8 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<CampaignRead | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [working, setWorking] = useState<string | null>(null);
+  const deciding = useRef(false);
   const active = useRef(false);
   const scope = useMemo<CampaignScope>(() => ({ filter, attempt }), [filter, attempt]);
   const current = read?.scope === scope ? read : null;
@@ -75,7 +88,7 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
     let cancelled = false;
     void (async () => {
       try {
-        let query = supabase.from("sponsored_campaigns").select(`*, business:businesses(id, name, city)`)
+        let query = supabase.from("sponsored_campaigns").select(`*, business:businesses(id, name, city, is_active, is_claimed)`)
           .order("created_at", { ascending: false }).limit(100);
         if (scope.filter !== "all") query = query.eq("status", scope.filter);
         const { data, error } = await query;
@@ -95,7 +108,7 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
   }, [scope]);
 
   const updateStatus = async (row: Row, status: SponsoredStatus) => {
-    if (status === "approved" && !canApproveCampaign(row)) return;
+    if (deciding.current || !hasRevision(row) || status === row.status || (status === "approved" && approvalBlock(row))) return;
     const { id } = row;
     const draftNote = notes[id];
     const rejectionNote = (draftNote ?? row.admin_note ?? "").trim();
@@ -119,23 +132,32 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
     };
     if (status === "rejected") patch.admin_note = rejectionNote;
     else if (draftNote) patch.admin_note = draftNote;
+    const expectedNote = patch.admin_note ?? row.admin_note ?? null;
+    deciding.current = true;
+    setWorking(row.id);
     try {
       const { data, error } = await supabase
         .from("sponsored_campaigns")
         .update(patch)
         .eq("id", id)
-        .select("id")
+        .eq("status", row.status)
+        .eq("updated_at", row.updated_at)
+        .select("id,status,reviewed_by,admin_note")
         .maybeSingle();
-      if (error) throw new Error(error.message);
-      if (!data) throw new Error("La campagne n’a pas été modifiée.");
-    } catch (error) {
+      if (error || data?.id !== id || data.status !== status || data.reviewed_by !== reviewer || data.admin_note !== expectedNote)
+        throw new Error("Décision non confirmée");
+    } catch {
       if (!active.current) return;
       toast({
-        title: "Impossible de modifier la campagne",
-        description: error instanceof Error ? error.message : "Veuillez réessayer.",
+        title: "Décision non confirmée",
+        description: "La liste est relue sans rejouer la décision. Votre note est conservée.",
         variant: "destructive",
       });
+      setAttempt(value => value + 1);
       return;
+    } finally {
+      deciding.current = false;
+      if (active.current) setWorking(null);
     }
     if (!active.current) return;
     toast({ title: `Campagne ${SPONSORED_STATUS_LABELS[status].toLowerCase()}` });
@@ -178,8 +200,10 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
           <p className="text-sm text-muted-foreground">Aucune campagne.</p>
         ) : (
           <div className="space-y-3">
-            {current.rows.map((r) => (
-              <div key={r.id} className="bg-card border border-border rounded-lg p-4">
+            {current.rows.map((r) => {
+              const blocked = approvalBlock(r);
+              const revisionKnown = hasRevision(r);
+              return <div key={r.id} aria-busy={working === r.id} className="bg-card border border-border rounded-lg p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-heading font-bold text-base">
@@ -200,11 +224,8 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
                         ? ` · Budget: ${(r.daily_budget_cents / 100).toFixed(2)} $/jour`
                         : ""}
                     </p>
-                    {!isSponsoredDraftPlacement(r.placement) && (
-                      <p className="text-xs text-muted-foreground mt-2">
-                        Cet emplacement historique n’est pas diffusé. L’approbation est indisponible.
-                      </p>
-                    )}
+                    {blocked && <p className="text-xs text-muted-foreground mt-2">{blocked}</p>}
+                    {!revisionKnown && <p className="text-xs text-muted-foreground mt-2">La version de la campagne n’est pas confirmée.</p>}
                     {r.description && (
                       <p className="text-sm mt-2">{r.description}</p>
                     )}
@@ -225,6 +246,7 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
                 <Textarea
                   className="mt-3"
                   placeholder="Note admin (optionnel)"
+                  disabled={working === r.id}
                   value={notes[r.id] ?? r.admin_note ?? ""}
                   onChange={(e) =>
                     setNotes({ ...notes, [r.id]: e.target.value })
@@ -236,7 +258,7 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
                   <Button
                     size="sm"
                     onClick={() => updateStatus(r, "approved")}
-                    disabled={r.status === "approved" || !canApproveCampaign(r)}
+                    disabled={working !== null || !revisionKnown || r.status === "approved" || !!blocked}
                   >
                     Approuver
                   </Button>
@@ -244,7 +266,7 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
                     size="sm"
                     variant="outline"
                     onClick={() => updateStatus(r, "rejected")}
-                    disabled={r.status === "rejected"}
+                    disabled={working !== null || !revisionKnown || r.status === "rejected"}
                   >
                     Rejeter
                   </Button>
@@ -252,7 +274,7 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
                     size="sm"
                     variant="outline"
                     onClick={() => updateStatus(r, "paused")}
-                    disabled={r.status === "paused"}
+                    disabled={working !== null || !revisionKnown || r.status === "paused"}
                   >
                     Mettre en pause
                   </Button>
@@ -260,13 +282,13 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
                     size="sm"
                     variant="outline"
                     onClick={() => updateStatus(r, "ended")}
-                    disabled={r.status === "ended"}
+                    disabled={working !== null || !revisionKnown || r.status === "ended"}
                   >
                     Terminer
                   </Button>
                 </div>
-              </div>
-            ))}
+              </div>;
+            })}
           </div>
         )}
       </div>

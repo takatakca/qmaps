@@ -17,13 +17,16 @@ vi.mock("@/integrations/supabase/client", async () => {
   }) };
 });
 
+const updatedAt = "2026-11-28T12:00:00.654321+00:00";
 const row = (id: string, status: string, headline: string) => ({
   id, status, headline, placement: "all", business_id: "qa-business", user_id: "qa-merchant",
-  created_at: "2026-11-28T12:00:00Z", business: { id: "qa-business", name: "Café de recette", city: "Laval" },
+  created_at: "2026-11-28T12:00:00Z", updated_at: updatedAt, admin_note: null,
+  business: { id: "qa-business", name: "Café de recette", city: "Laval", is_active: true, is_claimed: true },
 });
 const pending = row("qa-pending", "pending_review", "Campagne en attente de recette");
 const approved = row("qa-approved", "approved", "Campagne approuvée de recette");
 const approvedLater = row("qa-approved-latest", "approved", "Liste approuvée actualisée");
+const receipt = { id: pending.id, status: "approved", reviewed_by: "qa-admin-a", admin_note: null };
 let reply: (status: string | null) => Response | Promise<Response>;
 let mutate: () => Response | Promise<Response>;
 let filters: (string | null)[];
@@ -36,13 +39,15 @@ beforeEach(() => {
   fixture.viewer = "qa-admin-a";
   filters = [];
   reply = status => Response.json(status === "eq.approved" ? [approved] : [pending]);
-  mutate = () => Response.json({ id: pending.id });
+  mutate = () => Response.json(receipt);
   fixture.fetch.mockReset().mockImplementation(async (input: string, options: RequestInit) => {
     const url = new URL(input);
     expect(url.pathname).toBe("/rest/v1/sponsored_campaigns");
     if (options.method === "PATCH") {
       expect(url.searchParams.get("id")).toBe("eq." + pending.id);
-      expect(url.searchParams.get("select")).toBe("id");
+      expect(url.searchParams.get("status")).toBe("eq.pending_review");
+      expect(url.searchParams.get("updated_at")).toBe("eq." + updatedAt);
+      expect(url.searchParams.get("select")).toBe("id,status,reviewed_by,admin_note");
       expect(JSON.parse(String(options.body))).toMatchObject({ status: "approved", reviewed_by: "qa-admin-a" });
       return mutate();
     }
@@ -100,12 +105,24 @@ describe("Classic sponsored list follows the active filter", () => {
     await click("Approuvée");
     expect(host).toHaveTextContent(approved.headline);
     reply = status => Response.json(status === "eq.approved" ? [approvedLater] : [pending]);
-    await act(async () => finish(Response.json({ id: pending.id })));
+    await act(async () => finish(Response.json(receipt)));
     expect(fixture.toast).toHaveBeenCalledExactlyOnceWith({ title: "Campagne approuvée" });
     expect(filters).toEqual(["eq.pending_review", "eq.approved", "eq.approved"]);
     expect(host).toHaveTextContent(approvedLater.headline);
     expect(host).not.toHaveTextContent(pending.headline);
     expect(writes()).toHaveLength(1);
+  });
+
+  it("blocks two simultaneous decision clicks until the one receipt is read", async () => {
+    let finish!: (response: Response) => void;
+    mutate = () => new Promise(resolve => { finish = resolve; });
+    await mount();
+    const approve = [...host.querySelectorAll("button")].find(el => el.textContent?.trim() === "Approuver")!;
+    await act(async () => { approve.click(); approve.click(); });
+    expect(approve).toBeDisabled();
+    expect(writes()).toHaveLength(1);
+    await act(async () => finish(Response.json(receipt)));
+    expect(fixture.toast).toHaveBeenCalledExactlyOnceWith({ title: "Campagne approuvée" });
   });
 
   it("keeps a failed current-filter read separate from a confirmed empty list and retries that filter", async () => {
@@ -131,7 +148,7 @@ describe("Classic sponsored list follows the active filter", () => {
     reply = () => Response.json([row("qa-b", "pending_review", "Nouveau compte de recette")]);
     await mount();
     expect(host).toHaveTextContent("Nouveau compte de recette");
-    await act(async () => finish(Response.json({ id: pending.id })));
+    await act(async () => finish(Response.json(receipt)));
     expect(host).toHaveTextContent("Nouveau compte de recette");
     expect(fixture.toast).not.toHaveBeenCalled();
     expect(filters).toEqual(["eq.pending_review", "eq.pending_review"]);
