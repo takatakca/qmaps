@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminReviewModeration from "@/pages/admin/AdminReviewModeration";
 import { useAdminReviewModeration, type ModerationFilters } from "@/hooks/useAdminReviewModeration";
 
-const api = vi.hoisted(() => ({ from: vi.fn(), getUser: vi.fn(), insert: vi.fn() }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from, auth: { getUser: api.getUser } } }));
+const api = vi.hoisted(() => ({ from: vi.fn(), getUser: vi.fn(), insert: vi.fn(), invoke: vi.fn() }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from, auth: { getUser: api.getUser }, functions: { invoke: api.invoke } } }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 
@@ -27,6 +27,7 @@ beforeEach(() => {
   api.from.mockReset();
   api.getUser.mockReset();
   api.insert.mockReset();
+  api.invoke.mockReset();
   api.getUser.mockResolvedValue({ data: { user: { id: "qa-admin" } }, error: null });
   const tables: Record<string, unknown[]> = {
     review_trust_scores: [{ review_id: reviewId }],
@@ -168,5 +169,57 @@ describe("classic admin review queue reads", () => {
     expect(host).toHaveTextContent("Aucun avis à examiner pour ces filtres");
     expect(noteAlert()).toBeNull();
     expect(api.from).toHaveBeenCalledExactlyOnceWith("review_trust_scores");
+  });
+});
+
+
+describe("classic admin review recalculation", () => {
+  const computed = { source: "rules", review_id: reviewId, risk_score: 25 };
+  const button = () => [...host.querySelectorAll("button")].find(el => /^(Recalculer|Recalcul en cours…)$/.test(el.textContent ?? ""));
+
+  it.each([
+    ["a transport error", { data: null, error: { message: "Réseau indisponible" } }],
+    ["an HTTP 200 error envelope", { data: { ...computed, error: "service_role_missing" }, error: null }],
+    ["a cached score", { data: { ...computed, source: "cached" }, error: null }],
+    ["a score for a different review", { data: { ...computed, review_id: "wrong-review" }, error: null }],
+  ])("does not record a fresh recalculation for %s", async (_label, response) => {
+    api.invoke.mockResolvedValueOnce(response);
+    await act(async () => root.render(<AdminReviewModeration />));
+    await act(async () => button()!.click());
+
+    expect(api.invoke).toHaveBeenCalledExactlyOnceWith("analyze-review-risk", { body: { review_id: reviewId, force: true } });
+    expect(api.insert).not.toHaveBeenCalled();
+    expect(noteAlert()).toHaveTextContent("Le recalcul de cet avis n’a pas été confirmé");
+    expect(button()).toBeEnabled();
+  });
+
+  it("waits for a matching fresh result, avoids a second request, then records it once", async () => {
+    let resolve!: (value: { data: typeof computed; error: null }) => void;
+    api.invoke.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    api.insert.mockImplementationOnce(async () => {
+      auditRows.push({ id: "score-audit", review_id: reviewId, action: "recompute_score", created_at: "2026-12-01" });
+      return { error: null };
+    });
+    await act(async () => root.render(<AdminReviewModeration />));
+    await act(async () => button()!.click());
+    expect(button()).toBeDisabled();
+    await act(async () => button()!.click());
+    expect(api.invoke).toHaveBeenCalledTimes(1);
+    expect(api.insert).not.toHaveBeenCalled();
+
+    await act(async () => resolve({ data: computed, error: null }));
+    expect(api.insert).toHaveBeenCalledExactlyOnceWith({ review_id: reviewId, actor_user_id: "qa-admin", action: "recompute_score", metadata: {} });
+    expect(host).toHaveTextContent("Analyse calculée.");
+    expect(host).toHaveTextContent("recompute_score");
+  });
+
+  it("does not claim that a refused audit was recorded or replay the calculation", async () => {
+    api.invoke.mockResolvedValueOnce({ data: { ...computed, source: "rules+ai" }, error: null });
+    api.insert.mockResolvedValueOnce({ error: { message: "Écriture refusée" } });
+    await act(async () => root.render(<AdminReviewModeration />));
+    await act(async () => button()!.click());
+    expect(noteAlert()).toHaveTextContent("Analyse calculée, mais l’inscription dans l’historique n’a pas été confirmée");
+    expect(api.invoke).toHaveBeenCalledTimes(1);
+    expect(api.insert).toHaveBeenCalledTimes(1);
   });
 });

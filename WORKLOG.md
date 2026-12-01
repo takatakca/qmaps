@@ -1,3 +1,11 @@
+2026-11-30 | Codex | codex/qmaps-bookmark-confirmation | 223 tests ciblés réussis | confirmer un retrait de favori une seule fois puis relancer la lecture sans rejouer le retrait | vérifier les deux domaines
+
+2026-11-30 | Codex | codex/qmaps-bookmark-confirmation | 223 tests ciblés réussis | conserver la saisie boutique et publications en cas de panne de relecture | vérifier le reçu exact de la publication
+
+2026-11-30 | Codex | codex/qmaps-bookmark-confirmation | 223 tests ciblés réussis | ne pas journaliser un recalcul de modération non confirmé | vérifier un résultat frais et du bon avis
+
+2026-11-30 | Codex | codex/qmaps-bookmark-confirmation | 223 tests ciblés réussis | préserver le plan Stripe courant après un ancien événement Checkout | vérifier les reçus et l’ordre des événements en recette
+
 2026-11-30 | Codex | codex/qmaps-native-account-receipts | recettes Swift et Kotlin réussies | confirmer le code avant d’ouvrir la session Android ou iOS et conserver un reçu non confirmé | vérifier Swift, Android et les lancements CI
 
 2026-11-30 | Codex | codex/qmaps-native-account-receipts | compilation SDK 36 réussie | attendre le catalogue Android réinitialisé avant la capture et le clic | vérifier sur émulateur sans affaiblir les assertions

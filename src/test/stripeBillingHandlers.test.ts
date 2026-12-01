@@ -344,6 +344,42 @@ describe("Stripe webhook acknowledgement", () => {
     expect(retrieve.mock.invocationCallOrder[0]).toBeLessThan(rpc.mock.invocationCallOrder[0]);
   });
 
+  it("keeps the current plan when an earlier Checkout is received after an update", async () => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    const updated = await deliver("customer.subscription.updated", subscription(), "evt_newer_plan");
+    expect(updated.status).toBe(200);
+
+    const earlierSession = { ...checkoutSession, metadata: { ...checkoutSession.metadata, plan: "starter" } };
+    const earlier = await deliver("checkout.session.completed", earlierSession, "evt_earlier_checkout");
+
+    expect(earlier.status).toBe(200);
+    expect(retrieve.mock.calls).toEqual([["sub_mock"], ["sub_mock"]]);
+    expect(rpc.mock.calls.map(([, { p_subscription }]) => p_subscription.plan)).toEqual(["pro", "pro"]);
+    // The receipt describes what this Checkout asked for, not the current entitlement.
+    expect(rpc).toHaveBeenLastCalledWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_event_id: "evt_earlier_checkout",
+      p_business_id: businessId,
+      p_user_id: userId,
+      p_metadata: { raw_type: "checkout.session.completed", plan: "starter" },
+      p_subscription: expect.objectContaining({ plan: "pro", status: "active", provider_subscription_id: "sub_mock" }),
+    }));
+  });
+
+  it.each([
+    ["subscription identifier", { ...subscription(), id: "different-subscription" }],
+    ["business metadata", { ...subscription(), metadata: { ...subscription().metadata, business_id: "different-business" } }],
+    ["merchant metadata", { ...subscription(), metadata: { ...subscription().metadata, user_id: "different-merchant" } }],
+    ["plan metadata", { ...subscription(), metadata: { ...subscription().metadata, plan: "" } }],
+  ])("does not acknowledge Checkout as recorded when the current %s cannot be verified", async (_reason, result) => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    retrieve.mockResolvedValueOnce(result);
+
+    const response = await deliver("checkout.session.completed", checkoutSession);
+
+    expect(response.status).toBe(500);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it("stores an invoice receipt without changing the subscription", async () => {
     const { deliver, retrieve, rpc } = webhookFixture();
     const response = await deliver("invoice.payment_succeeded", {

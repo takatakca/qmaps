@@ -55,6 +55,10 @@ const AdminReviewModeration = () => {
   const [auditRevision, setAuditRevision] = useState(0);
   const [noteStates, setNoteStates] = useState<Record<string, "saving" | "saved" | "error">>({});
   const noteSaves = useRef(new Set<string>());
+  const [recalculationStates, setRecalculationStates] = useState<
+    Record<string, "pending" | "calculated" | "unconfirmed" | "audit-unconfirmed">
+  >({});
+  const recalculations = useRef(new Set<string>());
 
   // Hide-reason dialog state
   const [hideTarget, setHideTarget] = useState<string | null>(null);
@@ -111,6 +115,21 @@ const AdminReviewModeration = () => {
     } finally {
       noteSaves.current.delete(reviewId);
       setAuditRevision(current => current + 1);
+    }
+  };
+
+  const recalculate = async (reviewId: string) => {
+    if (recalculations.current.has(reviewId)) return;
+    recalculations.current.add(reviewId);
+    setRecalculationStates(current => ({ ...current, [reviewId]: "pending" }));
+    try {
+      const auditConfirmed = await recompute(reviewId);
+      setRecalculationStates(current => ({ ...current, [reviewId]: auditConfirmed ? "calculated" : "audit-unconfirmed" }));
+      setAuditRevision(current => current + 1);
+    } catch {
+      setRecalculationStates(current => ({ ...current, [reviewId]: "unconfirmed" }));
+    } finally {
+      recalculations.current.delete(reviewId);
     }
   };
 
@@ -240,8 +259,18 @@ const AdminReviewModeration = () => {
                 <Button size="sm" variant="outline" onClick={() => updateStatus(review.id, "dismissed", "dismiss_flags")}>Ignorer signaux</Button>
                 <Button size="sm" variant="destructive" onClick={() => { setHideTarget(review.id); setHideReason(""); }}>Masquer</Button>
                 <Button size="sm" variant="secondary" onClick={() => setRestoreTarget(review.id)}>Restaurer</Button>
-                <Button size="sm" variant="outline" onClick={() => recompute(review.id)}>Recalculer</Button>
+                <Button type="button" size="sm" variant="outline" disabled={recalculationStates[review.id] === "pending"}
+                  onClick={() => void recalculate(review.id)}>
+                  {recalculationStates[review.id] === "pending" ? "Recalcul en cours…" : "Recalculer"}
+                </Button>
               </div>
+              {recalculationStates[review.id] === "unconfirmed" && (
+                <p role="alert" className="mt-2 text-sm text-destructive">Le recalcul de cet avis n’a pas été confirmé.</p>
+              )}
+              {recalculationStates[review.id] === "audit-unconfirmed" && (
+                <p role="alert" className="mt-2 text-sm text-destructive">Analyse calculée, mais l’inscription dans l’historique n’a pas été confirmée.</p>
+              )}
+              {recalculationStates[review.id] === "calculated" && <p role="status" className="mt-2 text-sm">Analyse calculée.</p>}
 
               <div className="mt-3 space-y-2">
                 <div className="flex gap-2">

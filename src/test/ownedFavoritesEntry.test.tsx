@@ -80,7 +80,79 @@ function requestFixture(bookmarkStatus = 200) {
   });
 }
 
+function bookmarkRequest(write: () => Promise<Response>, read = () => Response.json([nativePlace])) {
+  const detail = api + "places/" + nativePlace.id;
+  return vi.fn(async (url: string, options: RequestInit) => {
+    if (url === detail + "/bookmark?account=" + viewer.id && options.method === "DELETE") return write();
+    expect(options.method).toBe("GET");
+    if (url === api + "me") return Response.json(viewer);
+    if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+    if (url === favorites) return read();
+    if (url.startsWith(detail + "/photos?")) return Response.json({ photos: [], next: null });
+    if (url === detail + "/guest-settings") return Response.json({ waitlist: false });
+    if ([detail + "/posts", detail + "/reviews"].includes(url)) return Response.json([]);
+    throw new Error("Unexpected account request: " + url);
+  });
+}
+
+const buttonNamed = (text: string) => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === text);
+async function openSavedDetail() {
+  await open(entry);
+  const select = () => [...host.querySelectorAll("button")].find(button => button.textContent?.includes(nativePlace.name));
+  await vi.waitFor(() => expect(select()).toBeDefined());
+  await act(async () => select()!.click());
+  await vi.waitFor(() => expect(buttonNamed("Retirer des favoris")).toBeDefined());
+}
+
 describe("Favorites entry from Collections", () => {
+  it("does not issue two removals from consecutive clicks before re-render", async () => {
+    let finish!: (receipt: Response) => void;
+    const receipt = new Promise<Response>(resolve => { finish = resolve; });
+    const write = vi.fn(() => receipt);
+    vi.stubGlobal("fetch", bookmarkRequest(write));
+    await openSavedDetail();
+    const remove = buttonNamed("Retirer des favoris")!;
+    await act(async () => {
+      remove.click();
+      remove.click();
+    });
+    const writeCount = write.mock.calls.length;
+    await act(async () => finish(new Response(null, { status: 204 })));
+    expect(writeCount).toBe(1);
+  });
+
+  it.each([null, { ok: true }])("does not treat a JSON 200 as a confirmed removal (%j)", async body => {
+    const write = vi.fn(async () => Response.json(body));
+    vi.stubGlobal("fetch", bookmarkRequest(write));
+    await openSavedDetail();
+    await act(async () => buttonNamed("Retirer des favoris")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("La modification du favori n’a pas été confirmée."));
+    expect(host).not.toHaveTextContent("Favori retiré");
+    expect(buttonNamed("Retirer des favoris")).toBeDefined();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves removed detail only on confirmation and retries a failed list read without removing again", async () => {
+    let reads = 0;
+    const write = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", bookmarkRequest(write, () => {
+      reads++;
+      if (reads === 1) return Response.json([nativePlace]);
+      if (reads === 2) return Response.json({ error: "Favoris temporairement indisponibles" }, { status: 503 });
+      return Response.json([]);
+    }));
+    await openSavedDetail();
+    await act(async () => buttonNamed("Retirer des favoris")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Favori retiré"));
+    await vi.waitFor(() => expect(buttonNamed("Recharger les favoris")).toBeDefined());
+    expect(host).not.toHaveTextContent(nativePlace.name);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Favoris temporairement indisponibles");
+    await act(async () => buttonNamed("Recharger les favoris")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune fiche dans cette liste."));
+    expect(host).toHaveTextContent("Favori retiré");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(reads).toBe(3);
+  });
   it("preserves the native favorites intent across login and reads only the current account", async () => {
     const request = requestFixture();
     vi.stubGlobal("fetch", request);
