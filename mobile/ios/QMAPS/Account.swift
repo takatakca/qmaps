@@ -116,48 +116,22 @@ struct AccountView: View {
 
 struct BlockedPublisherView: View {
     @EnvironmentObject var session: Session
-    @State private var list = BlockedPublisherList()
-
+    @State private var entries: [BlockedPublisher] = []
+    @State private var message = ""
     var body: some View {
-        let viewer = session.publicPlaceViewer
         List {
-            switch list.visible(to: viewer) {
-            case .signIn:
-                Text("Reconnectez-vous dans Compte pour voir vos éditeurs bloqués.")
-            case .loading:
-                ProgressView()
-            case .unavailable:
-                Text("Impossible de vérifier les éditeurs bloqués.")
-                Button("Actualiser les éditeurs bloqués") { Task { await load(viewer) } }
-            case .ready(let entries):
-                if entries.isEmpty { Text("Aucun éditeur bloqué.") }
-                ForEach(entries) { row in
-                    Button("Débloquer · " + row.label) { Task { await unblock(row.id, viewer: viewer) } }
-                }
+            if entries.isEmpty { Text("Aucun éditeur bloqué.") }
+            ForEach(entries) { row in
+                Button("Débloquer · " + row.label) { Task {
+                    do { let _:Empty = try await session.request("me/blocked-publishers/"+row.id,method:"DELETE"); await load() }
+                    catch {message=error.localizedDescription}
+                } }
             }
-        }.navigationTitle("Éditeurs bloqués").task(id: viewer) { await load(viewer) }
+            if !message.isEmpty {Text(message)}
+        }.navigationTitle("Éditeurs bloqués").task {await load()}
     }
-
-    @MainActor private func load(_ viewer: PublicPlaceViewer) async {
-        guard viewer == session.publicPlaceViewer, !Task.isCancelled,
-              let request = list.begin(for: viewer) else { return }
-        do {
-            let rows = try await session.blockedPublishers(viewer)
-            if !Task.isCancelled { list.finish(request, currentViewer: session.publicPlaceViewer, rows: rows) }
-        } catch {
-            if !Task.isCancelled { list.finish(request, currentViewer: session.publicPlaceViewer, rows: nil) }
-        }
-    }
-
-    @MainActor private func unblock(_ id: String, viewer: PublicPlaceViewer) async {
-        guard viewer == session.publicPlaceViewer, !Task.isCancelled, list.contains(id, viewer: viewer),
-              let request = list.begin(for: viewer) else { return }
-        do {
-            try await session.unblockPublisher(id, viewer: viewer)
-            if list.matches(request, currentViewer: session.publicPlaceViewer) { await load(viewer) }
-        } catch {
-            if !Task.isCancelled { list.finish(request, currentViewer: session.publicPlaceViewer, rows: nil) }
-        }
+    @MainActor private func load() async {
+        do {entries = try await session.request("me/blocked-publishers")} catch {message=error.localizedDescription}
     }
 }
 

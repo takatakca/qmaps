@@ -35,7 +35,6 @@ class JourneyInstrumentation : Instrumentation() {
             verifyMerchantNewsPublication()
             verifyGuestWaitlist()
             verifyListingReport()
-            verifyBlockedPublishers()
             verifyDirectoryPages()
             verifyPublicPlaceRead()
             val launch = Intent(targetContext, MainActivity::class.java)

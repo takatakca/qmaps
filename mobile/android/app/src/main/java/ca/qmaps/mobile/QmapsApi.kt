@@ -38,14 +38,6 @@ class SessionVault(context: Context) {
     fun read(): String? = synchronized(lock) { readLocked() }
     fun viewer(): PublicPlaceViewer = synchronized(lock) { PublicPlaceViewer(readLocked(), generation) }
 
-    fun observeSessionChanges(changed: () -> Unit): () -> Unit {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "session" || key == null) changed()
-        }
-        values.registerOnSharedPreferenceChangeListener(listener)
-        return { values.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-
     fun save(token: String?) = synchronized(lock) {
         if (token == null) { clearLocked(); return@synchronized }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
@@ -94,35 +86,6 @@ class QmapsApi(private val vault: SessionVault) {
     fun publicPlace(id: String, viewer: PublicPlaceViewer): PublicPlaceRead<JSONObject> =
         loadPublicPlace(id, viewer, vault::clearIfCurrent) { path, authorization ->
             requestForViewer(path, authorization) as JSONObject
-        }
-
-    fun blockedPublishers(request: BlockedPublisherScreen.Request): BlockedPublisherResult =
-        runBlockedPublisherRequest(request, vault::viewer, vault::clearIfCurrent) { path, method, bearer ->
-            withResponse(path, bearer, method, null) { conn ->
-                val code = conn.responseCode
-                when {
-                    code == 200 && method == "GET" && isMerchantJson(conn.contentType) ->
-                        BlockedPublisherResult.Records(readBlockedPublishers(InputStreamReader(conn.inputStream, Charsets.UTF_8.newDecoder())))
-                    code == 204 && method == "DELETE" -> BlockedPublisherResult.Deleted
-                    code == 401 && isMerchantJson(conn.contentType) -> {
-                        val body = conn.errorStream?.let { input ->
-                            InputStreamReader(input, Charsets.UTF_8.newDecoder()).use { reader ->
-                                val buffer = CharArray(4096)
-                                var length = 0
-                                while (length < buffer.size) {
-                                    val n = reader.read(buffer, length, buffer.size - length)
-                                    if (n < 0) break
-                                    length += n
-                                }
-                                if (length < buffer.size) String(buffer, 0, length) else ""
-                            }
-                        }.orEmpty()
-                        val message = readMerchantPlaceStrings(body, setOf("error"))?.get("error")
-                        throw ApiFailure(code, message.orEmpty(), json = message != null)
-                    }
-                    else -> BlockedPublisherResult.Unavailable
-                }
-            }
         }
 
     fun createMerchantPlace(draft: MerchantPlaceDraft, viewer: PublicPlaceViewer): MerchantPlaceOutcome =

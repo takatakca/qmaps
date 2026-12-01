@@ -11,6 +11,7 @@ enum DirectoryReply {
     case legacy([Place])
 }
 struct PublisherTerms: Decodable { let accepted: Bool; let version: String }
+struct BlockedPublisher: Identifiable, Decodable { let id, label: String }
 struct Settings: Decodable { let reservations, waitlist: Bool }
 enum PublicPlaceSupplementRoute: String { case posts; case guestSettings = "guest-settings" }
 struct Empty: Decodable {}
@@ -82,28 +83,6 @@ final class Session: ObservableObject {
         guard publicPlaceViewer == viewer else { throw CancellationError() }
         do {
             return try await requestForViewer("places/" + id + "/" + route.rawValue, requestToken: viewer.token)
-        } catch let error as APIHTTPError where error.rejectedSession && publicPlaceViewer == viewer {
-            try apply(nil)
-            throw error
-        }
-    }
-    func blockedPublishers(_ viewer: PublicPlaceViewer) async throws -> [BlockedPublisher] {
-        try await blockedPublisherRequest("me/blocked-publishers", method: "GET", viewer: viewer)
-    }
-    func unblockPublisher(_ id: String, viewer: PublicPlaceViewer) async throws {
-        guard UUID(uuidString: id)?.uuidString.lowercased() == id else { throw APIError.failed("Éditeur introuvable") }
-        let _: Empty = try await blockedPublisherRequest("me/blocked-publishers/" + id, method: "DELETE", viewer: viewer)
-    }
-    private func blockedPublisherRequest<Value: Decodable>(
-        _ path: String, method: String, viewer: PublicPlaceViewer
-    ) async throws -> Value {
-        try Task.checkCancellation()
-        guard publicPlaceViewer == viewer, let bearer = viewer.token else { throw CancellationError() }
-        do {
-            let value: Value = try await requestForViewer(path, requestToken: bearer, method: method,
-                                                         exactJSONRead: method == "GET")
-            guard publicPlaceViewer == viewer else { throw CancellationError() }
-            return value
         } catch let error as APIHTTPError where error.rejectedSession && publicPlaceViewer == viewer {
             try apply(nil)
             throw error
@@ -207,8 +186,7 @@ final class Session: ObservableObject {
         }
     }
     private func requestForViewer<T: Decodable>(_ path: String, requestToken: String?, method: String = "GET",
-                                                 query: [URLQueryItem] = [], body: [String: Any]? = nil,
-                                                 exactJSONRead: Bool = false) async throws -> T {
+                                                 query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> T {
         var url = URLComponents(string: "https://qmaps.ca/api/v1/" + path)!
         if !query.isEmpty {
             url.queryItems = query
@@ -228,9 +206,6 @@ final class Session: ObservableObject {
             let value = try? JSONDecoder().decode(Message.self, from: data)
             throw APIHTTPError(status: res.statusCode, message: value?.error,
                                isJSON: res.mimeType?.lowercased() == "application/json")
-        }
-        if exactJSONRead && (res.statusCode != 200 || res.mimeType?.lowercased() != "application/json") {
-            throw APIError.failed("Réponse invalide")
         }
         if T.self == Empty.self { return try JSONDecoder().decode(T.self, from: Data("{}".utf8)) }
         return try JSONDecoder().decode(T.self, from: data)

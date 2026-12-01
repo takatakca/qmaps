@@ -1,14 +1,12 @@
-2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, tests ciblés web et recettes Swift/Kotlin/PostgreSQL | relancer les actualités de la fiche après une panne | ne refaire que le GET des actualités
+2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, 1 304 tests web, recette PostgreSQL | relancer les actualités de la fiche après une panne | ne refaire que le GET des actualités
 
-2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, tests ciblés web et recettes Swift/Kotlin/PostgreSQL | reprendre les favoris et les collections classiques après connexion | ouvrir seulement une collection autorisée
+2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, 1 304 tests web, recette PostgreSQL | reprendre les favoris et les collections classiques après connexion | ouvrir seulement une collection autorisée
 
-2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, tests ciblés web et recettes Swift/Kotlin/PostgreSQL | reprendre le catalogue de devis sans perdre le brouillon | préférer le commerce sélectionné et revérifier le choix à la lecture
+2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, 1 304 tests web, recette PostgreSQL | reprendre le catalogue de devis sans perdre le brouillon | préférer le commerce sélectionné et revérifier le choix à la lecture
 
-2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, tests ciblés web et recettes Swift/Kotlin/PostgreSQL | soumettre le motif de rejet déjà affiché | refuser un motif effacé ou vide
+2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, 1 304 tests web, recette PostgreSQL | soumettre le motif de rejet déjà affiché | refuser un motif effacé ou vide
 
-2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, tests ciblés web et recettes Swift/Kotlin/PostgreSQL | ignorer les réponses obsolètes du portail de facturation | isoler le compte courant et éviter un double appel
-
-2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, tests ciblés web et recettes Swift/Kotlin/PostgreSQL | isoler les éditeurs bloqués Android et iOS au compte courant | vérifier la session avant de montrer la liste et relancer uniquement sa lecture
+2026-12-01 | Codex | codex/qmaps-launch-retry-next | done, 1 304 tests web, recette PostgreSQL | ignorer les réponses obsolètes du portail de facturation | isoler le compte courant et éviter un double appel
 
 2026-12-01 | Codex | codex/qmaps-launch-content-recovery | done, 1 285 tests web et recettes PostgreSQL/Swift ciblées | confirmer la création d’une collection avant d’effacer la saisie | relire la même collection sans répéter l’écriture
 
