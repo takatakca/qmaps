@@ -7,6 +7,7 @@ import { saveMerchantBusinessId } from "@/lib/merchantSelection";
 
 const fixture = vi.hoisted(() => ({
   owner: { id: "qa-owner" },
+  readBusinesses: vi.fn(),
   readSubscription: vi.fn(),
   readEvents: vi.fn(),
   paymentFunction: vi.fn(),
@@ -17,9 +18,9 @@ vi.mock("@/integrations/supabase/client", () => ({
     functions: { invoke: fixture.paymentFunction },
     from(table: string) {
       if (table === "businesses") {
-        return { select: () => ({ eq: () => ({ order: async () => ({ data: [
-          { id: "first-owned-business" }, { id: "checkout-business" },
-        ], error: null }) }) }) };
+        return { select: () => ({ eq: (column: string, id: string) => ({
+          order: () => fixture.readBusinesses(column, id),
+        }) }) };
       }
       if (table === "merchant_billing_events") {
         return { select: () => ({ eq: (column: string, id: string) => ({
@@ -49,6 +50,9 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  fixture.readBusinesses.mockReset().mockResolvedValue({ data: [
+    { id: "first-owned-business" }, { id: "checkout-business" },
+  ], error: null });
   fixture.readSubscription.mockReset();
   fixture.readEvents.mockReset().mockResolvedValue({ data: [], error: null });
   fixture.paymentFunction.mockReset();
@@ -125,6 +129,52 @@ it("only retries billing history when that read failed", async () => {
   expect(fixture.readEvents).toHaveBeenCalledTimes(2);
   expect(host).toHaveTextContent("checkout.session.completed");
   expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(fixture.paymentFunction).not.toHaveBeenCalled();
+});
+
+it.each(["returned error", "rejected read"])(
+  "recovers the checkout business after a %s without guessing a free plan",
+  async failure => {
+    if (failure === "returned error") {
+      fixture.readBusinesses.mockResolvedValueOnce({ data: null, error: { message: "Fixture ownership lookup unavailable" } });
+    } else {
+      fixture.readBusinesses.mockRejectedValueOnce(new Error("Fixture transport unavailable"));
+    }
+    fixture.readSubscription.mockResolvedValue({ data: stripeRow, error: null });
+    fixture.readEvents.mockResolvedValue({ data: [savedCheckoutEvent], error: null });
+    await open("/merchant/billing?checkout=success");
+
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de vérifier vos commerces");
+    expect(host).not.toHaveTextContent("Gratuit");
+    expect(fixture.readSubscription).not.toHaveBeenCalled();
+    expect(fixture.readEvents).not.toHaveBeenCalled();
+
+    const retry = button("Réessayer les commerces");
+    expect(retry).toBeEnabled();
+    await act(async () => retry?.click());
+
+    expect(fixture.readBusinesses.mock.calls).toEqual([
+      ["owner_user_id", fixture.owner.id], ["owner_user_id", fixture.owner.id],
+    ]);
+    expect(fixture.readSubscription).toHaveBeenCalledExactlyOnceWith("business_id", "checkout-business");
+    expect(fixture.readEvents).toHaveBeenCalledExactlyOnceWith("business_id", "checkout-business");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host).toHaveTextContent("ProActif");
+    expect(host).toHaveTextContent("checkout.session.completed");
+    expect(host).not.toHaveTextContent("Paiement confirmé");
+    expect(fixture.paymentFunction).not.toHaveBeenCalled();
+  },
+);
+
+it("distinguishes a successful empty list from an unreadable list or a free plan", async () => {
+  fixture.readBusinesses.mockResolvedValue({ data: [], error: null });
+  await open("/merchant/billing");
+
+  expect(host).toHaveTextContent("Aucune fiche confirmée pour consulter la facturation");
+  expect(host).not.toHaveTextContent("Gratuit");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(fixture.readSubscription).not.toHaveBeenCalled();
+  expect(fixture.readEvents).not.toHaveBeenCalled();
   expect(fixture.paymentFunction).not.toHaveBeenCalled();
 });
 

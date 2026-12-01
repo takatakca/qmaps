@@ -28,6 +28,11 @@ import { planLabel, statusLabel } from "@/lib/billing";
 import { readBillingSessionReply } from "@/lib/merchantBillingSession";
 import type { Tables } from "@/integrations/supabase/types";
 
+type BillingBusinessRead = { attempt: number } & (
+  | { state: "ready"; businessId: string | null }
+  | { state: "error" }
+);
+
 type BillingHistoryRead = { businessId: string; attempt: number } & (
   | { state: "ready"; events: Tables<"merchant_billing_events">[] }
   | { state: "error" }
@@ -50,35 +55,36 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
     portalRequest.current = null;
   }, []);
 
-  const [businessId, setBusinessId] = useState<string | null>(null);
+  const [businessRead, setBusinessRead] = useState<BillingBusinessRead | null>(null);
+  const [businessAttempt, setBusinessAttempt] = useState(0);
+  const currentBusinessRead = businessRead?.attempt === businessAttempt ? businessRead : null;
+  const businessId = currentBusinessRead?.state === "ready" ? currentBusinessRead.businessId : null;
+  const businessLoading = Boolean(user && !currentBusinessRead);
   const [history, setHistory] = useState<BillingHistoryRead | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const currentHistory = history?.businessId === businessId && history.attempt === historyAttempt ? history : null;
   const { subscription, plan, status, isFree, loading: subLoading, error: subscriptionError, refresh: refreshSubscription } = useMerchantSubscription(businessId);
 
   useEffect(() => {
+    if (!user) return;
     let cancelled = false;
-    if (!user) {
-      setBusinessId(null);
-      return;
-    }
     void (async () => {
-      const { data, error } = await supabase
-        .from("businesses")
-        .select("id")
-        .eq("owner_user_id", user.id)
-        .order("name", { ascending: true });
-      if (cancelled) return;
-      if (error) {
-        setBusinessId(null);
-        toast({ title: "Erreur de facturation", description: error.message, variant: "destructive" });
-        return;
+      try {
+        const { data, error } = await supabase
+          .from("businesses")
+          .select("id")
+          .eq("owner_user_id", user.id)
+          .order("name", { ascending: true });
+        if (cancelled) return;
+        if (error || !Array.isArray(data)) throw new Error("Lecture des commerces non confirmée");
+        const selected = chooseMerchantBusiness(data, getSavedMerchantBusinessId(user.id));
+        setBusinessRead({ attempt: businessAttempt, state: "ready", businessId: selected?.id ?? null });
+      } catch {
+        if (!cancelled) setBusinessRead({ attempt: businessAttempt, state: "error" });
       }
-      const selected = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(user.id));
-      setBusinessId(selected?.id ?? null);
     })();
     return () => { cancelled = true; };
-  }, [user?.id]);
+  }, [user?.id, businessAttempt]);
 
   useEffect(() => {
     if (!businessId) return;
@@ -136,8 +142,8 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
                 ? "Le retour de Checkout ne confirme pas à lui seul un paiement. Vérifiez l’état de l’abonnement avant de choisir un autre plan."
                 : "L’abonnement affiché est celui enregistré pour ce commerce. Il ne confirme pas le paiement de cette session Checkout."}
             </p>
-            {!subscriptionError && (
-              <Button type="button" size="sm" variant="outline" disabled={!businessId || subLoading}
+            {businessId && !subscriptionError && (
+              <Button type="button" size="sm" variant="outline" disabled={subLoading}
                 onClick={verifyCheckoutRecords}>
                 Vérifier l’abonnement
               </Button>
@@ -149,12 +155,23 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base font-bold flex items-center gap-2">
-              {awaitingCheckout ? "État enregistré" : subscriptionInactive ? "Dernier abonnement" : "Plan actuel"}
+              {!businessId ? "Abonnement" : awaitingCheckout ? "État enregistré" : subscriptionInactive ? "Dernier abonnement" : "Plan actuel"}
               <Sparkles size={16} className="text-primary" />
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            {subLoading ? (
+            {businessLoading ? (
+              <p role="status" className="text-sm text-muted-foreground">Chargement de vos commerces…</p>
+            ) : currentBusinessRead?.state === "error" ? (
+              <div role="alert" className="space-y-2 text-sm text-destructive">
+                <p>Impossible de vérifier vos commerces.</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => setBusinessAttempt(attempt => attempt + 1)}>
+                  Réessayer les commerces
+                </Button>
+              </div>
+            ) : !businessId ? (
+              <p className="text-sm text-muted-foreground">Aucune fiche confirmée pour consulter la facturation.</p>
+            ) : subLoading ? (
               <p className="text-sm text-muted-foreground">Chargement...</p>
             ) : subscriptionError ? (
               <div role="alert" className="space-y-2 text-sm text-destructive">

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useRef, useState } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
@@ -24,44 +24,51 @@ const TONE_DOT: Record<string, string> = {
 interface Props {
   open: boolean;
   onClose: () => void;
-  business: Tables<"businesses">;
+  business: Pick<Tables<"businesses">, "id" | "owner_user_id" | "status" | "is_open" | "is_active">;
   onSaved: () => void;
 }
 
 const EditStatusModal = ({ open, onClose, business, onSaved }: Props) => {
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState<BusinessStatus>(() =>
-    readBusinessStatus(business as { status?: string | null; is_open?: boolean | null; is_active?: boolean | null }),
-  );
+  const [saveError, setSaveError] = useState("");
+  const [status, setStatus] = useState<BusinessStatus>(() => readBusinessStatus(business));
+  const inFlight = useRef(false);
 
   const handleSave = async () => {
+    if (inFlight.current || !business.owner_user_id) return;
+    inFlight.current = true;
     setSaving(true);
+    setSaveError("");
     const updates = flagsForStatus(status);
-    const { error } = await supabase
-      .from("businesses")
-      .update(updates as never)
-      .eq("id", business.id);
-
-    setSaving(false);
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    } else {
-      toast({ title: "Statut mis à jour!" });
-      onSaved();
-      onClose();
+    try {
+      const { data, error } = await supabase.from("businesses")
+        .update(updates).eq("id", business.id).eq("owner_user_id", business.owner_user_id)
+        .select("id,owner_user_id,status,is_open,is_active").single();
+      if (error || data?.id !== business.id || data.owner_user_id !== business.owner_user_id
+        || data.status !== updates.status || data.is_open !== updates.is_open || data.is_active !== updates.is_active) {
+        setSaveError("Le statut n’a pas été confirmé. Votre choix est conservé.");
+        return;
+      }
+    } catch {
+      setSaveError("Le statut n’a pas été confirmé. Votre choix est conservé.");
+      return;
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
     }
+    toast({ title: "Statut mis à jour!" });
+    onSaved();
+    onClose();
   };
 
   return (
-    <Dialog open={open} onOpenChange={v => !v && !saving && onClose()}>
+    <Dialog open={open} onOpenChange={v => !v && !inFlight.current && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="font-heading text-xl font-bold">Statut de l'entreprise</DialogTitle>
+          <DialogDescription>Contrôlez la visibilité et l’état opérationnel de votre entreprise sur QMAPS.</DialogDescription>
         </DialogHeader>
-        <p className="text-sm text-muted-foreground mb-4">
-          Contrôlez la visibilité et l'état opérationnel de votre entreprise sur QMAPS.
-        </p>
 
         <div className="space-y-2">
           {BUSINESS_STATUS_VALUES.map(value => {
@@ -71,6 +78,8 @@ const EditStatusModal = ({ open, onClose, business, onSaved }: Props) => {
               <button
                 key={value}
                 type="button"
+                aria-pressed={selected}
+                disabled={saving}
                 onClick={() => setStatus(value)}
                 className={`w-full flex items-center gap-3 p-4 rounded-xl border transition-all text-left ${
                   selected
@@ -93,9 +102,10 @@ const EditStatusModal = ({ open, onClose, business, onSaved }: Props) => {
           saisonnières restent visibles avec un libellé approprié.
         </p>
 
+        {saveError && <p role="alert" className="mt-3 text-sm text-destructive">{saveError}</p>}
         <div className="flex gap-3 justify-end mt-4">
           <Button variant="outline" onClick={onClose} disabled={saving}>Annuler</Button>
-          <Button onClick={handleSave} disabled={saving}>
+          <Button onClick={handleSave} disabled={saving || !business.owner_user_id}>
             {saving && <Loader2 size={14} className="animate-spin mr-2" />}
             Sauvegarder
           </Button>
