@@ -7,12 +7,25 @@ import type { BrowserReadCredentials } from "@/lib/browserSession";
 type Review = {
   id: string;
   rating: number;
-  body: string;
+  body: string | null;
   author: string;
   owner_reply: string | null;
   mine: boolean;
 };
 const reviewIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const nullableText = (value: unknown): value is string | null => value === null || typeof value === "string";
+function readReviewList(value: unknown): Review[] {
+  const invalid = () => new Error("Réponse des avis invalide.");
+  if (!Array.isArray(value)) throw invalid();
+  return value.map((row: unknown) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) throw invalid();
+    const { id, rating, body, author, owner_reply, mine } = row as Record<string, unknown>;
+    if (typeof id !== "string" || !reviewIdPattern.test(id) ||
+        typeof rating !== "number" || !Number.isInteger(rating) || rating < 1 || rating > 5 ||
+        !nullableText(body) || typeof author !== "string" || !nullableText(owner_reply) || typeof mine !== "boolean") throw invalid();
+    return { id, rating, body, author, owner_reply, mine };
+  });
+}
 const noContentReceipt = (value: unknown) => value === undefined;
 function reviewReceipt(value: unknown, expectedId?: string) {
   return !!value && typeof value === "object" && "id" in value &&
@@ -38,9 +51,9 @@ export default function OwnedReviews({
   const preview = readOnly && !owner ? publicCredentials : undefined;
   const reviews = useQuery({
     queryKey: preview ? ["qmaps-owned-reviews", place, viewer, preview] : ["qmaps-owned-reviews", place, viewer],
-    queryFn: ({ signal }) => preview
-      ? loadPublicPlaceSection<Review[]>(place, "reviews", preview, signal)
-      : ownedApi<Review[]>(path, "GET", undefined, signal),
+    queryFn: async ({ signal }) => readReviewList(preview
+      ? await loadPublicPlaceSection<unknown>(place, "reviews", preview, signal)
+      : await ownedApi<unknown>(path, "GET", undefined, signal)),
     retry: false,
   });
   const [message, setMessage] = useState("");

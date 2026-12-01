@@ -1,3 +1,7 @@
+2026-12-01 | Codex | codex/qmaps-launch-browser-ci | done, tests ciblés et reprise Chromium | isoler une réponse illisible du bloc Avis sur la fiche publique | relire seulement les avis et garder la fiche visible
+
+2026-12-01 | Codex | codex/qmaps-launch-browser-ci | done, navigateur réel sur build local | rejouer les parcours publics dans Chromium sur le build de la CI | garder la recette locale distincte des vérifications en ligne
+
 2026-12-01 | Codex | codex/qmaps-launch-queue-readiness | done, recette de reçu et changement de compte | confirmer l’enregistrement du favori depuis une fiche publique | rester sur le compte vérifié et relire sans écrire de nouveau si le reçu manque
 
 2026-12-01 | Codex | codex/qmaps-launch-queue-readiness | done, recette facturation en lecture seule | distinguer la lecture d’abonnement d’un plan gratuit dans le tableau marchand | relancer seulement la consultation si nécessaire

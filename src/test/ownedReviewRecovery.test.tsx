@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedReviews from "@/components/account/OwnedReviews";
+import ErrorBoundary from "@/components/ErrorBoundary";
 
 const listing = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const reviewPath = "/api/v1/browser/places/" + listing + "/reviews";
@@ -26,10 +27,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(readOnly = false, owner = false) {
+async function mount(readOnly = false, owner = false, includeListing = false) {
+  const reviews = <OwnedReviews place={listing} viewer="qa-review" owner={owner} readOnly={readOnly}
+    publicCredentials={readOnly ? "omit" : undefined} />;
   await act(async () => root.render(<QueryClientProvider client={client}>
-    <OwnedReviews place={listing} viewer="qa-review" owner={owner} readOnly={readOnly}
-      publicCredentials={readOnly ? "omit" : undefined} />
+    {includeListing ? <ErrorBoundary><h1>Fiche de recette</h1>{reviews}</ErrorBoundary> : reviews}
   </QueryClientProvider>));
 }
 
@@ -56,6 +58,44 @@ function draft(form: HTMLFormElement, reply?: string) {
 const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
 describe("native listing review recovery", () => {
+  it.each([
+    { label: "object", receipt: { items: [] } },
+    { label: "null row", receipt: [null] },
+    { label: "null list", receipt: null },
+  ])("keeps the listing visible with an unreadable public review list ($label)", async ({ receipt }) => {
+    const request = vi.fn(async (_url: string, _options: RequestInit) => Response.json(receipt));
+    vi.stubGlobal("fetch", request);
+    await mount(true, false, true);
+    await shown("Impossible de charger les avis.");
+    expect(host.querySelector("h1")).toHaveTextContent("Fiche de recette");
+    expect(host).not.toHaveTextContent("Aucun avis publié.");
+    expect(host).not.toHaveTextContent("Une erreur est survenue");
+    request.mockImplementation(async () => Response.json([]));
+    await act(async () => button("Réessayer la lecture des avis")!.click());
+    await shown("Aucun avis publié.");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(request.mock.calls.map(([url, options]) => [url, options.method, options.credentials])).toEqual([
+      [reviewPath, "GET", "omit"], [reviewPath, "GET", "omit"],
+    ]);
+  });
+
+  it("rejects malformed rows and keeps a valid signed-in review with no text readable", async () => {
+    const request = vi.fn(async (_url: string, _options: RequestInit) => Response.json([{ ...saved, rating: "5" }]));
+    vi.stubGlobal("fetch", request);
+    await mount(false, false, true);
+    await shown("Impossible de charger les avis.");
+    expect(host.querySelector("form")).toBeNull();
+    request.mockImplementation(async () => Response.json([{ ...saved, body: null, owner_reply: "Merci de votre visite" }]));
+    await act(async () => button("Réessayer la lecture des avis")!.click());
+    await shown("Modifier mon avis");
+    expect(host).toHaveTextContent("Client de recette · 5/5");
+    expect(host).toHaveTextContent("Réponse du commerce · Merci de votre visite");
+    expect(host.querySelector("textarea")).toHaveValue("");
+    expect(request.mock.calls.map(([url, options]) => [url, options.method, options.credentials])).toEqual([
+      [reviewPath, "GET", "same-origin"], [reviewPath, "GET", "same-origin"],
+    ]);
+  });
+
   it("can retry an unavailable public review list without switching catalogue or session scope", async () => {
     const request = vi.fn(async (_url: string, _options: RequestInit) => unavailable());
     vi.stubGlobal("fetch", request);
