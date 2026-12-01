@@ -10,6 +10,17 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Build the browser test app
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+        env:
+          VITE_SUPABASE_URL: http://127.0.0.1:54321
+          VITE_SUPABASE_PUBLISHABLE_KEY: qmaps-ci-placeholder
+          VITE_SUPABASE_PROJECT_ID: qmaps-ci
       - name: Build QMAPS with upstream PostgreSQL and PostGIS
         run: |
           export SERVICE_PASSWORD_POSTGRES="$(openssl rand -hex 32)"
@@ -66,6 +77,11 @@ jobs:
           QMAPS_TEST_PHOTO_ADMIN_TOKEN="$QMAPS_TEST_CLAIMS_ADMIN_TOKEN" node server/test/photo-moderation-live.mjs
           unset QMAPS_TEST_CLAIMS_ADMIN_TOKEN claims_admin_token_hash
           node server/test/authenticated-routing-live.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)"
+          (
+            set -o pipefail
+            node server/test/browser-claim-fixture.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" |
+              timeout --kill-after=10s 180s node scripts/verify-chromium-ownership.mjs dist -
+          )
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/closure.sql
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/billing-receipts.sql
           archive=$(compose exec -T qmaps-db sh /opt/qmaps/server/db/backup.sh)

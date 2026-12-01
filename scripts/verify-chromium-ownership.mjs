@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { access, readFile, realpath } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join, resolve, sep } from "node:path";
+import { bounded, waitFor, withLoopbackChromium } from "./chromium-loopback.mjs";
+
+// Only the disposable CI fixture creator should feed this process. Never take
+// credentials on the command line or emit its contents on a pass or a failure.
+assert.equal(process.argv[3], "-", "Usage: node scripts/verify-chromium-ownership.mjs dist -");
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const role = row => row && typeof row.handle === "string" && /^qa-[a-z0-9_-]{3,37}$/.test(row.handle) &&
+  typeof row.password === "string" && (12 <= row.password.length && row.password.length <= 256);
+async function collect(chunks, cap) {
+  let bytes = 0;
+  const data = [];
+  for await (const chunk of chunks) {
+    bytes += chunk.length;
+    if (bytes > cap) throw new Error("Oversized local fixture message");
+    data.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(data);
+}
+let fixture;
+try {
+  fixture = JSON.parse(await bounded(collect(process.stdin, 8192), "waiting for disposable fixture", 30_000));
+} catch {
+  process.stdin.destroy();
+  throw new Error("Invalid or unavailable disposable ownership fixture");
+}
+assert.ok(fixture && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(fixture.apiOrigin) &&
+  role(fixture.applicant) && role(fixture.admin) && fixture.applicant.handle !== fixture.admin.handle &&
+  uuid.test(fixture.place?.id) && typeof fixture.place?.name === "string" &&
+  fixture.place.name.trim().length > 0 && fixture.place.name.length <= 100,
+"Invalid loopback fixture metadata");
+const dist = await realpath(resolve(process.argv[2] ?? "dist"));
+await access(join(dist, "index.html"));
+const { id, name } = fixture.place;
+const publicPath = `/business/${id}?annuaire=qmaps`;
+const claimPath = `/compte?fiche=${id}&mode=revendication`;
+const managePath = `/compte?onglet=commerces&fiche=${id}&mode=gestion`;
+const api = "/api/v1/browser/";
+const updatedName = `${name} — vérifiée`;
+const writeRoutes = new Set([
+  `POST ${api}accounts/login`, `POST ${api}accounts/logout`, `POST ${api}places/${id}/claim`, `PUT ${api}places/${id}/profile`,
+]);
+const approval = new RegExp(`^${api}console/claims/([0-9a-f-]{36})/approve$`, "i");
+const writable = (path, method) => writeRoutes.has(`${method} ${path}`) ||
+  (method === "POST" && uuid.test(approval.exec(path)?.[1] ?? ""));
+const receipts = [];
+const mime = new Map([[".html", "text/html"], [".js", "application/javascript"], [".css", "text/css"],
+  [".json", "application/json"], [".png", "image/png"], [".svg", "image/svg+xml"], [".woff2", "font/woff2"]]);
+function refuse(res, status) {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify({ error: "Route de recette indisponible" }));
+}
+const site = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const path = url.pathname;
+    const read = ["GET", "HEAD"].includes(req.method);
+    if (path.startsWith(api)) {
+      if (!read && !writable(path, req.method)) return refuse(res, 405);
+      if (!read && req.headers.origin !== `http://127.0.0.1:${site.address().port}`) return refuse(res, 403);
+      const headers = { origin: "https://qmaps.ca" }; // Local test adapter only, not a change to the production origin gate.
+      for (const key of ["cookie", "content-type"]) if (req.headers[key]) headers[key] = req.headers[key];
+      const body = read ? undefined : await collect(req, 128_000);
+      const upstream = await fetch(fixture.apiOrigin + path.slice(4) + url.search, {
+        method: req.method, headers, body, redirect: "error", signal: AbortSignal.timeout(8_000),
+      });
+      const output = upstream.body ? await collect(upstream.body, 2_000_000) : undefined;
+      const responseHeaders = { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" };
+      const cookies = upstream.headers.getSetCookie();
+      if (cookies.length) responseHeaders["set-cookie"] = cookies;
+      if (!read) receipts.push({ path, method: req.method, status: upstream.status });
+      res.writeHead(upstream.status, responseHeaders);
+      return res.end(output);
+    }
+    if (!read || path.startsWith("/api/") || path.startsWith("/qmaps-api/")) return refuse(res, 404);
+    const shell = path === "/" || path === "/compte" || path === "/console" || path === `/business/${id}`;
+    const candidate = shell ? join(dist, "index.html") : resolve(dist, "." + decodeURIComponent(path));
+    if (!candidate.startsWith(dist + sep)) return refuse(res, 404);
+    const file = await realpath(candidate);
+    if (!file.startsWith(dist + sep)) return refuse(res, 404);
+    const body = await readFile(file);
+    res.writeHead(200, { "content-type": mime.get(extname(file)) ?? "application/octet-stream" });
+    res.end(req.method === "HEAD" ? undefined : body);
+  } catch (error) {
+    refuse(res, error.code === "ENOENT" || error.code === "EISDIR" ? 404 : 502);
+  }
+});
+
+await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
+  const literal = JSON.stringify;
+  const find = selector => `document.querySelector(${literal(selector)})`;
+  const button = (label, base = "document") => `[...(${base}).querySelectorAll('button')].find(node => node.textContent.trim() === ${literal(label)})`;
+  const exists = expr => evaluate(`Boolean(${expr})`);
+  const text = label => evaluate(`Boolean(document.body?.innerText.includes(${literal(label)}))`);
+  const goto = path => cdp.call("Page.navigate", { url: origin + path });
+  async function click(expr, label) {
+    await waitFor(label, () => evaluate(`(() => { const control = ${expr}; if (!control || control.disabled) return false;
+       control.click(); return true; })()`));
+  }
+  async function type(selector, value) {
+    await waitFor(`editable ${selector}`, () => evaluate(`(() => { const field = ${find(selector)};
+      if (!field || field.disabled) return false; field.focus(); field.select(); return true; })()`));
+    await cdp.call("Input.insertText", { text: value });
+  }
+  async function login(account) {
+    await type("#q-handle", account.handle);
+    await type("#q-pass", account.password);
+    await click(button("Se connecter"), "sign-in control");
+    await waitFor("authenticated account session", () => exists(button("Se déconnecter")));
+  }
+  async function logout() {
+    await click(button("Se déconnecter"), "sign-out control");
+    await waitFor("guest login form", () => exists(find("#q-handle")));
+    // Start the next role without any state inherited from the previous account.
+    await cdp.call("Network.clearBrowserCookies");
+    await cdp.call("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+  }
+
+  await goto(publicPath);
+  const claimLink = find(`a[href="${claimPath}"]`);
+  await click(claimLink, "public claim entry");
+  await login(fixture.applicant);
+  await type("#claim-contact-name", "Demandeur synthétique");
+  await type("#claim-email", "qmaps-ownership@example.invalid");
+  await type("#claim-message", "Recette locale de vérification de la gestion de cette fiche.");
+  await click(button("Envoyer la demande"), "submit claim");
+  await waitFor("pending ownership receipt", () => text("Votre demande est en cours de vérification."));
+  await goto("/console");
+  await waitFor("claimant refused admin access", () => text("Accès propriétaire requis."));
+  await logout();
+
+  await goto("/console");
+  await login(fixture.admin);
+  await waitFor("real admin console", () => text("Demandes de gestion des fiches"));
+  const requestRow = `([...document.querySelectorAll('li')].find(row =>
+    row.querySelector(${literal(`a[href="${publicPath}"]`)})?.textContent === ${literal(name)}))`;
+  await click(button("Examiner la demande", requestRow + " ?? document.createElement('span')"), "selected claim review");
+  const confirm = button("Confirmer l’attribution", requestRow + " ?? document.createElement('span')");
+  await waitFor("approval requires an explicit confirmation", () => evaluate(`${confirm}?.disabled === true`));
+  await click(`(${requestRow})?.querySelector('input[type="checkbox"]')`, "verify that the claimant represents this business");
+  await click(confirm, "approve the exact synthetic claim");
+  await waitFor("approved claim receipt", () => text("Demande approuvée. La fiche a été attribuée."));
+  await logout();
+
+  await goto(claimPath);
+  await login(fixture.applicant);
+  await waitFor("claimant sees approved access", () => text("Votre demande a été approuvée."));
+  await click(find(`a[href="${managePath}"]`), "approved link to the exact listing editor");
+  await waitFor("exact owned listing management destination", () => evaluate(`location.pathname + location.search === ${literal(managePath)}`));
+  await type("#owned-profile-name", updatedName);
+  await click(button("Enregistrer les modifications"), "save owned listing profile");
+  await waitFor("owned profile write receipt", () => text("Fiche enregistrée."));
+  await logout();
+  await goto(publicPath);
+  await waitFor("guest reads the exact updated listing", () => evaluate(`document.querySelector('h1')?.textContent === ${literal(updatedName)}`));
+  assert.equal(cdp.writes(), 0, "Unexpected browser write attempted");
+  assert.equal(receipts.filter(event => event.path === `${api}places/${id}/claim` && event.status === 200).length, 1);
+  assert.equal(receipts.filter(event => approval.test(event.path) && event.status === 200).length, 1);
+  assert.equal(receipts.filter(event => event.path === `${api}places/${id}/profile` && event.status === 200).length, 1);
+  console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
+}, { writable });
