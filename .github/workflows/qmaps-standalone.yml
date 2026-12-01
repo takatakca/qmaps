@@ -26,14 +26,9 @@ jobs:
           VITE_SUPABASE_PUBLISHABLE_KEY: qmaps-ci-placeholder
           VITE_SUPABASE_PROJECT_ID: qmaps-ci
 
-      - name: Set up Chrome for the loopback smoke test
-        id: chrome
-        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
-        with:
-          chrome-version: stable
+      - name: Select packaged Chrome for the loopback smoke test
+        run: sh scripts/select-ci-chrome.sh
       - name: Build QMAPS with upstream PostgreSQL and PostGIS
-        env:
-          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: |
           export SERVICE_PASSWORD_POSTGRES="$(openssl rand -hex 32)"
           export SERVICE_PASSWORD_GATEWAY="$(openssl rand -hex 32)"
