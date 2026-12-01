@@ -11,6 +11,7 @@ import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink";
 import OwnedReviews from "@/components/account/OwnedReviews";
+import OwnedWaitlistForm from "@/components/account/OwnedWaitlistForm";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -324,37 +325,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               {tab === "saved" ? "Retirer des favoris" : "Enregistrer la fiche"}
             </Button>
           )}
-          {tab !== "merchant" && features.data?.waitlist && (
-            <form
-              className="space-y-3"
-              onSubmit={(e) => {
-                const d = form(e);
-                void act(
-                  () =>
-                    ownedApi("places/" + selected.id + "/waitlist", "POST", {
-                      name: d.get("name"),
-                      party_size: Number(d.get("people")),
-                    }),
-                  "Demande envoyée",
-                );
-              }}
-            >
-              <h3 className="font-semibold">Liste d’attente</h3>
-              <Label htmlFor="wait-name">Nom pour l’accueil</Label>
-              <Input id="wait-name" name="name" required maxLength={80} />
-              <Label htmlFor="wait-size">Personnes</Label>
-              <Input
-                id="wait-size"
-                type="number"
-                name="people"
-                defaultValue={2}
-                min={1}
-                max={30}
-                required
-              />
-              <Button disabled={busy}>Joindre la liste d’attente</Button>
-            </form>
-          )}
+          {tab !== "merchant" && features.data?.waitlist === true &&
+            <OwnedWaitlistForm key={user.id + ":" + selected.id} place={selected.id} />}
           {tab === "merchant" && draftKey && (
             <form
               key={draftKey}

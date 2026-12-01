@@ -4,6 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MerchantSponsored from "@/pages/MerchantSponsored";
 import AdminSponsored from "@/pages/admin/AdminSponsored";
+import { useApprovedSponsoredListings } from "@/hooks/useSponsoredCampaigns";
+import { cityLabelFromSlug } from "@/lib/localSearch";
 
 const fixture = vi.hoisted(() => ({
   user: { id: "merchant-test" },
@@ -13,6 +15,7 @@ const fixture = vi.hoisted(() => ({
   emptyCampaigns: false,
   readCampaigns: vi.fn(),
   readMetrics: vi.fn(),
+  simulateApproval: false,
   mutation: { data: null, error: null } as {
     data: { id: string } | null;
     error: { message: string } | null;
@@ -72,7 +75,19 @@ vi.mock("@/integrations/supabase/client", () => {
           }
           case "sponsored_campaigns":
             return {
-              select: (columns: string) => columns === "*"
+              select: (columns: string) => columns.includes("avg_rating") ? {
+                eq: (field: string, status: string) => ({
+                  in: (_field: string, placements: string[]) => ({ limit: () => ({
+                    or: async (filter: string) => {
+                      const draft = fixture.insert.mock.calls[0]?.[0];
+                      const matchingCity = draft?.target_city === null || filter === "target_city.is.null,target_city.eq." + draft?.target_city;
+                      const visible = field === "status" && status === "approved" && fixture.simulateApproval &&
+                        draft && matchingCity && placements.includes(draft.placement);
+                      return { data: visible ? [{ ...campaign(), ...draft, status, business: fixture.business }] : [], error: null };
+                    },
+                  }) }),
+                }),
+              } : columns === "*"
                 ? { eq: (column: string, businessId: string) => ({ order: async () => {
                   fixture.readCampaigns(column, businessId);
                   return campaigns();
@@ -112,15 +127,17 @@ async function click(label: string) {
   await act(async () => { action?.click(); });
 }
 
-async function enterBudget(value: string) {
-  const budget = document.querySelector<HTMLInputElement>("#budget");
-  expect(budget).not.toBeNull();
-  if (!budget) throw new Error("Champ du budget introuvable");
+async function enterField(selector: string, value: string) {
+  const field = document.querySelector<HTMLInputElement>(selector);
+  expect(field).not.toBeNull();
+  if (!field) throw new Error("Champ introuvable");
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(budget, value);
-    budget.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
+const enterBudget = (value: string) => enterField("#budget", value);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -128,6 +145,7 @@ beforeEach(() => {
   fixture.status = "approved";
   fixture.campaignReadError = null;
   fixture.emptyCampaigns = false;
+  fixture.simulateApproval = false;
   fixture.readMetrics.mockReset();
   fixture.readMetrics.mockResolvedValue({ data: [], error: null });
   fixture.mutation = { data: null, error: null };
@@ -206,6 +224,53 @@ describe("Statistiques de campagne sponsorisée", () => {
     expect(fixture.readMetrics).toHaveBeenLastCalledWith("campaign-test", "previous");
     expect(host).toHaveTextContent("1 imp");
     expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+});
+
+const PublicCityFixture = ({ slug }: { slug: string }) => {
+  const { listings } = useApprovedSponsoredListings({ placement: "city", city: cityLabelFromSlug(slug) });
+  return <>{listings.map(row => <p key={row.id}>{row.headline}</p>)}</>;
+};
+
+describe("Ciblage public de campagne", () => {
+  it.each([
+    ["  montreal  ", "montreal", "Montréal"],
+    ["Trois Rivieres", "trois-rivieres", "Trois-Rivières"],
+  ])("retrouve une campagne approuvée sous la ville choisie pour %s", async (typed, slug, name) => {
+    await open(<MerchantSponsored />);
+    await click("Nouvelle");
+    await enterField("#headline", "Campagne locale de recette");
+    await enterField("#city", typed);
+    await click("Créer le brouillon");
+    fixture.simulateApproval = true;
+
+    await act(async () => root.render(<PublicCityFixture slug={slug} />));
+    expect(host).toHaveTextContent("Campagne locale de recette");
+    expect(fixture.insert).toHaveBeenCalledWith(expect.objectContaining({ target_city: name, status: "draft" }));
+
+    await act(async () => root.render(<PublicCityFixture slug="laval" />));
+    expect(host).not.toHaveTextContent("Campagne locale de recette");
+  });
+
+  it("enregistre les espaces seuls comme absence de ville", async () => {
+    await open(<MerchantSponsored />);
+    await click("Nouvelle");
+    await enterField("#city", "   ");
+    await click("Créer le brouillon");
+
+    expect(fixture.insert).toHaveBeenCalledWith(expect.objectContaining({ target_city: null }));
+  });
+
+  it("ne transforme pas une ville invalide en campagne sans ciblage", async () => {
+    await open(<MerchantSponsored />);
+    await click("Nouvelle");
+    await enterField("#city", "!!!");
+    await click("Créer le brouillon");
+
+    expect(fixture.insert).not.toHaveBeenCalled();
+    const city = document.querySelector("#city");
+    expect(city).toHaveValue("!!!");
+    expect(city).toHaveAttribute("aria-invalid", "true");
   });
 });
 

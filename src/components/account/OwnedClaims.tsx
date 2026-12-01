@@ -152,10 +152,17 @@ export function ClaimQueue({ userId }: { userId: string }) {
     setError("");
     try {
       const path = `console/claims/${encodeURIComponent(claim.id)}/${decision}`;
-      await ownedApi(forAccount(path, userId), "POST", { confirmed: true });
+      const expected = decision === "approve" ? "approved" : "rejected";
+      const receipt = await ownedApi<unknown>(forAccount(path, userId), "POST", { confirmed: true });
+      if (!receipt || typeof receipt !== "object" || !("status" in receipt) || receipt.status !== expected) {
+        setError("Le serveur n’a pas confirmé cette décision.");
+        setConfirmed(false);
+        await query.refetch();
+        return;
+      }
       setReviewing(null);
       setConfirmed(false);
-      setStatus(decision === "approve" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.");
+      setStatus(expected === "approved" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.");
       await query.refetch();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Impossible de traiter la demande.");

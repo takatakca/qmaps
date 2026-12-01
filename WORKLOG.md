@@ -1,3 +1,9 @@
+2026-11-30 | Codex | codex/qmaps-public-flow-next | 180 tests ciblés réussis | confirmer une seule demande de liste d’attente après un reçu valide | vérifier l’accès invité sur les deux domaines sans créer de demande
+
+2026-11-30 | Codex | codex/qmaps-public-flow-next | 180 tests ciblés réussis | exiger le verdict attendu avant d’annoncer l’attribution ou le refus d’une fiche | vérifier la CI sans prendre de décision réelle
+
+2026-11-30 | Codex | codex/qmaps-public-flow-next | 180 tests ciblés réussis | enregistrer les nouvelles campagnes sous le nom exact de la ville publique | vérifier la CI sans publier ni modifier d’anciennes annonces
+
 2026-12-01 | Codex | codex/qmaps-menu-cad-price | 38 tests ciblés réussis, 4 régressions reproduites avant correction | accepter la virgule et préserver le prix exact du menu en cents | vérifier la CI sans écrire dans le menu de production
 
 2026-12-01 | Codex | codex/qmaps-closure-receipt | 51 tests ciblés réussis | conserver la confirmation d’une fermeture même si la file ne se recharge pas | vérifier la CI sans effectuer de fermeture réelle
