@@ -190,10 +190,12 @@ export const useApprovedSponsoredListings = (params: {
         let query = supabase
           .from("sponsored_campaigns")
           .select(
-            `*, business:businesses(id, name, image_url, avg_rating, reviews_count, city, address)`,
+            `*, business:businesses!inner(id, name, image_url, avg_rating, reviews_count, city, address)`,
           )
           .eq("status", "approved")
           .in("placement", [placement, "all"])
+          // An ineligible listing must not consume a public slot before the limit.
+          .eq("business.is_active", true)
           .limit(limit);
 
         // A page without a local context may display only untargeted campaigns.

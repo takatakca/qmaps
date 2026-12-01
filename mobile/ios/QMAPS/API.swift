@@ -13,6 +13,7 @@ enum DirectoryReply {
 struct PublisherTerms: Decodable { let accepted: Bool; let version: String }
 struct BlockedPublisher: Identifiable, Decodable { let id, label: String }
 struct Settings: Decodable { let reservations, waitlist: Bool }
+enum PublicPlaceSupplementRoute: String { case posts; case guestSettings = "guest-settings" }
 struct Empty: Decodable {}
 struct Message: Decodable { let error: String }
 
@@ -74,6 +75,17 @@ final class Session: ObservableObject {
         return try await readPublicPlace(currentViewer: { self.publicPlaceViewer },
                                          clearSession: { try self.apply(nil) }) { viewer in
             try await self.requestForViewer("places/" + id, requestToken: viewer)
+        }
+    }
+    func publicPlaceSupplement<Value: Decodable>(_ id: String, route: PublicPlaceSupplementRoute,
+                                                 viewer: PublicPlaceViewer) async throws -> Value {
+        guard UUID(uuidString: id) != nil else { throw APIError.failed("Fiche introuvable") }
+        guard publicPlaceViewer == viewer else { throw CancellationError() }
+        do {
+            return try await requestForViewer("places/" + id + "/" + route.rawValue, requestToken: viewer.token)
+        } catch let error as APIHTTPError where error.rejectedSession && publicPlaceViewer == viewer {
+            try apply(nil)
+            throw error
         }
     }
     func createMerchantPlace(_ attempt: MerchantPlaceCreationGate.Attempt) async -> MerchantPlaceCreationResponse {

@@ -194,8 +194,8 @@ struct PlaceView: View {
     @EnvironmentObject var session: Session
     let place: Place
     @State private var loadedDetail: PublicPlaceReadResult<Place>?
-    @State private var stories: [Story] = []
-    @State private var settings: Settings?
+    @State private var stories = PublicPlaceSupplement<[Story]>.idle
+    @State private var guestSettings = PublicPlaceSupplement<Settings>.idle
     @State private var guest = ""
     @State private var party = 2
     @State private var reportSubject: ListingReportSubject?
@@ -241,11 +241,33 @@ struct PlaceView: View {
                 }
                 if let reportSubject, reportViewer == session.publicPlaceViewer { reportForm(reportSubject) }
             }
-            if detail != nil && !stories.isEmpty {
-                Section("Actualités") { ForEach(stories) { s in VStack(alignment: .leading) { Text(s.title).font(.headline); Text(s.body) } } }
-            }
-            if detail != nil && (settings?.waitlist == true || session.waitlistPhase(place.id) != nil) {
-                Section("Liste d’attente") { waitlistForm }
+            if detail != nil, let viewer = loadedDetail?.viewer {
+                if let rows = stories.value, !rows.isEmpty {
+                    Section("Actualités") {
+                        ForEach(rows) { story in
+                            VStack(alignment: .leading) { Text(story.title).font(.headline); Text(story.body) }
+                        }
+                    }
+                } else if stories.isUnavailable || stories.isLoading {
+                    Section("Actualités") {
+                        if stories.isLoading { ProgressView() }
+                        else {
+                            Text("Impossible de lire les actualités.")
+                            Button("Actualiser les actualités") { Task { await loadStories(viewer) } }
+                        }
+                    }
+                }
+                if guestSettings.value?.waitlist == true || guestSettings.isUnavailable || guestSettings.isLoading
+                    || session.waitlistPhase(place.id) != nil {
+                    Section("Liste d’attente") {
+                        if guestSettings.value?.waitlist == true || session.waitlistPhase(place.id) != nil { waitlistForm }
+                        if guestSettings.isLoading { ProgressView() }
+                        if guestSettings.isUnavailable {
+                            Text("La disponibilité de la liste d’attente n’a pas pu être vérifiée.")
+                            Button("Vérifier la disponibilité") { Task { await loadGuestSettings(viewer) } }
+                        }
+                    }
+                }
             }
             if !message.isEmpty { Text(message).accessibilityLabel(message) }
         }.confirmationDialog("Masquer les fiches de cet éditeur?", isPresented:$blockConfirmation) {
@@ -302,11 +324,11 @@ struct PlaceView: View {
             TextField("Nom pour l’accueil", text: $guest)
             Stepper("Personnes · " + String(party), value: $party, in: 1...30)
         }.disabled(blocked)
-        if !blocked && settings?.waitlist == true {
+        if !blocked && guestSettings.value?.waitlist == true {
             Button("Joindre la liste d’attente") {
                 let viewer = session.publicPlaceViewer
                 guard viewer.token != nil else { message = "Connectez-vous dans Compte."; return }
-                guard loadedDetail?.viewer == viewer else { return }
+                guard loadedDetail?.viewer == viewer, guestSettings.value?.waitlist == true else { return }
                 let submitted = GuestWaitlistDraft(name: guest, partySize: party)
                 Task { await session.joinWaitlist(place.id, viewer: viewer, draft: submitted) }
             }.disabled(!draft.complete)
@@ -320,30 +342,41 @@ struct PlaceView: View {
     }
 
     @MainActor private func loadDetail() async {
-        var loadedViewer: PublicPlaceViewer?
         do {
             let result = try await session.publicPlace(place.id)
             guard result.viewer == session.publicPlaceViewer, !Task.isCancelled else { return }
-            loadedViewer = result.viewer
-            stories = []
-            settings = nil
+            stories = .idle
+            guestSettings = .idle
             loadedDetail = result
             if let draft = session.waitlistPhase(place.id)?.draft {
                 guest = draft.name
                 party = draft.partySize
             }
-            let newStories: [Story] = try await session.request("places/" + place.id + "/posts")
-            guard result.viewer == session.publicPlaceViewer, !Task.isCancelled else { return }
-            stories = newStories
-            let newSettings: Settings = try await session.request("places/" + place.id + "/guest-settings")
-            guard result.viewer == session.publicPlaceViewer, !Task.isCancelled else { return }
-            settings = newSettings
+            let viewer = result.viewer
+            await loadPublicPlaceSupplements(
+                news: { await self.loadStories(viewer) },
+                availability: { await self.loadGuestSettings(viewer) }
+            )
         } catch is CancellationError {
             // Navigation or an account change made this read obsolete.
         } catch {
-            guard !Task.isCancelled, loadedViewer == nil || loadedViewer == session.publicPlaceViewer else { return }
+            guard !Task.isCancelled else { return }
             message = error.localizedDescription
         }
+    }
+
+    @MainActor private func loadStories(_ viewer: PublicPlaceViewer) async {
+        guard loadedDetail?.viewer == viewer, !stories.isLoading else { return }
+        await readPublicPlaceSupplement(viewer: viewer, currentViewer: { session.publicPlaceViewer },
+                                        read: { try await session.publicPlaceSupplement(place.id, route: .posts, viewer: viewer) },
+                                        record: { stories = $0 })
+    }
+
+    @MainActor private func loadGuestSettings(_ viewer: PublicPlaceViewer) async {
+        guard loadedDetail?.viewer == viewer, !guestSettings.isLoading else { return }
+        await readPublicPlaceSupplement(viewer: viewer, currentViewer: { session.publicPlaceViewer },
+                                        read: { try await session.publicPlaceSupplement(place.id, route: .guestSettings, viewer: viewer) },
+                                        record: { guestSettings = $0 })
     }
     @discardableResult @MainActor private func change(_ action: String, method: String, payload: [String:Any]? = nil) async -> Bool {
         guard session.token != nil else { message = "Connectez-vous dans Compte."; return false }

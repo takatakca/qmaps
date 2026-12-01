@@ -4,6 +4,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 
 export const DEFAULT_COLLECTION_NAME = "Want to go";
+export type CollectionAttempt = { id: string; name: string; isPublic: boolean };
+const receiptFields = "id,user_id,name,is_public";
 const collectionFields = "id,name,is_public,collection_items(count),preview:collection_items(businesses(image_url,name))";
 
 function listCollections() {
@@ -54,16 +56,37 @@ export const useCollections = () => {
     return () => window.removeEventListener("qmaps:collections-updated", refresh);
   }, [cache, userId]);
 
-  const createCollection = async (name: string, isPublic: boolean) => {
-    if (!userId) throw new Error("Connexion requise");
-    await supabase.from("collections").insert({ user_id: userId, name: name.trim(), is_public: isPublic }).throwOnError();
-    await cache.invalidateQueries({ queryKey: ["my-collection-names", userId] });
+  const requireReceipt = (attempt: CollectionAttempt, row: {
+    id: string; user_id: string; name: string; is_public: boolean;
+  } | null) => {
+    if (!row || row.id !== attempt.id || row.user_id !== userId || row.name !== attempt.name ||
+        row.is_public !== attempt.isPublic) throw new Error("Collection non confirmée");
+    void cache.invalidateQueries({ queryKey: ["my-collection-names", userId] });
     window.dispatchEvent(new CustomEvent("qmaps:collections-updated"));
+  };
+
+  const createCollection = async (attempt: CollectionAttempt) => {
+    if (!userId) throw new Error("Connexion requise");
+    const { data, error } = await supabase.from("collections")
+      .insert({ id: attempt.id, user_id: userId, name: attempt.name, is_public: attempt.isPublic })
+      .select(receiptFields).maybeSingle();
+    if (error) throw error;
+    requireReceipt(attempt, data);
+  };
+
+  const readCreatedCollection = async (attempt: CollectionAttempt) => {
+    if (!userId) throw new Error("Connexion requise");
+    const { data, error } = await supabase.from("collections").select(receiptFields)
+      .eq("id", attempt.id).eq("user_id", userId).maybeSingle();
+    if (error) throw error;
+    if (!data) return false;
+    requireReceipt(attempt, data);
+    return true;
   };
 
   return {
     loading: summary.isPending, failed: summary.isError, retry: summary.refetch,
     bookmarkCount: summary.data?.bookmarkCount ?? 0, bookmarkPreview: summary.data?.bookmarkPreview,
-    customCollections: summary.data?.own ?? [], publicCollections: summary.data?.other ?? [], createCollection,
+    customCollections: summary.data?.own ?? [], publicCollections: summary.data?.other ?? [], createCollection, readCreatedCollection,
   };
 };

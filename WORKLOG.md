@@ -1,3 +1,15 @@
+2026-12-01 | Codex | codex/qmaps-launch-content-recovery | done, 1 285 tests web et recettes PostgreSQL/Swift ciblées | confirmer la création d’une collection avant d’effacer la saisie | relire la même collection sans répéter l’écriture
+
+2026-12-01 | Codex | codex/qmaps-launch-content-recovery | done, 1 285 tests web et recettes PostgreSQL/Swift ciblées | isoler le résumé de fermeture au compte courant | vérifier les retours tardifs et relancer seulement la lecture
+
+2026-12-01 | Codex | codex/qmaps-launch-content-recovery | done, 1 285 tests web et recettes PostgreSQL/Swift ciblées | exclure les fiches masquées avant le plafond des annonces publiques | garder le ciblage sans enregistrer d’impression
+
+2026-12-01 | Codex | codex/qmaps-launch-content-recovery | done, 1 285 tests web et recettes PostgreSQL/Swift ciblées | refuser l’approbation des emplacements d’annonces sans rendu | conserver la pause, le refus et la fin des anciennes campagnes
+
+2026-12-01 | Codex | codex/qmaps-launch-content-recovery | done, 1 285 tests web et recettes PostgreSQL/Swift ciblées | cibler le reçu Checkout dans le guide Stripe Sandbox | vérification SQL de préproduction en lecture seule sur huit cas isolés
+
+2026-12-01 | Codex | codex/qmaps-launch-content-recovery | done, 1 285 tests web et recettes PostgreSQL/Swift ciblées | charger indépendamment les actualités et la disponibilité iOS | relire seulement la section en échec sans soumettre de demande
+
 2026-12-01 | Codex | codex/qmaps-native-report-confirmation | done, recettes Swift/Kotlin et PostgreSQL isolé | confirmer le signalement natif par un reçu 204 sans corps | conserver le motif et éviter un renvoi si le résultat est incertain
 
 2026-12-01 | Codex | codex/qmaps-launch-routing-receipts | done, 1 270 tests sur la suite complète | reprendre l’écran marchand demandé après connexion | garder l’accès marchand et les destinations fixes
