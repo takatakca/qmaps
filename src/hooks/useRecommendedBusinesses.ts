@@ -34,7 +34,16 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
   });
   const preferences = useQuery({
     queryKey: [...directoryPreferenceKey, account.data],
-    queryFn: () => ownedApi<Preference[]>("me/directory-preferences?account=" + account.data),
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ account: account.data ?? "" });
+      const data = await ownedApi<Preference[]>("me/directory-preferences?" + params, "GET", undefined, signal);
+      if (!Array.isArray(data) || data.some(row => typeof row?.id !== "string"
+          || typeof row.dismissed !== "boolean" || !(row.city === null || typeof row.city === "string")
+          || !Array.isArray(row.category_ids) || row.category_ids.some(id => typeof id !== "string"))) {
+        throw new Error("Réponse des préférences invalide.");
+      }
+      return data;
+    },
     enabled: !!account.data,
     retry: false,
   });
@@ -46,10 +55,19 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
     staleTime: 15000,
   });
 
-  const history = preferences.data ?? [];
+  const requiresPreferences = !!account.data;
+  const failed = account.isError || candidates.isError || (requiresPreferences && preferences.isError);
+  const loading = account.isPending || (account.isSuccess && candidates.isPending)
+    || (requiresPreferences && preferences.isPending)
+    || (failed && (account.isFetching || candidates.isFetching || preferences.isFetching));
+  const ready = account.isSuccess && candidates.isSuccess && (!requiresPreferences || preferences.isSuccess);
+
+  // Do not interpret an unavailable private preference list as no dismissals.
+  // Ordinary directory search and the other public listings are independent.
+  const history = ready ? preferences.data ?? [] : [];
   const viewed = history.filter(item => !item.dismissed);
   const dismissed = new Set(history.filter(item => item.dismissed).map(item => item.id));
-  const businesses = (candidates.data ?? []).filter(item => !dismissed.has(item.id)).map(item => ({
+  const businesses = (ready ? candidates.data ?? [] : []).filter(item => !dismissed.has(item.id)).map(item => ({
     ...item, category_ids: item.business_categories.map(link => link.categories.id),
   }));
   const bookmarkedBusinessIds = (bookmarks.data ?? []).map(item => item.id);
@@ -69,6 +87,16 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
       businesses.filter(item => item.category_ids.some(id => topCategoryIds.includes(id))), context, limit),
     trending: businesses.filter(item => item.reviews_count >= 5)
       .sort((a, b) => b.reviews_count - a.reviews_count).slice(0, limit),
-    loading: account.isPending || (account.isSuccess && candidates.isPending) || (!!account.data && preferences.isPending),
+    loading,
+    retryUnavailable: failed ? async () => {
+      const prior = account.data;
+      const verified = await account.refetch({ cancelRefetch: false });
+      // A changed session starts new account-scoped queries. Never retry the old key with its cookies.
+      if (!verified.isSuccess || verified.data !== prior) return;
+      await Promise.all([
+        candidates.isError && candidates.refetch({ cancelRefetch: false }),
+        requiresPreferences && preferences.isError && preferences.refetch({ cancelRefetch: false }),
+      ]);
+    } : undefined,
   };
 }

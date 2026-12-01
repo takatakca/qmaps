@@ -21,7 +21,7 @@ const CityPage = () => {
   const [categories, setCategories] = useState<Pick<Tables<"categories">, "id" | "name" | "slug">[]>([]);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
-  const { recommended, loading: recLoading } = useRecommendedBusinesses({ city: cityLabel, limit: 4 });
+  const { recommended, loading: recLoading, retryUnavailable } = useRecommendedBusinesses({ city: cityLabel, limit: 4 });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -133,6 +133,7 @@ const CityPage = () => {
 
           items={recommended.map((r) => ({ business: r.business, reasonCodes: r.reasonCodes }))}
           loading={recLoading}
+          onRetry={retryUnavailable}
         />
       </div>
 

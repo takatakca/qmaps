@@ -26,7 +26,7 @@ const CollectionIndex = () => {
   const { user } = useAuth();
   const { toast } = useToast();
   const { loading, failed, retry, bookmarkCount, bookmarkPreview, customCollections, publicCollections, createCollection } = useCollections();
-  const { becauseYouLiked, recommended, loading: recLoading } = useRecommendedBusinesses({ limit: 4 });
+  const { becauseYouLiked, recommended, loading: recLoading, retryUnavailable } = useRecommendedBusinesses({ limit: 4 });
   const [creating, setCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [draftPublic, setDraftPublic] = useState(false);
@@ -165,7 +165,7 @@ const CollectionIndex = () => {
         )}
       </div>
 
-      {showRecs && recItems.length > 0 && (
+      {showRecs && (recItems.length > 0 || recLoading || retryUnavailable) && (
         <div className="px-4 pb-6">
           <DirectoryRecommendations
             title="Vous pourriez aussi aimer"
@@ -173,6 +173,7 @@ const CollectionIndex = () => {
 
             items={recItems.map((r) => ({ business: r.business, reasonCodes: r.reasonCodes }))}
             loading={recLoading}
+            onRetry={retryUnavailable}
           />
         </div>
       )}

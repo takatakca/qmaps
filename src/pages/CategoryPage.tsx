@@ -32,7 +32,7 @@ const CategoryPage = () => {
   const loading = !catalogue.error && (catalogue.loading || page.loading);
   const unavailable = catalogue.error || page.failed;
   const retry = () => setAttempt(value => value + 1);
-  const { recommended, loading: recLoading } = useRecommendedBusinesses({
+  const { recommended, loading: recLoading, retryUnavailable } = useRecommendedBusinesses({
     city: cityLabel,
     category: categorySlug,
     limit: 4,
@@ -164,6 +164,7 @@ const CategoryPage = () => {
 
             items={recommended.map((r) => ({ business: r.business, reasonCodes: r.reasonCodes }))}
             loading={recLoading}
+            onRetry={retryUnavailable}
           />
         </div>
       )}

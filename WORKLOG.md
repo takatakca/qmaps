@@ -1,3 +1,5 @@
+2026-11-30 | Codex | codex/qmaps-recommendation-retry | testé | empêcher le retour de recommandations masquées après une lecture échouée et relancer dans le bon compte | vérifier la version et la reprise en invité sur les deux domaines
+
 2026-11-30 | Codex | codex/qmaps-native-post-drafts | 43 tests ciblés réussis | garder un brouillon d’actualité dans le même onglet pour le compte et la fiche concernés | vérifier la CI sans publier en production
 
 2026-12-01 | Codex | codex/qmaps-admin-gate-retry | 43 tests ciblés réussis | reprendre une vérification d’accès indisponible sans ouvrir les files avant autorisation | vérifier la révision intégrée
