@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -7,6 +7,8 @@ import { highlights } from "@/lib/profileHighlights";
 import { publicContentUrl } from "@/lib/businessContent";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+
+type ProfileUpdate = { logo_url: string | null; profile_highlights: string[] };
 
 function ProfileEditor({
   businessId,
@@ -17,6 +19,7 @@ function ProfileEditor({
 }) {
   const key = ["profile-highlights", businessId, userId];
   const cache = useQueryClient();
+  const inFlight = useRef(false);
   const result = useQuery({
     queryKey: key,
     queryFn: async () => {
@@ -40,23 +43,28 @@ function ProfileEditor({
   };
   const url = publicContentUrl(current.logo_url.trim());
   const write = useMutation({
-    mutationFn: async () => {
-      const { error } = await supabase
+    mutationFn: async (update: ProfileUpdate) => {
+      await cache.cancelQueries({ queryKey: key, exact: true });
+      const { data, error } = await supabase
         .from("businesses")
-        .update({
-          logo_url: url,
-          profile_highlights: current.profile_highlights,
-        })
+        .update(update)
         .eq("owner_user_id", userId)
         .eq("id", businessId)
-        .select("id")
+        .select("id,logo_url,profile_highlights")
         .single();
       if (error) throw error;
+      if (data?.id !== businessId || data.logo_url !== update.logo_url
+        || !Array.isArray(data.profile_highlights) || data.profile_highlights.length !== update.profile_highlights.length
+        || !data.profile_highlights.every((item, index) => item === update.profile_highlights[index])) {
+        throw new Error("Profile update not confirmed");
+      }
+      return data;
     },
-    onSuccess: async () => {
-      await cache.invalidateQueries({ queryKey: key });
+    onSuccess: (data) => {
+      cache.setQueryData(key, data);
       setDraft(null);
     },
+    onSettled: () => { inFlight.current = false; },
   });
   if (result.isPending) return <p>Chargement…</p>;
   if (result.isError)
@@ -70,7 +78,9 @@ function ProfileEditor({
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (draft && !write.isPending) write.mutate();
+        if (!draft || inFlight.current || write.isPending || (!!current.logo_url.trim() && !url)) return;
+        inFlight.current = true;
+        write.mutate({ logo_url: url, profile_highlights: current.profile_highlights });
       }}
     >
       <label>
@@ -79,7 +89,10 @@ function ProfileEditor({
           type="url"
           maxLength={2048}
           value={current.logo_url}
-          onChange={(e) => setDraft({ ...current, logo_url: e.target.value })}
+          disabled={write.isPending}
+          onChange={(e) => {
+            if (!inFlight.current) setDraft({ ...current, logo_url: e.target.value });
+          }}
         />
       </label>
       <fieldset disabled={write.isPending} className="space-y-2">
@@ -93,14 +106,15 @@ function ProfileEditor({
                 !current.profile_highlights.includes(id) &&
                 current.profile_highlights.length >= 6
               }
-              onChange={(e) =>
+              onChange={(e) => {
+                if (inFlight.current) return;
                 setDraft({
                   ...current,
                   profile_highlights: e.target.checked
                     ? [...current.profile_highlights, id]
                     : current.profile_highlights.filter((x) => x !== id),
-                })
-              }
+                });
+              }}
             />
             {label}
           </label>

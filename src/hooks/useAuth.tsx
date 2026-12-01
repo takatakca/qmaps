@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import type { AuthError, User, Session } from "@supabase/supabase-js";
+import type { AuthResponse, User, Session } from "@supabase/supabase-js";
 
 type AppRole = "user" | "merchant" | "admin";
 
@@ -12,8 +12,8 @@ interface AuthContextType {
   rolesLoading: boolean;
   isMerchant: boolean;
   isAdmin: boolean;
-  signUp: (email: string, password: string, displayName?: string) => Promise<{ error: AuthError | null }>;
-  signIn: (email: string, password: string) => Promise<{ error: AuthError | null }>;
+  signUp: (email: string, password: string, displayName?: string) => Promise<AuthResponse>;
+  signIn: (email: string, password: string) => Promise<AuthResponse>;
   signOut: () => Promise<void>;
   refreshRoles: () => Promise<void>;
 }
@@ -97,7 +97,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const signUp = async (email: string, password: string, displayName?: string) => {
-    const { error } = await supabase.auth.signUp({
+    return supabase.auth.signUp({
       email,
       password,
       options: {
@@ -105,13 +105,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         data: { display_name: displayName },
       },
     });
-    return { error };
   };
 
-  const signIn = async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return { error };
-  };
+  const signIn = (email: string, password: string) =>
+    supabase.auth.signInWithPassword({ email, password });
 
   const signOut = async () => {
     // Prevent a pending role lookup from restoring privilege after sign-out.

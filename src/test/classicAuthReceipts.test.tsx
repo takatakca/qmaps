@@ -1,0 +1,179 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import Auth from "@/pages/Auth";
+
+const fake = vi.hoisted(() => ({
+  signIn: vi.fn(), signUp: vi.fn(), getUser: vi.fn(), refreshRoles: vi.fn(), from: vi.fn(), toast: vi.fn(),
+}));
+vi.mock("@/hooks/useAuth", () => ({
+  useAuth: () => ({ signIn: fake.signIn, signUp: fake.signUp, refreshRoles: fake.refreshRoles, user: null }),
+}));
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fake.toast }) }));
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: { auth: { getUser: fake.getUser }, from: fake.from },
+}));
+
+const user = { id: "client-de-recette" };
+const receipt = { error: null, data: { user, session: { user } } };
+const email = "recette-qmaps@example.invalid";
+const testPassword = "mdp-factice-123";
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.resetAllMocks();
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  fake.signIn.mockResolvedValue(receipt);
+  fake.signUp.mockResolvedValue(receipt);
+  fake.getUser.mockResolvedValue({ data: { user: null }, error: { message: "Lecture Auth indisponible" } });
+  fake.refreshRoles.mockResolvedValue(undefined);
+  const filtered = { limit: () => Promise.resolve({ data: [], error: null }), then: (resolve: (result: unknown) => unknown) => {
+    return Promise.resolve({ data: [], error: null }).then(resolve);
+  } };
+  fake.from.mockReturnValue({ select: () => ({ eq: () => filtered }), upsert: async () => ({ error: null }) });
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function render(path = "/auth?next=my-reviews") {
+  await act(async () => root.render(
+    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={[path]}>
+      <Routes>
+        <Route path="/auth" element={<Auth />} />
+        <Route path="/my-reviews" element={<p>Retour aux avis confirmé</p>} />
+        <Route path="/merchant" element={<p>Espace commerçant</p>} />
+        <Route path="/merchant/onboarding" element={<p>Configuration commerçant</p>} />
+      </Routes>
+    </MemoryRouter>,
+  ));
+}
+const input = (id: string) => host.querySelector<HTMLInputElement>("#" + id);
+const submit = () => host.querySelector<HTMLButtonElement>('form button[type="submit"]');
+
+function fixtureRole(data: { role: string }[] | null, error: { message: string } | null) {
+  const tables = fake.from.getMockImplementation()!;
+  fake.from.mockImplementation((table: string) => table === "user_roles"
+    ? { select: () => ({ eq: async () => ({ data, error }) }) }
+    : tables(table));
+}
+
+async function fill(id: string, value: string) {
+  const field = input(id)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function press(label: string) {
+  const button = [...host.querySelectorAll("button")].find(el => el.textContent?.trim() === label);
+  expect(button, label).toBeEnabled();
+  await act(async () => button!.click());
+}
+
+describe("connexion et inscription classiques", () => {
+  it("rétablit le parcours client à partir du reçu de connexion sans relire l’API marchande", async () => {
+    await render();
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press("Se connecter");
+    expect(host).toHaveTextContent("Retour aux avis confirmé");
+    expect(fake.signIn).toHaveBeenCalledExactlyOnceWith(email, testPassword);
+    expect(fake.getUser).not.toHaveBeenCalled();
+    expect(fake.refreshRoles).not.toHaveBeenCalled();
+    expect(fake.from).not.toHaveBeenCalled();
+  });
+
+  it("ne confond pas une ancienne session avec une inscription à confirmer par courriel", async () => {
+    fake.signUp.mockResolvedValue({ error: null, data: { user, session: null } });
+    fake.getUser.mockResolvedValue({ data: { user: { id: "session-ancienne" } }, error: null });
+    await render("/auth?mode=signup&next=my-reviews");
+    await fill("signup-email", email);
+    await fill("signup-password", testPassword);
+    await press("S'inscrire");
+    expect(host).not.toHaveTextContent("Retour aux avis confirmé");
+    expect(input("email")).toHaveValue(email);
+    expect(input("password")).toHaveValue("");
+    expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Confirmez votre courriel" }));
+    expect(fake.getUser).not.toHaveBeenCalled();
+  });
+
+  it("ne déclare pas la connexion lorsque le reçu de session est absent", async () => {
+    fake.signIn.mockResolvedValue({ error: null, data: { user, session: null } });
+    fake.getUser.mockResolvedValue({ data: { user: { id: "session-ancienne" } }, error: null });
+    await render();
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press("Se connecter");
+    expect(host).not.toHaveTextContent("Retour aux avis confirmé");
+    expect(submit()).toBeEnabled();
+    expect(fake.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Bienvenue!" }));
+    expect(fake.getUser).not.toHaveBeenCalled();
+  });
+
+  it("se remet d’un transport refusé sans soumettre la même connexion deux fois", async () => {
+    let reject!: (error: Error) => void;
+    fake.signIn.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    await render();
+    await fill("email", email);
+    await fill("password", testPassword);
+    const form = host.querySelector("form")!;
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(fake.signIn).toHaveBeenCalledTimes(1);
+    expect(submit()).toBeDisabled();
+    await act(async () => reject(new Error("Hors ligne")));
+    expect(submit()).toBeEnabled();
+    expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Connexion non confirmée" }));
+    await press("Se connecter");
+    expect(host).toHaveTextContent("Retour aux avis confirmé");
+  });
+
+  it("conserve l’entrée marchande pour le rôle vérifié", async () => {
+    fixtureRole([{ role: "merchant" }], null);
+    await render("/auth?role=merchant");
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press("Connexion professionnelle");
+    expect(host).toHaveTextContent("Espace commerçant");
+    expect(fake.refreshRoles).toHaveBeenCalledTimes(1);
+  });
+
+  it("ne propose pas l’intégration marchande lorsque la lecture du rôle a échoué", async () => {
+    fixtureRole(null, { message: "Catalogue des rôles en panne" });
+    await render("/auth?role=merchant");
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press("Connexion professionnelle");
+    expect(host).not.toHaveTextContent("Configuration commerçant");
+    expect(submit()).toBeEnabled();
+    expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Connexion non confirmée" }));
+    expect(fake.refreshRoles).not.toHaveBeenCalled();
+  });
+
+  it("garde le courriel en passant à l’aide ou à l’inscription, sans transférer le mot de passe", async () => {
+    await render();
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press("Mot de passe oublié?");
+    expect(input("forgot-email")).toHaveValue(email);
+    await press("Retour à la connexion");
+    expect(input("email")).toHaveValue(email);
+    expect(input("password")).toHaveValue("");
+    await press("Pas de compte? S'inscrire");
+    expect(input("signup-email")).toHaveValue(email);
+    expect(input("signup-password")).toHaveValue("");
+    expect(fake.signIn).not.toHaveBeenCalled();
+    expect(fake.signUp).not.toHaveBeenCalled();
+  });
+});

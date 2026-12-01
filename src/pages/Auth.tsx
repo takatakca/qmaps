@@ -1,8 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { clientAuthDestination } from "@/lib/clientAuthDestination";
 import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import type { AuthResponse, User as AuthUser } from "@supabase/supabase-js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +13,10 @@ import { ArrowLeft, Mail, Lock, User, Eye, EyeOff, Building2, Search, Info } fro
 
 type AuthMode = "login" | "signup" | "forgot";
 type AuthRole = "client" | "merchant";
+
+function confirmedAuthUser(data: AuthResponse["data"]): AuthUser | null {
+  return data.session && data.user?.id && data.session.user?.id === data.user.id ? data.user : null;
+}
 
 const Auth = () => {
   const location = useLocation();
@@ -28,19 +33,19 @@ const Auth = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [upgradeHint, setUpgradeHint] = useState(false);
-  const { signIn, signUp, user, refreshRoles } = useAuth();
+  const { signIn, signUp, refreshRoles } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  // If already logged in, redirect intelligently
+  const mounted = useRef(false);
+  const inFlight = useRef(false);
   useEffect(() => {
-    if (!user) return;
-    // Don't auto-redirect if we're in the middle of a role upgrade flow
-    if (upgradeHint) return;
-  }, [user, upgradeHint]);
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
-  const resetForm = () => {
-    setEmail("");
+  const resetForm = (keepEmail = false) => {
+    if (!keepEmail) setEmail("");
     setPassword("");
     setDisplayName("");
     setBusinessName("");
@@ -49,128 +54,140 @@ const Auth = () => {
   };
 
   const switchMode = (newMode: AuthMode) => {
-    resetForm();
+    resetForm(true);
     setMode(newMode);
   };
 
-  // After login, handle role-based redirect
-  const handlePostLogin = async (targetRole: AuthRole) => {
-    const { data: { user: u } } = await supabase.auth.getUser();
-    if (!u) return;
+  const runRequest = async (action: () => Promise<void>, failureTitle: string) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setLoading(true);
+    try {
+      await action();
+    } catch {
+      if (mounted.current) toast({
+        title: failureTitle,
+        description: "Impossible de confirmer cette opération. Réessayez.",
+        variant: "destructive",
+      });
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setLoading(false);
+    }
+  };
 
-    await refreshRoles();
+  const enableMerchant = async (u: AuthUser) => {
+    const { error } = await supabase.from("user_roles").upsert({ user_id: u.id, role: "merchant" }, {
+      onConflict: "user_id,role", ignoreDuplicates: true,
+    });
+    if (error) throw error;
+  };
 
-    const { data: roles } = await supabase.from("user_roles").select("role").eq("user_id", u.id);
-    const hasMerchant = roles?.some(r => r.role === "merchant" || r.role === "admin");
-    const { data: biz } = await supabase.from("businesses").select("id").eq("owner_user_id", u.id).limit(1);
-    const hasBusiness = biz && biz.length > 0;
-
-    if (targetRole === "merchant") {
-      if (hasMerchant && hasBusiness) {
-        toast({ title: "Bienvenue!", description: "Connexion professionnelle réussie." });
-        navigate("/merchant");
-      } else if (hasMerchant || hasBusiness) {
-        if (!hasMerchant) {
-          await supabase.from("user_roles").upsert({ user_id: u.id, role: "merchant" }, { onConflict: "user_id,role", ignoreDuplicates: true });
-          await refreshRoles();
-        }
-        toast({ title: "Bienvenue!", description: "Connexion professionnelle réussie." });
-        navigate("/merchant");
-      } else {
-        // User exists but has no merchant role — offer onboarding
-        await supabase.from("user_roles").upsert({ user_id: u.id, role: "merchant" }, { onConflict: "user_id,role", ignoreDuplicates: true });
-        await refreshRoles();
-        toast({ title: "Bienvenue!", description: "Complétez votre profil professionnel." });
-        navigate("/merchant/onboarding");
-      }
-    } else {
+  const handlePostLogin = async (u: AuthUser, targetRole: AuthRole) => {
+    if (targetRole === "client") {
       toast({ title: "Bienvenue!", description: "Connexion réussie." });
       navigate(clientDestination);
+      return;
     }
+
+    const [roles, businesses] = await Promise.all([
+      supabase.from("user_roles").select("role").eq("user_id", u.id),
+      supabase.from("businesses").select("id").eq("owner_user_id", u.id).limit(1),
+    ]);
+    if (!mounted.current) return;
+    if (roles.error || businesses.error || !Array.isArray(roles.data) || !Array.isArray(businesses.data)) {
+      throw new Error("Profil professionnel non confirmé");
+    }
+    const hasMerchant = roles.data.some(r => r.role === "merchant" || r.role === "admin");
+    const goesToWorkspace = hasMerchant || businesses.data.length > 0;
+    if (!hasMerchant) await enableMerchant(u);
+    if (!mounted.current) return;
+    await refreshRoles();
+    if (!mounted.current) return;
+    toast({ title: "Bienvenue!", description: goesToWorkspace
+      ? "Connexion professionnelle réussie." : "Complétez votre profil professionnel." });
+    navigate(goesToWorkspace ? "/merchant" : "/merchant/onboarding");
   };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
-    const { error } = await signIn(email, password);
-    if (error) {
-      let msg = error.message;
-      if (msg.includes("Invalid login")) msg = "Courriel ou mot de passe incorrect.";
-      toast({ title: "Erreur de connexion", description: msg, variant: "destructive" });
-      setLoading(false);
-      return;
-    }
-    await handlePostLogin(role);
-    setLoading(false);
+    await runRequest(async () => {
+      const { data, error } = await signIn(email, password);
+      if (!mounted.current) return;
+      if (error) {
+        const description = error.message.includes("Invalid login") ? "Courriel ou mot de passe incorrect." : error.message;
+        toast({ title: "Erreur de connexion", description, variant: "destructive" });
+        return;
+      }
+      const confirmed = confirmedAuthUser(data);
+      if (!confirmed) throw new Error("Session non confirmée");
+      await handlePostLogin(confirmed, role);
+    }, "Connexion non confirmée");
   };
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlight.current) return;
     if (password.length < 6) {
       toast({ title: "Erreur", description: "Mot de passe: minimum 6 caractères.", variant: "destructive" });
       return;
     }
-    setLoading(true);
-    const name = role === "merchant" ? (displayName || businessName) : displayName;
-    const { error } = await signUp(email, password, name);
-
-    if (error) {
-      // KEY FIX: If email already registered and user wants merchant, switch to login mode
-      if (error.message?.includes("already registered") && role === "merchant") {
-        setUpgradeHint(true);
-        setMode("login");
-        toast({
-          title: "Compte existant détecté",
-          description: "Ce courriel a déjà un compte. Connectez-vous pour ajouter votre profil professionnel.",
-        });
-        setLoading(false);
+    await runRequest(async () => {
+      const name = role === "merchant" ? (displayName || businessName) : displayName;
+      const { data, error } = await signUp(email, password, name);
+      if (!mounted.current) return;
+      if (error) {
+        if (error.message.includes("already registered") && role === "merchant") {
+          switchMode("login");
+          setUpgradeHint(true);
+          toast({ title: "Compte existant détecté",
+            description: "Ce courriel a déjà un compte. Connectez-vous pour ajouter votre profil professionnel." });
+          return;
+        }
+        const description = error.message.includes("already registered")
+          ? "Ce courriel est déjà utilisé. Connectez-vous plutôt." : error.message;
+        toast({ title: "Erreur d'inscription", description, variant: "destructive" });
         return;
       }
-      let msg = error.message;
-      if (msg.includes("already registered")) msg = "Ce courriel est déjà utilisé. Connectez-vous plutôt.";
-      toast({ title: "Erreur d'inscription", description: msg, variant: "destructive" });
-      setLoading(false);
-      return;
-    }
 
-    // New account created — assign role and redirect
-    const { data: { user: u } } = await supabase.auth.getUser();
-    if (!u) {
-      setMode("login");
-      setPassword("");
-      toast({ title: "Confirmez votre courriel", description: "Ouvrez le lien de confirmation pour activer votre compte QMAPS." });
-      setLoading(false);
-      return;
-    }
-    if (role === "merchant") {
-      await supabase.from("user_roles").upsert({ user_id: u.id, role: "merchant" }, { onConflict: "user_id,role", ignoreDuplicates: true });
-      await refreshRoles();
-      toast({ title: "Compte pro créé!", description: "Complétez votre profil professionnel." });
-      navigate("/merchant/onboarding");
-    } else {
-      toast({ title: "Compte créé!", description: "Bienvenue sur QMAPS." });
-      navigate(clientDestination);
-    }
-    setLoading(false);
+      const confirmed = confirmedAuthUser(data);
+      if (!confirmed) {
+        if (!data.user || data.session) throw new Error("Inscription non confirmée");
+        switchMode("login");
+        toast({ title: "Confirmez votre courriel",
+          description: "Si vous avez reçu un lien de confirmation, ouvrez-le pour activer votre compte QMAPS." });
+        return;
+      }
+
+      if (role === "merchant") {
+        await enableMerchant(confirmed);
+        if (!mounted.current) return;
+        await refreshRoles();
+        if (!mounted.current) return;
+        toast({ title: "Compte pro créé!", description: "Complétez votre profil professionnel." });
+        navigate("/merchant/onboarding");
+      } else {
+        toast({ title: "Compte créé!", description: "Bienvenue sur QMAPS." });
+        navigate(clientDestination);
+      }
+    }, "Inscription non confirmée");
   };
 
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email) {
-      toast({ title: "Erreur", description: "Entrez votre courriel.", variant: "destructive" });
-      return;
-    }
-    setLoading(true);
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
-    });
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    } else {
-      toast({ title: "Courriel envoyé", description: "Vérifiez votre boîte de réception." });
-      setMode("login");
-    }
-    setLoading(false);
+    if (!email || inFlight.current) return;
+    await runRequest(async () => {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (!mounted.current) return;
+      if (error) {
+        toast({ title: "Erreur", description: error.message, variant: "destructive" });
+      } else {
+        toast({ title: "Demande de réinitialisation reçue", description: "Vérifiez votre boîte de réception." });
+        switchMode("login");
+      }
+    }, "Réinitialisation non confirmée");
   };
 
   return (
@@ -195,6 +212,7 @@ const Auth = () => {
         {/* Role toggle */}
         <div className="mt-5 flex rounded-full bg-secondary p-1">
           <button
+            disabled={loading}
             onClick={() => { setRole("client"); resetForm(); }}
             className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-full text-sm font-medium transition-all ${
               role === "client" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
@@ -204,6 +222,7 @@ const Auth = () => {
             Client
           </button>
           <button
+            disabled={loading}
             onClick={() => { setRole("merchant"); resetForm(); }}
             className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-full text-sm font-medium transition-all ${
               role === "merchant" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
@@ -312,7 +331,7 @@ const Auth = () => {
               </div>
             </div>
             <div className="flex justify-end">
-              <button type="button" onClick={() => switchMode("forgot")} className="text-xs text-primary font-medium">Mot de passe oublié?</button>
+              <button type="button" disabled={loading} onClick={() => switchMode("forgot")} className="text-xs text-primary font-medium">Mot de passe oublié?</button>
             </div>
             <Button type="submit" className="w-full rounded-full" disabled={loading}>
               {loading ? "Connexion..." : upgradeHint ? "Se connecter et devenir pro" : role === "merchant" ? "Connexion professionnelle" : "Se connecter"}
@@ -381,17 +400,17 @@ const Auth = () => {
         {/* Switch links */}
         <div className="mt-6 text-center space-y-2">
           {mode === "login" && !upgradeHint && (
-            <button onClick={() => switchMode("signup")} className="text-sm text-primary font-medium block mx-auto">
+            <button disabled={loading} onClick={() => switchMode("signup")} className="text-sm text-primary font-medium block mx-auto">
               {role === "merchant" ? "Pas encore de compte pro? S'inscrire" : "Pas de compte? S'inscrire"}
             </button>
           )}
           {mode === "signup" && (
-            <button onClick={() => switchMode("login")} className="text-sm text-primary font-medium block mx-auto">
+            <button disabled={loading} onClick={() => switchMode("login")} className="text-sm text-primary font-medium block mx-auto">
               Déjà un compte? Se connecter
             </button>
           )}
           {mode === "forgot" && (
-            <button onClick={() => switchMode("login")} className="text-sm text-primary font-medium block mx-auto">
+            <button disabled={loading} onClick={() => switchMode("login")} className="text-sm text-primary font-medium block mx-auto">
               Retour à la connexion
             </button>
           )}

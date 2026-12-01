@@ -42,6 +42,17 @@ Deno.serve(async (req) => {
 
     const token = authHeader.replace("Bearer ", "");
     const { data: auth, error: authError } = await supabase.auth.getUser(token);
+    const authStatus = authError?.status;
+    // Supabase Auth reports a failed fetch as status 0, not an expired session.
+    if (authStatus === 0 || authStatus === 429 || (authStatus !== undefined && authStatus >= 500)) {
+      return new Response(
+        JSON.stringify({
+          error: "auth_unavailable",
+          message: "La vérification de votre session est momentanément indisponible. Réessayez plus tard.",
+        }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
     if (authError || !auth?.user) {
       return new Response(JSON.stringify({ error: "unauthorized" }), {
         status: 401,
