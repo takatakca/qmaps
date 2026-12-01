@@ -1,3 +1,7 @@
+2026-12-01 | Codex | codex/qmaps-launch-dismiss-confirm | done, reprise de lecture testée | relancer les conditions de publication après une panne temporaire | ne jamais réémettre le consentement et préserver les refus
+
+2026-12-01 | Codex | codex/qmaps-launch-dismiss-confirm | done, écritures et comptes vérifiés en recette | confirmer le retrait des recommandations dans le compte courant | relire les préférences sans réémettre l’écriture
+
 2026-12-01 | Codex | codex/qmaps-menu-mutation-order | done, ordre des écritures et reçu perdu testés | garder un article masqué pendant son édition | bloquer les écritures concurrentes et relire le menu du même commerce
 
 2026-12-01 | Codex | codex/qmaps-launch-sponsored-status | done, cas d’éligibilité et recette annonce | confirmer l’éligibilité et le reçu des décisions d’annonces Classic | empêcher le faux succès et vérifier la diffusion en recette PostgreSQL
