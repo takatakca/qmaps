@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-menu-mutation-order | done, ordre des écritures et reçu perdu testés | garder un article masqué pendant son édition | bloquer les écritures concurrentes et relire le menu du même commerce
+
 2026-12-01 | Codex | codex/qmaps-launch-sponsored-status | done, cas d’éligibilité et recette annonce | confirmer l’éligibilité et le reçu des décisions d’annonces Classic | empêcher le faux succès et vérifier la diffusion en recette PostgreSQL
 
 2026-12-01 | Codex | codex/qmaps-launch-restore-drill | done, exercice isolé ajouté à la CI | vérifier la fidélité de la sauvegarde avec les parcours QMAPS | comparer les données et les droits restaurés et détecter une archive valide mais incomplète
