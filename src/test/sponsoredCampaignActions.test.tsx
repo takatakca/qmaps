@@ -10,7 +10,7 @@ import { saveMerchantBusinessId } from "@/lib/merchantSelection";
 
 const fixture = vi.hoisted(() => ({
   user: { id: "merchant-test" },
-  business: { id: "business-test", name: "Commerce de recette", city: "Montréal" },
+  business: { id: "business-test", name: "Commerce de recette", city: "Montréal", is_active: true, is_claimed: true },
   status: "approved",
   adminBusinessVisible: true,
   campaignPlacement: "all",
@@ -23,7 +23,7 @@ const fixture = vi.hoisted(() => ({
   hiddenBeforeEligible: false,
   publicDelay: undefined as Promise<void> | undefined,
   mutation: { data: null, error: null } as {
-    data: { id: string } | null;
+    data: { id: string; status?: string; reviewed_by?: string; admin_note?: string | null } | null;
     error: { message: string } | null;
   },
   update: vi.fn(),
@@ -50,6 +50,8 @@ vi.mock("@/integrations/supabase/client", () => {
     status: fixture.status,
     headline: "Campagne de recette",
     created_at: "2026-11-30T12:00:00Z",
+    updated_at: "2026-11-30T12:00:00.654321+00:00",
+    admin_note: null,
   });
   const campaigns = () => ({
     data: fixture.campaignReadError ? null : fixture.emptyCampaigns ? [] : [campaign()],
@@ -578,7 +580,7 @@ describe("Actions de campagne sponsorisée", () => {
   it("laisse modérer une campagne dont la fiche est masquée, sans autoriser son approbation", async () => {
     fixture.adminBusinessVisible = false;
     fixture.status = "pending_review";
-    fixture.mutation = { data: { id: "campaign-test" }, error: null };
+    fixture.mutation = { data: { id: "campaign-test", status: "paused", reviewed_by: fixture.user.id, admin_note: null }, error: null };
     await open(<AdminSponsored />);
 
     expect(host).toHaveTextContent("Campagne de recette");
@@ -603,18 +605,23 @@ describe("Actions de campagne sponsorisée", () => {
     await click("Mettre en pause");
 
     expect(fixture.toast).toHaveBeenCalledWith({
-      title: "Impossible de modifier la campagne",
-      description: "La campagne n’a pas été modifiée.",
+      title: "Décision non confirmée",
+      description: "La liste est relue sans rejouer la décision. Votre note est conservée.",
       variant: "destructive",
     });
     expect(fixture.toast).toHaveBeenCalledTimes(1);
     expect(fixture.update).toHaveBeenCalledWith(expect.objectContaining({ status: "paused" }));
-    expect(fixture.returning).toHaveBeenCalledWith("id");
+    expect(fixture.returning).toHaveBeenCalledWith("id,status,reviewed_by,admin_note");
+    expect(fixture.updateFilter.mock.calls).toEqual([
+      ["id", "campaign-test"],
+      ["status", "pending_review"],
+      ["updated_at", "2026-11-30T12:00:00.654321+00:00"],
+    ]);
   });
 
   it("confirme une pause administrateur qui retourne bien sa campagne", async () => {
     fixture.status = "pending_review";
-    fixture.mutation = { data: { id: "campaign-test" }, error: null };
+    fixture.mutation = { data: { id: "campaign-test", status: "paused", reviewed_by: fixture.user.id, admin_note: null }, error: null };
     await open(<AdminSponsored />);
 
     await click("Mettre en pause");

@@ -26,16 +26,20 @@ beforeEach(async () => {
         data: [{
           id: "qa-campaign", business_id: "qa-business", user_id: "qa-merchant",
           status: "pending_review", placement: "all", headline: "Campagne de recette",
-          admin_note: savedNote, created_at: "2026-11-28T12:00:00Z",
-          business: { id: "qa-business", name: "Commerce de recette", city: "Laval" },
+          admin_note: savedNote, created_at: "2026-11-28T12:00:00Z", updated_at: "2026-11-28T12:00:00.654321+00:00",
+          business: { id: "qa-business", name: "Commerce de recette", city: "Laval", is_active: true, is_claimed: true },
         }],
         error: null,
       }) }) }) }),
       update: fixture.update,
     };
   });
-  fixture.update.mockReturnValue({
-    eq: () => ({ select: () => ({ maybeSingle: async () => ({ data: { id: "qa-campaign" }, error: null }) }) }),
+  fixture.update.mockImplementation((patch: { status: string; admin_note?: string }) => {
+    const mutation = { eq: () => mutation, select: () => ({ maybeSingle: async () => ({
+      data: { id: "qa-campaign", reviewed_by: "qa-admin", status: patch.status, admin_note: patch.admin_note ?? savedNote },
+      error: null,
+    }) }) };
+    return mutation;
   });
   await act(async () => root.render(<AdminSponsored />));
 });
