@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readQaFixture, verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
+import { readLiveQaScope, readQaFixture, verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 
 const fixture = () => ({
   QMAPS_QA_PLACE_ID: "a9bf0001-0000-4000-8000-000000000001",
@@ -8,6 +10,70 @@ const fixture = () => ({
     [`QMAPS_QA_${role}_PASSWORD`, "un-mot-de-passe-fictif"],
   ])),
 });
+
+const clientFixture = () => Object.fromEntries(Object.entries(fixture()).filter(([key]) =>
+  key.startsWith("QMAPS_QA_CLIENT_") || key.startsWith("QMAPS_QA_OBSERVER_")));
+const clientOrigins = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"];
+const clientRoles = {
+  "qa-client": "451b0001-0000-4000-8000-000000000001",
+  "qa-observer": "451b0001-0000-4000-8000-000000000002",
+} as const;
+
+function clientRequests(failRead = false) {
+  const opened = new Map<string, { origin: string; handle: keyof typeof clientRoles }>();
+  const closed: string[] = [];
+  const reads: string[] = [];
+  let issued = 0;
+  const request = vi.fn(async (url: string, options: RequestInit) => {
+    const target = new URL(url);
+    const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+    const headers = new Headers(options.headers);
+    const cookie = headers.get("cookie");
+    expect(clientOrigins).toContain(target.origin);
+    expect(options.redirect).toBe("error");
+    if (options.method === "POST" && path === "/accounts/login") {
+      const { handle, password } = JSON.parse(String(options.body));
+      expect(Object.keys(clientRoles)).toContain(handle);
+      expect(password).toBe("un-mot-de-passe-fictif");
+      expect(cookie).toBeNull();
+      expect(headers.get("origin")).toBe(target.origin);
+      const peer = handle as keyof typeof clientRoles;
+      const session = "__Host-qmaps_session=" + String(++issued).padStart(43, "a");
+      opened.set(session, { origin: target.origin, handle: peer });
+      return Response.json({ user_id: clientRoles[peer] }, { headers: {
+        "set-cookie": `${session}; Path=/; HttpOnly; Secure; SameSite=Strict`,
+      } });
+    }
+    if (!cookie) {
+      expect(options.method).toBe("GET");
+      expect(path).toBe("/me/directory-preferences");
+      return Response.json({ error: "Connexion requise" }, { status: 401 });
+    }
+    const current = opened.get(cookie);
+    expect(current?.origin).toBe(target.origin);
+    if (!current) throw new Error("Unknown synthetic session");
+    if (options.method === "POST" && path === "/accounts/logout") {
+      expect(headers.get("origin")).toBe(target.origin);
+      expect(options.body).toBeUndefined();
+      closed.push(`${target.origin} ${current.handle}`);
+      opened.delete(cookie);
+      return new Response(null, { status: 204 });
+    }
+    expect(options.method).toBe("GET");
+    expect(options.body).toBeUndefined();
+    const id = clientRoles[current.handle];
+    if (path === "/me") return Response.json({ id, handle: current.handle, roles: ["user"] });
+    reads.push(`${target.origin} ${current.handle} ${path}`);
+    if (path === "/console") return Response.json({ error: "Accès propriétaire requis" }, { status: 403 });
+    if (path === "/me/directory-preferences" || path === "/me/bookmarks") {
+      expect([...target.searchParams]).toEqual([["account", id]]);
+      if (failRead) return Response.json({ error: "Lecture interrompue" }, { status: 503 });
+      return Response.json([]);
+    }
+    throw new Error("Unexpected read by a customer QA session");
+  });
+  return { request, opened, closed, reads };
+}
 
 describe("QMAPS authenticated release verification", () => {
   beforeEach(() => vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal }));
@@ -46,6 +112,65 @@ describe("QMAPS authenticated release verification", () => {
     };
     expect(Object.keys(readQaFixture(env, "admin").accounts)).toEqual(["ADMIN"]);
     expect(() => readQaFixture(env, "merchant")).toThrow("QMAPS_QA_PLACE_ID");
+  });
+
+  it("requires a single explicit live role and cannot select the write-capable full scope from the CLI", () => {
+    expect(readLiveQaScope(["--live-qa", "--client-only"])).toBe("client");
+    expect(readLiveQaScope(["--live-qa", "--merchant-only"])).toBe("merchant");
+    expect(readLiveQaScope(["--live-qa", "--admin-only"])).toBe("admin");
+    for (const args of [[], ["--live-qa"], ["--client-only"], ["--live-qa", "--full"],
+      ["--client-only", "--live-qa"], ["--live-qa", "--client-only", "--admin-only"]]) {
+      expect(() => readLiveQaScope(args)).toThrow();
+    }
+  });
+
+  it("refuses the former live invocation before contacting the API, even with full fixture credentials", () => {
+    const endpoint = resolve(process.cwd(), "scripts/verify-authenticated-routing.mjs");
+    const marker = "QA_NETWORK_MUST_NOT_BE_CALLED";
+    const trap = "data:text/javascript," + encodeURIComponent(
+      `globalThis.fetch = async () => { process.stderr.write(${JSON.stringify(marker)}); throw new Error("network blocked by test"); };`,
+    );
+    const result = spawnSync(process.execPath, ["--import", trap, endpoint, "--live-qa"], {
+      encoding: "utf8", timeout: 5_000, env: fixture(),
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stderr).not.toContain(marker);
+    expect(result.stderr).toContain("--client-only");
+  });
+
+  it("validates two distinct customer accounts without reading a listing fixture", async () => {
+    const env = clientFixture();
+    expect(Object.keys(readQaFixture(env, "client").accounts)).toEqual(["CLIENT", "OBSERVER"]);
+    expect(readQaFixture(env, "client").placeId).toBeUndefined();
+    const request = vi.fn();
+    await expect(verifyAuthenticatedRouting({ ...env, QMAPS_QA_OBSERVER_HANDLE: "qa-client" }, request, vi.fn(), "client"))
+      .rejects.toThrow(/distinct/i);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("uses only account-scoped reads for two clients and closes all six separate sessions", async () => {
+    const { request, opened, closed, reads } = clientRequests();
+    await verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client");
+    const pairs = clientOrigins.flatMap(origin => Object.keys(clientRoles).map(handle => `${origin} ${handle}`));
+    expect([...closed].sort()).toEqual([...pairs].sort());
+    expect(opened.size).toBe(0);
+    expect([...reads].sort()).toEqual(pairs.flatMap(pair =>
+      ["/me/directory-preferences", "/me/bookmarks", "/console"].map(path => pair + " " + path)).sort());
+    expect(request.mock.calls.filter(([, options]) => options.method !== "GET").map(([url, options]) =>
+      `${options.method} ${new URL(url).pathname}`).sort()).toEqual([
+      ...Array.from({ length: 6 }, () => "POST /api/v1/browser/accounts/login"),
+      ...Array.from({ length: 6 }, () => "POST /api/v1/browser/accounts/logout"),
+    ]);
+  });
+
+  it("still closes every issued customer session on a failed preferences read", async () => {
+    const { request, opened, closed } = clientRequests(true);
+    await expect(verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client")).rejects.toThrow(/HTTP 503/);
+    const signedIn = request.mock.calls.filter(([url]) => url.endsWith("/accounts/login")).length;
+    expect(signedIn).toBeGreaterThan(0);
+    expect(closed).toHaveLength(signedIn);
+    expect(opened.size).toBe(0);
   });
 
   it.each(["merchant", "admin"] as const)("checks only %s and closes its sessions without data writes", async scope => {

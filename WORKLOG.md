@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-launch-client-readonly | done, lecture scindée et tests | rendre la vérification production des clients strictement en lecture seule | garder les écritures de recette sur la pile PostgreSQL jetable
+
 2026-12-01 | Codex | codex/qmaps-launch-profile-revision | done, correctif et scénarios de recette | empêcher deux onglets marchands d’écraser la même fiche | confirmer le conflit et conserver le brouillon dans le vrai parcours de gestion
 
 2026-12-01 | Codex | codex/qmaps-launch-dismiss-confirm | done, reprise de lecture testée | relancer les conditions de publication après une panne temporaire | ne jamais réémettre le consentement et préserver les refus

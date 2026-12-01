@@ -55,7 +55,7 @@ try {
 const browserPath = "/api/v1/browser/";
 const origins = new Set(["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"]);
 let closed = 0;
-await verifyAuthenticatedRouting(fixture, async (address, options) => {
+async function localTransport(address, options) {
   const url = new URL(address);
   assert.ok(origins.has(url.origin) && url.pathname.startsWith(browserPath),
     "Origine ou chemin de recette inattendu.");
@@ -70,6 +70,19 @@ await verifyAuthenticatedRouting(fixture, async (address, options) => {
     closed += 1;
   }
   return response;
-}, (line) => console.log("[recette locale]", line));
+}
+const log = line => console.log("[recette locale]", line);
+await verifyAuthenticatedRouting(fixture, localTransport, log);
 assert.equal(closed, roles.length * origins.size, "Toutes les sessions de recette doivent être révoquées.");
 console.log("Recette locale navigateur : quatre rôles, préférences isolées et douze sessions révoquées.");
+
+const previouslyClosed = closed;
+await verifyAuthenticatedRouting(fixture, (address, options) => {
+  const path = new URL(address).pathname;
+  assert.ok(options.method === "GET" || (options.method === "POST" &&
+    [browserPath + "accounts/login", browserPath + "accounts/logout"].includes(path)),
+  "La vérification des deux clients doit rester en lecture seule hors ouverture et fermeture de session.");
+  return localTransport(address, options);
+}, log, "client");
+assert.equal(closed - previouslyClosed, 2 * origins.size, "Les six sessions du parcours client doivent être révoquées.");
+console.log("Read-only browser QA: two customers, scoped reads and six revoked sessions without fixture writes.");
