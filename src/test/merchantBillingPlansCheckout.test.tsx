@@ -8,7 +8,7 @@ import MerchantBillingPlans from "@/pages/MerchantBillingPlans";
 
 const fixtures = vi.hoisted(() => ({
   invoke: vi.fn(), toast: vi.fn(), status: "active", user: { id: "qa-owner" },
-  businesses: [{ id: "qa-business", name: "QA commerce" }],
+  businesses: [{ id: "qa-business", name: "QA commerce" }], readBusinesses: vi.fn(),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fixtures.user, loading: false }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fixtures.toast }) }));
@@ -18,7 +18,7 @@ vi.mock("@/hooks/useMerchantSubscription", () => ({
 vi.mock("@/components/Seo", () => ({ default: () => null }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
-    from: () => ({ select: () => ({ eq: async () => ({ data: fixtures.businesses }) }) }),
+    from: () => ({ select: () => ({ eq: fixtures.readBusinesses }) }),
     functions: { invoke: fixtures.invoke },
   },
 }));
@@ -52,6 +52,7 @@ describe("merchant plans Checkout conflicts", () => {
   beforeEach(() => {
     fixtures.status = "active";
     fixtures.businesses = [{ id: "qa-business", name: "QA commerce" }];
+    fixtures.readBusinesses.mockReset().mockImplementation(async () => ({ data: fixtures.businesses, error: null }));
     fixtures.invoke.mockReset();
     fixtures.toast.mockReset();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -76,6 +77,40 @@ describe("merchant plans Checkout conflicts", () => {
       body: { business_id: "qa-business", plan: "pro" },
     }));
     expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Abonnement existant" }));
+  });
+
+  it.each(["returned error", "rejected read"])("allows a fresh merchant listing read after a %s without opening Checkout", async failure => {
+    if (failure === "returned error") {
+      fixtures.readBusinesses.mockResolvedValueOnce({ data: null, error: { message: "Temporary read failure" } });
+    } else {
+      fixtures.readBusinesses.mockRejectedValueOnce(new Error("Temporary transport failure"));
+    }
+    fixtures.invoke.mockResolvedValue({ data: { error: "provider_not_configured" }, error: null });
+    await openPlans();
+
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger vos commerces");
+    expect(host.textContent).not.toContain("Aucune fiche admissible");
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+    const retry = Array.from(host.querySelectorAll("button")).find(item => item.textContent === "Réessayer");
+    expect(retry).toBeEnabled();
+    await act(async () => { retry?.click(); });
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(fixtures.readBusinesses.mock.calls).toEqual([["owner_user_id", fixtures.user.id], ["owner_user_id", fixtures.user.id]]);
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+    await chooseFirstAvailablePlan();
+    expect(fixtures.invoke).toHaveBeenCalledExactlyOnceWith("create-merchant-checkout-session", expect.objectContaining({
+      body: { business_id: "qa-business", plan: "pro" },
+    }));
+  });
+
+  it("only shows no eligible listing after a successful empty ownership read", async () => {
+    fixtures.businesses = [];
+    await openPlans();
+
+    expect(host.textContent).toContain("Aucune fiche admissible");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(fixtures.invoke).not.toHaveBeenCalled();
   });
 
   it("offers merchant sign-in for a gateway 401 without an Edge Function error field", async () => {

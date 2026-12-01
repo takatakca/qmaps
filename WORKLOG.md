@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-thread-receipts-and-launch | done, 178 tests ciblés | garder le brouillon de message jusqu’au reçu exact | relire sans mutation et réutiliser le même identifiant pour un renvoi volontaire
+
+2026-12-01 | Codex | codex/qmaps-thread-receipts-and-launch | done, 178 tests ciblés | remettre le lien HTTPS saisi dans les actualités sur la fiche publique canonique | confirmer en recette API et garder la compatibilité avec l’API déjà servie
+
+2026-12-01 | Codex | codex/qmaps-thread-receipts-and-launch | done, 178 tests ciblés | inclure les avis fiables et à examiner dans les avis non masqués | comparer à la politique publique sur PostgreSQL jetable
+
+2026-12-01 | Codex | codex/qmaps-thread-receipts-and-launch | done, 178 tests ciblés | relancer la lecture des commerces admissibles aux plans | ne lancer Checkout que depuis un choix confirmé
+
 2026-12-01 | Codex | codex/qmaps-compose-and-launch | done, 190 tests ciblés | chercher un destinataire au-delà des 25 premiers profils et reprendre après connexion | confirmer une lecture ou un seul fil sans envoyer de message réel
 
 2026-12-01 | Codex | codex/qmaps-compose-and-launch | done, 190 tests ciblés | distinguer contenu préparé et publication visible sur une fiche active | vérifier bouton et publication lors d’une activation simulée, sans seconde écriture

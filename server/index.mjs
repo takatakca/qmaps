@@ -736,7 +736,7 @@ async function route(req, res) {
       (
         await scoped(null, (db) =>
           db.query(
-            "SELECT id,title,body FROM public.business_content WHERE business_id=$1 AND kind='post' AND is_published ORDER BY created_at DESC,id DESC",
+            "SELECT id,title,body,link_url FROM public.business_content WHERE business_id=$1 AND kind='post' AND is_published ORDER BY created_at DESC,id DESC",
             [business],
           ),
         )

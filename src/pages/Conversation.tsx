@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Send } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
 import { Input } from "@/components/ui/input";
@@ -8,46 +8,80 @@ import { useAuth } from "@/hooks/useAuth";
 import { useConversationThread } from "@/hooks/useConversations";
 import { formatRelativeTime, initialsFromName } from "@/lib/social";
 
-const Conversation = () => {
-  const navigate = useNavigate();
-  const { id } = useParams();
-  const { user } = useAuth();
-  const { messages, participants, loading, sendMessage } = useConversationThread(id);
+function ThreadHeader({ title }: { title: string }) {
+  return <div className="sticky top-0 z-20 bg-card border-b border-border flex items-center gap-3 px-4 py-3">
+    <Link to="/messages" aria-label="Retour aux messages"><ArrowLeft size={22} className="text-foreground" /></Link>
+    <div>
+      <h1 className="font-heading text-lg font-bold text-foreground">{title}</h1>
+      <p className="text-xs text-muted-foreground">Messagerie QMaps</p>
+    </div>
+  </div>;
+}
+
+function ConfirmedThread({ conversationId, viewerId }: { conversationId: string; viewerId: string }) {
+  const { messages, participants, status, sendMessage, verifyMessage, reload } = useConversationThread(conversationId, viewerId);
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [notice, setNotice] = useState("");
+  const inFlight = useRef(false);
+  const requestId = useRef<string | null>(null);
+  const active = useRef(false);
 
-  const title = useMemo(() => participants.filter((participant) => participant.id !== user?.id).map((participant) => participant.display_name || "Utilisateur").join(", ") || "Conversation", [participants, user?.id]);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
-  const handleSend = async () => {
-    const trimmed = draft.trim();
-    if (!trimmed) return;
-    setSending(true);
+  const title = participants.filter(participant => participant.id !== viewerId)
+    .map(participant => participant.display_name || "Utilisateur").join(", ") || "Conversation";
+
+  const submit = async (verifyOnly: boolean) => {
+    const body = draft.trim();
+    if (inFlight.current || !body || status !== "ready" || verifyOnly !== unconfirmed) return;
+    inFlight.current = true;
+    setBusy(true);
+    setNotice("");
     try {
-      await sendMessage(trimmed);
-      setDraft("");
+      if (!requestId.current) requestId.current = crypto.randomUUID();
+      const id = requestId.current;
+      let confirmed = true;
+      if (verifyOnly) confirmed = await verifyMessage(id, body);
+      else await sendMessage(id, body);
+      if (!active.current) return;
+      setUnconfirmed(false);
+      if (confirmed) {
+        requestId.current = null;
+        setDraft("");
+      } else {
+        setNotice("Aucun reçu correspondant trouvé. Votre brouillon est conservé.");
+      }
+    } catch {
+      if (active.current) {
+        setUnconfirmed(true);
+        if (verifyOnly) setNotice("La vérification est indisponible pour le moment.");
+      }
     } finally {
-      setSending(false);
+      inFlight.current = false;
+      if (active.current) setBusy(false);
     }
   };
-
   return (
     <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
-      <div className="sticky top-0 z-20 bg-card border-b border-border flex items-center gap-3 px-4 py-3">
-        <button onClick={() => navigate(-1)}><ArrowLeft size={22} className="text-foreground" /></button>
-        <div>
-          <h1 className="font-heading text-lg font-bold text-foreground">{title}</h1>
-          <p className="text-xs text-muted-foreground">Messagerie QMaps</p>
-        </div>
-      </div>
-
+      <ThreadHeader title={title} />
       <div className="px-4 py-4 space-y-3">
-        {loading ? (
-          <p className="text-sm text-muted-foreground text-center py-10">Chargement...</p>
+        {status === "loading" ? (
+          <p role="status" className="text-sm text-muted-foreground text-center py-10">Chargement…</p>
+        ) : status === "failed" ? (
+          <div className="space-y-2">
+            <p role="alert">Impossible de charger cette conversation.</p>
+            <Button type="button" variant="outline" onClick={reload}>Relire la conversation</Button>
+          </div>
         ) : messages.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-10">Aucun message pour l'instant.</p>
         ) : (
           messages.map((message) => {
-            const mine = message.sender_id === user?.id;
+            const mine = message.sender_id === viewerId;
             const sender = participants.find((participant) => participant.id === message.sender_id);
             return (
               <div key={message.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
@@ -71,23 +105,43 @@ const Conversation = () => {
         )}
       </div>
 
-      <div className="fixed bottom-16 left-0 right-0 z-20 max-w-lg mx-auto bg-background border-t border-border px-4 py-3">
-        <div className="flex items-center gap-2">
-          <Input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Écrire un message" onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              void handleSend();
-            }
-          }} />
-          <Button onClick={() => void handleSend()} size="icon" className="rounded-full" disabled={sending || !draft.trim()}>
-            <Send size={16} />
-          </Button>
-        </div>
-      </div>
+      {status === "ready" && (
+        <form onSubmit={(event: FormEvent) => { event.preventDefault(); void submit(false); }}
+          className="fixed bottom-16 left-0 right-0 z-20 max-w-lg mx-auto bg-background border-t border-border px-4 py-3 space-y-2">
+          {unconfirmed && (
+            <div className="space-y-2">
+              <p role="alert" className="text-destructive">Envoi non confirmé. Vérifiez-le avant de renvoyer.</p>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => void submit(true)}>Vérifier l’envoi</Button>
+            </div>
+          )}
+          {notice && <p role="status" className="text-muted-foreground">{notice}</p>}
+          <div className="flex items-center gap-2">
+            <Input value={draft} maxLength={4000} disabled={busy || unconfirmed}
+              onChange={e => setDraft(e.target.value)} placeholder="Écrire un message" aria-label="Votre message" />
+            <Button type="submit" size="icon" className="rounded-full" aria-label="Envoyer le message" disabled={busy || unconfirmed || !draft.trim()}>
+              <Send size={16} />
+            </Button>
+          </div>
+        </form>
+      )}
 
       <BottomNav />
     </div>
   );
-};
+}
 
-export default Conversation;
+export default function Conversation() {
+  const { id } = useParams();
+  const { user, loading } = useAuth();
+  if (user && id && !loading) return <ConfirmedThread key={user.id + ":" + id} conversationId={id} viewerId={user.id} />;
+  return <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
+    <ThreadHeader title="Conversation" />
+    {loading ? <p role="status" className="p-4">Vérification de la connexion…</p> : (
+      <div className="p-4 space-y-2">
+        <p>Connectez-vous pour ouvrir la messagerie.</p>
+        <Button asChild><Link to="/auth?next=messages">Se connecter</Link></Button>
+      </div>
+    )}
+    <BottomNav />
+  </div>;
+}

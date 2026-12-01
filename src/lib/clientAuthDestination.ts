@@ -9,6 +9,7 @@ export function clientAuthDestination(intent: string | null) {
     case "profile-edit": return "/edit-profile";
     case "my-reviews": return "/my-reviews";
     case "new-message": return "/messages/new";
+    case "messages": return "/messages";
     case "account-deletion": return "/settings/delete-account";
     default: return "/";
   }

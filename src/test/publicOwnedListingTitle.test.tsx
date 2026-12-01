@@ -223,7 +223,7 @@ describe("public QMAPS detail", () => {
     expect(host.querySelector("[data-reviews-credentials=omit]")).not.toBeNull();
   });
 
-  it("renders published public posts as text without making markup or extra links interactive", async () => {
+  it("exposes only the separate HTTPS destination saved on a published post", async () => {
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
     const title = '<b data-preview="post">Nouvelle adresse</b>';
     const body = 'En savoir plus : <a href="https://example.invalid/read">lire ici</a>';
@@ -236,11 +236,28 @@ describe("public QMAPS detail", () => {
     expect(postsHeading()).toBeDefined();
     expect(host).toHaveTextContent(title);
     expect(host).toHaveTextContent(body);
-    expect(host.querySelector('b[data-preview="post"], a[href^="https://example.invalid/"]')).toBeNull();
+    expect(host.querySelector('b[data-preview="post"], a[href="https://example.invalid/read"]')).toBeNull();
+    const link = host.querySelector('article a[href="https://example.invalid/extra"]');
+    expect(link).toHaveTextContent("En savoir plus");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(request).toHaveBeenCalledWith(postsPath(id), expect.objectContaining({
       method: "GET", credentials: "same-origin", signal: expect.any(AbortSignal),
     }));
     expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it.each([undefined, null, "http://example.invalid/menu", 42])("keeps old posts readable without a supported destination (%s)", async linkUrl => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const request = vi.fn(async (url: string) => Response.json(url === postsPath(id)
+      ? [{ id: firstPostId, title: "Menu du jour", body: "Servi à midi.", link_url: linkUrl }]
+      : { id, name: "Mon Commerce", city: "Montréal" }));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+
+    expect(host.querySelector("article")).toHaveTextContent("Menu du jour");
+    expect(host.querySelector("article a")).toBeNull();
+    expect(host).not.toHaveTextContent("Actualités du commerce indisponibles");
   });
 
   it("omits the merchant news section for a real listing without any published posts", async () => {

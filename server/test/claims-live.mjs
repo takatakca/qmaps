@@ -184,8 +184,8 @@ assert.equal(await owns(admin, "0003"), false);
 // version of the public storefront API. The seeded posts share a timestamp.
 const listingPosts = place("0004") + "/posts";
 const expectedPosts = [
-  { id: fixture("0021"), title: "Actualité QA récente", body: "Deuxième publication." },
-  { id: fixture("0020"), title: "Actualité QA précédente", body: "Première publication." },
+  { id: fixture("0021"), title: "Actualité QA récente", body: "Deuxième publication.", link_url: "https://example.invalid/menu-du-jour" },
+  { id: fixture("0020"), title: "Actualité QA précédente", body: "Première publication.", link_url: null },
 ];
 assert.deepEqual(await data(listingPosts), expectedPosts);
 assert.deepEqual(await data(listingPosts, { browser: true }), expectedPosts);

@@ -33,8 +33,10 @@ describe("QMAPS merchant identity-scoped selection across routes", () => {
     for (const path of routes) {
       const code = read(path);
       const keyedGallery = path === "src/pages/MerchantPhotos.tsx";
-      const owner = keyedGallery ? "ownerId" : "user.id";
+      const scopedBilling = path === "src/pages/MerchantBillingPlans.tsx";
+      const owner = keyedGallery || scopedBilling ? "ownerId" : "user.id";
       if (keyedGallery) expect(code, path).toContain("key={user.id} ownerId={user.id}");
+      if (scopedBilling) expect(code, path).toContain("const ownerId = authLoading ? null : user?.id ?? null");
       expect(code, path).toContain(`.eq("owner_user_id", ${owner})`);
       expect(code, path).toContain(`getSavedMerchantBusinessId(${owner})`);
       expect(code, path).toContain("chooseMerchantBusiness(");
@@ -45,7 +47,7 @@ describe("QMAPS merchant identity-scoped selection across routes", () => {
     const dashboard = read("src/pages/MerchantDashboard.tsx");
     const plans = read("src/pages/MerchantBillingPlans.tsx");
     expect(dashboard).toContain("saveMerchantBusinessId(user.id, selectedBiz.id)");
-    expect(plans).toContain("saveMerchantBusinessId(user.id, b.id)");
+    expect(plans).toContain("saveMerchantBusinessId(ownerId, b.id)");
     expect(dashboard).toContain("businesses.find((business) => business.id === businessId)");
   });
 });

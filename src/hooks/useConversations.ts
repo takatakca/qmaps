@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import type { ConversationSummary, MessageRecord, ProfileSummary } from "@/lib/social";
@@ -132,64 +132,92 @@ export const useConversations = () => {
   return { conversations, loading, refresh, createConversation };
 };
 
-export const useConversationThread = (conversationId?: string) => {
-  const { user } = useAuth();
+const messageFields = "id,conversation_id,sender_id,body,is_read,created_at";
+
+export const useConversationThread = (conversationId: string, viewerId: string) => {
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const [participants, setParticipants] = useState<ProfileSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const refresh = useCallback(async () => {
-    if (!user || !conversationId) {
-      setMessages([]);
-      setParticipants([]);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-
-    const [{ data: messagesData }, { data: participantsData }] = await Promise.all([
-      supabase.from("messages").select("*").eq("conversation_id", conversationId).order("created_at", { ascending: true }),
-      supabase.from("conversation_participants").select("user_id").eq("conversation_id", conversationId),
-    ]);
-
-    const participantIds = ((((participantsData || []) as unknown) as Array<{ user_id: string }>)).map((row) => row.user_id);
-    const { data: profilesData } = participantIds.length
-      ? await supabase.from("profiles").select("id, display_name, avatar_url").in("id", participantIds)
-      : { data: [] };
-
-    setMessages(((messagesData || []) as unknown) as MessageRecord[]);
-    setParticipants((profilesData || []) as ProfileSummary[]);
-
-    await supabase
-      .from("messages")
-      .update({ is_read: true })
-      .eq("conversation_id", conversationId)
-      .neq("sender_id", user.id)
-      .eq("is_read", false);
-
-    window.dispatchEvent(new CustomEvent("qmaps:messages-updated"));
-
-    setLoading(false);
-  }, [conversationId, user]);
-
-  const sendMessage = useCallback(async (body: string) => {
-    if (!user || !conversationId) throw new Error("not-ready");
-    const trimmed = body.trim();
-    if (!trimmed) return;
-
-    const { error } = await supabase
-      .from("messages")
-      .insert({ conversation_id: conversationId, sender_id: user.id, body: trimmed });
-
-    if (error) throw error;
-    await refresh();
-    window.dispatchEvent(new CustomEvent("qmaps:messages-updated"));
-  }, [conversationId, refresh, user]);
+  const [status, setStatus] = useState<"loading" | "failed" | "ready">("loading");
+  const [retry, setRetry] = useState(0);
+  const scope = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    const controller = new AbortController();
+    scope.current = controller;
+    return () => {
+      controller.abort();
+      scope.current = null;
+    };
+  }, []);
 
-  return { messages, participants, loading, refresh, sendMessage };
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    void (async () => {
+      try {
+        const [messageResult, participantResult] = await Promise.all([
+          supabase.from("messages").select(messageFields).eq("conversation_id", conversationId)
+            .order("created_at", { ascending: true }).abortSignal(signal),
+          supabase.from("conversation_participants").select("user_id").eq("conversation_id", conversationId).abortSignal(signal),
+        ]);
+        if (signal.aborted) return;
+        if (messageResult.error || !Array.isArray(messageResult.data) ||
+            messageResult.data.some(row => row.conversation_id !== conversationId) ||
+            participantResult.error || !Array.isArray(participantResult.data) ||
+            !participantResult.data.some(row => row.user_id === viewerId)) throw new Error("Fil non confirmé");
+        const ids = unique(participantResult.data.map(row => row.user_id));
+        const { data } = await supabase.from("profiles").select("id,display_name,avatar_url")
+          .in("id", ids).abortSignal(signal);
+        if (signal.aborted) return;
+
+        setParticipants(Array.isArray(data) ? data.filter(profile => ids.includes(profile.id)) : []);
+        setMessages(messageResult.data);
+        setStatus("ready");
+        // A requested verification or retry is always read-only.
+        if (retry === 0 && messageResult.data.some(row => !row.is_read && row.sender_id !== viewerId)) {
+          const { error } = await supabase.from("messages").update({ is_read: true })
+            .eq("conversation_id", conversationId).neq("sender_id", viewerId).eq("is_read", false).abortSignal(signal);
+          if (!error && !signal.aborted) window.dispatchEvent(new CustomEvent("qmaps:messages-updated"));
+        }
+      } catch {
+        if (!signal.aborted) setStatus(current => current === "ready" ? current : "failed");
+      }
+    })();
+    return () => controller.abort();
+  }, [conversationId, retry, viewerId]);
+
+  const checkResult = (data: MessageRecord[] | null, id: string, body: string, allowMissing: boolean) => {
+    if (Array.isArray(data) && data.length === 0 && allowMissing) return false;
+    const row = Array.isArray(data) && data.length === 1 ? data[0] : null;
+    if (!row || row.id !== id || row.conversation_id !== conversationId || row.sender_id !== viewerId || row.body !== body) {
+      throw new Error("Envoi non confirmé");
+    }
+    setMessages(current => current.some(item => item.id === id) ? current : [...current, row]);
+    window.dispatchEvent(new CustomEvent("qmaps:messages-updated"));
+    return true;
+  };
+
+  const sendMessage = async (id: string, body: string) => {
+    const signal = scope.current?.signal;
+    if (!signal || signal.aborted || status !== "ready") throw new Error("Fil non confirmé");
+    const { data, error } = await supabase.from("messages")
+      .insert({ id, conversation_id: conversationId, sender_id: viewerId, body })
+      .select(messageFields).abortSignal(signal);
+    if (signal.aborted || error) throw new Error("Envoi non confirmé");
+    checkResult(data, id, body, false);
+  };
+
+  const verifyMessage = async (id: string, body: string) => {
+    const signal = scope.current?.signal;
+    if (!signal || signal.aborted) throw new Error("Fil non confirmé");
+    const { data, error } = await supabase.from("messages").select(messageFields)
+      .eq("id", id).eq("conversation_id", conversationId).eq("sender_id", viewerId).limit(2).abortSignal(signal);
+    if (signal.aborted || error) throw new Error("Envoi non confirmé");
+    return checkResult(data, id, body, true);
+  };
+
+  return { messages, participants, status, sendMessage, verifyMessage, reload: () => {
+    setStatus("loading");
+    setRetry(value => value + 1);
+  } };
 };
