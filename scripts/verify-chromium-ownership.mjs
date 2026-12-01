@@ -30,7 +30,8 @@ try {
   process.stdin.destroy();
   throw new Error("Invalid or unavailable disposable ownership fixture");
 }
-assert.ok(fixture && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(fixture.apiOrigin) &&
+assert.ok(fixture && fixture.losesApprovalReceipt === loseApprovalReceipt &&
+  /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(fixture.apiOrigin) &&
   role(fixture.applicant) && role(fixture.admin) && fixture.applicant.handle !== fixture.admin.handle &&
   uuid.test(fixture.place?.id) && typeof fixture.place?.name === "string" &&
   fixture.place.name.trim().length > 0 && fixture.place.name.length <= 100,

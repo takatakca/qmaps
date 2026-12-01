@@ -89,7 +89,7 @@ jobs:
             api_container=$(compose ps -q --no-trunc qmaps-api)
             db_container=$(compose ps -q --no-trunc qmaps-db)
             run_browser_ownership() {
-              node server/test/browser-claim-fixture.mjs "$api_container" "$db_container" |
+              node server/test/browser-claim-fixture.mjs "$api_container" "$db_container" "$@" |
                 timeout --kill-after=10s 180s node scripts/verify-chromium-ownership.mjs dist - "$@"
             }
             run_browser_ownership
