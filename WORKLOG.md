@@ -1,3 +1,7 @@
+2026-12-01 | Codex | codex/qmaps-launch-menu-read | done, inscription et récupération avec réponses de recette | garder le reçu privé jusqu’à son acquittement | confirmer que les raccourcis reviennent après acquittement ou refus
+
+2026-12-01 | Codex | codex/qmaps-launch-menu-read | done, 503 et vrai vide reproduits | distinguer menu marchand inaccessible et menu vide | relire le même commerce sans rejouer d’écriture
+
 2026-12-01 | Codex | codex/qmaps-launch-share-links | done, copie et retour invité testés | remplacer le faux QR de profil par le partage du lien public QMAPS | vérifier l’accueil encodé et la révision sur les deux domaines sans compte réel
 
 2026-12-01 | Codex | codex/qmaps-launch-role-browser | done, recette Chromium locale et contrôle PostgreSQL ajouté | vérifier dans Chromium la revendication sur une pile PostgreSQL jetable | soumettre, approuver et relire le changement sans compte ni trafic de production
