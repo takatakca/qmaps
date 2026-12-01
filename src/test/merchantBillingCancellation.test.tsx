@@ -25,9 +25,9 @@ vi.mock("@/integrations/supabase/client", () => ({
     functions: { invoke: fixtures.invoke },
     from: (table: string) => ({ select: () => ({ eq: () => ({ order: () => table === "businesses"
       ? Promise.resolve({ data: [{ id: "qa-business", name: "Commerce de recette", city: "Laval" }], error: null })
-      : { limit: async () => ({ data: [
+      : { order: () => ({ limit: async () => ({ data: [
         { id: "qa-event", event_type: "customer.subscription.deleted", created_at: "2030-04-12T00:00:00Z" },
-      ], error: null }) },
+      ], error: null }) }) },
     }) }) }),
   },
 }));

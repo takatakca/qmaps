@@ -63,13 +63,23 @@ export function ownedListingUrl(id: string) {
   return ownedListingPermalink(id);
 }
 
+function directoryHubPath(value: unknown) {
+  if (typeof value !== "string") return null;
+  const pathname = value.replace(/\/+$/, "");
+  return /^\/(?:c\/[a-z0-9-]+|city\/[a-z0-9-]+(?:\/[a-z0-9-]+)?)$/.test(pathname) ? pathname : null;
+}
+
 export function ownedListingSearchState({ pathname, search }: { pathname: string; search: string }) {
-  return pathname === "/search" ? { directorySearch: search } : undefined;
+  if (pathname === "/search") return { directorySearch: search };
+  const hub = directoryHubPath(pathname);
+  return hub ? { directoryPath: hub } : undefined;
 }
 
 export function ownedListingReturnToSearch(state: unknown, city?: string) {
+  const hub = state && typeof state === "object" && "directoryPath" in state ? directoryHubPath(state.directoryPath) : null;
+  if (hub) return { pathname: hub, search: "" };
   const search = state && typeof state === "object" && "directorySearch" in state ? state.directorySearch : undefined;
-  // A return hint is only a query string for the fixed local /search route.
+  // Search state can set the query but cannot change the fixed local /search route.
   const query = typeof search === "string" && (search === "" || search.startsWith("?")) ? search
     : city ? "?" + new URLSearchParams({ city }) : "";
   return { pathname: "/search", search: query };

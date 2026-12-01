@@ -33,10 +33,34 @@ type BillingBusinessRead = { attempt: number } & (
   | { state: "error" }
 );
 
-type BillingHistoryRead = { businessId: string; attempt: number } & (
-  | { state: "ready"; events: Tables<"merchant_billing_events">[] }
+type BillingEvent = Tables<"merchant_billing_events">;
+type BillingHistoryScope = { businessId: string; attempt: number };
+type BillingHistoryRead = BillingHistoryScope & (
+  | { state: "ready"; events: BillingEvent[]; hasMore: boolean; older: "idle" | "loading" | "error" }
   | { state: "error" }
 );
+
+type BillingHistoryReady = Extract<BillingHistoryRead, { state: "ready" }>;
+
+const historyPageSize = 10;
+const eventId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const eventTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+async function readHistoryPage(businessId: string, previous?: BillingEvent) {
+  let query = supabase.from("merchant_billing_events").select("*").eq("business_id", businessId);
+  if (previous) {
+    // A receipt can share its timestamp with other events. The ID breaks ties.
+    if (!eventId.test(previous.id) || !eventTime.test(previous.created_at))
+      throw new Error("Curseur de facturation non confirmé");
+    query = query.or(`created_at.lt.${previous.created_at},and(created_at.eq.${previous.created_at},id.lt.${previous.id})`);
+  }
+  const { data, error } = await query
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(historyPageSize + 1);
+  if (error || !Array.isArray(data)) throw new Error("Lecture de l’historique non confirmée");
+  return { events: data.slice(0, historyPageSize), hasMore: data.length > historyPageSize };
+}
 
 const MerchantBilling = () => {
   const { user } = useAuth();
@@ -49,10 +73,12 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
   const { toast } = useToast();
   const [portalLoading, setPortalLoading] = useState(false);
   const portalRequest = useRef<AbortController | null>(null);
+  const olderHistoryRequest = useRef<BillingHistoryScope | null>(null);
 
   useLayoutEffect(() => () => {
     portalRequest.current?.abort();
     portalRequest.current = null;
+    olderHistoryRequest.current = null;
   }, []);
 
   const [businessRead, setBusinessRead] = useState<BillingBusinessRead | null>(null);
@@ -92,15 +118,8 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
     const scope = { businessId, attempt: historyAttempt };
     void (async () => {
       try {
-        const { data, error } = await supabase
-          .from("merchant_billing_events")
-          .select("*")
-          .eq("business_id", businessId)
-          .order("created_at", { ascending: false })
-          .limit(10);
-        if (cancelled) return;
-        if (error) throw error;
-        setHistory({ ...scope, state: "ready", events: data ?? [] });
+        const page = await readHistoryPage(businessId);
+        if (!cancelled) setHistory({ ...scope, state: "ready", ...page, older: "idle" });
       } catch {
         if (!cancelled) setHistory({ ...scope, state: "error" });
       }
@@ -108,7 +127,33 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
     return () => { cancelled = true; };
   }, [businessId, historyAttempt]);
 
-  const refreshHistory = () => setHistoryAttempt(attempt => attempt + 1);
+  const refreshHistory = () => {
+    olderHistoryRequest.current = null;
+    setHistoryAttempt(attempt => attempt + 1);
+  };
+  const loadOlderHistory = async () => {
+    if (currentHistory?.state !== "ready" || !currentHistory.hasMore || olderHistoryRequest.current) return;
+    const last = currentHistory.events.at(-1);
+    if (!last) return;
+
+    const { businessId, attempt } = currentHistory;
+    const request = { businessId, attempt };
+    olderHistoryRequest.current = request;
+    const updateHistory = (update: (previous: BillingHistoryReady) => BillingHistoryReady) => {
+      if (olderHistoryRequest.current !== request) return;
+      setHistory(previous => previous?.state === "ready" && previous.businessId === businessId && previous.attempt === attempt
+        ? update(previous) : previous);
+    };
+    updateHistory(previous => ({ ...previous, older: "loading" }));
+    try {
+      const page = await readHistoryPage(businessId, last);
+      updateHistory(previous => ({ ...previous, events: [...previous.events, ...page.events], hasMore: page.hasMore, older: "idle" }));
+    } catch {
+      updateHistory(previous => ({ ...previous, older: "error" }));
+    } finally {
+      if (olderHistoryRequest.current === request) olderHistoryRequest.current = null;
+    }
+  };
   const verifyCheckoutRecords = () => {
     refreshHistory();
     void refreshSubscription();
@@ -316,14 +361,25 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
                 Aucun événement de facturation enregistré pour ce commerce.
               </p>
             ) : (
-              currentHistory.events.map((e) => (
-                <div key={e.id} className="flex justify-between text-sm">
-                  <span className="text-foreground">{e.event_type}</span>
-                  <span className="text-muted-foreground">
-                    {new Date(e.created_at).toLocaleDateString("fr-CA")}
-                  </span>
-                </div>
-              ))
+              <>
+                {currentHistory.events.map((e) => (
+                  <div key={e.id} className="flex justify-between text-sm">
+                    <span className="text-foreground">{e.event_type}</span>
+                    <span className="text-muted-foreground">
+                      {new Date(e.created_at).toLocaleDateString("fr-CA")}
+                    </span>
+                  </div>
+                ))}
+                {currentHistory.older === "error" && (
+                  <p role="alert" className="text-sm text-destructive">Impossible de charger les événements précédents.</p>
+                )}
+                {currentHistory.hasMore && (
+                  <Button type="button" variant="outline" size="sm" disabled={currentHistory.older === "loading"}
+                    onClick={() => void loadOlderHistory()}>
+                    {currentHistory.older === "loading" ? "Chargement des événements…" : "Événements précédents"}
+                  </Button>
+                )}
+              </>
             )}
           </CardContent>
         </Card>

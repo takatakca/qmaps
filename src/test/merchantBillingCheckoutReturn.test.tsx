@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   readBusinesses: vi.fn(),
   readSubscription: vi.fn(),
   readEvents: vi.fn(),
+  eventsOrder: vi.fn(), eventsLimit: vi.fn(), eventsCursor: vi.fn(),
   paymentFunction: vi.fn(),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fixture.owner }) }));
@@ -23,9 +24,14 @@ vi.mock("@/integrations/supabase/client", () => ({
         }) }) };
       }
       if (table === "merchant_billing_events") {
-        return { select: () => ({ eq: (column: string, id: string) => ({
-          order: () => ({ limit: () => fixture.readEvents(column, id) }),
-        }) }) };
+        return { select: () => ({ eq: (column: string, id: string) => {
+          const query = {
+            order: (sort: string, options: { ascending: boolean }) => { fixture.eventsOrder(sort, options); return query; },
+            or: (filter: string) => { fixture.eventsCursor(filter); return query; },
+            limit: (limit: number) => { fixture.eventsLimit(limit); return fixture.readEvents(column, id); },
+          };
+          return query;
+        } }) };
       }
       if (table === "merchant_subscriptions") {
         return { select: () => ({ eq: (column: string, id: string) => ({
@@ -56,6 +62,9 @@ beforeEach(() => {
   fixture.readSubscription.mockReset();
   fixture.readEvents.mockReset().mockResolvedValue({ data: [], error: null });
   fixture.paymentFunction.mockReset();
+  fixture.eventsOrder.mockReset();
+  fixture.eventsLimit.mockReset();
+  fixture.eventsCursor.mockReset();
   fixture.readSubscription.mockResolvedValue({ data: null, error: null });
   saveMerchantBusinessId(fixture.owner.id, "checkout-business");
   host = document.createElement("div");
@@ -175,6 +184,74 @@ it("distinguishes a successful empty list from an unreadable list or a free plan
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(fixture.readSubscription).not.toHaveBeenCalled();
   expect(fixture.readEvents).not.toHaveBeenCalled();
+  expect(fixture.paymentFunction).not.toHaveBeenCalled();
+});
+
+const latestEvents = Array.from({ length: 10 }, (_, index) => ({
+  ...savedCheckoutEvent, id: `ffaa0000-0000-4000-8000-${String(20 - index).padStart(12, "0")}`,
+  event_type: `invoice.fixture.${index}`,
+}));
+const olderReceipt = { ...savedCheckoutEvent, id: "ffaa0000-0000-4000-8000-000000000010" };
+
+it("loads the Checkout receipt beyond the first ten events without rereading the plan", async () => {
+  fixture.readEvents.mockResolvedValueOnce({ data: [...latestEvents, olderReceipt], error: null });
+  fixture.readEvents.mockResolvedValueOnce({ data: [olderReceipt], error: null });
+  await open("/merchant/billing");
+
+  const older = button("Événements précédents");
+  expect(older).toBeEnabled();
+  expect(host).not.toHaveTextContent("checkout.session.completed");
+  await act(async () => older?.click());
+
+  expect(fixture.eventsLimit.mock.calls).toEqual([[11], [11]]);
+  expect(fixture.eventsOrder.mock.calls).toEqual([
+    ["created_at", { ascending: false }], ["id", { ascending: false }],
+    ["created_at", { ascending: false }], ["id", { ascending: false }],
+  ]);
+  const boundary = latestEvents[9];
+  expect(fixture.eventsCursor).toHaveBeenCalledExactlyOnceWith(
+    `created_at.lt.${boundary.created_at},and(created_at.eq.${boundary.created_at},id.lt.${boundary.id})`,
+  );
+  expect(fixture.readEvents.mock.calls).toEqual([
+    ["business_id", "checkout-business"], ["business_id", "checkout-business"],
+  ]);
+  expect(host).toHaveTextContent("invoice.fixture.0");
+  expect(host).toHaveTextContent("checkout.session.completed");
+  expect(button("Événements précédents")).toBeUndefined();
+  expect(fixture.readSubscription).toHaveBeenCalledOnce();
+  expect(fixture.paymentFunction).not.toHaveBeenCalled();
+});
+
+it("keeps the first page and retries the same history cursor after a failure", async () => {
+  fixture.readEvents
+    .mockResolvedValueOnce({ data: [...latestEvents, olderReceipt], error: null })
+    .mockRejectedValueOnce(new Error("History connection failed"))
+    .mockResolvedValueOnce({ data: [olderReceipt], error: null });
+  await open("/merchant/billing");
+
+  const older = button("Événements précédents");
+  expect(older).toBeEnabled();
+  await act(async () => older?.click());
+
+  expect(host).toHaveTextContent("invoice.fixture.0");
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger les événements précédents");
+  await act(async () => older?.click());
+
+  expect(fixture.eventsCursor.mock.calls[0]).toEqual(fixture.eventsCursor.mock.calls[1]);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host).toHaveTextContent("checkout.session.completed");
+  expect(fixture.paymentFunction).not.toHaveBeenCalled();
+});
+
+it("does not advance history when the previous page lacks a usable continuation", async () => {
+  const firstPage = latestEvents.map((row, index) => index === 9 ? { ...row, id: "" } : row);
+  fixture.readEvents.mockResolvedValueOnce({ data: [...firstPage, olderReceipt], error: null });
+  await open("/merchant/billing");
+  await act(async () => button("Événements précédents")!.click());
+  expect(host).toHaveTextContent("invoice.fixture.0");
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger les événements précédents");
+  expect(fixture.readEvents).toHaveBeenCalledOnce();
+  expect(fixture.eventsCursor).not.toHaveBeenCalled();
   expect(fixture.paymentFunction).not.toHaveBeenCalled();
 });
 

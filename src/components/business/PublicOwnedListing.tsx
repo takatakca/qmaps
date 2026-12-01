@@ -19,6 +19,14 @@ import { publicListingDirections } from "@/lib/publicListingDirections";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
 
+function DirectoryReturnLink({ state, city, className }: { state: unknown; city?: string; className: string }) {
+  const to = ownedListingReturnToSearch(state, city);
+  const [, section, , category] = to.pathname.split("/");
+  const label = section === "c" || (section === "city" && category) ? "Retour à la catégorie"
+    : section === "city" ? "Retour à la ville" : "Retour à la recherche";
+  return <Link className={className} to={to}>{label}</Link>;
+}
+
 function publicStorefrontAction(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const { title, body, link_url } = value as Record<string, unknown>;
@@ -72,7 +80,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
         setAttempt(value => value + 1);
         if (legacyUnavailable) void retryLegacy?.();
       }}>Réessayer</Button>}
-      <Link className="block underline" to={ownedListingReturnToSearch(state)}>Retour à la recherche</Link>
+      <DirectoryReturnLink className="block underline" state={state} />
       <BottomNav />
     </main>;
   }
@@ -85,7 +93,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
   return <main className="mx-auto max-w-2xl space-y-6 px-5 py-6 pb-24">
     <Seo title={name + " · " + place.city + " | QMAPS"} description={place.description || name + " à " + place.city} canonicalPath={ownedListingUrl(id)} noindex={Boolean(exampleTitle)} />
-    <Link className="text-sm underline" to={ownedListingReturnToSearch(state, place.city)}>Retour à la recherche</Link>
+    <DirectoryReturnLink className="text-sm underline" state={state} city={place.city} />
     <header className="space-y-2">
       <h1 className="font-heading text-3xl font-bold">{name}</h1>
       {exampleTitle && <p className="text-sm text-muted-foreground">Fiche d’exemple</p>}

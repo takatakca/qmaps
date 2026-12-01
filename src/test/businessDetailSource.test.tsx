@@ -7,7 +7,7 @@ import BusinessDetail from "@/pages/BusinessDetail";
 import BusinessCard from "@/components/BusinessCard";
 import DirectoryMap from "@/components/search/DirectoryMap";
 import { directoryAccountKey } from "@/hooks/useDirectoryAccount";
-import { ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedListingReturnToSearch, ownedListingUrl } from "@/lib/ownedRoutes";
 
 const legacy = vi.hoisted(() => ({
   from: vi.fn(),
@@ -86,6 +86,9 @@ async function mount(path: string) {
       <Routes>
         <Route path="/business/:id" element={<Detail />} />
         <Route path="/search" element={<TestCatalogue />} />
+        <Route path="/city/:citySlug" element={<TestCatalogue />} />
+        <Route path="/city/:citySlug/:categorySlug" element={<TestCatalogue />} />
+        <Route path="/c/:categorySlug" element={<TestCatalogue />} />
       </Routes>
     </MemoryRouter>
   </QueryClientProvider>));
@@ -143,6 +146,40 @@ describe("business detail catalogue routing", () => {
     expect(host.querySelector("h1")).toHaveTextContent("Impossible de charger la fiche");
     const back = [...host.querySelectorAll("a")].find(link => link.textContent === "Retour à la recherche");
     expect(back).toHaveAttribute("href", search);
+  });
+
+  it.each([
+    ["/city/montreal", "Retour à la ville"],
+    ["/city/montreal/restaurants", "Retour à la catégorie"],
+    ["/c/restaurants", "Retour à la catégorie"],
+  ])("returns from a real listing to the originating discovery page (%s)", async (origin, label) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url === accountEndpoint ? guest() : url === postsEndpoint(first) ? Response.json([]) :
+        url === guestSettingsEndpoint(first) ? noWaitlist() : place(first, "Fiche QMAPS")));
+    await mount(origin);
+    const card = host.querySelector<HTMLAnchorElement>('a[href="' + ownedListingUrl(first) + '"]')!;
+    await act(async () => card.click());
+    const back = [...host.querySelectorAll("a")].find(link => link.textContent === label);
+    expect(back).toHaveAttribute("href", origin);
+    expect(document.head.querySelector("link[rel='canonical']")).toHaveAttribute("href", "https://qmaps.ca" + ownedListingUrl(first));
+    await act(async () => back!.click());
+    expect(host.querySelector("output")).toHaveTextContent(origin);
+  });
+
+  it("keeps the category return when its opened listing cannot be read", async () => {
+    const origin = "/city/montreal/restaurants";
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Indisponible" }, { status: 503 })));
+    await mount(origin);
+    const card = host.querySelector<HTMLAnchorElement>('a[href="' + ownedListingUrl(first) + '"]')!;
+    await act(async () => card.click());
+    expect(host.querySelector("h1")).toHaveTextContent("Impossible de charger la fiche");
+    expect([...host.querySelectorAll("a")].find(link => link.textContent === "Retour à la catégorie"))
+      .toHaveAttribute("href", origin);
+  });
+
+  it("does not treat an unrelated screen as a directory return destination", () => {
+    expect(ownedListingReturnToSearch({ directoryPath: "/notifications" }, "Laval"))
+      .toEqual({ pathname: "/search", search: "?city=Laval" });
   });
 
   it("records a direct visit for the freshly verified account, without cached identity", async () => {
