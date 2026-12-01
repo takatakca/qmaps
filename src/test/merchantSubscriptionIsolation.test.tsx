@@ -29,7 +29,9 @@ describe("merchant subscription request and UI isolation contract", () => {
     expect(billing).not.toContain("1 avr. 2026");
     expect(billing).not.toContain("Aucun — 0,00 $");
     expect(billing).toContain("Fin de période enregistrée");
-    expect(billing).toContain("setEventsError(error.message)");
+    expect(billing).toContain('setHistory({ ...scope, state: "error" })');
+    expect(billing).toContain("history?.businessId === businessId && history.attempt === historyAttempt");
+    expect(billing).toContain('currentHistory.state === "error"');
     expect(billing).toContain("if (cancelled) return");
   });
 });
