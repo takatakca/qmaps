@@ -1,5 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminBusinesses from "@/pages/admin/AdminBusinesses";
 
@@ -44,7 +45,9 @@ afterEach(() => {
 const input = () => host.querySelector<HTMLInputElement>('input[aria-label="Espace TAKATAK pour Café de recette"]');
 const button = () => [...host.querySelectorAll("button")].find(el => /^(Lier|Enregistrement…)$/.test(el.textContent ?? ""));
 async function writeDraft(value: string) {
-  await act(async () => root.render(<AdminBusinesses />));
+  await act(async () => root.render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <AdminBusinesses />
+  </MemoryRouter>));
   const field = input();
   expect(field).not.toBeNull();
   await act(async () => {

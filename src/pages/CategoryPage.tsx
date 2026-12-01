@@ -83,7 +83,8 @@ const CategoryPage = () => {
             Voir cette catégorie partout au Québec →
           </Link>
         )}
-        <div className="mt-4"><SearchBar initialCity={cityLabel || ""} initialCategory={categorySlug} /></div>
+        <div className="mt-4"><SearchBar initialCity={cityLabel || ""}
+          initialCategory={!catalogue.loading && !catalogue.error ? category?.slug : undefined} /></div>
       </header>
 
       {category && (

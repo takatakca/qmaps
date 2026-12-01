@@ -1,5 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminBusinesses from "@/pages/admin/AdminBusinesses";
 
@@ -46,7 +47,11 @@ async function click(label: string) {
   expect(action, label).toBeInTheDocument();
   await act(async () => action!.click());
 }
-async function open() { await act(async () => root.render(<AdminBusinesses />)); }
+async function open() {
+  await act(async () => root.render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <AdminBusinesses />
+  </MemoryRouter>));
+}
 
 describe("Classic admin listing visibility receipts", () => {
   it.each<Reply>([

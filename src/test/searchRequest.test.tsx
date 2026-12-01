@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Search, { SearchMapRoute } from "@/pages/Search";
+import CategoryPage from "@/pages/CategoryPage";
 
 const requests: {
   url: URL;
@@ -20,6 +21,9 @@ vi.mock("@/integrations/supabase/client", async () => {
   }) };
 });
 vi.mock("@/hooks/useAllCategories", () => ({ useAllCategories: categoryLookup, searchCategories: () => categories }));
+vi.mock("@/hooks/useRecommendedBusinesses", () => ({ useRecommendedBusinesses: () => ({ recommended: [], loading: false }) }));
+vi.mock("@/components/sponsored/SponsoredListings", () => ({ default: () => null }));
+vi.mock("@/components/recommendations/DirectoryRecommendations", () => ({ default: () => null }));
 vi.mock("@/components/BusinessCard", () => ({
   default: ({ business }: { business: { name: string; isOpen: boolean } }) => <p data-open={business.isOpen}>{business.name}</p>,
 }));
@@ -46,7 +50,12 @@ async function mount(path = "/search") {
   function Page() {
     navigate = useNavigate();
     const { search } = useLocation();
-    return <><output aria-label="Filtres de l’adresse">{search}</output><Routes><Route path="/search" element={<Search />} /><Route path="/business/:id" element={<p>Fiche de recette</p>} /></Routes></>;
+    return <><output aria-label="Filtres de l’adresse">{search}</output><Routes>
+      <Route path="/search" element={<Search />} />
+      <Route path="/business/:id" element={<p>Fiche de recette</p>} />
+      <Route path="/c/:categorySlug" element={<CategoryPage />} />
+      <Route path="/city/:citySlug/:categorySlug" element={<CategoryPage />} />
+    </Routes></>;
   }
   await act(async () => root.render(<MemoryRouter initialEntries={[path]}><Page /></MemoryRouter>));
   return navigate;
@@ -100,6 +109,43 @@ afterEach(() => {
 });
 
 describe("directory search requests", () => {
+  it.each(["/c/pizza", "/city/montreal/pizza"])("does not carry an unverified category from %s into a normal search", async path => {
+    await mount(path);
+    expect(host).toHaveTextContent("Catégorie introuvable");
+    expect(requests).toHaveLength(0);
+    await typeSearchField("Recherche intelligente QMAPS", "PPP Pizzeria");
+    if (path.startsWith("/c/")) await typeSearchField("Ville au Québec", "Montreal");
+    await click("Rechercher");
+    expect(addressFilters().has("category")).toBe(false);
+    expect(requests).toHaveLength(1);
+    expect(Object.fromEntries(requests[0].url.searchParams)).toMatchObject({ q: "PPP Pizzeria", city: "Montréal" });
+  });
+
+  it("keeps a verified category when searching from its hub", async () => {
+    await mount("/city/montreal/restaurants");
+    expect(requests[0].url.searchParams.get("category")).toBe("restaurants");
+    await typeSearchField("Recherche intelligente QMAPS", "Pizza");
+    await click("Rechercher");
+    expect(addressFilters().get("category")).toBe("restaurants");
+    expect(Object.fromEntries(requests.at(-1)!.url.searchParams)).toMatchObject({ q: "Pizza", city: "Montréal", category: "restaurants" });
+  });
+
+  it("recovers an explicit stale category only when the visitor removes it, preserving the other filters", async () => {
+    await mount("/search?q=PPP+Pizzeria&city=Laval&category=pizza&sort=reviews&price=2&vue=carte");
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Cette catégorie n’est plus disponible.");
+    expect(host).not.toHaveTextContent("Aucun résultat trouvé");
+    expect(requests).toHaveLength(0);
+    await click("Rechercher");
+    expect(addressFilters().get("category")).toBe("pizza");
+    expect(requests).toHaveLength(0);
+    await click("Retirer le filtre de catégorie");
+    expect(addressFilters().get("vue")).toBe("carte");
+    expect(addressFilters().has("category")).toBe(false);
+    expect(requests).toHaveLength(1);
+    expect(Object.fromEntries(requests[0].url.searchParams)).toMatchObject({ q: "PPP Pizzeria", city: "Laval", sort: "reviews", price: "2" });
+    expect(requests[0].url.searchParams.has("category")).toBe(false);
+  });
+
   it.each([
     ["Recherche intelligente QMAPS", "x".repeat(151), "La recherche ne peut pas dépasser 150 caractères."],
     ["Ville au Québec", "x".repeat(121), "La ville ne peut pas dépasser 120 caractères."],
@@ -372,7 +418,7 @@ describe("directory search requests", () => {
 
   it.each([
     { category: "restaurants", error: true, message: "Impossible de charger les résultats." },
-    { category: "categorie-inconnue", error: false, message: "Aucun résultat trouvé" },
+    { category: "categorie-inconnue", error: false, message: "Cette catégorie n’est plus disponible." },
   ])("does not broaden an explicit $category category when it cannot be verified", async ({ category, error, message }) => {
     categoryLookup.mockReturnValue({ categories, loading: false, error, retry: vi.fn() });
     await mount(`/search?category=${category}&q=Pizza`);

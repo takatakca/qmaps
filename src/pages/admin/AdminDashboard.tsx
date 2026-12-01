@@ -73,7 +73,7 @@ const AdminDashboard = () => {
   const recentAudits = current?.audits ?? null;
   const cards = [
     { label: "Signalements ouverts", value: stats?.openReports, icon: Flag, to: "/admin/reports", tone: "text-destructive" },
-    { label: "Réclamations en attente", value: stats?.pendingClaims, icon: ShieldAlert, to: "/admin/businesses", tone: "text-amber-600" },
+    { label: "Réclamations en attente", value: stats?.pendingClaims, icon: ShieldAlert, to: "/admin/businesses?tab=claims", tone: "text-amber-600" },
     { label: "Demandes structurées", value: stats?.pendingClaimRequests, icon: ShieldAlert, to: "/admin/claims", tone: "text-amber-600" },
     { label: "Transferts en attente", value: stats?.pendingOwnerTransfers, icon: ArrowRightLeft, to: "/admin/owner-transfers", tone: "text-amber-600" },
     { label: "Avis (7j)", value: stats?.recentReviews, icon: MessageSquare, to: "/admin/reviews", tone: "text-foreground" },

@@ -1,3 +1,9 @@
+2026-12-01 | Codex | codex/qmaps-launch-gallery-workflow | done, tests marchands ciblés | ouvrir le même éditeur de galerie depuis les raccourcis de la Vitrine | garder à part la couverture et la première photo de la galerie
+
+2026-12-01 | Codex | codex/qmaps-launch-gallery-workflow | done, recette admin et navigation | ouvrir la file de revendications classique depuis son compteur admin | garder la file PostgreSQL séparée
+
+2026-12-01 | Codex | codex/qmaps-launch-gallery-workflow | done, tests ciblés et recette Chromium | récupérer une recherche après une catégorie devenue introuvable | proposer de retirer seulement ce filtre et conserver le contexte
+
 2026-12-01 | Codex | codex/qmaps-launch-cover-confirmation | done, tests de régression et recette navigateur | rendre une recherche trop longue corrigible sans échec réseau | garder les filtres et ne lancer la lecture qu’après correction
 
 2026-12-01 | Codex | codex/qmaps-launch-cover-confirmation | done, tests de régression marchands | confirmer la couverture enregistrée et retrouver les avis depuis la Vitrine | garder l’image si le reçu est absent ou différent et ignorer un retour tardif après changement de compte

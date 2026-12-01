@@ -36,7 +36,6 @@ const MerchantMarketplace = () => {
 function MarketplaceForAccount({ user }: { user: { id: string } }) {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const fileRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
   const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
   const [categories, setCategories] = useState<Tables<"categories">[]>([]);
@@ -44,7 +43,6 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
   const [readFailed, setReadFailed] = useState(false);
   const currentRead = useRef<AbortController | null>(null);
   const currentCoverWrite = useRef<AbortController | null>(null);
-  const [uploading, setUploading] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
 
   // Modal states
@@ -114,25 +112,9 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
     setRefreshingAmenities(false);
   };
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.length || !business) return;
-    setUploading(true);
-    const file = e.target.files[0];
-    const ext = file.name.split(".").pop();
-    const path = `business-photos/${business.id}/${Date.now()}.${ext}`;
-    const { error: uploadErr } = await supabase.storage.from("photos").upload(path, file);
-    if (uploadErr) { toast({ title: "Erreur", description: uploadErr.message, variant: "destructive" }); setUploading(false); e.target.value = ""; return; }
-    const { data: urlData } = supabase.storage.from("photos").getPublicUrl(path);
-    const newPhotos = [...(business.photos || []), urlData.publicUrl];
-    const { error: updateErr } = await supabase.from("businesses").update({ photos: newPhotos }).eq("id", business.id);
-    if (updateErr) {
-      toast({ title: "Erreur", description: updateErr.message, variant: "destructive" });
-    } else {
-      setBusiness({ ...business, photos: newPhotos });
-      toast({ title: "Photo ajoutée!" });
-    }
-    setUploading(false);
-    e.target.value = "";
+  const openPhotoGallery = () => {
+    if (business?.owner_user_id !== user.id) return;
+    navigate("/merchant/photos", { state: { merchantGallery: { ownerId: user.id, businessId: business.id } } });
   };
 
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -202,7 +184,6 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
-      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} />
       <input ref={coverRef} type="file" accept="image/*" className="hidden" onChange={handleCoverUpload} />
 
       {/* ===== HEADER BANNER ===== */}
@@ -250,7 +231,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
 
       {/* ===== QUICK ACTION BUTTONS ===== */}
       <div className="flex items-center justify-around py-4 bg-card border-b border-border">
-        <button onClick={() => fileRef.current?.click()} className="flex flex-col items-center gap-1.5">
+        <button type="button" onClick={openPhotoGallery} className="flex flex-col items-center gap-1.5">
           <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
             <Plus size={20} className="text-foreground" />
           </div>
@@ -448,18 +429,19 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
         <div className="bg-card rounded-xl border border-border p-4">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-heading font-bold text-foreground">Photos et vidéos</h3>
-            <button onClick={() => navigate("/merchant/photos")} className="text-xs text-primary font-medium">Voir tout →</button>
+            <button type="button" onClick={openPhotoGallery} className="text-xs text-primary font-medium">Voir tout →</button>
           </div>
           <div className="flex gap-2 overflow-x-auto pb-1">
             {(business.photos || []).slice(0, 4).map((p, i) => (
               <img key={i} src={p} alt="" className="w-20 h-20 rounded-lg object-cover shrink-0" />
             ))}
             <button
-              onClick={() => fileRef.current?.click()}
-              disabled={uploading}
+              type="button"
+              onClick={openPhotoGallery}
+              aria-label="Ajouter une photo à la galerie"
               className="w-20 h-20 rounded-lg border-2 border-dashed border-border flex items-center justify-center shrink-0 hover:border-primary/40 transition-colors"
             >
-              {uploading ? <Loader2 size={20} className="animate-spin text-muted-foreground" /> : <Plus size={20} className="text-muted-foreground" />}
+              <Plus size={20} className="text-muted-foreground" />
             </button>
           </div>
         </div>
