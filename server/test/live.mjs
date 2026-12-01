@@ -336,6 +336,30 @@ assert.equal(
   (await request("/v1/places/" + place.id + "/posts"))[0].title,
   "Annonce",
 );
+const postPath = "/v1/places/" + place.id + "/posts";
+const publication = { requestId: randomUUID(), title: "Réouverture de recette", body: "Horaire du samedi" };
+const scopedPostPath = postPath + "?account=" + owner.user_id;
+const postReceipt = { id: publication.requestId, title: publication.title };
+const receipts = await Promise.all([
+  request(scopedPostPath, "POST", owner.token, publication, 201),
+  request(scopedPostPath, "POST", owner.token, publication, 201),
+]);
+assert.deepEqual(receipts, [postReceipt, postReceipt]);
+assert.deepEqual(await request(scopedPostPath, "POST", owner.token, publication, 201), postReceipt);
+await request(scopedPostPath, "POST", owner.token, { ...publication, body: "Un autre texte" }, 409);
+await request(scopedPostPath, "POST", owner.token, { ...publication, title: "Un autre titre" }, 409);
+await request(scopedPostPath, "POST", owner.token,
+  { ...publication, requestId: "aaaaaaaa-aaaa-1aaa-aaaa-aaaaaaaaaaaa" }, 400);
+await request(scopedPostPath, "POST", owner.token, { ...publication, requestId: publication.requestId + "\n" }, 400);
+await request(scopedPostPath, "POST", owner.token, { ...publication, requestId: null }, 400);
+await request(postPath + "?account=" + customer.user_id, "POST", owner.token,
+  { ...publication, requestId: randomUUID() }, 409);
+const publicPosts = await request(postPath);
+assert.deepEqual(publicPosts.filter(post => post.id === publication.requestId), [
+  { ...postReceipt, body: publication.body, link_url: null },
+]);
+assert.equal(publicPosts.length, 2, "An actual retry must leave one publication plus the legacy post");
+console.log("QMAPS owner-post request ID replay: concurrent retry, exact receipt and one public row verified");
 await request(
   "/v1/places/" + place.id + "/guest-settings",
   "PUT",

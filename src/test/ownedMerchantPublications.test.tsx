@@ -14,6 +14,10 @@ const place = { id: "1944a6d1-a00d-49b9-84b0-c480074e3f26", name: "Commerce de r
 const otherPlace = { id: "a2a3ae0f-80fa-44b3-ad30-4bc96ab23c29", name: "Deuxième commerce de recette", city: "Québec" };
 const otherOwner = { ...owner, id: "280cd2cc-aec0-4efa-a18c-083d6b6f5bba" };
 const draft = { title: "Annonce de recette", body: "Nous avons un nouvel horaire." };
+const legacyId = "44ec79c7-11f9-402f-9236-2d50cbf4afaf";
+const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+type Submission = typeof draft & { requestId: string };
+const fullDraft = { ...draft, requestId: expect.stringMatching(uuid) };
 
 let host: HTMLDivElement;
 let root: Root;
@@ -37,8 +41,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open(publish: (draft: { title: string; body: string }) => Response | Promise<Response>, account = owner, selected = place,
-  readPosts: (id: string) => Response = () => Response.json([])) {
+async function open(publish: (draft: Submission) => Response | Promise<Response>, account = owner, selected = place,
+  readPosts: (id: string) => Response | Promise<Response> = () => Response.json([])) {
   const send = vi.fn(publish);
   const request = vi.fn(async (url: string, options: RequestInit) => {
     if (url === api + "me") return Response.json(account);
@@ -47,7 +51,9 @@ async function open(publish: (draft: { title: string; body: string }) => Respons
     if (url.endsWith("/guest-settings")) return Response.json({ waitlist: false });
     if (url.endsWith("/profile?account=" + account.id)) return Response.json({ id: selected.id, name: selected.name, description: null });
     if (url.endsWith("/posts") && options.method === "GET") return readPosts(url.split("/").at(-2)!);
-    if (url === api + "places/" + selected.id + "/posts" && options.method === "POST") return send(JSON.parse(String(options.body)));
+    const postsPath = api + "places/" + selected.id + "/posts";
+    if ((url === postsPath || url === postsPath + "?account=" + account.id) && options.method === "POST")
+      return send(JSON.parse(String(options.body)));
     throw new Error("Unexpected merchant request: " + url);
   });
   vi.stubGlobal("fetch", request);
@@ -61,7 +67,7 @@ async function open(publish: (draft: { title: string; body: string }) => Respons
   const body = host.querySelector<HTMLTextAreaElement>("#post-body")!;
   const form = title.form!;
   const submit = () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  return { send, title, body, form, submit };
+  return { send, title, body, form, submit, request };
 }
 
 function restart() {
@@ -75,7 +81,13 @@ function button(label: string) {
   return [...host.querySelectorAll("button")].find(element => element.textContent === label);
 }
 
-const accepted = () => Response.json({ id: "44ec79c7-11f9-402f-9236-2d50cbf4afaf", title: draft.title }, { status: 201 });
+async function click(label: string) {
+  const control = button(label);
+  expect(control, label).toBeEnabled();
+  await act(async () => control!.click());
+}
+
+const accepted = () => Response.json({ id: legacyId, title: draft.title }, { status: 201 });
 
 describe("publishing from the native merchant workspace", () => {
   it("attributes a late confirmation to the submitted listing and does not reload the newly selected listing", async () => {
@@ -96,7 +108,7 @@ describe("publishing from the native merchant workspace", () => {
     expect(host.querySelector("h2")).toHaveTextContent(otherPlace.name);
     expect(host).not.toHaveTextContent("Actualité publiée");
     expect(read.mock.calls.filter(([id]) => id === otherPlace.id)).toHaveLength(before);
-    expect(editor.send).toHaveBeenCalledExactlyOnceWith(draft);
+    expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
     expect(cache.getQueryState(["qmaps-owned-posts", place.id])?.isInvalidated).toBe(true);
 
     await act(async () => button("Retour aux fiches")!.click());
@@ -123,7 +135,7 @@ describe("publishing from the native merchant workspace", () => {
     await act(async () => button("Réessayer de charger les actualités")!.click());
     await vi.waitFor(() => expect(host).toHaveTextContent(draft.title));
     expect(read.mock.calls).toEqual([[place.id], [place.id], [place.id]]);
-    expect(editor.send).toHaveBeenCalledExactlyOnceWith(draft);
+    expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
   });
 
   it("restores an explicitly saved draft only to that account and listing, without any publication", async () => {
@@ -155,13 +167,13 @@ describe("publishing from the native merchant workspace", () => {
   it("keeps the saved draft after a failed publication and removes it only when publication is confirmed", async () => {
     let denied = true;
     const editor = await open(() => denied
-      ? Response.json({ error: "Publication temporairement indisponible" }, { status: 503 })
+      ? Response.json({ error: "Publication suspendue" }, { status: 403 })
       : accepted());
     editor.title.value = draft.title;
     editor.body.value = draft.body;
     await act(async () => button("Enregistrer le brouillon")?.click());
     await act(async () => { editor.submit(); });
-    await vi.waitFor(() => expect(host).toHaveTextContent("Publication temporairement indisponible"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Publication suspendue"));
     restart();
     denied = false;
     const restored = await open(accepted);
@@ -171,7 +183,7 @@ describe("publishing from the native merchant workspace", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
     expect(restored.title.value).toBe("");
     expect(restored.body.value).toBe("");
-    expect(restored.send).toHaveBeenCalledExactlyOnceWith(draft);
+    expect(restored.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
     restart();
     const blank = await open(accepted);
     expect(blank.title.value).toBe("");
@@ -186,7 +198,7 @@ describe("publishing from the native merchant workspace", () => {
     original.body.value = draft.body;
     await act(async () => button("Enregistrer le brouillon")!.click());
     await act(async () => { original.submit(); });
-    expect(original.send).toHaveBeenCalledExactlyOnceWith(draft);
+    expect(original.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
 
     restart();
     const newEditor = await open(accepted);
@@ -218,8 +230,140 @@ describe("publishing from the native merchant workspace", () => {
     expect((await open(accepted)).body.value).toBe(draft.body);
   });
 
-  it("clears a confirmed publication and cannot send the old text a second time", async () => {
-    const { send, title, body, submit } = await open(accepted);
+  it.each(["503", "network", "absent receipt", "wrong receipt title"])(
+    "confirms an ambiguous %s only by reading the exact committed post without resending", async failure => {
+      let committed: (typeof draft & { id: string }) | null = null;
+      const read = vi.fn((_id: string) => Response.json(committed ? [committed] : []));
+      const editor = await open(({ requestId, title, body }) => {
+        committed = { id: requestId, title, body };
+        if (failure === "network") throw new TypeError("Connexion interrompue");
+        if (failure === "absent receipt") return new Response(null, { status: 204 });
+        if (failure === "wrong receipt title") return Response.json({ id: requestId, title: "Autre actualité" }, { status: 201 });
+        return Response.json({ error: "Réponse temporairement indisponible" }, { status: 503 });
+      }, owner, place, read);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith(place.id));
+      editor.title.value = draft.title;
+      editor.body.value = draft.body;
+      await click("Enregistrer le brouillon");
+      await act(async () => { editor.submit(); });
+
+      await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
+      expect(editor.title.value).toBe("");
+      expect(editor.body.value).toBe("");
+      expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+      expect(read.mock.calls).toEqual([[place.id], [place.id]]);
+      await act(async () => { editor.submit(); });
+      expect(editor.send).toHaveBeenCalledTimes(1);
+
+      restart();
+      const next = await open(accepted);
+      expect(next.body.value).toBe("");
+      expect(next.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("ne déduit pas un reçu d’un texte identique enregistré sous un identifiant classique différent", async () => {
+    let seenByPublic = false;
+    const read = vi.fn((_id: string) => Response.json(seenByPublic ? [{ id: legacyId, ...draft }] : []));
+    const editor = await open(() => {
+      seenByPublic = true;
+      return Response.json({ error: "Réponse temporairement indisponible" }, { status: 503 });
+    }, owner, place, read);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith(place.id));
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await act(async () => { editor.submit(); });
+
+    await vi.waitFor(() => expect(button("Préparer une autre actualité")).toBeEnabled());
+    expect(read.mock.calls).toEqual([[place.id], [place.id]]);
+    expect(host).not.toHaveTextContent("Actualité publiée");
+    expect(editor.body.value).toBe(draft.body);
+    expect(button("Publier")).toBeDisabled();
+    await act(async () => { editor.submit(); });
+    expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+    expect(editor.send.mock.calls[0][0].requestId).not.toBe(legacyId);
+    await click("Préparer une autre actualité");
+    expect(editor.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("débloque seulement après une reprise volontaire quand le fil relu ne contient pas la tentative", async () => {
+    let failure = true;
+    const read = vi.fn((_id: string) => Response.json([]));
+    const editor = await open(({ requestId, title }) => failure
+      ? Response.json({ error: "Réponse temporairement indisponible" }, { status: 503 })
+      : Response.json({ id: requestId, title }, { status: 201 }), owner, place, read);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith(place.id));
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await act(async () => { editor.submit(); });
+
+    await vi.waitFor(() => expect(button("Reprendre le brouillon")).toBeEnabled());
+    expect(button("Publier")).toBeDisabled();
+    expect(host).not.toHaveTextContent("Actualité publiée");
+    expect(editor.body.value).toBe(draft.body);
+    await act(async () => { editor.submit(); });
+    expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+    await click("Reprendre le brouillon");
+    expect(button("Publier")).toBeEnabled();
+    expect(editor.send).toHaveBeenCalledTimes(1);
+
+    failure = false;
+    await act(async () => { editor.submit(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
+    expect(editor.send.mock.calls).toEqual([[fullDraft], [editor.send.mock.calls[0][0]]]);
+  });
+
+  it("conserve l’incertitude et sa saisie seulement sur la même fiche et le même compte après rechargement", async () => {
+    let readBlocked = false;
+    const read = vi.fn((_id: string) => readBlocked
+      ? Response.json({ error: "Liste temporairement indisponible" }, { status: 503 })
+      : Response.json([]));
+    const failed = await open(() => {
+      readBlocked = true;
+      return Response.json({ error: "Réponse temporairement indisponible" }, { status: 503 });
+    }, owner, place, read);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith(place.id));
+    failed.title.value = draft.title;
+    failed.body.value = draft.body;
+    await act(async () => { failed.submit(); });
+    await vi.waitFor(() => expect(button("Vérifier les actualités")).toBeEnabled());
+    expect(failed.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+    expect(read.mock.calls).toEqual([[place.id], [place.id]]);
+    expect(button("Publier")).toBeDisabled();
+    expect(button("Reprendre le brouillon")).not.toBeDefined();
+
+    restart();
+    const other = await open(accepted, owner, otherPlace);
+    expect(other.title.value).toBe("");
+    expect(other.send).not.toHaveBeenCalled();
+    expect(button("Vérifier les actualités")).not.toBeDefined();
+    restart();
+    const otherAccount = await open(accepted, otherOwner, place);
+    expect(otherAccount.title.value).toBe("");
+    expect(otherAccount.send).not.toHaveBeenCalled();
+    expect(button("Vérifier les actualités")).not.toBeDefined();
+    restart();
+
+    const pending = await open(accepted, owner, place, read);
+    expect(pending.title.value).toBe(draft.title);
+    expect(pending.body.value).toBe(draft.body);
+    expect(button("Publier")).toBeDisabled();
+    await vi.waitFor(() => expect(button("Vérifier les actualités")).toBeEnabled());
+    expect(button("Reprendre le brouillon")).not.toBeDefined();
+    await act(async () => { pending.submit(); });
+    expect(pending.send).not.toHaveBeenCalled();
+    const before = read.mock.calls.length;
+
+    readBlocked = false;
+    await click("Vérifier les actualités");
+    await vi.waitFor(() => expect(button("Reprendre le brouillon")).toBeEnabled());
+    expect(read.mock.calls.slice(before)).toEqual([[place.id]]);
+    expect(button("Publier")).toBeDisabled();
+    expect(pending.send).not.toHaveBeenCalled();
+  });
+
+  it("accepts the legacy exact title and random receipt id without changing the old server contract", async () => {
+    const { send, title, body, submit, request } = await open(accepted);
     title.value = draft.title;
     body.value = draft.body;
     await act(async () => { submit(); });
@@ -228,18 +372,22 @@ describe("publishing from the native merchant workspace", () => {
     expect(title.value).toBe("");
     expect(body.value).toBe("");
     await act(async () => { submit(); });
-    expect(send).toHaveBeenCalledExactlyOnceWith(draft);
+    expect(send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST").map(([url]) => url)).toEqual([
+      api + "places/" + place.id + "/posts?account=" + owner.id,
+    ]);
+    expect(send.mock.calls[0][0].requestId).not.toBe(legacyId);
   });
 
   it("keeps the draft after a refused request and clears it only on a successful retry", async () => {
     let reject = true;
     const { send, title, body, submit } = await open(() => reject
-      ? Response.json({ error: "Service temporairement indisponible" }, { status: 503 })
+      ? Response.json({ error: "Conditions de publication requises" }, { status: 403 })
       : accepted());
     title.value = draft.title;
     body.value = draft.body;
     await act(async () => { submit(); });
-    await vi.waitFor(() => expect(host).toHaveTextContent("Service temporairement indisponible"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Conditions de publication requises"));
     expect(title.value).toBe(draft.title);
     expect(body.value).toBe(draft.body);
     expect(host).not.toHaveTextContent("Actualité publiée");
@@ -247,7 +395,7 @@ describe("publishing from the native merchant workspace", () => {
     await act(async () => { submit(); });
     await vi.waitFor(() => expect(title.value).toBe(""));
     expect(body.value).toBe("");
-    expect(send.mock.calls).toEqual([[draft], [draft]]);
+    expect(send.mock.calls).toEqual([[fullDraft], [fullDraft]]);
   });
 
   it("keeps a pending submission single and leaves its inputs untouched until confirmation", async () => {
@@ -257,7 +405,7 @@ describe("publishing from the native merchant workspace", () => {
     title.value = draft.title;
     body.value = draft.body;
     await act(async () => { submit(); submit(); });
-    expect(send).toHaveBeenCalledExactlyOnceWith(draft);
+    expect(send).toHaveBeenCalledExactlyOnceWith(fullDraft);
     expect(title).toBeDisabled();
     expect(body).toBeDisabled();
     expect(form).toHaveAttribute("aria-busy", "true");

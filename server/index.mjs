@@ -801,19 +801,39 @@ async function route(req, res) {
     return reply(res, 204);
   }
   if (action === "posts" && method === "POST") {
+    checkExpectedAccount(url.searchParams, id);
     const obj = await body(req);
-    return reply(
-      res,
-      201,
-      first(
-        await scoped(id, (db) =>
-          db.query(
-            "INSERT INTO public.business_content(business_id,kind,title,body,is_published) VALUES($1,'post',$2,$3,true) RETURNING id,title",
-            [business, field(obj, "title", 100), field(obj, "body", 2000)],
-          ),
-        ),
-      ),
-    );
+    const values = [business, field(obj, "title", 100), field(obj, "body", 2000)];
+    const { requestId } = obj;
+    if (requestId !== undefined && (typeof requestId !== "string" || requestId.length !== 36 ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) {
+      throw new ApiError(400, "Référence de publication invalide");
+    }
+    const post = await scoped(id, async (db) => {
+      if (requestId === undefined) return first(await db.query(
+        "INSERT INTO public.business_content(business_id,kind,title,body,is_published) VALUES($1,'post',$2,$3,true) RETURNING id,title",
+        values,
+      ));
+      const priorOrNew = [...values, requestId];
+      const inserted = await db.query(
+        `INSERT INTO public.business_content(id,business_id,kind,title,body,is_published)
+         VALUES($4,$1,'post',$2,$3,true) ON CONFLICT (id) DO NOTHING RETURNING id,title`,
+        priorOrNew,
+      );
+      if (inserted.rowCount) return inserted.rows[0];
+      // Use a fresh statement in the same transaction: a racing insert may
+      // have committed after the INSERT statement's snapshot was taken.
+      const existing = await db.query(
+        `SELECT c.id,c.title FROM public.business_content c
+         JOIN public.businesses b ON b.id=c.business_id
+         WHERE c.business_id=$1 AND c.title=$2 AND c.body=$3 AND c.id=$4
+           AND c.kind='post' AND c.is_published AND b.is_active AND b.owner_user_id=$5`,
+        [...priorOrNew, id],
+      );
+      if (!existing.rowCount) throw new ApiError(409, "Référence déjà utilisée pour une autre publication");
+      return existing.rows[0];
+    });
+    return reply(res, 201, post);
   }
   if (action === "guest-settings" && method === "PUT") {
     const obj = await body(req);

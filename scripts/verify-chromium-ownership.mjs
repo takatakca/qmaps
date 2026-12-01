@@ -11,6 +11,7 @@ assert.ok(stdin === "-" && (mode === undefined || mode === "--approval-receipt-l
   "Usage: node scripts/verify-chromium-ownership.mjs dist - [--approval-receipt-lost]");
 const loseApprovalReceipt = mode === "--approval-receipt-lost";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const requestUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const role = row => row && typeof row.handle === "string" && /^qa-[a-z0-9_-]{3,37}$/.test(row.handle) &&
   typeof row.password === "string" && (12 <= row.password.length && row.password.length <= 256);
 async function collect(chunks, cap) {
@@ -63,9 +64,17 @@ let lostApproval = false;
 let verifiedQueueAfterLoss = false;
 let acceptedTerms = false;
 let publishedId = null;
+let postAttempts = 0;
+let lostPostSession;
+let verifiedPostAfterLoss = false;
 let guestRead = false;
 function parseFixtureJson(buffer) {
   try { return JSON.parse(buffer); } catch { return undefined; }
+}
+function hasPublishedPost(output) {
+  const posts = parseFixtureJson(output);
+  return Array.isArray(posts) && posts.some(post =>
+    post?.id === publishedId && post.title === postTitle && post.body === postBody);
 }
 
 const mime = new Map([[".html", "text/html"], [".js", "application/javascript"], [".css", "text/css"],
@@ -85,6 +94,7 @@ const site = createServer(async (req, res) => {
       const claimId = req.method === "POST" ? approval.exec(path)?.[1] : undefined;
       const account = url.searchParams.get("account");
       const afterLostApproval = lostApproval;
+      const afterLostPost = lostPostSession;
       if (claimId) {
         if (claimId !== targetClaim?.id || url.search !== targetClaim.search) return refuse(res, 403);
         approvalAttempts++;
@@ -92,6 +102,7 @@ const site = createServer(async (req, res) => {
       const headers = { origin: "https://qmaps.ca" }; // Local test adapter only, not a change to the production origin gate.
       for (const key of ["cookie", "content-type"]) if (req.headers[key]) headers[key] = req.headers[key];
       const body = read ? undefined : await collect(req, 128_000);
+      if (path === postsPath && req.method === "POST") postAttempts++;
       const upstream = await fetch(fixture.apiOrigin + path.slice(4) + url.search, {
         method: req.method, headers, body, redirect: "error", signal: AbortSignal.timeout(8_000),
       });
@@ -123,13 +134,22 @@ const site = createServer(async (req, res) => {
       }
       if (path === postsPath && req.method === "POST" && upstream.status === 201) {
         const response = parseFixtureJson(output);
-        if (typeof response?.id === "string" && uuid.test(response.id) && response.title === postTitle)
+        if (typeof response?.id === "string" && uuid.test(response.id) && response.title === postTitle) {
           publishedId = response.id;
+          if (loseApprovalReceipt) {
+            const sent = parseFixtureJson(body);
+            if (typeof sent?.requestId === "string" && requestUuid.test(sent.requestId) && sent.requestId === publishedId &&
+                sent.title === postTitle && sent.body === postBody && headers.cookie &&
+                uuid.test(account ?? "") && url.search === `?account=${account}`) {
+              lostPostSession = headers.cookie;
+              return refuse(res, 503);
+            }
+          }
+        }
       }
-      if (path === postsPath && req.method === "GET" && !req.headers.cookie && publishedId && upstream.status === 200) {
-        const posts = parseFixtureJson(output);
-        guestRead = Array.isArray(posts) && posts.some(post =>
-          post?.id === publishedId && post.title === postTitle && post.body === postBody);
+      if (path === postsPath && req.method === "GET" && publishedId && upstream.status === 200) {
+        if (afterLostPost && headers.cookie === afterLostPost && hasPublishedPost(output)) verifiedPostAfterLoss = true;
+        if (!headers.cookie) guestRead = hasPublishedPost(output);
       }
       res.writeHead(upstream.status, responseHeaders);
       return res.end(output);
@@ -230,7 +250,13 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await type("#post-body", postBody);
   const postForm = `(${find("#post-title")})?.form ?? document.createElement('form')`;
   await click(button("Publier", postForm), "submit first publication on the claimed listing");
-  await waitFor("the exact publication receipt", async () => !!publishedId && await text("Actualité publiée"));
+  if (loseApprovalReceipt) {
+    await waitFor("browser confirms the post after reading the same UUID under the same session", async () =>
+      verifiedPostAfterLoss && await evaluate(`(${postForm}).querySelector('[role="status"]')?.textContent === 'Actualité publiée'
+        && ${find("#post-title")}?.value === '' && ${find("#post-body")}?.value === ''`));
+  } else {
+    await waitFor("the exact publication receipt", async () => !!publishedId && await text("Actualité publiée"));
+  }
   await waitFor("the owner sees the confirmed post", () => evaluate(`
     [...document.querySelectorAll('h3')].some(node => node.textContent === ${literal(postTitle)})`));
 
@@ -253,7 +279,9 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     [{ path: termsPath, method: "PUT", status: 200 }]);
   assert.deepEqual(receipts.filter(event => event.path === postsPath),
     [{ path: postsPath, method: "POST", status: 201 }]);
+  if (loseApprovalReceipt) assert.equal(postAttempts, 1, "Only one publication request may reach the synthetic API");
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
   if (loseApprovalReceipt) console.log("Chromium recovery smoke passed: lost approval receipt, account-scoped queue refresh, no resubmission");
   console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");
+  if (loseApprovalReceipt) console.log("Chromium post recovery passed: matched publication UUID after lost receipt");
 }, { writable });

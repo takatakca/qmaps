@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-merchant-post-reconcile | done, preuve HTTP et reprise web ajoutées | éviter de republier après la perte du reçu d’une actualité | faire correspondre la demande exacte et garder une reprise en lecture seule avec l’ancienne API
+
 2026-12-01 | Codex | codex/qmaps-verified-claim-decision-read | done, reprise de lecture et recette ajoutées | relire la file admin après perte du reçu d’attribution | vérifier le vrai changement PostgreSQL sans rejouer la décision
 
 2026-12-01 | Codex | codex/qmaps-launch-client-readonly | done, lecture scindée et tests | rendre la vérification production des clients strictement en lecture seule | garder les écritures de recette sur la pile PostgreSQL jetable
