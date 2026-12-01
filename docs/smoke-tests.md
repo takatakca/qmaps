@@ -33,8 +33,8 @@ VITE_SUPABASE_PROJECT_ID=qmaps-ci bun run build
 node scripts/verify-chromium-launch.mjs dist
 ```
 
-Use Node.js 22 or newer and a Chromium-family browser. Set `CHROME_BIN` to
-the browser executable if Chrome or Chromium is not on the default path.
+The CI jobs provision Chrome explicitly. For a local run, use Node.js 22
+or newer and set `CHROME_BIN` if Chrome or Chromium is not on the default path.
 In a disposable container without a working browser sandbox, set
 `CHROME_NO_SANDBOX=1` for this loopback-only check.
 The check runs on loopback with disposable directory data and no live

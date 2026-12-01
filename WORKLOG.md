@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-launch-browser-publication | done, préparation des exécuteurs CI corrigée | installer Chrome et isoler le port du récepteur courriel de recette | confirmer les deux parcours sur une CI fraîche sans désactiver de test
+
 2026-12-01 | Codex | codex/qmaps-launch-browser-publication | done, garde Chromium branchée sur PostgreSQL jetable | rejouer la première publication après la revendication d’un commerce | vérifier les conditions, le reçu et la lecture du même contenu en invité
 
 2026-12-01 | Codex | codex/qmaps-launch-classic-claim-receipt | done, couverture positive et échecs de recette | confirmer l’attribution ou le transfert après une décision de revendication classique | distinguer la décision du suivi et vérifier la fiche actuelle

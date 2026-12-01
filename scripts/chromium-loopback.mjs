@@ -77,7 +77,7 @@ export async function withLoopbackChromium(site, run, { writable = () => false }
   let browser, profile, cdp;
   try {
     const binaries = process.env.CHROME_BIN ? [process.env.CHROME_BIN] : ["google-chrome", "chromium", "chromium-browser"];
-    const executable = binaries.find(bin => spawnSync(bin, ["--version"], { timeout: 3_000, stdio: "ignore" }).status === 0);
+    const executable = binaries.find(bin => spawnSync(bin, ["--version"], { timeout: 10_000, stdio: "ignore" }).status === 0);
     assert.ok(executable, "Install Chrome/Chromium or set CHROME_BIN to the executable");
     await bounded(new Promise((ready, reject) => {
       site.once("error", reject);
