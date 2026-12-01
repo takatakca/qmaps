@@ -13,7 +13,7 @@ import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink"
 import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Bookmark, Building2, Database, Users } from "lucide-react";
@@ -684,7 +684,11 @@ export default function OwnedWorkspace() {
   const [user, setUser] = useState<QmapsUser | null>(null),
     [ready, setReady] = useState(false),
     [error, setError] = useState("");
-  async function refresh() {
+  const [recoveryEntry, setRecoveryEntry] = useState<typeof loginEntryMode | null>(null);
+  const holdingRecovery = recoveryEntry === loginEntryMode;
+  // Back/Forward may deliberately switch the login entry and remount its form.
+  useEffect(() => { setRecoveryEntry(null); }, [loginEntryMode]);
+  const refresh = useCallback(async () => {
     setReady(false);
     setError("");
     try {
@@ -699,10 +703,10 @@ export default function OwnedWorkspace() {
     } finally {
       setReady(true);
     }
-  }
+  }, [cache]);
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refresh]);
   async function signOut() {
     try {
       await ownedApi("accounts/logout", "POST");
@@ -720,32 +724,39 @@ export default function OwnedWorkspace() {
     <main className="min-h-screen bg-background">
       <header className="bg-primary text-primary-foreground">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-5 py-4">
-          <Link to="/" className="font-heading text-xl font-bold">
-            QMAPS
-          </Link>
-          <nav className="flex gap-3 text-sm">
-            {!closurePage && (
-              <Link className="underline" to="/compte/fermeture">
-                Fermeture du compte
+          {holdingRecovery ? (
+            // Internal navigation can unmount the only copy of the recovery receipt.
+            <span className="font-heading text-xl font-bold">QMAPS</span>
+          ) : (
+            <>
+              <Link to="/" className="font-heading text-xl font-bold">
+                QMAPS
               </Link>
-            )}
-            {closurePage && (
-              <Link className="underline" to="/compte">
-                Mon compte
-              </Link>
-            )}
-            {user?.roles.includes("admin") && (
-              <Link
-                className="underline"
-                to={consolePage ? "/compte" : "/console"}
-              >
-                {consolePage ? "Mon compte" : "Console"}
-              </Link>
-            )}
-            {user && (
-              <button onClick={() => void signOut()}>Se déconnecter</button>
-            )}
-          </nav>
+              <nav className="flex gap-3 text-sm">
+                {!closurePage && (
+                  <Link className="underline" to="/compte/fermeture">
+                    Fermeture du compte
+                  </Link>
+                )}
+                {closurePage && (
+                  <Link className="underline" to="/compte">
+                    Mon compte
+                  </Link>
+                )}
+                {user?.roles.includes("admin") && (
+                  <Link
+                    className="underline"
+                    to={consolePage ? "/compte" : "/console"}
+                  >
+                    {consolePage ? "Mon compte" : "Console"}
+                  </Link>
+                )}
+                {user && (
+                  <button onClick={() => void signOut()}>Se déconnecter</button>
+                )}
+              </nav>
+            </>
+          )}
         </div>
       </header>
       <div
@@ -760,7 +771,7 @@ export default function OwnedWorkspace() {
               ? "Console QMAPS"
               : "Mon espace QMAPS"}
         </h1>
-        {closurePage && (
+        {closurePage && !holdingRecovery && (
           <p>
             Connectez-vous avec l’identifiant de l’application QMAPS pour
             demander la fermeture de votre compte et la suppression de vos
@@ -790,7 +801,13 @@ export default function OwnedWorkspace() {
             {photoEntry && <p>Connectez-vous ou créez un compte QMAPS pour ajouter une photo à cette fiche.</p>}
             {waitlistEntry && <p>Connectez-vous à votre compte QMAPS pour rejoindre la liste d’attente de cette fiche.</p>}
             {claimEntry && <p>Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche.</p>}
-            <OwnedLogin key={loginEntryMode} initialMode={loginEntryMode} onReady={() => void refresh()} />
+            <OwnedLogin
+              key={loginEntryMode}
+              initialMode={loginEntryMode}
+              onRecoveryFlowChange={active => setRecoveryEntry(current =>
+                active ? loginEntryMode : current === loginEntryMode ? null : current)}
+              onReady={() => void refresh()}
+            />
           </>
         ) : closurePage ? (
           <OwnedClosure key={user.id} userId={user.id} />

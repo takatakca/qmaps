@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus, Pencil, Trash2, Loader2, EyeOff, Eye, Upload, X } from "lucide-react";
@@ -48,26 +48,28 @@ function requireMenuReceipt(data: MenuWriteReceipt | null, error: unknown, busin
   }
 }
 
-const MerchantMenu = () => {
+type MenuRead = {
+  businessId: string;
+  status: "loading" | "ready" | "failed";
+  items: MenuItem[];
+};
+
+function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
   const navigate = useNavigate();
-  const { user } = useAuth();
   const { toast } = useToast();
   const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
-  const [items, setItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [businessError, setBusinessError] = useState(false);
+  const [menu, setMenu] = useState<MenuRead | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [priceInvalid, setPriceInvalid] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const menuFileRef = useRef<HTMLInputElement>(null);
   const imageUpload = useRef<symbol | null>(null);
-  const ownerId = user?.id;
-
-  useEffect(() => {
-    setEditing(null);
-    setUploadingImage(false);
-    return () => { imageUpload.current = null; };
-  }, [ownerId]);
+  const reads = useRef({ active: false, businesses: 0, menu: 0 });
+  const ownMenu = menu && menu.businessId === business?.id ? menu : null;
+  const menuReady = ownMenu?.status === "ready";
 
   const updateDraft = (changes: Partial<Draft>) => {
     setEditing(current => current ? { ...current, ...changes } : current);
@@ -80,7 +82,7 @@ const MerchantMenu = () => {
   };
 
   const handleMenuImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.length || !business || business.owner_user_id !== ownerId || !editing || imageUpload.current || saving) return;
+    if (!e.target.files?.length || !business || !menuReady || !editing || imageUpload.current || saving) return;
     const file = e.target.files[0];
     e.target.value = "";
     const ext = file.name.split(".").pop() || "jpg";
@@ -106,31 +108,73 @@ const MerchantMenu = () => {
     }
   };
 
-  const fetchAll = async () => {
-    if (!user) return;
-    const { data } = await supabase
-      .from("businesses")
-      .select("*")
-      .eq("owner_user_id", user.id)
-      .order("name", { ascending: true });
-    const biz = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(user.id));
-    setBusiness(biz);
-    setItems([]);
-    if (biz) {
-      const { data } = await supabase
+  const fetchMenu = useCallback(async (businessId: string) => {
+    const scope = reads.current;
+    if (!scope.active) return;
+    const request = ++scope.menu;
+    setMenu(current => ({
+      businessId, status: "loading", items: current?.businessId === businessId ? current.items : [],
+    }));
+    try {
+      const { data, error } = await supabase
         .from("business_menu_items")
         .select("*")
-        .eq("business_id", biz.id)
+        .eq("business_id", businessId)
         .order("category", { ascending: true })
         .order("sort_order", { ascending: true });
-      setItems((data as MenuItem[]) ?? []);
+      if (error || !Array.isArray(data) || data.some(item => item?.business_id !== businessId)) {
+        throw new Error("menu_read_unconfirmed");
+      }
+      if (request === scope.menu) setMenu({ businessId, status: "ready", items: data });
+    } catch {
+      if (request === scope.menu) {
+        setMenu(current => ({
+          businessId, status: "failed", items: current?.businessId === businessId ? current.items : [],
+        }));
+      }
     }
-    setLoading(false);
-  };
+  }, []);
 
-  useEffect(() => { fetchAll(); }, [user]);
+  const fetchBusiness = useCallback(async () => {
+    const scope = reads.current;
+    if (!scope.active) return;
+    const request = ++scope.businesses;
+    setLoading(true);
+    setBusinessError(false);
+    try {
+      const { data, error } = await supabase
+        .from("businesses")
+        .select("*")
+        .eq("owner_user_id", ownerId)
+        .order("name", { ascending: true });
+      if (error || !Array.isArray(data) || data.some(row => row?.owner_user_id !== ownerId)) {
+        throw new Error("menu_business_read_unconfirmed");
+      }
+      if (request !== scope.businesses) return;
+      const next = chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
+      setBusiness(next);
+      if (next) void fetchMenu(next.id);
+    } catch {
+      if (request === scope.businesses) setBusinessError(true);
+    } finally {
+      if (request === scope.businesses) setLoading(false);
+    }
+  }, [ownerId, fetchMenu]);
+
+  useEffect(() => {
+    const scope = reads.current;
+    scope.active = true;
+    void fetchBusiness();
+    return () => {
+      scope.active = false;
+      scope.businesses++;
+      scope.menu++;
+      imageUpload.current = null;
+    };
+  }, [fetchBusiness]);
 
   const openDraft = (draft: Draft) => {
+    if (!menuReady) return;
     imageUpload.current = null;
     setUploadingImage(false);
     setPriceInvalid(false);
@@ -150,7 +194,7 @@ const MerchantMenu = () => {
     });
 
   const handleSave = async () => {
-    if (!business || !user || business.owner_user_id !== user.id || !editing || imageUpload.current || saving) return;
+    if (!business || !menuReady || !editing || imageUpload.current || saving) return;
     if (!editing.name.trim()) {
       toast({ title: "Nom requis", variant: "destructive" });
       return;
@@ -180,13 +224,14 @@ const MerchantMenu = () => {
         ? supabase.from("business_menu_items").update(changes).eq("id", editing.id).eq("business_id", business.id)
         : supabase.from("business_menu_items").insert({ ...changes, business_id: business.id });
       const { data, error } = await write.select("id,business_id").maybeSingle();
+      if (!reads.current.active) return;
       requireMenuReceipt(data, error, business.id, editing.id);
 
       toast({ title: editing.id ? "Article mis à jour" : "Article ajouté" });
       setEditing(null);
-      void fetchAll();
+      void fetchMenu(business.id);
     } catch {
-      reportUnconfirmed("Enregistrement non confirmé");
+      if (reads.current.active) reportUnconfirmed("Enregistrement non confirmé");
     } finally {
       setSaving(false);
     }
@@ -197,46 +242,64 @@ const MerchantMenu = () => {
   });
 
   const handleDelete = async (id: string) => {
-    if (!business || !user || business.owner_user_id !== user.id || !confirm("Supprimer cet article du menu?")) return;
+    if (!business || !menuReady || !confirm("Supprimer cet article du menu?")) return;
     try {
       const { data, error } = await supabase.from("business_menu_items").delete()
         .eq("id", id).eq("business_id", business.id).select("id,business_id").maybeSingle();
+      if (!reads.current.active) return;
       requireMenuReceipt(data, error, business.id, id);
       toast({ title: "Article supprimé" });
-      void fetchAll();
+      void fetchMenu(business.id);
     } catch {
-      reportUnconfirmed("Suppression non confirmée");
+      if (reads.current.active) reportUnconfirmed("Suppression non confirmée");
     }
   };
 
   const toggleAvailability = async (item: MenuItem) => {
-    if (!business || !user || business.owner_user_id !== user.id) return;
+    if (!business || !menuReady) return;
     try {
       const { data, error } = await supabase.from("business_menu_items")
         .update({ is_available: !item.is_available })
         .eq("id", item.id).eq("business_id", business.id).select("id,business_id").maybeSingle();
+      if (!reads.current.active) return;
       requireMenuReceipt(data, error, business.id, item.id);
-      void fetchAll();
+      void fetchMenu(business.id);
     } catch {
-      reportUnconfirmed("Visibilité non confirmée");
+      if (reads.current.active) reportUnconfirmed("Visibilité non confirmée");
     }
   };
 
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center"><p className="text-muted-foreground">Chargement...</p></div>;
+    return <div className="min-h-screen flex items-center justify-center"><p role="status" className="text-muted-foreground">Chargement...</p></div>;
+  }
+  if (businessError) {
+    return <div className="min-h-screen bg-background max-w-lg mx-auto">
+      <MerchantPageHeader title="Menu" back="/merchant" />
+      <div className="p-4 space-y-2">
+        <p role="alert">Impossible de charger vos commerces.</p>
+        <Button type="button" variant="outline" onClick={() => void fetchBusiness()}>Réessayer</Button>
+      </div>
+    </div>;
   }
   if (!business) {
     return <div className="min-h-screen flex items-center justify-center"><p className="text-muted-foreground">Aucune entreprise trouvée.</p></div>;
   }
 
-  const grouped = groupMenuItemsByCategory(items);
+  const grouped = groupMenuItemsByCategory(ownMenu?.items ?? []);
 
   return (
     <div className="min-h-screen bg-background max-w-lg mx-auto pb-12">
-      <MerchantPageHeader title="Menu" back="/merchant" right={<Button size="sm" onClick={startNew} className="gap-1"><Plus size={14} /> Ajouter</Button>} />
+      <MerchantPageHeader title="Menu" back="/merchant" right={<Button size="sm" onClick={startNew} disabled={!menuReady} className="gap-1"><Plus size={14} /> Ajouter</Button>} />
 
       <div className="px-4 pt-4 space-y-6">
-        {grouped.length === 0 ? (
+        {ownMenu?.status === "failed" ? (
+          <div className="space-y-2">
+            <p role="alert">Impossible de charger le menu.</p>
+            {grouped.length > 0 && <p className="text-sm text-muted-foreground">Dernière lecture confirmée, en lecture seule.</p>}
+            <Button type="button" variant="outline" onClick={() => void fetchMenu(business.id)}>Réessayer</Button>
+          </div>
+        ) : !menuReady && <p role="status" className="text-sm text-muted-foreground">Chargement du menu…</p>}
+        {menuReady && grouped.length === 0 ? (
           <div className="text-center py-12">
             <p className="text-sm text-muted-foreground mb-3">Aucun article au menu.</p>
             <Button onClick={startNew} variant="outline" className="rounded-full gap-2">
@@ -270,18 +333,21 @@ const MerchantMenu = () => {
                       <div className="flex items-center gap-3 mt-2">
                         <button
                           onClick={() => toggleAvailability(item)}
+                          disabled={!menuReady}
                           className="text-xs text-muted-foreground inline-flex items-center gap-1"
                         >
                           {item.is_available ? <><Eye size={12} /> Visible</> : <><EyeOff size={12} /> Masqué</>}
                         </button>
                         <button
                           onClick={() => startEdit(item)}
+                          disabled={!menuReady}
                           className="text-xs text-primary inline-flex items-center gap-1"
                         >
                           <Pencil size={12} /> Modifier
                         </button>
                         <button
                           onClick={() => handleDelete(item.id)}
+                          disabled={!menuReady}
                           className="text-xs text-destructive inline-flex items-center gap-1"
                         >
                           <Trash2 size={12} /> Supprimer
@@ -409,6 +475,10 @@ const MerchantMenu = () => {
       </Dialog>
     </div>
   );
-};
+}
 
-export default MerchantMenu;
+export default function MerchantMenu() {
+  const { user } = useAuth();
+  if (!user?.id) return <p role="status" className="p-4 text-muted-foreground">Connectez-vous pour gérer le menu.</p>;
+  return <MerchantMenuEditor key={user.id} ownerId={user.id} />;
+}

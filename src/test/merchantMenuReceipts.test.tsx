@@ -23,6 +23,8 @@ const originalItem = {
 let items: typeof originalItem[];
 let writes: { method: string; url: URL; returned: boolean; priceCents?: number | null }[];
 let applyWrite: boolean;
+let businessesUnavailable: boolean;
+let itemsUnavailable: boolean;
 let uploadPending: Promise<Response> | undefined;
 let host: HTMLDivElement;
 let root: Root;
@@ -34,6 +36,8 @@ beforeEach(() => {
   items = [{ ...originalItem }];
   writes = [];
   applyWrite = false;
+  businessesUnavailable = false;
+  itemsUnavailable = false;
   uploadPending = undefined;
   saveMerchantBusinessId(fake.owner.id, "selected-shop");
   host = document.createElement("div");
@@ -50,6 +54,7 @@ beforeEach(() => {
     }
     if (url.pathname === "/rest/v1/businesses") {
       expect(url.searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
+      if (businessesUnavailable) return json({ message: "Service indisponible" }, 503);
       return json([
         { id: "first-shop", owner_user_id: fake.owner.id },
         { id: "selected-shop", owner_user_id: fake.owner.id },
@@ -58,6 +63,7 @@ beforeEach(() => {
     expect(url.pathname).toBe("/rest/v1/business_menu_items");
     const businessFilter = url.searchParams.get("business_id");
     if (options.method === "GET") {
+      if (itemsUnavailable) return json({ message: "Service indisponible" }, 503);
       return json(items.filter(item => "eq." + item.business_id === businessFilter));
     }
     const method = options.method ?? "";
@@ -106,6 +112,82 @@ async function click(label: string) {
   expect(target).toBeDefined();
   await act(async () => target?.click());
 }
+
+function requestsSince(start: number) {
+  return fake.fetch.mock.calls.slice(start).map(([request, options]) => {
+    const url = new URL(String(request));
+    return [options.method, url.pathname, url.searchParams.get("owner_user_id") ?? url.searchParams.get("business_id")];
+  });
+}
+
+it("ne confond pas une panne du catalogue avec l’absence de commerces", async () => {
+  businessesUnavailable = true;
+  await open();
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger vos commerces.");
+  expect(host).not.toHaveTextContent("Aucune entreprise trouvée.");
+  expect(requestsSince(0)).toEqual([
+    ["GET", "/rest/v1/businesses", "eq." + fake.owner.id],
+  ]);
+
+  businessesUnavailable = false;
+  await click("Réessayer");
+  expect(host).toHaveTextContent("Article d’origine");
+  expect(requestsSince(1)).toEqual([
+    ["GET", "/rest/v1/businesses", "eq." + fake.owner.id],
+    ["GET", "/rest/v1/business_menu_items", "eq.selected-shop"],
+  ]);
+  expect(writes).toHaveLength(0);
+});
+
+it("ne propose pas d’ajouter un article sur un menu illisible et relit seulement ce menu", async () => {
+  itemsUnavailable = true;
+  await open();
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger le menu.");
+  expect(host).not.toHaveTextContent("Aucun article au menu.");
+  expect(button("Ajouter")?.disabled ?? true).toBe(true);
+  expect(button("Ajouter un premier article")?.disabled ?? true).toBe(true);
+
+  const beforeRetry = fake.fetch.mock.calls.length;
+  itemsUnavailable = false;
+  await click("Réessayer");
+  expect(host).toHaveTextContent("Article d’origine");
+  expect(requestsSince(beforeRetry)).toEqual([
+    ["GET", "/rest/v1/business_menu_items", "eq.selected-shop"],
+  ]);
+  expect(writes).toHaveLength(0);
+});
+
+it("affiche un menu vide seulement lorsque la lecture confirme zéro article", async () => {
+  items = [];
+  await open();
+  expect(host).toHaveTextContent("Aucun article au menu.");
+  expect(button("Ajouter un premier article")).toBeEnabled();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(writes).toHaveLength(0);
+});
+
+it("distingue le changement confirmé de la relecture du menu en échec", async () => {
+  applyWrite = true;
+  await open();
+  itemsUnavailable = true;
+  await click("Visible");
+  expect(writes[0]).toMatchObject({ method: "PATCH", returned: true });
+  expect(items[0].is_available).toBe(false);
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger le menu.");
+  expect(host).toHaveTextContent("Article d’origine");
+  expect(host).not.toHaveTextContent("Aucun article au menu.");
+  expect(button("Modifier")?.disabled ?? true).toBe(true);
+  expect(button("Supprimer")?.disabled ?? true).toBe(true);
+
+  const beforeRetry = fake.fetch.mock.calls.length;
+  itemsUnavailable = false;
+  await click("Réessayer");
+  expect(button("Masqué")).toBeEnabled();
+  expect(requestsSince(beforeRetry)).toEqual([
+    ["GET", "/rest/v1/business_menu_items", "eq.selected-shop"],
+  ]);
+  expect(writes).toHaveLength(1);
+});
 
 const nameField = () => document.querySelector<HTMLInputElement>('[role="dialog"] input');
 async function enterName(name: string) {
