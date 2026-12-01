@@ -1,7 +1,7 @@
 import { businessWebsite } from "@/lib/businessWebsite";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -65,10 +65,10 @@ const EditBasicInfoModal = ({ open, onClose, business, onSaved }: Props) => {
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="font-heading text-xl font-bold">Informations de base</DialogTitle>
+          <DialogDescription>
+            Modifiez le nom et les coordonnées affichés. Cette modification ne confirme pas la revendication de la fiche.
+          </DialogDescription>
         </DialogHeader>
-        <p className="text-sm text-muted-foreground mb-4">
-          QMAPS vérifiera vos modifications en visitant votre site web et vos profils de réseaux sociaux après soumission.
-        </p>
 
         <div className="space-y-4">
           <div>

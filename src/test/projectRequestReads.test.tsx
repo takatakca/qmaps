@@ -4,16 +4,23 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useProjectRequests } from "@/hooks/useProjectRequests";
 
-const fixture = vi.hoisted(() => ({ viewer: "qa-first", loading: false, read: vi.fn() }));
+const fixture = vi.hoisted(() => ({ viewer: "qa-first", loading: false, read: vi.fn(), lookup: vi.fn(), create: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: fixture.viewer }, loading: fixture.loading }) }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from(table: string) {
       expect(table).toBe("project_requests");
       let owner = "";
+      let id = "";
       const query = {
         select: () => query,
-        eq: (column: string, value: string) => { expect(column).toBe("user_id"); owner = value; return query; },
+        eq: (column: string, value: string) => {
+          if (column === "id") id = value;
+          else { expect(column).toBe("user_id"); owner = value; }
+          return query;
+        },
+        maybeSingle: () => fixture.lookup(id, owner),
+        insert: (row: unknown) => ({ select: () => ({ single: () => fixture.create(row) }) }),
         order: () => query,
         abortSignal: (signal: AbortSignal) => fixture.read(owner, signal),
       };
@@ -31,6 +38,8 @@ beforeEach(() => {
   fixture.viewer = "qa-first";
   fixture.loading = false;
   fixture.read.mockReset();
+  fixture.lookup.mockReset();
+  fixture.create.mockReset();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -49,10 +58,12 @@ function readResult(owner: string, ...labels: string[]) {
 }
 
 function ReadSurface() {
-  const { requests, loading, error, refresh } = useProjectRequests();
+  const { requests, loading, error, refresh, createRequest, readCreatedRequest } = useProjectRequests();
   return <>
     <p>{loading ? "Lecture…" : error ?? requests.map(request => request.title).join(", ")}</p>
     <button onClick={() => void refresh()}>Relire</button>
+    <button onClick={() => void createRequest({ title: "Projet de recette" }, "project-fixture")}>Soumettre</button>
+    <button onClick={() => void readCreatedRequest("project-fixture")}>Vérifier</button>
   </>;
 }
 async function render() {
@@ -96,4 +107,17 @@ describe("customer project list scope", () => {
     await text("Projet du bon compte");
     expect(fixture.read.mock.calls.map(([viewer]) => viewer)).toEqual(["qa-first", "qa-first"]);
   });
+});
+
+
+it("preserves the client project identifier and verifies it under the same account", async () => {
+  fixture.read.mockResolvedValue(readResult("qa-first"));
+  fixture.create.mockResolvedValue({ data: null, error: { message: "Réponse perdue" } });
+  fixture.lookup.mockResolvedValue({ data: null, error: null });
+  await render();
+  const button = (caption: string) => [...host.querySelectorAll("button")].find(node => node.textContent === caption)!;
+  await act(async () => button("Soumettre").click());
+  await act(async () => button("Vérifier").click());
+  expect(fixture.create.mock.calls).toEqual([[{ title: "Projet de recette", id: "project-fixture", user_id: "qa-first" }]]);
+  expect(fixture.lookup.mock.calls).toEqual([["project-fixture", "qa-first"]]);
 });
