@@ -447,6 +447,67 @@ assert.equal(editedPublic.id, place.id);
 assert.equal(editedPublic.name, edits.name);
 assert.equal(editedPublic.description, edits.description);
 assert.equal(editedPublic.city, place.city);
+
+// Two editors for the same owner can read the same baseline. A delayed save
+// must not overwrite an intervening description even when it edits the name.
+const profileFields = ({ name, description }) => ({ name, description });
+const readOwnerProfile = () => request(profileQuery, "GET", owner.token);
+const guardedSave = (fields, expected, status = 200) =>
+  request(profileQuery, "PUT", owner.token, { ...fields, expected }, status);
+assert.deepEqual(await guardedSave({ name: edits.name, description: "" }, edits), {
+  id: place.id, name: edits.name, description: null,
+});
+const firstEditor = profileFields(await readOwnerProfile());
+const secondEditor = profileFields(await readOwnerProfile());
+assert.deepEqual(firstEditor, { name: edits.name, description: null });
+assert.deepEqual(secondEditor, firstEditor);
+const descriptionEdit = { name: secondEditor.name, description: "Description enregistrée dans le deuxième onglet." };
+assert.deepEqual(await guardedSave(descriptionEdit, secondEditor), { id: place.id, ...descriptionEdit });
+const nameEdit = { name: "Librairie de quartier", description: "" };
+const staleProfile = { error: "La fiche a changé depuis sa lecture" };
+assert.deepEqual(await guardedSave(nameEdit, firstEditor, 409), staleProfile);
+assert.deepEqual(await readOwnerProfile(), { id: place.id, ...descriptionEdit });
+assert.deepEqual(profileFields(await request(`/v1/places/${place.id}`)), descriptionEdit);
+
+for (const malformedExpectation of [
+  null, [], "version", {}, { description: null }, { name: descriptionEdit.name },
+  { name: false, description: null }, { name: descriptionEdit.name, description: 12 },
+]) {
+  await guardedSave(nameEdit, malformedExpectation, 400);
+}
+assert.deepEqual(await readOwnerProfile(), { id: place.id, ...descriptionEdit });
+assert.deepEqual(profileFields(await request(`/v1/places/${place.id}`)), descriptionEdit);
+
+const refreshedEditor = profileFields(await readOwnerProfile());
+const refreshedEdit = { name: nameEdit.name, description: refreshedEditor.description };
+assert.deepEqual(await guardedSave(refreshedEdit, refreshedEditor), { id: place.id, ...refreshedEdit });
+assert.deepEqual(profileFields(await request(`/v1/places/${place.id}`)), refreshedEdit);
+
+// Race two ordinary saves against one baseline. Which one reaches PostgreSQL
+// first is irrelevant; only its exact content can remain visible.
+const sharedBaseline = profileFields(await readOwnerProfile());
+const alternatives = [
+  { ...sharedBaseline, name: "Librairie rayon nord" },
+  { ...sharedBaseline, description: "Rayon jeunesse agrandi." },
+];
+const outcomes = await Promise.all(alternatives.map(async fields => {
+  const response = await fetch(api + profileQuery, {
+    method: "PUT",
+    headers: { Authorization: "Bearer " + owner.token, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...fields, expected: sharedBaseline }),
+    redirect: "error", signal: AbortSignal.timeout(10_000),
+  });
+  return { status: response.status, result: await response.json(), fields };
+}));
+assert.deepEqual(outcomes.map(({ status }) => status).sort((a, b) => a - b), [200, 409]);
+const winner = outcomes.find(outcome => outcome.status === 200);
+const loser = outcomes.find(outcome => outcome.status === 409);
+assert.deepEqual(winner.result, { id: place.id, ...winner.fields });
+assert.deepEqual(loser.result, staleProfile);
+assert.deepEqual(await readOwnerProfile(), { id: place.id, ...winner.fields });
+assert.deepEqual(profileFields(await request(`/v1/places/${place.id}`)), winner.fields);
+console.log("Guarded merchant profile edits preserve intervening saves and confirm one winner for concurrent saves.");
+
 await request(
   "/v1/photos/" + ownerPhoto,
   "DELETE",

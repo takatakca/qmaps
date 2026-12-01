@@ -75,12 +75,12 @@ async function read(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-async function body(req) {
+async function body(req, limit = 16384) {
   if (req.headers["content-type"]?.split(";")[0] !== "application/json")
     throw new ApiError(415, "JSON requis");
   let obj;
   try {
-    obj = JSON.parse((await read(req, 16384)).toString());
+    obj = JSON.parse((await read(req, limit)).toString());
   } catch (e) {
     if (e instanceof ApiError) throw e;
     throw new ApiError(400, "JSON invalide");
@@ -552,18 +552,36 @@ async function route(req, res) {
       ));
       return reply(res, 200, first(result));
     }
-    const data = await body(req);
+    // The two exact snapshots may contain up to four UTF-8 bytes per character
+    // or escaped characters. Leave room for both while bounding this route.
+    const data = await body(req, 32768);
     const name = field(data, "name", 512);
     const description = typeof data.description === "string" ? data.description.trim() : null;
-    if (Object.keys(data).some((key) => !["name", "description"].includes(key)) ||
+    if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key)) ||
       /\p{Cc}/u.test(name) || description === null || description.length > 2000 || description.includes("\0")) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
-    const result = await scoped(viewer, (db) => db.query(
-      "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)",
-      [profileRoute[1], name, description],
-    ));
-    return reply(res, 200, first(result));
+    const { expected } = data;
+    let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
+    const values = [profileRoute[1], name, description];
+    if (expected !== undefined) {
+      if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
+          Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
+          typeof expected.name !== "string" || expected.name.includes("\0") ||
+          (expected.description !== null &&
+            (typeof expected.description !== "string" || expected.description.includes("\0")))) {
+        throw new ApiError(400, "Version de la fiche invalide");
+      }
+      statement = "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)";
+      values.push(expected.name, expected.description);
+    }
+    try {
+      const result = await scoped(viewer, (db) => db.query(statement, values));
+      return reply(res, 200, first(result));
+    } catch (error) {
+      if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      throw error;
+    }
   }
   if (path === "/v1/me/bookmarks" && method === "GET") {
     requireUser(id);
