@@ -20,11 +20,16 @@ const request = {
   id: "demande-de-recette", user_id: "client-de-recette", category_id: null, title: "Réparer une clôture",
   city: "Québec", region: "QC", postal_code: "G1A 1A1", urgency: "normal", created_at: "2026-11-30T08:00:00Z",
 };
+const area = { business_id: "commerce-de-recette", city: "Québec", region: null as string | null, postal_code_prefix: null as string | null };
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
 let failing: string | undefined;
 let open: boolean;
+let areas: typeof area[];
+let requests: (Omit<typeof request, "city" | "region" | "postal_code"> & {
+  city: string | null; region: string | null; postal_code: string | null;
+})[];
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -34,6 +39,8 @@ beforeEach(() => {
   notifyManager.setNotifyFunction(callback => { act(callback); });
   failing = undefined;
   open = true;
+  areas = [area];
+  requests = [request];
   fake.fetch.mockReset().mockImplementation(async (input: string, options: RequestInit) => {
     const url = new URL(input);
     const table = url.pathname.replace("/rest/v1/", "");
@@ -46,13 +53,13 @@ beforeEach(() => {
     if (table === "merchant_service_areas" || table === "project_quotes") {
       expect(url.searchParams.get("business_id")).toBe("in.(commerce-de-recette)");
       return Response.json(table === "merchant_service_areas"
-        ? [{ business_id: "commerce-de-recette", city: "Québec", region: null, postal_code_prefix: null }]
+        ? areas
         : [{ project_request_id: request.id }]);
     }
     if (table === "project_requests") {
       expect(url.searchParams.get("user_id")).toBe("neq." + fake.owner.id);
       expect(url.searchParams.get("status")).toBe("eq.open");
-      return Response.json(open ? [request] : []);
+      return Response.json(open ? requests : []);
     }
     throw new Error("Unexpected route");
   });
@@ -98,4 +105,26 @@ it("affiche l’état vide après une lecture de demandes réussie mais sans ré
   await render();
   await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande pour le moment."));
   expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each([
+  ["la ville sans accent", { city: "Montréal", region: "QC", postal_code_prefix: "H2X" }, { city: "Montreal", region: "QC", postal_code: "H2X 1A1" }],
+  ["le nom de province plutôt que le code", { city: "Montréal", region: "QC", postal_code_prefix: "H2X" }, { city: "Montréal", region: "Québec", postal_code: "H2X 1A1" }],
+  ["le préfixe postal sans espace", { city: "Montréal", region: "QC", postal_code_prefix: "H2X 1" }, { city: "Montréal", region: "QC", postal_code: "H2X1A1" }],
+] as const)("retrouve une demande dans la même zone quand le client saisit %s", async (_label, configured, location) => {
+  areas = [{ ...area, ...configured }];
+  requests = [
+    { ...request, ...location },
+    { ...request, ...location, id: "autre-ville", title: "Demande à Laval", city: "Laval" },
+    { ...request, ...location, id: "autre-province", title: "Demande en Ontario", region: "ON" },
+    { ...request, ...location, id: "hors-code-postal", title: "Demande hors secteur postal", postal_code: "H7A 1A1" },
+    { ...request, ...location, id: "sans-province", title: "Demande sans province", region: null },
+  ];
+  await render();
+  await vi.waitFor(() => expect(host).toHaveTextContent(request.title));
+  expect(host).not.toHaveTextContent("Demande à Laval");
+  expect(host).not.toHaveTextContent("Demande en Ontario");
+  expect(host).not.toHaveTextContent("Demande hors secteur postal");
+  expect(host).not.toHaveTextContent("Demande sans province");
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
 });

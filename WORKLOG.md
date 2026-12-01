@@ -1,3 +1,13 @@
+2026-12-01 | Codex | codex/qmaps-launch-actions-next | done, 1 251 tests sur la suite complète | ouvrir le formulaire pro depuis l’adresse d’inscription | conserver la connexion distincte sans créer de compte
+
+2026-12-01 | Codex | codex/qmaps-launch-actions-next | done, 1 251 tests sur la suite complète | proposer un itinéraire pour le point officiel de la fiche QMAPS | vérifier le lien sur une fiche publique sans appeler Google
+
+2026-12-01 | Codex | codex/qmaps-launch-actions-next | done, 1 251 tests sur la suite complète | reconnaître les variantes de saisie des zones de devis | conserver chaque critère explicite en recette
+
+2026-12-01 | Codex | codex/qmaps-launch-actions-next | done, 1 251 tests sur la suite complète | confirmer le reçu de l’examen d’un avis | relire seulement l’entrée d’audit sans modifier le statut public
+
+2026-12-01 | Codex | codex/qmaps-launch-actions-next | done, 1 251 tests sur la suite complète | refuser un compte facturation d’un autre propriétaire après transfert | vérifier Checkout et portail uniquement en simulation
+
 2026-12-01 | Codex | codex/qmaps-launch-recovery-next | done, 1 228 tests sur la suite complète | confirmer la session du lien de réinitialisation classique | vérifier avec l’événement Auth synthétique et bloquer une session remplacée
 
 2026-12-01 | Codex | codex/qmaps-launch-recovery-next | done, 1 228 tests sur la suite complète | ouvrir la liste d’attente depuis la fiche publique qui la propose | garder la fiche après connexion et revérifier sans inscription réelle

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Auth from "@/pages/Auth";
+import MerchantAuth from "@/pages/MerchantAuth";
 
 const fake = vi.hoisted(() => ({
   signIn: vi.fn(), signUp: vi.fn(), getUser: vi.fn(), refreshRoles: vi.fn(), from: vi.fn(), toast: vi.fn(),
@@ -48,6 +49,8 @@ async function render(path = "/auth?next=my-reviews") {
     <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={[path]}>
       <Routes>
         <Route path="/auth" element={<Auth />} />
+        <Route path="/merchant/login" element={<MerchantAuth />} />
+        <Route path="/merchant/register" element={<MerchantAuth />} />
         <Route path="/my-reviews" element={<p>Retour aux avis confirmé</p>} />
         <Route path="/merchant" element={<p>Espace commerçant</p>} />
         <Route path="/merchant/onboarding" element={<p>Configuration commerçant</p>} />
@@ -80,6 +83,26 @@ async function press(label: string) {
 }
 
 describe("connexion et inscription classiques", () => {
+  it.each(["/merchant/register", "/merchant/register/?role=client&mode=login"])(
+    "ouvre le vrai formulaire d’inscription pro depuis %s sans écrire", async path => {
+      await render(path);
+      expect(submit()).toHaveTextContent("Créer mon compte pro");
+      expect(input("signup-email")).toBeVisible();
+      expect(host).toHaveTextContent("Nom de l'entreprise");
+      expect(fake.signIn).not.toHaveBeenCalled();
+      expect(fake.signUp).not.toHaveBeenCalled();
+      expect(fake.from).not.toHaveBeenCalled();
+    },
+  );
+
+  it("préserve le lien distinct de connexion professionnelle", async () => {
+    await render("/merchant/login");
+    expect(submit()).toHaveTextContent("Connexion professionnelle");
+    expect(input("email")).toBeVisible();
+    expect(fake.signUp).not.toHaveBeenCalled();
+    expect(fake.from).not.toHaveBeenCalled();
+  });
+
   it("rétablit le parcours client à partir du reçu de connexion sans relire l’API marchande", async () => {
     await render();
     await fill("email", email);

@@ -139,16 +139,22 @@ Deno.serve(async (req) => {
     // A different plan must not create a parallel Stripe subscription.
     const { data: existingSub, error: subscriptionError } = await supabase
       .from("merchant_subscriptions")
-      .select("provider, provider_customer_id, provider_subscription_id")
+      .select("user_id, provider, provider_customer_id, provider_subscription_id")
       .eq("business_id", businessId)
       .maybeSingle();
     if (subscriptionError) throw new Error("Unable to load the merchant subscription");
 
-    const stripe = new Stripe(stripeKey, { apiVersion: "2024-06-20" });
     const subscriptionId = existingSub?.provider_subscription_id;
     const storedCustomer = existingSub?.provider_customer_id;
     const stripeRecord = existingSub?.provider === "stripe" ||
       (!existingSub?.provider && (subscriptionId?.startsWith("sub_") || storedCustomer?.startsWith("cus_")));
+    // Transferring a listing does not transfer its recorded Stripe customer.
+    if (stripeRecord && existingSub?.user_id !== userId) {
+      return subscriptionConflict("billing_owner_mismatch",
+        "La facturation de cette fiche doit être vérifiée. Contactez l’assistance QMAPS.");
+    }
+
+    const stripe = new Stripe(stripeKey, { apiVersion: "2024-06-20" });
     let customer: string | undefined;
 
     if (stripeRecord) {

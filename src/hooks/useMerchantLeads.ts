@@ -20,14 +20,25 @@ const REFRESH_EVENT = "qmaps:project-quotes-updated";
 
 const loadError = "Impossible de charger les demandes de projet.";
 
+const locationText = (value: string | null) => (value ?? "").normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLowerCase();
+const province = (value: string | null) => {
+  const text = locationText(value);
+  return text === "quebec" ? "qc" : text;
+};
+const postalCode = (value: string | null) => (value ?? "").replace(/\s+/g, "").toUpperCase();
+
 function matchesArea(req: ProjectRequest, areas: ServiceArea[]): boolean {
   if (!areas.length) return true; // Confirmed no areas configured → don't filter.
-  return areas.some(area =>
-    (!area.city || (req.city ?? "").toLowerCase() === area.city.toLowerCase())
-    && (!area.region || (req.region ?? "").toLowerCase() === area.region.toLowerCase())
-    && (!area.postal_code_prefix
-      || (req.postal_code ?? "").toUpperCase().startsWith(area.postal_code_prefix.toUpperCase()))
-  );
+  const city = locationText(req.city);
+  const region = province(req.region);
+  const postal = postalCode(req.postal_code);
+  return areas.some(area => {
+    const prefix = postalCode(area.postal_code_prefix);
+    return (!area.city || (city !== "" && city === locationText(area.city)))
+      && (!area.region || (region !== "" && region === province(area.region)))
+      && (!area.postal_code_prefix || (prefix !== "" && postal.startsWith(prefix)));
+  });
 }
 
 async function loadLeads(owner: string, signal: AbortSignal): Promise<MerchantLead[]> {

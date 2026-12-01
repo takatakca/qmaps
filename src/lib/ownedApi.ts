@@ -15,6 +15,8 @@ export type QmapsPlace = {
   city: string;
   address?: string;
   description?: string;
+  latitude?: number | null;
+  longitude?: number | null;
   claimable?: boolean;
   waitlist_queue_available?: boolean;
 };

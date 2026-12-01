@@ -99,7 +99,7 @@ Deno.serve(async (req) => {
 
     const { data: sub, error: subscriptionError } = await supabase
       .from("merchant_subscriptions")
-      .select("provider_customer_id")
+      .select("user_id, provider_customer_id")
       .eq("business_id", businessId)
       .maybeSingle();
     if (subscriptionError) throw new Error("Unable to load the merchant subscription");
@@ -111,6 +111,17 @@ Deno.serve(async (req) => {
           message: "Aucun abonnement actif. Choisissez un plan pour commencer.",
         }),
         { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // A confirmed listing owner does not automatically own its prior billing record.
+    if (sub.user_id !== userId) {
+      return new Response(
+        JSON.stringify({
+          error: "billing_owner_mismatch",
+          message: "La facturation de cette fiche doit être vérifiée. Contactez l’assistance QMAPS.",
+        }),
+        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 

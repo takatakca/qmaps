@@ -68,7 +68,7 @@ describe("merchant Stripe sessions", () => {
             maybeSingle: async () => ({
               data: table === "businesses"
                 ? { id: businessId, owner_user_id: userId, name: "Test" }
-                : sessionKind === "portal" ? { provider_customer_id: "cus_test" } : null,
+                : sessionKind === "portal" ? { user_id: userId, provider_customer_id: "cus_test" } : null,
               error: null,
             }),
           }),
@@ -172,7 +172,7 @@ describe.each([
   async function run(configured: boolean) {
     const from = vi.fn((table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({
       data: table === "businesses" ? { id: businessId, owner_user_id: userId } : {
-        provider: "stripe", provider_subscription_id: "sub_local_origin_fixture", provider_customer_id: "cus_local_origin_fixture",
+        user_id: userId, provider: "stripe", provider_subscription_id: "sub_local_origin_fixture", provider_customer_id: "cus_local_origin_fixture",
       },
       error: null,
     }) }) }) }));
@@ -220,8 +220,45 @@ describe.each([
 });
 
 const recordedStripeSubscription = {
-  provider: "stripe", provider_subscription_id: "sub_existing", provider_customer_id: "cus_existing",
+  user_id: userId, provider: "stripe", provider_subscription_id: "sub_existing", provider_customer_id: "cus_existing",
 };
+
+describe.each([
+  "create-merchant-checkout-session",
+  "create-merchant-billing-portal-session",
+] as const)("%s after an authorized ownership transfer", route => {
+  it("requires billing review when the merchant on the subscription differs from the current owner", async () => {
+    const currentBusiness = { id: businessId, owner_user_id: userId };
+    const retainedSubscription = { ...recordedStripeSubscription, user_id: "previous-local-owner" };
+    const supabase = {
+      auth: { getUser: async () => ({ data: { user: { id: userId } }, error: null }) },
+      from: (table: string) => ({
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({
+          data: table === "businesses" ? currentBusiness : retainedSubscription,
+          error: null,
+        }) }) }),
+      }),
+    };
+    const retrieve = vi.fn().mockResolvedValue({ id: "sub_existing", customer: "cus_existing", status: "canceled" });
+    const create = vi.fn().mockResolvedValue({ id: "local-session-fixture", url: "https://billing.test.invalid/fixture" });
+    const handler = loadHandler(route, supabase, {
+      subscriptions: { retrieve }, checkout: { sessions: { create } }, billingPortal: { sessions: { create } },
+    });
+
+    const response = await handler(new Request("https://qmaps.ca/" + route, {
+      method: "POST", headers: { Authorization: "Bearer local", "Content-Type": "application/json" },
+      body: JSON.stringify({ business_id: businessId, plan: "pro" }),
+    }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: "billing_owner_mismatch",
+      message: "La facturation de cette fiche doit être vérifiée. Contactez l’assistance QMAPS.",
+    });
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+});
 
 function checkoutFixture(row: object | null = recordedStripeSubscription, status = "active") {
   const checkout = vi.fn().mockResolvedValue({ url: "https://checkout.stripe.test/session", id: "cs_test" });

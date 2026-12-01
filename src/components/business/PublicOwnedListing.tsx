@@ -14,6 +14,7 @@ import { loadPublicPlace, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
 import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
+import { publicListingDirections } from "@/lib/publicListingDirections";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
 
@@ -70,6 +71,8 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const exampleTitle = exampleListingTitle(place);
   const name = exampleTitle ?? place.name;
   const credit = exampleTitle ? null : flexsSourceCredit(place.attributes);
+  const isMatchingRealPlace = !exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id.toLowerCase();
+  const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
   return <main className="mx-auto max-w-2xl space-y-6 px-5 py-6 pb-24">
     <Seo title={name + " · " + place.city + " | QMAPS"} description={place.description || name + " à " + place.city} canonicalPath={ownedListingUrl(id)} noindex={Boolean(exampleTitle)} />
     <Link className="text-sm underline" to={ownedListingReturnToSearch(state, place.city)}>Retour à la recherche</Link>
@@ -89,7 +92,10 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
     <div className="flex flex-wrap gap-2">
       {!exampleTitle && <Button asChild><Link to={ownedListingReviewUrl(id)}>Écrire un avis</Link></Button>}
       {!exampleTitle && <Button asChild variant="outline"><Link to={ownedListingPhotoUrl(id)}>Ajouter une photo</Link></Button>}
-      {!exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id.toLowerCase() &&
+      {directions && <Button asChild variant="outline">
+        <a href={directions} target="_blank" rel="noopener noreferrer">Itinéraire dans Google Maps</a>
+      </Button>}
+      {isMatchingRealPlace &&
         <OwnedWaitlistAvailability place={place.id} publicCredentials={result.credentials} />}
       <Button asChild variant={exampleTitle ? "default" : "outline"}><Link to={"/compte?fiche=" + id}>Ouvrir cette fiche dans mon compte</Link></Button>
     </div>
