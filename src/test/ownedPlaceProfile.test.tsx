@@ -14,6 +14,7 @@ const api = vi.mocked(ownedApi);
 const place = "a1000000-0000-4000-8000-000000000001";
 const viewer = "b1000000-0000-4000-8000-000000000002";
 const endpoint = `places/${place}/profile?account=${viewer}`;
+const writeConflict = () => new QmapsRequestError(409, "La fiche a changé depuis sa lecture");
 
 let host: HTMLDivElement;
 let root: Root;
@@ -48,10 +49,21 @@ function type(selector: string, prototype: HTMLInputElement | HTMLTextAreaElemen
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+async function submitProfile() {
+  await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+}
+
+async function profileButton(label: string) {
+  const target = [...host.querySelectorAll("button")].find(button => button.textContent === label);
+  expect(target, label).toBeEnabled();
+  await act(async () => target!.click());
+}
+
 describe("édition dans Mon commerce", () => {
-  it("saves only the display name and description for the current viewer and stable listing", async () => {
+  it.each([null, "", " Ancienne description "])("saves valid changes plus the exact reviewed description (%j)", async description => {
+    const initial = { id: place, name: " Marché ", description };
     const saved = { id: place, name: "Marché quartier", description: "Marché de quartier." };
-    api.mockResolvedValueOnce({ id: place, name: "Marché", description: null }).mockResolvedValueOnce(saved);
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
     const onSave = vi.fn();
     await mount(onSave);
     await act(async () => {
@@ -61,7 +73,10 @@ describe("édition dans Mon commerce", () => {
     await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await vi.waitFor(() => expect(host).toHaveTextContent("Fiche enregistrée."));
     expect(api).toHaveBeenNthCalledWith(1, endpoint, "GET", undefined, expect.any(AbortSignal));
-    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", { name: saved.name, description: saved.description });
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      name: saved.name, description: saved.description,
+      expected: { name: initial.name, description: initial.description },
+    });
     expect(onSave).toHaveBeenCalledWith(saved);
   });
 
@@ -154,7 +169,10 @@ describe("édition dans Mon commerce", () => {
     expect(host.querySelector<HTMLTextAreaElement>("#owned-profile-description")?.value).toBe(current.description);
     await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, saved.description));
     await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(api).toHaveBeenNthCalledWith(3, endpoint, "PUT", { name: current.name, description: saved.description });
+    expect(api).toHaveBeenNthCalledWith(3, endpoint, "PUT", {
+      name: current.name, description: saved.description,
+      expected: { name: current.name, description: current.description },
+    });
     expect(host).toHaveTextContent("Fiche enregistrée.");
     expect(client.getQueryData(["qmaps-owned-place-profile", viewer, place])).toEqual(saved);
   });
@@ -188,5 +206,60 @@ describe("édition dans Mon commerce", () => {
     await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
     expect(onSave).not.toHaveBeenCalled();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Nouvelle enseigne");
+  });
+
+  it("relit la même fiche après le conflit d’édition sans rejouer le PUT ou perdre le brouillon", async () => {
+    const initial = { id: place, name: "Marché", description: null };
+    const current = { id: place, name: "Marché rénové", description: "Description enregistrée ailleurs." };
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(writeConflict())
+      .mockResolvedValueOnce(current);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, "Brouillon à conserver."));
+    await submitProfile();
+
+    await vi.waitFor(() => expect(api).toHaveBeenNthCalledWith(3, endpoint, "GET", undefined, expect.any(AbortSignal)));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("La fiche a changé pendant votre modification."));
+    expect(host.querySelector("#owned-profile-description")).toHaveValue("Brouillon à conserver.");
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    await submitProfile();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+    expect(onSave).not.toHaveBeenCalled();
+
+    await profileButton("Charger la version actuelle");
+    expect(host.querySelector("#owned-profile-name")).toHaveValue(current.name);
+    expect(host.querySelector("#owned-profile-description")).toHaveValue(current.description);
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    expect(api).toHaveBeenCalledTimes(3);
+  });
+
+  it("bloque toute nouvelle écriture après une relecture en échec et relance seulement le GET demandé", async () => {
+    const initial = { id: place, name: "Marché", description: "" };
+    const current = { id: place, name: "Marché rénové", description: null };
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(writeConflict())
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Service indisponible"))
+      .mockResolvedValueOnce(current);
+    await mount();
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, "Brouillon à conserver."));
+    await submitProfile();
+
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de revérifier la fiche."));
+    expect(host.querySelector("#owned-profile-description")).toHaveValue("Brouillon à conserver.");
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    await submitProfile();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+
+    await profileButton("Réessayer");
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("La fiche a changé pendant votre modification."));
+    expect(host.querySelector("#owned-profile-description")).toHaveValue("Brouillon à conserver.");
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    expect(api).toHaveBeenNthCalledWith(4, endpoint, "GET", undefined, expect.any(AbortSignal));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"],
+    ]);
   });
 });

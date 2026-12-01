@@ -8,7 +8,9 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 export type OwnedProfile = { id: string; name: string; description: string | null };
 type ProfileFields = { name: string; description: string };
-type Draft = ProfileFields & { baseline: ProfileFields };
+type ProfileRevision = Pick<OwnedProfile, "name" | "description">;
+type Draft = ProfileFields & { baseline: ProfileRevision };
+const revision = ({ name, description }: OwnedProfile): ProfileRevision => ({ name, description });
 const fields = (profile: OwnedProfile): ProfileFields => ({ name: profile.name, description: profile.description ?? "" });
 const sameFields = (a: ProfileFields, b: ProfileFields) => a.name === b.name && a.description === b.description;
 
@@ -24,7 +26,7 @@ function ProfileEditor({ profile, refreshing, failedRefresh, retry, save }: {
   refreshing: boolean;
   failedRefresh: boolean;
   retry: () => void;
-  save: (profile: ProfileFields) => Promise<void>;
+  save: (profile: ProfileFields, expected: ProfileRevision) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -33,22 +35,22 @@ function ProfileEditor({ profile, refreshing, failedRefresh, retry, save }: {
   const current = fields(profile);
   const { name, description } = draft ?? current;
   const changes = { name: name.trim(), description: description.trim() };
-  const conflict = draft !== null && !sameFields(draft.baseline, current);
+  const conflict = draft !== null && (draft.baseline.name !== profile.name || draft.baseline.description !== profile.description);
   const canSave = draft !== null && Boolean(changes.name) && !sameFields(changes, current) && !conflict && !busy && !refreshing && !failedRefresh;
 
   function edit(next: ProfileFields) {
-    setDraft(sameFields(next, current) ? null : { ...next, baseline: draft?.baseline ?? current });
+    setDraft(sameFields(next, current) ? null : { ...next, baseline: draft?.baseline ?? revision(profile) });
     setStatus(null);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSave || saving.current) return;
+    if (!draft || !canSave || saving.current) return;
     saving.current = true;
     setBusy(true);
     setStatus(null);
     try {
-      await save(changes);
+      await save(changes, draft.baseline);
       setDraft(null);
       setStatus({ ok: true, text: "Fiche enregistrée." });
     } catch (error) {
@@ -113,8 +115,17 @@ export default function OwnedPlaceProfile({ place, viewer, onSave }: {
       onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <ProfileEditor key={`${viewer}:${place}`} profile={result.data} refreshing={result.isFetching}
-    failedRefresh={result.isError} retry={() => void result.refetch()} save={async changes => {
-      const updated = verifiedProfile(await ownedApi<unknown>(endpoint, "PUT", changes), place);
+    failedRefresh={result.isError} retry={() => void result.refetch()} save={async (changes, expected) => {
+      let reply: unknown;
+      try {
+        reply = await ownedApi<unknown>(endpoint, "PUT", { ...changes, expected });
+      } catch (error) {
+        if (error instanceof QmapsRequestError && error.status === 409 && error.message === "La fiche a changé depuis sa lecture") {
+          await result.refetch();
+        }
+        throw error;
+      }
+      const updated = verifiedProfile(reply, place);
       if (!updated || !sameFields(fields(updated), changes))
         throw new Error("Les modifications n’ont pas été confirmées. Votre brouillon est conservé.");
       // A GET started during the save must not replace the freshly saved values.
