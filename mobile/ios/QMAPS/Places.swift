@@ -220,13 +220,16 @@ struct PlaceView: View {
                 }
                 Button("Enregistrer dans mes favoris") { Task { await change("bookmark", method: "PUT") } }.disabled(working)
             }
-            if let reference = detail?.attributes?.reference {
-                Section("Fiche de source municipale") {
-                    Link("Ville de Montréal, « Établissements alimentaires »", destination: MunicipalListingCredit.sourceURL)
-                    Text("Référence municipale \(reference)")
-                    Link("CC BY 4.0", destination: MunicipalListingCredit.licenceURL)
+            if let credit = detail?.attributes?.credit {
+                Section(credit.municipal ? "Fiche de source municipale" : "Fiche de base issue d’une source publique") {
+                    Link(credit.label, destination: credit.sourceURL)
+                    Text("\(credit.municipal ? "Référence municipale" : "Référence de la source") \(credit.reference)")
+                    Link(credit.licenceLabel, destination: credit.licenceURL)
                     Text("Adaptation par FLEXS et QMAPS. Les horaires et l’exploitant actuel ne sont pas confirmés.")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if let notice = credit.datasetNoticeURL {
+                        Link("Archive ODbL et attribution", destination: notice)
+                    }
                 }
             }
             Section("Signalement et blocage") {

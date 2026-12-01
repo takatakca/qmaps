@@ -29,7 +29,7 @@ class JourneyInstrumentation : Instrumentation() {
 
     override fun onStart() {
         val result = runCatching {
-            verifyMunicipalCredit()
+            verifyFlexsSourceCredit()
             verifyDirectoryPages()
             verifyPublicPlaceRead()
             val launch = Intent(targetContext, MainActivity::class.java)
