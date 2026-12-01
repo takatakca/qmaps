@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
-import { useAdminReports, type ReportStatus, type ReportTargetType } from "@/hooks/useReports";
+import { useAdminReports, type ReportRow, type ReportStatus, type ReportTargetType } from "@/hooks/useReports";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { fr } from "date-fns/locale";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { buildAdminAuditLogPayload } from "@/lib/adminAudit";
-import { isOneOf, errorMessage } from "@/lib/errors";
+import { isOneOf } from "@/lib/errors";
 
 const STATUS_COLORS: Record<ReportStatus, string> = {
   open: "bg-destructive/10 text-destructive",
@@ -33,42 +33,67 @@ const TARGET_LABELS: Record<ReportTargetType, string> = {
   message: "Message",
 };
 
-const AdminReports = () => {
+const ReportQueue = ({ reviewer }: { reviewer: string }) => {
   const [statusFilter, setStatusFilter] = useState<ReportStatus | "all">("open");
   const [typeFilter, setTypeFilter] = useState<ReportTargetType | "all">("all");
-  const { reports, loading, updateStatus } = useAdminReports({ status: statusFilter, target_type: typeFilter });
+  const { reports, loading, readError, refresh, updateStatus } = useAdminReports({ status: statusFilter, target_type: typeFilter });
   const [openId, setOpenId] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [deciding, setDeciding] = useState(false);
+  const [decisionUnconfirmed, setDecisionUnconfirmed] = useState(false);
+  const decisionInFlight = useRef(false);
+  const queueMounted = useRef(false);
+  useEffect(() => {
+    queueMounted.current = true;
+    return () => { queueMounted.current = false; };
+  }, []);
   const { toast } = useToast();
-  const { user } = useAuth();
+  const refreshReports = async () => {
+    if (await refresh()) setDecisionUnconfirmed(false);
+  };
 
-  const handleAction = async (id: string, status: ReportStatus, internalNote?: string) => {
+  const handleAction = async (report: ReportRow, status: Exclude<ReportStatus, "open">) => {
+    if (decisionInFlight.current || decisionUnconfirmed || loading || readError) return;
+    decisionInFlight.current = true;
+    setDeciding(true);
+    setDecisionUnconfirmed(false);
     try {
-      await updateStatus(id, status, internalNote);
-      if (user && (status === "resolved" || status === "reviewing" || status === "dismissed")) {
-        const action = status === "dismissed" ? "report_dismissed" : "report_reviewed";
-        const payload = buildAdminAuditLogPayload({
-          adminUserId: user.id,
-          action,
-          targetType: "report",
-          targetId: id,
-          metadata: { new_status: status, internal_note: internalNote ?? null },
-        });
-        const { error: auditErr } = await supabase.from("admin_audit_logs").insert(payload);
-        if (auditErr) toast({ title: "Avertissement audit", description: auditErr.message, variant: "destructive" });
+      try {
+        await updateStatus(report, reviewer, status, note);
+      } catch {
+        setDecisionUnconfirmed(true);
+        return;
       }
-      toast({ title: "Signalement mis à jour" });
+      if (!queueMounted.current) return;
+      // A refused audit does not invalidate the already confirmed decision.
+      try {
+        const payload = buildAdminAuditLogPayload({
+          adminUserId: reviewer,
+          action: status === "dismissed" ? "report_dismissed" : "report_reviewed",
+          targetType: "report",
+          targetId: report.id,
+          metadata: { new_status: status, internal_note: note },
+        });
+        const { error } = await supabase.from("admin_audit_logs").insert(payload);
+        if (error) throw error;
+        if (queueMounted.current) toast({ title: "Signalement mis à jour" });
+      } catch {
+        if (queueMounted.current) toast({ title: "Signalement mis à jour, audit non confirmé", variant: "destructive" });
+      }
+      if (!queueMounted.current) return;
       setOpenId(null);
       setNote("");
-    } catch (error: unknown) {
-      toast({ title: "Erreur", description: errorMessage(error), variant: "destructive" });
+      await refreshReports();
+    } finally {
+      decisionInFlight.current = false;
+      setDeciding(false);
     }
   };
 
   return (
     <AdminLayout title="Signalements">
       <div className="flex flex-wrap gap-2 mb-4">
-        <Select value={statusFilter} onValueChange={(value) => {
+        <Select disabled={deciding} value={statusFilter} onValueChange={(value) => {
           if (isOneOf(value, ["all", "open", "reviewing", "resolved", "dismissed"] as const)) setStatusFilter(value);
         }}>
           <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
@@ -80,7 +105,7 @@ const AdminReports = () => {
             <SelectItem value="dismissed">Rejetés</SelectItem>
           </SelectContent>
         </Select>
-        <Select value={typeFilter} onValueChange={(value) => {
+        <Select disabled={deciding} value={typeFilter} onValueChange={(value) => {
           if (value === "all" || value in TARGET_LABELS) setTypeFilter(value as ReportTargetType | "all");
         }}>
           <SelectTrigger className="w-48"><SelectValue /></SelectTrigger>
@@ -93,9 +118,15 @@ const AdminReports = () => {
         </Select>
       </div>
 
+      {readError && (
+        <div role="alert" className="mb-4 space-y-2">
+          <p className="text-sm text-destructive">Impossible d’actualiser les signalements.</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => void refreshReports()}>Relire les signalements</Button>
+        </div>
+      )}
       {loading ? (
         <p className="text-muted-foreground">Chargement...</p>
-      ) : reports.length === 0 ? (
+      ) : reports.length === 0 && readError ? null : reports.length === 0 ? (
         <Card className="p-8 text-center">
           <p className="text-muted-foreground">Aucun signalement.</p>
         </Card>
@@ -124,17 +155,23 @@ const AdminReports = () => {
               {openId === r.id ? (
                 <div className="mt-3 space-y-2">
                   <Label className="text-xs">Note interne (facultatif)</Label>
-                  <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
+                  <Textarea aria-label="Note interne" value={note} disabled={deciding} onChange={(e) => setNote(e.target.value)} rows={2} />
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" onClick={() => handleAction(r.id, "reviewing", note)}>En cours</Button>
-                    <Button size="sm" onClick={() => handleAction(r.id, "resolved", note)}>Résolu</Button>
-                    <Button size="sm" variant="secondary" onClick={() => handleAction(r.id, "dismissed", note)}>Rejeter</Button>
-                    <Button size="sm" variant="ghost" onClick={() => { setOpenId(null); setNote(""); }}>Annuler</Button>
+                    <Button size="sm" variant="outline" disabled={deciding || readError || decisionUnconfirmed} onClick={() => void handleAction(r, "reviewing")}>En cours</Button>
+                    <Button size="sm" disabled={deciding || readError || decisionUnconfirmed} onClick={() => void handleAction(r, "resolved")}>Résolu</Button>
+                    <Button size="sm" variant="secondary" disabled={deciding || readError || decisionUnconfirmed} onClick={() => void handleAction(r, "dismissed")}>Rejeter</Button>
+                    <Button size="sm" variant="ghost" disabled={deciding} onClick={() => { setOpenId(null); setNote(""); }}>Annuler</Button>
                   </div>
+                  {decisionUnconfirmed && (
+                    <div className="space-y-2">
+                      <p role="alert" className="text-sm text-destructive">Décision non confirmée. Vérifiez le signalement avant de réessayer.</p>
+                      <Button type="button" size="sm" variant="outline" onClick={() => void refreshReports()}>Actualiser les signalements</Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="mt-3">
-                  <Button size="sm" variant="outline" onClick={() => { setOpenId(r.id); setNote(r.internal_note || ""); }}>
+                  <Button size="sm" variant="outline" disabled={deciding || readError} onClick={() => { setOpenId(r.id); setNote(r.internal_note || ""); setDecisionUnconfirmed(false); }}>
                     Modérer
                   </Button>
                 </div>
@@ -145,6 +182,11 @@ const AdminReports = () => {
       )}
     </AdminLayout>
   );
+};
+
+const AdminReports = () => {
+  const { user } = useAuth();
+  return user ? <ReportQueue key={user.id} reviewer={user.id} /> : <AdminLayout title="Signalements">{null}</AdminLayout>;
 };
 
 export default AdminReports;

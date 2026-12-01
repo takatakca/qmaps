@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 
@@ -65,43 +65,71 @@ export const useAdminReports = (filters?: {
   status?: ReportStatus | "all";
   target_type?: ReportTargetType | "all";
 }) => {
-  const [reports, setReports] = useState<ReportRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const status = filters?.status;
+  const targetType = filters?.target_type;
+  const filterKey = JSON.stringify([status, targetType]);
+  const activeRead = useRef(0);
+  const [view, setView] = useState<{
+    key: string;
+    reports: ReportRow[];
+    loading: boolean;
+    readError: boolean;
+  }>({ key: filterKey, reports: [], loading: true, readError: false });
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    const read = ++activeRead.current;
+    setView(previous => ({
+      key: filterKey,
+      reports: previous.key === filterKey ? previous.reports : [],
+      loading: true,
+      readError: false,
+    }));
     let query = supabase
       .from("reports")
       .select("*")
       .order("created_at", { ascending: false })
       .limit(200);
 
-    if (filters?.status && filters.status !== "all") query = query.eq("status", filters.status);
-    if (filters?.target_type && filters.target_type !== "all")
-      query = query.eq("target_type", filters.target_type);
+    if (status && status !== "all") query = query.eq("status", status);
+    if (targetType && targetType !== "all") query = query.eq("target_type", targetType);
 
-    const { data } = await query;
-    setReports((data as unknown as ReportRow[]) || []);
-    setLoading(false);
-  }, [filters?.status, filters?.target_type]);
+    try {
+      const { data, error } = await query;
+      if (error || !Array.isArray(data)) throw new Error("Lecture des signalements non confirmée");
+      if (read !== activeRead.current) return false;
+      setView({ key: filterKey, reports: data as ReportRow[], loading: false, readError: false });
+      return true;
+    } catch {
+      if (read === activeRead.current) {
+        setView(previous => ({ ...previous, loading: false, readError: true }));
+      }
+      return false;
+    }
+  }, [filterKey, status, targetType]);
 
   useEffect(() => {
     void refresh();
+    return () => { activeRead.current += 1; };
   }, [refresh]);
 
   const updateStatus = useCallback(
-    async (id: string, status: ReportStatus, internal_note?: string) => {
-      const patch: Record<string, unknown> = {
-        status,
-        reviewed_at: new Date().toISOString(),
-      };
-      if (internal_note !== undefined) patch.internal_note = internal_note;
-      const { error } = await supabase.from("reports").update(patch).eq("id", id);
-      if (error) throw error;
-      await refresh();
+    async (report: ReportRow, reviewer: string, status: ReportStatus, internalNote: string) => {
+      const { data, error } = await supabase.from("reports").update({
+        status, reviewed_by: reviewer, reviewed_at: new Date().toISOString(), internal_note: internalNote,
+      }).eq("id", report.id).eq("status", report.status).eq("updated_at", report.updated_at)
+        .select("id,status,reviewed_by,internal_note").maybeSingle();
+      if (error || data?.id !== report.id || data.status !== status || data.reviewed_by !== reviewer ||
+          data.internal_note !== internalNote) throw new Error("Décision non confirmée");
     },
-    [refresh]
+    [],
   );
 
-  return { reports, loading, refresh, updateStatus };
+  const current = view.key === filterKey;
+  return {
+    reports: current ? view.reports : [],
+    loading: !current || view.loading,
+    readError: current && view.readError,
+    refresh,
+    updateStatus,
+  };
 };
