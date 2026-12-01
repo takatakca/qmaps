@@ -16,6 +16,7 @@ export type QmapsPlace = {
   address?: string;
   description?: string;
   claimable?: boolean;
+  waitlist_queue_available?: boolean;
 };
 export async function ownedApi<T>(
   path: string,

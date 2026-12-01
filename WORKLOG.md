@@ -1,3 +1,5 @@
+2026-11-30 | Codex | codex/qmaps-native-owner-waitlist | 71 tests ciblés et recette PostgreSQL réussis | traiter les demandes de liste d’attente avec confirmation et pagination stable, sans activer l’accueil | vérifier séparément le SHA web et la disponibilité de l’API
+
 2026-11-30 | Codex | codex/qmaps-public-flow-next | 180 tests ciblés réussis | confirmer une seule demande de liste d’attente après un reçu valide | vérifier l’accès invité sur les deux domaines sans créer de demande
 
 2026-11-30 | Codex | codex/qmaps-public-flow-next | 180 tests ciblés réussis | exiger le verdict attendu avant d’annoncer l’attribution ou le refus d’une fiche | vérifier la CI sans prendre de décision réelle

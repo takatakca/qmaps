@@ -1,0 +1,144 @@
+import { useId, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+
+type ActiveStatus = "pending" | "accepted";
+type NextStatus = "accepted" | "declined" | "completed" | "cancelled";
+type QueueRequest = { id: string; guest_name: string; party_size: number; status: ActiveStatus; created_at: string };
+type QueuePage = { requests: QueueRequest[]; nextCursor: string | null };
+type Feedback = { text: string; failed?: boolean };
+const actions = {
+  pending: [{ to: "accepted", label: "Accepter" }, { to: "declined", label: "Refuser" }],
+  accepted: [{ to: "completed", label: "Terminer" }, { to: "cancelled", label: "Annuler" }],
+} as const;
+const idFormat = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const cursorFormat = /^[A-Za-z0-9_-]{1,160}$/;
+const requestTime = new Intl.DateTimeFormat("fr-CA", {
+  dateStyle: "medium", timeStyle: "short", timeZone: "America/Toronto",
+});
+
+function confirmedPage(value: QueuePage): QueuePage {
+  if (!value || (value.nextCursor !== null && (typeof value.nextCursor !== "string" || !cursorFormat.test(value.nextCursor)))
+    || !Array.isArray(value.requests) || value.requests.length > 20
+    || value.requests.some(row => !row || typeof row.id !== "string" || !idFormat.test(row.id)
+      || typeof row.guest_name !== "string" || !row.guest_name.trim() || row.guest_name.length > 80
+      || !Number.isInteger(row.party_size) || row.party_size < 1 || row.party_size > 30
+      || (row.status !== "pending" && row.status !== "accepted")
+      || typeof row.created_at !== "string" || !Number.isFinite(Date.parse(row.created_at)))) {
+    throw new Error("Unconfirmed native waitlist response");
+  }
+  return value;
+}
+
+function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
+  const cache = useQueryClient();
+  const heading = useId();
+  const panel = useId();
+  const [open, setOpen] = useState(false);
+  const [history, setHistory] = useState<(string | null)[]>([null]);
+  const [working, setWorking] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const changing = useRef(false);
+  const path = "places/" + encodeURIComponent(place) + "/waitlist/queue";
+  const account = new URLSearchParams({ account: viewer });
+  const cursor = history[history.length - 1];
+  const params = new URLSearchParams(account);
+  if (cursor !== null) params.set("after", cursor);
+  const queryKey = ["qmaps-owned-waitlist", viewer, place, cursor] as const;
+  const query = useQuery({
+    queryKey,
+    enabled: open,
+    retry: false,
+    gcTime: 0,
+    networkMode: "always",
+    queryFn: async ({ signal }) => confirmedPage(await ownedApi<QueuePage>(
+      path + "?" + params, "GET", undefined, signal,
+    )),
+  });
+  const unavailable = query.error instanceof QmapsRequestError && query.error.status === 404;
+  const blocked = working || query.isFetching;
+  const previous = history.length > 1;
+  const next = query.isSuccess && query.data.nextCursor !== null && !history.includes(query.data.nextCursor)
+    ? query.data.nextCursor : null;
+
+  async function transition(row: QueueRequest, to: NextStatus) {
+    if (changing.current || blocked || !open || !query.isSuccess || !query.data?.requests.some(
+      current => current.id === row.id && current.status === row.status,
+    ) || !actions[row.status].some(action => action.to === to)) return;
+
+    changing.current = true;
+    setWorking(true);
+    setFeedback(null);
+    try {
+      const receipt = await ownedApi<{ id: string; status: NextStatus }>(
+        path + "/" + encodeURIComponent(row.id) + "?" + account, "PATCH", { from: row.status, to },
+      );
+      if (receipt?.id !== row.id || receipt.status !== to) throw new Error("Unconfirmed transition");
+      setFeedback({ text: "La demande a été mise à jour." });
+    } catch (error) {
+      setFeedback({ failed: true, text: error instanceof QmapsRequestError && error.status === 409
+        ? "La demande ou la session a changé. Vérifiez son état avant de réessayer."
+        : "La mise à jour n’a pas pu être confirmée. Vérifiez l’état de la demande avant de réessayer." });
+    } finally {
+      // Confirmations are independent of a subsequent read. Never resend the PATCH.
+      await cache.cancelQueries({ queryKey, exact: true });
+      await cache.invalidateQueries({ queryKey, exact: true });
+      changing.current = false;
+      setWorking(false);
+    }
+  }
+
+  function changePage(direction: "previous" | "next") {
+    if (blocked || changing.current) return;
+    if (direction === "previous" && previous) setHistory(current => current === history ? current.slice(0, -1) : current);
+    else if (direction === "next" && next !== null) setHistory(current => current === history ? [...current, next] : current);
+    else return;
+    setFeedback(null);
+  }
+
+  return <section className="space-y-3 rounded-lg border p-4" aria-labelledby={heading}>
+    <h3 className="font-semibold" id={heading}>Demandes de liste d’attente</h3>
+    <Button type="button" variant="outline" aria-expanded={open} aria-controls={panel} disabled={working}
+      onClick={() => { if (!changing.current) setOpen(!open); }}>
+      {open ? "Masquer la liste d’attente" : "Ouvrir la liste d’attente"}
+    </Button>
+    <div id={panel} hidden={!open} className="space-y-3" aria-busy={open && blocked}>
+      {open && <>
+        {feedback && <p role={feedback.failed ? "alert" : "status"}>{feedback.text}</p>}
+        {query.isPending || query.isFetching ? <p role="status">Chargement des demandes…</p>
+          : query.isError ? <div className="space-y-2">
+            <p role="alert">{unavailable ? "La file native n’est pas disponible pour cette fiche."
+              : "Impossible de charger les demandes de liste d’attente."}</p>
+            <Button type="button" variant="outline" disabled={working} onClick={() => void query.refetch()}>
+              Recharger les demandes
+            </Button>
+          </div> : <>
+            {query.data.requests.length === 0 ? <p>Aucune demande en cours sur cette page.</p>
+              : <ul className="space-y-2">
+                {query.data.requests.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
+                  <h4 className="font-medium">{row.guest_name}</h4>
+                  <p>{row.party_size} {row.party_size === 1 ? "personne" : "personnes"} · {row.status === "pending" ? "En attente" : "Acceptée"}</p>
+                  <p className="text-sm text-muted-foreground">Demande du <time dateTime={row.created_at}>{requestTime.format(new Date(row.created_at))}</time></p>
+                  <div className="flex flex-wrap gap-2">
+                    {actions[row.status].map(action => <Button type="button" key={action.to} variant="outline" disabled={blocked}
+                      aria-label={action.label + " la demande de " + row.guest_name} onClick={() => void transition(row, action.to)}>
+                      {action.label}
+                    </Button>)}
+                  </div>
+                </li>)}
+              </ul>}
+          </>}
+        {(previous || next !== null) && <nav className="flex gap-2" aria-label="Pages des demandes">
+          <Button type="button" variant="outline" disabled={blocked || !previous} onClick={() => changePage("previous")}>Précédent</Button>
+          <Button type="button" variant="outline" disabled={blocked || next === null}
+            onClick={() => changePage("next")}>Suivant</Button>
+        </nav>}
+      </>}
+    </div>
+  </section>;
+}
+
+export default function OwnedWaitlistQueue(props: { place: string; viewer: string }) {
+  return <OwnerQueue key={`${props.viewer}:${props.place}`} {...props} />;
+}

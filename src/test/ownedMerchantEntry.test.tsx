@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import { ownedListingManageUrl, ownedListingReviewUrl, ownedMerchantUrl, ownedReviewUrl } from "@/lib/ownedRoutes";
@@ -19,7 +19,7 @@ const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const ownedPlacesUrl = "/api/v1/browser/me/places?account=qa-owner";
 const ownerProfileUrl = "/api/v1/browser/places/" + placeId + "/profile?account=qa-owner";
 const ownedPlace = { id: placeId, name: "Commerce de recette", city: "Montréal" };
-type Place = { id: string; name: string; city: string };
+type Place = { id: string; name: string; city: string; waitlist_queue_available?: unknown };
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
@@ -52,12 +52,14 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => { act(callback); });
 });
 
 afterEach(() => {
   act(() => root.unmount());
   cache.clear();
   host.remove();
+  notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
 });
 
@@ -228,7 +230,7 @@ describe("entry to the owned merchant catalogue", () => {
   });
 
   it("keeps the exact management intent through login and validates ownership first", async () => {
-    const fetchOwned = apiMock([], [ownedPlace]);
+    const fetchOwned = apiMock([], [{ ...ownedPlace, waitlist_queue_available: true }]);
     vi.stubGlobal("fetch", fetchOwned);
     await open(ownedListingManageUrl(placeId.toUpperCase()));
     expect(host).toHaveTextContent("Connectez-vous avec le compte QMAPS qui gère cette fiche.");
@@ -240,6 +242,8 @@ describe("entry to the owned merchant catalogue", () => {
     const paths = fetchOwned.mock.calls.map(([url]) => url);
     expect(paths.indexOf(ownedPlacesUrl)).toBeGreaterThanOrEqual(0);
     expect(paths.indexOf(ownerProfileUrl)).toBeGreaterThan(paths.indexOf(ownedPlacesUrl));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Ouvrir la liste d’attente"));
+    expect(paths.some(path => path.includes("/waitlist/queue"))).toBe(false);
     const guestPlace = "/api/v1/browser/places/" + placeId;
     expect(paths.indexOf(guestPlace)).toBeGreaterThan(paths.indexOf(ownedPlacesUrl));
     expect(fetchOwned.mock.calls.filter(([url]) => url === guestPlace)).toEqual([
@@ -247,6 +251,83 @@ describe("entry to the owned merchant catalogue", () => {
     ]);
     await vi.waitFor(() => expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`))
       .toHaveTextContent("Voir la fiche publique"));
+  });
+
+  it.each([undefined, false, "true", 1, null])("hides the native queue if the exact listing capability is not boolean true (%s)", async capability => {
+    signedIn = true;
+    const fetchOwned = apiMock([], [
+      { ...ownedPlace, waitlist_queue_available: capability },
+      { id: "00000000-0000-4000-8000-000000000012", name: "Autre fiche compatible", city: "Laval", waitlist_queue_available: true },
+    ]);
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
+    expect(host).not.toHaveTextContent("Ouvrir la liste d’attente");
+    expect(fetchOwned.mock.calls.some(([path]) => path.includes("/waitlist/queue"))).toBe(false);
+  });
+
+  it("does not trust cached support while the private catalogue is revalidated or fails", async () => {
+    signedIn = true;
+    const key = ["qmaps-owned-places", "qa-owner", "merchant"];
+    cache.setQueryData(key, [{ ...ownedPlace, waitlist_queue_available: true }]);
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const normal = apiMock();
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) => path === ownedPlacesUrl ? pending : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(fetchOwned.mock.calls.some(([path]) => path === ownedPlacesUrl)).toBe(true));
+    expect(host).not.toHaveTextContent("Ouvrir la liste d’attente");
+    await act(async () => finish(Response.json({ error: "Catalogue indisponible" }, { status: 503 })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Catalogue indisponible"));
+    expect(host).not.toHaveTextContent("Ouvrir la liste d’attente");
+    expect(fetchOwned.mock.calls.some(([path]) => path.includes("/waitlist/queue"))).toBe(false);
+  });
+
+  it("keeps an already verified desk open during a background read and hides it if support is revoked", async () => {
+    signedIn = true;
+    const capable = { ...ownedPlace, waitlist_queue_available: true };
+    const normal = apiMock([], [capable]);
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const waitlist = `/api/v1/browser/places/${placeId}/waitlist/queue?account=qa-owner`;
+    let revalidate = false;
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => {
+      if (path === ownedPlacesUrl && revalidate) return pending;
+      if (path === waitlist) return Response.json({ requests: [], nextCursor: null });
+      return normal(path, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Ouvrir la liste d’attente"));
+    const toggle = [...host.querySelectorAll("button")].find(button => button.textContent === "Ouvrir la liste d’attente")!;
+    await act(async () => toggle.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en cours"));
+
+    const initialReads = fetchOwned.mock.calls.filter(([path]) => path === ownedPlacesUrl).length;
+    revalidate = true;
+    let background!: Promise<void>;
+    await act(async () => { background = cache.refetchQueries({ queryKey: ["qmaps-owned-places", "qa-owner", "merchant"], exact: true }); });
+    await vi.waitFor(() => expect(fetchOwned.mock.calls.filter(([path]) => path === ownedPlacesUrl)).toHaveLength(initialReads + 1));
+    expect(host).toHaveTextContent("Masquer la liste d’attente");
+    expect(host).toHaveTextContent("Aucune demande en cours");
+    await act(async () => { finish(Response.json([ownedPlace])); await background; });
+    expect(cache.getQueryData(["qmaps-owned-places", "qa-owner", "merchant"])).toEqual([ownedPlace]);
+    await settle();
+    await vi.waitFor(() => expect(host).not.toHaveTextContent("Demandes de liste d’attente"));
+    expect(fetchOwned.mock.calls.filter(([path]) => path === waitlist)).toHaveLength(1);
+  });
+
+  it("keeps the queue hidden on a malformed merchant catalogue", async () => {
+    signedIn = true;
+    const normal = apiMock();
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => path === ownedPlacesUrl
+      ? Response.json({ waitlist_queue_available: true }) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier vos commerces."));
+    expect(host).not.toHaveTextContent("Ouvrir la liste d’attente");
+    expect(fetchOwned.mock.calls.some(([path]) => path.includes("/waitlist/queue"))).toBe(false);
   });
 
   it("offers the verified storefront when the older API has no profile editor", async () => {
@@ -269,6 +350,7 @@ describe("entry to the owned merchant catalogue", () => {
     expect(host.querySelector(`a[href="${ownedMerchantUrl}"]`)).toHaveTextContent("Voir mes commerces");
     expect(host.querySelector("#owned-profile-name")).toBeNull();
     expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`)).toBeNull();
+    expect(host).not.toHaveTextContent("Ouvrir la liste d’attente");
     expect(fetchOwned.mock.calls.map(([url]) => url)).toContain(ownedPlacesUrl);
     expect(fetchOwned.mock.calls.some(([url]) => url.includes("/places/" + placeId))).toBe(false);
   });

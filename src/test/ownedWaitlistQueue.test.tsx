@@ -1,0 +1,174 @@
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+
+vi.mock("@/lib/ownedApi", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/ownedApi")>(),
+  ownedApi: vi.fn(),
+}));
+
+const api = vi.mocked(ownedApi);
+const listing = "a1000000-0000-4000-8000-000000000001";
+const viewer = "b1000000-0000-4000-8000-000000000002";
+const otherViewer = "b2000000-0000-4000-8000-000000000002";
+const id = "c1000000-0000-4000-8000-000000000003";
+const row = { id, guest_name: "Invitée de recette", status: "pending", party_size: 2, created_at: "2026-12-01T13:00:00.000Z" };
+const otherRow = { ...row, id: "d1000000-0000-4000-8000-000000000004", guest_name: "Deuxième invitée" };
+const cursor = "eyJrIjoiY3Vyc2V1cl9kZS1yZWNldHRlIn0";
+const path = `places/${listing}/waitlist/queue`;
+const getPath = `${path}?account=${viewer}`;
+const patchPath = `${path}/${id}?account=${viewer}`;
+const nextPath = `${getPath}&after=${cursor}`;
+
+let host: HTMLDivElement;
+let root: Root;
+let cache: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => { act(callback); });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  host.remove();
+  notifyManager.setNotifyFunction(callback => { callback(); });
+  vi.unstubAllGlobals();
+  api.mockReset();
+});
+
+function button(label: string) {
+  return [...host.querySelectorAll("button")].find(item => item.textContent === label)!;
+}
+
+async function render(account = viewer) {
+  await act(async () => root.render(<QueryClientProvider client={cache}>
+    <OwnedWaitlistQueue viewer={account} place={listing} />
+  </QueryClientProvider>));
+}
+
+async function open() {
+  await act(async () => button("Ouvrir la liste d’attente").click());
+}
+
+describe("native merchant waitlist", () => {
+  it("loads lazily and uses only the opaque cursor and its scoped back history", async () => {
+    api.mockResolvedValueOnce({ requests: [row], nextCursor: cursor })
+      .mockResolvedValueOnce({ requests: [otherRow], nextCursor: null })
+      .mockResolvedValueOnce({ requests: [row], nextCursor: cursor });
+    await render();
+    expect(api).not.toHaveBeenCalled();
+    expect(host).not.toHaveTextContent(row.guest_name);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent(row.guest_name));
+    expect(api).toHaveBeenNthCalledWith(1, getPath, "GET", undefined, expect.any(AbortSignal));
+    await act(async () => button("Suivant").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(otherRow.guest_name));
+    expect(host).not.toHaveTextContent(row.guest_name);
+    expect(api).toHaveBeenNthCalledWith(2, nextPath, "GET", undefined, expect.any(AbortSignal));
+    expect(button("Suivant")).toBeDisabled();
+    await act(async () => button("Précédent").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(row.guest_name));
+    expect(host).not.toHaveTextContent(otherRow.guest_name);
+    expect(api).toHaveBeenNthCalledWith(3, getPath, "GET", undefined, expect.any(AbortSignal));
+    expect(button("Précédent")).toBeDisabled();
+  });
+
+  it("keeps the same cursor when the final request leaves its page and allows going back", async () => {
+    api.mockResolvedValueOnce({ requests: [row], nextCursor: cursor })
+      .mockResolvedValueOnce({ requests: [{ ...otherRow, status: "accepted" }], nextCursor: null })
+      .mockResolvedValueOnce({ id: otherRow.id, status: "completed" })
+      .mockResolvedValueOnce({ requests: [], nextCursor: null })
+      .mockResolvedValueOnce({ requests: [row], nextCursor: null });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Suivant")).toBeEnabled());
+    await act(async () => button("Suivant").click());
+    await vi.waitFor(() => expect(button("Terminer")).toBeEnabled());
+    await act(async () => button("Terminer").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en cours sur cette page."));
+    expect(host).toHaveTextContent("La demande a été mise à jour.");
+    expect(api).toHaveBeenNthCalledWith(3, `${path}/${otherRow.id}?account=${viewer}`, "PATCH", { from: "accepted", to: "completed" });
+    expect(api).toHaveBeenNthCalledWith(4, nextPath, "GET", undefined, expect.any(AbortSignal));
+    await act(async () => button("Précédent").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(row.guest_name));
+    expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "GET", "PATCH", "GET", "GET"]);
+    expect(api).toHaveBeenNthCalledWith(5, getPath, "GET", undefined, expect.any(AbortSignal));
+  });
+
+  it("keeps a successful transition if its re-read fails and retries only GET", async () => {
+    let resolve!: (receipt: unknown) => void;
+    const pending = new Promise(accept => { resolve = accept; });
+    api.mockResolvedValueOnce({ requests: [row], nextCursor: null })
+      .mockReturnValueOnce(pending)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Temporaire"))
+      .mockResolvedValueOnce({ requests: [{ ...row, status: "accepted" }], nextCursor: null });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+    const accept = button("Accepter");
+    await act(async () => { accept.click(); accept.click(); });
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(api).toHaveBeenNthCalledWith(2, patchPath, "PATCH", { from: "pending", to: "accepted" });
+    expect(button("Accepter")).toBeDisabled();
+    await act(async () => resolve({ id, status: "accepted" }));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger les demandes de liste d’attente."));
+    expect(host).toHaveTextContent("La demande a été mise à jour.");
+    expect(button("Accepter")).toBeUndefined();
+    await act(async () => button("Recharger les demandes").click());
+    await vi.waitFor(() => expect(button("Terminer")).toBeEnabled());
+    expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "PATCH", "GET", "GET"]);
+  });
+
+  it("refreshes after a stale status without confirming it or repeating the transition", async () => {
+    api.mockResolvedValueOnce({ requests: [row], nextCursor: null })
+      .mockRejectedValueOnce(new QmapsRequestError(409, "État modifié"))
+      .mockResolvedValueOnce({ requests: [], nextCursor: null });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+    await act(async () => button("Accepter").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en cours sur cette page."));
+    expect(host).toHaveTextContent("La demande ou la session a changé.");
+    expect(host).not.toHaveTextContent("La demande a été mise à jour.");
+    expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "PATCH", "GET"]);
+  });
+
+  it("does not reopen an old private queue when a transition completes after a viewer change", async () => {
+    let resolve!: (receipt: unknown) => void;
+    const pending = new Promise(accept => { resolve = accept; });
+    api.mockResolvedValueOnce({ requests: [row], nextCursor: null }).mockReturnValueOnce(pending);
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+    await act(async () => button("Accepter").click());
+    await render(otherViewer);
+    await act(async () => resolve({ id, status: "accepted" }));
+    expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "PATCH"]);
+    expect(host).not.toHaveTextContent("La demande a été mise à jour.");
+    expect(host).not.toHaveTextContent(row.guest_name);
+  });
+
+  it("hides prior-account requests when the feature is unavailable to the next viewer", async () => {
+    api.mockResolvedValueOnce({ requests: [row], nextCursor: null })
+      .mockRejectedValueOnce(new QmapsRequestError(404, "Introuvable"));
+    await render();
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent(row.guest_name));
+    await render(otherViewer);
+    expect(host).not.toHaveTextContent(row.guest_name);
+    expect(api).toHaveBeenCalledTimes(1);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("La file native n’est pas disponible pour cette fiche."));
+    expect(api).toHaveBeenNthCalledWith(2, `${path}?account=${otherViewer}`, "GET", undefined, expect.any(AbortSignal));
+    expect(host).not.toHaveTextContent(row.guest_name);
+    expect(button("Accepter")).toBeUndefined();
+  });
+});
