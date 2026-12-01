@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-launch-routing-receipts | done, 1 270 tests sur la suite complète | reprendre l’écran marchand demandé après connexion | garder l’accès marchand et les destinations fixes
+
+2026-12-01 | Codex | codex/qmaps-launch-routing-receipts | done, 1 270 tests sur la suite complète | garder prix, note, ouverture et services lors d’une recherche affinée | vérifier URL et requête sans garder position ni curseur
+
+2026-12-01 | Codex | codex/qmaps-launch-routing-receipts | done, 1 270 tests sur la suite complète | afficher le bouton d’action publié sur la fiche canonique | vérifier la séparation brouillons et actualités dans les deux routes de recette
+
+2026-12-01 | Codex | codex/qmaps-launch-routing-receipts | done, 1 270 tests sur la suite complète | confirmer la décision classique sur la version exacte de la demande | vérifier les conflits admin et relire sans muter
+
 2026-12-01 | Codex | codex/qmaps-native-waitlist-confirmation | done, recettes Swift/Kotlin et PostgreSQL isolé | confirmer l’inscription native avec un reçu 201 en attente | garder la saisie sans renvoyer la demande et vérifier la CI native sans publication en boutique
 
 2026-12-01 | Codex | codex/qmaps-launch-actions-next | done, 1 251 tests sur la suite complète | ouvrir le formulaire pro depuis l’adresse d’inscription | conserver la connexion distincte sans créer de compte

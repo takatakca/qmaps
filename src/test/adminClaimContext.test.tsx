@@ -9,7 +9,7 @@ vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "qa-admin" } }
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: api.toast }) }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 
-const claim = { id: "qa-claim", business_id: "qa-business", user_id: "qa-claimant", status: "pending", contact_name: "Demandeur de recette", business_email: "test@example.test", created_at: "2026-11-28" };
+const claim = { id: "qa-claim", business_id: "qa-business", user_id: "qa-claimant", status: "pending", contact_name: "Demandeur de recette", business_email: "test@example.test", created_at: "2026-11-28", updated_at: "2026-11-29T10:10:10.123456+00:00" };
 const business = { id: claim.business_id, name: "Commerce de recette", city: "Laval", is_claimed: false, owner_user_id: claim.user_id };
 let joinedBusiness: typeof business | null;
 let host: HTMLDivElement;
@@ -23,7 +23,12 @@ beforeEach(() => {
   root = createRoot(host);
   joinedBusiness = null;
   api.audit.mockResolvedValue({ error: null });
-  api.claimWrite.mockReturnValue({ eq: async () => ({ error: null }) });
+  api.claimWrite.mockImplementation((patch: { status: string; reviewed_by: string; admin_note: string | null }) => {
+    const mutation = { eq: () => mutation, select: () => ({ maybeSingle: async () => ({
+      data: { id: claim.id, status: patch.status, reviewed_by: patch.reviewed_by, admin_note: patch.admin_note }, error: null,
+    }) }) };
+    return mutation;
+  });
   api.businessWrite.mockReturnValue({ eq: async () => ({ error: null }) });
   api.readBusiness.mockResolvedValue({ data: null, error: null });
   api.ownerEq.mockReturnValue({ maybeSingle: api.readBusiness });

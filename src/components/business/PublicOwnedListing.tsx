@@ -10,6 +10,7 @@ import PublicPlacePosts from "@/components/business/PublicPlacePosts";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
+import { publicContentUrl } from "@/lib/businessContent";
 import { loadPublicPlace, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
@@ -17,6 +18,14 @@ import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch,
 import { publicListingDirections } from "@/lib/publicListingDirections";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
+
+function publicStorefrontAction(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { title, body, link_url } = value as Record<string, unknown>;
+  const href = publicContentUrl(typeof link_url === "string" ? link_url : null);
+  if (!href || typeof title !== "string" || !title.trim() || title.length > 100) return null;
+  return { title, body: typeof body === "string" && body.length <= 2000 ? body : "", href };
+}
 
 export default function PublicOwnedListing({ id, legacyUnavailable = false, retryLegacy }: {
   id: string;
@@ -73,6 +82,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const credit = exampleTitle ? null : flexsSourceCredit(place.attributes);
   const isMatchingRealPlace = !exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id.toLowerCase();
   const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
+  const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
   return <main className="mx-auto max-w-2xl space-y-6 px-5 py-6 pb-24">
     <Seo title={name + " · " + place.city + " | QMAPS"} description={place.description || name + " à " + place.city} canonicalPath={ownedListingUrl(id)} noindex={Boolean(exampleTitle)} />
     <Link className="text-sm underline" to={ownedListingReturnToSearch(state, place.city)}>Retour à la recherche</Link>
@@ -82,6 +92,10 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <p>{[place.address, place.city].filter(Boolean).join(" · ")}</p>
       {place.description && <p>{place.description}</p>}
     </header>
+    {storefront && <section className="space-y-2" aria-label="Bouton d’action du commerce">
+      {storefront.body && <p className="whitespace-pre-wrap break-words">{storefront.body}</p>}
+      <Button asChild><a href={storefront.href} target="_blank" rel="noopener noreferrer">{storefront.title}</a></Button>
+    </section>}
     {credit && <aside className="space-y-1 rounded-xl border p-4 text-sm" aria-label="Provenance de la fiche">
       <p className="font-semibold">{credit.municipal ? "Fiche de source municipale" : "Fiche de base issue d’une source publique"}</p>
       <p>Source <a className="text-primary underline" href={credit.url}>{credit.label}</a>.</p>

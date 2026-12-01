@@ -32,6 +32,7 @@ interface ClaimRequestRow {
   admin_note: string | null;
   reviewed_at: string | null;
   created_at: string;
+  updated_at: string;
   business?: ClaimBusiness | null;
 }
 
@@ -44,6 +45,7 @@ const claimBusiness = (row: ClaimRequestRow) => confirmedBusiness(row.business, 
 const PAGE_SIZE = 100;
 const CLAIM_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const CLAIM_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+type ClaimDecision = "approved" | "rejected";
 type ClaimFilter = "pending" | "approved" | "rejected" | "all";
 type ClaimCursor = { time: string; id: string };
 type ClaimPageScope = { viewer: string | undefined; filter: ClaimFilter; after: ClaimCursor | null };
@@ -77,6 +79,7 @@ const AdminClaims = () => {
   const fetching = loading || readScope !== scope;
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [working, setWorking] = useState<string | null>(null);
+  const decisionInFlight = useRef(false);
   const [readingBusiness, setReadingBusiness] = useState<Record<string, boolean>>({});
   const contextReads = useRef(new Set<string>());
 
@@ -145,30 +148,9 @@ const AdminClaims = () => {
     }
   };
 
-  const decide = async (row: ClaimRequestRow, decision: "approved" | "rejected") => {
-    const business = claimBusiness(row);
-    if (!user || (decision === "approved" && !business)) return;
-    if (!confirm(decision === "approved" ? "Approuver cette revendication?" : "Rejeter cette revendication?")) return;
-
-    setWorking(row.id);
-    const adminNote = (notes[row.id] ?? row.admin_note ?? "").trim() || null;
-
-    const { error } = await supabase
-      .from("business_claim_requests")
-      .update({
-        status: decision,
-        admin_note: adminNote,
-        reviewed_by: user.id,
-        reviewed_at: new Date().toISOString(),
-      })
-      .eq("id", row.id);
-
-    if (error) {
-      setWorking(null);
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-      return;
-    }
-
+  const finishDecision = async (
+    row: ClaimRequestRow, decision: ClaimDecision, reviewer: string, adminNote: string | null, business: ClaimBusiness | null,
+  ) => {
     let transferred = false;
     let transferRequested = false;
 
@@ -179,7 +161,6 @@ const AdminClaims = () => {
         if (!existingOwner) update.owner_user_id = row.user_id;
         const { error: bizErr } = await supabase.from("businesses").update(update).eq("id", row.business_id);
         if (bizErr) {
-          setWorking(null);
           toast({ title: "Erreur (commerce)", description: bizErr.message, variant: "destructive" });
           return;
         }
@@ -203,7 +184,7 @@ const AdminClaims = () => {
             transferRequested = true;
             const { error: auditErr } = await supabase.from("admin_audit_logs").insert(
               buildAdminAuditLogPayload({
-                adminUserId: user.id,
+                adminUserId: reviewer,
                 action: "owner_transfer_requested",
                 targetType: "business_owner_transfer_request",
                 targetId: row.business_id,
@@ -225,7 +206,7 @@ const AdminClaims = () => {
 
     // Audit log for the claim decision
     const auditPayload = buildAdminAuditLogPayload({
-      adminUserId: user.id,
+      adminUserId: reviewer,
       action: decision === "approved" ? "claim_approved" : "claim_rejected",
       targetType: "business_claim_request",
       targetId: row.id,
@@ -242,7 +223,6 @@ const AdminClaims = () => {
       toast({ title: "Avertissement audit", description: auditErr.message, variant: "destructive" });
     }
 
-    setWorking(null);
     toast({
       title: decision === "approved"
         ? transferRequested
@@ -251,6 +231,44 @@ const AdminClaims = () => {
         : "Revendication rejetée",
     });
     await load();
+  };
+
+  const decide = async (row: ClaimRequestRow, decision: ClaimDecision) => {
+    const reviewer = user?.id;
+    const business = claimBusiness(row);
+    if (!reviewer || decisionInFlight.current || activeRead.current !== scope || row.status !== "pending" ||
+        (decision === "approved" && !business)) return;
+    if (!confirm(decision === "approved" ? "Approuver cette revendication?" : "Rejeter cette revendication?")) return;
+
+    decisionInFlight.current = true;
+    setWorking(row.id);
+    const adminNote = (notes[row.id] ?? row.admin_note ?? "").trim() || null;
+    try {
+      try {
+        const { data, error } = await supabase.from("business_claim_requests").update({
+          status: decision, admin_note: adminNote, reviewed_by: reviewer, reviewed_at: new Date().toISOString(),
+        }).eq("id", row.id).eq("status", "pending").eq("updated_at", row.updated_at)
+          .select("id,status,reviewed_by,admin_note").maybeSingle();
+        if (error || data?.id !== row.id || data.status !== decision || data.reviewed_by !== reviewer || data.admin_note !== adminNote) {
+          throw new Error("Décision non confirmée");
+        }
+      } catch {
+        if (activeRead.current === scope) {
+          toast({ title: "Décision non confirmée", description: "La file est relue sans renvoyer la décision. Votre note est conservée.", variant: "destructive" });
+          await load();
+        }
+        return;
+      }
+      if (activeRead.current === scope) await finishDecision(row, decision, reviewer, adminNote, business);
+    } catch {
+      if (activeRead.current === scope) {
+        toast({ title: "Décision enregistrée, suivi non confirmé", variant: "destructive" });
+        await load();
+      }
+    } finally {
+      decisionInFlight.current = false;
+      setWorking(null);
+    }
   };
 
   return (
@@ -321,6 +339,7 @@ const AdminClaims = () => {
                     </div>
                   )}
                   <Textarea
+                    disabled={working === row.id}
                     value={notes[row.id] ?? ""}
                     onChange={(e) => setNotes({ ...notes, [row.id]: e.target.value })}
                     placeholder="Note admin (facultatif)…"
@@ -328,11 +347,11 @@ const AdminClaims = () => {
                     maxLength={500}
                   />
                   <div className="flex justify-end gap-2">
-                    <Button size="sm" variant="outline" onClick={() => decide(row, "rejected")} disabled={working === row.id}>
+                    <Button size="sm" variant="outline" onClick={() => void decide(row, "rejected")} disabled={working !== null}>
                       {working === row.id ? <Loader2 size={12} className="animate-spin mr-1" /> : <X size={12} className="mr-1" />}
                       Rejeter
                     </Button>
-                    <Button size="sm" onClick={() => decide(row, "approved")} disabled={working === row.id || !business}>
+                    <Button size="sm" onClick={() => void decide(row, "approved")} disabled={working !== null || !business}>
                       {working === row.id ? <Loader2 size={12} className="animate-spin mr-1" /> : <Check size={12} className="mr-1" />}
                       Approuver
                     </Button>

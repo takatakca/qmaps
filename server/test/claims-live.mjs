@@ -68,6 +68,8 @@ const rival = {
 
 const initialPlace = await data(place("0001"));
 assert.equal(initialPlace.claimable, true);
+assert.equal(initialPlace.storefront_action, null);
+assert.equal((await data(place("0001"), { browser: true })).storefront_action, null);
 assert.deepEqual(initialPlace.attributes?.qmaps_directory_import, {
   source: "rbq", licence: "CC-BY-4.0", external_id: "RBQ-claim-1",
 });
@@ -192,6 +194,11 @@ assert.deepEqual(await data(listingPosts, { browser: true }), expectedPosts);
 
 const alreadyOwned = await data(place("0004"));
 assert.equal(alreadyOwned.claimable, false);
+const storefrontAction = {
+  title: "Bouton boutique QA", body: "Ce bouton n’est pas une actualité.", link_url: "https://example.invalid/store",
+};
+assert.deepEqual(alreadyOwned.storefront_action, storefrontAction);
+assert.deepEqual((await data(place("0004"), { browser: true })).storefront_action, storefrontAction);
 assert.ok((await queue()).some(({ id, placeId }) => id === fixture("0011") && placeId === fixture("0004")));
 await review(fixture("0011"), "approve", { status: 409 });
 assert.deepEqual(await data(place("0004")), alreadyOwned);

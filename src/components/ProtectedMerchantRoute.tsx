@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+import { merchantLoginPath } from "@/lib/merchantAuthDestination";
 import { supabase } from "@/integrations/supabase/client";
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
 const ProtectedMerchantRoute = ({ children }: Props) => {
   const { user, loading: authLoading, isMerchant, refreshRoles } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [checking, setChecking] = useState(true);
   const [authorizedOwnerId, setAuthorizedOwnerId] = useState<string | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -23,7 +25,7 @@ const ProtectedMerchantRoute = ({ children }: Props) => {
     setAuthorizedOwnerId(null);
 
     if (!user) {
-      navigate("/auth?role=merchant", { replace: true });
+      navigate(merchantLoginPath(pathname), { replace: true });
       setChecking(false);
       return;
     }
@@ -63,7 +65,7 @@ const ProtectedMerchantRoute = ({ children }: Props) => {
     };
     void check();
     return () => { cancelled = true; };
-  }, [user?.id, authLoading, isMerchant, retryVersion, navigate]);
+  }, [user?.id, authLoading, isMerchant, retryVersion, navigate, pathname]);
 
   if (authLoading || checking) {
     return (

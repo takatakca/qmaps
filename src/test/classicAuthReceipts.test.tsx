@@ -1,9 +1,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Auth from "@/pages/Auth";
 import MerchantAuth from "@/pages/MerchantAuth";
+import ProtectedMerchantRoute from "@/components/ProtectedMerchantRoute";
 
 const fake = vi.hoisted(() => ({
   signIn: vi.fn(), signUp: vi.fn(), getUser: vi.fn(), refreshRoles: vi.fn(), from: vi.fn(), toast: vi.fn(),
@@ -44,9 +45,15 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+function CurrentLocation() {
+  const { pathname, search } = useLocation();
+  return <output aria-label="Adresse de recette">{pathname + search}</output>;
+}
+
 async function render(path = "/auth?next=my-reviews") {
   await act(async () => root.render(
     <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }} initialEntries={[path]}>
+      <CurrentLocation />
       <Routes>
         <Route path="/auth" element={<Auth />} />
         <Route path="/merchant/login" element={<MerchantAuth />} />
@@ -54,6 +61,8 @@ async function render(path = "/auth?next=my-reviews") {
         <Route path="/my-reviews" element={<p>Retour aux avis confirmé</p>} />
         <Route path="/merchant" element={<p>Espace commerçant</p>} />
         <Route path="/merchant/onboarding" element={<p>Configuration commerçant</p>} />
+        <Route path="/merchant/menu" element={<p>Menu commerçant</p>} />
+        <Route path="/merchant/sponsored" element={<ProtectedMerchantRoute><p>Annonces privées</p></ProtectedMerchantRoute>} />
       </Routes>
     </MemoryRouter>,
   ));
@@ -171,6 +180,45 @@ describe("connexion et inscription classiques", () => {
     expect(host).toHaveTextContent("Espace commerçant");
     expect(fake.refreshRoles).toHaveBeenCalledTimes(1);
   });
+
+  it("conserve l’intention annonces quand un invité atteint une route marchande protégée", async () => {
+    await render("/merchant/sponsored");
+    expect(host.querySelector("output")).toHaveTextContent("/auth?role=merchant&next=merchant-sponsored");
+    expect(submit()).toHaveTextContent("Connexion professionnelle");
+    expect(host).not.toHaveTextContent("Annonces privées");
+    expect(fake.signIn).not.toHaveBeenCalled();
+    expect(fake.from).not.toHaveBeenCalled();
+  });
+
+  it("revient au menu demandé seulement après confirmation du profil marchand", async () => {
+    fixtureRole([{ role: "merchant" }], null);
+    await render("/auth?role=merchant&next=merchant-menu");
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press("Connexion professionnelle");
+    expect(host).toHaveTextContent("Menu commerçant");
+    expect(fake.refreshRoles).toHaveBeenCalledTimes(1);
+  });
+
+  it("envoie le nouveau marchand vers la configuration, pas un écran réservé", async () => {
+    await render("/auth?role=merchant&next=merchant-menu");
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press("Connexion professionnelle");
+    expect(host).toHaveTextContent("Configuration commerçant");
+    expect(host).not.toHaveTextContent("Menu commerçant");
+  });
+
+  it.each(["//other.example.invalid", "constructor", "merchant-menu/../billing"])(
+    "refuse une destination non inscrite même pour un marchand confirmé (%s)", async target => {
+      fixtureRole([{ role: "merchant" }], null);
+      await render("/auth?role=merchant&next=" + encodeURIComponent(target));
+      await fill("email", email);
+      await fill("password", testPassword);
+      await press("Connexion professionnelle");
+      expect(host).toHaveTextContent("Espace commerçant");
+    },
+  );
 
   it("ne propose pas l’intégration marchande lorsque la lecture du rôle a échoué", async () => {
     fixtureRole(null, { message: "Catalogue des rôles en panne" });
