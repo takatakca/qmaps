@@ -23,6 +23,8 @@ type Claim = {
 };
 type Decision = "approve" | "reject";
 
+const emptyClaimContact: ClaimContact = { contactName: "", email: "", message: "" };
+
 const forAccount = (path: string, userId: string) => path + "?" + new URLSearchParams({ account: userId });
 const missingRoute = (error: unknown) => error instanceof QmapsRequestError && error.status === 404;
 
@@ -55,7 +57,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   });
   const submitting = useRef(false);
   // Retained in memory for this account and listing if a read temporarily hides the form.
-  const [draft, setDraft] = useState<ClaimContact>();
+  const [draft, setDraft] = useState<ClaimContact>(emptyClaimContact);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const status = query.data?.status;
@@ -63,6 +65,10 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   const showForm = !query.isError && eligibility === "eligible" && (status === "none" || status === "rejected");
   const canSubmit = showForm && !query.isFetching;
   const locked = busy || query.isFetching;
+
+  function updateContact(field: keyof ClaimContact, value: string) {
+    if (!submitting.current) setDraft(previous => ({ ...previous, [field]: value }));
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -84,7 +90,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       if (result?.status !== "pending") throw new Error("La demande n’a pas pu être confirmée.");
       await cache.cancelQueries({ queryKey, exact: true });
       cache.setQueryData<ClaimState>(queryKey, { status: "pending" });
-      setDraft(undefined);
+      setDraft(emptyClaimContact);
     } catch (failure) {
       const ambiguous = !(failure instanceof QmapsRequestError) || failure.status >= 500;
       setError(ambiguous
@@ -93,7 +99,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       if (ambiguous || failure.status === 409) {
         // The service may have recorded the claim before losing its reply. Never replay the POST.
         const checked = await query.refetch();
-        if (checked.data?.status === "pending" || checked.data?.status === "approved") setDraft(undefined);
+        if (checked.data?.status === "pending" || checked.data?.status === "approved") setDraft(emptyClaimContact);
       }
     } finally {
       submitting.current = false;
@@ -126,11 +132,11 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
           : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>}
         {showForm && <form className="space-y-3" aria-busy={locked} onSubmit={submit}>
           <p>Expliquez votre lien avec le commerce. L’accès n’est accordé qu’après vérification par QMAPS.</p>
-          <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" defaultValue={draft?.contactName} autoComplete="name" required maxLength={120} disabled={locked} /></div>
-          <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" defaultValue={draft?.email} autoComplete="email" required maxLength={254} disabled={locked} /></div>
+          <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" value={draft.contactName} onChange={event => updateContact("contactName", event.target.value)} autoComplete="name" required maxLength={120} disabled={locked} /></div>
+          <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" value={draft.email} onChange={event => updateContact("email", event.target.value)} autoComplete="email" required maxLength={254} disabled={locked} /></div>
           <div>
             <Label htmlFor="claim-message">Votre lien avec le commerce</Label>
-            <Textarea id="claim-message" name="message" defaultValue={draft?.message} required minLength={12} maxLength={1000} aria-describedby="claim-message-help" disabled={locked} />
+            <Textarea id="claim-message" name="message" value={draft.message} onChange={event => updateContact("message", event.target.value)} required minLength={12} maxLength={1000} aria-describedby="claim-message-help" disabled={locked} />
             <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
           </div>
           {error && <p role="alert">{error}</p>}

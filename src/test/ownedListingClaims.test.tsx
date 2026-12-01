@@ -189,6 +189,37 @@ describe("claiming a QMAPS listing", () => {
     ]);
   });
 
+  it("recovers the contact typed before a background status read fails, without submitting it", async () => {
+    let available = true;
+    const request = claimRequests(() => available
+      ? Response.json({ status: "none" })
+      : Response.json({ error: "Le statut est momentanément indisponible." }, { status: 503 }));
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    for (const [name, value] of Object.entries(claimContact)) {
+      const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!;
+      await act(async () => {
+        const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    available = false;
+    await act(async () => cache.refetchQueries({ queryKey: ["qmaps-own-claim", viewer.id, placeId] }));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le statut est momentanément indisponible."));
+    expect(button("Envoyer la demande")).toBeUndefined();
+    available = true;
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    for (const [name, value] of Object.entries(claimContact)) {
+      expect(host.querySelector(`[name="${name}"]`)).toHaveValue(value);
+    }
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
+      "GET", "GET", "GET",
+    ]);
+  });
+
   it("offers a read-only retry instead of declaring an unknown claim status ineligible", async () => {
     let valid = false;
     const request = claimRequests(() => Response.json({ status: valid ? "none" : "unconfirmed" }));

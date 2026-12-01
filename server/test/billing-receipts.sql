@@ -1,18 +1,24 @@
 \set ON_ERROR_STOP on
 begin;
 
-select gen_random_uuid() as merchant_id, gen_random_uuid() as admin_id \gset
-insert into auth.users(id) values (:'merchant_id'), (:'admin_id');
+select gen_random_uuid() as merchant_id, gen_random_uuid() as second_merchant_id, gen_random_uuid() as admin_id \gset
+insert into auth.users(id) values (:'merchant_id'), (:'second_merchant_id'), (:'admin_id');
 insert into public.user_roles(user_id, role) values (:'admin_id', 'admin');
 insert into public.businesses(name, city, address, owner_user_id)
   values ('Fiche de recette facturation', 'Laval', 'Adresse de recette', :'merchant_id')
   returning id as listing_id \gset
+insert into public.businesses(name, city, address, owner_user_id)
+  values ('Deuxième fiche de recette facturation', 'Laval', 'Adresse de recette B', :'second_merchant_id')
+  returning id as second_listing_id \gset
 select set_config('qmaps.billing_test_listing_id', :'listing_id', true);
 select set_config('qmaps.billing_test_merchant_id', :'merchant_id', true);
+select set_config('qmaps.billing_test_second_listing_id', :'second_listing_id', true);
+select set_config('qmaps.billing_test_second_merchant_id', :'second_merchant_id', true);
 
 -- Grant INSERT within the test so it exercises RLS even when a gateway
 -- exposes the table. The grants and fixture rows are rolled back.
 grant select, insert on public.merchant_billing_events to authenticated;
+grant select on public.merchant_subscriptions to authenticated;
 alter role service_role bypassrls;
 
 do $$
@@ -241,17 +247,55 @@ end;
 $$;
 reset role;
 
-set local role authenticated;
-select set_config('qmaps.user_id', :'merchant_id', true);
+set local role service_role;
 do $$
 begin
-  if not exists (
-    select from public.merchant_billing_events
-    where business_id = current_setting('qmaps.billing_test_listing_id')::uuid
-      and provider = 'stripe' and provider_event_id = 'evt_local_checkout_handoff'
+  if not public.qmaps_apply_stripe_billing_event(
+    'evt_second_checkout_handoff', 'checkout.session.completed',
+    current_setting('qmaps.billing_test_second_listing_id')::uuid,
+    current_setting('qmaps.billing_test_second_merchant_id')::uuid,
+    '{"plan":"starter","raw_type":"checkout.session.completed"}'::jsonb,
+    '{"plan":"starter","status":"active","provider_customer_id":"cus_second_fixture",
+      "provider_subscription_id":"sub_second_fixture"}'::jsonb
   ) then
-    raise exception 'Merchant could not read the Stripe receipt from their own listing';
+    raise exception 'Second merchant Checkout fixture did not record its receipt and subscription';
   end if;
+end;
+$$;
+reset role;
+
+set local role authenticated;
+do $$
+declare
+  first_listing uuid := current_setting('qmaps.billing_test_listing_id')::uuid;
+  second_listing uuid := current_setting('qmaps.billing_test_second_listing_id')::uuid;
+  first_merchant uuid := current_setting('qmaps.billing_test_merchant_id')::uuid;
+  second_merchant uuid := current_setting('qmaps.billing_test_second_merchant_id')::uuid;
+  scope record;
+begin
+  for scope in
+    select * from (values
+      (first_merchant, first_listing, 'evt_local_checkout_handoff', second_listing),
+      (second_merchant, second_listing, 'evt_second_checkout_handoff', first_listing)
+    ) as owners(merchant_id, own_listing, own_event, other_listing)
+  loop
+    perform set_config('qmaps.user_id', scope.merchant_id::text, true);
+    if not exists (
+      select from public.merchant_billing_events
+      where business_id = scope.own_listing and user_id = scope.merchant_id
+        and provider = 'stripe' and provider_event_id = scope.own_event
+    ) or not exists (
+      select from public.merchant_subscriptions
+      where business_id = scope.own_listing and user_id = scope.merchant_id and provider = 'stripe'
+    ) then
+      raise exception 'Merchant could not read their own Stripe receipt and subscription';
+    end if;
+    if exists (select from public.merchant_billing_events where business_id = scope.other_listing)
+      or exists (select from public.merchant_subscriptions where business_id = scope.other_listing)
+    then
+      raise exception 'Merchant could read the other listing’s billing data';
+    end if;
+  end loop;
 end;
 $$;
 reset role;
