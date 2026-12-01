@@ -1,0 +1,139 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import DirectoryBookmark from "@/components/business/DirectoryBookmark";
+
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
+
+const first = "50505050-a0a0-4a0a-8a0a-505050501001";
+const second = "50505050-b0b0-4b0b-8b0b-505050501002";
+const place = { id: "cec8ebda-b55d-4539-a718-191339c10439", name: "Commerce de recette", city: "Montréal" };
+const bookmarkPath = `/api/v1/browser/places/${place.id}/bookmark`;
+const button = () => host.querySelector<HTMLButtonElement>("button")!;
+
+let root: Root;
+let host: HTMLDivElement;
+let cache: QueryClient;
+let account: string;
+let saved: boolean;
+let reads: number;
+let write: (url: URL, method: string) => Response;
+let requests: { url: URL; method: string }[];
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  toast.mockReset();
+  account = first;
+  saved = false;
+  reads = 0;
+  requests = [];
+  write = () => new Response(null, { status: 204 });
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => act(callback));
+  vi.stubGlobal("fetch", async (source: string, init: RequestInit) => {
+    const url = new URL(source, "https://qmaps.invalid");
+    const method = init.method ?? "GET";
+    requests.push({ url, method });
+    if (method === "GET" && url.pathname === "/api/v1/browser/me") {
+      return Response.json({ id: account, handle: "recette", roles: ["user"] });
+    }
+    if (method === "GET" && url.pathname === "/api/v1/browser/me/bookmarks") {
+      reads++;
+      expect(url.searchParams.get("account")).toBe(account);
+      return Response.json(saved ? [place] : []);
+    }
+    if (["PUT", "DELETE"].includes(method) && url.pathname === bookmarkPath) return write(url, method);
+    throw new Error("Unexpected synthetic request");
+  });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  host.remove();
+  notifyManager.setNotifyFunction(callback => callback());
+  vi.unstubAllGlobals();
+});
+
+async function open() {
+  await act(async () => root.render(
+    <QueryClientProvider client={cache}>
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <DirectoryBookmark id={place.id} className="recette" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  ));
+  await vi.waitFor(() => expect(button()).toBeEnabled());
+}
+
+const writes = () => requests.filter(({ method }) => method !== "GET");
+
+describe("reçus des favoris sur une carte publique", () => {
+  it("exige une relecture explicite après un faux succès JSON avant une autre écriture", async () => {
+    write = () => {
+      saved = true; // The response did not prove the simulated commit.
+      return Response.json({ unexpected: true });
+    };
+    await open();
+    expect(button()).toHaveAttribute("aria-label", "Enregistrer");
+    await act(async () => button().click());
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-label", "Vérifier les favoris"));
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Modification du favori non confirmée" }));
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+    expect(reads).toBe(1);
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0].method).toBe("PUT");
+    expect(writes()[0].url.searchParams.get("account")).toBe(first);
+
+    await act(async () => button().click());
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-label", "Retirer des favoris"));
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    expect(reads).toBe(2);
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("accepte un 204 sur le retrait exact lié au compte puis relit le favori", async () => {
+    saved = true;
+    write = () => { saved = false; return new Response(null, { status: 204 }); };
+    await open();
+    expect(button()).toHaveAttribute("aria-label", "Retirer des favoris");
+    await act(async () => button().click());
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-label", "Enregistrer"));
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0].method).toBe("DELETE");
+    expect(writes()[0].url.searchParams.get("account")).toBe(first);
+    expect(reads).toBe(2);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("ne transmet aucune écriture si la session change avant la confirmation du compte", async () => {
+    await open();
+    account = second;
+    await act(async () => button().click());
+    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    expect(writes()).toEqual([]);
+    expect(requests.at(-1)?.url.searchParams.get("account")).toBe(second);
+  });
+
+  it("revérifie d’abord le compte si la session a changé entre le contrôle et un refus", async () => {
+    write = () => {
+      account = second;
+      return Response.json({ error: "Session modifiée" }, { status: 409 });
+    };
+    await open();
+    await act(async () => button().click());
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-label", "Vérifier les favoris"));
+    await act(async () => { button().click(); button().click(); });
+    await vi.waitFor(() => expect(reads).toBe(2));
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-label", "Enregistrer"));
+    expect(writes()).toHaveLength(1);
+    expect(requests.filter(({ url }) => url.pathname.endsWith("/me")).map(({ method }) => method)).toEqual(["GET", "GET", "GET"]);
+    expect(requests.filter(({ url }) => url.pathname.endsWith("/me/bookmarks")).map(({ url }) => url.searchParams.get("account"))).toEqual([first, second]);
+  });
+});

@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MerchantBilling from "@/pages/MerchantBilling";
 import MerchantDashboard from "@/pages/MerchantDashboard";
 
-const fixtures = vi.hoisted(() => ({ status: "canceled", user: { id: "qa-owner" }, toast: vi.fn(), invoke: vi.fn() }));
+const fixtures = vi.hoisted(() => ({
+  status: "canceled", plan: "pro", subscriptionLoading: false, subscriptionError: null as string | null,
+  user: { id: "qa-owner" }, toast: vi.fn(), invoke: vi.fn(), refreshSubscription: vi.fn(),
+}));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fixtures.user, loading: false }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fixtures.toast }) }));
 vi.mock("@/components/MerchantBottomNav", () => ({ default: () => null }));
@@ -14,7 +17,8 @@ vi.mock("@/components/merchant/MerchantOverview", () => ({ default: () => null }
 vi.mock("@/lib/reviewsWithAuthors", () => ({ fetchReviewsWithAuthors: async () => [] }));
 vi.mock("@/hooks/useMerchantSubscription", () => ({
   useMerchantSubscription: () => ({
-    plan: "pro", status: fixtures.status, isFree: false, loading: false, error: null,
+    plan: fixtures.plan, status: fixtures.status, isFree: fixtures.plan === "free",
+    loading: fixtures.subscriptionLoading, error: fixtures.subscriptionError, refresh: fixtures.refreshSubscription,
     subscription: {
       provider_customer_id: "cus_qa", current_period_end: "2030-04-30T00:00:00Z", cancel_at_period_end: true,
     },
@@ -58,6 +62,10 @@ async function open(path: string) {
 describe("merchant subscription cancellation display", () => {
   beforeEach(() => {
     fixtures.status = "canceled";
+    fixtures.plan = "pro";
+    fixtures.subscriptionLoading = false;
+    fixtures.subscriptionError = null;
+    fixtures.refreshSubscription.mockReset();
     fixtures.user = { id: "qa-owner" };
     fixtures.invoke.mockReset();
     fixtures.toast.mockReset();
@@ -200,6 +208,57 @@ describe("merchant subscription cancellation display", () => {
     } finally {
       window.history.replaceState(null, "", originalUrl);
     }
+  });
+
+  it("does not show a free plan or upgrade before the dashboard subscription read is confirmed", async () => {
+    fixtures.plan = "free";
+    fixtures.status = "free";
+    fixtures.subscriptionLoading = true;
+    await open("/merchant");
+
+    expect(host).toHaveTextContent("Vérification de l’abonnement");
+    expect(host).not.toHaveTextContent("Gratuit");
+    expect(host).not.toHaveTextContent("Améliorer");
+    expect(fixtures.refreshSubscription).not.toHaveBeenCalled();
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+  });
+
+  it("retries only the dashboard subscription lookup after failure and renders the confirmed plan", async () => {
+    fixtures.plan = "free";
+    fixtures.status = "free";
+    fixtures.subscriptionError = "Fixture subscription lookup unavailable";
+    await open("/merchant");
+
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de vérifier l’abonnement");
+    expect(host).not.toHaveTextContent("Gratuit");
+    expect(host).not.toHaveTextContent("Améliorer");
+    const retry = [...host.querySelectorAll("button")].find(item => item.textContent === "Réessayer l’abonnement");
+    expect(retry).toBeEnabled();
+    fixtures.refreshSubscription.mockImplementationOnce(async () => {
+      fixtures.plan = "pro";
+      fixtures.status = "active";
+      fixtures.subscriptionError = null;
+    });
+    await act(async () => retry?.click());
+    await render("/merchant");
+
+    expect(fixtures.refreshSubscription).toHaveBeenCalledExactlyOnceWith();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host).toHaveTextContent("Pro");
+    expect(host).toHaveTextContent("Gérer");
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps confirmed free plans and their existing link to the plan comparison", async () => {
+    fixtures.plan = "free";
+    fixtures.status = "free";
+    await open("/merchant");
+
+    const upgrade = [...host.querySelectorAll("button")].find(item => item.textContent?.includes("Améliorer"));
+    expect(upgrade).toHaveTextContent("Gratuit");
+    await act(async () => upgrade?.click());
+    expect(host.querySelector("h1")).toHaveTextContent("Plans QMAPS");
+    expect(fixtures.invoke).not.toHaveBeenCalled();
   });
 
   it("routes the dashboard's inactive subscription back to billing history", async () => {

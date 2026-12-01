@@ -61,6 +61,18 @@ export const useCreateReport = () => {
   return { submit, submitting };
 };
 
+const REPORT_PAGE_SIZE = 200;
+const REPORT_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const REPORT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+type ReportCursor = Pick<ReportRow, "id" | "created_at">;
+type ReportPosition = { after: ReportCursor | null; previous: (ReportCursor | null)[] };
+const REPORT_START: ReportPosition = { after: null, previous: [] };
+
+const emptyReportView = (key: string) => ({
+  key, reports: [] as ReportRow[], position: REPORT_START, next: null as ReportCursor | null,
+  loading: true, readError: false, movingPage: false, pageError: false,
+});
+
 export const useAdminReports = (filters?: {
   status?: ReportStatus | "all";
   target_type?: ReportTargetType | "all";
@@ -69,48 +81,58 @@ export const useAdminReports = (filters?: {
   const targetType = filters?.target_type;
   const filterKey = JSON.stringify([status, targetType]);
   const activeRead = useRef(0);
-  const [view, setView] = useState<{
-    key: string;
-    reports: ReportRow[];
-    loading: boolean;
-    readError: boolean;
-  }>({ key: filterKey, reports: [], loading: true, readError: false });
+  const moving = useRef(false);
+  const [view, setView] = useState(() => emptyReportView(filterKey));
 
-  const refresh = useCallback(async () => {
+  const readPage = useCallback(async (position: ReportPosition, changingPage = false) => {
+    if (changingPage && moving.current) return false;
+    moving.current = changingPage;
     const read = ++activeRead.current;
     setView(previous => ({
-      key: filterKey,
-      reports: previous.key === filterKey ? previous.reports : [],
-      loading: true,
-      readError: false,
+      ...(previous.key === filterKey ? previous : emptyReportView(filterKey)),
+      loading: !changingPage, readError: false, movingPage: changingPage, pageError: false,
     }));
-    let query = supabase
-      .from("reports")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(200);
-
-    if (status && status !== "all") query = query.eq("status", status);
-    if (targetType && targetType !== "all") query = query.eq("target_type", targetType);
 
     try {
+      let query = supabase.from("reports").select("*")
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(REPORT_PAGE_SIZE + 1);
+      if (position.after) {
+        const { created_at: time, id } = position.after;
+        query = query.or(`created_at.lt.${time},and(created_at.eq.${time},id.lt.${id})`);
+      }
+      if (status && status !== "all") query = query.eq("status", status);
+      if (targetType && targetType !== "all") query = query.eq("target_type", targetType);
+
       const { data, error } = await query;
       if (error || !Array.isArray(data)) throw new Error("Lecture des signalements non confirmée");
       if (read !== activeRead.current) return false;
-      setView({ key: filterKey, reports: data as ReportRow[], loading: false, readError: false });
+      const boundary = data.length > REPORT_PAGE_SIZE ? data[REPORT_PAGE_SIZE - 1] : null;
+      if (data.length > REPORT_PAGE_SIZE && (!boundary || !REPORT_ID.test(boundary.id) ||
+        !REPORT_TIME.test(boundary.created_at) || boundary.id === position.after?.id)) {
+        throw new Error("Curseur non confirmé");
+      }
+      const next = boundary ? { id: boundary.id, created_at: boundary.created_at } : null;
+      setView({
+        key: filterKey, reports: data.slice(0, REPORT_PAGE_SIZE) as ReportRow[],
+        position, next, loading: false, readError: false, movingPage: false, pageError: false,
+      });
       return true;
     } catch {
       if (read === activeRead.current) {
-        setView(previous => ({ ...previous, loading: false, readError: true }));
+        setView(previous => ({
+          ...previous, loading: false, readError: !changingPage, movingPage: false, pageError: changingPage,
+        }));
       }
       return false;
+    } finally {
+      if (read === activeRead.current) moving.current = false;
     }
   }, [filterKey, status, targetType]);
 
   useEffect(() => {
-    void refresh();
+    void readPage(REPORT_START);
     return () => { activeRead.current += 1; };
-  }, [refresh]);
+  }, [readPage]);
 
   const updateStatus = useCallback(
     async (report: ReportRow, reviewer: string, status: ReportStatus, internalNote: string) => {
@@ -125,11 +147,30 @@ export const useAdminReports = (filters?: {
   );
 
   const current = view.key === filterKey;
+  const { position } = view;
+  const canMovePage = current && !view.loading && !view.movingPage && !view.readError;
   return {
     reports: current ? view.reports : [],
     loading: !current || view.loading,
     readError: current && view.readError,
-    refresh,
+    movingPage: current && view.movingPage,
+    pageReadInFlight: () => moving.current,
+    pageError: current && view.pageError,
+    pageNumber: current ? position.previous.length + 1 : 1,
+    hasNext: current && view.next !== null,
+    refresh: () => readPage(current ? position : REPORT_START),
+    nextPage: () => {
+      if (canMovePage && view.next) {
+        return readPage({ after: view.next, previous: [...position.previous, position.after] }, true);
+      }
+    },
+    previousPage: () => {
+      if (canMovePage && position.previous.length) {
+        return readPage({
+          after: position.previous[position.previous.length - 1], previous: position.previous.slice(0, -1),
+        }, true);
+      }
+    },
     updateStatus,
   };
 };

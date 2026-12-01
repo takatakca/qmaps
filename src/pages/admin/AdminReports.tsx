@@ -36,7 +36,8 @@ const TARGET_LABELS: Record<ReportTargetType, string> = {
 const ReportQueue = ({ reviewer }: { reviewer: string }) => {
   const [statusFilter, setStatusFilter] = useState<ReportStatus | "all">("open");
   const [typeFilter, setTypeFilter] = useState<ReportTargetType | "all">("all");
-  const { reports, loading, readError, refresh, updateStatus } = useAdminReports({ status: statusFilter, target_type: typeFilter });
+  const { reports, loading, readError, refresh, updateStatus, movingPage, pageReadInFlight, pageError, pageNumber, hasNext, previousPage, nextPage } =
+    useAdminReports({ status: statusFilter, target_type: typeFilter });
   const [openId, setOpenId] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [deciding, setDeciding] = useState(false);
@@ -48,12 +49,13 @@ const ReportQueue = ({ reviewer }: { reviewer: string }) => {
     return () => { queueMounted.current = false; };
   }, []);
   const { toast } = useToast();
+  const paginationLocked = loading || movingPage || deciding || decisionUnconfirmed || readError;
   const refreshReports = async () => {
     if (await refresh()) setDecisionUnconfirmed(false);
   };
 
   const handleAction = async (report: ReportRow, status: Exclude<ReportStatus, "open">) => {
-    if (decisionInFlight.current || decisionUnconfirmed || loading || readError) return;
+    if (decisionInFlight.current || decisionUnconfirmed || loading || readError || pageReadInFlight()) return;
     decisionInFlight.current = true;
     setDeciding(true);
     setDecisionUnconfirmed(false);
@@ -128,7 +130,7 @@ const ReportQueue = ({ reviewer }: { reviewer: string }) => {
         <p className="text-muted-foreground">Chargement...</p>
       ) : reports.length === 0 && readError ? null : reports.length === 0 ? (
         <Card className="p-8 text-center">
-          <p className="text-muted-foreground">Aucun signalement.</p>
+          <p className="text-muted-foreground">{pageNumber > 1 ? "Aucun signalement sur cette page." : "Aucun signalement."}</p>
         </Card>
       ) : (
         <div className="space-y-3">
@@ -157,9 +159,9 @@ const ReportQueue = ({ reviewer }: { reviewer: string }) => {
                   <Label className="text-xs">Note interne (facultatif)</Label>
                   <Textarea aria-label="Note interne" value={note} disabled={deciding} onChange={(e) => setNote(e.target.value)} rows={2} />
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" disabled={deciding || readError || decisionUnconfirmed} onClick={() => void handleAction(r, "reviewing")}>En cours</Button>
-                    <Button size="sm" disabled={deciding || readError || decisionUnconfirmed} onClick={() => void handleAction(r, "resolved")}>Résolu</Button>
-                    <Button size="sm" variant="secondary" disabled={deciding || readError || decisionUnconfirmed} onClick={() => void handleAction(r, "dismissed")}>Rejeter</Button>
+                    <Button size="sm" variant="outline" disabled={deciding || movingPage || readError || decisionUnconfirmed} onClick={() => void handleAction(r, "reviewing")}>En cours</Button>
+                    <Button size="sm" disabled={deciding || movingPage || readError || decisionUnconfirmed} onClick={() => void handleAction(r, "resolved")}>Résolu</Button>
+                    <Button size="sm" variant="secondary" disabled={deciding || movingPage || readError || decisionUnconfirmed} onClick={() => void handleAction(r, "dismissed")}>Rejeter</Button>
                     <Button size="sm" variant="ghost" disabled={deciding} onClick={() => { setOpenId(null); setNote(""); }}>Annuler</Button>
                   </div>
                   {decisionUnconfirmed && (
@@ -171,7 +173,7 @@ const ReportQueue = ({ reviewer }: { reviewer: string }) => {
                 </div>
               ) : (
                 <div className="mt-3">
-                  <Button size="sm" variant="outline" disabled={deciding || readError} onClick={() => { setOpenId(r.id); setNote(r.internal_note || ""); setDecisionUnconfirmed(false); }}>
+                  <Button size="sm" variant="outline" disabled={deciding || movingPage || readError} onClick={() => { setOpenId(r.id); setNote(r.internal_note || ""); setDecisionUnconfirmed(false); }}>
                     Modérer
                   </Button>
                 </div>
@@ -179,6 +181,18 @@ const ReportQueue = ({ reviewer }: { reviewer: string }) => {
             </Card>
           ))}
         </div>
+      )}
+      {pageError && <p role="alert" className="mt-4 text-sm text-destructive">Impossible de charger cette page de signalements.</p>}
+      {(hasNext || pageNumber > 1) && (
+        <nav aria-label="Pages de signalements" className="mt-4 flex items-center gap-3">
+          <Button type="button" size="sm" variant="outline"
+            disabled={pageNumber === 1 || paginationLocked}
+            onClick={() => { if (!decisionInFlight.current && !paginationLocked) void previousPage(); }}>Plus récents</Button>
+          <span role="status" className="text-sm text-muted-foreground">{movingPage ? "Chargement…" : `Page ${pageNumber}`}</span>
+          <Button type="button" size="sm" variant="outline"
+            disabled={!hasNext || paginationLocked}
+            onClick={() => { if (!decisionInFlight.current && !paginationLocked) void nextPage(); }}>Plus anciens</Button>
+        </nav>
       )}
     </AdminLayout>
   );

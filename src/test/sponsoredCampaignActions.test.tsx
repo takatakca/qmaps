@@ -27,6 +27,7 @@ const fixture = vi.hoisted(() => ({
     error: { message: string } | null;
   },
   update: vi.fn(),
+  updateFilter: vi.fn(),
   insert: vi.fn(),
   returning: vi.fn(),
   toast: vi.fn(),
@@ -184,7 +185,9 @@ beforeEach(() => {
   fixture.readMetrics.mockResolvedValue({ data: [], error: null });
   fixture.mutation = { data: null, error: null };
   fixture.returning.mockImplementation(() => ({ maybeSingle: async () => fixture.mutation }));
-  fixture.update.mockImplementation(() => ({ eq: () => ({ select: fixture.returning }) }));
+  const updateRequest = { select: fixture.returning, eq: fixture.updateFilter };
+  fixture.updateFilter.mockReturnValue(updateRequest);
+  fixture.update.mockReturnValue(updateRequest);
   fixture.insert.mockImplementation(() => ({ select: () => ({ single: async () => ({
     data: { id: "draft-test", business_id: fixture.business.id, user_id: fixture.user.id, status: "draft" },
     error: null,
@@ -484,6 +487,46 @@ describe("Actions de campagne sponsorisée", () => {
     expect(host.textContent).toContain("L’équipe QMAPS peut mettre cette campagne en pause.");
     expect(button("Mettre en pause")).toBeUndefined();
     expect(fixture.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["draft", "search", "Recherche", "Soumettre"],
+    ["paused", "business_detail", "Fiche entreprise", "Resoumettre"],
+  ])("garde l’historique d’une ancienne campagne %s sans la remettre en file (%s)", async (status, placement, label, action) => {
+    fixture.status = status;
+    fixture.campaignPlacement = placement;
+    await open(<MerchantSponsored />);
+
+    expect(host).toHaveTextContent("Campagne de recette");
+    expect(host).toHaveTextContent(label);
+    expect(button(action)).toBeUndefined();
+    expect(host).toHaveTextContent("Cet emplacement n’est plus diffusé.");
+    await click("Nouvelle");
+    expect(document.querySelector('[role="dialog"]')).toHaveTextContent("Nouvelle campagne");
+    expect(fixture.update).not.toHaveBeenCalled();
+    expect(fixture.insert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["draft", "all", "Soumettre"],
+    ["paused", "city", "Resoumettre"],
+  ])("envoie encore en révision une campagne %s destinée à %s", async (status, placement, action) => {
+    fixture.status = status;
+    fixture.campaignPlacement = placement;
+    fixture.mutation = { data: { id: "campaign-test" }, error: null };
+    fixture.returning.mockImplementation(() => ({ maybeSingle: async () => {
+      fixture.status = "pending_review";
+      return fixture.mutation;
+    } }));
+    await open(<MerchantSponsored />);
+    await click(action);
+
+    expect(fixture.update).toHaveBeenCalledExactlyOnceWith({ status: "pending_review" });
+    expect(fixture.updateFilter.mock.calls).toEqual([
+      ["id", "campaign-test"], ["business_id", fixture.business.id], ["placement", placement], ["status", status],
+    ]);
+    expect(button("En attente de révision")).toBeDisabled();
+    expect(fixture.insert).not.toHaveBeenCalled();
   });
 
   it.each([
