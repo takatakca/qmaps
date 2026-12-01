@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 const origins = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"];
 const scopes = {
   full: ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"],
+  client: ["CLIENT", "OBSERVER"],
   merchant: ["MERCHANT"],
   admin: ["ADMIN"],
 };
@@ -11,6 +12,14 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function must(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+export function readLiveQaScope(args) {
+  const flag = args[1];
+  must(args.length === 2 && args[0] === "--live-qa" &&
+    ["--client-only", "--merchant-only", "--admin-only"].includes(flag),
+    "En production, choisir --live-qa avec --client-only, --merchant-only ou --admin-only. Le parcours avec écritures est réservé à la CI isolée.");
+  return flag.slice(2, -5);
 }
 
 export function readQaFixture(env, scope = "full") {
@@ -26,7 +35,7 @@ export function readQaFixture(env, scope = "full") {
     return [role, { handle, password }];
   }));
   must(new Set(Object.values(accounts).map(account => account.handle)).size === roles.length,
-    "Quatre comptes de test distincts sont requis.");
+    roles.length === 4 ? "Quatre comptes de test distincts sont requis." : "Les comptes de test doivent être distincts.");
   let placeId;
   if (roles.includes("MERCHANT")) {
     must(uuid.test(env.QMAPS_QA_PLACE_ID ?? ""), "QMAPS_QA_PLACE_ID doit désigner la fiche du commerçant de test.");
@@ -37,10 +46,14 @@ export function readQaFixture(env, scope = "full") {
 
 export async function verifyAuthenticatedRouting(env, request = fetch, report = console.log, scope = "full") {
   const { accounts, placeId } = readQaFixture(env, scope);
+  must(scope !== "full" || request !== fetch, "Le parcours complet exige un transport de recette isolé.");
   const roles = Object.keys(accounts);
   const opened = [];
 
   async function call(origin, path, status, { method = "GET", cookie, body } = {}) {
+    must(scope === "full" || method === "GET" ||
+      (method === "POST" && ["/accounts/login", "/accounts/logout"].includes(path)),
+      "Une vérification en ligne ne peut pas modifier les données de recette.");
     const label = `${origin} ${method} ${path}`;
     const headers = { Accept: "application/json" };
     if (method !== "GET") headers.Origin = origin;
@@ -116,7 +129,14 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         const adminConsole = await get(admin, "/console");
         must(adminConsole?.api === "QMAPS", `${origin} — console QMAPS inattendue.`);
       }
-      if (client) {
+      if (scope === "client") {
+        for (const session of [client, current.OBSERVER]) {
+          const account = new URLSearchParams({ account: session.id });
+          await list(session, preferences + "?" + account);
+          await list(session, "/me/bookmarks?" + account);
+          await call(origin, "/console", 403, { cookie: session.cookie });
+        }
+      } else if (client) {
         must(!(await list(client, "/me/places")).some(item => item?.id === placeId),
           `${origin} — la fiche commerçant apparaît dans les fiches du client.`);
         await call(origin, "/console", 403, { cookie: client.cookie });
@@ -128,7 +148,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         `${origin} — comptes différents du domaine principal.`);
       sessions.push(current);
       const result = scope === "admin" ? "accès administrateur à la console" :
-        scope === "merchant" ? "fiche du commerçant et console refusée" : "sessions, fiche du commerçant et accès console";
+        scope === "merchant" ? "fiche du commerçant et console refusée" :
+        scope === "client" ? "deux comptes clients, préférences et favoris lisibles, console refusée, aucune écriture métier" :
+        "sessions, fiche du commerçant et accès console";
       report(`OK ${origin} — ${result}.`);
     }
 
@@ -166,11 +188,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const roleFlag = process.argv[3];
-    must(process.argv.length <= 4 && process.argv[2] === "--live-qa" &&
-      (roleFlag === undefined || roleFlag === "--merchant-only" || roleFlag === "--admin-only"),
-      "Utiliser --live-qa [--merchant-only | --admin-only] uniquement avec les accès de recette autorisés.");
-    const scope = roleFlag === "--merchant-only" ? "merchant" : roleFlag === "--admin-only" ? "admin" : "full";
+    const scope = readLiveQaScope(process.argv.slice(2));
     await verifyAuthenticatedRouting(process.env, fetch, console.log, scope);
   } catch (error) {
     console.error(`ÉCHEC — ${error.message}`);
