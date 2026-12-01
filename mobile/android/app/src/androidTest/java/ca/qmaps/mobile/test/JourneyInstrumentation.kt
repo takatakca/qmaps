@@ -32,6 +32,7 @@ class JourneyInstrumentation : Instrumentation() {
             verifyFlexsSourceCredit()
             verifyAccountReceipt()
             verifyMerchantPlaceCreation()
+            verifyMerchantNewsPublication()
             verifyDirectoryPages()
             verifyPublicPlaceRead()
             val launch = Intent(targetContext, MainActivity::class.java)

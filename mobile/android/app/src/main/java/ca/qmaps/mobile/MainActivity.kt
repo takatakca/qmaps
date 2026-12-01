@@ -31,6 +31,8 @@ class MainActivity : Activity() {
     private var searchCity = ""
     private val merchantCreation = MerchantPlaceCreation()
     private var merchantFormChanged: ((MerchantPlaceOutcome) -> Unit)? = null
+    private val merchantNews = MerchantNewsPublication()
+    private val merchantNewsChanged = mutableMapOf<String, () -> Unit>()
     private sealed interface AccountEntry {
         data object Ordinary : AccountEntry
         data class AwaitingReceipt(val handle: String) : AccountEntry
@@ -67,6 +69,7 @@ class MainActivity : Activity() {
     }
     private fun shell(title:String) {
         epoch++; pending=false; merchantFormChanged=null
+        merchantNewsChanged.clear()
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(249,250,252)) }
         root.setOnApplyWindowInsetsListener { v,i -> v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i }
         val header=label("QMAPS",26f,true).apply { setTextColor(Color.WHITE);setBackgroundColor(navy);setPadding(dp(20),dp(12),dp(20),dp(12)) }
@@ -425,6 +428,7 @@ class MainActivity : Activity() {
     private fun merchantForm(viewer: PublicPlaceViewer) {
         val ticket = epoch
         merchantCreation.attach(viewer)
+        merchantNews.attach(viewer)
         val name = input("Nom du commerce")
         val city = input("Ville")
         val address = input("Adresse")
@@ -526,15 +530,11 @@ class MainActivity : Activity() {
                             render()
                             return@runOnUiThread
                         }
+                        merchantNewsChanged.clear()
                         owned.removeAllViews()
                         for ((id, placeName) in places) {
                             owned.addView(label(placeName,20f,true))
-                            val title=input("Titre de l’actualité", target=owned)
-                            val message=input("Texte de l’actualité", target=owned)
-                            owned.addView(action("Publier l’actualité"){
-                                val data=JSONObject().put("title",title.text.toString()).put("body",message.text.toString())
-                                run({api.request("places/$id/posts","POST",data)}){status.text="Actualité publiée"}
-                            })
+                            merchantNewsForm(viewer, id, owned)
                         }
                     }.onFailure { readFailed = true }
                     render()
@@ -558,5 +558,128 @@ class MainActivity : Activity() {
         }
         render()
         refresh()
+    }
+
+    private fun readMerchantNews(viewer: PublicPlaceViewer, placeId: String) {
+        val read = merchantNews.beginRead(viewer, placeId) ?: return
+        merchantNewsChanged[placeId]?.invoke()
+        worker.submit {
+            val posts = runCatching { api.merchantNewsFeed(placeId, viewer) }.getOrNull()
+            runOnUiThread {
+                if (!isDestroyed && merchantNews.finishRead(vault.viewer(), read, posts))
+                    merchantNewsChanged[placeId]?.invoke()
+            }
+        }
+    }
+
+    private fun merchantNewsForm(viewer: PublicPlaceViewer, placeId: String, target: LinearLayout) {
+        val ticket = epoch
+        val title = input("Titre de l’actualité", target = target)
+        val message = input("Texte de l’actualité", target = target)
+        val note = label("", 14f).also(target::addView)
+        var rendering = false
+        var displayed: List<MerchantNewsPost>? = null
+        lateinit var render: () -> Unit
+
+        fun current() = !isDestroyed && ticket == epoch && vault.viewer() == viewer
+        fun repaint() = merchantNewsChanged.values.toList().forEach { it() }
+
+        val publish = action("Publier l’actualité") {
+            if (!current()) return@action
+            val attempt = merchantNews.begin(viewer, placeId) ?: return@action
+            repaint()
+            worker.submit {
+                val outcome = api.publishMerchantNews(attempt.placeId, attempt.draft, attempt.viewer)
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    if (outcome is MerchantNewsOutcome.SessionRejected) {
+                        val guest = clearExpiredMerchantNewsSession(attempt.viewer, outcome, vault::viewer, vault::clearIfCurrent)
+                        if (guest != null) {
+                            merchantNews.attach(guest)
+                            show("Compte")
+                            status.text = outcome.message
+                        } else {
+                            merchantNews.finish(vault.viewer(), attempt, MerchantNewsOutcome.ViewerChanged)
+                        }
+                        return@runOnUiThread
+                    }
+                    if (merchantNews.finish(vault.viewer(), attempt, outcome)) {
+                        repaint()
+                        if (outcome is MerchantNewsOutcome.Confirmed && merchantNewsChanged.containsKey(placeId))
+                            readMerchantNews(viewer, placeId)
+                    }
+                }
+            }
+        }.also(target::addView)
+        val check = action("Vérifier les actualités") {
+            if (current()) readMerchantNews(viewer, placeId)
+        }.also(target::addView)
+        val reviewed = action("J’ai vérifié les actualités") {
+            if (current()) {
+                merchantNews.acknowledgeReview(viewer, placeId)
+                render()
+            }
+        }.also(target::addView)
+        val feed = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also(target::addView)
+
+        render = render@{
+            if (!current()) return@render
+            val state = merchantNews.state(placeId)
+            val sending = merchantNews.sending(placeId)
+            val reading = merchantNews.reading(placeId)
+            val outcome = state.outcome
+            rendering = true
+            listOf(title to state.draft.title, message to state.draft.body).forEach { (field, value) ->
+                if (field.text.toString() != value) field.setText(value)
+                field.isEnabled = !sending
+            }
+            rendering = false
+            publish.isEnabled = merchantNews.canPublish(viewer, placeId)
+            check.text = if (outcome == MerchantNewsOutcome.Unconfirmed) "Vérifier les actualités" else "Actualiser les actualités"
+            check.visibility = if (outcome == MerchantNewsOutcome.Unconfirmed ||
+                (outcome is MerchantNewsOutcome.Confirmed && (state.posts == null || state.readFailed))) View.VISIBLE else View.GONE
+            check.isEnabled = !reading && !sending
+            reviewed.visibility = if (outcome == MerchantNewsOutcome.Unconfirmed &&
+                state.posts != null && !state.readFailed && !reading) View.VISIBLE else View.GONE
+            val confirmation = when {
+                sending -> "Publication en cours…"
+                outcome is MerchantNewsOutcome.Confirmed -> "Actualité publiée."
+                outcome is MerchantNewsOutcome.Rejected -> outcome.message
+                outcome == MerchantNewsOutcome.Unconfirmed ->
+                    "Publication non confirmée. L’actualité existe peut-être déjà. Vérifiez les actualités avant une nouvelle tentative."
+                else -> ""
+            }
+            val listStatus = when {
+                reading -> "Lecture des actualités…"
+                state.readFailed -> "Impossible d’actualiser les actualités."
+                else -> ""
+            }
+            note.text = listOf(confirmation, listStatus).filter(String::isNotEmpty).joinToString("\n")
+            if (displayed != state.posts) {
+                displayed = state.posts
+                feed.removeAllViews()
+                state.posts?.let { posts ->
+                    feed.addView(label(if (posts.isEmpty()) "Aucune actualité visible." else "Dernières actualités visibles", 14f, true))
+                    posts.take(10).forEach { post ->
+                        feed.addView(label(post.title, 14f, true))
+                        feed.addView(label(post.body, 14f))
+                    }
+                }
+            }
+        }
+
+        val updates = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (!rendering && current()) {
+                    merchantNews.edit(viewer, placeId, MerchantNewsDraft(title.text.toString(), message.text.toString()))
+                    render()
+                }
+            }
+        }
+        listOf(title, message).forEach { it.addTextChangedListener(updates) }
+        merchantNewsChanged[placeId] = render
+        render()
     }
 }
