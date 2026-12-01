@@ -51,16 +51,21 @@ try {
   ]);
   docker([
     "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
-    "-v", "ON_ERROR_STOP=1", "-v", "fixture_id=" + place.id, "-v", "fixture_name=" + place.name, "-f", "-",
+    "-v", "ON_ERROR_STOP=1", "-v", "fixture_id=" + place.id, "-v", "fixture_name=" + place.name,
+    "-v", "seed_guest_services=" + String(losesApprovalReceipt), "-f", "-",
   ], `
     INSERT INTO public.businesses (id, name, address, city, is_active, is_claimed, owner_user_id)
     VALUES (:'fixture_id'::uuid, :'fixture_name', '1 rue Fictive', 'Montréal', true, false, null);
+    INSERT INTO public.guest_services (business_id, reservations, waitlist)
+    SELECT :'fixture_id'::uuid, true, false WHERE :'seed_guest_services'::boolean;
   `);
 
   const placePath = "/v1/places/" + place.id;
   const listing = await request(placePath);
   assert.ok(listing?.id === place.id && listing.name === place.name && listing.claimable === true,
     "La fiche de recette doit être publique et revendicable.");
+  if (losesApprovalReceipt) assert.deepEqual(await request(placePath + "/guest-settings"),
+    { reservations: true, waitlist: false }, "La file de recette doit être fermée sans modifier les réservations.");
   assert.deepEqual(await request(placePath + "/claim?account=" + applicant.user_id, { token: applicant.token }),
     { status: "none" });
   await request("/v1/console/claims", { token: applicant.token, status: 403 });

@@ -534,7 +534,7 @@ async function route(req, res) {
       (
         await scoped(id, (db) =>
           db.query(
-            "SELECT id,name,city,true AS waitlist_queue_available FROM public.businesses WHERE owner_user_id=$1 ORDER BY name",
+            "SELECT id,name,city,true AS waitlist_queue_available,true AS waitlist_settings_available FROM public.businesses WHERE owner_user_id=$1 ORDER BY name",
             [id],
           ),
         )
@@ -836,12 +836,22 @@ async function route(req, res) {
     return reply(res, 201, post);
   }
   if (action === "guest-settings" && method === "PUT") {
+    checkExpectedAccount(url.searchParams, id);
     const obj = await body(req);
     if (
       typeof obj.waitlist !== "boolean" ||
       typeof obj.reservations !== "boolean"
     )
       throw new ApiError(400, "Choix des services requis");
+    if (obj.waitlist_only !== undefined && typeof obj.waitlist_only !== "boolean")
+      throw new ApiError(400, "Choix des services requis");
+    if (obj.waitlist_only === true) {
+      await scoped(id, (db) => db.query(
+        "INSERT INTO public.guest_services(business_id,waitlist) VALUES($1,$2) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist",
+        [business, obj.waitlist],
+      ));
+      return reply(res, 204);
+    }
     await scoped(id, (db) =>
       db.query(
         "INSERT INTO public.guest_services(business_id,waitlist,reservations) VALUES($1,$2,$3) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist,reservations=excluded.reservations",
