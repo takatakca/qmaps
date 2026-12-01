@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import type { ProjectRequest } from "@/hooks/useProjectRequests";
@@ -19,6 +19,7 @@ interface ServiceArea {
 const REFRESH_EVENT = "qmaps:project-quotes-updated";
 
 const loadError = "Impossible de charger les demandes de projet.";
+const pageSize = 200;
 
 const locationText = (value: string | null) => (value ?? "").normalize("NFD")
   .replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -41,7 +42,7 @@ function matchesArea(req: ProjectRequest, areas: ServiceArea[]): boolean {
   });
 }
 
-async function loadLeads(owner: string, signal: AbortSignal): Promise<MerchantLead[]> {
+async function loadLeads(owner: string, offset: number, signal: AbortSignal) {
   const owned = await supabase.from("businesses").select("id").eq("owner_user_id", owner).abortSignal(signal);
   if (owned.error || !Array.isArray(owned.data)) throw new Error(loadError);
   const ownedIds = owned.data.map(business => business.id);
@@ -65,9 +66,10 @@ async function loadLeads(owner: string, signal: AbortSignal): Promise<MerchantLe
   // Existing RLS restricts category visibility. This read also narrows to open requests.
   const { data, error } = await supabase.from("project_requests")
     .select("*").neq("user_id", owner).eq("status", "open").order("created_at", { ascending: false })
-    .limit(200).abortSignal(signal);
+    .order("id", { ascending: false }).range(offset, offset + pageSize).abortSignal(signal);
   if (error || !Array.isArray(data)) throw new Error(loadError);
-  const inArea: ProjectRequest[] = data.filter(request => matchesArea(request, areas));
+  // The look-ahead row is counted before applying the merchant's area filter.
+  const inArea: ProjectRequest[] = data.slice(0, pageSize).filter(request => matchesArea(request, areas));
 
   const catIds = [...new Set(inArea.flatMap(request => request.category_id ? [request.category_id] : []))];
   const catMap = new Map<string, string>();
@@ -78,22 +80,26 @@ async function loadLeads(owner: string, signal: AbortSignal): Promise<MerchantLe
       for (const category of categories.data) catMap.set(category.id, category.name);
   }
 
-  return inArea.map(request => ({
+  const leads: MerchantLead[] = inArea.map(request => ({
     ...request,
     category_name: catMap.get(request.category_id ?? "") ?? null,
     already_quoted: quoted.has(request.id),
   }));
+  return { leads, nextOffset: data.length > pageSize ? offset + pageSize : undefined };
 }
 
 export const useMerchantLeads = () => {
   const { user } = useAuth();
   const owner = user?.id;
-  const { data, isPending, isFetching, isError, refetch } = useQuery({
+  const query = useInfiniteQuery({
     queryKey: ["merchant-project-leads", owner],
-    queryFn: ({ signal }) => loadLeads(owner!, signal),
+    initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) => loadLeads(owner!, pageParam, signal),
+    getNextPageParam: lastPage => lastPage.nextOffset,
     enabled: !!owner,
     retry: false,
   });
+  const { refetch } = query;
   const refresh = useCallback(() => {
     if (owner) return refetch({ cancelRefetch: false });
   }, [owner, refetch]);
@@ -104,10 +110,20 @@ export const useMerchantLeads = () => {
     return () => window.removeEventListener(REFRESH_EVENT, handler);
   }, [refresh]);
 
+  const error = query.isError && !query.isFetchNextPageError ? loadError : null;
+  const leads = error ? [] : [...new Map((query.data?.pages ?? []).flatMap(page =>
+    page.leads.map(lead => [lead.id, lead] as const),
+  )).values()];
   return {
-    leads: !isError ? data ?? [] : [],
-    loading: !!owner && (isPending || isFetching),
-    error: isError ? loadError : null,
+    leads,
+    loading: !!owner && (query.isPending || (query.isFetching && !query.isFetchingNextPage)),
+    error,
     refresh,
+    hasMore: query.hasNextPage,
+    loadingMore: query.isFetchingNextPage,
+    moreError: query.isFetchNextPageError,
+    loadMore: () => {
+      if (!query.isFetching && query.hasNextPage) return query.fetchNextPage({ cancelRefetch: false });
+    },
   };
 };

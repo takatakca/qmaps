@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -55,6 +55,8 @@ const AdminCategories = () => {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [form, setForm] = useState<CategoryInput>(empty);
+  const [changingVisibility, setChangingVisibility] = useState(false);
+  const changingVisibilityRef = useRef(false);
   const { toast } = useToast();
   const { user } = useAuth();
 
@@ -125,12 +127,34 @@ const AdminCategories = () => {
   };
 
   const toggleActive = async (r: Row) => {
+    if (changingVisibilityRef.current) return;
+    changingVisibilityRef.current = true;
+    setChangingVisibility(true);
     const next = !r.is_active;
-    const { error } = await supabase.from("categories").update({ is_active: next }).eq("id", r.id);
-    if (error) { toast({ title: "Erreur", description: error.message, variant: "destructive" }); return; }
-    await audit(next ? "category_reactivated" : "category_deactivated", r.id, {});
-    toast({ title: next ? "Catégorie réactivée" : "Catégorie désactivée" });
-    void load();
+    try {
+      let confirmed = false;
+      try {
+        const { data, error } = await supabase.from("categories")
+          .update({ is_active: next }).eq("id", r.id).eq("is_active", r.is_active)
+          .select("id,is_active").maybeSingle();
+        confirmed = !error && data?.id === r.id && data.is_active === next;
+      } catch { /* A failed request is not a write receipt. */ }
+
+      if (confirmed) {
+        await audit(next ? "category_reactivated" : "category_deactivated", r.id, {});
+        toast({ title: next ? "Catégorie réactivée" : "Catégorie désactivée" });
+      } else {
+        toast({
+          title: "Modification non confirmée",
+          description: "Vérifiez l’état actuel de la catégorie avant de réessayer.",
+          variant: "destructive",
+        });
+      }
+      await load();
+    } finally {
+      changingVisibilityRef.current = false;
+      setChangingVisibility(false);
+    }
   };
 
   const typeOptions = Array.from(new Set(rows.map((r) => r.category_type).filter(Boolean))).sort();
@@ -235,7 +259,8 @@ const AdminCategories = () => {
                 </div>
                 <div className="flex gap-2">
                   <Button size="sm" variant="outline" onClick={() => openEdit(r)}>Modifier</Button>
-                  <Button size="sm" variant={r.is_active ? "secondary" : "default"} onClick={() => toggleActive(r)}>
+                  <Button size="sm" variant={r.is_active ? "secondary" : "default"}
+                    disabled={changingVisibility} onClick={() => void toggleActive(r)}>
                     {r.is_active ? "Désactiver" : "Réactiver"}
                   </Button>
                 </div>

@@ -17,7 +17,7 @@ const formatDate = (iso: string) => {
 
 const MerchantLeads = () => {
   const navigate = useNavigate();
-  const { leads, loading, error, refresh } = useMerchantLeads();
+  const { leads, loading, error, refresh, hasMore, loadingMore, moreError, loadMore } = useMerchantLeads();
   const [quoteFor, setQuoteFor] = useState<string | null>(null);
 
   return (
@@ -35,7 +35,9 @@ const MerchantLeads = () => {
         ) : leads.length === 0 ? (
           <div className="text-center py-16">
             <Inbox size={40} className="mx-auto text-muted-foreground mb-3" />
-            <p className="text-sm text-muted-foreground">Aucune demande pour le moment.</p>
+            <p className="text-sm text-muted-foreground">{hasMore
+              ? "Aucune demande correspondant à vos zones dans les lots chargés."
+              : "Aucune demande pour le moment."}</p>
             <p className="text-xs text-muted-foreground mt-1">
               Configurez vos catégories et zones pour recevoir des demandes ciblées.
             </p>
@@ -94,6 +96,14 @@ const MerchantLeads = () => {
                 )}
               </Card>
             ))}
+          </div>
+        )}
+        {!loading && !error && hasMore && (
+          <div className="space-y-2 pt-4">
+            {moreError && <p role="alert">Impossible de charger le lot suivant.</p>}
+            <Button type="button" variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>
+              {loadingMore ? "Chargement…" : moreError ? "Réessayer le lot suivant" : "Voir plus de demandes"}
+            </Button>
           </div>
         )}
       </div>

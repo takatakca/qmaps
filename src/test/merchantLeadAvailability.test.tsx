@@ -25,6 +25,7 @@ let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
 let failing: string | undefined;
+let nextPageUnavailable: boolean;
 let open: boolean;
 let areas: typeof area[];
 let requests: (Omit<typeof request, "city" | "region" | "postal_code"> & {
@@ -38,6 +39,7 @@ beforeEach(() => {
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   notifyManager.setNotifyFunction(callback => { act(callback); });
   failing = undefined;
+  nextPageUnavailable = false;
   open = true;
   areas = [area];
   requests = [request];
@@ -59,7 +61,10 @@ beforeEach(() => {
     if (table === "project_requests") {
       expect(url.searchParams.get("user_id")).toBe("neq." + fake.owner.id);
       expect(url.searchParams.get("status")).toBe("eq.open");
-      return Response.json(open ? requests : []);
+      const offset = Number(url.searchParams.get("offset") ?? "0");
+      const limit = Number(url.searchParams.get("limit") ?? String(requests.length));
+      if (offset > 0 && nextPageUnavailable) return Response.json({ message: "Lot indisponible" }, { status: 503 });
+      return Response.json(open ? requests.slice(offset, offset + limit) : []);
     }
     throw new Error("Unexpected route");
   });
@@ -105,6 +110,43 @@ it("affiche l’état vide après une lecture de demandes réussie mais sans ré
   await render();
   await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande pour le moment."));
   expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("permet de retrouver une demande locale après 200 demandes hors zone sans écrire", async () => {
+  requests = [...Array.from({ length: 200 }, (_, index) => ({
+    ...request, id: `autre-zone-${index}`, city: "Laval", title: "Demande à Laval",
+  })), request];
+  await render();
+  await vi.waitFor(() => expect(button("Voir plus de demandes")).toBeEnabled());
+  expect(host).not.toHaveTextContent("Aucune demande pour le moment.");
+  expect(host).not.toHaveTextContent(request.title);
+  await act(async () => button("Voir plus de demandes")?.click());
+  await vi.waitFor(() => expect(host).toHaveTextContent(request.title));
+  expect(host).not.toHaveTextContent("Demande à Laval");
+  expect(button("Voir plus de demandes")).toBeUndefined();
+  const reads = fake.fetch.mock.calls.map(([input]) => new URL(String(input))).filter(url => url.pathname.endsWith("/project_requests"));
+  expect(reads.map(url => url.searchParams.get("offset"))).toEqual(["0", "200"]);
+  expect(reads.every(url => url.searchParams.get("order") === "created_at.desc,id.desc")).toBe(true);
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it("conserve les demandes déjà visibles si le lot suivant échoue et ne relit que ce lot de demandes", async () => {
+  requests = [request, ...Array.from({ length: 199 }, (_, index) => ({
+    ...request, id: `autre-zone-${index}`, city: "Laval", title: "Demande à Laval",
+  })), { ...request, id: "autre-demande-locale", title: "Repeindre une porte" }];
+  nextPageUnavailable = true;
+  await render();
+  await vi.waitFor(() => expect(button("Voir plus de demandes")).toBeEnabled());
+  await act(async () => button("Voir plus de demandes")?.click());
+  await vi.waitFor(() => expect(button("Réessayer le lot suivant")).toBeEnabled());
+  expect(host).toHaveTextContent(request.title);
+  expect(host).not.toHaveTextContent("Repeindre une porte");
+  nextPageUnavailable = false;
+  await act(async () => button("Réessayer le lot suivant")?.click());
+  await vi.waitFor(() => expect(host).toHaveTextContent("Repeindre une porte"));
+  const readOffsets = fake.fetch.mock.calls.map(([input]) => new URL(String(input)))
+    .filter(url => url.pathname.endsWith("/project_requests")).map(url => url.searchParams.get("offset"));
+  expect(readOffsets).toEqual(["0", "200", "200"]);
 });
 
 it.each([

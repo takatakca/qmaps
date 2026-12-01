@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-launch-directory-return | done, tests de recette ciblés | retourner à la ville ou à la catégorie après avoir ouvert une fiche | garder les seules destinations locales de l’annuaire et le lien canonique de la fiche
+
+2026-12-01 | Codex | codex/qmaps-launch-directory-return | done, tests de recette ciblés | confirmer la visibilité de la catégorie avant de journaliser une décision admin | relire la liste après un reçu absent ou différent, sans rejouer l’action
+
+2026-12-01 | Codex | codex/qmaps-launch-directory-return | done, tests de recette ciblés | retrouver des demandes locales au-delà du premier lot marchand | charger la suite en lecture seule et préserver les résultats confirmés si elle échoue
+
+2026-12-01 | Codex | codex/qmaps-launch-directory-return | done, tests de recette ciblés | retrouver les reçus de facturation au-delà des dix premiers événements | reprendre le même curseur lié au commerce sans relire le plan ni relancer Checkout
+
 2026-12-01 | Codex | codex/qmaps-launch-search-sort | done, tests de recette ciblés | retrouver le tri de recherche choisi après une fiche ou une recherche affinée | garder les tris publics et ne pas mettre la distance, la position ou le curseur dans le lien
 
 2026-12-01 | Codex | codex/qmaps-launch-search-sort | done, tests de recette ciblés | confirmer le retrait de la vignette exacte dans la galerie d’administration | garder l’onglet et ne pas retirer de vignette sur un reçu absent ou différent
