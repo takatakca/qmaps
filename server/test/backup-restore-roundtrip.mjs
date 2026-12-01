@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
+
+const [apiContainer, dbContainer, archive, ...extra] = process.argv.slice(2);
+assert.ok(extra.length === 0 && /^\/var\/backups\/qmaps\/qmaps-\d{8}T\d{6}Z-\d+\.dump$/.test(archive ?? ""),
+  "Une archive de sauvegarde QMAPS et les deux conteneurs jetables sont requis.");
+const { docker } = verifyDisposableRoutingStack(apiContainer, dbContainer);
+const postgres = ["-h", "/var/run/postgresql", "-U", "postgres"];
+const sql = readFileSync(new URL("./backup-restore-evidence.sql", import.meta.url), "utf8");
+const suffix = randomBytes(6).toString("hex");
+const partial = "/tmp/qmaps-ci-no-posts-" + suffix + ".dump";
+
+function execute(command, args, input) {
+  try {
+    return docker(["exec", ...(input === undefined ? [] : ["-i"]), dbContainer, command, ...args], input);
+  } catch {
+    // subprocess stderr can contain row values after a failed restoration.
+    throw new Error("La commande de recette a échoué (" + command + ").");
+  }
+}
+
+function evidence(database) {
+  return JSON.parse(execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], sql));
+}
+
+function restore(copy, name) {
+  execute("createdb", [...postgres, "--template=template0", name]);
+  try {
+    execute("pg_restore", [...postgres, "--exit-on-error", "--dbname=" + name, copy]);
+    return evidence(name);
+  } finally {
+    execute("dropdb", [...postgres, "--if-exists", name]);
+  }
+}
+
+function complete(result) {
+  return result.publicPosts === 1 && result.clientRows === 1 && result.visitedAndRemoved === 1 &&
+    result.observerRows === 0 && result.privateAccountsProtected === true &&
+    [result.ownershipFingerprint, result.postFingerprint, result.preferenceFingerprint]
+      .every(value => typeof value === "string" && /^[a-f0-9]{32}$/.test(value));
+}
+
+const original = evidence("qmaps");
+assert.ok(complete(original), "Les données synthétiques attendues doivent exister avant la comparaison.");
+const restored = restore(archive, "qmaps_ci_restore_" + suffix);
+assert.ok(complete(restored), "La base restaurée doit contenir les données et conserver les droits attendus.");
+assert.ok(Object.keys(original).every(key => restored[key] === original[key]),
+  "La base restaurée ne correspond pas aux parcours synthétiques enregistrés.");
+
+try {
+  // Negative control: a valid archive that intentionally omits publications.
+  // It must still restore successfully, but fail the semantic completion gate.
+  execute("pg_dump", [...postgres, "--dbname=qmaps", "--format=custom",
+    "--exclude-table-data=public.business_content", "--file=" + partial]);
+  execute("sh", ["/opt/qmaps/server/db/verify-backup.sh", partial]);
+  const incomplete = restore(partial, "qmaps_ci_restore_partial_" + suffix);
+  assert.ok(incomplete.publicPosts === 0 && incomplete.postFingerprint === "" && !complete(incomplete),
+    "La recette doit détecter une archive SQL valide dont il manque les publications.");
+  assert.ok(Object.keys(original).filter(key => key !== "publicPosts" && key !== "postFingerprint")
+    .every(key => incomplete[key] === original[key]), "Le témoin négatif ne doit perdre que les publications.");
+} finally {
+  execute("rm", ["-f", partial]);
+}
+
+console.log("QMAPS restore drill passed: ownership, public publication, private preferences and role isolation; incomplete archive detected");
