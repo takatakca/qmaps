@@ -42,7 +42,7 @@ const site = createServer(async (req, res) => {
     if (path === storefront + "/posts" || path === storefront + "/reviews") return json(res, 200, []);
     if (path === "/api/v1/browser/me") return json(res, 401, { error: "Connexion requise" });
     if (path.startsWith("/api/")) return json(res, 404, { error: "Introuvable" });
-    const spa = path === "/" || path === "/search" || path === `/business/${place.id}`;
+    const spa = ["/", "/search", `/business/${place.id}`, "/qr-code", "/profile"].includes(path);
     const candidate = spa ? join(dist, "index.html") : resolve(dist, "." + decodeURIComponent(path));
     if (!candidate.startsWith(dist + sep)) return json(res, 404, { error: "Introuvable" });
     const file = await realpath(candidate);
@@ -107,6 +107,51 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     return location.pathname === '/search' && params.get('q') === 'café' && params.get('city') === 'Montréal'
       && params.get('sort') === 'reviews' && params.get('price') === '2' && Boolean(${listingLink});
   })()`));
+
+  // Record clipboard writes in this disposable browser without touching the OS clipboard.
+  await cdp.call("Page.enable");
+  await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.qmapsRecipeCopiedLinks = [];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async text => { window.qmapsRecipeCopiedLinks.push(text); },
+    } });
+  ` });
+  const publicHome = "https://qmaps.ca/";
+  const qrPage = "/qr-code?source=chromium-qr-recipe&profil=profil-prive-de-recette";
+  await cdp.call("Page.navigate", { url: origin + qrPage });
+  await waitFor("public QMAPS share page in built browser app", () => evaluate(`
+    location.pathname + location.search === ${browserValue(qrPage)} &&
+    document.querySelector('h1')?.textContent.trim() === 'Partager QMAPS'`));
+  const shareControls = await evaluate(`(() => {
+    const links = [...document.querySelectorAll('a')];
+    return {
+      qr: [...document.querySelectorAll('svg title')].map(node => node.textContent.trim()),
+      open: links.find(node => node.textContent.trim() === 'Ouvrir QMAPS')?.getAttribute('href'),
+      back: links.find(node => node.textContent.trim() === 'Retour au profil')?.getAttribute('href'),
+      unsupported: [...document.querySelectorAll('button, a')].map(node => node.textContent.trim())
+        .filter(text => /^(?:Scanner|Partager|Partager (?:le|mon|un) profil)$/i.test(text)),
+      profilePitch: /envoyer votre profil|partager (?:votre|le|mon|un) profil/i.test(document.body.innerText),
+      copied: window.qmapsRecipeCopiedLinks,
+    };
+  })()`);
+  assert.ok(shareControls.qr.includes("Code QR vers l’accueil de QMAPS"), "QR must describe the public destination");
+  assert.equal(shareControls.open, publicHome, "Open control must use the canonical homepage, without query data");
+  assert.equal(shareControls.back, "/profile");
+  assert.deepEqual(shareControls.unsupported, [], "Do not offer scanning or sharing a private profile");
+  assert.equal(shareControls.profilePitch, false, "Do not advertise a private profile as publicly shareable");
+  assert.deepEqual(shareControls.copied, [], "The page must not write to clipboard on entry");
+  assert.equal(await click("Copier le lien"), true, "Copy control unavailable");
+  await waitFor("successful clipboard confirmation", () => evaluate(`
+    [...document.querySelectorAll('[role="status"]')].some(node => node.textContent.trim() === 'Lien copié.')`));
+  assert.deepEqual(await evaluate("window.qmapsRecipeCopiedLinks"), [publicHome], "Copy only the canonical homepage");
+  assert.equal(await evaluate(`(() => {
+    const back = [...document.querySelectorAll('a')].find(node => node.textContent.trim() === 'Retour au profil');
+    if (!back) return false;
+    back.click(); return true;
+  })()`), true, "Back to profile link unavailable");
+  await waitFor("private profile stays gated for a guest", () => evaluate(`
+    location.pathname === '/profile' && location.search === '' && location.hash === '' &&
+    document.querySelector('h1')?.textContent.trim() === 'Connectez-vous'`));
   assert.equal(cdp.writes(), 0, "A guest browser must not attempt a write");
-  console.log("Chromium launch smoke passed: invalid search, corrected filters/map, exact public listing and return");
+  console.log("Chromium launch smoke passed: invalid search, corrected filters/map, exact public listing and return, canonical QR sharing and private profile");
 });

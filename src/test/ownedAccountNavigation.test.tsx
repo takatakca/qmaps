@@ -23,7 +23,7 @@ vi.mock("@/i18n/language", () => ({
       createAccount: "Créer un compte",
       continueEmail: "Continuer par courriel",
       smsVerify: "Vérifier par SMS",
-      publicProfile: "Profil public",
+      classicProfile: "Mon profil classique",
     })[key] ?? key,
   }),
 }));
@@ -113,7 +113,7 @@ describe("owned QMAPS account navigation", () => {
       signOut: vi.fn(),
     });
     await openAccountMenu();
-    await choose("Profil public");
+    await choose("Mon profil classique");
     expect(host.querySelector("output")?.textContent).toBe("/profile");
   });
 });
