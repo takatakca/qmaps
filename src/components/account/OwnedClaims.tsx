@@ -150,7 +150,14 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
 export function ClaimQueue({ userId }: { userId: string }) {
   const query = useQuery({
     queryKey: [...ownedAdminQueryKey(userId), "claims"],
-    queryFn: () => ownedApi<Claim[]>(forAccount("console/claims", userId)),
+    queryFn: async ({ signal }) => {
+      const rows = await ownedApi<Claim[]>(forAccount("console/claims", userId), "GET", undefined, signal);
+      if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
+          typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string")) {
+        throw new Error("Impossible de vérifier la file de demandes.");
+      }
+      return rows;
+    },
     retry: false,
     gcTime: 0,
   });
@@ -160,8 +167,12 @@ export function ClaimQueue({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const deciding = useRef(false);
+  const locked = busy || query.isFetching;
+  const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
 
   function examine(id: string) {
+    if (locked || query.isError) return;
     setReviewing(id);
     setDecision("approve");
     setConfirmed(false);
@@ -170,15 +181,18 @@ export function ClaimQueue({ userId }: { userId: string }) {
   }
 
   async function decide(claim: Claim) {
-    if (busy || !confirmed || reviewing !== claim.id || query.isError) return;
+    if (deciding.current || locked || !confirmed || reviewing !== claim.id || query.isError ||
+        !query.data?.some(row => row.id === claim.id)) return;
+    deciding.current = true;
     setBusy(true);
     setError("");
+    setStatus("");
     try {
       const path = `console/claims/${encodeURIComponent(claim.id)}/${decision}`;
       const expected = decision === "approve" ? "approved" : "rejected";
       const receipt = await ownedApi<unknown>(forAccount(path, userId), "POST", { confirmed: true });
       if (!receipt || typeof receipt !== "object" || !("status" in receipt) || receipt.status !== expected) {
-        setError("Le serveur n’a pas confirmé cette décision.");
+        setError(unconfirmed);
         setConfirmed(false);
         await query.refetch();
         return;
@@ -188,10 +202,14 @@ export function ClaimQueue({ userId }: { userId: string }) {
       setStatus(expected === "approved" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.");
       await query.refetch();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Impossible de traiter la demande.");
+      const ambiguous = !(failure instanceof QmapsRequestError) || failure.status === 408 || failure.status >= 500;
+      setError(ambiguous ? unconfirmed : failure.message);
       setConfirmed(false);
-      if (failure instanceof QmapsRequestError && failure.status === 409) await query.refetch();
+      // A lost reply may follow a committed decision. Only reread the scoped
+      // queue. Absence from that queue is not a receipt for either outcome.
+      if (ambiguous || failure.status === 409) await query.refetch();
     } finally {
+      deciding.current = false;
       setBusy(false);
     }
   }
@@ -204,25 +222,25 @@ export function ClaimQueue({ userId }: { userId: string }) {
     {error && <p role="alert">{error}</p>}
     {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
       <p role="alert">{query.error.message}</p>
-      <Button variant="outline" onClick={() => void query.refetch()}>Réessayer</Button>
+      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>
     </div> : query.data.length === 0 ? <p>Aucune demande en attente.</p> : <ul className="space-y-2">
       {query.data.map(claim => <li key={claim.id} className="space-y-2 rounded border p-3">
         <Link className="font-semibold underline" to={ownedListingUrl(claim.placeId)}>{claim.placeName}</Link>
         <p>Demande reçue le <time dateTime={claim.createdAt}>{new Date(claim.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
-        {reviewing !== claim.id ? <Button variant="outline" disabled={busy} onClick={() => examine(claim.id)}>Examiner la demande</Button> : <>
+        {reviewing !== claim.id ? <Button variant="outline" disabled={locked} onClick={() => examine(claim.id)}>Examiner la demande</Button> : <>
           <p>{claim.contactName} · {claim.email}</p>
           <p className="whitespace-pre-wrap break-words">{claim.message}</p>
           <div className="flex flex-wrap gap-2">
-            <Button variant={decision === "approve" ? "default" : "outline"} aria-pressed={decision === "approve"} disabled={busy} onClick={() => { setDecision("approve"); setConfirmed(false); }}>Approuver</Button>
-            <Button variant={decision === "reject" ? "default" : "outline"} aria-pressed={decision === "reject"} disabled={busy} onClick={() => { setDecision("reject"); setConfirmed(false); }}>Refuser</Button>
+            <Button variant={decision === "approve" ? "default" : "outline"} aria-pressed={decision === "approve"} disabled={locked} onClick={() => { setDecision("approve"); setConfirmed(false); }}>Approuver</Button>
+            <Button variant={decision === "reject" ? "default" : "outline"} aria-pressed={decision === "reject"} disabled={locked} onClick={() => { setDecision("reject"); setConfirmed(false); }}>Refuser</Button>
           </div>
           <label className="flex items-start gap-2">
-            <input className="mt-1" type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />
+            <input className="mt-1" type="checkbox" checked={confirmed} disabled={locked} onChange={event => setConfirmed(event.target.checked)} />
             {decision === "approve" ? "J’ai vérifié que cette personne est autorisée à gérer la fiche du commerce." : "Je confirme que cette demande doit être refusée."}
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={busy || !confirmed} onClick={() => void decide(claim)}>{decision === "approve" ? "Confirmer l’attribution" : "Confirmer le refus"}</Button>
-            <Button variant="outline" disabled={busy} onClick={() => { setReviewing(null); setConfirmed(false); }}>Annuler</Button>
+            <Button disabled={locked || !confirmed} onClick={() => void decide(claim)}>{decision === "approve" ? "Confirmer l’attribution" : "Confirmer le refus"}</Button>
+            <Button variant="outline" disabled={locked} onClick={() => { setReviewing(null); setConfirmed(false); }}>Annuler</Button>
           </div>
         </>}
       </li>)}

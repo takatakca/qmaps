@@ -4,8 +4,9 @@ import { fstatSync } from "node:fs";
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
 
 // Pipe the synthetic credentials directly to the browser test, never log them.
-const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
-assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
+const [apiContainer, dbContainer, mode, ...extra] = process.argv.slice(2);
+assert.ok(!extra.length && (mode === undefined || mode === "--approval-receipt-lost"),
+  "Deux conteneurs de recette Docker et un mode reconnu sont requis.");
 assert.ok(fstatSync(1).isFIFO(), "Relier cette recette au navigateur par un pipe local.");
 const { localApi, docker } = verifyDisposableRoutingStack(apiContainer, dbContainer);
 
@@ -23,8 +24,11 @@ async function request(path, { method = "GET", token, body, status = 200 } = {})
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const suffix = randomBytes(6).toString("hex");
-const place = { id: randomUUID(), name: "Commerce QMAPS de recette " + suffix };
-const fixture = { apiOrigin: localApi, place };
+const losesApprovalReceipt = mode === "--approval-receipt-lost";
+// The restore drill identifies the nominal publication by its fixture name.
+// The second scenario proves a different journey and must remain distinct.
+const place = { id: randomUUID(), name: (losesApprovalReceipt ? "Commerce QMAPS de reprise " : "Commerce QMAPS de recette ") + suffix };
+const fixture = { apiOrigin: localApi, place, losesApprovalReceipt };
 const sessions = new Map();
 
 try {

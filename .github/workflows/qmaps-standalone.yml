@@ -85,9 +85,15 @@ jobs:
           unset QMAPS_TEST_CLAIMS_ADMIN_TOKEN claims_admin_token_hash
           node server/test/authenticated-routing-live.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)"
           (
-            set -o pipefail
-            node server/test/browser-claim-fixture.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" |
-              timeout --kill-after=10s 180s node scripts/verify-chromium-ownership.mjs dist -
+            set -eo pipefail
+            api_container=$(compose ps -q --no-trunc qmaps-api)
+            db_container=$(compose ps -q --no-trunc qmaps-db)
+            run_browser_ownership() {
+              node server/test/browser-claim-fixture.mjs "$api_container" "$db_container" "$@" |
+                timeout --kill-after=10s 180s node scripts/verify-chromium-ownership.mjs dist - "$@"
+            }
+            run_browser_ownership
+            run_browser_ownership --approval-receipt-lost
           )
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/closure.sql
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/billing-receipts.sql
