@@ -1,5 +1,7 @@
 # Production Readiness (Phase 15I)
 
+> Historical Classic readiness notes. The Lovable instructions below are not the current QMAPS deployment procedure. Use [the current launch evidence](./launch-evidence.md) and [deployment guide](./DEPLOYMENT.md).
+
 ## Environment variables (managed by Lovable Cloud)
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_PUBLISHABLE_KEY`

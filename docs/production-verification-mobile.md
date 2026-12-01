@@ -9,7 +9,7 @@ section **9. Mobile / PWA install** of
 [`production-verification-log.md`](./production-verification-log.md) and
 the broader [`mobile-qa-checklist.md`](./mobile-qa-checklist.md).
 
-> Use the live production URL (`https://qmaps.app`) — not the preview
+> Use the live production URL (`https://qmaps.ca`) — not the preview
 > URL. Capture a screenshot for each test and link it from the log.
 
 ---
@@ -18,7 +18,7 @@ the broader [`mobile-qa-checklist.md`](./mobile-qa-checklist.md).
 
 Device: a real Android phone running current Chrome.
 
-1. Open `https://qmaps.app` in Chrome.
+1. Open `https://qmaps.ca` in Chrome.
 2. Browse two pages so the install heuristic triggers.
 3. Open the Chrome menu → **Install app** (or **Add to Home screen**).
 4. Confirm the prompt shows the QMAPS name and the maskable icon.
@@ -39,7 +39,7 @@ Record in log: rows "Android Chrome install prompt" and
 
 Device: a real iPhone running current Safari.
 
-1. Open `https://qmaps.app` in Safari.
+1. Open `https://qmaps.ca` in Safari.
 2. Tap **Share → Add to Home Screen**.
 3. Confirm the suggested name is `QMAPS` and the icon is the
    apple-touch-icon (no white square).
@@ -70,7 +70,7 @@ Record in log: row "No autozoom on input focus".
 
 ## 6. Offline banner test
 
-1. Load `https://qmaps.app` once while online.
+1. Load `https://qmaps.ca` once while online.
 2. Enable airplane mode (or disable WiFi + cellular).
 3. Trigger any navigation or refresh.
 4. Confirm the offline banner appears at the top of the page.

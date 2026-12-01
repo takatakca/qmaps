@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-launch-evidence-gates | done, 1 349 tests et recette publique sur les deux domaines | distinguer une API déployée d’une API prête pour les revendications et compter les blocs de lancement | refaire le contrôle anonyme et la recette connectée après mise à niveau de l’API
+
 2026-12-01 | Codex | codex/qmaps-launch-directory-return | done, tests de recette ciblés | retourner à la ville ou à la catégorie après avoir ouvert une fiche | garder les seules destinations locales de l’annuaire et le lien canonique de la fiche
 
 2026-12-01 | Codex | codex/qmaps-launch-directory-return | done, tests de recette ciblés | confirmer la visibilité de la catégorie avant de journaliser une décision admin | relire la liste après un reçu absent ou différent, sans rejouer l’action
