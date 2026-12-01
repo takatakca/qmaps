@@ -82,7 +82,9 @@ const AdminSponsored = () => {
   const updateStatus = async (row: Row, status: SponsoredStatus) => {
     if (status === "approved" && !canApproveCampaign(row)) return;
     const { id } = row;
-    if (status === "rejected" && !(notes[id] && notes[id].trim())) {
+    const draftNote = notes[id];
+    const rejectionNote = (draftNote ?? row.admin_note ?? "").trim();
+    if (status === "rejected" && !rejectionNote) {
       toast({
         title: "Note requise",
         description: "Ajoutez une note expliquant le rejet avant de rejeter la campagne.",
@@ -100,7 +102,8 @@ const AdminSponsored = () => {
       reviewed_at: new Date().toISOString(),
       reviewed_by: user?.id ?? null,
     };
-    if (notes[id]) patch.admin_note = notes[id];
+    if (status === "rejected") patch.admin_note = rejectionNote;
+    else if (draftNote) patch.admin_note = draftNote;
     try {
       const { data, error } = await supabase
         .from("sponsored_campaigns")

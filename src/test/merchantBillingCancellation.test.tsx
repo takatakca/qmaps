@@ -34,10 +34,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 
 let host: HTMLDivElement;
 let root: Root;
-async function open(path: string) {
-  host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
+async function render(path: string) {
   await act(async () => {
     root.render(<MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -51,9 +48,17 @@ async function open(path: string) {
   });
 }
 
+async function open(path: string) {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await render(path);
+}
+
 describe("merchant subscription cancellation display", () => {
   beforeEach(() => {
     fixtures.status = "canceled";
+    fixtures.user = { id: "qa-owner" };
     fixtures.invoke.mockReset();
     fixtures.toast.mockReset();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -96,7 +101,9 @@ describe("merchant subscription cancellation display", () => {
     const portal = Array.from(host.querySelectorAll("button")).find(item => item.textContent === "Gérer l'abonnement");
     expect(portal).toBeDefined();
     await act(async () => { portal?.click(); });
-    expect(fixtures.invoke).toHaveBeenCalledWith("create-merchant-billing-portal-session", { body: { business_id: "qa-business" } });
+    expect(fixtures.invoke).toHaveBeenCalledWith("create-merchant-billing-portal-session", {
+      body: { business_id: "qa-business" }, signal: expect.any(AbortSignal),
+    });
     expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({
       title: "Connexion requise", action: expect.objectContaining({ props: expect.objectContaining({ altText: "Se reconnecter" }) }),
     }));
@@ -115,6 +122,84 @@ describe("merchant subscription cancellation display", () => {
       title: "Impossible d'ouvrir le portail", variant: "destructive",
     }));
     expect(portal).toBeEnabled();
+  });
+
+  it("does not start two portal requests before the loading state is rendered", async () => {
+    let finish!: (value: unknown) => void;
+    fixtures.invoke.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await open("/merchant/billing");
+    const portal = [...host.querySelectorAll("button")].find(item => item.textContent === "Gérer l'abonnement");
+    expect(portal).toBeDefined();
+    await act(async () => { portal?.click(); portal?.click(); });
+    const calls = fixtures.invoke.mock.calls.length;
+    await act(async () => { finish({ data: { error: "internal_error" }, error: null }); });
+
+    expect(calls).toBe(1);
+    expect(portal).toBeEnabled();
+  });
+
+  it("does not apply a late portal URL after navigating to support", async () => {
+    let finish!: (value: unknown) => void;
+    fixtures.invoke.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash;
+    try {
+      await open("/merchant/billing");
+      const portal = [...host.querySelectorAll("button")].find(item => item.textContent === "Gérer l'abonnement");
+      expect(portal).toBeDefined();
+      await act(async () => { portal?.click(); });
+      const [, request] = fixtures.invoke.mock.calls[0];
+      const support = host.querySelector<HTMLAnchorElement>('a[href="/support"]');
+      expect(support).toBeDefined();
+      await act(async () => { support?.click(); });
+      expect(host.querySelector("h1")).toHaveTextContent("Centre d’aide QMAPS");
+
+      await act(async () => { finish({ data: { url: "#late-portal-fixture" }, error: null }); });
+
+      expect(window.location.hash).not.toBe("#late-portal-fixture");
+      expect(request.signal?.aborted).toBe(true);
+      expect(host.querySelector("h1")).toHaveTextContent("Centre d’aide QMAPS");
+      expect(fixtures.toast).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it("follows the provider URL while the requested portal is still current", async () => {
+    fixtures.invoke.mockResolvedValue({ data: { url: "#current-portal-fixture" }, error: null });
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash;
+    try {
+      await open("/merchant/billing");
+      const portal = [...host.querySelectorAll("button")].find(item => item.textContent === "Gérer l'abonnement");
+      expect(portal).toBeDefined();
+      await act(async () => { portal?.click(); });
+      expect(window.location.hash).toBe("#current-portal-fixture");
+      expect(fixtures.toast).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it("ignores the prior viewer's portal reply when the billing route stays open", async () => {
+    let finish!: (value: unknown) => void;
+    fixtures.invoke.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const path = "/merchant/billing";
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash;
+    try {
+      await open(path);
+      const portal = [...host.querySelectorAll("button")].find(item => item.textContent === "Gérer l'abonnement");
+      expect(portal).toBeDefined();
+      await act(async () => { portal?.click(); });
+      const [, request] = fixtures.invoke.mock.calls[0];
+      fixtures.user = { id: "qa-second-owner" };
+      await render(path);
+      await act(async () => { finish({ data: { url: "#prior-viewer-portal-fixture" }, error: null }); });
+
+      expect(window.location.hash).not.toBe("#prior-viewer-portal-fixture");
+      expect(request.signal?.aborted).toBe(true);
+      expect(host.querySelector("h1")).toHaveTextContent("Facturation");
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
   });
 
   it("routes the dashboard's inactive subscription back to billing history", async () => {

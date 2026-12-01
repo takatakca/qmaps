@@ -15,10 +15,11 @@ import Seo from "@/components/Seo";
 import { ownedFavoritesUrl } from "@/lib/ownedRoutes";
 
 const Collections = () => {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const [params] = useSearchParams();
   const collectionId=params.get("collection");
-  if(collectionId) return <CollectionContents key={collectionId+(user?.id??"")} id={collectionId} userId={user?.id} />;
+  if (collectionId && loading) return <p role="status" className="p-4">Vérification de la connexion…</p>;
+  if (collectionId) return <CollectionContents key={`${collectionId}:${user?.id ?? "visitor"}`} id={collectionId} userId={user?.id} />;
   return <CollectionIndex key={user?.id ?? "visitor"} />;
 };
 

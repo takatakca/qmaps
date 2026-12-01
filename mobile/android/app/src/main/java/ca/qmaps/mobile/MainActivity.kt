@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private val listingReports = ListingReports()
     private var listingReportDialog: AlertDialog? = null
     private var listingReportChanged: ((ListingReports.Attempt, ListingReportOutcome, PublicPlaceViewer?) -> Unit)? = null
+    private var stopBlockedPublisherObservation: (() -> Unit)? = null
     private sealed interface AccountEntry {
         data object Ordinary : AccountEntry
         data class AwaitingReceipt(val handle: String) : AccountEntry
@@ -56,7 +57,14 @@ class MainActivity : Activity() {
         api = QmapsApi(vault)
         show("Découvrir")
     }
-    override fun onDestroy() { epoch++; listingReportDialog?.dismiss(); worker.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() {
+        epoch++
+        stopBlockedPublisherObservation?.invoke()
+        stopBlockedPublisherObservation = null
+        listingReportDialog?.dismiss()
+        worker.shutdownNow()
+        super.onDestroy()
+    }
     @Deprecated("System compatibility")
     override fun onBackPressed() { if(screen!="Découvrir") show("Découvrir") else super.onBackPressed() }
     private fun label(value:String, size:Float=16f, bold:Boolean=false) = TextView(this).apply {
@@ -74,6 +82,8 @@ class MainActivity : Activity() {
     }
     private fun shell(title:String) {
         epoch++; pending=false; merchantFormChanged=null
+        stopBlockedPublisherObservation?.invoke()
+        stopBlockedPublisherObservation = null
         merchantNewsChanged.clear()
         guestWaitlistChanged = null
         listingReportDialog?.dismiss()
@@ -460,16 +470,85 @@ class MainActivity : Activity() {
     }
     private fun blockedPublishers() {
         shell("Éditeurs bloqués")
-        run({api.request("me/blocked-publishers")}) { result ->
-            val rows=result as JSONArray
-            if (rows.length()==0) content.addView(label("Aucun éditeur bloqué."))
-            for(i in 0 until rows.length()) {
-                val row=rows.getJSONObject(i)
-                content.addView(action("Débloquer · "+row.getString("label")) {
-                    run({api.request("me/blocked-publishers/"+row.getString("id"),"DELETE")}) {blockedPublishers()}
+        val view = BlockedPublisherScreen(vault.viewer())
+        val ticket = epoch
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also(content::addView)
+        var invalid = false
+        lateinit var refresh: () -> Unit
+        lateinit var perform: (BlockedPublisherScreen.Request) -> Unit
+
+        fun mounted() = !isDestroyed && ticket == epoch
+
+        fun hideForNewSession(current: PublicPlaceViewer) {
+            if (!mounted() || invalid) return
+            invalid = true
+            view.forget()
+            list.removeAllViews()
+            status.text = if (current.token == null) "Reconnectez-vous pour consulter les éditeurs bloqués."
+                else "La session a changé. Ouvrez votre compte pour consulter la liste."
+            list.addView(action("Ouvrir mon compte") { show("Compte") })
+        }
+
+        fun renderRows() {
+            if (!mounted() || invalid) return
+            val current = vault.viewer()
+            if (!view.belongsTo(current)) { hideForNewSession(current); return }
+            val rows = view.rowsFor(current) ?: return
+            status.text = ""
+            list.removeAllViews()
+            if (rows.isEmpty()) list.addView(label("Aucun éditeur bloqué."))
+            for (row in rows) {
+                list.addView(action("Débloquer · ${row.label}") {
+                    if (!mounted() || invalid) return@action
+                    val activeViewer = vault.viewer()
+                    if (!view.belongsTo(activeViewer)) { hideForNewSession(activeViewer); return@action }
+                    view.beginDelete(activeViewer, row.id)?.let(perform)
                 })
             }
         }
+
+        perform = { request ->
+            list.removeAllViews()
+            status.text = if (request.deleteId == null) "Chargement de la liste…" else "Déblocage en cours…"
+            worker.submit {
+                val result = api.blockedPublishers(request)
+                runOnUiThread {
+                    if (!mounted() || invalid) return@runOnUiThread
+                    val current = vault.viewer()
+                    if (result == BlockedPublisherResult.ViewerChanged || !view.belongsTo(current)) {
+                        hideForNewSession(current)
+                        return@runOnUiThread
+                    }
+                    if (!view.finish(current, request, result)) return@runOnUiThread
+                    when (result) {
+                        is BlockedPublisherResult.Records -> renderRows()
+                        BlockedPublisherResult.Deleted -> refresh()
+                        BlockedPublisherResult.Unavailable -> {
+                            status.text = if (request.deleteId == null) "Impossible de charger les éditeurs bloqués."
+                                else "Impossible de confirmer le déblocage. Actualisez la liste pour vérifier."
+                            list.addView(action("Actualiser la liste") { refresh() })
+                        }
+                        BlockedPublisherResult.ViewerChanged -> Unit
+                    }
+                }
+            }
+        }
+        refresh = refresh@{
+            if (!mounted() || invalid) return@refresh
+            val current = vault.viewer()
+            if (!view.belongsTo(current)) { hideForNewSession(current); return@refresh }
+            view.beginRead(current)?.let(perform)
+        }
+        stopBlockedPublisherObservation = vault.observeSessionChanges {
+            // Compare after SharedPreferences.apply() and the vault's generation update have both finished.
+            list.post {
+                if (mounted() && !invalid) {
+                    val current = vault.viewer()
+                    if (!view.belongsTo(current)) hideForNewSession(current)
+                }
+            }
+        }
+        refresh()
     }
     private fun finishAccountSignIn(token: String, handle: String) {
         val stored = runCatching { vault.save(token) }.isSuccess

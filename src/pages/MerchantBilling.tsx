@@ -10,7 +10,7 @@
 //   8. Verify a row appears in merchant_billing_events with provider_event_id
 //   9. Open billing portal via "Gérer l'abonnement"
 //  10. Cancel subscription in Stripe portal — verify cancel_at_period_end + status
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CreditCard, Smartphone, Mail, HelpCircle, ExternalLink, Sparkles, ChevronRight, Loader2 } from "lucide-react";
@@ -34,11 +34,21 @@ type BillingHistoryRead = { businessId: string; attempt: number } & (
 );
 
 const MerchantBilling = () => {
+  const { user } = useAuth();
+  return <MerchantBillingForViewer key={user?.id ?? "guest"} userId={user?.id} />;
+};
+
+const MerchantBillingForViewer = ({ userId }: { userId?: string }) => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
-  const { user } = useAuth();
   const [portalLoading, setPortalLoading] = useState(false);
+  const portalRequest = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => () => {
+    portalRequest.current?.abort();
+    portalRequest.current = null;
+  }, []);
 
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [history, setHistory] = useState<BillingHistoryRead | null>(null);
@@ -48,7 +58,7 @@ const MerchantBilling = () => {
 
   useEffect(() => {
     let cancelled = false;
-    if (!user) {
+    if (!userId) {
       setBusinessId(null);
       return;
     }
@@ -56,7 +66,7 @@ const MerchantBilling = () => {
       const { data, error } = await supabase
         .from("businesses")
         .select("id")
-        .eq("owner_user_id", user.id)
+        .eq("owner_user_id", userId)
         .order("name", { ascending: true });
       if (cancelled) return;
       if (error) {
@@ -64,11 +74,11 @@ const MerchantBilling = () => {
         toast({ title: "Erreur de facturation", description: error.message, variant: "destructive" });
         return;
       }
-      const selected = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(user.id));
+      const selected = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(userId));
       setBusinessId(selected?.id ?? null);
     })();
     return () => { cancelled = true; };
-  }, [user?.id]);
+  }, [userId]);
 
   useEffect(() => {
     if (!businessId) return;
@@ -171,16 +181,19 @@ const MerchantBilling = () => {
                 {subscription?.provider_customer_id && (
                   <Button
                     className="w-full justify-between rounded-full"
-                    disabled={portalLoading}
+                    disabled={portalLoading || !businessId}
                     onClick={async () => {
-                      if (portalLoading) return;
+                      if (portalRequest.current || !businessId) return;
+                      const request = new AbortController();
+                      portalRequest.current = request;
                       setPortalLoading(true);
                       try {
                         const { data, error } = await supabase.functions.invoke(
                           "create-merchant-billing-portal-session",
-                          { body: { business_id: businessId } }
+                          { body: { business_id: businessId }, signal: request.signal }
                         );
                         const payload = await readBillingSessionReply(data, error);
+                        if (request.signal.aborted) return;
                         if (payload?.url) {
                           window.location.href = payload.url;
                           return;
@@ -215,13 +228,17 @@ const MerchantBilling = () => {
                           });
                         }
                       } catch {
+                        if (request.signal.aborted) return;
                         toast({
                           title: "Impossible d'ouvrir le portail",
                           description: "Veuillez réessayer plus tard.",
                           variant: "destructive",
                         });
                       } finally {
-                        setPortalLoading(false);
+                        if (portalRequest.current === request) {
+                          portalRequest.current = null;
+                          setPortalLoading(false);
+                        }
                       }
                     }}
                   >

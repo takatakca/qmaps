@@ -3,16 +3,18 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import { classicCollectionKey, classicCollectionSignIn } from "@/lib/clientAuthDestination";
 import BookmarkButton from "./BookmarkButton";
 import BottomNav from "@/components/BottomNav";
 
 export default function CollectionContents({
-  id,
+  id: inputId,
   userId,
 }: {
   id: string;
   userId?: string;
 }) {
+  const id = classicCollectionKey(inputId);
   const saved = id === "saved";
   const key = ["collection-contents", id, userId];
   const cache = useQueryClient();
@@ -20,35 +22,47 @@ export default function CollectionContents({
   const [target, setTarget] = useState("");
   const meta = useQuery({
     queryKey: ["collection-meta", id, userId],
-    enabled: !saved,
-    queryFn: async () => {
-      const { data, error } = await supabase
+    enabled: Boolean(id) && !saved,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!id) throw new Error("Collection invalide");
+      const request = supabase
         .from("collections")
-        .select("name,user_id")
-        .eq("id", id)
-        .single();
+        .select("id,name,user_id,is_public")
+        .eq("id", id);
+      if (!userId) request.eq("is_public", true);
+      const { data, error } = await request.limit(1).abortSignal(signal);
       if (error) throw error;
-      return data;
+      if (!Array.isArray(data) || data.length > 1) throw new Error("Collection non vérifiée");
+      if (data.length === 0) return null;
+      const row = data[0];
+      if (!row || row.id !== id || typeof row.name !== "string" || typeof row.user_id !== "string" || typeof row.is_public !== "boolean") {
+        throw new Error("Collection non vérifiée");
+      }
+      return row.is_public || row.user_id === userId ? row : null;
     },
   });
   const lists = useQuery({
     queryKey: ["my-collection-names", userId],
     enabled: saved && !!userId,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data, error } = await supabase
         .from("collections")
         .select("id,name")
         .eq("user_id", userId)
         .neq("name", "Want to go")
-        .order("name");
+        .order("name")
+        .abortSignal(signal);
       if (error) throw error;
       return data;
     },
   });
   const items = useQuery({
     queryKey: [...key, limit],
-    enabled: !saved || !!userId,
-    queryFn: async () => {
+    enabled: saved ? Boolean(userId) : meta.isSuccess && Boolean(meta.data),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!id) throw new Error("Collection invalide");
       const query = saved
         ? supabase
             .from("bookmarks")
@@ -62,13 +76,16 @@ export default function CollectionContents({
       const { data, error } = await query
         .order("created_at", { ascending: false })
         .order("business_id")
-        .limit(limit + 1);
+        .limit(limit + 1)
+        .abortSignal(signal);
       if (error) throw error;
+      if (!Array.isArray(data)) throw new Error("Contenu non vérifié");
       return data;
     },
   });
   const change = useMutation({
     mutationFn: async (businessId: string) => {
+      if (!id) throw new Error("Collection invalide");
       const table = supabase.from("collection_items");
       const result = saved
         ? await table.upsert(
@@ -91,10 +108,15 @@ export default function CollectionContents({
         Toutes les collections
       </Link>
       <h1 className="font-heading text-xl font-bold">
-        {saved ? "Mes favoris" : meta.data?.name || "Collection"}
+        {saved ? "Mes favoris" : (meta.isSuccess && meta.data?.name) || "Collection"}
       </h1>
-      {saved && !userId ? (
-        <Link to="/auth">Me connecter pour voir mes favoris</Link>
+      {!id ? <p>Collection introuvable ou non accessible.</p> : saved && !userId ? (
+        <Link to={classicCollectionSignIn(id)}>Me connecter pour voir mes favoris</Link>
+      ) : !saved && meta.isSuccess && !meta.data ? (
+        <div className="space-y-2">
+          <p>Collection introuvable ou non accessible.</p>
+          {!userId && <Link to={classicCollectionSignIn(id)} className="text-primary underline">Me connecter pour vérifier l’accès</Link>}
+        </div>
       ) : (
         <>
           {saved && !!lists.data?.length && (
@@ -123,14 +145,14 @@ export default function CollectionContents({
               <Button
                 variant="link"
                 onClick={() => {
-                  void items.refetch();
-                  if (!saved) void meta.refetch();
+                  if (!saved && meta.isError) void meta.refetch();
+                  else void items.refetch();
                 }}
               >
                 Réessayer
               </Button>
             </p>
-          ) : items.isPending ? (
+          ) : (!saved && meta.isPending) || items.isPending ? (
             <p>Chargement…</p>
           ) : !items.data.length ? (
             <p>Aucun commerce enregistré.</p>
