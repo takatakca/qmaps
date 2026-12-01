@@ -49,9 +49,9 @@ describe("publisher terms after an administrator action", () => {
   const version = "2026-11-21";
 
   it.each([
+    { code: 401, message: "Connexion requise" },
     { code: 403, message: "Publication suspendue" },
-    { code: 503, message: "Service indisponible" },
-  ])("does not conceal a current HTTP $code result behind previous acceptance", async ({ code, message }) => {
+  ])("does not conceal a current HTTP $code refusal behind previous acceptance or offer to retry it", async ({ code, message }) => {
     let failed = false;
     const requests = await mount(async (url, options) => {
       if (url !== route || options.method !== "GET") throw new Error("Unexpected publication request");
@@ -66,6 +66,29 @@ describe("publisher terms after an administrator action", () => {
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(message));
     expect(host.querySelector("button")).toBeNull();
     expect(requests()).toEqual([["GET", route], ["GET", route]]);
+  });
+
+  it.each([false, true])("retries only the same terms read after a 503 (prior acceptance: %s)", async previouslyAccepted => {
+    let temporarilyDown = !previouslyAccepted;
+    const requests = await mount(async (url, options) => {
+      if (url !== route || options.method !== "GET") throw new Error("Unexpected publication request");
+      return temporarilyDown ? Response.json({ error: "Service temporairement indisponible" }, { status: 503 })
+        : Response.json({ version, accepted: previouslyAccepted });
+    }, <PublicationTerms userId={account} />);
+    if (previouslyAccepted) {
+      await vi.waitFor(() => expect(cache.getQueryData(key)).toEqual({ version, accepted: true }));
+      expect(host).toBeEmptyDOMElement();
+      temporarilyDown = true;
+      await act(async () => { await cache.invalidateQueries({ queryKey: key, exact: true }); });
+    }
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Service temporairement indisponible"));
+    expect(host).not.toHaveTextContent("J’accepte les conditions de publication");
+
+    temporarilyDown = false;
+    await click("Réessayer les conditions");
+    if (previouslyAccepted) await vi.waitFor(() => expect(host).toBeEmptyDOMElement());
+    else await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
+    expect(requests()).toEqual(Array(previouslyAccepted ? 3 : 2).fill(["GET", route]));
   });
 
   it("still offers acceptance when the current response allows it, then hides the panel after confirmation", async () => {

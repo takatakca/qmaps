@@ -161,3 +161,139 @@ describe("native directory recommendation recovery", () => {
     ]);
   });
 });
+
+const recommendation = { ...visible, id: "f1f81637-5b5d-490b-91bd-f6b069084bd9", name: "Fiche recommandée de recette" };
+const nextAccountRecommendation = { ...visible, id: "b6c50479-02d2-467a-b634-ca48f5d204df", name: "Nouvelle fiche du compte B" };
+const preferencePath = api + "/me/directory-preferences";
+const dismissalPath = preferencePath + "/" + recommendation.id;
+const recordedDismissal = (id: string) => ({ id, city: null, dismissed: true, category_ids: [] });
+
+function dismissalFixture() {
+  let account = "qa-one";
+  let nextAccountOnWrite: string | undefined;
+  let failAfterCommit = false;
+  let pendingWrite: Promise<void> | undefined;
+  const hiddenBy = new Map<string, Set<string>>();
+  const calls: { path: string; method: string; account: string | null; body: unknown }[] = [];
+  const request = vi.fn(async (raw: string, init: RequestInit) => {
+    const url = new URL(raw, "https://qmaps.ca");
+    const method = init.method ?? "GET";
+    const body = init.body === undefined ? null : JSON.parse(String(init.body));
+    calls.push({ path: url.pathname, method, account: url.searchParams.get("account"), body });
+    if (url.pathname === api + "/me") return Response.json({ id: account });
+    if (url.pathname === api + "/me/bookmarks") return Response.json([]);
+    if (url.pathname === api + "/directory") return Response.json({
+      items: url.searchParams.get("account") === "qa-two" ? [recommendation, nextAccountRecommendation] : [recommendation],
+      next: null,
+    });
+    if (url.pathname === preferencePath && method === "GET") {
+      if (url.searchParams.get("account") !== account) return Response.json({ error: "Session modifiée" }, { status: 409 });
+      return Response.json([...hiddenBy.get(account) ?? []].map(recordedDismissal));
+    }
+    if (url.pathname === dismissalPath && method === "PUT") {
+      if (nextAccountOnWrite) { account = nextAccountOnWrite; nextAccountOnWrite = undefined; }
+      if (body.accountId !== account) return Response.json({ error: "Session modifiée" }, { status: 409 });
+      const writer = account;
+      await pendingWrite;
+      const dismissed = hiddenBy.get(writer) ?? new Set<string>();
+      hiddenBy.set(writer, dismissed.add(recommendation.id));
+      return failAfterCommit ? busy() : new Response(null, { status: 204 });
+    }
+    throw new Error("Requête de retrait inattendue");
+  });
+  vi.stubGlobal("fetch", request);
+  return {
+    calls,
+    writes: () => calls.filter(call => call.method === "PUT"),
+    changeAccount: () => { account = "qa-two"; },
+    switchWhenWriting: () => { nextAccountOnWrite = "qa-two"; },
+    loseReceipt: () => { failAfterCommit = true; },
+    pauseReceipt: () => {
+      let finish!: () => void;
+      pendingWrite = new Promise(resolve => { finish = resolve; });
+      return () => act(async () => finish());
+    },
+  };
+}
+
+const withdrawalControls = () => [...host.querySelectorAll("button")].filter(button =>
+  button.textContent?.trim() === "Pas intéressé" &&
+  button.parentElement?.parentElement?.textContent?.includes(recommendation.name),
+);
+const appearances = () => [...host.querySelectorAll("p")].filter(node => node.textContent === recommendation.name);
+const clickWithdrawal = (control: HTMLButtonElement) => act(async () => { control.click(); });
+
+describe("native directory recommendation withdrawal receipts", () => {
+  it("rechecks a stale withdrawer before writing and waits for a deliberate click in the new account", async () => {
+    const fixture = dismissalFixture();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    const staleControl = withdrawalControls()[0];
+    const mark = fixture.calls.length;
+    fixture.changeAccount();
+    await clickWithdrawal(staleControl);
+
+    expect(fixture.writes()).toEqual([]);
+    await until(() => expect(host).toHaveTextContent(nextAccountRecommendation.name));
+    expect(fixture.calls.slice(mark).some(call => call.path === api + "/me" && call.method === "GET")).toBe(true);
+    expect(fixture.calls.slice(mark).some(call => call.path === preferencePath && call.account === "qa-two")).toBe(true);
+    expect(appearances()).toHaveLength(2);
+
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(appearances()).toHaveLength(0));
+    expect(fixture.writes().map(call => call.body)).toEqual([{ action: "dismiss", accountId: "qa-two" }]);
+    expect(host).toHaveTextContent(nextAccountRecommendation.name);
+  });
+
+  it("reads the persisted dismissal in the same account when the commit loses its receipt, without replay", async () => {
+    const fixture = dismissalFixture();
+    fixture.loseReceipt();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(appearances()).toHaveLength(0));
+
+    const write = fixture.writes()[0];
+    expect(fixture.writes()).toHaveLength(1);
+    expect(write.body).toEqual({ action: "dismiss", accountId: "qa-one" });
+    expect(fixture.calls.slice(fixture.calls.indexOf(write) + 1)).toContainEqual(expect.objectContaining({
+      path: preferencePath, method: "GET", account: "qa-one",
+    }));
+  });
+
+  it("uses one in-flight write for the same listing across both recommendation rails", async () => {
+    const fixture = dismissalFixture();
+    const finish = fixture.pauseReceipt();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    const [first, second] = withdrawalControls();
+    await clickWithdrawal(first);
+    await until(() => expect(fixture.writes()).toHaveLength(1));
+    await clickWithdrawal(second);
+    const heldWrites = fixture.writes().length;
+    await finish();
+    expect(heldWrites).toBe(1);
+    await until(() => expect(appearances()).toHaveLength(0));
+    expect(fixture.writes()).toHaveLength(1);
+    const write = fixture.writes()[0];
+    expect(fixture.calls.slice(fixture.calls.indexOf(write) + 1)).toContainEqual(expect.objectContaining({
+      path: preferencePath, method: "GET", account: "qa-one",
+    }));
+  });
+
+  it("recovers a 409 after the account read without repeating the withdrawal in the new account", async () => {
+    const fixture = dismissalFixture();
+    fixture.switchWhenWriting();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    const mark = fixture.calls.length;
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(host).toHaveTextContent(nextAccountRecommendation.name));
+    const write = fixture.writes()[0];
+    expect(fixture.writes().map(call => call.body)).toEqual([{ action: "dismiss", accountId: "qa-one" }]);
+    const index = fixture.calls.indexOf(write);
+    expect(fixture.calls.slice(mark, index).some(call => call.path === api + "/me")).toBe(true);
+    expect(fixture.calls.slice(index + 1).some(call => call.path === api + "/me")).toBe(true);
+    expect(appearances()).toHaveLength(2);
+  });
+});

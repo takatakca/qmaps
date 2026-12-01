@@ -1,14 +1,14 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import BusinessCard from "@/components/BusinessCard";
 import { Button } from "@/components/ui/button";
 import { mapBusinessToCard, type BusinessCardSource } from "@/lib/business";
 import { formatRecommendationReasons, type RecommendationReasonCode } from "@/lib/recommendations";
-import { useDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
+import { currentDirectoryAccount, directoryAccountKey, useDirectoryAccount } from "@/hooks/useDirectoryAccount";
+import { directoryPreferenceKey, readDirectoryPreferences } from "@/hooks/useRecommendedBusinesses";
 import { useToast } from "@/hooks/use-toast";
-import { ownedApi } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 interface RecommendationItem {
   business: BusinessCardSource;
@@ -28,21 +28,64 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
   const account = useDirectoryAccount();
   const cache = useQueryClient();
   const { toast } = useToast();
-  const [dismissed, setDismissed] = useState<Record<string, string[]>>({});
-  const scope = account.data ?? "guest";
-  const visible = items.filter(item => !dismissed[scope]?.includes(item.business.id));
+  const [guestDismissed, setGuestDismissed] = useState<string[]>([]);
+  const mutationKey = ["qmaps-recommendation-dismiss", account.data] as const;
+  const pending = useIsMutating({ mutationKey, exact: true }) > 0;
+
+  const verifyAccount = async (expectedAccount: string) => {
+    if (cache.getQueryData(directoryAccountKey) !== expectedAccount) return false;
+    const current = await currentDirectoryAccount();
+    if (cache.getQueryData(directoryAccountKey) !== expectedAccount) return false;
+    if (current === expectedAccount) return true;
+    cache.setQueryData(directoryAccountKey, current);
+    return false;
+  };
+
+  const withdraw = useMutation({
+    mutationKey,
+    retry: false,
+    mutationFn: async ({ accountId, id }: { accountId: string; id: string }) => {
+      if (!await verifyAccount(accountId)) return;
+      const key = [...directoryPreferenceKey, accountId] as const;
+      try {
+        await ownedApi("me/directory-preferences/" + encodeURIComponent(id), "PUT", { action: "dismiss", accountId });
+      } catch (error) {
+        // Do not replay a write. If the session changed, start the new account's reads instead.
+        if (error instanceof QmapsRequestError && (error.status === 401 || error.status === 409)
+            && !await verifyAccount(accountId)) return;
+      }
+      if (cache.getQueryData(directoryAccountKey) !== accountId) return;
+      await cache.cancelQueries({ queryKey: key, exact: true });
+      try {
+        // This read is the confirmation, even if the response to the write was lost.
+        const preferences = await cache.fetchQuery({
+          queryKey: key, queryFn: ({ signal }) => readDirectoryPreferences(accountId, signal), staleTime: 0, retry: false,
+        });
+        if (!preferences.some(item => item.id === id && item.dismissed)) throw new Error("Retrait non confirmé");
+      } catch (error) {
+        if (error instanceof QmapsRequestError && (error.status === 401 || error.status === 409)
+            && !await verifyAccount(accountId)) return;
+        throw error;
+      }
+    },
+    onError: (_error, { accountId }) => {
+      if (cache.getQueryData(directoryAccountKey) === accountId) toast({
+        title: "Retrait non confirmé",
+        description: "Vérifiez les recommandations avant de réessayer.",
+        variant: "destructive",
+      });
+    },
+  });
+  const visible = items.filter(item => account.data || !guestDismissed.includes(item.business.id));
   if (!loading && !onRetry && visible.length === 0) return null;
 
-  async function dismiss(id: string) {
-    setDismissed(previous => ({ ...previous, [scope]: [...(previous[scope] ?? []), id] }));
-    if (!account.data) return;
-    try {
-      await ownedApi("me/directory-preferences/" + id, "PUT", { action: "dismiss", accountId: account.data });
-      await cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, account.data] });
-    } catch {
-      setDismissed(previous => ({ ...previous, [scope]: previous[scope].filter(item => item !== id) }));
-      toast({ title: "Impossible de retirer cette recommandation. Réessayez.", variant: "destructive" });
+  function dismiss(id: string) {
+    if (!account.isSuccess || cache.isMutating({ mutationKey, exact: true })) return;
+    if (!account.data) {
+      setGuestDismissed(previous => previous.includes(id) ? previous : [...previous, id]);
+      return;
     }
+    withdraw.mutate({ accountId: account.data, id });
   }
 
   return (
@@ -64,7 +107,8 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
                   {formatRecommendationReasons(item.reasonCodes)}
                 </span>
               )}
-              <button type="button" onClick={() => void dismiss(item.business.id)}
+              <button type="button" disabled={!account.isSuccess || pending} aria-busy={pending || undefined}
+                onClick={() => dismiss(item.business.id)}
                 className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground p-1">
                 <X size={12} />
                 Pas intéressé

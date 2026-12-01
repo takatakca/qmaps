@@ -31,10 +31,18 @@ export function PublicationTerms({ userId }: { userId: string }) {
   }
   // A failed refetch can keep previously accepted data in the cache.
   if (query.isPending || (query.isSuccess && query.data.accepted)) return null;
+  const readStatus = query.error instanceof QmapsRequestError ? query.error.status : null;
+  const retryableRead = readStatus === null || readStatus === 408 || readStatus === 429 || readStatus >= 500;
   return (
     <section className="space-y-2 rounded-lg border p-4">
       {query.error ? (
-        <p role="alert">{query.error.message}</p>
+        <>
+          <p role="alert">{query.error.message}</p>
+          {retryableRead && <Button type="button" variant="outline" disabled={query.isFetching || busy}
+            onClick={() => void query.refetch()}>
+            Réessayer les conditions
+          </Button>}
+        </>
       ) : (
         <>
           <a

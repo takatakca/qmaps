@@ -9,6 +9,17 @@ type Preference = { id: string; city: string | null; dismissed: boolean; categor
 export const directoryCandidateKey = ["qmaps-recommendation-candidates"] as const;
 export const directoryPreferenceKey = ["qmaps-directory-preferences"] as const;
 
+export async function readDirectoryPreferences(accountId: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ account: accountId });
+  const data = await ownedApi<Preference[]>("me/directory-preferences?" + params, "GET", undefined, signal);
+  if (!Array.isArray(data) || data.some(row => typeof row?.id !== "string"
+      || typeof row.dismissed !== "boolean" || !(row.city === null || typeof row.city === "string")
+      || !Array.isArray(row.category_ids) || row.category_ids.some(id => typeof id !== "string"))) {
+    throw new Error("Réponse des préférences invalide.");
+  }
+  return data;
+}
+
 function mostFrequent(values: string[], limit: number) {
   const counts = new Map<string, number>();
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
@@ -34,16 +45,7 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
   });
   const preferences = useQuery({
     queryKey: [...directoryPreferenceKey, account.data],
-    queryFn: async ({ signal }) => {
-      const params = new URLSearchParams({ account: account.data ?? "" });
-      const data = await ownedApi<Preference[]>("me/directory-preferences?" + params, "GET", undefined, signal);
-      if (!Array.isArray(data) || data.some(row => typeof row?.id !== "string"
-          || typeof row.dismissed !== "boolean" || !(row.city === null || typeof row.city === "string")
-          || !Array.isArray(row.category_ids) || row.category_ids.some(id => typeof id !== "string"))) {
-        throw new Error("Réponse des préférences invalide.");
-      }
-      return data;
-    },
+    queryFn: ({ signal }) => readDirectoryPreferences(account.data ?? "", signal),
     enabled: !!account.data,
     retry: false,
   });
