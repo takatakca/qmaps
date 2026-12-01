@@ -250,12 +250,8 @@ struct PlaceView: View {
             if detail != nil && !stories.isEmpty {
                 Section("Actualités") { ForEach(stories) { s in VStack(alignment: .leading) { Text(s.title).font(.headline); Text(s.body) } } }
             }
-            if detail != nil && settings?.waitlist == true {
-                Section("Liste d’attente") {
-                    TextField("Nom pour l’accueil", text: $guest)
-                    Stepper("Personnes · " + String(party), value: $party, in: 1...30)
-                    Button("Joindre la liste d’attente") { Task { await change("waitlist", method: "POST", payload: ["name":guest,"party_size":party]) } }.disabled(working || guest.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
+            if detail != nil && (settings?.waitlist == true || session.waitlistPhase(place.id) != nil) {
+                Section("Liste d’attente") { waitlistForm }
             }
             if !message.isEmpty { Text(message).accessibilityLabel(message) }
         }.confirmationDialog("Masquer les fiches de cet éditeur?", isPresented:$blockConfirmation) {
@@ -264,6 +260,31 @@ struct PlaceView: View {
             } }
         }.navigationTitle("Fiche du commerce").task { await loadDetail() }
     }
+    @ViewBuilder private var waitlistForm: some View {
+        let phase = session.waitlistPhase(place.id)
+        let blocked = phase?.blocksSubmission == true
+        let draft = GuestWaitlistDraft(name: guest, partySize: party)
+        Group {
+            TextField("Nom pour l’accueil", text: $guest)
+            Stepper("Personnes · " + String(party), value: $party, in: 1...30)
+        }.disabled(blocked)
+        if !blocked && settings?.waitlist == true {
+            Button("Joindre la liste d’attente") {
+                let viewer = session.publicPlaceViewer
+                guard viewer.token != nil else { message = "Connectez-vous dans Compte."; return }
+                guard loadedDetail?.viewer == viewer else { return }
+                let submitted = GuestWaitlistDraft(name: guest, partySize: party)
+                Task { await session.joinWaitlist(place.id, viewer: viewer, draft: submitted) }
+            }.disabled(!draft.complete)
+        }
+        if case .sending = phase { ProgressView() }
+        if case .outcome(_, .confirmed) = phase { Text("Demande envoyée. En attente du commerce.") }
+        if case .outcome(_, .unconfirmed) = phase {
+            Text("Votre demande est peut-être déjà enregistrée. Vérifiez auprès du commerce pour éviter un doublon.")
+        }
+        if case .outcome(_, .rejected(let reason)) = phase { Text(reason) }
+    }
+
     @MainActor private func loadDetail() async {
         var loadedViewer: PublicPlaceViewer?
         do {
@@ -273,6 +294,10 @@ struct PlaceView: View {
             stories = []
             settings = nil
             loadedDetail = result
+            if let draft = session.waitlistPhase(place.id)?.draft {
+                guest = draft.name
+                party = draft.partySize
+            }
             let newStories: [Story] = try await session.request("places/" + place.id + "/posts")
             guard result.viewer == session.publicPlaceViewer, !Task.isCancelled else { return }
             stories = newStories

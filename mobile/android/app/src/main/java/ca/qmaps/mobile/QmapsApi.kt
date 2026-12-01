@@ -90,13 +90,13 @@ class QmapsApi(private val vault: SessionVault) {
 
     fun createMerchantPlace(draft: MerchantPlaceDraft, viewer: PublicPlaceViewer): MerchantPlaceOutcome =
         submitMerchantPlace(viewer, vault::viewer) { bearer ->
-            classifyMerchantPlaceReply(draft, merchantPostReply("places", bearer, draft.payload()))
+            classifyMerchantPlaceReply(draft, strictPostReply("places", bearer, draft.payload()))
         }
 
     fun publishMerchantNews(placeId: String, draft: MerchantNewsDraft, viewer: PublicPlaceViewer): MerchantNewsOutcome =
         submitMerchantNews(viewer, vault::viewer) { bearer ->
             check(isCanonicalMerchantId(placeId))
-            classifyMerchantNewsReply(draft, merchantPostReply("places/$placeId/posts", bearer, draft.payload()))
+            classifyMerchantNewsReply(draft, strictPostReply("places/$placeId/posts", bearer, draft.payload()))
         }
 
     fun merchantNewsFeed(placeId: String, viewer: PublicPlaceViewer): List<MerchantNewsPost> {
@@ -107,7 +107,12 @@ class QmapsApi(private val vault: SessionVault) {
         }
     }
 
-    private fun merchantPostReply(path: String, bearer: String, payload: JSONObject): MerchantWriteReply =
+    fun joinGuestWaitlist(placeId: String, draft: GuestWaitlistDraft, viewer: PublicPlaceViewer): GuestWaitlistOutcome =
+        submitGuestWaitlist(placeId, draft, viewer, vault::viewer) { path, bearer, placedDraft ->
+            classifyGuestWaitlistReply(strictPostReply(path, bearer, placedDraft.payload()))
+        }
+
+    private fun strictPostReply(path: String, bearer: String, payload: JSONObject): MerchantWriteReply =
         withResponse(path, bearer, "POST", payload, streamBody = true) { conn ->
             val status = conn.responseCode
             val response = when (status) {

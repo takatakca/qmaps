@@ -46,7 +46,7 @@ enum Vault {
     }
 }
 
-private final class NoMerchantRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class NoNativeRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -56,11 +56,15 @@ private final class NoMerchantRedirect: NSObject, URLSessionTaskDelegate, @unche
 @MainActor
 final class Session: ObservableObject {
     @Published private(set) var token = Vault.read()
+    @Published private var waitlist = GuestWaitlistTracker()
     private var revision: UInt64 = 0
     var publicPlaceViewer: PublicPlaceViewer { PublicPlaceViewer(token: token, revision: revision) }
     func apply(_ next: String?) throws {
         try Vault.store(next)
-        if next != token { revision &+= 1 }
+        if next != token {
+            revision &+= 1
+            waitlist = GuestWaitlistTracker()
+        }
         token = next
     }
     func publicPlace(_ id: String) async throws -> PublicPlaceReadResult<Place> {
@@ -89,7 +93,7 @@ final class Session: ObservableObject {
             request.httpMethod = "GET"
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession.shared.data(for: request, delegate: NoMerchantRedirect())
+            let (data, response) = try await URLSession.shared.data(for: request, delegate: NoNativeRedirect())
             guard let http = response as? HTTPURLResponse else { throw APIError.failed("Réponse invalide") }
             return (http.statusCode, http.value(forHTTPHeaderField: "Content-Type"), data)
         }
@@ -100,16 +104,33 @@ final class Session: ObservableObject {
     ) async -> MerchantWriteResponse<Receipt> {
         await submitMerchantWrite(viewer: viewer, currentViewer: { self.publicPlaceViewer },
                                   clearSession: { try self.apply(nil) }) { token in
-            var request = URLRequest(url: URL(string: "https://qmaps.ca/api/v1/" + path)!, timeoutInterval: 18)
-            request.httpMethod = "POST"
-            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.httpBody = try JSONEncoder().encode(body)
-            let (data, response) = try await URLSession.shared.data(for: request, delegate: NoMerchantRedirect())
-            guard let http = response as? HTTPURLResponse else { return .unconfirmed }
-            return decode(http.statusCode, http.value(forHTTPHeaderField: "Content-Type"), data)
+            let reply = try await self.postOnce(path, token: token, body: body)
+            return decode(reply.status, reply.mime, reply.data)
         }
+    }
+    func waitlistPhase(_ placeID: String) -> GuestWaitlistTracker.Phase? {
+        waitlist.phase(placeID, viewer: publicPlaceViewer)
+    }
+    func joinWaitlist(_ placeID: String, viewer: PublicPlaceViewer, draft: GuestWaitlistDraft) async {
+        guard publicPlaceViewer == viewer, let attempt = waitlist.begin(placeID, viewer: viewer, draft: draft) else { return }
+        let outcome = await submitGuestWaitlist(viewer: attempt.viewer, currentViewer: { self.publicPlaceViewer },
+                                                clearSession: { try self.apply(nil) }) { token in
+            let reply = try await self.postOnce("places/" + attempt.placeID + "/waitlist", token: token, body: attempt.draft)
+            return GuestWaitlistOutcome.read(status: reply.status, contentType: reply.mime, data: reply.data)
+        }
+        waitlist.finish(attempt, viewer: publicPlaceViewer, outcome: outcome)
+    }
+    private func postOnce<Payload: Encodable>(_ path: String, token: String, body: Payload) async throws
+    -> (status: Int, mime: String?, data: Data) {
+        var request = URLRequest(url: URL(string: "https://qmaps.ca/api/v1/" + path)!, timeoutInterval: 18)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await URLSession.shared.data(for: request, delegate: NoNativeRedirect())
+        guard let http = response as? HTTPURLResponse else { throw APIError.failed("Réponse invalide") }
+        return (http.statusCode, http.value(forHTTPHeaderField: "Content-Type"), data)
     }
     func directoryPage(_ filters: DirectoryFilters, after: String?) async throws -> DirectoryReply {
         let viewer = token

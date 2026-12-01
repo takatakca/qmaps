@@ -33,6 +33,7 @@ class JourneyInstrumentation : Instrumentation() {
             verifyAccountReceipt()
             verifyMerchantPlaceCreation()
             verifyMerchantNewsPublication()
+            verifyGuestWaitlist()
             verifyDirectoryPages()
             verifyPublicPlaceRead()
             val launch = Intent(targetContext, MainActivity::class.java)

@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-native-waitlist-confirmation | done, recettes Swift/Kotlin et PostgreSQL isolé | confirmer l’inscription native avec un reçu 201 en attente | garder la saisie sans renvoyer la demande et vérifier la CI native sans publication en boutique
+
 2026-12-01 | Codex | codex/qmaps-launch-actions-next | done, 1 251 tests sur la suite complète | ouvrir le formulaire pro depuis l’adresse d’inscription | conserver la connexion distincte sans créer de compte
 
 2026-12-01 | Codex | codex/qmaps-launch-actions-next | done, 1 251 tests sur la suite complète | proposer un itinéraire pour le point officiel de la fiche QMAPS | vérifier le lien sur une fiche publique sans appeler Google
