@@ -26,7 +26,7 @@ import { exampleListingTitle } from "@/lib/exampleListing";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
   ownedAccountUrl, ownedListingManageUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
-  wantsOwnedListingManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup,
+  wantsOwnedListingManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
   ownedApi,
@@ -589,8 +589,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     </div>
   );
 }
-function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry }: {
-  user: QmapsUser; placeId: string; reviewEntry: boolean; claimEntry: boolean; photoEntry: boolean;
+function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry, waitlistEntry }: {
+  user: QmapsUser; placeId: string; reviewEntry: boolean; claimEntry: boolean; photoEntry: boolean; waitlistEntry: boolean;
 }) {
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
@@ -605,6 +605,23 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry 
       <Link className="underline" to="/compte">Retour au catalogue</Link>
     </div>
   );
+  if (waitlistEntry) {
+    const listing = place.data;
+    const exact = listing && nativePlaceId(listing.id) === placeId && typeof listing.name === "string";
+    const example = exact && exampleListingTitle(listing);
+    return <section className="space-y-4" aria-labelledby="waitlist-entry-title">
+      <h2 id="waitlist-entry-title" className="text-2xl font-bold">Liste d’attente du commerce</h2>
+      {!exact ? <p role="alert">Impossible de vérifier la fiche de la liste d’attente.</p> : (
+        <>
+          <p className="font-medium">{example || listing.name}</p>
+          {example ? <p>Une fiche d’exemple n’accepte pas de demandes.</p> : (
+            <OwnedWaitlistAvailability key={`${user.id}:${placeId}`} place={placeId} viewer={user.id} showDisabled />
+          )}
+        </>
+      )}
+      <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+    </section>;
+  }
   if (claimEntry) return exampleListingTitle(place.data) ? (
     <section className="space-y-2">
       <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
@@ -657,6 +674,7 @@ export default function OwnedWorkspace() {
     params.getAll("fiche").length === 1 && wantsOwnedListingManagement(params);
   const claimEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedClaim(params);
   const photoEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedPhoto(params);
+  const waitlistEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedWaitlist(params);
   const reviewEntry = pathname === ownedAccountUrl && !claimEntry && !managementEntry && wantsOwnedReview(params);
   const loginEntryMode = pathname === ownedAccountUrl && !placeId && !merchantEntry && !favoritesEntry && !reviewEntry && wantsOwnedSignup(params)
     ? "register" : "login";
@@ -770,6 +788,7 @@ export default function OwnedWorkspace() {
             {managementEntry && <p>Connectez-vous avec le compte QMAPS qui gère cette fiche.</p>}
             {reviewEntry && <p>Connectez-vous ou créez un compte QMAPS pour écrire un avis sur un commerce.</p>}
             {photoEntry && <p>Connectez-vous ou créez un compte QMAPS pour ajouter une photo à cette fiche.</p>}
+            {waitlistEntry && <p>Connectez-vous à votre compte QMAPS pour rejoindre la liste d’attente de cette fiche.</p>}
             {claimEntry && <p>Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche.</p>}
             <OwnedLogin key={loginEntryMode} initialMode={loginEntryMode} onReady={() => void refresh()} />
           </>
@@ -783,11 +802,11 @@ export default function OwnedWorkspace() {
           )
         ) : (
           <>
-            {!claimEntry && <PublicationTerms key={user.id} userId={user.id} />}
+            {!claimEntry && !waitlistEntry && <PublicationTerms key={user.id} userId={user.id} />}
             {placeId
               ? managementEntry
                 ? <ManagedMarketplace key={user.id + ":" + placeId} user={user} placeId={placeId} />
-                : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry} claimEntry={claimEntry} photoEntry={photoEntry} />
+                : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry} claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry} />
               : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
           </>
         )}

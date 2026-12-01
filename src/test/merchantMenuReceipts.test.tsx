@@ -23,6 +23,7 @@ const originalItem = {
 let items: typeof originalItem[];
 let writes: { method: string; url: URL; returned: boolean; priceCents?: number | null }[];
 let applyWrite: boolean;
+let uploadPending: Promise<Response> | undefined;
 let host: HTMLDivElement;
 let root: Root;
 
@@ -33,6 +34,7 @@ beforeEach(() => {
   items = [{ ...originalItem }];
   writes = [];
   applyWrite = false;
+  uploadPending = undefined;
   saveMerchantBusinessId(fake.owner.id, "selected-shop");
   host = document.createElement("div");
   document.body.append(host);
@@ -42,6 +44,10 @@ beforeEach(() => {
     const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
       status, headers: { "content-type": "application/json" },
     });
+    if (url.pathname.startsWith("/storage/v1/object/photos/businesses/selected-shop/menu/")) {
+      expect(options.method).toBe("POST");
+      return uploadPending ?? json({ Key: "photos/menu-photo.png" });
+    }
     if (url.pathname === "/rest/v1/businesses") {
       expect(url.searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
       return json([
@@ -215,4 +221,48 @@ it.each(["1.005", "1e2", "21474836,48"])("rejects the invalid CAD price %s befor
   expect(priceField()).toHaveValue(text);
   expect(priceField()).toHaveAttribute("aria-invalid", "true");
   expect(document.querySelector("[role=alert]")).toHaveTextContent("au plus deux décimales");
+});
+
+async function startDelayedUpload() {
+  let finishUpload!: (response: Response) => void;
+  uploadPending = new Promise(resolve => { finishUpload = resolve; });
+  const field = document.querySelector<HTMLInputElement>('[role="dialog"] input[type="file"]')!;
+  const file = new File(["recette"], "illustration.png", { type: "image/png" });
+  Object.defineProperty(field, "files", { configurable: true, value: [file] });
+  await act(async () => field.dispatchEvent(new Event("change", { bubbles: true })));
+  expect(button("Téléverser")).toBeDisabled();
+  return async () => act(async () => finishUpload(Response.json({ Key: "photos/menu-photo.png" })));
+}
+
+it("keeps the latest name and price when the menu image upload finishes", async () => {
+  await open();
+  await click("Modifier");
+  const finish = await startDelayedUpload();
+  const couldSavePrematurely = !button("Sauvegarder")?.disabled;
+  await enterName("Article modifié pendant le téléversement");
+  await enterPrice("23,50");
+  await finish();
+
+  expect(nameField()).toHaveValue("Article modifié pendant le téléversement");
+  expect(priceField()).toHaveValue("23,50");
+  const url = document.querySelector<HTMLInputElement>('[placeholder*="collez une URL"]')?.value;
+  expect(url).toMatch(/^https:\/\/test\.invalid\/storage\/v1\/object\/public\/photos\/businesses\/selected-shop\/menu\//);
+  expect(couldSavePrematurely).toBe(false);
+  expect(button("Sauvegarder")).toBeEnabled();
+  expect(writes).toHaveLength(0);
+});
+
+it("does not revive a cancelled article or place its photo in the next draft", async () => {
+  await open();
+  await click("Modifier");
+  const finish = await startDelayedUpload();
+  await click("Annuler");
+  await click("Ajouter");
+  await enterName("Prochain article");
+  await finish();
+
+  expect(document.querySelector('[role="dialog"]')).toHaveTextContent("Nouvel article");
+  expect(nameField()).toHaveValue("Prochain article");
+  expect(document.querySelector('[placeholder*="collez une URL"]')).toHaveValue("");
+  expect(writes).toHaveLength(0);
 });

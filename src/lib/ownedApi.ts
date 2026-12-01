@@ -71,7 +71,7 @@ export async function loadPublicPlace(id: string, signal: AbortSignal): Promise<
 
 export async function loadPublicPlaceSection<T>(
   id: string,
-  section: "photos" | "reviews" | "posts",
+  section: "photos" | "reviews" | "posts" | "guest-settings",
   credentials: BrowserReadCredentials,
   signal: AbortSignal,
   offset?: number,

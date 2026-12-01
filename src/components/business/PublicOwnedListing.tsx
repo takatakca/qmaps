@@ -5,6 +5,7 @@ import BottomNav from "@/components/BottomNav";
 import Seo from "@/components/Seo";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedReviews from "@/components/account/OwnedReviews";
+import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
 import PublicPlacePosts from "@/components/business/PublicPlacePosts";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
@@ -88,6 +89,8 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
     <div className="flex flex-wrap gap-2">
       {!exampleTitle && <Button asChild><Link to={ownedListingReviewUrl(id)}>Écrire un avis</Link></Button>}
       {!exampleTitle && <Button asChild variant="outline"><Link to={ownedListingPhotoUrl(id)}>Ajouter une photo</Link></Button>}
+      {!exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id.toLowerCase() &&
+        <OwnedWaitlistAvailability place={place.id} publicCredentials={result.credentials} />}
       <Button asChild variant={exampleTitle ? "default" : "outline"}><Link to={"/compte?fiche=" + id}>Ouvrir cette fiche dans mon compte</Link></Button>
     </div>
     {!exampleTitle && place.claimable === true && <section className="space-y-2 rounded-lg border p-4" aria-label="Gestion de la fiche">

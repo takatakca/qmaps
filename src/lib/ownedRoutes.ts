@@ -4,6 +4,7 @@ const merchantTab = "commerces";
 const favoritesTab = "favoris";
 const reviewIntent = "avis";
 const photoIntent = "photo";
+const waitlistIntent = "attente";
 const claimIntent = "revendication";
 const managementIntent = "gestion";
 
@@ -27,6 +28,15 @@ export function ownedListingPhotoUrl(id: string) {
 
 export function wantsOwnedPhoto(params: URLSearchParams) {
   return params.getAll("onglet").length === 1 && params.get("onglet") === photoIntent &&
+    params.getAll("fiche").length === 1 && !params.has("mode");
+}
+
+export function ownedListingWaitlistUrl(id: string) {
+  return ownedAccountUrl + "?" + new URLSearchParams({ onglet: waitlistIntent, fiche: id });
+}
+
+export function wantsOwnedWaitlist(params: URLSearchParams) {
+  return params.getAll("onglet").length === 1 && params.get("onglet") === waitlistIntent &&
     params.getAll("fiche").length === 1 && !params.has("mode");
 }
 
