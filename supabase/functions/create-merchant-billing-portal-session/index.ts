@@ -59,11 +59,12 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { data: biz } = await supabase
+    const { data: biz, error: bizErr } = await supabase
       .from("businesses")
       .select("id, owner_user_id")
       .eq("id", businessId)
       .maybeSingle();
+    if (bizErr) throw new Error("Unable to verify business ownership");
     if (!biz || biz.owner_user_id !== userId) {
       return new Response(JSON.stringify({ error: "forbidden" }), {
         status: 403,

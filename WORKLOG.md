@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-deletion-and-launch-receipts | 135 tests ciblés réussis | reprendre la fermeture de compte après connexion et confirmer un reçu exact | conserver le brouillon et relire une écriture incertaine sans la rejouer
+
+2026-12-01 | Codex | codex/qmaps-deletion-and-launch-receipts | 135 tests ciblés réussis | ne pas conserver l’ancien repère après le déménagement d’une fiche marchande | vérifier le retrait du point et préserver le point pour un ajout de local seul
+
+2026-12-01 | Codex | codex/qmaps-deletion-and-launch-receipts | 135 tests ciblés réussis | lire le total des catégories et distinguer l’indisponibilité d’un vrai zéro | relancer seulement les lectures admin
+
+2026-12-01 | Codex | codex/qmaps-deletion-and-launch-receipts | 135 tests ciblés réussis | distinguer panne de lecture et refus dans Checkout et portail | n’ouvrir aucune session Stripe sans propriété vérifiée
+
 2026-12-01 | Codex | codex/qmaps-served-pwa-manifest | 41 tests ciblés réussis et build vérifié | servir le manifeste PWA JSON et garder l’ancien chemin | vérifier Content-Type, lien HTML et alias sur les deux domaines
 
 2026-12-01 | Codex | codex/qmaps-confirm-profile-and-launch | 145 tests ciblés réussis | confirmer la sauvegarde du nom sous le bon compte | préserver la saisie et relire une écriture incertaine sans la rejouer
