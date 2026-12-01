@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
@@ -87,7 +88,47 @@ class QmapsApi(private val vault: SessionVault) {
             requestForViewer(path, authorization) as JSONObject
         }
 
-    fun requestForViewer(path: String, viewer: String?, method: String = "GET", payload: JSONObject? = null): Any {
+    fun createMerchantPlace(draft: MerchantPlaceDraft, viewer: PublicPlaceViewer): MerchantPlaceOutcome =
+        submitMerchantPlace(viewer, vault::viewer) { bearer ->
+            withResponse("places", bearer, "POST", draft.payload(), streamBody = true) { conn ->
+                val status = conn.responseCode
+                val response = when (status) {
+                    201 -> conn.inputStream
+                    in 400..499 -> conn.errorStream
+                    else -> null
+                }
+                val body = response?.let { input ->
+                    InputStreamReader(input, Charsets.UTF_8.newDecoder()).use { reader ->
+                        val chars = CharArray(8193)
+                        var length = 0
+                        while (length < chars.size) {
+                            val next = reader.read(chars, length, chars.size - length)
+                            if (next < 0) break
+                            length += next
+                        }
+                        check(length < chars.size)
+                        String(chars, 0, length)
+                    }
+                }.orEmpty()
+                classifyMerchantPlaceReply(draft, MerchantPlaceReply(status, conn.contentType, body))
+            }
+        }
+
+    fun requestForViewer(path: String, viewer: String?, method: String = "GET", payload: JSONObject? = null): Any =
+        withResponse(path, viewer, method, payload) { conn ->
+            val status = conn.responseCode
+            if (status !in 200..299) {
+                val error = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw decodeApiFailure(status, conn.contentType, error)
+            }
+            if (status == 204) Unit
+            else JSONTokener(conn.inputStream.bufferedReader().use { it.readText() }).nextValue()
+        }
+
+    private fun <T> withResponse(
+        path: String, viewer: String?, method: String, payload: JSONObject?, streamBody: Boolean = false,
+        read: (HttpURLConnection) -> T
+    ): T {
         val conn = URL("https://qmaps.ca/api/v1/$path").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = method
@@ -96,17 +137,14 @@ class QmapsApi(private val vault: SessionVault) {
             conn.readTimeout = 16000
             viewer?.let { conn.setRequestProperty("Authorization","Bearer $it") }
             if (payload != null) {
+                val bytes = payload.toString().toByteArray(Charsets.UTF_8)
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type","application/json")
-                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                // Do not give the connection a buffered body it can automatically replay.
+                if (streamBody) conn.setFixedLengthStreamingMode(bytes.size)
+                conn.outputStream.use { it.write(bytes) }
             }
-            val status = conn.responseCode
-            if (status !in 200..299) {
-                val error = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                throw decodeApiFailure(status, conn.contentType, error)
-            }
-            if (status == 204) return Unit
-            return JSONTokener(conn.inputStream.bufferedReader().use { it.readText() }).nextValue()
+            return read(conn)
         } finally { conn.disconnect() }
     }
 }
