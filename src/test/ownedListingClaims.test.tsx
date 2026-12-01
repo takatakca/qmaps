@@ -296,16 +296,20 @@ describe("claiming a QMAPS listing", () => {
     ]);
   });
 
-  it("does not offer a second claim when a pending request is rejected after another owner receives the place", async () => {
+  it.each([
+    [undefined, "Votre demande n’a pas été approuvée."],
+    ["superseded", "La fiche a été attribuée à une autre personne."],
+  ])("reports the resolved request without offering a second claim while another owner has it (%s)", async (reason, text) => {
     let status = "pending";
     let complete!: (response: Response) => void;
     const freshListing = new Promise<Response>(resolve => { complete = resolve; });
     const data = { id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true };
     const listing = vi.fn().mockResolvedValueOnce(Response.json(data)).mockReturnValueOnce(freshListing);
-    const request = vi.fn(async (url: string) => {
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
       if (url === api + "me") return Response.json(viewer);
       if (url === placePath) return listing();
-      if (url === claimPath) return Response.json({ status });
+      if (url === claimPath) return Response.json(status === "rejected" ? { status, reason } : { status });
       throw new Error("Unexpected claim route");
     });
     vi.stubGlobal("fetch", request);
@@ -318,8 +322,49 @@ describe("claiming a QMAPS listing", () => {
 
     await act(async () => complete(Response.json({ ...data, claimable: false })));
     await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’accepte pas de nouvelle demande de gestion."));
-    expect(host).toHaveTextContent("Votre demande n’a pas été approuvée.");
+    expect(host).toHaveTextContent(text);
+    expect(host).not.toHaveTextContent(reason ? "Votre demande n’a pas été approuvée." : "La fiche a été attribuée à une autre personne.");
+    expect(host).not.toHaveTextContent("Votre demande est en cours de vérification");
     expect(button("Soumettre une nouvelle demande")).toBeUndefined();
+    expect(host.querySelector('a[href*="onglet=commerces"]')).toBeNull();
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [api + "me", "GET"], [placePath, "GET"], [claimPath, "GET"], [claimPath, "GET"], [placePath, "GET"],
+    ]);
+  });
+
+  it("n’offre un nouvel envoi volontaire après attribution que si une lecture fraîche confirme la réouverture", async () => {
+    let reopened = false;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: reopened });
+      if (url === claimPath && options.method === "GET") return Response.json({ status: "rejected", reason: "superseded" });
+      if (url === claimPath && options.method === "POST") {
+        expect(reopened).toBe(true);
+        expect(JSON.parse(String(options.body))).toEqual(claimContact);
+        return Response.json({ status: "pending" });
+      }
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("La fiche a été attribuée à une autre personne."));
+    expect(host.querySelector("form")).toBeNull();
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+
+    reopened = true;
+    await act(async () => cache.refetchQueries({ queryKey: ["qmaps-own-claim", viewer.id, placeId], exact: true }));
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    expect(host).toHaveTextContent("La fiche a été attribuée à une autre personne.");
+    expect(host.querySelector('a[href*="onglet=commerces"]')).toBeNull();
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+
+    const form = host.querySelector("form")!;
+    for (const [name, value] of Object.entries(claimContact))
+      form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!.value = value;
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(host).not.toHaveTextContent("La fiche a été attribuée à une autre personne.");
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST").map(([url]) => url)).toEqual([claimPath]);
   });
 
   it("rechecks the listing after conflict rather than leaving an unusable resubmit form open", async () => {

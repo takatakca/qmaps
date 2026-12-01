@@ -127,6 +127,10 @@ for (const confirmation of [false, "true", undefined]) {
 assert.equal(await owns(first, "0001"), false);
 assert.deepEqual(await state("0001", first), { status: "pending" });
 
+// This separate, eligible claim must not be closed by the race on place 0001.
+assert.deepEqual((await post(claim("0003"), second, rival)).data, { status: "pending" });
+const unrelatedClaim = (await queue()).find(({ placeId, email }) => placeId === fixture("0003") && email === rival.email);
+assert.ok(unrelatedClaim?.id);
 assert.deepEqual((await post(claim("0001"), second, rival, { browser: true })).data, { status: "pending" });
 const secondRequest = (await queue()).find(({ placeId, email }) => placeId === fixture("0001") && email === rival.email);
 assert.ok(secondRequest?.id);
@@ -151,6 +155,15 @@ const losingRequest = [firstRequest, secondRequest][1 - winner];
 assert.deepEqual((await review(winningRequest.id, "approve")).data, { status: "approved" });
 await review(winningRequest.id, "reject", { status: 409 });
 await review(losingRequest.id, "approve", { status: 409 });
+const queueAfterAssignment = await queue({ browser: true });
+const losingClaimEvidence = {
+  native: states[1 - winner],
+  browser: await state("0001", otherSession, { browser: true }),
+  inAdminQueue: queueAfterAssignment.some(({ id }) => id === losingRequest.id),
+  laterExplicitReject: (await review(losingRequest.id, "reject", { browser: true, status: [200, 409] })).status,
+};
+assert.deepEqual(await state("0003", second), { status: "pending" });
+assert.deepEqual(queueAfterAssignment.find(({ id }) => id === unrelatedClaim.id), unrelatedClaim);
 const approvedPlace = await data(place("0001"), { browser: true });
 assert.deepEqual(approvedPlace, { ...initialPlace, claimable: false, can_block: true });
 for (const member of [undefined, first, second]) {
@@ -176,7 +189,7 @@ assert.equal(await owns(second, "0002"), false);
 assert.equal((await queue()).some(({ id }) => id === forRejection[0].id), false);
 
 await post(claim("0003"), admin, primary);
-const self = (await queue()).find(({ placeId }) => placeId === fixture("0003"));
+const self = (await queue()).find(({ placeId, email }) => placeId === fixture("0003") && email === primary.email);
 assert.ok(self?.id);
 await review(self.id, "approve", { status: 403 });
 assert.deepEqual(await state("0003", admin), { status: "pending" });
@@ -216,5 +229,12 @@ for (const suffix of ["1", "2", "3"]) {
   assert.equal((await data(example)).claimable, false);
   await post(example + "/claim", first, primary, { status: 409 });
 }
+
+assert.deepEqual(losingClaimEvidence, {
+  native: { status: "rejected", reason: "superseded" },
+  browser: { status: "rejected", reason: "superseded" },
+  inAdminQueue: false,
+  laterExplicitReject: 409,
+}, "The competing claimant must get a terminal result and no longer be waiting in the admin queue");
 
 console.log("QMAPS native and browser claim authenticity, privacy and concurrent approval verified");

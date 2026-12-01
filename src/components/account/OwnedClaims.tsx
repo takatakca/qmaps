@@ -11,7 +11,7 @@ import { ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
 type ClaimContact = { contactName: string; email: string; message: string };
-type ClaimState = Status & { eligibility?: "eligible" | "ineligible" | "unknown" };
+type ClaimState = Status & { reason?: "superseded"; eligibility?: "eligible" | "ineligible" | "unknown" };
 type Claim = {
   id: string;
   placeId: string;
@@ -36,12 +36,13 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   const query = useQuery<ClaimState>({
     queryKey,
     queryFn: async ({ signal }) => {
-      const { status } = await ownedApi<Partial<Status> | undefined>(path, "GET", undefined, signal) ?? {};
+      const { status, reason } = await ownedApi<(Partial<Status> & { reason?: unknown }) | undefined>(path, "GET", undefined, signal) ?? {};
       if (status === "pending" || status === "approved") return { status };
       if (status !== "none" && status !== "rejected") throw new Error("Impossible de vérifier le statut de votre demande.");
-      const claim = { status };
-      // A refusal is a historical decision, not confirmation that the place
-      // is still unowned. Only a fresh check can enable a new request.
+      const claim: ClaimState = { status };
+      if (status === "rejected" && reason === "superseded") claim.reason = reason;
+      // A previous decision does not determine current eligibility. Only a
+      // fresh listing read can enable a new request.
       try {
         const current = await ownedApi<QmapsPlace>(placePath, "GET", undefined, signal);
         if (current?.id === place.id && typeof current.claimable === "boolean") {
@@ -123,7 +124,9 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
         <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>Actualiser le statut</Button>
       </div>
       : <>
-        {status === "rejected" && <p role="status">Votre demande n’a pas été approuvée.</p>}
+        {status === "rejected" && <p role="status">{query.data?.reason === "superseded"
+          ? "La fiche a été attribuée à une autre personne."
+          : "Votre demande n’a pas été approuvée."}</p>}
         {eligibility === "unknown" ? <div className="space-y-2">
           <p role="alert">Impossible de vérifier si cette fiche accepte une nouvelle demande.</p>
           <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>Réessayer</Button>
