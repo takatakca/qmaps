@@ -76,6 +76,54 @@ describe("historique réel des consultations", () => {
     expect(request.mock.calls.map(([path]) => path)).toEqual([prefix + "me"]);
   });
 
+  it.each(["register", "recover"] as const)("keeps the one-time %s receipt when focus returns to history", async mode => {
+    const issued = "N".repeat(43);
+    let signedIn = false;
+    const write = prefix + "accounts/" + mode;
+    const request = mockFetch(path => {
+      if (path === prefix + "me") return signedIn ? userResponse(accountA) : guestResponse();
+      if (path === write) {
+        signedIn = true;
+        return Response.json({ recovery_code: issued }, { status: mode === "register" ? 201 : 200 });
+      }
+      if (path === preferencePath + "?account=" + accountA) return Response.json([]);
+      throw new Error("Unexpected request");
+    });
+    const click = (label: string) => [...host.querySelectorAll("button")]
+      .find(button => button.textContent === label)!.click();
+    function fill(id: string, value: string) {
+      const input = host.querySelector<HTMLInputElement>("#" + id)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    await open();
+    await waitForText("Connexion par identifiant");
+    await act(async () => click(mode === "register" ? "Créer un compte" : "Mot de passe oublié"));
+    await act(async () => {
+      fill("q-handle", "fixture");
+      fill("q-pass", "synthetic-recipe-password");
+      if (mode === "recover") fill("q-recovery", "R".repeat(43));
+    });
+    await act(async () => {
+      host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await waitForText("Conservez votre code de récupération");
+    expect(host.querySelector("output")).toHaveTextContent(issued);
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    });
+    expect(host.querySelector("output")).toHaveTextContent(issued);
+    expect(request.mock.calls.map(([path]) => path)).toEqual([prefix + "me", write]);
+    await act(async () => click("J’ai enregistré mon code"));
+    await waitForText("Aucune consultation à afficher");
+    expect(host.querySelector("output")).toBeNull();
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      prefix + "me", write, prefix + "me", preferencePath + "?account=" + accountA,
+    ]);
+  });
+
   it("uses actual destinations for actions in the discovery menu", async () => {
     const request = mockFetch(() => guestResponse());
     await open("/more");

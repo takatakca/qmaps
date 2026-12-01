@@ -211,4 +211,30 @@ describe("owned console moderation navigation", () => {
     expect(host).toHaveTextContent("Conserver la photo");
     expect(reads()).toContain(api + "console/photo-reports");
   });
+
+  it("can retry a failed preview in place even when refreshing the report keeps the same photo", async () => {
+    const reads = await openConsole(owner.roles, 200, [photo]);
+    const queue = api + "console/photo-reports";
+    const image = () => host.querySelector<HTMLImageElement>('img[alt="Photo signalée de Commerce de recette"]');
+    const byLabel = (label: string) => [...host.querySelectorAll("button")].find(button => button.textContent === label);
+    await vi.waitFor(() => expect(image()).toHaveAttribute("src", "/api/v1/photos/" + photo.id));
+    await act(async () => image()!.dispatchEvent(new Event("error")));
+    await act(async () => image()!.dispatchEvent(new Event("error")));
+    expect(image()).toBeNull();
+    await vi.waitFor(() => expect(byLabel("Actualiser")).toBeEnabled());
+    await act(async () => byLabel("Actualiser")!.click());
+    await vi.waitFor(() => expect(reads().filter(url => url === queue)).toHaveLength(2));
+    expect(image()).toBeNull();
+
+    const calls = reads();
+    const retry = () => byLabel("Réessayer d’afficher la photo");
+    expect(retry()).toBeEnabled();
+    await act(async () => retry()!.click());
+    expect(image()).toHaveAttribute("src", "/api/v1/photos/" + photo.id);
+    await act(async () => image()!.dispatchEvent(new Event("error")));
+    expect(image()).toHaveAttribute("src", queue + "/" + photo.id + "/preview?account=" + owner.id);
+    expect(host).not.toHaveTextContent("Impossible d’afficher la photo signalée");
+    expect(host).toHaveTextContent("Conserver la photo");
+    expect(reads()).toEqual(calls);
+  });
 });

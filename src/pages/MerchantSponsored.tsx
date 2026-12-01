@@ -12,10 +12,13 @@ import {
   type SponsoredMetricsRange,
 } from "@/hooks/useSponsoredCampaigns";
 import {
+  SPONSORED_DRAFT_PLACEMENTS,
   SPONSORED_PLACEMENT_LABELS,
   SPONSORED_RANGE_LABELS,
   SPONSORED_STATUS_LABELS,
   formatCtr,
+  isSponsoredDraftPlacement,
+  type SponsoredDraftPlacement,
   type SponsoredPlacement,
   type SponsoredStatus,
 } from "@/lib/sponsored";
@@ -105,7 +108,7 @@ const MerchantSponsored = () => {
   const [form, setForm] = useState({
     headline: "",
     description: "",
-    placement: "all" as SponsoredPlacement,
+    placement: "all" as SponsoredDraftPlacement,
     target_city: "",
     dailyBudget: "",
   });
@@ -245,26 +248,27 @@ const MerchantSponsored = () => {
                       />
                     </div>
                     <div>
-                      <Label>Emplacement</Label>
+                      <Label htmlFor="sponsored-placement">Emplacement</Label>
                       <Select
                         value={form.placement}
-                        onValueChange={(v) =>
-                          setForm({ ...form, placement: v as SponsoredPlacement })
-                        }
+                        onValueChange={(placement) => {
+                          if (isSponsoredDraftPlacement(placement)) setForm({ ...form, placement });
+                        }}
                       >
-                        <SelectTrigger>
+                        <SelectTrigger id="sponsored-placement" aria-describedby="sponsored-placement-help">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          {(Object.keys(SPONSORED_PLACEMENT_LABELS) as SponsoredPlacement[]).map(
-                            (p) => (
-                              <SelectItem key={p} value={p}>
-                                {SPONSORED_PLACEMENT_LABELS[p]}
-                              </SelectItem>
-                            ),
-                          )}
+                          {SPONSORED_DRAFT_PLACEMENTS.map(placement => (
+                            <SelectItem key={placement} value={placement}>
+                              {placement === "all" ? "Tous les emplacements disponibles" : SPONSORED_PLACEMENT_LABELS[placement]}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
+                      <p id="sponsored-placement-help" className="mt-1 text-xs text-muted-foreground">
+                        Emplacements disponibles après révision : accueil, pages de ville et pages de catégorie.
+                      </p>
                     </div>
                     <div>
                       <Label htmlFor="city">Ville cible (optionnel)</Label>

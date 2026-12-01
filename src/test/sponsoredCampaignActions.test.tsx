@@ -4,13 +4,14 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MerchantSponsored from "@/pages/MerchantSponsored";
 import AdminSponsored from "@/pages/admin/AdminSponsored";
-import { useApprovedSponsoredListings } from "@/hooks/useSponsoredCampaigns";
+import { createSponsoredCampaignDraft, useApprovedSponsoredListings } from "@/hooks/useSponsoredCampaigns";
 import { cityLabelFromSlug } from "@/lib/localSearch";
 
 const fixture = vi.hoisted(() => ({
   user: { id: "merchant-test" },
   business: { id: "business-test", name: "Commerce de recette", city: "Montréal" },
   status: "approved",
+  campaignPlacement: "all",
   campaignReadError: null as { message: string } | null,
   emptyCampaigns: false,
   readCampaigns: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock("@/integrations/supabase/client", () => {
     business_id: fixture.business.id,
     user_id: fixture.user.id,
     business: fixture.business,
-    placement: "all",
+    placement: fixture.campaignPlacement,
     status: fixture.status,
     headline: "Campagne de recette",
     created_at: "2026-11-30T12:00:00Z",
@@ -143,6 +144,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.status = "approved";
+  fixture.campaignPlacement = "all";
   fixture.campaignReadError = null;
   fixture.emptyCampaigns = false;
   fixture.simulateApproval = false;
@@ -271,6 +273,51 @@ describe("Ciblage public de campagne", () => {
     const city = document.querySelector("#city");
     expect(city).toHaveValue("!!!");
     expect(city).toHaveAttribute("aria-invalid", "true");
+  });
+});
+
+describe("Emplacements disponibles pour un nouveau brouillon", () => {
+  it("offre seulement les emplacements réellement affichés sur QMAPS", async () => {
+    await open(<MerchantSponsored />);
+    await click("Nouvelle");
+    const trigger = document.querySelector<HTMLButtonElement>('[role="combobox"]');
+    expect(trigger).toBeDefined();
+    const previousScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      await act(async () => {
+        trigger?.focus();
+        trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+    } finally {
+      if (previousScroll) HTMLElement.prototype.scrollIntoView = previousScroll;
+      else delete HTMLElement.prototype.scrollIntoView;
+    }
+
+    const options = [...document.querySelectorAll('[role="option"]')].map(option => option.textContent?.trim());
+    expect(options).toContain("Accueil");
+    expect(options).toContain("Ville");
+    expect(options).toContain("Catégorie");
+    expect(options).not.toContain("Recherche");
+    expect(options).not.toContain("Fiche entreprise");
+    expect(options).toContain("Tous les emplacements disponibles");
+  });
+
+  it.each([["search", "Recherche"], ["business_detail", "Fiche entreprise"]])(
+    "laisse lisible l’ancien emplacement %s dans l’historique",
+    async (placement, label) => {
+      fixture.campaignPlacement = placement;
+      await open(<MerchantSponsored />);
+      expect(host).toHaveTextContent("Campagne de recette");
+      expect(host).toHaveTextContent(label);
+    },
+  );
+
+  it.each(["search", "business_detail"])("refuse de créer un brouillon pour l’ancien emplacement %s", async placement => {
+    await expect(createSponsoredCampaignDraft({
+      business_id: fixture.business.id, placement: placement as never,
+    }, fixture.user.id)).rejects.toThrow("unsupported_sponsored_placement");
+    expect(fixture.insert).not.toHaveBeenCalled();
   });
 });
 

@@ -1,3 +1,11 @@
+2026-11-30 | Codex | codex/qmaps-account-action-recovery | 202 tests ciblés réussis | conserver le code de récupération tant qu’il n’a pas été confirmé dans l’historique | vérifier l’entrée invitée et les deux parcours sur les deux domaines sans créer de compte
+
+2026-11-30 | Codex | codex/qmaps-account-action-recovery | 202 tests ciblés réussis | bloquer le double envoi d’une revendication et retrouver son statut après un reçu perdu | vérifier la CI sans envoyer de revendication réelle
+
+2026-11-30 | Codex | codex/qmaps-account-action-recovery | 202 tests ciblés réussis | relancer uniquement l’aperçu d’une photo signalée sans quitter la file | vérifier la CI sans décision de modération
+
+2026-11-30 | Codex | codex/qmaps-account-action-recovery | 202 tests ciblés réussis | proposer uniquement les emplacements d’annonces qui existent côté public | préserver l’historique des annonces sans publier
+
 2026-11-30 | Codex | codex/qmaps-native-owner-waitlist | 71 tests ciblés et recette PostgreSQL réussis | traiter les demandes de liste d’attente avec confirmation et pagination stable, sans activer l’accueil | vérifier séparément le SHA web et la disponibilité de l’API
 
 2026-11-30 | Codex | codex/qmaps-public-flow-next | 180 tests ciblés réussis | confirmer une seule demande de liste d’attente après un reçu valide | vérifier l’accès invité sur les deux domaines sans créer de demande

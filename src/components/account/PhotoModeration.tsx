@@ -9,7 +9,12 @@ type Report = { id: string; name: string; reports: number };
 function ReportedPhoto({ report, userId }: { report: Report; userId: string }) {
   const [preview, setPreview] = useState<"public" | "private" | "missing">("public");
   const id = encodeURIComponent(report.id);
-  if (preview === "missing") return <p role="status">Impossible d’afficher la photo signalée.</p>;
+  if (preview === "missing") return <div className="space-y-2">
+    <p role="status">Impossible d’afficher la photo signalée.</p>
+    <Button type="button" variant="outline" size="sm" onClick={() => setPreview("public")}>
+      Réessayer d’afficher la photo
+    </Button>
+  </div>;
   const src = preview === "public"
     ? "/api/v1/photos/" + id
     : `/api/v1/browser/console/photo-reports/${id}/preview?${new URLSearchParams({ account: userId })}`;

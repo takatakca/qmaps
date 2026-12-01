@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import { ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
+type ClaimContact = { contactName: string; email: string; message: string };
 type ClaimState = Status & { eligibility?: "eligible" | "ineligible" | "unknown" };
 type Claim = {
   id: string;
@@ -32,13 +33,15 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   const queryKey = ["qmaps-own-claim", userId, place.id] as const;
   const query = useQuery<ClaimState>({
     queryKey,
-    queryFn: async () => {
-      const claim = await ownedApi<Status>(path);
-      if (claim.status !== "none" && claim.status !== "rejected") return claim;
+    queryFn: async ({ signal }) => {
+      const { status } = await ownedApi<Partial<Status> | undefined>(path, "GET", undefined, signal) ?? {};
+      if (status === "pending" || status === "approved") return { status };
+      if (status !== "none" && status !== "rejected") throw new Error("Impossible de vérifier le statut de votre demande.");
+      const claim = { status };
       // A refusal is a historical decision, not confirmation that the place
       // is still unowned. Only a fresh check can enable a new request.
       try {
-        const current = await ownedApi<QmapsPlace>(placePath);
+        const current = await ownedApi<QmapsPlace>(placePath, "GET", undefined, signal);
         if (current?.id === place.id && typeof current.claimable === "boolean") {
           return { ...claim, eligibility: current.claimable ? "eligible" : "ineligible" };
         }
@@ -50,6 +53,9 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
     retry: false,
     gcTime: 0,
   });
+  const submitting = useRef(false);
+  // Retained in memory for this account and listing if a read temporarily hides the form.
+  const [draft, setDraft] = useState<ClaimContact>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const status = query.data?.status;
@@ -60,7 +66,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !canSubmit) return;
+    if (submitting.current || !canSubmit) return;
     const data = new FormData(event.currentTarget);
     const contactName = String(data.get("contactName") ?? "").trim();
     const email = String(data.get("email") ?? "").trim();
@@ -69,17 +75,28 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       setError("Vérifiez le nom, le courriel et le message (de 12 à 1 000 caractères).");
       return;
     }
+    submitting.current = true;
+    setDraft({ contactName, email, message });
     setBusy(true);
     setError("");
     try {
       const result = await ownedApi<Status>(path, "POST", { contactName, email, message });
       if (result?.status !== "pending") throw new Error("La demande n’a pas pu être confirmée.");
       await cache.cancelQueries({ queryKey, exact: true });
-      cache.setQueryData<ClaimState>(queryKey, result);
+      cache.setQueryData<ClaimState>(queryKey, { status: "pending" });
+      setDraft(undefined);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Impossible d’envoyer la demande.");
-      if (failure instanceof QmapsRequestError && failure.status === 409) await query.refetch();
+      const ambiguous = !(failure instanceof QmapsRequestError) || failure.status >= 500;
+      setError(ambiguous
+        ? "L’envoi n’a pas été confirmé. Vérifiez votre saisie avant de réessayer."
+        : failure.message);
+      if (ambiguous || failure.status === 409) {
+        // The service may have recorded the claim before losing its reply. Never replay the POST.
+        const checked = await query.refetch();
+        if (checked.data?.status === "pending" || checked.data?.status === "approved") setDraft(undefined);
+      }
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -89,7 +106,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
     {query.isPending ? <p>Vérification de votre demande…</p>
       : query.isError ? <div className="space-y-2">
         <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
-        {!missingRoute(query.error) && <Button variant="outline" onClick={() => void query.refetch()}>Réessayer</Button>}
+        {!missingRoute(query.error) && <Button variant="outline" onClick={() => void query.refetch()} disabled={locked}>Réessayer</Button>}
       </div>
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
@@ -109,11 +126,11 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
           : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>}
         {showForm && <form className="space-y-3" aria-busy={locked} onSubmit={submit}>
           <p>Expliquez votre lien avec le commerce. L’accès n’est accordé qu’après vérification par QMAPS.</p>
-          <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" autoComplete="name" required maxLength={120} disabled={locked} /></div>
-          <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" autoComplete="email" required maxLength={254} disabled={locked} /></div>
+          <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" defaultValue={draft?.contactName} autoComplete="name" required maxLength={120} disabled={locked} /></div>
+          <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" defaultValue={draft?.email} autoComplete="email" required maxLength={254} disabled={locked} /></div>
           <div>
             <Label htmlFor="claim-message">Votre lien avec le commerce</Label>
-            <Textarea id="claim-message" name="message" required minLength={12} maxLength={1000} aria-describedby="claim-message-help" disabled={locked} />
+            <Textarea id="claim-message" name="message" defaultValue={draft?.message} required minLength={12} maxLength={1000} aria-describedby="claim-message-help" disabled={locked} />
             <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
           </div>
           {error && <p role="alert">{error}</p>}
