@@ -140,6 +140,107 @@ begin
   end if;
 end;
 $$;
+set local role service_role;
+do $$
+declare
+  listing_id uuid := current_setting('qmaps.billing_test_listing_id')::uuid;
+  merchant_id uuid := current_setting('qmaps.billing_test_merchant_id')::uuid;
+  old_subscription jsonb := '{
+    "plan":"pro","status":"canceled","provider_customer_id":"cus_local_handoff_fixture",
+    "provider_subscription_id":"sub_local_handoff_fixture","cancel_at_period_end":true
+  }'::jsonb;
+  replacement jsonb := '{
+    "plan":"premium","status":"active","provider_customer_id":"cus_replacement_fixture",
+    "provider_subscription_id":"sub_replacement_fixture","current_period_start":"2026-12-02T00:00:00Z",
+    "current_period_end":"2027-01-02T00:00:00Z","cancel_at_period_end":false
+  }'::jsonb;
+  terminal_type text;
+  terminal_id text;
+begin
+  if not public.qmaps_apply_stripe_billing_event(
+    'evt_replacement_checkout', 'checkout.session.completed', listing_id, merchant_id,
+    '{"plan":"premium"}'::jsonb, replacement
+  ) then
+    raise exception 'Replacement Checkout was not processed';
+  end if;
+
+  foreach terminal_type in array array['customer.subscription.deleted', 'customer.subscription.updated']
+  loop
+    terminal_id := 'evt_old_terminal_' || replace(terminal_type, '.', '_');
+    if not public.qmaps_apply_stripe_billing_event(
+      terminal_id, terminal_type, listing_id, merchant_id, '{"plan":"pro"}'::jsonb, old_subscription
+    ) then
+      raise exception 'The old Stripe event receipt was not recorded';
+    end if;
+    if (select count(*) from public.merchant_billing_events
+        where provider = 'stripe' and provider_event_id = terminal_id) <> 1 then
+      raise exception 'A historical terminal Stripe delivery must have one receipt';
+    end if;
+    if not exists (
+      select 1 from public.merchant_subscriptions where business_id = listing_id
+        and user_id = merchant_id and provider = 'stripe' and plan = 'premium' and status = 'active'
+        and provider_subscription_id = 'sub_replacement_fixture' and provider_customer_id = 'cus_replacement_fixture'
+        and current_period_start = '2026-12-02T00:00:00Z'::timestamptz
+        and current_period_end = '2027-01-02T00:00:00Z'::timestamptz and not cancel_at_period_end
+    ) then
+      raise exception 'An old Stripe terminal event replaced a newer active subscription';
+    end if;
+  end loop;
+
+  if not public.qmaps_apply_stripe_billing_event(
+    'evt_old_expired', 'customer.subscription.updated', listing_id, merchant_id, '{"plan":"pro"}'::jsonb,
+    old_subscription || '{"status":"incomplete","raw_stripe_status":"incomplete_expired"}'::jsonb
+  ) then
+    raise exception 'The old expired Stripe event receipt was not recorded';
+  end if;
+  if not exists (
+    select 1 from public.merchant_subscriptions where business_id = listing_id
+      and provider_subscription_id = 'sub_replacement_fixture' and status = 'active'
+  ) then
+    raise exception 'An old expired Stripe event replaced a newer active subscription';
+  end if;
+
+  if not public.qmaps_apply_stripe_billing_event(
+    'evt_current_terminal', 'customer.subscription.deleted', listing_id, merchant_id,
+    '{"plan":"premium"}'::jsonb, replacement || '{"status":"canceled","cancel_at_period_end":true}'::jsonb
+  ) then
+    raise exception 'The current terminal Stripe receipt was not recorded';
+  end if;
+  if not exists (
+    select 1 from public.merchant_subscriptions where business_id = listing_id
+      and provider_subscription_id = 'sub_replacement_fixture' and status = 'canceled' and cancel_at_period_end
+  ) then
+    raise exception 'A terminal event for the current subscription did not apply';
+  end if;
+
+  if not public.qmaps_apply_stripe_billing_event(
+    'evt_new_incomplete', 'customer.subscription.created', listing_id, merchant_id, '{"plan":"premium"}'::jsonb,
+    replacement || '{"status":"incomplete","raw_stripe_status":"incomplete","provider_subscription_id":"sub_incomplete_fixture"}'::jsonb
+  ) then
+    raise exception 'The genuine incomplete replacement receipt was not recorded';
+  end if;
+  if not exists (
+    select 1 from public.merchant_subscriptions where business_id = listing_id
+      and provider_subscription_id = 'sub_incomplete_fixture' and status = 'incomplete'
+  ) then
+    raise exception 'Genuine incomplete Stripe state must still apply';
+  end if;
+  if not public.qmaps_apply_stripe_billing_event(
+    'evt_legacy_incomplete', 'customer.subscription.created', listing_id, merchant_id, '{"plan":"premium"}'::jsonb,
+    replacement || '{"status":"incomplete","provider_subscription_id":"sub_legacy_fixture"}'::jsonb
+  ) then
+    raise exception 'The legacy incomplete payload receipt was not recorded';
+  end if;
+  if not exists (
+    select 1 from public.merchant_subscriptions where business_id = listing_id
+      and provider_subscription_id = 'sub_legacy_fixture' and status = 'incomplete'
+  ) then
+    raise exception 'Legacy payloads without raw Stripe status must remain compatible';
+  end if;
+end;
+$$;
+reset role;
+
 set local role authenticated;
 select set_config('qmaps.user_id', :'merchant_id', true);
 do $$

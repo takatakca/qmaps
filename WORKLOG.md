@@ -1,3 +1,5 @@
+2026-11-30 | Codex | codex/qmaps-stripe-terminal-order | 53 tests ciblés et recette PostgreSQL réussis | conserver le nouvel abonnement quand arrive un ancien événement d’annulation ou d’expiration | vérifier le webhook simulé et les reçus sur PostgreSQL jetable
+
 2026-11-30 | Codex | codex/qmaps-launch-customer-reliability | 134 tests ciblés réussis | relancer les résultats de ville et la taxonomie de catégorie après une panne | vérifier les relances en lecture seule sur les deux domaines
 
 2026-11-30 | Codex | codex/qmaps-launch-customer-reliability | 134 tests ciblés réussis | distinguer un menu public indisponible d’un menu réellement vide | vérifier les lectures hors production sans toucher au menu réel
