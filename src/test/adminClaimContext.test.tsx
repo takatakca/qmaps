@@ -29,7 +29,10 @@ beforeEach(() => {
     }) }) };
     return mutation;
   });
-  api.businessWrite.mockReturnValue({ eq: async () => ({ error: null }) });
+  const businessMutation = { eq: () => businessMutation, select: () => ({ maybeSingle: async () => ({
+    data: { id: business.id, is_claimed: true, owner_user_id: claim.user_id }, error: null,
+  }) }) };
+  api.businessWrite.mockReturnValue(businessMutation);
   api.readBusiness.mockResolvedValue({ data: null, error: null });
   api.ownerEq.mockReturnValue({ maybeSingle: api.readBusiness });
   api.select.mockReturnValue({ eq: api.ownerEq });
@@ -86,7 +89,7 @@ describe("classic claim verification context", () => {
   });
 
   it("allows the existing workflow only after an exact separate business read, without auto-approval", async () => {
-    api.readBusiness.mockResolvedValueOnce({ data: business, error: null });
+    api.readBusiness.mockResolvedValue({ data: business, error: null });
     await open();
     await click("Relire la fiche");
     expect(host).toHaveTextContent(business.name);

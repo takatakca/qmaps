@@ -8,7 +8,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card } from "@/components/ui/card";
 import { Check, X, Loader2, ExternalLink } from "lucide-react";
 import { buildAdminAuditLogPayload } from "@/lib/adminAudit";
-import { errorMessage } from "@/lib/errors";
 import { buildOwnerTransferRequest } from "@/lib/ownerTransfers";
 
 interface ClaimBusiness {
@@ -131,17 +130,29 @@ const AdminClaims = () => {
     return () => retireRead(scope);
   }, [load, retireRead, scope]);
 
+  const readBusiness = async (id: string) => {
+    const { data, error } = await supabase.from("businesses").select(BUSINESS_FIELDS)
+      .eq("id", id).maybeSingle();
+    if (error || !confirmedBusiness(data, id)) throw new Error("Fiche non vérifiée");
+    return data;
+  };
+
+  const updateBusinessContext = (row: ClaimRequestRow, business: ClaimBusiness | null) => {
+    setRows(current => current.map(item => item.id === row.id && item.business_id === row.business_id
+      ? { ...item, business } : item));
+  };
+
   const recheckBusiness = async (row: ClaimRequestRow) => {
     if (!user || contextReads.current.has(row.id)) return;
     contextReads.current.add(row.id);
     setReadingBusiness(current => ({ ...current, [row.id]: true }));
     try {
-      const { data, error } = await supabase.from("businesses").select(BUSINESS_FIELDS)
-        .eq("id", row.business_id).maybeSingle();
-      if (error || !confirmedBusiness(data, row.business_id)) throw new Error("Fiche non vérifiée");
-      setRows(current => current.map(item => item.id === row.id && item.business_id === row.business_id ? { ...item, business: data } : item));
+      const data = await readBusiness(row.business_id);
+      if (activeRead.current === scope) updateBusinessContext(row, data);
     } catch {
-      toast({ title: "Fiche non vérifiée", description: "La fiche associée ne peut pas être confirmée.", variant: "destructive" });
+      if (activeRead.current === scope) {
+        toast({ title: "Fiche non vérifiée", description: "La fiche associée ne peut pas être confirmée.", variant: "destructive" });
+      }
     } finally {
       contextReads.current.delete(row.id);
       setReadingBusiness(({ [row.id]: _finished, ...current }) => current);
@@ -152,59 +163,55 @@ const AdminClaims = () => {
     row: ClaimRequestRow, decision: ClaimDecision, reviewer: string, adminNote: string | null, business: ClaimBusiness | null,
   ) => {
     let transferred = false;
-    let transferRequested = false;
+    let transferId: string | null = null;
 
     if (decision === "approved" && business) {
       const existingOwner = business.owner_user_id;
       if (!existingOwner || existingOwner === row.user_id) {
-        const update: Record<string, unknown> = { is_claimed: true };
-        if (!existingOwner) update.owner_user_id = row.user_id;
-        const { error: bizErr } = await supabase.from("businesses").update(update).eq("id", row.business_id);
-        if (bizErr) {
-          toast({ title: "Erreur (commerce)", description: bizErr.message, variant: "destructive" });
-          return;
-        }
+        const update = existingOwner ? { is_claimed: true }
+          : { is_claimed: true, owner_user_id: row.user_id };
+        let match = supabase.from("businesses").update(update).eq("id", row.business_id).eq("is_claimed", business.is_claimed);
+        match = existingOwner ? match.eq("owner_user_id", existingOwner) : match.is("owner_user_id", null);
+        const { data, error } = await match.select("id,is_claimed,owner_user_id").maybeSingle();
+        if (activeRead.current !== scope) return;
+        if (error || data?.id !== row.business_id || data.is_claimed !== true || data.owner_user_id !== row.user_id)
+          throw new Error("Attribution non confirmée");
         transferred = !existingOwner;
       } else {
-        // Different existing owner — create a transfer request for review
-        try {
-          const payload = buildOwnerTransferRequest({
-            businessId: row.business_id,
-            requestedOwnerUserId: row.user_id,
-            currentOwnerUserId: existingOwner,
-            claimRequestId: row.id,
-            reason: adminNote ?? undefined,
-          });
-          const { error: trErr } = await supabase
-            .from("business_owner_transfer_requests")
-            .insert(payload);
-          if (trErr) {
-            toast({ title: "Avertissement transfert", description: trErr.message, variant: "destructive" });
-          } else {
-            transferRequested = true;
-            const { error: auditErr } = await supabase.from("admin_audit_logs").insert(
-              buildAdminAuditLogPayload({
-                adminUserId: reviewer,
-                action: "owner_transfer_requested",
-                targetType: "business_owner_transfer_request",
-                targetId: row.business_id,
-                metadata: {
-                  business_id: row.business_id,
-                  claim_request_id: row.id,
-                  current_owner_user_id: existingOwner,
-                  requested_owner_user_id: row.user_id,
-                },
-              })
-            );
-            if (auditErr) toast({ title: "Avertissement audit", description: auditErr.message, variant: "destructive" });
-          }
-        } catch (error: unknown) {
-          toast({ title: "Avertissement transfert", description: errorMessage(error), variant: "destructive" });
-        }
+        // An assigned listing needs a separate transfer review, not a direct reassignment.
+        const payload = buildOwnerTransferRequest({
+          businessId: row.business_id,
+          requestedOwnerUserId: row.user_id,
+          currentOwnerUserId: existingOwner,
+          claimRequestId: row.id,
+          reason: adminNote ?? undefined,
+        });
+        const { data, error } = await supabase.from("business_owner_transfer_requests")
+          .insert(payload).select("id,business_id,claim_request_id,requested_owner_user_id,current_owner_user_id,status").maybeSingle();
+        if (activeRead.current !== scope) return;
+        if (error || !data?.id || data.business_id !== row.business_id || data.claim_request_id !== row.id ||
+            data.requested_owner_user_id !== row.user_id || data.current_owner_user_id !== existingOwner || data.status !== "pending")
+          throw new Error("Demande de transfert non confirmée");
+        transferId = data.id;
+        const { error: auditErr } = await supabase.from("admin_audit_logs").insert(
+          buildAdminAuditLogPayload({
+            adminUserId: reviewer,
+            action: "owner_transfer_requested",
+            targetType: "business_owner_transfer_request",
+            targetId: transferId,
+            metadata: {
+              business_id: row.business_id,
+              claim_request_id: row.id,
+              current_owner_user_id: existingOwner,
+              requested_owner_user_id: row.user_id,
+            },
+          })
+        );
+        if (activeRead.current !== scope) return;
+        if (auditErr) toast({ title: "Avertissement audit", description: auditErr.message, variant: "destructive" });
       }
     }
 
-    // Audit log for the claim decision
     const auditPayload = buildAdminAuditLogPayload({
       adminUserId: reviewer,
       action: decision === "approved" ? "claim_approved" : "claim_rejected",
@@ -214,18 +221,19 @@ const AdminClaims = () => {
         business_id: row.business_id,
         claimant_user_id: row.user_id,
         ownership_transferred: transferred,
-        transfer_request_created: transferRequested,
+        transfer_request_created: transferId !== null,
         admin_note: adminNote,
       },
     });
     const { error: auditErr } = await supabase.from("admin_audit_logs").insert(auditPayload);
+    if (activeRead.current !== scope) return;
     if (auditErr) {
       toast({ title: "Avertissement audit", description: auditErr.message, variant: "destructive" });
     }
 
     toast({
       title: decision === "approved"
-        ? transferRequested
+        ? transferId
           ? "Demande approuvée, transfert propriétaire créé pour révision."
           : "Revendication approuvée"
         : "Revendication rejetée",
@@ -235,7 +243,7 @@ const AdminClaims = () => {
 
   const decide = async (row: ClaimRequestRow, decision: ClaimDecision) => {
     const reviewer = user?.id;
-    const business = claimBusiness(row);
+    let business = claimBusiness(row);
     if (!reviewer || decisionInFlight.current || activeRead.current !== scope || row.status !== "pending" ||
         (decision === "approved" && !business)) return;
     if (!confirm(decision === "approved" ? "Approuver cette revendication?" : "Rejeter cette revendication?")) return;
@@ -244,6 +252,25 @@ const AdminClaims = () => {
     setWorking(row.id);
     const adminNote = (notes[row.id] ?? row.admin_note ?? "").trim() || null;
     try {
+      if (decision === "approved" && business) {
+        let fresh: ClaimBusiness;
+        try {
+          fresh = await readBusiness(row.business_id);
+        } catch {
+          if (activeRead.current === scope) {
+            updateBusinessContext(row, null);
+            toast({ title: "Fiche non vérifiée", description: "Relisez la fiche avant de décider.", variant: "destructive" });
+          }
+          return;
+        }
+        if (activeRead.current !== scope) return;
+        if (fresh.owner_user_id !== business.owner_user_id || fresh.is_claimed !== business.is_claimed) {
+          updateBusinessContext(row, fresh);
+          toast({ title: "La fiche a changé", description: "Vérifiez la fiche et le propriétaire avant de décider.", variant: "destructive" });
+          return;
+        }
+        business = fresh;
+      }
       try {
         const { data, error } = await supabase.from("business_claim_requests").update({
           status: decision, admin_note: adminNote, reviewed_by: reviewer, reviewed_at: new Date().toISOString(),
@@ -262,7 +289,11 @@ const AdminClaims = () => {
       if (activeRead.current === scope) await finishDecision(row, decision, reviewer, adminNote, business);
     } catch {
       if (activeRead.current === scope) {
-        toast({ title: "Décision enregistrée, suivi non confirmé", variant: "destructive" });
+        toast({
+          title: "Décision enregistrée, suivi non confirmé",
+          description: "Consultez les demandes approuvées et vérifiez la fiche ou les transferts. Aucun suivi n’a été rejoué.",
+          variant: "destructive",
+        });
         await load();
       }
     } finally {
@@ -357,9 +388,17 @@ const AdminClaims = () => {
                     </Button>
                   </div>
                 </>
-              ) : row.admin_note ? (
-                <p className="text-xs text-muted-foreground border-t pt-2">Note: {row.admin_note}</p>
-              ) : null}
+              ) : (
+                <>
+                  {row.status === "approved" && (!business || !business.is_claimed || business.owner_user_id !== row.user_id) && (
+                    <div className="border-t pt-2 text-sm">
+                      <p>{business ? "La fiche n’est pas attribuée au demandeur." : "L’attribution de la fiche n’est pas vérifiable."}</p>
+                      <a href="/admin/owner-transfers" className="text-primary underline">Consulter les transferts de propriété</a>
+                    </div>
+                  )}
+                  {row.admin_note && <p className="text-xs text-muted-foreground border-t pt-2">Note: {row.admin_note}</p>}
+                </>
+              )}
             </Card>;
           })}
         </div>
