@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { clientAuthDestination } from "@/lib/clientAuthDestination";
+import { merchantAuthDestination } from "@/lib/merchantAuthDestination";
 import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -21,7 +22,8 @@ function confirmedAuthUser(data: AuthResponse["data"]): AuthUser | null {
 const Auth = () => {
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const clientDestination = clientAuthDestination(searchParams.get("next"));
+  const intent = searchParams.get("next");
+  const clientDestination = clientAuthDestination(intent);
   const isMerchantRoute = location.pathname.startsWith("/merchant") || searchParams.get("role") === "merchant";
 
   const [mode, setMode] = useState<AuthMode>(searchParams.get("mode") === "signup" ? "signup" : "login");
@@ -106,7 +108,7 @@ const Auth = () => {
     if (!mounted.current) return;
     toast({ title: "Bienvenue!", description: goesToWorkspace
       ? "Connexion professionnelle réussie." : "Complétez votre profil professionnel." });
-    navigate(goesToWorkspace ? "/merchant" : "/merchant/onboarding");
+    navigate(goesToWorkspace ? merchantAuthDestination(intent) : "/merchant/onboarding");
   };
 
   const handleLogin = async (e: React.FormEvent) => {

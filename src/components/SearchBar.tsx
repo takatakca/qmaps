@@ -12,6 +12,7 @@ interface SearchBarProps {
   initialValue?: string;
   smart?: boolean;
   keepMapView?: boolean;
+  appliedResultFilters?: URLSearchParams;
   onOpenAllCategories?: () => void;
 }
 
@@ -22,7 +23,7 @@ const ROTATING_PLACEHOLDERS = [
   "Rénovation cuisine, ménage, photographe…",
 ];
 
-const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", onCityChange, smart = false, keepMapView = false, onOpenAllCategories }: SearchBarProps) => {
+const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", onCityChange, smart = false, keepMapView = false, appliedResultFilters, onOpenAllCategories }: SearchBarProps) => {
   const [query, setQuery] = useState(initialValue);
   const [city, setCity] = useState(initialCity);
   const [phIndex, setPhIndex] = useState(0);
@@ -59,8 +60,12 @@ const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", 
   );
 
   const openResults = (term: string, category?: string) => {
-    const url = searchUrl(term, city, category);
-    navigate(keepMapView ? url + (url.includes("?") ? "&" : "?") + "vue=carte" : url);
+    const [path, search] = searchUrl(term, city, category).split("?", 2);
+    const next = new URLSearchParams(search);
+    appliedResultFilters?.forEach((value, key) => next.append(key, value));
+    if (keepMapView) next.set("vue", "carte");
+    const queryString = next.toString();
+    navigate(queryString ? path + "?" + queryString : path);
   };
 
   const handleSubmit = (e: React.FormEvent) => {

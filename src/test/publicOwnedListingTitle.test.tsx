@@ -294,6 +294,37 @@ describe("public QMAPS detail", () => {
     expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
+  it("shows the merchant’s separate storefront button on the canonical public listing", async () => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const action = { title: "Commander à la boutique", body: "Voyez le catalogue du commerce.", link_url: "https://shop.example.invalid/catalogue" };
+    const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Mon Commerce", city: "Montréal", storefront_action: action }));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+
+    const link = host.querySelector(`a[href="${action.link_url}"]`);
+    expect(link).toHaveTextContent(action.title);
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(host).toHaveTextContent(action.body);
+    expect(postsHeading()).toBeUndefined();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), postsPath(id)]);
+  });
+
+  it.each(["older API", "unsupported link", "example listing"])("does not render a storefront button for %s", async mode => {
+    const id = mode === "example listing" ? "a9bf0001-0000-4000-8000-000000000002" : "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const action = { title: "Action de recette", body: "Ne s’affiche pas.", link_url: mode === "unsupported link" ? "http://shop.example.invalid" : "https://shop.example.invalid/" };
+    const name = mode === "example listing" ? "QMAPS Démo — Café du quartier" : "Mon Commerce";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === postsPath(id) ? [] : {
+      id, name, city: "Montréal", storefront_action: mode === "older API" ? undefined : action,
+    })));
+    await showPlace(id);
+
+    expect(host).not.toHaveTextContent(action.title);
+    expect(host).not.toHaveTextContent(action.body);
+    expect(host.querySelector('a[href*="shop.example.invalid"]')).toBeNull();
+    expect(host.querySelector("h1")).not.toBeNull();
+  });
+
   it.each([undefined, null, "http://example.invalid/menu", 42])("keeps old posts readable without a supported destination (%s)", async linkUrl => {
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
     const request = vi.fn(async (url: string) => Response.json(url === postsPath(id)

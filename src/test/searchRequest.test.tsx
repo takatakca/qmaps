@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Search, { SearchMapRoute } from "@/pages/Search";
 
@@ -45,7 +45,8 @@ async function mount(path = "/search") {
   let navigate!: NavigateFunction;
   function Page() {
     navigate = useNavigate();
-    return <Routes><Route path="/search" element={<Search />} /><Route path="/business/:id" element={<p>Fiche de recette</p>} /></Routes>;
+    const { search } = useLocation();
+    return <><output aria-label="Filtres de l’adresse">{search}</output><Routes><Route path="/search" element={<Search />} /><Route path="/business/:id" element={<p>Fiche de recette</p>} /></Routes></>;
   }
   await act(async () => root.render(<MemoryRouter initialEntries={[path]}><Page /></MemoryRouter>));
   return navigate;
@@ -55,6 +56,19 @@ async function click(label: string) {
   const button = [...host.querySelectorAll("button")].find(node => node.textContent?.trim() === label);
   expect(button, label).toBeDefined();
   await act(async () => button!.click());
+}
+
+async function typeSearchField(label: string, value: string, focus = false) {
+  const field = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  await act(async () => {
+    if (focus) field.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function addressFilters() {
+  return new URLSearchParams(host.querySelector('output[aria-label="Filtres de l’adresse"]')!.textContent!);
 }
 
 beforeEach(() => {
@@ -86,6 +100,50 @@ afterEach(() => {
 });
 
 describe("directory search requests", () => {
+  it("keeps explicitly applied filters and the map when submitting new text and city", async () => {
+    await mount("/search?q=brunch&city=Laval&price=3&price=2&price=99&price=3&rating=4&open=1" +
+      "&service=Offers+Delivery&service=forged&vue=carte&lat=45.5&lng=-73.6&after=old-page&radius=9");
+    const previous = requests[0];
+    await typeSearchField("Recherche intelligente QMAPS", " café ");
+    await typeSearchField("Ville au Québec", "Quebec");
+    await click("Rechercher");
+
+    expect(previous.signal?.aborted).toBe(true);
+    const next = requests.at(-1)!.url.searchParams;
+    const address = addressFilters();
+    for (const params of [next, address]) {
+      expect(params.get("q")).toBe("café");
+      expect(params.get("city")).toBe("Québec");
+      expect(params.getAll("price")).toEqual(["2", "3"]);
+      expect(params.get("rating")).toBe("4");
+      expect(params.get("open")).toBe("1");
+      expect(params.getAll("service")).toEqual(["Offers Delivery"]);
+      for (const key of ["lat", "lng", "after", "radius"]) expect(params.has(key)).toBe(false);
+    }
+    expect(address.get("vue")).toBe("carte");
+    expect(next.has("vue")).toBe(false);
+    expect(host.querySelector('[role="group"][aria-label="Affichage des résultats"] [aria-pressed="true"]')).toHaveTextContent("Carte");
+  });
+
+  it("keeps explicit filters when a category suggestion replaces a text search", async () => {
+    await mount("/search?q=brunch&city=Laval&price=2&rating=4.5&open=1&service=Offers+Takeout");
+    await typeSearchField("Recherche intelligente QMAPS", "restaurants", true);
+    const suggestion = [...host.querySelectorAll("button")].find(el => el.textContent?.trim().endsWith("Restaurants"));
+    expect(suggestion).toBeEnabled();
+    await act(async () => suggestion!.click());
+
+    const next = requests.at(-1)!.url.searchParams;
+    for (const params of [next, addressFilters()]) {
+      expect(params.get("category")).toBe("restaurants");
+      expect(params.get("q") || "").toBe("");
+      expect(params.get("city")).toBe("Laval");
+      expect(params.getAll("price")).toEqual(["2"]);
+      expect(params.get("rating")).toBe("4.5");
+      expect(params.get("open")).toBe("1");
+      expect(params.getAll("service")).toEqual(["Offers Takeout"]);
+    }
+  });
+
   it("retains the applied filters when opening a listing and coming back", async () => {
     const navigate = await mount("/search?city=Laval");
     await click("Filtres");

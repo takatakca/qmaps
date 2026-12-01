@@ -50,6 +50,15 @@ const Search = () => {
 
   // Keep portable filter values in browser history, not location or device state.
   const { selectedPrice, minRating, openNow } = useMemo(() => readPortableSearchFilters(searchParams), [searchParams]);
+  const appliedResultFilters = useMemo(() => {
+    // Forward only the canonical values shared by the controls and directory request.
+    const params = new URLSearchParams();
+    for (const price of selectedPrice) params.append("price", String(price));
+    if (minRating) params.set("rating", String(minRating));
+    if (openNow) params.set("open", "1");
+    for (const service of services) params.append("service", service);
+    return params;
+  }, [selectedPrice, minRating, openNow, services]);
   const [radiusKm, setRadiusKm] = useState<number | null>(null);
   const [sortBy, setSortBy] = useState<SortOption>("recommended");
   const [position, setPosition] = useState<Coordinates | null>(null);
@@ -74,10 +83,7 @@ const Search = () => {
     else if (query.trim() && !textOnly) {
       for (const category of searchCategories(categories, query, 4)) params.append("match", category.id);
     }
-    for (const price of selectedPrice) params.append("price", String(price));
-    if (minRating) params.set("rating", String(minRating));
-    if (openNow) params.set("open", "1");
-    for (const service of services) params.append("service", service);
+    appliedResultFilters.forEach((value, key) => params.append(key, value));
     if (position && (sortBy === "distance" || radiusKm !== null)) {
       params.set("lat", position.latitude.toFixed(3));
       params.set("lng", position.longitude.toFixed(3));
@@ -85,7 +91,7 @@ const Search = () => {
     }
     return params.toString();
   }, [waitingCategories, failedCategories, textOnly, categories, selectedCategory, query, city, sortBy,
-      selectedPrice, minRating, openNow, services, position, radiusKm]);
+      appliedResultFilters, position, radiusKm]);
   const page = useDirectoryResults(filters, attempt);
   const loading = waitingCategories || page.loading;
   const searchError = failedCategories || page.failed;
@@ -178,6 +184,7 @@ const Search = () => {
           initialCity={city}
           initialCategory={selectedCategory}
           keepMapView={onMap}
+          appliedResultFilters={appliedResultFilters}
           smart
           onOpenAllCategories={() => setShowCategoryPicker(true)}
         />

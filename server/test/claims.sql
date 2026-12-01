@@ -36,7 +36,9 @@ insert into public.business_content (id,business_id,kind,title,body,link_url,is_
   ('f3000000-0000-4000-8000-000000000022','f3000000-0000-4000-8000-000000000004','post',
    'Brouillon QA','Ce contenu ne doit pas être public.','https://example.invalid/brouillon-non-publie',false),
   ('f3000000-0000-4000-8000-000000000023','f3000000-0000-4000-8000-000000000004','action',
-   'Bouton boutique QA','Ce bouton n’est pas une actualité.','https://example.invalid/store',true);
+   'Bouton boutique QA','Ce bouton n’est pas une actualité.','https://example.invalid/store',true),
+  ('f3000000-0000-4000-8000-000000000024','f3000000-0000-4000-8000-000000000001','action',
+   'Brouillon de bouton QA','Ne pas afficher ce brouillon.','https://example.invalid/draft-store',false);
 insert into public.business_claim_requests (id,business_id,user_id,contact_name,business_email,message) values
   ('f3000000-0000-4000-8000-000000000011','f3000000-0000-4000-8000-000000000004',
    'f3000000-0000-4000-8000-000000000013','QA applicant', 'qa-claim@example.invalid','Owner assigned after the initial claim request.');

@@ -657,6 +657,10 @@ async function route(req, res) {
       `SELECT ${catalogue}, owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
           owner_user_id IS NULL AND NOT is_claimed AND NOT public.qmaps_is_demo_place(id,name) AS claimable,
           attributes->'qmaps_directory_import' AS directory_import,
+          (SELECT json_build_object('title', c.title, 'body', c.body, 'link_url', c.link_url)
+            FROM public.business_content c
+            WHERE c.business_id=b.id AND c.kind='action' AND c.is_published
+              AND NOT public.qmaps_is_demo_place(b.id,b.name)) AS storefront_action,
           ${directoryCategoryProjection}
       FROM public.businesses b WHERE b.id=$1 AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)`,
       [business],
