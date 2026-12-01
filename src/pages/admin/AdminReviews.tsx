@@ -29,6 +29,10 @@ interface Review {
 
 const STATUS_LABELS = { all: "Tous", visible: "Non masqués", hidden: "Masqués" } as const;
 const STATUS_OPTIONS = ["all", "visible", "hidden"] as const;
+const AUDIT_FIELDS = "id,admin_user_id,action,target_type,target_id";
+type ExamReceipt = { id: string; state: "pending" | "unconfirmed" | "confirmed" };
+const examKey = (actor: string, review: string) => `${actor}:${review}`;
+
 
 const AdminReviews = () => {
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -38,8 +42,15 @@ const AdminReviews = () => {
   const [visibilityPending, setVisibilityPending] = useState<Record<string, boolean>>({});
   const [hideReasons, setHideReasons] = useState<Record<string, string>>({});
   const visibilityWrites = useRef(new Set<string>());
+  const [exams, setExams] = useState<Record<string, ExamReceipt>>({});
+  const examWrites = useRef(new Set<string>());
   const { toast } = useToast();
   const { user } = useAuth();
+  const currentReviewer = useRef(user?.id);
+  useEffect(() => {
+    currentReviewer.current = user?.id;
+    return () => { currentReviewer.current = undefined; };
+  }, [user?.id]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -98,9 +109,44 @@ const AdminReviews = () => {
     }
   };
 
-  const markReviewed = async (r: Review) => {
-    await audit("review_reviewed", r.id, {});
-    toast({ title: "Avis marqué comme vérifié" });
+  const recordExam = async (r: Review, readOnly = false) => {
+    const reviewer = user?.id;
+    if (!reviewer || currentReviewer.current !== reviewer) return;
+    const key = examKey(reviewer, r.id);
+    const previous = exams[key];
+    if (examWrites.current.has(key) || previous?.state === "confirmed" || (readOnly && !previous)) return;
+    const id = previous?.id ?? crypto.randomUUID();
+    const expected = { id, ...buildAdminAuditLogPayload({
+      adminUserId: reviewer, action: "review_reviewed", targetType: "review", targetId: r.id,
+    }) };
+    const matches = (row?: {
+      id: string; admin_user_id: string; action: string; target_type: string; target_id: string | null;
+    } | null) => row?.id === id && row.admin_user_id === reviewer && row.action === expected.action &&
+      row.target_type === expected.target_type && row.target_id === expected.target_id;
+    examWrites.current.add(key);
+    setExams(current => ({ ...current, [key]: { id, state: "pending" } }));
+    let confirmed = false;
+    try {
+      if (!readOnly) {
+        try {
+          const { data, error } = await supabase.from("admin_audit_logs").insert(expected)
+            .select(AUDIT_FIELDS).maybeSingle();
+          confirmed = !error && matches(data);
+        } catch { /* Only the same ID may confirm an uncertain write. */ }
+      }
+      if (!confirmed && currentReviewer.current === reviewer) {
+        try {
+          const { data, error } = await supabase.from("admin_audit_logs").select(AUDIT_FIELDS).eq("id", id).maybeSingle();
+          confirmed = !error && matches(data);
+        } catch { /* Never replay the write automatically. */ }
+      }
+      if (currentReviewer.current === reviewer) {
+        toast(confirmed ? { title: "Examen consigné" } : { title: "Examen non confirmé", variant: "destructive" });
+      }
+    } finally {
+      examWrites.current.delete(key);
+      setExams(current => ({ ...current, [key]: { id, state: confirmed ? "confirmed" : "unconfirmed" } }));
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -136,6 +182,7 @@ const AdminReviews = () => {
           {filtered.map(r => {
             const signals = getReviewModerationSignals(r);
             const { level } = scoreModerationSignals(signals);
+            const exam = user ? exams[examKey(user.id, r.id)] : undefined;
             return (
               <Card key={r.id} className="p-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -163,7 +210,16 @@ const AdminReviews = () => {
                         }
                       }}>Masquer</Button>
                     )}
-                    <Button size="sm" variant="outline" disabled={visibilityPending[r.id]} onClick={() => markReviewed(r)}>Marquer vérifié</Button>
+                    <Button type="button" size="sm" variant="outline"
+                      disabled={visibilityPending[r.id] || exam?.state === "pending" || exam?.state === "confirmed"}
+                      onClick={() => void recordExam(r)}>
+                      {exam?.state === "pending" ? "Vérification…" : exam?.state === "confirmed" ? "Examen consigné"
+                        : exam?.state === "unconfirmed" ? "Réessayer l’enregistrement" : "Consigner l’examen"}
+                    </Button>
+                    {exam?.state === "unconfirmed" && (
+                      <Button type="button" size="sm" variant="outline" disabled={visibilityPending[r.id]}
+                        onClick={() => void recordExam(r, true)}>Relire l’examen</Button>
+                    )}
                     <Button size="sm" variant="ghost" disabled={visibilityPending[r.id]} onClick={() => handleDelete(r.id)}>Supprimer</Button>
                   </div>
                 </div>

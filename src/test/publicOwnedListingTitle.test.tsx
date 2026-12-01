@@ -54,11 +54,57 @@ async function showPlace(id: string) {
 }
 
 describe("public QMAPS detail", () => {
+  it("uses only the exact public listing coordinates for a directions link", async () => {
+    const id = "e01de00e-6de9-5663-b09b-18284e356a83";
+    const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "PPP Pizzeria", city: "Montréal", address: "6280 Av Somerled",
+        latitude: 45.4705921, longitude: -73.6353129 }));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+
+    const directions = [...host.querySelectorAll("a")].find(link => link.textContent === "Itinéraire dans Google Maps");
+    expect(directions).toHaveAttribute("href", "https://www.google.com/maps/dir/?api=1&destination=45.4705921%2C-73.6353129");
+    expect(directions).toHaveAttribute("target", "_blank");
+    expect(directions).toHaveAttribute("rel", "noopener noreferrer");
+    expect(host.querySelector("iframe")).toBeNull();
+    expect(request.mock.calls.every(([url, options]) => url.startsWith("/api/v1/browser/") && options.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    ["missing", null, null],
+    ["partial", 45.4705921, null],
+    ["strings", "45.4705921", "-73.6353129"],
+    ["origin", 0, 0],
+    ["previous Montréal default", 45.5017, -73.5673],
+    ["outside Québec envelope", 43.6426, -79.3871],
+    ["swapped", -73.6353129, 45.4705921],
+  ])("does not guess directions for %s coordinates", async (_label, latitude, longitude) => {
+    const id = "e01de00e-6de9-5663-b09b-18284e356a83";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "PPP Pizzeria", city: "Montréal", address: "6280 Av Somerled", latitude, longitude })));
+    await showPlace(id);
+
+    expect(host.querySelector("h1")).toHaveTextContent("PPP Pizzeria");
+    expect(host).toHaveTextContent("6280 Av Somerled");
+    expect(host.querySelector('a[href*="google.com/maps/dir"]')).toBeNull();
+  });
+
+  it("does not expose directions from coordinates returned for a different place", async () => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === postsPath(id)
+      ? [] : { id: "e01de00e-6de9-5663-b09b-18284e356a83", name: "Autre fiche", city: "Montréal",
+        latitude: 45.4705921, longitude: -73.6353129 })));
+    await showPlace(id);
+
+    expect(host.querySelector('a[href*="google.com/maps/dir"]')).toBeNull();
+  });
+
   it("keeps the example identifiable without putting Démo in its title", async () => {
     const id = "a9bf0001-0000-4000-8000-000000000002";
     const fetchPlace = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
       ? [{ id: firstPostId, title: "Actualité de démonstration", body: "Ce texte ne doit pas apparaître." }]
-      : { id, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true }));
+      : { id, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true,
+        latitude: 45.4705921, longitude: -73.6353129 }));
     vi.stubGlobal("fetch", fetchPlace);
     await showPlace(id);
 
@@ -66,6 +112,7 @@ describe("public QMAPS detail", () => {
     expect(host.textContent).toContain("Fiche d’exemple");
     expect(host.querySelector('a[href*="onglet=avis"]')).toBeNull();
     expect(host.querySelector('a[href*="mode=revendication"]')).toBeNull();
+    expect(host.querySelector('a[href*="google.com/maps/dir"]')).toBeNull();
     expect(document.title).not.toContain("Démo");
     expect(document.head.querySelector("meta[name='robots']")?.getAttribute("content")).toBe("noindex,follow");
     expect(postsHeading()).toBeUndefined();
