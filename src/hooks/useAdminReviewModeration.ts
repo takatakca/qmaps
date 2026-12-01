@@ -245,18 +245,18 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
 
   const addNote = useCallback(
     async (reviewId: string, note: string) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-      await supabase.from("review_moderation_actions").insert({
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) throw new Error("Session administrateur non confirmée");
+      const { error } = await supabase.from("review_moderation_actions").insert({
         review_id: reviewId,
         actor_user_id: user.id,
         action: "add_note",
         reason: note,
         metadata: {},
       });
-      refresh();
+      if (error) throw error;
     },
-    [refresh]
+    []
   );
 
   return { items, loading, refresh, updateStatus, recompute, addNote };

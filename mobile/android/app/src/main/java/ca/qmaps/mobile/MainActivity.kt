@@ -209,12 +209,17 @@ class MainActivity : Activity() {
             content.addView(label(row.getString("name"),22f,true))
             content.addView(label(row.getString("city")+" · "+row.getString("address")))
             if(!row.isNull("description"))content.addView(label(row.getString("description")))
-            MunicipalCredit.reference(row)?.let { reference ->
-                content.addView(label("Fiche de source municipale", 16f, true))
-                content.addView(creditLink("Ville de Montréal, « Établissements alimentaires »", MunicipalCredit.sourceUrl))
-                content.addView(label("Référence municipale $reference"))
-                content.addView(creditLink("CC BY 4.0", MunicipalCredit.licenceUrl))
+            FlexsSourceCredit.from(row)?.let { credit ->
+                val heading = if (credit.municipal) "Fiche de source municipale" else "Fiche de base issue d’une source publique"
+                val referenceLabel = if (credit.municipal) "Référence municipale" else "Référence de la source"
+                content.addView(label(heading, 16f, true))
+                content.addView(creditLink(credit.sourceLabel, credit.sourceUrl))
+                content.addView(label("$referenceLabel ${credit.reference}"))
+                content.addView(creditLink(credit.licenceLabel, credit.licenceUrl))
                 content.addView(label("Adaptation par FLEXS et QMAPS. Les horaires et l’exploitant actuel ne sont pas confirmés.", 14f))
+                credit.datasetNoticeUrl?.let { url ->
+                    content.addView(creditLink("Archive ODbL et attribution", url))
+                }
             }
             content.addView(action("Signaler la fiche") { report(id,"business") })
             if (row.optBoolean("can_block")) {

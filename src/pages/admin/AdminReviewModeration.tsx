@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { useAdminReviewModeration } from "@/hooks/useAdminReviewModeration";
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +52,9 @@ const AdminReviewModeration = () => {
   });
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [audit, setAudit] = useState<Record<string, AuditRow[]>>({});
+  const [auditRevision, setAuditRevision] = useState(0);
+  const [noteStates, setNoteStates] = useState<Record<string, "saving" | "saved" | "error">>({});
+  const noteSaves = useRef(new Set<string>());
 
   // Hide-reason dialog state
   const [hideTarget, setHideTarget] = useState<string | null>(null);
@@ -70,28 +73,46 @@ const AdminReviewModeration = () => {
     });
   }, [items, search]);
 
-  // Lazy-load audit history per review when items change
+  const auditReviewIds = filtered.map(({ review }) => review.id).join(",");
+  // Keep the prior audit visible if reloading it fails.
   useEffect(() => {
-    if (filtered.length === 0) return;
+    if (!auditReviewIds) return;
     let cancelled = false;
     void (async () => {
-      const ids = filtered.map((f) => f.review.id);
-      const { data } = await supabase
+      const ids = auditReviewIds.split(",");
+      const { data, error } = await supabase
         .from("review_moderation_actions")
         .select("id, review_id, action, reason, previous_status, new_status, created_at")
         .in("review_id", ids)
         .order("created_at", { ascending: false })
         .limit(200);
-      if (cancelled) return;
+      if (cancelled || error) return;
       const map: Record<string, AuditRow[]> = {};
       for (const row of (data ?? [])) {
         if (!map[row.review_id]) map[row.review_id] = [];
         map[row.review_id].push(row);
       }
       setAudit(map);
-    })();
+    })().catch(() => { /* History is not confirmed by a failed read. */ });
     return () => { cancelled = true; };
-  }, [filtered.map((f) => f.review.id).join(",")]);
+  }, [auditReviewIds, auditRevision]);
+
+  const saveNote = async (reviewId: string) => {
+    const draft = notes[reviewId]?.trim();
+    if (!draft || noteSaves.current.has(reviewId)) return;
+    noteSaves.current.add(reviewId);
+    setNoteStates(current => ({ ...current, [reviewId]: "saving" }));
+    try {
+      await addNote(reviewId, draft);
+      setNotes(current => ({ ...current, [reviewId]: "" }));
+      setNoteStates(current => ({ ...current, [reviewId]: "saved" }));
+    } catch {
+      setNoteStates(current => ({ ...current, [reviewId]: "error" }));
+    } finally {
+      noteSaves.current.delete(reviewId);
+      setAuditRevision(current => current + 1);
+    }
+  };
 
   const confirmHide = async () => {
     if (!hideTarget) return;
@@ -220,26 +241,35 @@ const AdminReviewModeration = () => {
                 <Button size="sm" variant="outline" onClick={() => recompute(review.id)}>Recalculer</Button>
               </div>
 
-              <div className="mt-3 flex gap-2">
-                <Textarea
-                  placeholder="Note interne…"
-                  value={notes[review.id] ?? ""}
-                  onChange={(e) => setNotes((m) => ({ ...m, [review.id]: e.target.value }))}
-                  rows={2}
-                  className="flex-1"
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    const v = notes[review.id]?.trim();
-                    if (!v) return;
-                    void addNote(review.id, v);
-                    setNotes((m) => ({ ...m, [review.id]: "" }));
-                  }}
-                >
-                  Ajouter
-                </Button>
+              <div className="mt-3 space-y-2">
+                <div className="flex gap-2">
+                  <Textarea
+                    aria-label="Note interne pour cet avis"
+                    placeholder="Note interne…"
+                    value={notes[review.id] ?? ""}
+                    onChange={(e) => {
+                      const draft = e.target.value;
+                      setNotes(current => ({ ...current, [review.id]: draft }));
+                      setNoteStates(({ [review.id]: _previous, ...current }) => current);
+                    }}
+                    disabled={noteStates[review.id] === "saving"}
+                    rows={2}
+                    className="flex-1"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={noteStates[review.id] === "saving" || !notes[review.id]?.trim()}
+                    onClick={() => void saveNote(review.id)}
+                  >
+                    {noteStates[review.id] === "saving" ? "Enregistrement…" : "Ajouter"}
+                  </Button>
+                </div>
+                {noteStates[review.id] === "error" && (
+                  <p role="alert" className="text-sm text-destructive">L’enregistrement de la note n’a pas été confirmé. Vérifiez l’historique avant de réessayer.</p>
+                )}
+                {noteStates[review.id] === "saved" && <p role="status" className="text-sm">Note enregistrée.</p>}
               </div>
             </li>
           ))}

@@ -4,7 +4,7 @@ struct Place: Identifiable, Decodable {
     let id, name, city: String
     let address, description: String?
     let can_block: Bool?
-    let attributes: MunicipalListingCredit?
+    let attributes: ListingSourceAttribution?
 }
 
 struct DirectoryFilters {
@@ -90,9 +90,67 @@ struct DirectoryPages {
     }
 }
 
-struct MunicipalListingCredit: Decodable {
-    static let sourceURL = URL(string: "https://www.donneesquebec.ca/recherche/dataset/vmtl-etablissements-alimentaires")!
-    static let licenceURL = URL(string: "https://creativecommons.org/licenses/by/4.0/deed.fr")!
+struct ListingSourceAttribution: Decodable {
+    struct Credit {
+        let label: String
+        let sourceURL: URL
+        let licenceLabel: String
+        let licenceURL: URL
+        let reference: String
+        let municipal: Bool
+        let datasetNoticeURL: URL?
+    }
+
+    private enum Licence: String {
+        case ccBy = "CC-BY-4.0", cc0 = "CC0-1.0", odbl = "ODbL-1.0"
+
+        var label: String {
+            switch self {
+            case .ccBy: return "CC BY 4.0"
+            case .cc0: return "CC0 1.0"
+            case .odbl: return "ODbL 1.0"
+            }
+        }
+
+        var url: URL {
+            switch self {
+            case .ccBy: return URL(string: "https://creativecommons.org/licenses/by/4.0/deed.fr")!
+            case .cc0: return URL(string: "https://creativecommons.org/publicdomain/zero/1.0/deed.fr")!
+            case .odbl: return URL(string: "https://opendatacommons.org/licenses/odbl/1-0/")!
+            }
+        }
+    }
+
+    private struct Source {
+        let label: String
+        let url: URL
+        let licence: Licence
+
+        init(_ label: String, _ url: String, _ licence: Licence = .ccBy) {
+            self.label = label
+            self.url = URL(string: url)!
+            self.licence = licence
+        }
+    }
+
+    // Public register URLs are fixed and match the web's FLEXS credit table.
+    // Data carried by a listing can never provide a link or a source label.
+    private static let sources: [String: Source] = [
+        "rbq": Source("Régie du bâtiment du Québec, « Liste des licences actives »",
+                      "https://www.donneesquebec.ca/recherche/dataset/licencesactives"),
+        "mtl_food": Source("Ville de Montréal, « Établissements alimentaires »",
+                           "https://www.donneesquebec.ca/recherche/dataset/vmtl-etablissements-alimentaires"),
+        "mtl_shops": Source("Ville de Montréal, « Locaux commerciaux et statuts d’occupation »",
+                            "https://www.donneesquebec.ca/recherche/dataset/vmtl-locaux-commerciaux"),
+        "opc": Source("Office de la protection du consommateur, « Liste des permis et des exemptions en vigueur »",
+                      "https://www.donneesquebec.ca/recherche/dataset/liste-des-permis-actifs"),
+        "sit": Source("Ministère du Tourisme, Système d’information touristique Québec",
+                      "https://www.quebec.ca/tourisme-et-loisirs/services-industrie-touristique/accueil-et-informations-touristiques/systeme-information-touristique-quebec-sit-quebec"),
+        "shb": Source("Entreprendre Sherbrooke, « Répertoire des locaux et entreprises du territoire de Sherbrooke »",
+                      "https://www.donneesquebec.ca/recherche/dataset/repertoire-des-entreprises", .cc0),
+        "osm": Source("© les contributeurs d’OpenStreetMap", "https://www.openstreetmap.org/copyright/fr", .odbl),
+    ]
+    private static let odblNoticeURL = URL(string: "https://qmaps.ca/downloads/flexs-quebec-osm-odbl.html")!
 
     private enum AttributesKey: String, CodingKey { case directoryImport = "qmaps_directory_import" }
     private enum MarkerKey: String, CodingKey {
@@ -100,21 +158,38 @@ struct MunicipalListingCredit: Decodable {
         case reference = "external_id"
     }
 
-    let reference: String?
+    let credit: Credit?
 
     init(from decoder: Decoder) {
         // Optional or malformed metadata must not prevent displaying the place.
         guard let attributes = try? decoder.container(keyedBy: AttributesKey.self),
               let marker = try? attributes.nestedContainer(keyedBy: MarkerKey.self, forKey: .directoryImport),
-              (try? marker.decode(String.self, forKey: .source)) == "mtl_food",
-              (try? marker.decode(String.self, forKey: .licence)) == "CC-BY-4.0",
-              let value = try? marker.decode(String.self, forKey: .reference),
-              (1...20).contains(value.utf8.count),
-              let first = value.utf8.first, (49...57).contains(first),
-              value.utf8.allSatisfy({ (48...57).contains($0) }) else {
-            reference = nil
+              let source = try? marker.decode(String.self, forKey: .source),
+              let known = Self.sources[source],
+              (try? marker.decode(String.self, forKey: .licence)) == known.licence.rawValue,
+              let reference = try? marker.decode(String.self, forKey: .reference),
+              Self.validReference(reference, municipal: source == "mtl_food") else {
+            credit = nil
             return
         }
-        reference = value
+        credit = Credit(label: known.label, sourceURL: known.url, licenceLabel: known.licence.label,
+                        licenceURL: known.licence.url, reference: reference, municipal: source == "mtl_food",
+                        datasetNoticeURL: source == "osm" ? Self.odblNoticeURL : nil)
+    }
+
+    private static func validReference(_ value: String, municipal: Bool) -> Bool {
+        let bytes = value.utf8
+        guard let first = bytes.first else { return false }
+        if municipal {
+            // The native API emits canonical positive decimal Montréal IDs.
+            return bytes.count <= 20 && (49...57).contains(first) && bytes.allSatisfy { (48...57).contains($0) }
+        }
+        return bytes.count <= 240 && alphanumeric(first) && bytes.dropFirst().allSatisfy { byte in
+            alphanumeric(byte) || [95, 46, 47, 58, 45].contains(byte) // _ . / : -
+        }
+    }
+
+    private static func alphanumeric(_ byte: UInt8) -> Bool {
+        (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
     }
 }
