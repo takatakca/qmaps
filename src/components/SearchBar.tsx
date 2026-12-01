@@ -1,9 +1,9 @@
 import { LayoutGrid, MapPin, Search, Sparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAllCategories, searchCategories } from "@/hooks/useAllCategories";
 
-import { searchUrl } from "@/lib/localSearch";
+import { directorySearchLengthErrors, searchUrl } from "@/lib/localSearch";
 
 interface SearchBarProps {
   initialCity?: string;
@@ -31,6 +31,8 @@ const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", 
   const navigate = useNavigate();
   const rootRef = useRef<HTMLFormElement>(null);
   const { categories } = useAllCategories();
+  const errorId = useId();
+  const lengthErrors = directorySearchLengthErrors(query, city);
 
   useEffect(() => {
     setQuery(initialValue);
@@ -55,8 +57,8 @@ const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", 
   }, []);
 
   const suggestions = useMemo(
-    () => searchCategories(categories, query, 6),
-    [categories, query],
+    () => lengthErrors.query || lengthErrors.city ? [] : searchCategories(categories, query, 6),
+    [categories, query, lengthErrors.query, lengthErrors.city],
   );
 
   const openResults = (term: string, category?: string) => {
@@ -71,10 +73,12 @@ const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFocused(false);
+    if (lengthErrors.query || lengthErrors.city) return;
     openResults(query, initialCategory);
   };
 
   const pickSuggestion = (slug: string) => {
+    if (lengthErrors.query || lengthErrors.city) return;
     setFocused(false);
     setQuery("");
     openResults("", slug);
@@ -95,6 +99,8 @@ const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", 
             type="search"
             placeholder={placeholder}
             aria-label="Recherche intelligente QMAPS"
+            aria-invalid={lengthErrors.query ? true : undefined}
+            aria-describedby={lengthErrors.query ? `${errorId}-query` : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onFocus={() => setFocused(true)}
@@ -105,6 +111,8 @@ const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", 
         <label className="flex min-w-0 items-center gap-2 border-t border-border px-3 focus-within:ring-2 focus-within:ring-primary sm:border-l sm:border-t-0">
           <MapPin size={17} className="shrink-0 text-muted-foreground" />
           <input type="search" aria-label="Ville au Québec" placeholder="Ville au Québec"
+            aria-invalid={lengthErrors.city ? true : undefined}
+            aria-describedby={lengthErrors.city ? `${errorId}-city` : undefined}
             value={city} onChange={(e) => { setCity(e.target.value); onCityChange?.(e.target.value); }}
             onFocus={() => setFocused(false)}
             className="min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-none" />
@@ -113,6 +121,9 @@ const SearchBar = ({ initialValue = "", initialCity = "", initialCategory = "", 
           Rechercher
         </button>
       </div>
+
+      {lengthErrors.query && <p id={`${errorId}-query`} role="alert" className="mt-2 text-sm text-destructive">{lengthErrors.query}</p>}
+      {lengthErrors.city && <p id={`${errorId}-city`} role="alert" className="mt-2 text-sm text-destructive">{lengthErrors.city}</p>}
 
       {showSuggestions && (
         <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-2xl bg-card border border-border shadow-elevated overflow-hidden">

@@ -100,6 +100,52 @@ afterEach(() => {
 });
 
 describe("directory search requests", () => {
+  it.each([
+    ["Recherche intelligente QMAPS", "x".repeat(151), "La recherche ne peut pas dépasser 150 caractères."],
+    ["Ville au Québec", "x".repeat(121), "La ville ne peut pas dépasser 120 caractères."],
+  ])("keeps an over-limit draft and never submits it from %s", async (fieldLabel, value, message) => {
+    await mount("/search?q=brunch&city=Laval&price=2&sort=rating");
+    await typeSearchField(fieldLabel, value);
+    await click("Rechercher");
+    const field = host.querySelector<HTMLInputElement>(`input[aria-label="${fieldLabel}"]`)!;
+    expect(requests).toHaveLength(1);
+    expect(field).toHaveValue(value);
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(document.getElementById(field.getAttribute("aria-describedby")!)).toHaveTextContent(message);
+    expect(addressFilters().get("q")).toBe("brunch");
+    expect(addressFilters().get("city")).toBe("Laval");
+  });
+
+  it("lets a visitor repair both over-limit fields from a direct URL without an invalid read", async () => {
+    const q = "x".repeat(151), city = "x".repeat(121);
+    const applied = new URLSearchParams({ q, city, price: "2", sort: "reviews", vue: "carte" });
+    await mount("/search?" + applied);
+    expect(requests).toHaveLength(0);
+    expect(host).toHaveTextContent("Corrigez la recherche ou la ville, puis sélectionnez Rechercher.");
+    expect(host).not.toHaveTextContent("0 résultats chargés");
+    expect(host.querySelector('input[aria-label="Recherche intelligente QMAPS"]')).toHaveValue(q);
+    expect(host.querySelector('input[aria-label="Ville au Québec"]')).toHaveValue(city);
+    expect(host.querySelectorAll('input[aria-invalid="true"]')).toHaveLength(2);
+    await typeSearchField("Recherche intelligente QMAPS", " café ");
+    await typeSearchField("Ville au Québec", "Montreal");
+    expect(requests).toHaveLength(0);
+    await click("Rechercher");
+    expect(host.querySelectorAll('input[aria-invalid="true"]')).toHaveLength(0);
+    expect(requests).toHaveLength(1);
+    const filters = requests[0].url.searchParams;
+    expect(Object.fromEntries(filters)).toMatchObject({ q: "café", city: "Montréal", price: "2", sort: "reviews" });
+    expect(addressFilters().get("vue")).toBe("carte");
+  });
+
+  it("accepts the exact limits after trimming and counts characters rather than UTF-8 bytes", async () => {
+    const q = "é".repeat(150), city = "a".repeat(120);
+    await mount("/search?" + new URLSearchParams({ q: `  ${q}  `, city: ` ${city} ` }));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url.searchParams.get("q")).toBe(q);
+    expect(requests[0].url.searchParams.get("city")).toBe(city);
+    expect(host.querySelectorAll('input[aria-invalid="true"]')).toHaveLength(0);
+  });
+
   it("keeps explicitly applied filters and the map when submitting new text and city", async () => {
     await mount("/search?q=brunch&city=Laval&sort=reviews&price=3&price=2&price=99&price=3&rating=4&open=1" +
       "&service=Offers+Delivery&service=forged&vue=carte&lat=45.5&lng=-73.6&after=old-page&radius=9");

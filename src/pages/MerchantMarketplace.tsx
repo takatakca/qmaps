@@ -43,6 +43,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
   const [loading, setLoading] = useState(true);
   const [readFailed, setReadFailed] = useState(false);
   const currentRead = useRef<AbortController | null>(null);
+  const currentCoverWrite = useRef<AbortController | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
 
@@ -99,7 +100,11 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
 
   useEffect(() => {
     void fetchBusiness(true);
-    return () => currentRead.current?.abort();
+    return () => {
+      currentRead.current?.abort();
+      currentCoverWrite.current?.abort();
+      currentCoverWrite.current = null;
+    };
   }, [fetchBusiness]);
 
   const openAmenitiesEditor = async () => {
@@ -131,23 +136,42 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
   };
 
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.length || !business) return;
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file || !business || business.owner_user_id !== user.id || currentCoverWrite.current) return;
+    const request = new AbortController();
+    const { signal } = request;
+    currentCoverWrite.current = request;
     setUploadingCover(true);
-    const file = e.target.files[0];
     const ext = file.name.split(".").pop();
     const path = `business-covers/${business.id}/${Date.now()}.${ext}`;
-    const { error: uploadErr } = await supabase.storage.from("photos").upload(path, file);
-    if (uploadErr) { toast({ title: "Erreur", description: uploadErr.message, variant: "destructive" }); setUploadingCover(false); e.target.value = ""; return; }
-    const { data: urlData } = supabase.storage.from("photos").getPublicUrl(path);
-    const { error: updateErr } = await supabase.from("businesses").update({ image_url: urlData.publicUrl }).eq("id", business.id);
-    if (updateErr) {
-      toast({ title: "Erreur", description: updateErr.message, variant: "destructive" });
-    } else {
-      setBusiness({ ...business, image_url: urlData.publicUrl });
+    try {
+      const { error: uploadErr } = await supabase.storage.from("photos").upload(path, file);
+      if (signal.aborted) return;
+      if (uploadErr) {
+        toast({ title: "Erreur", description: uploadErr.message, variant: "destructive" });
+        return;
+      }
+      const { data: urlData } = supabase.storage.from("photos").getPublicUrl(path);
+      const { data, error: updateErr } = await supabase.from("businesses").update({ image_url: urlData.publicUrl })
+        .eq("id", business.id).eq("owner_user_id", user.id)
+        .select("id,owner_user_id,image_url").abortSignal(signal).single();
+      if (signal.aborted) return;
+      if (updateErr || data?.id !== business.id || data.owner_user_id !== user.id || data.image_url !== urlData.publicUrl) {
+        throw new Error("La couverture n’a pas été confirmée.");
+      }
+      setBusiness(current => current?.id === business.id && current.owner_user_id === user.id
+        ? { ...current, image_url: data.image_url } : current);
       toast({ title: "Photo de couverture mise à jour!" });
+    } catch {
+      if (!signal.aborted) toast({ title: "Couverture non confirmée", description: "Vérifiez la fiche avant de réessayer.", variant: "destructive" });
+    } finally {
+      if (currentCoverWrite.current === request) {
+        currentCoverWrite.current = null;
+        input.value = "";
+        setUploadingCover(false);
+      }
     }
-    setUploadingCover(false);
-    e.target.value = "";
   };
 
   if (loading) {
@@ -194,6 +218,8 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
           {/* Edit cover */}
           <button
             onClick={() => coverRef.current?.click()}
+            aria-label="Modifier la photo de couverture"
+            disabled={uploadingCover}
             className="absolute top-3 right-3 bg-card/80 backdrop-blur-sm rounded-full p-2 border border-border"
           >
             {uploadingCover ? <Loader2 size={16} className="animate-spin text-muted-foreground" /> : <Camera size={16} className="text-foreground" />}
@@ -230,7 +256,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
           </div>
           <span className="text-xs text-foreground font-medium">Ajouter photo</span>
         </button>
-        <button onClick={() => navigate("/merchant/home")} className="flex flex-col items-center gap-1.5">
+        <button onClick={() => navigate("/merchant?tab=reviews")} className="flex flex-col items-center gap-1.5">
           <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
             <Star size={20} className="text-foreground" />
           </div>

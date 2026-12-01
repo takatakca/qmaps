@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MerchantMarketplace from "@/pages/MerchantMarketplace";
 
-const fake = vi.hoisted(() => ({ owner: { id: "pro-de-recette" }, fetch: vi.fn() }));
+const fake = vi.hoisted(() => ({ owner: { id: "pro-de-recette" }, fetch: vi.fn(), toast: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.owner, loading: false }) }));
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fake.toast }) }));
 vi.mock("@/components/MerchantBottomNav", () => ({ default: () => null }));
 vi.mock("@/integrations/supabase/client", async () => {
   const { createClient } = await import("@supabase/supabase-js");
@@ -18,25 +19,38 @@ vi.mock("@/integrations/supabase/client", async () => {
 const listing = {
   id: "commerce-de-recette", name: "Café de recette", city: "Montréal", address: "12 rue de recette",
   owner_user_id: fake.owner.id, avg_rating: 0, reviews_count: 0, is_active: true, is_open: true,
-  photos: [], amenities: [], is_claimed: false,
+  photos: [], amenities: [], is_claimed: false, image_url: "https://photos.invalid/couverture-initiale.jpg",
 };
+const newCoverPath = "https://test.invalid/storage/v1/object/public/photos/business-covers/";
 let claimed: boolean;
 let readBusinesses: (owner: string) => Response | Promise<Response>;
+let coverReply: (image: string) => Response | Promise<Response>;
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  fake.toast.mockClear();
   claimed = false;
   fake.owner = { id: listing.owner_user_id };
   readBusinesses = () => Response.json([{ ...listing, is_claimed: claimed }]);
+  coverReply = image => Response.json({ ...listing, image_url: image });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   fake.fetch.mockReset().mockImplementation(async (input: string, options: RequestInit) => {
-    expect(options.method).toBe("GET");
     const url = new URL(input);
+    if (url.pathname.startsWith(`/storage/v1/object/photos/business-covers/${listing.id}/`)) {
+      expect(options.method).toBe("POST");
+      return Response.json({ Key: "photos/couverture.png" });
+    }
+    if (url.pathname === "/rest/v1/businesses" && options.method === "PATCH") {
+      expect(url.searchParams.get("id")).toBe("eq." + listing.id);
+      const { image_url } = JSON.parse(String(options.body));
+      return coverReply(image_url);
+    }
+    expect(options.method).toBe("GET");
     if (url.pathname === "/rest/v1/businesses") {
       expect(url.searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
       return readBusinesses(fake.owner.id);
@@ -51,9 +65,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function CurrentLocation() {
+  const { pathname, search } = useLocation();
+  return <output aria-label="Adresse de recette">{pathname + search}</output>;
+}
+
 async function show(waitForListing = true) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><MerchantMarketplace /></MemoryRouter>
+    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><CurrentLocation /><MerchantMarketplace /></MemoryRouter>
   </QueryClientProvider>));
   if (waitForListing) await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent(listing.name));
 }
@@ -82,6 +101,13 @@ it("ouvre uniquement le formulaire des renseignements depuis la modification du 
   expect(dialog).toHaveTextContent("Informations de base");
   expect(dialog).toHaveTextContent("Cette modification ne confirme pas la revendication de la fiche.");
   expect(dialog).not.toHaveTextContent("QMAPS vérifiera vos modifications");
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it("ouvre l’onglet marchand qui affiche réellement les avis", async () => {
+  await show();
+  await clickButton("Voir les avis");
+  expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\?tab=reviews$/);
   expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
 });
 
@@ -141,4 +167,60 @@ it("annule la lecture de l’ancien compte sans remplacer la fiche du nouveau", 
   expect(host.querySelector("h1")).toHaveTextContent(next.name);
   expect(initialRead.signal?.aborted).toBe(true);
   expect(host).not.toHaveTextContent(listing.name);
+});
+
+const coverImage = () => host.querySelector(`img[alt="${listing.name}"]`);
+const successTitle = "Photo de couverture mise à jour!";
+
+async function submitCover() {
+  const field = host.querySelectorAll<HTMLInputElement>('input[type="file"]')[1];
+  const file = new File(["recette"], "couverture.png", { type: "image/png" });
+  Object.defineProperty(field, "files", { configurable: true, value: [file] });
+  await act(async () => field.dispatchEvent(new Event("change", { bubbles: true })));
+}
+
+it.each(["no receipt", "different image", "different listing"] as const)("garde l’ancienne couverture sans confirmation exacte (%s)", async reply => {
+  coverReply = image => reply === "no receipt" ? new Response(null, { status: 204 })
+    : Response.json(reply === "different image" ? listing : { ...listing, id: "autre-fiche", image_url: image });
+  await show();
+  await submitCover();
+
+  expect(fake.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: successTitle }));
+  expect(coverImage()).toHaveAttribute("src", listing.image_url);
+  expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "destructive" }));
+});
+
+it("affiche la couverture reçue après un seul PATCH limité à la fiche et au propriétaire", async () => {
+  await show();
+  await submitCover();
+
+  expect(coverImage()?.getAttribute("src")).toContain(newCoverPath + listing.id);
+  expect(fake.toast).toHaveBeenCalledExactlyOnceWith({ title: successTitle });
+  const writes = fake.fetch.mock.calls.filter(([, options]) => options.method === "PATCH");
+  expect(writes).toHaveLength(1);
+  const params = new URL(String(writes[0][0])).searchParams;
+  expect(params.get("owner_user_id")).toBe("eq." + listing.owner_user_id);
+  expect(params.get("select")).toBe("id,owner_user_id,image_url");
+});
+
+it("ignore le reçu tardif de la couverture après un changement de compte", async () => {
+  let finish!: (response: Response) => void;
+  let submittedImage = "";
+  coverReply = image => {
+    submittedImage = image;
+    return new Promise<Response>(resolve => { finish = resolve; });
+  };
+  const next = { ...listing, id: "autre-commerce", name: "Autre commerce de recette", owner_user_id: "autre-pro",
+    image_url: "https://photos.invalid/autre-commerce.png" };
+  readBusinesses = owner => Response.json([owner === listing.owner_user_id ? listing : next]);
+  await show();
+  await submitCover();
+  expect(submittedImage).toContain(newCoverPath);
+  fake.owner = { id: next.owner_user_id };
+  await show(false);
+  await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent(next.name));
+  await act(async () => finish(Response.json({ ...listing, image_url: submittedImage })));
+
+  expect(host.querySelector(`img[alt="${next.name}"]`)).toHaveAttribute("src", next.image_url);
+  expect(fake.toast).not.toHaveBeenCalled();
 });
