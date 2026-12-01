@@ -38,8 +38,10 @@ the browser executable if Chrome or Chromium is not on the default path.
 In a disposable container without a working browser sandbox, set
 `CHROME_NO_SANDBOX=1` for this loopback-only check.
 The check runs on loopback with disposable directory data and no live
-accounts. It does not replace checking both public domains after release
-or the separate authenticated and Stripe Sandbox recipes.
+accounts. It verifies that sharing QMAPS copies only the public homepage
+and that the Classic profile stays private for a guest. It does not
+replace checking both public domains after release or the separate
+authenticated and Stripe Sandbox recipes.
 
 The independent PostgreSQL job also opens the built app in Chromium
 against its disposable Compose stack for the ownership journey. It uses

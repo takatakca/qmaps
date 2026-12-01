@@ -81,7 +81,7 @@ const QuickAuthMenu = ({ tone = "light" }: { tone?: "light" | "dark" }) => {
           <Item icon={UserRound} label="Mon espace QMAPS" onClick={() => go(ownedAccountUrl)} />
           {user ? (
             <>
-              <Item icon={UserRound} label={t("publicProfile")} onClick={() => go("/profile")} />
+              <Item icon={UserRound} label={t("classicProfile")} onClick={() => go("/profile")} />
               <Item icon={FolderKanban} label={t("myProjects")} onClick={() => go("/projects")} />
               <Item icon={Bookmark} label={t("collections")} onClick={() => go("/collections")} />
               <div className="my-1.5 h-px bg-border" />

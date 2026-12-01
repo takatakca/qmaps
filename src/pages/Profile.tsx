@@ -3,10 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import BottomNav from "@/components/BottomNav";
-import ShareSheet from "@/components/ShareSheet";
 import {
   User, Star, MapPin, Settings, LogOut, LogIn, Store, Camera, Bell,
-  Share2, QrCode, ChevronRight, MessageCircle, Heart, Activity, Eye,
+  QrCode, ChevronRight, MessageCircle, Heart, Activity, Eye,
   HelpCircle, Shield, ImageIcon, Briefcase, Sparkles
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,7 +17,6 @@ const Profile = () => {
   const [profile, setProfile] = useState<{ display_name: string | null; email: string | null } | null>(null);
   const [stats, setStats] = useState({ reviews: 0, bookmarks: 0, photos: 0 });
   const [impactTab, setImpactTab] = useState<"reviews" | "photos">("reviews");
-  const [shareOpen, setShareOpen] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -103,8 +101,9 @@ const Profile = () => {
         <button onClick={() => navigate("/notifications")} aria-label="Notifications" className="p-2">
           <Bell size={22} className="text-foreground" />
         </button>
-        <button onClick={() => setShareOpen(true)} className="p-2"><Share2 size={22} className="text-foreground" /></button>
-        <button onClick={() => navigate("/qr-code")} className="p-2"><QrCode size={22} className="text-foreground" /></button>
+        <Link to="/qr-code" aria-label="Partager QMAPS" className="flex min-h-11 min-w-11 items-center justify-center">
+          <QrCode size={22} className="text-foreground" aria-hidden="true" />
+        </Link>
       </div>
 
       {/* Profile header */}
@@ -265,14 +264,6 @@ const Profile = () => {
           <span className="text-sm font-medium text-destructive">Se déconnecter</span>
         </button>
       </div>
-
-      <ShareSheet
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        title="Partager le profil"
-        text={`Découvrez ${displayName} sur QMAPS!`}
-        url={window.location.href}
-      />
 
       <BottomNav />
     </div>
