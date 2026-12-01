@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-launch-restore-drill | done, exercice isolé ajouté à la CI | vérifier la fidélité de la sauvegarde avec les parcours QMAPS | comparer les données et les droits restaurés et détecter une archive valide mais incomplète
+
 2026-12-01 | Codex | codex/qmaps-launch-browser-publication | done, préparation des exécuteurs CI corrigée | installer Chrome et isoler le port du récepteur courriel de recette | confirmer les deux parcours sur une CI fraîche sans désactiver de test
 
 2026-12-01 | Codex | codex/qmaps-launch-browser-publication | done, garde Chromium branchée sur PostgreSQL jetable | rejouer la première publication après la revendication d’un commerce | vérifier les conditions, le reçu et la lecture du même contenu en invité
