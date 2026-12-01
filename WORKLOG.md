@@ -1,3 +1,9 @@
+2026-12-01 | Codex | codex/qmaps-launch-account-actions | 79 tests ciblés réussis | distinguer connexion, panne et liste de notifications vide chez le client | vérifier le retour à la page et le reçu de lecture avant tout changement d’affichage
+
+2026-12-01 | Codex | codex/qmaps-launch-account-actions | 79 tests ciblés réussis | ne pas proposer de nouvelle fiche ou afficher le mauvais compte lors d’une panne du catalogue marchand | relire les commerces sans écriture
+
+2026-12-01 | Codex | codex/qmaps-launch-account-actions | 79 tests ciblés réussis | confirmer la version, la décision et le compte administrateur avant de journaliser le signalement | conserver la note et relire sans rejouer une décision incertaine
+
 2026-12-01 | Codex | codex/qmaps-project-publication-receipts | 74 tests ciblés réussis | confirmer la publication sous le bon compte, relire le même identifiant et signaler les photos non confirmées | vérifier le parcours invité sans créer de projet réel
 
 2026-12-01 | Codex | codex/qmaps-project-publication-receipts | 74 tests ciblés réussis | afficher l’état de revendication enregistré et séparer l’édition du profil et de l’activité | vérifier les éditeurs sans changer la vérification

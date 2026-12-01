@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -26,7 +26,14 @@ import { readBusinessStatus, STATUS_LABELS } from "@/lib/businessStatus";
 import type { Tables } from "@/integrations/supabase/types";
 
 const MerchantMarketplace = () => {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading } = useAuth();
+  if (loading || !user) {
+    return <div className="min-h-screen bg-background flex items-center justify-center"><p className="text-muted-foreground">Chargement…</p></div>;
+  }
+  return <MarketplaceForAccount key={user.id} user={user} />;
+};
+
+function MarketplaceForAccount({ user }: { user: { id: string } }) {
   const navigate = useNavigate();
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -34,6 +41,8 @@ const MerchantMarketplace = () => {
   const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
   const [categories, setCategories] = useState<Tables<"categories">[]>([]);
   const [loading, setLoading] = useState(true);
+  const [readFailed, setReadFailed] = useState(false);
+  const currentRead = useRef<AbortController | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
 
@@ -48,32 +57,50 @@ const MerchantMarketplace = () => {
   const [refreshingAmenities, setRefreshingAmenities] = useState(false);
   const [editStatus, setEditStatus] = useState(false);
 
-  const fetchBusiness = async (showPageLoader = false) => {
-    if (!user) return;
+  const fetchBusiness = useCallback(async (showPageLoader = false) => {
+    currentRead.current?.abort();
+    const request = new AbortController();
+    currentRead.current = request;
+    const { signal } = request;
     if (showPageLoader) setLoading(true);
-    const { data } = await supabase
-      .from("businesses")
-      .select("*")
-      .eq("owner_user_id", user.id)
-      .order("name", { ascending: true });
-    const biz = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(user.id));
-    setBusiness(biz);
-    if (biz) {
-      const { data: bc } = await supabase.from("business_categories").select("category_id").eq("business_id", biz.id);
-      if (bc && bc.length > 0) {
-        const { data: cats } = await supabase.from("categories").select("*").in("id", bc.map(b => b.category_id));
-        setCategories(cats || []);
-      } else {
-        setCategories([]);
+    setReadFailed(false);
+    try {
+      const { data, error } = await supabase
+        .from("businesses")
+        .select("*")
+        .eq("owner_user_id", user.id)
+        .order("name", { ascending: true })
+        .abortSignal(signal);
+      if (signal.aborted) return;
+      if (error || !Array.isArray(data) || data.some(row => row?.owner_user_id !== user.id || typeof row.id !== "string"))
+        throw new Error("Owned storefront list not confirmed");
+      const biz = chooseMerchantBusiness(data, getSavedMerchantBusinessId(user.id));
+      let shopCategories: Tables<"categories">[] = [];
+      if (biz) {
+        const { data: bc } = await supabase.from("business_categories").select("category_id")
+          .eq("business_id", biz.id).abortSignal(signal);
+        if (signal.aborted) return;
+        if (bc?.length) {
+          const { data: cats } = await supabase.from("categories").select("*")
+            .in("id", bc.map(row => row.category_id)).abortSignal(signal);
+          shopCategories = cats ?? [];
+        }
       }
+      if (!signal.aborted) {
+        setBusiness(biz);
+        setCategories(shopCategories);
+      }
+    } catch {
+      if (!signal.aborted) setReadFailed(true);
+    } finally {
+      if (!signal.aborted) setLoading(false);
     }
-    if (showPageLoader) setLoading(false);
-  };
+  }, [user.id]);
 
   useEffect(() => {
-    if (authLoading || !user) return;
-    fetchBusiness(true);
-  }, [user, authLoading]);
+    void fetchBusiness(true);
+    return () => currentRead.current?.abort();
+  }, [fetchBusiness]);
 
   const openAmenitiesEditor = async () => {
     setEditAmenities(true);
@@ -123,15 +150,24 @@ const MerchantMarketplace = () => {
     e.target.value = "";
   };
 
-  if (authLoading || loading) {
+  if (loading) {
     return <div className="min-h-screen bg-background flex items-center justify-center"><p className="text-muted-foreground">Chargement...</p></div>;
   }
+
+  const retry = readFailed && (
+    <div className="space-y-2">
+      <p role="alert">Impossible de charger vos commerces.</p>
+      <Button type="button" variant="outline" onClick={() => void fetchBusiness(!business)}>Réessayer</Button>
+    </div>
+  );
 
   if (!business) {
     return (
       <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto flex flex-col items-center justify-center p-6 text-center">
-        <p className="text-muted-foreground">Aucune entreprise trouvée.</p>
-        <Button onClick={() => navigate("/merchant/onboarding")} className="rounded-full mt-4">Créer mon entreprise</Button>
+        {retry || <>
+          <p className="text-muted-foreground">Aucune entreprise trouvée.</p>
+          <Button onClick={() => navigate("/merchant/onboarding")} className="rounded-full mt-4">Créer mon entreprise</Button>
+        </>}
         <MerchantBottomNav />
       </div>
     );
@@ -212,6 +248,7 @@ const MerchantMarketplace = () => {
       </div>
 
       <div className="p-4 space-y-4">
+        {retry}
         {/* ===== SUMMARY ALERT ===== */}
         <div className="bg-card rounded-xl border border-border p-4">
           <div className="flex items-start gap-3">
@@ -268,7 +305,7 @@ const MerchantMarketplace = () => {
           </Button>
         </div>
 
-        {user && business.owner_user_id === user.id && (
+        {business.owner_user_id === user.id && (
           <StorefrontActionCard userId={user.id} businessId={business.id} active={business.is_active} />
         )}
 
@@ -476,6 +513,6 @@ const MerchantMarketplace = () => {
       {editStatus && <EditStatusModal open={editStatus} onClose={() => setEditStatus(false)} business={business} onSaved={fetchBusiness} />}
     </div>
   );
-};
+}
 
 export default MerchantMarketplace;

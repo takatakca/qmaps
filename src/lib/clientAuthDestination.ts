@@ -5,6 +5,7 @@ export function clientAuthDestination(intent: string | null) {
     case "photo": return "/add-photo";
     case "console": return "/console";
     case "project": return "/projects/new";
+    case "notifications": return "/notifications";
     default: return "/";
   }
 }

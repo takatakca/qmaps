@@ -19,8 +19,8 @@ export const useNotifications = () => {
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .abortSignal(signal);
-      if (error) throw error;
-      return (data ?? []).filter(row => row.user_id === userId);
+      if (error || !Array.isArray(data)) throw new Error("Notifications indisponibles");
+      return data.filter(row => row.user_id === userId);
     },
   });
 
@@ -30,7 +30,7 @@ export const useNotifications = () => {
       const write = supabase.from("notifications").update({ is_read: true }).eq("user_id", userId);
       const query = id === undefined ? write.eq("is_read", false) : write.eq("id", id);
       const { data, error } = await query.select("id");
-      if (error || !data?.length || (id !== undefined && !data.some(row => row.id === id))) return false;
+      if (error || !data?.length || (id !== undefined && (data.length !== 1 || data[0].id !== id))) return false;
 
       // Only confirmed rows change immediately. Refetch in case the API capped a bulk receipt.
       const confirmed = new Set(data.map(row => row.id));
@@ -49,7 +49,7 @@ export const useNotifications = () => {
     notifications: userId ? list.data ?? [] : [],
     loading: Boolean(authLoading || (userId && list.isPending)),
     error: Boolean(userId && list.isError),
-    refresh: () => userId && list.refetch(),
+    refresh: () => userId && list.refetch({ cancelRefetch: false }),
     markAsRead: (id: string) => persistRead(id),
     markAllRead: () => persistRead(),
   };

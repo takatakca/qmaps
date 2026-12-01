@@ -21,6 +21,7 @@ const listing = {
   photos: [], amenities: [], is_claimed: false,
 };
 let claimed: boolean;
+let readBusinesses: (owner: string) => Response | Promise<Response>;
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
@@ -28,6 +29,8 @@ let cache: QueryClient;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   claimed = false;
+  fake.owner = { id: listing.owner_user_id };
+  readBusinesses = () => Response.json([{ ...listing, is_claimed: claimed }]);
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -36,7 +39,7 @@ beforeEach(() => {
     const url = new URL(input);
     if (url.pathname === "/rest/v1/businesses") {
       expect(url.searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
-      return Response.json([{ ...listing, is_claimed: claimed }]);
+      return readBusinesses(fake.owner.id);
     }
     return Response.json([]);
   });
@@ -48,11 +51,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function show() {
+async function show(waitForListing = true) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
     <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><MerchantMarketplace /></MemoryRouter>
   </QueryClientProvider>));
-  await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent(listing.name));
+  if (waitForListing) await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent(listing.name));
 }
 const clickButton = async (label: string) => {
   const button = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label
@@ -91,4 +94,51 @@ it("ouvre la visibilité et l’état d’activité sans proposer de vérificati
   expect(dialog).toHaveTextContent("Masqué de la liste publique");
   expect(dialog).not.toHaveTextContent("Marquer comme vérifiée");
   expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it.each([503, 200])("ne propose pas de créer un commerce si la lecture n’est pas confirmée (%s)", async status => {
+  readBusinesses = () => Response.json(status === 503 ? { message: "Indisponible" } : null, { status });
+  await show(false);
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger vos commerces."));
+  expect(host).not.toHaveTextContent("Aucune entreprise trouvée.");
+  expect(host).not.toHaveTextContent("Créer mon entreprise");
+
+  let finish!: (response: Response) => void;
+  readBusinesses = () => new Promise<Response>(resolve => { finish = resolve; });
+  await clickButton("Réessayer");
+  expect(host).not.toHaveTextContent("Créer mon entreprise");
+  expect(host).not.toHaveTextContent("Aucune entreprise trouvée.");
+  await act(async () => finish(Response.json([listing])));
+  await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent(listing.name));
+  const reads = fake.fetch.mock.calls.filter(([input]) => new URL(String(input)).pathname === "/rest/v1/businesses");
+  expect(reads).toHaveLength(2);
+  expect(reads.every(([input, options]) => options.method === "GET"
+    && new URL(String(input)).searchParams.get("owner_user_id") === "eq." + fake.owner.id)).toBe(true);
+});
+
+it("conserve la création si la liste vide a réellement été confirmée", async () => {
+  readBusinesses = () => Response.json([]);
+  await show(false);
+  await vi.waitFor(() => expect(host).toHaveTextContent("Aucune entreprise trouvée."));
+  expect(host).toHaveTextContent("Créer mon entreprise");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("annule la lecture de l’ancien compte sans remplacer la fiche du nouveau", async () => {
+  const originalOwner = fake.owner.id;
+  const next = { ...listing, id: "autre-commerce", name: "Autre commerce de recette", owner_user_id: "autre-pro" };
+  let finish!: (response: Response) => void;
+  readBusinesses = owner => owner === originalOwner
+    ? new Promise<Response>(resolve => { finish = resolve; })
+    : Response.json([next]);
+  await show(false);
+  await vi.waitFor(() => expect(fake.fetch).toHaveBeenCalledTimes(1));
+  const initialRead = fake.fetch.mock.calls[0][1];
+  fake.owner = { id: next.owner_user_id };
+  await show(false);
+  await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent(next.name));
+  await act(async () => finish(Response.json([listing])));
+  expect(host.querySelector("h1")).toHaveTextContent(next.name);
+  expect(initialRead.signal?.aborted).toBe(true);
+  expect(host).not.toHaveTextContent(listing.name);
 });
