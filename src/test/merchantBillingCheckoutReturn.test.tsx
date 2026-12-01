@@ -8,6 +8,7 @@ import { saveMerchantBusinessId } from "@/lib/merchantSelection";
 const fixture = vi.hoisted(() => ({
   owner: { id: "qa-owner" },
   readSubscription: vi.fn(),
+  readEvents: vi.fn(),
   paymentFunction: vi.fn(),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fixture.owner }) }));
@@ -21,7 +22,9 @@ vi.mock("@/integrations/supabase/client", () => ({
         ], error: null }) }) }) };
       }
       if (table === "merchant_billing_events") {
-        return { select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data: [], error: null }) }) }) }) };
+        return { select: () => ({ eq: (column: string, id: string) => ({
+          order: () => ({ limit: () => fixture.readEvents(column, id) }),
+        }) }) };
       }
       if (table === "merchant_subscriptions") {
         return { select: () => ({ eq: (column: string, id: string) => ({
@@ -33,6 +36,10 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
+const savedCheckoutEvent = {
+  id: "receipt-fixture", event_type: "checkout.session.completed",
+  business_id: "checkout-business", created_at: "2026-12-01T10:00:00.000Z",
+};
 const stripeRow = {
   provider: "stripe", plan: "pro", status: "active", business_id: "checkout-business",
   provider_subscription_id: "sub_fixture", provider_customer_id: "cus_fixture",
@@ -43,6 +50,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.readSubscription.mockReset();
+  fixture.readEvents.mockReset().mockResolvedValue({ data: [], error: null });
   fixture.paymentFunction.mockReset();
   fixture.readSubscription.mockResolvedValue({ data: null, error: null });
   saveMerchantBusinessId(fixture.owner.id, "checkout-business");
@@ -81,7 +89,9 @@ it("waits for the saved subscription after Checkout and rechecks the same owned 
   expect(button("Gérer les méthodes de paiement")).toBeUndefined();
   expect(fixture.readSubscription).toHaveBeenLastCalledWith("business_id", "checkout-business");
 
+  expect(host).toHaveTextContent("Aucun événement de facturation enregistré");
   fixture.readSubscription.mockResolvedValue({ data: stripeRow, error: null });
+  fixture.readEvents.mockResolvedValue({ data: [savedCheckoutEvent], error: null });
   const recheck = button("Vérifier l’abonnement");
   expect(recheck).toBeDefined();
   await act(async () => recheck?.click());
@@ -92,6 +102,29 @@ it("waits for the saved subscription after Checkout and rechecks the same owned 
   expect(host).toHaveTextContent("ProActif");
   expect(host).toHaveTextContent("Il ne confirme pas le paiement de cette session Checkout.");
   expect(host).not.toHaveTextContent("Paiement confirmé");
+  expect(fixture.readEvents.mock.calls).toEqual([
+    ["business_id", "checkout-business"], ["business_id", "checkout-business"],
+  ]);
+  expect(host).toHaveTextContent("checkout.session.completed");
+  expect(host).not.toHaveTextContent("Aucun événement de facturation enregistré");
+  expect(fixture.paymentFunction).not.toHaveBeenCalled();
+});
+
+it("only retries billing history when that read failed", async () => {
+  fixture.readEvents.mockResolvedValueOnce({ data: null, error: { message: "Temporary local read failure" } });
+  await open("/merchant/billing?checkout=success");
+
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger l’historique");
+  expect(host).not.toHaveTextContent("Aucun événement de facturation enregistré");
+  const historyRetry = button("Réessayer l’historique");
+  expect(historyRetry).toBeEnabled();
+  fixture.readEvents.mockResolvedValue({ data: [savedCheckoutEvent], error: null });
+  await act(async () => historyRetry?.click());
+
+  expect(fixture.readSubscription).toHaveBeenCalledOnce();
+  expect(fixture.readEvents).toHaveBeenCalledTimes(2);
+  expect(host).toHaveTextContent("checkout.session.completed");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(fixture.paymentFunction).not.toHaveBeenCalled();
 });
 

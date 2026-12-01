@@ -28,6 +28,11 @@ import { planLabel, statusLabel } from "@/lib/billing";
 import { readBillingSessionReply } from "@/lib/merchantBillingSession";
 import type { Tables } from "@/integrations/supabase/types";
 
+type BillingHistoryRead = { businessId: string; attempt: number } & (
+  | { state: "ready"; events: Tables<"merchant_billing_events">[] }
+  | { state: "error" }
+);
+
 const MerchantBilling = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -36,9 +41,10 @@ const MerchantBilling = () => {
   const [portalLoading, setPortalLoading] = useState(false);
 
   const [businessId, setBusinessId] = useState<string | null>(null);
-  const [events, setEvents] = useState<Tables<"merchant_billing_events">[]>([]);
+  const [history, setHistory] = useState<BillingHistoryRead | null>(null);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+  const currentHistory = history?.businessId === businessId && history.attempt === historyAttempt ? history : null;
   const { subscription, plan, status, isFree, loading: subLoading, error: subscriptionError, refresh: refreshSubscription } = useMerchantSubscription(businessId);
-  const [eventsError, setEventsError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,24 +71,32 @@ const MerchantBilling = () => {
   }, [user?.id]);
 
   useEffect(() => {
-    let cancelled = false;
-    setEvents([]);
-    setEventsError(null);
     if (!businessId) return;
+    let cancelled = false;
+    const scope = { businessId, attempt: historyAttempt };
     void (async () => {
-      const { data, error } = await supabase
-        .from("merchant_billing_events")
-        .select("*")
-        .eq("business_id", businessId)
-        .order("created_at", { ascending: false })
-        .limit(10);
-      if (cancelled) return;
-      if (error) setEventsError(error.message);
-      else setEvents(data ?? []);
+      try {
+        const { data, error } = await supabase
+          .from("merchant_billing_events")
+          .select("*")
+          .eq("business_id", businessId)
+          .order("created_at", { ascending: false })
+          .limit(10);
+        if (cancelled) return;
+        if (error) throw error;
+        setHistory({ ...scope, state: "ready", events: data ?? [] });
+      } catch {
+        if (!cancelled) setHistory({ ...scope, state: "error" });
+      }
     })();
     return () => { cancelled = true; };
-  }, [businessId]);
+  }, [businessId, historyAttempt]);
 
+  const refreshHistory = () => setHistoryAttempt(attempt => attempt + 1);
+  const verifyCheckoutRecords = () => {
+    refreshHistory();
+    void refreshSubscription();
+  };
 
 
   const periodEnd = subscription?.current_period_end
@@ -114,7 +128,7 @@ const MerchantBilling = () => {
             </p>
             {!subscriptionError && (
               <Button type="button" size="sm" variant="outline" disabled={!businessId || subLoading}
-                onClick={() => void refreshSubscription()}>
+                onClick={verifyCheckoutRecords}>
                 Vérifier l’abonnement
               </Button>
             )}
@@ -135,7 +149,7 @@ const MerchantBilling = () => {
             ) : subscriptionError ? (
               <div role="alert" className="space-y-2 text-sm text-destructive">
                 <p>Impossible de vérifier votre abonnement : {subscriptionError}</p>
-                <Button variant="outline" size="sm" onClick={() => void refreshSubscription()}>Réessayer</Button>
+                <Button variant="outline" size="sm" onClick={returnedFromCheckout ? verifyCheckoutRecords : () => void refreshSubscription()}>Réessayer</Button>
               </div>
             ) : (
               <>
@@ -252,16 +266,23 @@ const MerchantBilling = () => {
             <CardTitle className="text-base font-bold">Historique de facturation</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            {eventsError ? (
-              <p role="alert" className="text-sm text-destructive">
-                Impossible de charger l'historique : {eventsError}
-              </p>
-            ) : events.length === 0 ? (
+            {!businessId ? (
+              <p className="text-sm text-muted-foreground">Aucun commerce confirmé pour afficher l’historique.</p>
+            ) : !currentHistory ? (
+              <p role="status" className="text-sm text-muted-foreground">Chargement de l’historique…</p>
+            ) : currentHistory.state === "error" ? (
+              <div role="alert" className="space-y-2 text-sm text-destructive">
+                <p>Impossible de charger l’historique.</p>
+                <Button type="button" variant="outline" size="sm" onClick={refreshHistory}>
+                  Réessayer l’historique
+                </Button>
+              </div>
+            ) : currentHistory.events.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 Aucun événement de facturation enregistré pour ce commerce.
               </p>
             ) : (
-              events.map((e) => (
+              currentHistory.events.map((e) => (
                 <div key={e.id} className="flex justify-between text-sm">
                   <span className="text-foreground">{e.event_type}</span>
                   <span className="text-muted-foreground">
