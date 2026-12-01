@@ -35,6 +35,9 @@ class MainActivity : Activity() {
     private val merchantNewsChanged = mutableMapOf<String, () -> Unit>()
     private val guestWaitlist = GuestWaitlist()
     private var guestWaitlistChanged: ((GuestWaitlist.Attempt, GuestWaitlistOutcome) -> Unit)? = null
+    private val listingReports = ListingReports()
+    private var listingReportDialog: AlertDialog? = null
+    private var listingReportChanged: ((ListingReports.Attempt, ListingReportOutcome, PublicPlaceViewer?) -> Unit)? = null
     private sealed interface AccountEntry {
         data object Ordinary : AccountEntry
         data class AwaitingReceipt(val handle: String) : AccountEntry
@@ -53,7 +56,7 @@ class MainActivity : Activity() {
         api = QmapsApi(vault)
         show("Découvrir")
     }
-    override fun onDestroy() { epoch++; worker.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { epoch++; listingReportDialog?.dismiss(); worker.shutdownNow(); super.onDestroy() }
     @Deprecated("System compatibility")
     override fun onBackPressed() { if(screen!="Découvrir") show("Découvrir") else super.onBackPressed() }
     private fun label(value:String, size:Float=16f, bold:Boolean=false) = TextView(this).apply {
@@ -73,6 +76,7 @@ class MainActivity : Activity() {
         epoch++; pending=false; merchantFormChanged=null
         merchantNewsChanged.clear()
         guestWaitlistChanged = null
+        listingReportDialog?.dismiss()
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(249,250,252)) }
         root.setOnApplyWindowInsetsListener { v,i -> v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i }
         val header=label("QMAPS",26f,true).apply { setTextColor(Color.WHITE);setBackgroundColor(navy);setPadding(dp(20),dp(12),dp(20),dp(12)) }
@@ -240,9 +244,9 @@ class MainActivity : Activity() {
                     content.addView(creditLink("Archive ODbL et attribution", url))
                 }
             }
-            content.addView(action("Signaler la fiche") { report(id,"business") })
+            content.addView(action("Signaler la fiche") { report(id, ListingReportSubject.BUSINESS) })
             if (row.optBoolean("can_block")) {
-                content.addView(action("Signaler l’éditeur") { report(id,"user") })
+                content.addView(action("Signaler l’éditeur") { report(id, ListingReportSubject.USER) })
                 content.addView(action("Bloquer cet éditeur") {
                     if(vault.read()==null) show("Compte") else
                         AlertDialog.Builder(this).setMessage("Masquer les fiches de cet éditeur?")
@@ -355,14 +359,104 @@ class MainActivity : Activity() {
             status.text = "Ouvrez $url dans un navigateur."
         }
     }
-    private fun report(id:String,subject:String) {
-        if (vault.read()==null) { show("Compte"); return }
-        val reason=EditText(this).apply {hint="Décrivez le problème (3 à 1 000 caractères)"}
-        AlertDialog.Builder(this).setTitle("Envoyer un signalement").setView(reason)
-            .setNegativeButton("Annuler",null).setPositiveButton("Envoyer"){_,_ ->
-                val data=JSONObject().put("subject",subject).put("details",reason.text.toString())
-                run({api.request("places/$id/report","POST",data)}) {status.text="Signalement transmis à la modération"}
-            }.show()
+    private fun report(id: String, subject: ListingReportSubject) {
+        if (listingReportDialog?.isShowing == true || !isCanonicalMerchantId(id)) return
+        val viewer = vault.viewer()
+        if (viewer.token == null) { show("Compte"); return }
+        val ticket = epoch
+        val key = ListingReportKey(id, subject)
+        listingReports.attach(viewer)
+        val confirmed = "Signalement transmis à la modération."
+        // Only deliberately opening a new report can clear a previous confirmation, never a failed write.
+        if (listingReports.reopenConfirmed(viewer, key) && status.text == confirmed) status.text = ""
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val reason = EditText(this).apply {
+            hint = "Décrivez le problème (3 à 1 000 caractères)"
+            contentDescription = hint
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setText(listingReports.state(key).details)
+        }.also(form::addView)
+        val note = label("", 14f).also(form::addView)
+        val dialog = AlertDialog.Builder(this).setTitle("Envoyer un signalement").setView(form)
+            .setNegativeButton("Annuler", null).setPositiveButton("Envoyer", null).create()
+        listingReportDialog = dialog
+        dialog.setOnDismissListener {
+            if (listingReportDialog === dialog) {
+                listingReportDialog = null
+                listingReportChanged = null
+            }
+        }
+        dialog.show()
+        val send = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        var expiredGuest: PublicPlaceViewer? = null
+
+        fun render() {
+            val state = listingReports.state(key)
+            val locked = state.locked
+            reason.isEnabled = !locked
+            send.isEnabled = !locked
+            note.text = when {
+                state.attempt != null -> "Envoi du signalement…"
+                state.outcome == ListingReportOutcome.Unconfirmed ->
+                    "L’envoi n’a pas pu être confirmé. Le signalement a peut-être été reçu. Ne le renvoyez pas."
+                state.outcome is ListingReportOutcome.Rejected -> state.outcome.message
+                state.outcome is ListingReportOutcome.SessionRejected -> state.outcome.message
+                else -> ""
+            }
+        }
+
+        listingReportChanged = changed@{ attempt, outcome, guest ->
+            if (!dialog.isShowing || ticket != epoch || attempt.key != key || attempt.viewer != viewer) return@changed
+            if (outcome is ListingReportOutcome.SessionRejected && guest != null && vault.viewer() == guest) {
+                expiredGuest = guest
+                reason.isEnabled = false
+                send.isEnabled = true
+                send.text = "Se reconnecter"
+                note.text = outcome.message
+            } else if (vault.viewer() != viewer) {
+                dialog.dismiss()
+            } else if (outcome == ListingReportOutcome.Confirmed) {
+                dialog.dismiss()
+                status.text = confirmed
+            } else render()
+        }
+        send.setOnClickListener {
+            if (!dialog.isShowing || ticket != epoch) return@setOnClickListener
+            val current = vault.viewer()
+            if (current == expiredGuest) {
+                dialog.dismiss()
+                show("Compte")
+                return@setOnClickListener
+            }
+            if (current != viewer) { dialog.dismiss(); return@setOnClickListener }
+            val details = reason.text.toString()
+            if (details.serverTrim().length !in 3..1000) {
+                note.text = "Décrivez le problème (3 à 1 000 caractères)."
+                return@setOnClickListener
+            }
+            val attempt = listingReports.begin(viewer, key, details) ?: return@setOnClickListener
+            render()
+            worker.submit {
+                val outcome = api.submitReport(attempt.key, attempt.details, attempt.viewer)
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    val guest = clearExpiredListingReportSession(attempt.viewer, outcome, vault::viewer, vault::clearIfCurrent)
+                    if (guest != null) {
+                        listingReports.attach(guest)
+                        listingReportChanged?.invoke(attempt, outcome, guest)
+                        return@runOnUiThread
+                    }
+                    val activeViewer = vault.viewer()
+                    if (listingReports.finish(activeViewer, attempt, outcome) || activeViewer != attempt.viewer) {
+                        listingReportChanged?.invoke(attempt, outcome, null)
+                    }
+                }
+            }
+        }
+        render()
     }
     private fun blockedPublishers() {
         shell("Éditeurs bloqués")

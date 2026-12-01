@@ -198,7 +198,8 @@ struct PlaceView: View {
     @State private var settings: Settings?
     @State private var guest = ""
     @State private var party = 2
-    @State private var reportSubject = ""
+    @State private var reportSubject: ListingReportSubject?
+    @State private var reportViewer: PublicPlaceViewer?
     @State private var reportDetails = ""
     @State private var blockConfirmation = false
     @Environment(\.dismiss) private var dismiss
@@ -233,19 +234,12 @@ struct PlaceView: View {
                 }
             }
             Section("Signalement et blocage") {
-                Button("Signaler la fiche") { reportSubject = "business"; reportDetails = "" }
+                Button("Signaler la fiche") { openReport(.business) }
                 if detail?.can_block == true {
-                    Button("Signaler l’éditeur") { reportSubject = "user"; reportDetails = "" }
+                    Button("Signaler l’éditeur") { openReport(.user) }
                     Button("Bloquer cet éditeur", role: .destructive) { blockConfirmation = true }
                 }
-                if !reportSubject.isEmpty {
-                    TextField("Décrivez le problème", text:$reportDetails, axis:.vertical)
-                    Button("Envoyer le signalement") { Task {
-                        if await change("report", method:"POST", payload:["subject":reportSubject,"details":reportDetails]) {
-                            reportSubject = ""; reportDetails = ""
-                        }
-                    } }.disabled(working || reportDetails.trimmingCharacters(in:.whitespacesAndNewlines).count < 3)
-                }
+                if let reportSubject, reportViewer == session.publicPlaceViewer { reportForm(reportSubject) }
             }
             if detail != nil && !stories.isEmpty {
                 Section("Actualités") { ForEach(stories) { s in VStack(alignment: .leading) { Text(s.title).font(.headline); Text(s.body) } } }
@@ -259,6 +253,46 @@ struct PlaceView: View {
                 if await change("block-publisher", method:"PUT") { dismiss() }
             } }
         }.navigationTitle("Fiche du commerce").task { await loadDetail() }
+            .onChange(of: session.publicPlaceViewer) { _, _ in
+                reportSubject = nil; reportViewer = nil; reportDetails = ""
+            }
+    }
+
+    @MainActor private func openReport(_ subject: ListingReportSubject) {
+        let viewer = session.publicPlaceViewer
+        guard viewer.token != nil else { message = "Connectez-vous dans Compte."; return }
+        let key = ListingReportTracker.Key(placeID: place.id, subject: subject)
+        let phase = session.listingReportPhase(key)
+        if phase == .confirmed { session.reopenConfirmedListingReport(key) }
+        if reportViewer != viewer || reportSubject != subject || reportDetails.isEmpty || phase == .confirmed {
+            reportDetails = phase?.draft?.details ?? ""
+        }
+        reportSubject = subject
+        reportViewer = viewer
+    }
+
+    @ViewBuilder private func reportForm(_ subject: ListingReportSubject) -> some View {
+        let key = ListingReportTracker.Key(placeID: place.id, subject: subject)
+        let phase = session.listingReportPhase(key)
+        if phase != .confirmed {
+            TextField("Décrivez le problème", text: $reportDetails, axis: .vertical)
+                .disabled(phase?.blocksSubmission == true)
+            if phase?.blocksSubmission != true {
+                Button("Envoyer le signalement") {
+                    guard let viewer = reportViewer, viewer == session.publicPlaceViewer else { return }
+                    let draft = ListingReportDraft(subject: subject, details: reportDetails)
+                    Task {
+                        await session.submitReport(key, viewer: viewer, draft: draft)
+                        if viewer == session.publicPlaceViewer && reportSubject == subject
+                            && session.listingReportPhase(key) == .confirmed { reportDetails = "" }
+                    }
+                }.disabled(!ListingReportDraft(subject: subject, details: reportDetails).valid)
+            }
+        }
+        if case .sending = phase { ProgressView() }
+        if phase == .confirmed { Text("Signalement transmis à la modération") }
+        if case .uncertain = phase { Text("Envoi non confirmé. Votre motif est conservé et le signalement a peut-être déjà été reçu.") }
+        if case .rejected(_, let reason) = phase { Text(reason) }
     }
     @ViewBuilder private var waitlistForm: some View {
         let phase = session.waitlistPhase(place.id)
@@ -316,7 +350,7 @@ struct PlaceView: View {
         working = true; defer { working = false }
         do {
             let _: Empty = try await session.request("places/" + place.id + "/" + action, method: method, body: payload)
-            message = action == "bookmark" ? "Fiche enregistrée" : action == "report" ? "Signalement transmis à la modération" : "Demande envoyée"
+            message = action == "bookmark" ? "Fiche enregistrée" : "Demande envoyée"
             return true
         } catch { message = error.localizedDescription; return false }
     }

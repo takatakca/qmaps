@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-native-report-confirmation | done, recettes Swift/Kotlin et PostgreSQL isolé | confirmer le signalement natif par un reçu 204 sans corps | conserver le motif et éviter un renvoi si le résultat est incertain
+
 2026-12-01 | Codex | codex/qmaps-launch-routing-receipts | done, 1 270 tests sur la suite complète | reprendre l’écran marchand demandé après connexion | garder l’accès marchand et les destinations fixes
 
 2026-12-01 | Codex | codex/qmaps-launch-routing-receipts | done, 1 270 tests sur la suite complète | garder prix, note, ouverture et services lors d’une recherche affinée | vérifier URL et requête sans garder position ni curseur
