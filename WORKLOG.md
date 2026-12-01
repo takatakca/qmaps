@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-launch-queue-readiness | done, recette de reçu et changement de compte | confirmer l’enregistrement du favori depuis une fiche publique | rester sur le compte vérifié et relire sans écrire de nouveau si le reçu manque
+
+2026-12-01 | Codex | codex/qmaps-launch-queue-readiness | done, recette facturation en lecture seule | distinguer la lecture d’abonnement d’un plan gratuit dans le tableau marchand | relancer seulement la consultation si nécessaire
+
+2026-12-01 | Codex | codex/qmaps-launch-queue-readiness | done, recette de soumission des annonces | garder l’historique des annonces sur d’anciens emplacements | proposer seulement des emplacements pouvant être diffusés
+
+2026-12-01 | Codex | codex/qmaps-launch-queue-readiness | done, recette ciblée de pagination et changement de filtre | retrouver les signalements plus anciens dans la file admin | reprendre la lecture sans perdre le premier lot ni changer les décisions
+
 2026-12-01 | Codex | codex/qmaps-launch-gallery-workflow | done, tests marchands ciblés | ouvrir le même éditeur de galerie depuis les raccourcis de la Vitrine | garder à part la couverture et la première photo de la galerie
 
 2026-12-01 | Codex | codex/qmaps-launch-gallery-workflow | done, recette admin et navigation | ouvrir la file de revendications classique depuis son compteur admin | garder la file PostgreSQL séparée

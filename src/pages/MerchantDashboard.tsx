@@ -48,7 +48,8 @@ const MerchantDashboard = () => {
       setTab(deepLinkedTab);
     }
   }, [deepLinkedTab]);
-  const { plan, isFree, status } = useMerchantSubscription(selectedBiz?.id ?? null);
+  const { plan, isFree, status, loading: subscriptionLoading, error: subscriptionError, refresh: refreshSubscription } =
+    useMerchantSubscription(selectedBiz?.id ?? null);
   const subscriptionInactive = status === "canceled";
 
   useEffect(() => {
@@ -236,21 +237,34 @@ const MerchantDashboard = () => {
             </div>
 
             {selectedBiz && (
-              <button
-                onClick={() => navigate(subscriptionInactive ? "/merchant/billing" : "/merchant/billing/plans")}
-                className="w-full flex items-center justify-between gap-2 mb-4 px-3 py-2 rounded-lg border border-border bg-card hover:bg-accent transition-colors"
-              >
-                <div className="flex items-center gap-2 text-sm">
-                  <Sparkles size={14} className="text-primary" />
-                  <span className="text-muted-foreground">Plan :</span>
-                  <Badge variant={isFree || subscriptionInactive ? "secondary" : "default"}>
-                    {subscriptionInactive ? "Abonnement inactif" : planLabel(plan)}
-                  </Badge>
+              subscriptionLoading ? (
+                <p role="status" className="mb-4 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
+                  Vérification de l’abonnement…
+                </p>
+              ) : subscriptionError ? (
+                <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">
+                  <p>Impossible de vérifier l’abonnement.</p>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void refreshSubscription()}>
+                    Réessayer l’abonnement
+                  </Button>
                 </div>
-                <span className="text-xs text-primary font-semibold">
-                  {subscriptionInactive ? "Facturation" : isFree ? "Améliorer" : "Gérer"}
-                </span>
-              </button>
+              ) : (
+                <button
+                  onClick={() => navigate(subscriptionInactive ? "/merchant/billing" : "/merchant/billing/plans")}
+                  className="w-full flex items-center justify-between gap-2 mb-4 px-3 py-2 rounded-lg border border-border bg-card hover:bg-accent transition-colors"
+                >
+                  <div className="flex items-center gap-2 text-sm">
+                    <Sparkles size={14} className="text-primary" />
+                    <span className="text-muted-foreground">Plan :</span>
+                    <Badge variant={isFree || subscriptionInactive ? "secondary" : "default"}>
+                      {subscriptionInactive ? "Abonnement inactif" : planLabel(plan)}
+                    </Badge>
+                  </div>
+                  <span className="text-xs text-primary font-semibold">
+                    {subscriptionInactive ? "Facturation" : isFree ? "Améliorer" : "Gérer"}
+                  </span>
+                </button>
+              )
             )}
 
             {(reviewsLoading || reviewsForBusinessId !== selectedBiz?.id) && tab === "reviews" ? (

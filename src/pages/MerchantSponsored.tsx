@@ -398,6 +398,7 @@ const CampaignCard = ({
   const [acting, setActing] = useState(false);
   const status = campaign.status as SponsoredStatus;
   const isRejected = status === "rejected";
+  const supportedPlacement = isSponsoredDraftPlacement(campaign.placement);
 
   const submit = async () => {
     setActing(true);
@@ -610,7 +611,13 @@ const CampaignCard = ({
       )}
 
       <div className="flex gap-2 mt-3">
-        {status === "draft" && (
+        {!supportedPlacement && (
+          <p className="text-xs text-muted-foreground">
+            Cet emplacement n’est plus diffusé. Pour soumettre une annonce à la révision,
+            créez un nouveau brouillon avec un emplacement disponible.
+          </p>
+        )}
+        {supportedPlacement && (status === "draft" || status === "paused") && (
           <Button
             size="sm"
             variant="outline"
@@ -618,7 +625,7 @@ const CampaignCard = ({
             onClick={submit}
             disabled={acting}
           >
-            <Send size={14} className="mr-1" /> Soumettre
+            <Send size={14} className="mr-1" /> {status === "paused" ? "Resoumettre" : "Soumettre"}
           </Button>
         )}
         {status === "pending_review" && (
@@ -630,17 +637,6 @@ const CampaignCard = ({
           <p className="text-xs text-muted-foreground">
             L’équipe QMAPS peut mettre cette campagne en pause.
           </p>
-        )}
-        {status === "paused" && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="flex-1"
-            onClick={submit}
-            disabled={acting}
-          >
-            <Send size={14} className="mr-1" /> Resoumettre
-          </Button>
         )}
       </div>
     </div>

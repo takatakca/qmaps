@@ -125,26 +125,28 @@ export const useSponsoredCampaigns = (businessId?: string | null) => {
     return draft;
   }, [fetchCampaigns]);
 
-  const updateCampaign = useCallback(
-    async (id: string, patch: Partial<SponsoredCampaign>) => {
-      const { data, error } = await supabase
-        .from("sponsored_campaigns")
-        .update(patch)
-        .eq("id", id)
-        .select("id")
-        .maybeSingle();
-      if (error) throw new Error(error.message);
-      if (!data) throw new Error("La campagne n’a pas été modifiée.");
-      await fetchCampaigns();
-    },
-    [fetchCampaigns],
-  );
-
-  const submitForReview = (id: string) => updateCampaign(id, { status: "pending_review" });
-
   // Ignore data from an earlier tenant even before React effects run.
   const safeCampaigns = loadedBusinessId === (businessId ?? null) ? campaigns : [];
   const safeLoading = loading || (Boolean(businessId) && loadedBusinessId !== businessId);
+
+  const submitForReview = async (id: string) => {
+    const campaign = safeCampaigns.find(row => row.id === id);
+    if (!campaign || !isSponsoredDraftPlacement(campaign.placement)
+      || (campaign.status !== "draft" && campaign.status !== "paused")) {
+      throw new Error("Cette campagne ne peut pas être soumise pour révision.");
+    }
+    const { data, error } = await supabase.from("sponsored_campaigns")
+      .update({ status: "pending_review" })
+      .eq("id", campaign.id)
+      .eq("business_id", campaign.business_id)
+      .eq("placement", campaign.placement)
+      .eq("status", campaign.status)
+      .select("id")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (data?.id !== campaign.id) throw new Error("La campagne n’a pas été modifiée.");
+    await fetchCampaigns();
+  };
 
   return {
     campaigns: safeCampaigns,
@@ -153,7 +155,6 @@ export const useSponsoredCampaigns = (businessId?: string | null) => {
     refresh: fetchCampaigns,
     createDraft,
     submitForReview,
-    updateCampaign,
   };
 };
 
