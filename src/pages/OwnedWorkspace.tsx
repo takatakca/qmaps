@@ -132,6 +132,7 @@ function Console({ userId }: { userId: string }) {
 
 type MarketplaceTab = "catalogue" | "saved" | "merchant";
 type PostDraft = { title: string; body: string };
+const postListKey = (placeId?: string) => ["qmaps-owned-posts", placeId] as const;
 const postDraftKey = (account: string, place: string) =>
   `qmaps:post-draft:${encodeURIComponent(account)}:${encodeURIComponent(place)}`;
 
@@ -176,6 +177,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
   const [creationReceipt, setCreationReceipt] = useState<{ id: string | null } | null>(null);
+  const [postFeedback, setPostFeedback] = useState<{ key: string; text: string; failed: boolean } | null>(null);
   const postSubmission = useRef(false);
   const placeSubmission = useRef(false);
   const list = useQuery<QmapsPlace[]>(tab === "merchant" ? merchantPlaceQuery(user.id) : {
@@ -194,11 +196,12 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
       ),
   });
   const posts = useQuery({
-    queryKey: ["qmaps-owned-posts", selected?.id],
+    queryKey: postListKey(selected?.id),
     enabled: !!selected,
-    queryFn: () =>
+    retry: false,
+    queryFn: ({ signal }) =>
       ownedApi<{ id: string; title: string; body: string }[]>(
-        "places/" + selected!.id + "/posts",
+        "places/" + selected!.id + "/posts", "GET", undefined, signal,
       ),
   });
   const go = (next: typeof tab) => {
@@ -361,29 +364,46 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                 e.preventDefault();
                 if (busy || postSubmission.current) return;
                 const submittedForm = e.currentTarget;
+                const submissionPlace = selected.id;
+                const feedback = (text: string, failed: boolean) => setPostFeedback({ key: draftKey, text, failed });
                 const data = new FormData(submittedForm);
                 const title = String(data.get("title") ?? "").trim();
                 const body = String(data.get("body") ?? "").trim();
                 if (!title || !body) {
-                  setNote("Indiquez un titre et un texte avant de publier.");
+                  feedback("Indiquez un titre et un texte avant de publier.", true);
                   return;
                 }
                 postSubmission.current = true;
+                setBusy(true);
+                setNote("");
+                setPostFeedback(null);
                 const savedAtSubmit = readPostDraft(draftKey)?.stored;
-                void act(async () => {
-                  const published = await ownedApi<{ id?: unknown }>("places/" + selected.id + "/posts", "POST", { title, body });
-                  if (!nativePlaceId(published?.id)) throw new QmapsRequestError(502,
-                    "La publication n’a pas pu être confirmée. Votre saisie est conservée.");
+                void (async () => {
+                  try {
+                    const published = await ownedApi<{ id?: unknown }>("places/" + submissionPlace + "/posts", "POST", { title, body });
+                    if (!nativePlaceId(published?.id)) throw new QmapsRequestError(502,
+                      "La publication n’a pas pu être confirmée. Votre saisie est conservée.");
+                  } catch (error) {
+                    feedback(error instanceof Error ? error.message : "Publication impossible.", true);
+                    return;
+                  } finally {
+                    postSubmission.current = false;
+                    setBusy(false);
+                  }
                   try {
                     if (savedAtSubmit && sessionStorage.getItem(draftKey) === savedAtSubmit) sessionStorage.removeItem(draftKey);
                   } catch { /* Storage failure does not undo a confirmed publication. */ }
                   clearPostForm(submittedForm);
-                }, "Actualité publiée").finally(() => {
-                  postSubmission.current = false;
-                });
+                  feedback("Actualité publiée", false);
+                  // The user may be viewing a different listing by now.
+                  const exactPosts = { queryKey: postListKey(submissionPlace), exact: true };
+                  await cache.cancelQueries(exactPosts);
+                  void cache.invalidateQueries(exactPosts);
+                })();
               }}
             >
               <h3 className="font-semibold">Nouvelle actualité</h3>
+              {postFeedback?.key === draftKey && <p role={postFeedback.failed ? "alert" : "status"}>{postFeedback.text}</p>}
               <p className="text-sm text-muted-foreground">Un brouillon reste dans cet onglet. Il n’est ni publié ni synchronisé.</p>
               <Label htmlFor="post-title">Titre</Label>
               <Input id="post-title" name="title" maxLength={100} required disabled={busy} defaultValue={storedDraft?.text.title} />
@@ -411,6 +431,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                   }
                   try {
                     sessionStorage.setItem(draftKey, JSON.stringify({ title, body, revision: crypto.randomUUID() }));
+                    setPostFeedback(null);
                     setNote("Brouillon enregistré dans cet onglet.");
                   } catch { setNote("Impossible d’enregistrer le brouillon dans cet onglet. Votre saisie est conservée."); }
                 }}>Enregistrer le brouillon</Button>
@@ -419,13 +440,22 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                   try {
                     sessionStorage.removeItem(draftKey);
                     clearPostForm(event.currentTarget.form);
+                    setPostFeedback(null);
                     setNote("Brouillon supprimé de cet onglet.");
                   } catch { setNote("Impossible de supprimer le brouillon de cet onglet."); }
                 }}>Effacer le brouillon</Button>}
               </div>
             </form>
           )}
-          {posts.data?.map((p) => (
+          {tab === "merchant" && <h3 className="font-semibold">Actualités publiées</h3>}
+          {tab === "merchant" && posts.isPending ? <p>Chargement des actualités…</p>
+            : tab === "merchant" && posts.isError ? <div className="space-y-2">
+              <p role="alert">Impossible de charger les actualités publiées.</p>
+              <Button type="button" variant="outline" disabled={posts.isFetching} onClick={() => void posts.refetch()}>
+                Réessayer de charger les actualités
+              </Button>
+            </div> : tab === "merchant" && posts.data?.length === 0 ? <p>Aucune actualité publiée.</p>
+            : posts.data?.map((p) => (
             <Card key={p.id} className="p-4">
               <h3 className="font-bold">{p.title}</h3>
               <p>{p.body}</p>

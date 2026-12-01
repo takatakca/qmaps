@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Link, useNavigate } from "react-router-dom";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
@@ -52,7 +52,7 @@ const SectionHeader = ({
   </div>
 );
 
-const StartProjectSheet = ({ open, onOpenChange, defaultCategoryId }: Props) => {
+const ProjectComposer = ({ open, onOpenChange, defaultCategoryId }: Props) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -126,7 +126,7 @@ const StartProjectSheet = ({ open, onOpenChange, defaultCategoryId }: Props) => 
   };
 
   const handleSubmit = async () => {
-    if (!user) { navigate("/auth"); return; }
+    if (!user) return;
     if (!categoryId) {
       toast({ title: "Catégorie requise", description: "Choisissez une catégorie de service.", variant: "destructive" });
       return;
@@ -401,6 +401,32 @@ const StartProjectSheet = ({ open, onOpenChange, defaultCategoryId }: Props) => 
             Gratuit • Recevez des devis de pros qualifiés du Québec.
           </p>
         </div>
+      </SheetContent>
+    </Sheet>
+  );
+};
+
+const StartProjectSheet = (props: Props) => {
+  const { user, loading } = useAuth();
+  if (!loading && user) return <ProjectComposer key={user.id} {...props} />;
+
+  return (
+    <Sheet open={props.open} onOpenChange={props.onOpenChange}>
+      <SheetContent side="bottom" className="pb-8">
+        <SheetHeader className="text-left">
+          <SheetTitle className="font-heading text-xl">Démarrer un projet</SheetTitle>
+          {loading ? (
+            <SheetDescription role="status">Vérification du compte classique…</SheetDescription>
+          ) : (
+            <SheetDescription>
+              Les demandes de devis utilisent le compte classique (connexion par courriel ou Google).
+              L’identifiant QMAPS seul ne donne pas accès à ce formulaire.
+            </SheetDescription>
+          )}
+        </SheetHeader>
+        {!loading && <Button asChild className="mt-4">
+          <Link to="/auth?next=project">Se connecter au compte classique</Link>
+        </Button>}
       </SheetContent>
     </Sheet>
   );

@@ -37,7 +37,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open(publish: (draft: { title: string; body: string }) => Response | Promise<Response>, account = owner, selected = place) {
+async function open(publish: (draft: { title: string; body: string }) => Response | Promise<Response>, account = owner, selected = place,
+  readPosts: (id: string) => Response = () => Response.json([])) {
   const send = vi.fn(publish);
   const request = vi.fn(async (url: string, options: RequestInit) => {
     if (url === api + "me") return Response.json(account);
@@ -45,7 +46,7 @@ async function open(publish: (draft: { title: string; body: string }) => Respons
     if (url === api + "me/places?account=" + account.id) return Response.json([place, otherPlace]);
     if (url.endsWith("/guest-settings")) return Response.json({ waitlist: false });
     if (url.endsWith("/profile?account=" + account.id)) return Response.json({ id: selected.id, name: selected.name, description: null });
-    if (url.endsWith("/posts") && options.method === "GET") return Response.json([]);
+    if (url.endsWith("/posts") && options.method === "GET") return readPosts(url.split("/").at(-2)!);
     if (url === api + "places/" + selected.id + "/posts" && options.method === "POST") return send(JSON.parse(String(options.body)));
     throw new Error("Unexpected merchant request: " + url);
   });
@@ -77,6 +78,54 @@ function button(label: string) {
 const accepted = () => Response.json({ id: "44ec79c7-11f9-402f-9236-2d50cbf4afaf", title: draft.title }, { status: 201 });
 
 describe("publishing from the native merchant workspace", () => {
+  it("attributes a late confirmation to the submitted listing and does not reload the newly selected listing", async () => {
+    let finish!: (result: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const read = vi.fn((_id: string) => Response.json([]));
+    const editor = await open(() => pending, owner, place, read);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith(place.id));
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await act(async () => { editor.submit(); });
+    await act(async () => button("Retour aux fiches")!.click());
+    await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(otherPlace.name))!.click());
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith(otherPlace.id));
+    const before = read.mock.calls.filter(([id]) => id === otherPlace.id).length;
+
+    await act(async () => finish(accepted()));
+    expect(host.querySelector("h2")).toHaveTextContent(otherPlace.name);
+    expect(host).not.toHaveTextContent("Actualité publiée");
+    expect(read.mock.calls.filter(([id]) => id === otherPlace.id)).toHaveLength(before);
+    expect(editor.send).toHaveBeenCalledExactlyOnceWith(draft);
+    expect(cache.getQueryState(["qmaps-owned-posts", place.id])?.isInvalidated).toBe(true);
+
+    await act(async () => button("Retour aux fiches")!.click());
+    await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(place.name))!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
+    expect(host.querySelector("h2")).toHaveTextContent(place.name);
+    expect(editor.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a confirmed publication if its list fails to reload and retries only the read", async () => {
+    const record = { id: "44ec79c7-11f9-402f-9236-2d50cbf4afaf", ...draft };
+    const read = vi.fn((_id: string) => Response.json([record]))
+      .mockImplementationOnce(() => Response.json([]))
+      .mockImplementationOnce(() => Response.json({ error: "Liste temporairement indisponible" }, { status: 503 }));
+    const editor = await open(accepted, owner, place, read);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith(place.id));
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await act(async () => { editor.submit(); });
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger les actualités publiées."));
+    expect(host).toHaveTextContent("Actualité publiée");
+    expect(host).not.toHaveTextContent("Aucune actualité publiée.");
+    await act(async () => button("Réessayer de charger les actualités")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(draft.title));
+    expect(read.mock.calls).toEqual([[place.id], [place.id], [place.id]]);
+    expect(editor.send).toHaveBeenCalledExactlyOnceWith(draft);
+  });
+
   it("restores an explicitly saved draft only to that account and listing, without any publication", async () => {
     const original = await open(accepted);
     original.title.value = draft.title;

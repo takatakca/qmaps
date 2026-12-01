@@ -14,7 +14,7 @@ type StripeRoute =
 const businessId = "10000000-0000-4000-8000-000000000001";
 const userId = "20000000-0000-4000-8000-000000000001";
 
-function loadHandler(route: StripeRoute, supabase: object, stripe: object) {
+function loadHandler(route: StripeRoute, supabase: object, stripe: object, overrides: Record<string, string> = {}) {
   const source = readFileSync(join(process.cwd(), "supabase/functions", route, "index.ts"), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
@@ -26,6 +26,7 @@ function loadHandler(route: StripeRoute, supabase: object, stripe: object) {
     SUPABASE_URL: "https://test.invalid",
     SUPABASE_ANON_KEY: "local-test-anon",
     SUPABASE_SERVICE_ROLE_KEY: "local-test-service-role",
+    ...overrides,
   };
   let handler: Handler | undefined;
   runInNewContext(outputText, {
@@ -343,5 +344,132 @@ describe("Stripe webhook acknowledgement", () => {
       p_subscription: null,
       p_metadata: expect.objectContaining({ amount_paid: 4900, currency: "cad" }),
     }));
+  });
+});
+
+
+describe("local Checkout to webhook handoff", () => {
+  it("maintains the owned business, subscription and receipt through a failed delivery, retry and replay", async () => {
+    const stageOrigin = "https://qmaps-preproduction.test.invalid";
+    const merchant = {
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: userId } }, error: null }) },
+      from: (table: string) => ({
+        select: () => ({ eq: (_column: string, id: string) => ({ maybeSingle: async () => ({
+          data: table === "businesses" && id === businessId ? { id, owner_user_id: userId } : null,
+          error: null,
+        }) }) }),
+      }),
+    };
+    type SessionMetadata = { business_id: string; user_id: string; plan: string };
+    type CheckoutRequest = {
+      metadata: SessionMetadata;
+      subscription_data: { metadata: SessionMetadata };
+      client_reference_id: string;
+    };
+    const sessionId = "cs_local_handoff_fixture";
+    const subscriptionId = "sub_local_handoff_fixture";
+    const customerId = "cus_local_handoff_fixture";
+    const createCheckout = vi.fn(async (_params: CheckoutRequest) => ({
+      id: sessionId, url: "https://checkout.test.invalid/local-fixture",
+    }));
+    const checkout = loadHandler("create-merchant-checkout-session", merchant, {
+      checkout: { sessions: { create: createCheckout } },
+    }, { QMAPS_ALLOWED_RETURN_ORIGINS: stageOrigin });
+    const opened = await checkout(new Request(stageOrigin + "/checkout", {
+      method: "POST",
+      headers: { Authorization: "Bearer local-handoff-session", "Content-Type": "application/json", origin: stageOrigin },
+      body: JSON.stringify({ business_id: businessId, plan: "pro" }),
+    }));
+    expect(opened.status).toBe(200);
+    expect(await opened.json()).toEqual({ id: sessionId, url: "https://checkout.test.invalid/local-fixture" });
+    expect(merchant.auth.getUser).toHaveBeenCalledExactlyOnceWith("local-handoff-session");
+    expect(createCheckout).toHaveBeenCalledOnce();
+    const [checkoutRequest] = createCheckout.mock.calls[0];
+    const metadata = { business_id: businessId, user_id: userId, plan: "pro" };
+    expect(checkoutRequest).toMatchObject({
+      mode: "subscription", client_reference_id: businessId,
+      line_items: [{ price: "price_test_pro", quantity: 1 }],
+      metadata, subscription_data: { metadata },
+      success_url: stageOrigin + "/merchant/billing?checkout=success",
+      cancel_url: stageOrigin + "/merchant/billing/plans?checkout=cancel",
+    });
+
+    const eventId = "evt_local_checkout_handoff";
+    const eventType = "checkout.session.completed";
+    const localDelivery = JSON.stringify({
+      id: eventId, type: eventType, livemode: false,
+      data: { object: {
+        id: sessionId, subscription: subscriptionId,
+        client_reference_id: checkoutRequest.client_reference_id, metadata: checkoutRequest.metadata,
+      } },
+    });
+    const verifyFixture = vi.fn(async (raw: string, header: string, verifierKey: string) => {
+      // This is a local provider adapter, not a verification of Stripe cryptography.
+      if (header !== "local-handoff-header" || verifierKey !== "local-test-signature-secret") {
+        throw new Error("Unexpected local verification configuration");
+      }
+      return JSON.parse(raw);
+    });
+    const retrieve = vi.fn().mockResolvedValue({
+      id: subscriptionId, customer: { id: customerId }, status: "active",
+      metadata: checkoutRequest.subscription_data.metadata,
+      current_period_start: Date.parse("2026-12-01T00:00:00Z") / 1_000,
+      current_period_end: Date.parse("2027-01-01T00:00:00Z") / 1_000,
+    });
+    const stored = new Map<string, unknown>();
+    const receiptLookup = vi.fn(async () => ({ data: stored.has(eventId) ? { id: "local-handoff-receipt" } : null, error: null }));
+    const persist = vi.fn(async (_fn: string, args: { p_event_id: string }) => {
+      stored.set(args.p_event_id, args);
+      return { data: true, error: null };
+    }).mockResolvedValueOnce({ data: null, error: { message: "Local receipt write unavailable" } });
+    const filters = vi.fn();
+    const auditQuery = {
+      eq(column: string, value: string) { filters(column, value); return auditQuery; },
+      limit: () => ({ maybeSingle: receiptLookup }),
+    };
+    const service = {
+      from: vi.fn((table: string) => {
+        if (table !== "merchant_billing_events") throw new Error("Unexpected local receipt table");
+        return { select: () => auditQuery };
+      }),
+      rpc: persist,
+    };
+    const webhook = loadHandler("stripe-webhook", service, {
+      subscriptions: { retrieve }, webhooks: { constructEventAsync: verifyFixture },
+    });
+    const deliver = () => webhook(new Request(stageOrigin + "/stripe-webhook", {
+      method: "POST", headers: { "stripe-signature": "local-handoff-header" }, body: localDelivery,
+    }));
+
+    expect((await deliver()).status).toBe(500);
+    expect(stored.size).toBe(0);
+    const retry = await deliver();
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ received: true });
+    const replay = await deliver();
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ received: true, duplicate: true });
+
+    expect(verifyFixture).toHaveBeenCalledTimes(3);
+    expect(verifyFixture).toHaveBeenCalledWith(localDelivery, "local-handoff-header", "local-test-signature-secret");
+    expect(receiptLookup).toHaveBeenCalledTimes(3);
+    expect(filters.mock.calls).toEqual(Array.from({ length: 3 }, () => [
+      ["provider", "stripe"], ["provider_event_id", eventId],
+    ]).flat());
+    expect(retrieve.mock.calls).toEqual([[subscriptionId], [subscriptionId]]);
+    expect(persist).toHaveBeenCalledTimes(2);
+    const receipt = {
+      p_event_id: eventId, p_event_type: eventType, p_business_id: businessId, p_user_id: userId,
+      p_metadata: { plan: "pro", raw_type: eventType },
+      p_subscription: {
+        plan: "pro", status: "active", provider_customer_id: customerId, provider_subscription_id: subscriptionId,
+        current_period_start: "2026-12-01T00:00:00.000Z", current_period_end: "2027-01-01T00:00:00.000Z",
+        cancel_at_period_end: false,
+      },
+    };
+    expect(persist.mock.calls).toEqual([
+      ["qmaps_apply_stripe_billing_event", receipt], ["qmaps_apply_stripe_billing_event", receipt],
+    ]);
+    expect([...stored.values()]).toEqual([receipt]);
   });
 });
