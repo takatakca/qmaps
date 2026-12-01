@@ -35,6 +35,8 @@ const AdminBusinesses = () => {
   const [clientDrafts, setClientDrafts] = useState<Record<string, string>>({});
   const [linkPending, setLinkPending] = useState<Record<string, boolean>>({});
   const linkWrites = useRef(new Set<string>());
+  const [visibility, setVisibility] = useState<Record<string, "pending" | "unconfirmed">>({});
+  const visibilityChecks = useRef(new Set<string>());
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
 
@@ -52,11 +54,57 @@ const AdminBusinesses = () => {
 
   useEffect(() => { void load(); }, [load]);
 
-  const toggleActive = async (id: string, current: boolean) => {
-    const { error } = await supabase.from("businesses").update({ is_active: !current }).eq("id", id);
-    if (error) toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    else { toast({ title: current ? "Désactivée" : "Réactivée" }); void load(); }
+  const showVisibility = (id: string, active: boolean) => {
+    setBusinesses(rows => rows.map(row => row.id === id ? { ...row, is_active: active } : row));
   };
+
+  const readVisibility = async (id: string) => {
+    try {
+      const { data, error } = await supabase.from("businesses").select("id,is_active").eq("id", id).maybeSingle();
+      if (error || data?.id !== id || typeof data.is_active !== "boolean") return false;
+      showVisibility(id, data.is_active);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const checkVisibility = async (id: string, operation: () => Promise<boolean>) => {
+    if (visibilityChecks.current.has(id)) return;
+    visibilityChecks.current.add(id);
+    setVisibility(value => ({ ...value, [id]: "pending" }));
+    let verified = false;
+    try {
+      verified = await operation();
+    } finally {
+      visibilityChecks.current.delete(id);
+      setVisibility(({ [id]: _finished, ...current }) => verified ? current : ({ ...current, [id]: "unconfirmed" }));
+    }
+  };
+
+  const toggleActive = (id: string, current: boolean) => {
+    if (visibility[id] === "unconfirmed") return;
+    return checkVisibility(id, async () => {
+      const next = !current;
+      try {
+        const { data, error } = await supabase.from("businesses").update({ is_active: next })
+          .eq("id", id).eq("is_active", current).select("id,is_active").maybeSingle();
+        if (error || data?.id !== id || data.is_active !== next) throw new Error("Visibilité non confirmée");
+        showVisibility(id, next);
+        toast({ title: current ? "Désactivée" : "Réactivée" });
+        return true;
+      } catch {
+        toast({ title: "Visibilité non confirmée", description: "L’état est relu sans renvoyer le changement.", variant: "destructive" });
+        return readVisibility(id);
+      }
+    });
+  };
+
+  const recheckVisibility = (id: string) => checkVisibility(id, async () => {
+    const verified = await readVisibility(id);
+    if (!verified) toast({ title: "Impossible de relire la visibilité", variant: "destructive" });
+    return verified;
+  });
 
   const approveClaim = async (claim: Claim) => {
     const { error: bizErr } = await supabase.from("businesses")
@@ -142,7 +190,9 @@ const AdminBusinesses = () => {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="font-medium">{b.name}</p>
-                    {!b.is_active && <Badge variant="destructive">Désactivée</Badge>}
+                    {visibility[b.id] === "unconfirmed" ? (
+                      <Badge variant="outline">Visibilité à vérifier</Badge>
+                    ) : !b.is_active && <Badge variant="destructive">Désactivée</Badge>}
                     {b.is_claimed && <Badge variant="outline">Revendiquée</Badge>}
                   </div>
                   <p className="text-sm text-muted-foreground">{b.city}</p>
@@ -162,9 +212,13 @@ const AdminBusinesses = () => {
                   <Button type="button" size="sm" variant="outline" disabled={linkPending[b.id]} onClick={() => void saveClientLink(b)}>
                     {linkPending[b.id] ? "Enregistrement…" : "Lier"}
                   </Button>
-                  <Button size="sm" variant={b.is_active ? "outline" : "default"} onClick={() => toggleActive(b.id, b.is_active)}>
-                    {b.is_active ? "Désactiver" : "Réactiver"}
+                  <Button type="button" size="sm" variant={b.is_active ? "outline" : "default"} disabled={!!visibility[b.id]}
+                    onClick={() => void toggleActive(b.id, b.is_active)}>
+                    {visibility[b.id] === "pending" ? "Vérification…" : b.is_active ? "Désactiver" : "Réactiver"}
                   </Button>
+                  {visibility[b.id] === "unconfirmed" && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => void recheckVisibility(b.id)}>Relire la visibilité</Button>
+                  )}
                 </div>
               </Card>
             ))

@@ -12,7 +12,7 @@ import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink";
 import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedReviews from "@/components/account/OwnedReviews";
-import OwnedWaitlistForm from "@/components/account/OwnedWaitlistForm";
+import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -198,14 +198,6 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     ),
     retry: false,
   });
-  const features = useQuery({
-    queryKey: ["qmaps-owned-features", selected?.id],
-    enabled: !!selected,
-    queryFn: () =>
-      ownedApi<{ waitlist: boolean }>(
-        "places/" + selected!.id + "/guest-settings",
-      ),
-  });
   const posts = useQuery({
     queryKey: postListKey(selected?.id),
     enabled: !!selected,
@@ -360,8 +352,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               {tab === "saved" ? "Retirer des favoris" : "Enregistrer la fiche"}
             </Button>
           )}
-          {tab !== "merchant" && features.data?.waitlist === true &&
-            <OwnedWaitlistForm key={user.id + ":" + selected.id} place={selected.id} />}
+          {tab !== "merchant" && !selectedExampleTitle &&
+            <OwnedWaitlistAvailability place={selected.id} viewer={user.id} />}
           {tab === "merchant" && draftKey && (
             <form
               key={draftKey}

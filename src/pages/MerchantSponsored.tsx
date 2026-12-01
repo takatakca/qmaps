@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
-import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Plus, Sparkles, Send, Info, TrendingUp, TrendingDown, Minus, Download } from "lucide-react";
+import { Plus, Sparkles, Send, Info, TrendingUp, TrendingDown, Minus, Download } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { chooseMerchantBusiness, getSavedMerchantBusinessId, saveMerchantBusinessId } from "@/lib/merchantSelection";
 import { supabase } from "@/integrations/supabase/client";
@@ -96,11 +95,17 @@ const STATUS_VARIANTS: Record<SponsoredStatus, string> = {
 };
 
 const MerchantSponsored = () => {
-  const navigate = useNavigate();
-  const { user } = useAuth();
-  const [businesses, setBusinesses] = useState<Tables<"businesses">[]>([]);
+  const { user, loading } = useAuth();
+  if (loading) return <p role="status" className="p-6 text-center">Chargement…</p>;
+  if (!user) return <p className="p-6 text-center">Connectez-vous pour gérer vos campagnes.</p>;
+  return <MerchantSponsoredContent key={user.id} ownerId={user.id} />;
+};
+
+const MerchantSponsoredContent = ({ ownerId }: { ownerId: string }) => {
+  const [businesses, setBusinesses] = useState<Pick<Tables<"businesses">, "id" | "name">[]>([]);
   const [activeBusinessId, setActiveBusinessId] = useState<string | null>(null);
-  const [loadingBiz, setLoadingBiz] = useState(true);
+  const [catalogueStatus, setCatalogueStatus] = useState<"loading" | "unavailable" | "ready">("loading");
+  const [catalogueRetry, setCatalogueRetry] = useState(0);
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [budgetInvalid, setBudgetInvalid] = useState(false);
@@ -114,19 +119,25 @@ const MerchantSponsored = () => {
   });
 
   useEffect(() => {
-    if (!user) return;
+    let cancelled = false;
     void (async () => {
-      setLoadingBiz(true);
-      const { data } = await supabase
-        .from("businesses")
-        .select("*")
-        .eq("owner_user_id", user.id);
-      setBusinesses(data || []);
-      const chosen = chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(user.id));
-      setActiveBusinessId(chosen?.id ?? null);
-      setLoadingBiz(false);
+      try {
+        const { data, error } = await supabase.from("businesses").select("id,name").eq("owner_user_id", ownerId);
+        if (cancelled) return;
+        if (error || !Array.isArray(data)) throw new Error("Catalogue unavailable");
+        setBusinesses(data);
+        const chosen = chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
+        setActiveBusinessId(chosen?.id ?? null);
+        setCatalogueStatus("ready");
+      } catch {
+        if (cancelled) return;
+        setBusinesses([]);
+        setActiveBusinessId(null);
+        setCatalogueStatus("unavailable");
+      }
     })();
-  }, [user]);
+    return () => { cancelled = true; };
+  }, [ownerId, catalogueRetry]);
 
   const {
     campaigns,
@@ -178,8 +189,16 @@ const MerchantSponsored = () => {
       <MerchantPageHeader title="Visibilité sponsorisée" back="/merchant/more" icon={<Sparkles size={16} className="text-primary" />} />
 
       <div className="px-4 py-4 space-y-4">
-        {loadingBiz ? (
-          <p className="text-sm text-muted-foreground">Chargement...</p>
+        {catalogueStatus === "loading" ? (
+          <p role="status" className="text-sm text-muted-foreground">Chargement des commerces…</p>
+        ) : catalogueStatus === "unavailable" ? (
+          <div className="space-y-2 rounded-xl border border-destructive/40 p-4">
+            <p role="alert" className="text-sm text-destructive">Impossible de charger vos commerces.</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => {
+              setCatalogueStatus("loading");
+              setCatalogueRetry(value => value + 1);
+            }}>Réessayer</Button>
+          </div>
         ) : businesses.length === 0 ? (
           <div className="bg-muted/50 rounded-xl p-6 text-center">
             <p className="text-sm text-muted-foreground">
@@ -196,7 +215,7 @@ const MerchantSponsored = () => {
                   onValueChange={(id) => {
                     if (!businesses.some((business) => business.id === id)) return;
                     setActiveBusinessId(id);
-                    if (user) saveMerchantBusinessId(user.id, id);
+                    saveMerchantBusinessId(ownerId, id);
                   }}
                 >
                   <SelectTrigger>

@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-visibility-and-launch | done, 265 tests ciblés | confirmer la désactivation et la réactivation classiques au bon état | vérifier le rôle admin existant et rejouer seulement la lecture si le reçu manque
+
+2026-12-01 | Codex | codex/qmaps-visibility-and-launch | done, 265 tests ciblés | relancer la disponibilité de la liste d’attente sans envoyer de demande | ne montrer le formulaire qu’après confirmation sur la même fiche
+
+2026-12-01 | Codex | codex/qmaps-visibility-and-launch | done, 265 tests ciblés | récupérer un catalogue d’annonces indisponible | retrouver le commerce sélectionné sans modifier de campagne
+
+2026-12-01 | Codex | codex/qmaps-visibility-and-launch | done, 265 tests ciblés | relire l’historique au retour de Checkout | retrouver le reçu simulé sans appel Stripe ni paiement
+
 2026-12-01 | Codex | codex/qmaps-business-submission-and-launch | done, 142 tests ciblés | reprendre l’ajout de fiche après connexion et vérifier le reçu exact | garder la saisie et relire le même identifiant sans nouvelle écriture
 
 2026-12-01 | Codex | codex/qmaps-business-submission-and-launch | done, 142 tests ciblés | garder avant envoi les champs de revendication si la relecture échoue | confirmer la reprise sans POST

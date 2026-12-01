@@ -9,9 +9,13 @@ describe("QMAPS secondary merchant routes preserve authorized business context",
   ]) {
     it(`${name} scopes selection to signed-in owner`, () => {
       const code = readFileSync(resolve(process.cwd(), `src/pages/${name}.tsx`), "utf8");
-      expect(code).toContain('eq("owner_user_id", user.id)');
+      const owner = name === "MerchantSponsored" ? "ownerId" : "user.id";
+      if (name === "MerchantSponsored") {
+        expect(code).toContain("<MerchantSponsoredContent key={user.id} ownerId={user.id}");
+      }
+      expect(code).toContain(`eq("owner_user_id", ${owner})`);
       expect(code).toContain("chooseMerchantBusiness(");
-      expect(code).toContain("getSavedMerchantBusinessId(user.id)");
+      expect(code).toContain(`getSavedMerchantBusinessId(${owner})`);
     });
   }
 
@@ -25,7 +29,8 @@ describe("QMAPS secondary merchant routes preserve authorized business context",
   it("persists explicit switches for service setup and sponsored campaigns", () => {
     for (const name of ["MerchantServiceSetup", "MerchantSponsored"]) {
       const code = readFileSync(resolve(process.cwd(), `src/pages/${name}.tsx`), "utf8");
-      expect(code).toContain("saveMerchantBusinessId(user.id, id)");
+      const owner = name === "MerchantSponsored" ? "ownerId" : "user.id";
+      expect(code).toContain(`saveMerchantBusinessId(${owner}, id)`);
       expect(code).toContain("businesses.some((business) => business.id === id)");
     }
   });

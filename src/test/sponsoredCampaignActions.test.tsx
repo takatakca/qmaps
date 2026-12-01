@@ -6,6 +6,7 @@ import MerchantSponsored from "@/pages/MerchantSponsored";
 import AdminSponsored from "@/pages/admin/AdminSponsored";
 import { createSponsoredCampaignDraft, useApprovedSponsoredListings } from "@/hooks/useSponsoredCampaigns";
 import { cityLabelFromSlug } from "@/lib/localSearch";
+import { saveMerchantBusinessId } from "@/lib/merchantSelection";
 
 const fixture = vi.hoisted(() => ({
   user: { id: "merchant-test" },
@@ -15,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   campaignPlacement: "all",
   campaignReadError: null as { message: string } | null,
   emptyCampaigns: false,
+  readBusinesses: vi.fn(),
   readCampaigns: vi.fn(),
   readMetrics: vi.fn(),
   simulateApproval: false,
@@ -58,7 +60,7 @@ vi.mock("@/integrations/supabase/client", () => {
       from(table: string) {
         switch (table) {
           case "businesses":
-            return { select: () => ({ eq: async () => ({ data: [fixture.business], error: null }) }) };
+            return { select: () => ({ eq: fixture.readBusinesses }) };
           case "sponsored_campaign_events": {
             return { select: () => ({ eq: (_column: string, id: string) => {
               const query = (since?: string, until?: string, after?: string) => ({
@@ -163,6 +165,8 @@ beforeEach(() => {
   fixture.emptyCampaigns = false;
   fixture.simulateApproval = false;
   fixture.publicDelay = undefined;
+  fixture.readBusinesses.mockReset();
+  fixture.readBusinesses.mockResolvedValue({ data: [fixture.business], error: null });
   fixture.readMetrics.mockReset();
   fixture.readMetrics.mockResolvedValue({ data: [], error: null });
   fixture.mutation = { data: null, error: null };
@@ -393,6 +397,37 @@ describe("Emplacements disponibles pour un nouveau brouillon", () => {
 });
 
 describe("Actions de campagne sponsorisée", () => {
+  it("ne confond pas un catalogue marchand indisponible avec une absence de commerce et le recharge", async () => {
+    saveMerchantBusinessId(fixture.user.id, fixture.business.id);
+    fixture.readBusinesses.mockResolvedValueOnce({ data: null, error: { message: "Catalogue indisponible" } })
+      .mockResolvedValueOnce({ data: [{ id: "autre-commerce", name: "Autre commerce" }, fixture.business], error: null });
+    await open(<MerchantSponsored />);
+
+    expect(host.querySelector("[role=alert]")).toHaveTextContent("Impossible de charger vos commerces.");
+    expect(host).not.toHaveTextContent("Vous devez d'abord revendiquer une entreprise");
+    expect(button("Nouvelle")).toBeUndefined();
+    expect(fixture.readCampaigns).not.toHaveBeenCalled();
+
+    await click("Réessayer");
+    expect(fixture.readBusinesses.mock.calls).toEqual([
+      ["owner_user_id", fixture.user.id], ["owner_user_id", fixture.user.id],
+    ]);
+    expect(fixture.readCampaigns).toHaveBeenCalledExactlyOnceWith("business_id", fixture.business.id);
+    expect(host).toHaveTextContent("Campagne de recette");
+    expect(button("Nouvelle")).toBeEnabled();
+    expect(fixture.insert).not.toHaveBeenCalled();
+    expect(fixture.update).not.toHaveBeenCalled();
+  });
+
+  it("conserve l’instruction de revendication après un catalogue confirmé vide", async () => {
+    fixture.readBusinesses.mockResolvedValue({ data: [], error: null });
+    await open(<MerchantSponsored />);
+
+    expect(host).toHaveTextContent("Vous devez d'abord revendiquer une entreprise");
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(fixture.readCampaigns).not.toHaveBeenCalled();
+  });
+
   it("ne présente pas une lecture refusée comme une liste vide et relance la lecture du même commerce", async () => {
     fixture.campaignReadError = { message: "Lecture refusée en recette" };
     await open(<MerchantSponsored />);
