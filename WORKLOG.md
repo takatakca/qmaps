@@ -1,3 +1,7 @@
+2026-11-30 | Codex | codex/qmaps-launch-publication-confirmation | 72 tests ciblés réussis | conserver la révision du commerçant si ses catégories ou son activation ne sont pas confirmées | vérifier la publication en recette et la connexion invitée sur les deux domaines
+
+2026-11-30 | Codex | codex/qmaps-launch-publication-confirmation | 72 tests ciblés réussis | ne pas présenter une file de modération indisponible comme vide | vérifier une relance en lecture et le refus d’accès invité
+
 2026-11-30 | Codex | codex/qmaps-native-credits-admin-notes | crédits Kotlin et Swift validés et compilation SDK Android réussie | afficher les sept crédits FLEXS dans les deux apps natives | vérifier Kotlin, Swift et la CI d’installation
 
 2026-11-30 | Codex | codex/qmaps-native-credits-admin-notes | 33 tests ciblés réussis | conserver une note de modération non confirmée sans répéter son envoi | vérifier sans écrire dans la console réelle

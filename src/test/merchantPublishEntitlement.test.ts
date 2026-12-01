@@ -8,7 +8,7 @@ describe("Merchant onboarding draft entitlement verification", () => {
     const begin = source.indexOf("const handlePublish = async");
     const end = source.indexOf("if (authLoading || checkingExisting)");
     const section = source.slice(begin, end);
-    expect(section).toContain('upsert(\n      { user_id: user.id, role: "merchant" }');
+    expect(section).toContain('upsert(\n        { user_id: user.id, role: "merchant" }');
     expect(section).toContain("if (entitlementError)");
     expect(section).toContain("await refreshRoles()");
     expect(section.indexOf("await refreshRoles()")).toBeLessThan(section.indexOf(".update({ is_active: true })"));
