@@ -68,5 +68,12 @@ jobs:
           sh ops/self-host/install.sh
           sh ops/self-host/install.sh
           test "$(psql -XAtc "select count(*) from public.businesses where is_active and name like 'QMAPS Démo%'")" = 3
+      - name: Verify atomic Classic admin ownership transfers
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 54322
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/testdb/owner-transfer-receipts.sql
       - name: Exercise Auth, Data API and Storage
         run: node scripts/testdb/supabase-stack.mjs "$RUNNER_TEMP/qmaps-ephemeral.json"

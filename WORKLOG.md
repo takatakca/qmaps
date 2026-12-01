@@ -1,3 +1,9 @@
+2026-12-01 | Codex | codex/qmaps-launch-customer-merchant-checks | 73 tests ciblés réussis | garder les réponses tardives et les brouillons sous le bon devis | vérifier les relances en lecture sans envoyer de message réel
+
+2026-12-01 | Codex | codex/qmaps-launch-customer-merchant-checks | 73 tests ciblés réussis | réserver les annonces ciblées aux pages qui correspondent | vérifier des annonces simulées sur les deux domaines sans compter d’impression réelle
+
+2026-12-01 | Codex | codex/qmaps-launch-customer-merchant-checks | 73 tests ciblés réussis | réunir transfert, état de la demande et audit en une transaction | vérifier le refus sur l’ancienne API et le retour arrière sur base jetable
+
 2026-11-30 | Codex | codex/qmaps-native-merchant-creation | recettes Kotlin et Swift réussies, compilation SDK 36 réussie | confirmer la création d’une fiche seulement avec reçu et retrouver la connexion si la session d’origine a expiré | vérifier la CI Android et iOS sans publier en boutique
 
 2026-11-30 | Codex | codex/qmaps-launch-flow-recovery | 189 tests ciblés réussis | attendre le reçu prévu pour un avis, un retrait ou une réponse | vérifier la connexion et les reçus simulés sur les deux domaines

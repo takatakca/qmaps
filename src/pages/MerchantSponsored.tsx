@@ -137,11 +137,13 @@ const MerchantSponsored = () => {
     submitForReview,
   } = useSponsoredCampaigns(activeBusinessId);
 
+  const homeCityConflict = form.placement === "home" && Boolean(form.target_city.trim());
+
   const handleCreate = async () => {
     if (!activeBusinessId) return;
     const budgetCents = parseOptionalSponsoredBudgetCents(form.dailyBudget);
     const targetCity = cityPageLabelFor(form.target_city);
-    const invalidCity = Boolean(form.target_city.trim()) && !targetCity;
+    const invalidCity = homeCityConflict || (Boolean(form.target_city.trim()) && !targetCity);
     setBudgetInvalid(budgetCents === undefined);
     setCityInvalid(invalidCity);
     if (invalidCity || budgetCents === undefined) return;
@@ -285,7 +287,9 @@ const MerchantSponsored = () => {
                       />
                       {cityInvalid && (
                         <p id="target-city-error" role="alert" className="text-xs text-destructive mt-1">
-                          Indiquez un nom de ville valide ou laissez le champ vide.
+                          {homeCityConflict
+                            ? "L’accueil n’est pas ciblé par ville. Effacez la ville cible ou choisissez un autre emplacement."
+                            : "Indiquez un nom de ville valide ou laissez le champ vide."}
                         </p>
                       )}
                     </div>

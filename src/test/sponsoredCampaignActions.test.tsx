@@ -17,6 +17,7 @@ const fixture = vi.hoisted(() => ({
   readCampaigns: vi.fn(),
   readMetrics: vi.fn(),
   simulateApproval: false,
+  publicDelay: undefined as Promise<void> | undefined,
   mutation: { data: null, error: null } as {
     data: { id: string } | null;
     error: { message: string } | null;
@@ -78,15 +79,26 @@ vi.mock("@/integrations/supabase/client", () => {
             return {
               select: (columns: string) => columns.includes("avg_rating") ? {
                 eq: (field: string, status: string) => ({
-                  in: (_field: string, placements: string[]) => ({ limit: () => ({
-                    or: async (filter: string) => {
-                      const draft = fixture.insert.mock.calls[0]?.[0];
-                      const matchingCity = draft?.target_city === null || filter === "target_city.is.null,target_city.eq." + draft?.target_city;
-                      const visible = field === "status" && status === "approved" && fixture.simulateApproval &&
-                        draft && matchingCity && placements.includes(draft.placement);
-                      return { data: visible ? [{ ...campaign(), ...draft, status, business: fixture.business }] : [], error: null };
-                    },
-                  }) }),
+                  in: (_field: string, placements: string[]) => {
+                    const query = (targets: Record<string, string | null> = {}) => ({
+                      limit: () => query(targets),
+                      is: (column: string, value: null) => query({ ...targets, [column]: value }),
+                      or: (filter: string) => {
+                        const rule = filter.split(",")[1].split(".eq.");
+                        return query({ ...targets, [rule[0]]: rule[1] });
+                      },
+                      then: async (resolve: (result: unknown) => unknown) => {
+                        const draft = fixture.insert.mock.calls[0]?.[0];
+                        const eligible = (key: string) =>
+                          !(key in targets) || draft?.[key] == null || draft[key] === targets[key];
+                        const visible = field === "status" && status === "approved" && fixture.simulateApproval
+                          && draft && eligible("target_city") && eligible("target_category_id") && placements.includes(draft.placement);
+                        await fixture.publicDelay;
+                        return resolve({ data: visible ? [{ ...campaign(), ...draft, status, business: fixture.business }] : [], error: null });
+                      },
+                    });
+                    return query();
+                  },
                 }),
               } : columns === "*"
                 ? { eq: (column: string, businessId: string) => ({ order: async () => {
@@ -148,6 +160,7 @@ beforeEach(() => {
   fixture.campaignReadError = null;
   fixture.emptyCampaigns = false;
   fixture.simulateApproval = false;
+  fixture.publicDelay = undefined;
   fixture.readMetrics.mockReset();
   fixture.readMetrics.mockResolvedValue({ data: [], error: null });
   fixture.mutation = { data: null, error: null };
@@ -235,6 +248,62 @@ const PublicCityFixture = ({ slug }: { slug: string }) => {
 };
 
 describe("Ciblage public de campagne", () => {
+  function PublicSlot({ city, categoryId, placement = "home", onRender }: {
+    city?: string; categoryId?: string; placement?: "home" | "city" | "category"; onRender?: (headlines: string[]) => void;
+  }) {
+    const { listings } = useApprovedSponsoredListings({ placement, city, categoryId });
+    onRender?.(listings.map(row => row.headline ?? ""));
+    return <>{listings.map(row => <p key={row.id}>{row.headline}</p>)}</>;
+  }
+
+  it.each([
+    ["ville", { target_city: "Montréal" }, { placement: "city" as const, city: "Montréal" }],
+    ["catégorie", { target_category_id: "restaurants" }, { placement: "category" as const, categoryId: "restaurants" }],
+  ])("ne diffuse pas une annonce ciblée par %s sur l’accueil général", async (_label, targeting, matchingSlot) => {
+    fixture.simulateApproval = true;
+    await createSponsoredCampaignDraft({ business_id: fixture.business.id, placement: "all",
+      headline: "Annonce locale de recette", ...targeting }, fixture.user.id);
+    await open(<PublicSlot />);
+    expect(host).not.toHaveTextContent("Annonce locale de recette");
+    await act(async () => root.render(<PublicSlot {...matchingSlot} />));
+    expect(host).toHaveTextContent("Annonce locale de recette");
+  });
+
+  it("diffuse toujours une campagne sans ciblage sur l’accueil général", async () => {
+    fixture.simulateApproval = true;
+    await createSponsoredCampaignDraft({ business_id: fixture.business.id, placement: "all",
+      headline: "Annonce générale de recette" }, fixture.user.id);
+    await open(<PublicSlot />);
+    expect(host).toHaveTextContent("Annonce générale de recette");
+  });
+
+  it("ne rend pas l’ancienne annonce dans la nouvelle ville avant la fin de la lecture", async () => {
+    fixture.simulateApproval = true;
+    await createSponsoredCampaignDraft({ business_id: fixture.business.id, placement: "all",
+      headline: "Annonce montréalaise de recette", target_city: "Montréal" }, fixture.user.id);
+    await open(<PublicSlot placement="city" city="Montréal" />);
+    expect(host).toHaveTextContent("Annonce montréalaise de recette");
+    let finish!: () => void;
+    fixture.publicDelay = new Promise<void>(resolve => { finish = resolve; });
+    const renders: string[][] = [];
+    await act(async () => root.render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <PublicSlot placement="city" city="Laval" onRender={rows => renders.push(rows)} />
+      </MemoryRouter>,
+    ));
+    const previousRows = renders.flat();
+    await act(async () => finish());
+    expect(previousRows).toEqual([]);
+    expect(host).not.toHaveTextContent("Annonce montréalaise de recette");
+  });
+
+  it("refuse un brouillon limité à l’accueil avec une ville", async () => {
+    await expect(createSponsoredCampaignDraft({ business_id: fixture.business.id, placement: "home",
+      target_city: "Montréal" }, fixture.user.id)).rejects.toThrow("unsupported_sponsored_targeting");
+    expect(fixture.insert).not.toHaveBeenCalled();
+  });
+
+
   it.each([
     ["  montreal  ", "montreal", "Montréal"],
     ["Trois Rivieres", "trois-rivieres", "Trois-Rivières"],

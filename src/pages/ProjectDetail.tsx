@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, MapPin, DollarSign, Clock, MessageSquare, Mail, Phone, Tag } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -34,8 +34,13 @@ function ProjectReadStatus() {
   </div>;
 }
 
+const discussionKey = (viewer: string | undefined, quoteId: string | null) =>
+  ["classic-project-quote-thread", viewer, quoteId] as const;
+const discussionLoadError = "Impossible de charger la discussion.";
+
 function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
   const { toast } = useToast();
+  const cache = useQueryClient();
   const navigate = useNavigate();
   const project = useQuery({
     queryKey: ["classic-project-detail", viewer ?? null, id],
@@ -54,11 +59,23 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
   const request = !project.isError ? project.data : null;
   const [categoryName, setCategoryName] = useState<string | null>(null);
   const [businesses, setBusinesses] = useState<Record<string, BusinessLite>>({});
-  const { quotes, loading, sendQuoteMessage, fetchQuoteMessages } = useProjectQuotes(request?.id);
+  const { quotes, loading, error: quotesError, refresh, sendQuoteMessage, fetchQuoteMessages } = useProjectQuotes(request?.id);
   const [openQuoteId, setOpenQuoteId] = useState<string | null>(null);
-  const [thread, setThread] = useState<ProjectQuoteMessage[]>([]);
-  const [reply, setReply] = useState("");
-  const [sending, setSending] = useState(false);
+  const selectedQuoteId = !loading && !quotesError && quotes.some(quote => quote.id === openQuoteId) ? openQuoteId : null;
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const inFlight = useRef(new Set<string>());
+  const [sendingQuotes, setSendingQuotes] = useState<Record<string, boolean>>({});
+  const thread = useQuery({
+    queryKey: discussionKey(viewer, selectedQuoteId),
+    enabled: Boolean(viewer && selectedQuoteId),
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await fetchQuoteMessages(selectedQuoteId!, signal);
+      if (error || data.some(message => message.quote_id !== selectedQuoteId)) throw new Error(discussionLoadError);
+      return data;
+    },
+  });
 
   useEffect(() => {
     if (!request?.category_id) {
@@ -86,29 +103,29 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
     });
   }, [quotes]);
 
-  const openThread = async (quoteId: string) => {
-    if (openQuoteId === quoteId) {
-      setOpenQuoteId(null);
-      setThread([]);
-      return;
-    }
-    setOpenQuoteId(quoteId);
-    const { data } = await fetchQuoteMessages(quoteId);
-    setThread(data);
+  const openThread = (quoteId: string) => {
+    setOpenQuoteId(current => current === quoteId ? null : quoteId);
   };
 
-  const sendReply = async () => {
-    if (!openQuoteId || !reply.trim()) return;
-    setSending(true);
-    const { error } = await sendQuoteMessage(openQuoteId, reply.trim());
-    setSending(false);
-    if (error) {
-      toast({ title: "Erreur", description: error, variant: "destructive" });
-      return;
+  const sendReply = async (quoteId: string) => {
+    const body = (drafts[quoteId] ?? "").trim();
+    if (!viewer || selectedQuoteId !== quoteId || !thread.isSuccess || thread.isFetching || !body ||
+        inFlight.current.has(quoteId)) return;
+    inFlight.current.add(quoteId);
+    setSendingQuotes(current => ({ ...current, [quoteId]: true }));
+    try {
+      const { data, error } = await sendQuoteMessage(quoteId, body);
+      if (error || !data?.id || data.quote_id !== quoteId || data.sender_user_id !== viewer || data.body !== body) {
+        throw new Error(error || "L’envoi du message n’a pas été confirmé.");
+      }
+      setDrafts(current => current[quoteId]?.trim() === body ? { ...current, [quoteId]: "" } : current);
+      void cache.invalidateQueries({ queryKey: discussionKey(viewer, quoteId), exact: true });
+    } catch (error) {
+      toast({ title: "Erreur", description: error instanceof Error ? error.message : "Envoi indisponible", variant: "destructive" });
+    } finally {
+      inFlight.current.delete(quoteId);
+      setSendingQuotes(current => ({ ...current, [quoteId]: false }));
     }
-    setReply("");
-    const { data } = await fetchQuoteMessages(openQuoteId);
-    setThread(data);
   };
 
   if (id && (project.isPending || (project.isError && project.isFetching))) return <ProjectReadStatus />;
@@ -132,7 +149,6 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
     );
   }
 
-  const isOwner = viewer === request.user_id;
   const contact = contactLabels[request.preferred_contact_method] ?? contactLabels.in_app;
   const ContactIcon = contact.icon;
 
@@ -189,6 +205,11 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
 
         {loading ? (
           <p className="text-sm text-muted-foreground">Chargement...</p>
+        ) : quotesError ? (
+          <div className="space-y-2">
+            <p role="alert">{quotesError}</p>
+            <Button type="button" variant="outline" onClick={() => void refresh()}>Relire les devis</Button>
+          </div>
         ) : quotes.length === 0 ? (
           <Card className="p-6 text-center">
             <p className="text-sm text-muted-foreground">Aucun devis pour le moment.</p>
@@ -203,15 +224,16 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
                 key={q.id}
                 quote={q}
                 business={businesses[q.business_id]}
-                isOwner={isOwner}
                 currentUserId={viewer}
                 onOpenThread={() => openThread(q.id)}
-                expanded={openQuoteId === q.id}
-                thread={openQuoteId === q.id ? thread : []}
-                reply={reply}
-                onReplyChange={setReply}
-                onSendReply={sendReply}
-                sending={sending}
+                expanded={selectedQuoteId === q.id}
+                thread={selectedQuoteId === q.id ? thread.data ?? [] : []}
+                discussionState={thread.isFetching || thread.isPending ? "loading" : thread.isError ? "error" : "ready"}
+                onRetryThread={() => void thread.refetch({ cancelRefetch: false })}
+                reply={drafts[q.id] ?? ""}
+                onReplyChange={value => setDrafts(current => ({ ...current, [q.id]: value }))}
+                onSendReply={() => void sendReply(q.id)}
+                sending={Boolean(sendingQuotes[q.id])}
               />
             ))}
           </div>
@@ -225,18 +247,19 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
 interface QuoteCardProps {
   quote: ProjectQuote;
   business?: BusinessLite;
-  isOwner: boolean;
   currentUserId?: string;
   onOpenThread: () => void;
   expanded: boolean;
   thread: ProjectQuoteMessage[];
+  discussionState: "loading" | "error" | "ready";
+  onRetryThread: () => void;
   reply: string;
   onReplyChange: (v: string) => void;
   onSendReply: () => void;
   sending: boolean;
 }
 
-const QuoteCard = ({ quote, business, currentUserId, onOpenThread, expanded, thread, reply, onReplyChange, onSendReply, sending }: QuoteCardProps) => (
+const QuoteCard = ({ quote, business, currentUserId, onOpenThread, expanded, thread, discussionState, onRetryThread, reply, onReplyChange, onSendReply, sending }: QuoteCardProps) => (
   <Card className="p-3">
     <div className="flex items-start gap-3">
       <div className="w-10 h-10 rounded-lg bg-muted overflow-hidden shrink-0">
@@ -259,7 +282,14 @@ const QuoteCard = ({ quote, business, currentUserId, onOpenThread, expanded, thr
 
         {expanded && (
           <div className="mt-3 border-t border-border pt-3 space-y-2">
-            {thread.length === 0 ? (
+            {discussionState === "loading" ? (
+              <p role="status" className="text-xs text-muted-foreground">Chargement de la discussion…</p>
+            ) : discussionState === "error" ? (
+              <div className="space-y-2">
+                <p role="alert" className="text-xs">{discussionLoadError}</p>
+                <Button type="button" size="sm" variant="outline" onClick={onRetryThread}>Réessayer la discussion</Button>
+              </div>
+            ) : thread.length === 0 ? (
               <p className="text-xs text-muted-foreground">Aucun message. Démarrez la conversation.</p>
             ) : (
               thread.map(m => {
@@ -287,7 +317,7 @@ const QuoteCard = ({ quote, business, currentUserId, onOpenThread, expanded, thr
                 className="text-xs"
                 maxLength={1000}
               />
-              <Button size="sm" onClick={onSendReply} disabled={!reply.trim() || sending}>
+              <Button size="sm" onClick={onSendReply} disabled={discussionState !== "ready" || !currentUserId || !reply.trim() || sending}>
                 {sending ? "..." : "Envoyer"}
               </Button>
             </div>
