@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -20,6 +20,7 @@ interface Review {
   rating: number;
   body: string | null;
   created_at: string;
+  updated_at: string;
   business_id: string;
   user_id: string;
   moderation_status?: string | null;
@@ -34,13 +35,16 @@ const AdminReviews = () => {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<(typeof STATUS_OPTIONS)[number]>("all");
   const [search, setSearch] = useState("");
+  const [visibilityPending, setVisibilityPending] = useState<Record<string, boolean>>({});
+  const [hideReasons, setHideReasons] = useState<Record<string, string>>({});
+  const visibilityWrites = useRef(new Set<string>());
   const { toast } = useToast();
   const { user } = useAuth();
 
   const load = useCallback(async () => {
     setLoading(true);
     let q = supabase.from("reviews")
-      .select("id,rating,body,created_at,business_id,user_id,moderation_status,hidden_reason")
+      .select("id,rating,body,created_at,updated_at,business_id,user_id,moderation_status,hidden_reason")
       .order("created_at", { ascending: false }).limit(150);
     // Match the existing public review policy: `trusted` and `needs_review` are not hidden.
     if (statusFilter === "visible") q = q.neq("moderation_status", "hidden");
@@ -53,26 +57,45 @@ const AdminReviews = () => {
   useEffect(() => { void load(); }, [load]);
 
   const audit = async (action: AdminAuditAction, targetId: string, metadata: Record<string, unknown> = {}) => {
-    if (!user) return;
-    await supabase.from("admin_audit_logs").insert(
+    if (!user) return false;
+    const { error } = await supabase.from("admin_audit_logs").insert(
       buildAdminAuditLogPayload({ adminUserId: user.id, action, targetType: "review", targetId, metadata }),
     );
+    return !error;
   };
 
   const setStatus = async (r: Review, next: "visible" | "hidden", reason?: string) => {
-    const updates: Record<string, unknown> = { moderation_status: next };
-    if (next === "hidden") {
-      updates.hidden_at = new Date().toISOString();
-      updates.hidden_by = user?.id ?? null;
-      updates.hidden_reason = reason ?? null;
-    } else {
-      updates.hidden_at = null; updates.hidden_by = null; updates.hidden_reason = null;
+    if (!user || visibilityWrites.current.has(r.id)) return;
+    visibilityWrites.current.add(r.id);
+    setVisibilityPending(current => ({ ...current, [r.id]: true }));
+    const patch = {
+      moderation_status: next,
+      hidden_at: next === "hidden" ? new Date().toISOString() : null,
+      hidden_by: next === "hidden" ? user.id : null,
+      hidden_reason: next === "hidden" ? reason ?? null : null,
+    };
+    try {
+      try {
+        const { data, error } = await supabase.from("reviews").update(patch).eq("id", r.id)
+          .eq("updated_at", r.updated_at).select("id,moderation_status,hidden_by,hidden_reason").maybeSingle();
+        if (error || data?.id !== r.id || data.moderation_status !== patch.moderation_status ||
+            data.hidden_by !== patch.hidden_by || data.hidden_reason !== patch.hidden_reason) {
+          throw new Error("Visibilité non confirmée");
+        }
+      } catch {
+        toast({ title: "Visibilité non confirmée", description: "Vérifiez l’avis après sa relecture avant de réessayer.", variant: "destructive" });
+        await load().catch(() => { /* A failed re-read does not justify another write. */ });
+        return;
+      }
+      setHideReasons(({ [r.id]: _confirmed, ...current }) => current);
+      const auditConfirmed = await audit(next === "hidden" ? "review_hidden" : "review_restored", r.id, { reason: reason ?? null }).catch(() => false);
+      const title = next === "hidden" ? "Avis masqué" : "Avis restauré";
+      toast(auditConfirmed ? { title } : { title: `${title}, audit non confirmé`, variant: "destructive" });
+      await load().catch(() => { /* The confirmed decision does not depend on re-reading the list. */ });
+    } finally {
+      visibilityWrites.current.delete(r.id);
+      setVisibilityPending(({ [r.id]: _finished, ...current }) => current);
     }
-    const { error } = await supabase.from("reviews").update(updates).eq("id", r.id);
-    if (error) { toast({ title: "Erreur", description: error.message, variant: "destructive" }); return; }
-    await audit(next === "hidden" ? "review_hidden" : "review_restored", r.id, { reason: reason ?? null });
-    toast({ title: next === "hidden" ? "Avis masqué" : "Avis restauré" });
-    void load();
   };
 
   const markReviewed = async (r: Review) => {
@@ -130,15 +153,18 @@ const AdminReviews = () => {
                   </div>
                   <div className="flex gap-2 flex-wrap">
                     {r.moderation_status === "hidden" ? (
-                      <Button size="sm" variant="secondary" onClick={() => setStatus(r, "visible")}>Restaurer</Button>
+                      <Button size="sm" variant="secondary" disabled={visibilityPending[r.id]} onClick={() => void setStatus(r, "visible")}>Restaurer</Button>
                     ) : (
-                      <Button size="sm" variant="destructive" onClick={() => {
-                        const reason = prompt("Raison du masquage ?");
-                        if (reason && reason.trim()) void setStatus(r, "hidden", reason.trim());
+                      <Button size="sm" variant="destructive" disabled={visibilityPending[r.id]} onClick={() => {
+                        const reason = prompt("Raison du masquage ?", hideReasons[r.id] ?? "")?.trim();
+                        if (reason) {
+                          setHideReasons(current => ({ ...current, [r.id]: reason }));
+                          void setStatus(r, "hidden", reason);
+                        }
                       }}>Masquer</Button>
                     )}
-                    <Button size="sm" variant="outline" onClick={() => markReviewed(r)}>Marquer vérifié</Button>
-                    <Button size="sm" variant="ghost" onClick={() => handleDelete(r.id)}>Supprimer</Button>
+                    <Button size="sm" variant="outline" disabled={visibilityPending[r.id]} onClick={() => markReviewed(r)}>Marquer vérifié</Button>
+                    <Button size="sm" variant="ghost" disabled={visibilityPending[r.id]} onClick={() => handleDelete(r.id)}>Supprimer</Button>
                   </div>
                 </div>
                 {r.body && <p className="mt-2 text-sm whitespace-pre-wrap">{r.body}</p>}

@@ -1,3 +1,11 @@
+2026-12-01 | Codex | codex/qmaps-business-submission-and-launch | done, 142 tests ciblés | reprendre l’ajout de fiche après connexion et vérifier le reçu exact | garder la saisie et relire le même identifiant sans nouvelle écriture
+
+2026-12-01 | Codex | codex/qmaps-business-submission-and-launch | done, 142 tests ciblés | garder avant envoi les champs de revendication si la relecture échoue | confirmer la reprise sans POST
+
+2026-12-01 | Codex | codex/qmaps-business-submission-and-launch | done, 142 tests ciblés | confirmer la bonne version de l’avis avant le succès de masquage ou restauration | préserver le motif et ne pas journaliser un reçu absent
+
+2026-12-01 | Codex | codex/qmaps-business-submission-and-launch | done, 142 tests ciblés | vérifier les reçus et abonnements avec deux marchands sur PostgreSQL | relire chacun ses données et vérifier le rollback sans Stripe réel
+
 2026-12-01 | Codex | codex/qmaps-thread-receipts-and-launch | done, 178 tests ciblés | garder le brouillon de message jusqu’au reçu exact | relire sans mutation et réutiliser le même identifiant pour un renvoi volontaire
 
 2026-12-01 | Codex | codex/qmaps-thread-receipts-and-launch | done, 178 tests ciblés | remettre le lien HTTPS saisi dans les actualités sur la fiche publique canonique | confirmer en recette API et garder la compatibilité avec l’API déjà servie

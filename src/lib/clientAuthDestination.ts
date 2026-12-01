@@ -10,6 +10,7 @@ export function clientAuthDestination(intent: string | null) {
     case "my-reviews": return "/my-reviews";
     case "new-message": return "/messages/new";
     case "messages": return "/messages";
+    case "add-business": return "/add-business";
     case "account-deletion": return "/settings/delete-account";
     default: return "/";
   }
