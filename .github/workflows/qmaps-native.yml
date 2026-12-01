@@ -103,7 +103,7 @@ jobs:
       - name: Verify public listing recovery and independent reads
         working-directory: mobile/ios
         run: |
-          swiftc -swift-version 5 QMAPS/API.swift QMAPS/Place.swift QMAPS/PublicPlaceRead.swift QMAPS/MerchantPlaceCreation.swift QMAPS/GuestWaitlistSubmission.swift QMAPS/ListingReportSubmission.swift Tests/PublicPlaceReadCheck.swift -o "$RUNNER_TEMP/qmaps-public-place"
+          swiftc -swift-version 5 QMAPS/API.swift QMAPS/Place.swift QMAPS/PublicPlaceRead.swift QMAPS/MerchantPlaceCreation.swift QMAPS/GuestWaitlistSubmission.swift QMAPS/ListingReportSubmission.swift QMAPS/BlockedPublishers.swift Tests/PublicPlaceReadCheck.swift -o "$RUNNER_TEMP/qmaps-public-place"
           "$RUNNER_TEMP/qmaps-public-place"
           swiftc -swift-version 5 QMAPS/PublicPlaceRead.swift Tests/PublicPlaceSupplementsCheck.swift -o "$RUNNER_TEMP/qmaps-public-place-supplements"
           "$RUNNER_TEMP/qmaps-public-place-supplements"
@@ -112,6 +112,8 @@ jobs:
         run: |
           swiftc -swift-version 5 QMAPS/PublicPlaceRead.swift QMAPS/AccountReceipt.swift Tests/AccountReceiptCheck.swift -o "$RUNNER_TEMP/qmaps-account-receipt"
           "$RUNNER_TEMP/qmaps-account-receipt"
+          swiftc -swift-version 5 QMAPS/PublicPlaceRead.swift QMAPS/BlockedPublishers.swift Tests/BlockedPublishersCheck.swift -o "$RUNNER_TEMP/qmaps-blocked-publishers"
+          "$RUNNER_TEMP/qmaps-blocked-publishers"
       - name: Verify native merchant creation receipts
         working-directory: mobile/ios
         run: |
