@@ -134,6 +134,9 @@ function Console({ userId }: { userId: string }) {
 
 type MarketplaceTab = "catalogue" | "saved" | "merchant";
 type PostDraft = { title: string; body: string };
+type PostAttempt = PostDraft & { requestId: string; savedDraft: string | null };
+type PublishedPost = PostDraft & { id: string };
+const postAttemptKey = (draftKey: string) => draftKey + ":envoi";
 const postListKey = (placeId?: string) => ["qmaps-owned-posts", placeId] as const;
 const postDraftKey = (account: string, place: string) =>
   `qmaps:post-draft:${encodeURIComponent(account)}:${encodeURIComponent(place)}`;
@@ -147,6 +150,32 @@ function readPostDraft(key: string): { text: PostDraft; stored: string } | null 
         typeof text.body === "string" && text.body.length <= 2000) return { text, stored };
   } catch { /* An unavailable or invalid local draft is not a publication. */ }
   return null;
+}
+
+function readPostAttempt(draftKey: string): PostAttempt | null {
+  try {
+    const stored = sessionStorage.getItem(postAttemptKey(draftKey));
+    if (!stored || stored.length > 25000) return null;
+    const value = JSON.parse(stored);
+    if (nativePlaceId(value?.requestId) && typeof value.title === "string" && value.title.length <= 100 &&
+        typeof value.body === "string" && value.body.length <= 2000 &&
+        (value.savedDraft === null || typeof value.savedDraft === "string")) return value;
+  } catch { /* An inaccessible local receipt does not confirm a publication. */ }
+  return null;
+}
+
+async function readPublishedPosts(place: string, signal?: AbortSignal) {
+  const rows = await ownedApi<PublishedPost[]>("places/" + encodeURIComponent(place) + "/posts", "GET", undefined, signal);
+  if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
+      typeof row.title !== "string" || typeof row.body !== "string")) {
+    throw new Error("Impossible de vérifier les actualités publiées.");
+  }
+  return rows;
+}
+
+function formMatchesPost(form: HTMLFormElement, draft: PostDraft) {
+  return form.querySelector<HTMLInputElement>('input[name="title"]')?.value.trim() === draft.title &&
+    form.querySelector<HTMLTextAreaElement>('textarea[name="body"]')?.value.trim() === draft.body;
 }
 
 function clearPostForm(form: HTMLFormElement) {
@@ -187,6 +216,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const [creationReceipt, setCreationReceipt] = useState<{ id: string | null } | null>(null);
   const [postFeedback, setPostFeedback] = useState<{ key: string; text: string; failed: boolean } | null>(null);
   const postSubmission = useRef(false);
+  const [postAttempts, setPostAttempts] = useState<Record<string, PostAttempt | null>>({});
+  const [postReview, setPostReview] = useState<{ requestId: string; mode: "checked" | "matching" | "resumed" } | null>(null);
   const placeSubmission = useRef(false);
   const [bookmarkPending, setBookmarkPending] = useState(false);
   const bookmarkSubmission = useRef(false);
@@ -202,10 +233,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     queryKey: postListKey(selected?.id),
     enabled: !!selected,
     retry: false,
-    queryFn: ({ signal }) =>
-      ownedApi<{ id: string; title: string; body: string }[]>(
-        "places/" + selected!.id + "/posts", "GET", undefined, signal,
-      ),
+    queryFn: ({ signal }) => readPublishedPosts(selected!.id, signal),
   });
   const go = (next: typeof tab) => {
     selectionRevision.current++;
@@ -268,6 +296,111 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     list.data.find(place => place.id === selected.id)?.waitlist_queue_available === true;
   const draftKey = tab === "merchant" && selected && !selectedExampleTitle ? postDraftKey(user.id, selected.id) : null;
   const storedDraft = draftKey ? readPostDraft(draftKey) : null;
+  const postAttempt = draftKey
+    ? (Object.prototype.hasOwnProperty.call(postAttempts, draftKey) ? postAttempts[draftKey] : readPostAttempt(draftKey)) : null;
+  const mode = postAttempt && postReview?.requestId === postAttempt.requestId ? postReview.mode : null;
+  const holdPublication = Boolean(postAttempt && mode !== "resumed");
+
+  function savePostAttempt(key: string, attempt: PostAttempt) {
+    setPostAttempts(previous => ({ ...previous, [key]: attempt }));
+    try { sessionStorage.setItem(postAttemptKey(key), JSON.stringify(attempt)); }
+    catch { /* Still hold the current form if local storage is unavailable. */ }
+  }
+
+  function clearPostAttempt(key: string, attempt: PostAttempt) {
+    setPostAttempts(previous => previous[key] && previous[key].requestId !== attempt.requestId
+      ? previous : { ...previous, [key]: null });
+    try {
+      if (readPostAttempt(key)?.requestId === attempt.requestId) sessionStorage.removeItem(postAttemptKey(key));
+    } catch { /* Storage failure does not change the receipt. */ }
+  }
+
+  function removeExactDraft(key: string, attempt: PostAttempt) {
+    try {
+      const local = readPostDraft(key);
+      if (local && local.stored === attempt.savedDraft && local.text.title.trim() === attempt.title &&
+          local.text.body.trim() === attempt.body) sessionStorage.removeItem(key);
+    } catch { /* A local storage failure must not affect publication. */ }
+  }
+
+  function confirmPost(key: string, attempt: PostAttempt, form: HTMLFormElement) {
+    clearPostAttempt(key, attempt);
+    removeExactDraft(key, attempt);
+    if (formMatchesPost(form, attempt)) clearPostForm(form);
+    setPostFeedback({ key, text: "Actualité publiée", failed: false });
+  }
+
+  async function reviewPost(key: string, place: string, attempt: PostAttempt, form: HTMLFormElement) {
+    const queryKey = postListKey(place);
+    try {
+      await cache.cancelQueries({ queryKey, exact: true });
+      const published = await cache.fetchQuery({
+        queryKey, queryFn: ({ signal }) => readPublishedPosts(place, signal), staleTime: 0, retry: false,
+      });
+      const matches = (row: PublishedPost) => row.title === attempt.title && row.body === attempt.body;
+      if (published.some(row => row.id === attempt.requestId && matches(row))) return confirmPost(key, attempt, form);
+      setPostReview({ requestId: attempt.requestId, mode: published.some(matches) ? "matching" : "checked" });
+    } catch {
+      setPostReview(null);
+      setPostFeedback({ key, text: "Impossible de vérifier les actualités. Votre saisie est conservée.", failed: true });
+    }
+  }
+
+  async function verifyPendingPost(key: string, place: string, attempt: PostAttempt, form: HTMLFormElement) {
+    if (postSubmission.current) return;
+    postSubmission.current = true;
+    setBusy(true);
+    try { await reviewPost(key, place, attempt, form); }
+    finally {
+      postSubmission.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function publishPost(key: string, place: string, form: HTMLFormElement) {
+    if (busy || postSubmission.current || holdPublication) return;
+    const data = new FormData(form);
+    const title = String(data.get("title") ?? "").trim();
+    const body = String(data.get("body") ?? "").trim();
+    if (!title || !body) {
+      setPostFeedback({ key, text: "Indiquez un titre et un texte avant de publier.", failed: true });
+      return;
+    }
+    const requestId = postAttempt?.title === title && postAttempt.body === body ? postAttempt.requestId : crypto.randomUUID();
+    const attempt = { requestId, title, body, savedDraft: readPostDraft(key)?.stored ?? null };
+    postSubmission.current = true;
+    setBusy(true);
+    setNote("");
+    setPostFeedback(null);
+    setPostReview(null);
+    savePostAttempt(key, attempt);
+    try {
+      try {
+        const resource = "places/" + encodeURIComponent(place) + "/posts?" + new URLSearchParams({ account: user.id });
+        const published = await ownedApi<{ id?: unknown; title?: unknown }>(resource, "POST", { title, body, requestId });
+        // Older releases still return a direct receipt with the actual
+        // identifier and exact title, but do not reuse our request ID.
+        if (!nativePlaceId(published?.id) || published.title !== title) throw new Error("Publication non confirmée");
+      } catch (error) {
+        const ambiguous = !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
+        setPostFeedback({
+          key, failed: true,
+          text: ambiguous ? "La publication n’a pas pu être confirmée. Votre saisie est conservée." : error.message,
+        });
+        if (ambiguous) await reviewPost(key, place, attempt, form);
+        else clearPostAttempt(key, attempt);
+        return;
+      }
+      confirmPost(key, attempt, form);
+      const exact = { queryKey: postListKey(place), exact: true };
+      await cache.cancelQueries(exact);
+      void cache.invalidateQueries(exact);
+    } finally {
+      postSubmission.current = false;
+      setBusy(false);
+    }
+  }
+
   const reviewMode = reviewEntry && tab === "catalogue";
   const places = (list.data ?? []).filter(place => !reviewMode || !exampleListingTitle(place));
   const reviews = selected && <OwnedReviews
@@ -359,53 +492,34 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={draftKey}
               className="space-y-3"
               aria-busy={busy}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (busy || postSubmission.current) return;
-                const submittedForm = e.currentTarget;
-                const submissionPlace = selected.id;
-                const feedback = (text: string, failed: boolean) => setPostFeedback({ key: draftKey, text, failed });
-                const data = new FormData(submittedForm);
-                const title = String(data.get("title") ?? "").trim();
-                const body = String(data.get("body") ?? "").trim();
-                if (!title || !body) {
-                  feedback("Indiquez un titre et un texte avant de publier.", true);
-                  return;
-                }
-                postSubmission.current = true;
-                setBusy(true);
-                setNote("");
-                setPostFeedback(null);
-                const savedAtSubmit = readPostDraft(draftKey)?.stored;
-                void (async () => {
-                  try {
-                    const published = await ownedApi<{ id?: unknown }>("places/" + submissionPlace + "/posts", "POST", { title, body });
-                    if (!nativePlaceId(published?.id)) throw new QmapsRequestError(502,
-                      "La publication n’a pas pu être confirmée. Votre saisie est conservée.");
-                  } catch (error) {
-                    feedback(error instanceof Error ? error.message : "Publication impossible.", true);
-                    return;
-                  } finally {
-                    postSubmission.current = false;
-                    setBusy(false);
-                  }
-                  try {
-                    if (savedAtSubmit && sessionStorage.getItem(draftKey) === savedAtSubmit) sessionStorage.removeItem(draftKey);
-                  } catch { /* Storage failure does not undo a confirmed publication. */ }
-                  clearPostForm(submittedForm);
-                  feedback("Actualité publiée", false);
-                  // The user may be viewing a different listing by now.
-                  const exactPosts = { queryKey: postListKey(submissionPlace), exact: true };
-                  await cache.cancelQueries(exactPosts);
-                  void cache.invalidateQueries(exactPosts);
-                })();
+              onSubmit={event => {
+                event.preventDefault();
+                void publishPost(draftKey, selected.id, event.currentTarget);
               }}
             >
               <h3 className="font-semibold">Nouvelle actualité</h3>
               {postFeedback?.key === draftKey && <p role={postFeedback.failed ? "alert" : "status"}>{postFeedback.text}</p>}
+              {holdPublication && postAttempt && <div className="space-y-2 rounded border p-3">
+                <p>{mode === "matching"
+                  ? "Une actualité identique est visible. Cela ne confirme pas cet envoi. Ne la republiez pas par erreur."
+                  : "L’envoi n’est pas confirmé. Consultez les actualités avant de reprendre ce brouillon."}</p>
+                <Button type="button" variant="outline" disabled={busy} onClick={event => {
+                  const form = event.currentTarget.form;
+                  if (!form || postSubmission.current) return;
+                  if (mode === "matching") {
+                    clearPostAttempt(draftKey, postAttempt);
+                    removeExactDraft(draftKey, postAttempt);
+                    if (formMatchesPost(form, postAttempt)) clearPostForm(form);
+                    setPostFeedback(null);
+                  } else if (mode === "checked") {
+                    setPostReview({ requestId: postAttempt.requestId, mode: "resumed" });
+                  } else void verifyPendingPost(draftKey, selected.id, postAttempt, form);
+                }}>{mode === "matching" ? "Préparer une autre actualité"
+                  : mode === "checked" ? "Reprendre le brouillon" : "Vérifier les actualités"}</Button>
+              </div>}
               <p className="text-sm text-muted-foreground">Un brouillon reste dans cet onglet. Il n’est ni publié ni synchronisé.</p>
               <Label htmlFor="post-title">Titre</Label>
-              <Input id="post-title" name="title" maxLength={100} required disabled={busy} defaultValue={storedDraft?.text.title} />
+              <Input id="post-title" name="title" maxLength={100} required disabled={busy} defaultValue={storedDraft?.text.title ?? postAttempt?.title} />
               <Label htmlFor="post-body">Texte</Label>
               <textarea
                 id="post-body"
@@ -415,10 +529,10 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                 maxLength={2000}
                 disabled={busy}
                 required
-                defaultValue={storedDraft?.text.body}
+                defaultValue={storedDraft?.text.body ?? postAttempt?.body}
               />
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={busy}>Publier</Button>
+                <Button type="submit" disabled={busy || holdPublication}>Publier</Button>
                 <Button type="button" variant="outline" disabled={busy} onClick={event => {
                   if (postSubmission.current || !event.currentTarget.form) return;
                   const data = new FormData(event.currentTarget.form);
