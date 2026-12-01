@@ -67,7 +67,7 @@ ownership so a single human can sign off in one pass.
 
 ## 7. PWA / installability
 
-- [ ] `public/manifest.webmanifest` linked from `index.html`
+- [ ] `public/manifest.json` linked from `index.html`
 - [ ] `theme-color` matches manifest (`#cf1f1f`)
 - [ ] Apple touch icon 180×180 referenced
 - [ ] Maskable icon listed in manifest

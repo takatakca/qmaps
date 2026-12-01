@@ -15,7 +15,7 @@ manual review by a human owner.
 
 ## 1. PWA / Web Manifest
 
-- [x] `public/manifest.webmanifest` present
+- [x] `public/manifest.json` present
 - [x] `name` = "QMAPS — Commerces & avis Montréal"
 - [x] `short_name` = "QMAPS"
 - [x] `description` populated (FR)

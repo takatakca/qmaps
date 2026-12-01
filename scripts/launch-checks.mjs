@@ -38,13 +38,13 @@ try {
   record("robots.txt readable", false, String(e));
 }
 
-// 2. manifest.webmanifest
+// 2. manifest.json
 try {
-  if (!fileExists("public/manifest.webmanifest")) {
-    record("manifest.webmanifest exists", false);
+  if (!fileExists("public/manifest.json")) {
+    record("manifest.json exists", false);
   } else {
-    record("manifest.webmanifest exists", true);
-    const manifest = JSON.parse(readFile("public/manifest.webmanifest"));
+    record("manifest.json exists", true);
+    const manifest = JSON.parse(readFile("public/manifest.json"));
     const required = ["name", "short_name", "start_url", "display", "icons"];
     for (const key of required) {
       const present =
@@ -55,7 +55,7 @@ try {
     }
   }
 } catch (e) {
-  record("manifest.webmanifest valid JSON", false, String(e));
+  record("manifest.json valid JSON", false, String(e));
 }
 
 // 3. Legal page source files

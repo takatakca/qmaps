@@ -46,7 +46,7 @@ export const LEGAL_ROUTES = [
 ] as const;
 
 export const PWA_ASSETS = [
-  { id: "manifest", label: "Manifest (/manifest.webmanifest)", path: "/manifest.webmanifest" },
+  { id: "manifest", label: "Manifest (/manifest.json)", path: "/manifest.json" },
   { id: "robots", label: "robots.txt", path: "/robots.txt" },
   { id: "sitemap", label: "sitemap.xml", path: "/sitemap.xml" },
 ] as const;

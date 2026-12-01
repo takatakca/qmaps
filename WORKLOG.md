@@ -1,3 +1,5 @@
+2026-12-01 | Codex | codex/qmaps-served-pwa-manifest | 41 tests ciblés réussis et build vérifié | servir le manifeste PWA JSON et garder l’ancien chemin | vérifier Content-Type, lien HTML et alias sur les deux domaines
+
 2026-12-01 | Codex | codex/qmaps-confirm-profile-and-launch | 145 tests ciblés réussis | confirmer la sauvegarde du nom sous le bon compte | préserver la saisie et relire une écriture incertaine sans la rejouer
 
 2026-12-01 | Codex | codex/qmaps-confirm-profile-and-launch | 145 tests ciblés réussis | afficher et enregistrer exactement les minutes des horaires hebdomadaires et exceptionnels | vérifier les deux éditeurs sans modifier d’horaire réel

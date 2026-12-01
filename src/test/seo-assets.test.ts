@@ -2,6 +2,7 @@ import { MONTREAL_SITEMAP_REVIEW } from "../../scripts/reviewed-sitemap-pilot.mj
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { PWA_ASSETS } from "@/lib/launchChecks";
 
 /**
  * Phase 12F — Static SEO/PWA asset smoke tests.
@@ -71,11 +72,18 @@ describe("seo: sitemap.xml", () => {
   });
 });
 
-describe("pwa: manifest.webmanifest", () => {
-  const manifest = JSON.parse(readPublic("manifest.webmanifest")) as Record<
+describe("pwa: manifest.json", () => {
+  const manifest = JSON.parse(readPublic("manifest.json")) as Record<
     string,
     unknown
   >;
+
+  it("references the public JSON endpoint in both HTML and the launch panel", () => {
+    const html = readFileSync(resolve(__dirname, "..", "..", "index.html"), "utf8");
+    expect(html).toMatch(/<link rel="manifest" href="\/manifest\.json"/);
+    expect(PWA_ASSETS.find(asset => asset.id === "manifest")?.path).toBe("/manifest.json");
+    expect(JSON.parse(readPublic("manifest.json"))).toMatchObject({ start_url: "/", scope: "/" });
+  });
 
   it("has required top-level fields", () => {
     expect(manifest.name).toBeTruthy();
