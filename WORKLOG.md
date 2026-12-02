@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-stripe-offline-signed-receipt | done, SDK et reçu testés hors ligne sous Deno 2.5.6 | tester le vrai vérificateur de signature Stripe et le reçu du webhook hors ligne | aucune livraison Sandbox ni paiement réel
+
 2026-12-02 | Codex | codex/qmaps-classic-guest-cancel-draft | done, deux régressions testées | garder la réservation Classic quand une demande indépendante est annulée | distinguer les deux résultats sans envoyer une autre demande
 
 2026-12-02 | Codex | codex/qmaps-classic-menu-create | done, reçu et compte vérifiés en recette | éviter les doublons quand le reçu de création du menu se perd | confirmer l’article exact, sans deuxième ajout automatique, avec la même session
