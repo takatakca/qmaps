@@ -1,3 +1,4 @@
+import { creationRequestId, createPlaceWithReceipt, readPlaceCreation } from "./place-creation.mjs";
 import {
   directoryCategories, directoryCategoryProjection, directoryDetail, directoryNearby, directoryPreferences,
   directoryResults, directorySearch, saveDirectoryPreference,
@@ -318,8 +319,10 @@ async function route(req, res) {
     if (method !== "GET") requireUser(id);
     checkExpectedAccount(url.searchParams, id);
   }
+  const keyedPlaceCreation = path === "/v1/me/place-creations" && method === "POST";
+  if (keyedPlaceCreation) checkExpectedAccount(url.searchParams, requireUser(id));
   const publishing =
-    (path === "/v1/places" && method === "POST") ||
+    keyedPlaceCreation || (path === "/v1/places" && method === "POST") ||
     (method === "PUT" &&
       path.startsWith("/v1/places/") &&
       path.endsWith("/reply")) ||
@@ -498,6 +501,7 @@ async function route(req, res) {
       id,
       handle: first(result).handle,
       roles: roles.rows.map((r) => r.role),
+      place_creation_request_available: true,
     });
   }
   if (path === "/v1/places" && method === "GET") {
@@ -510,6 +514,20 @@ async function route(req, res) {
       ),
     );
     return reply(res, 200, result.rows);
+  }
+  if (keyedPlaceCreation) {
+    const viewer = id;
+    const data = await body(req);
+    const key = creationRequestId(data.requestId);
+    const fields = [field(data, "name", 100), field(data, "city", 100), field(data, "address", 250)];
+    return reply(res, 201, await createPlaceWithReceipt(pool, viewer, key, fields));
+  }
+  const placeCreationReceipt = new RegExp("^/v1/me/place-creations/(" + uuid + ")$", "i").exec(path);
+  if (placeCreationReceipt && method === "GET") {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    const key = creationRequestId(placeCreationReceipt[1]);
+    return reply(res, 200, await readPlaceCreation(pool, viewer, key));
   }
   if (path === "/v1/places" && method === "POST") {
     requireUser(id);

@@ -49,6 +49,7 @@ function apiMock(catalogue: Place[] = [], merchantPlaces: Place[] = [], profileA
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   signedIn = false;
+  sessionStorage.clear();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -161,24 +162,91 @@ describe("entry to the owned merchant catalogue", () => {
     expect(fetchOwned.mock.calls.filter(([url]) => url === "/api/v1/browser/me")).toHaveLength(3);
   });
 
-  it("keeps a valid listing draft after a temporary create failure and rechecks the session on retry", async () => {
-    const { fetchOwned, posts } = listedCreation();
-    posts.mockResolvedValueOnce(Response.json({ error: "Création temporairement indisponible" }, { status: 503 }));
+  it("keeps an old API’s ambiguous creation read-only even after the same form is submitted again", async () => {
+    const reads = vi.fn(() => Response.json([ownedPlace])).mockImplementationOnce(() => Response.json([]));
+    const { fetchOwned, posts } = listedCreation("qa-owner", reads);
+    posts.mockResolvedValueOnce(Response.json({ error: "Réponse perdue" }, { status: 503 }));
     vi.stubGlobal("fetch", fetchOwned);
     await open(ownedMerchantUrl);
     await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
     fillCreation();
-
     await act(async () => submitCreation());
-    await vi.waitFor(() => expect(host).toHaveTextContent("Création temporairement indisponible"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("La création n’a pas été confirmée."));
     expect(host.querySelector<HTMLInputElement>("#place-name")?.value).toBe(listingDraft.name);
     await act(async () => submitCreation());
-    await vi.waitFor(() => expect(host).toHaveTextContent("Fiche créée"));
-    expect(posts).toHaveBeenCalledTimes(2);
-    const authAndCreate = fetchOwned.mock.calls.filter(([url]) => /\/(me|places)$/.test(url));
-    expect(authAndCreate.map(([url, options]) => [url.split("/").at(-1), options?.method])).toEqual([
-      ["me", "GET"], ["me", "GET"], ["places", "POST"], ["me", "GET"], ["places", "POST"],
-    ]);
+    expect(posts).toHaveBeenCalledTimes(1);
+    const verify = [...host.querySelectorAll("button")].find(button => button.textContent === "Vérifier la création")!;
+    await act(async () => verify.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Relisez vos commerces"));
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(posts).toHaveBeenCalledTimes(1);
+    expect(host).not.toHaveTextContent("Gérer la fiche créée");
+  });
+
+  it("reads the exact keyed receipt after ambiguity without replaying the POST", async () => {
+    const normal = apiMock();
+    signedIn = true;
+    const writes: Array<Record<string, unknown>> = [];
+    const reads: string[] = [];
+    const fetchOwned = vi.fn(async (url: string, opts?: RequestInit) => {
+      if (url.endsWith("/me")) return Response.json({ id: "qa-owner", handle: "qa-owner", roles: ["user"],
+        place_creation_request_available: true });
+      if (url.includes("/me/place-creations") && opts?.method === "POST") {
+        writes.push(JSON.parse(String(opts.body)));
+        return Response.json({ error: "Réponse perdue" }, { status: 503 });
+      }
+      if (url.includes("/me/place-creations/")) {
+        reads.push(url);
+        return Response.json({ ...ownedPlace, requestId: writes[0].requestId });
+      }
+      return normal(url, opts);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    fillCreation();
+    await act(async () => submitCreation());
+    await vi.waitFor(() => expect(host).toHaveTextContent("La création n’a pas été confirmée."));
+    const verify = [...host.querySelectorAll("button")].find(button => button.textContent === "Vérifier la création")!;
+    await act(async () => verify.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Gérer la fiche créée"));
+    expect(writes).toEqual([{ ...listingDraft, requestId: expect.stringMatching(/^[a-f0-9-]{36}$/) }]);
+    expect(reads).toEqual([`/api/v1/browser/me/place-creations/${writes[0].requestId}?account=qa-owner`]);
+  });
+
+  it("preserves one key in a mixed rollout and retries only the dedicated route on explicit submit", async () => {
+    const normal = apiMock();
+    signedIn = true;
+    let capable = true;
+    const writes: Array<{ path: string; draft: Record<string, unknown> }> = [];
+    const fetchOwned = vi.fn(async (url: string, opts?: RequestInit) => {
+      if (url.endsWith("/me")) return Response.json({ id: "qa-owner", handle: "qa-owner", roles: ["user"],
+        ...(capable ? { place_creation_request_available: true } : {}) });
+      if (opts?.method === "POST") {
+        const draft = JSON.parse(String(opts.body));
+        writes.push({ path: url, draft });
+        if (writes.length === 1) return Response.json({ error: "Route indisponible" }, { status: 404 });
+        return Response.json({ ...ownedPlace, requestId: draft.requestId }, { status: 201 });
+      }
+      return normal(url, opts);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    fillCreation();
+    await act(async () => submitCreation());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Route indisponible"));
+    expect(writes).toHaveLength(1);
+    capable = false;
+    await act(async () => submitCreation());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Relisez vos commerces"));
+    expect(writes).toHaveLength(1);
+    capable = true;
+    await act(async () => submitCreation());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Gérer la fiche créée"));
+    expect(writes).toHaveLength(2);
+    expect(writes[0]).toEqual(writes[1]);
+    expect(writes[0].path).toBe("/api/v1/browser/me/place-creations?account=qa-owner");
   });
 
   it("retains the confirmed management link when reloading the catalogue fails, without recreating the listing", async () => {

@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-place-creation-receipt | done, reprise, compatibilité et fermeture testées | retrouver un reçu privé de création | ne pas rejouer une tentative ancienne ambiguë
+
 2026-12-02 | Codex | codex/qmaps-client-review-account | done, isolation des avis testée | associer lecture, édition et retrait d’un avis au compte affiché | préserver brouillon et avis lors d’un changement de session
 
 2026-12-02 | Codex | codex/qmaps-storefront-action-target | done, cible marchande et accès direct testés | garder la fiche exacte depuis Gérer le bouton | refuser une cible disparue ou d’un autre compte
