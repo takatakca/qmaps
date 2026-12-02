@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { Plus, Sparkles, Send, Info, TrendingUp, TrendingDown, Minus, Download } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
@@ -101,6 +101,14 @@ const MerchantSponsored = () => {
   return <MerchantSponsoredContent key={user.id} ownerId={user.id} />;
 };
 
+const emptyCampaignDraft = {
+  headline: "",
+  description: "",
+  placement: "all" as SponsoredDraftPlacement,
+  target_city: "",
+  dailyBudget: "",
+};
+
 const MerchantSponsoredContent = ({ ownerId }: { ownerId: string }) => {
   const [businesses, setBusinesses] = useState<Pick<Tables<"businesses">, "id" | "name">[]>([]);
   const [activeBusinessId, setActiveBusinessId] = useState<string | null>(null);
@@ -108,15 +116,15 @@ const MerchantSponsoredContent = ({ ownerId }: { ownerId: string }) => {
   const [catalogueRetry, setCatalogueRetry] = useState(0);
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const createPending = useRef(false);
   const [budgetInvalid, setBudgetInvalid] = useState(false);
   const [cityInvalid, setCityInvalid] = useState(false);
-  const [form, setForm] = useState({
-    headline: "",
-    description: "",
-    placement: "all" as SponsoredDraftPlacement,
-    target_city: "",
-    dailyBudget: "",
-  });
+  // The owner already scopes this component; retain separate drafts for its businesses.
+  const [drafts, setDrafts] = useState(() => new Map<string, typeof emptyCampaignDraft>());
+  const form = (activeBusinessId && drafts.get(activeBusinessId)) || emptyCampaignDraft;
+  const setForm = (next: typeof emptyCampaignDraft) => {
+    if (activeBusinessId) setDrafts(current => new Map(current).set(activeBusinessId, next));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -151,13 +159,14 @@ const MerchantSponsoredContent = ({ ownerId }: { ownerId: string }) => {
   const homeCityConflict = form.placement === "home" && Boolean(form.target_city.trim());
 
   const handleCreate = async () => {
-    if (!activeBusinessId) return;
+    if (!activeBusinessId || createPending.current) return;
     const budgetCents = parseOptionalSponsoredBudgetCents(form.dailyBudget);
     const targetCity = cityPageLabelFor(form.target_city);
     const invalidCity = homeCityConflict || (Boolean(form.target_city.trim()) && !targetCity);
     setBudgetInvalid(budgetCents === undefined);
     setCityInvalid(invalidCity);
     if (invalidCity || budgetCents === undefined) return;
+    createPending.current = true;
     setSubmitting(true);
     try {
       await createDraft({
@@ -168,18 +177,13 @@ const MerchantSponsoredContent = ({ ownerId }: { ownerId: string }) => {
         target_city: targetCity || null,
         daily_budget_cents: budgetCents,
       });
-      setForm({
-        headline: "",
-        description: "",
-        placement: "all",
-        target_city: "",
-        dailyBudget: "",
-      });
+      setForm(emptyCampaignDraft);
       setOpen(false);
       toast({ title: "Brouillon créé" });
     } catch {
       toast({ title: "Impossible de créer la campagne", variant: "destructive" });
     } finally {
+      createPending.current = false;
       setSubmitting(false);
     }
   };
@@ -212,8 +216,11 @@ const MerchantSponsoredContent = ({ ownerId }: { ownerId: string }) => {
                 <Label className="text-xs">Entreprise</Label>
                 <Select
                   value={activeBusinessId || ""}
+                  disabled={submitting}
                   onValueChange={(id) => {
-                    if (!businesses.some((business) => business.id === id)) return;
+                    if (createPending.current || id === activeBusinessId || !businesses.some((business) => business.id === id)) return;
+                    setBudgetInvalid(false);
+                    setCityInvalid(false);
                     setActiveBusinessId(id);
                     saveMerchantBusinessId(ownerId, id);
                   }}
@@ -236,7 +243,7 @@ const MerchantSponsoredContent = ({ ownerId }: { ownerId: string }) => {
               <h2 className="font-heading font-bold text-base">Mes campagnes</h2>
               <Dialog open={open} onOpenChange={setOpen}>
                 <DialogTrigger asChild>
-                  <Button size="sm" disabled={!activeBusinessId}>
+                  <Button size="sm" disabled={!activeBusinessId || submitting}>
                     <Plus size={14} className="mr-1" /> Nouvelle
                   </Button>
                 </DialogTrigger>
