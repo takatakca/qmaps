@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-hidden-claim-followup-retry | done, suivi et clic client testés | relire le dossier exact et enregistrer la vraie consultation | pas de renvoi de demande ni d’attribution à un autre compte
+
 2026-12-02 | Codex | codex/qmaps-stable-api-evidence | done, faux succès reproduits puis rejetés | encadrer les contrôles par le SHA exact et exiger le JSON attendu | aucun nouveau droit ou écritures de recette en production
 
 2026-12-02 | Codex | codex/qmaps-billing-portal-provider | done, refus et compatibilité testés | distinguer les forfaits manuels et références Stripe | aucun appel fournisseur en recette simulée

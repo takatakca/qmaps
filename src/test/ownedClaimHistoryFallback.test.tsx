@@ -85,6 +85,41 @@ describe("private history of a listing absent from the public directory", () => 
       .toEqual([list, detail(), claim()]);
   });
 
+  it("retries the private status only from a listed hidden claim after an unavailable response", async () => {
+    const list = api + "me/claims?account=" + client.id;
+    let reads = 0;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...client, claim_history_available: true });
+      if (url === list) return Response.json({ items: [{
+        placeId: place, name: null, status: "pending", createdAt: "2026-12-01T20:00:00.000Z",
+      }], nextAfter: null });
+      if (url === detail()) return missing();
+      if (url === claim()) return ++reads === 1 ? Response.json({ error: "Service indisponible" }, { status: 503 })
+        : Response.json({ status: "pending" });
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/compte?onglet=revendications");
+    const follow = () => host.querySelector<HTMLAnchorElement>(`a[href="${page()}"]`);
+    await vi.waitFor(() => expect(follow()).toHaveTextContent("Suivre cette demande"));
+    await act(async () => follow()!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable"));
+    expect(host).not.toHaveTextContent("Votre demande est en cours de vérification.");
+    noPrivateManagement();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", list, detail(), claim()]);
+    expect(button("Réessayer le suivi")).toBeEnabled();
+    expect(host).toHaveTextContent("Le suivi privé est temporairement indisponible.");
+
+    await act(async () => button("Réessayer le suivi")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+    expect(host).toHaveTextContent(label);
+    expect(host).not.toHaveTextContent("Fiche introuvable");
+    noPrivateManagement();
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual(
+      [api + "me", list, detail(), claim(), claim()].map(url => [url, "GET"]),
+    );
+  });
+
   it("does not promise an empty history on the old API", async () => {
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);
@@ -157,7 +192,8 @@ describe("private history of a listing absent from the public directory", () => 
   });
 
   it.each([
-    [200, { status: "none" }], [404, { error: "Introuvable" }], [503, { error: "Service indisponible" }],
+    [200, { status: "none" }], [401, { error: "Connexion requise" }], [403, { error: "Accès refusé" }],
+    [404, { error: "Introuvable" }], [503, { error: "Service indisponible" }],
     [409, { error: "Session modifiée", status: "approved" }],
   ] as const)("keeps the actual public error for private response HTTP %s", async (status, receipt) => {
     const request = vi.fn(async (url: string, _options: RequestInit) => {
@@ -171,6 +207,8 @@ describe("private history of a listing absent from the public directory", () => 
     await vi.waitFor(() => expect(request).toHaveBeenCalledWith(claim(), expect.objectContaining({ method: "GET" })));
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable"));
     expect(host).not.toHaveTextContent(label);
+    if (status === 503) expect(button("Réessayer le suivi")).toBeEnabled();
+    else expect(button("Réessayer le suivi")).toBeUndefined();
     noPrivateManagement();
   });
 
@@ -211,8 +249,10 @@ describe("private history of a listing absent from the public directory", () => 
     await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
     expect(signal?.aborted).toBe(true);
     expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable");
+    expect(button("Réessayer le suivi")).toBeEnabled();
     await act(async () => { release(Response.json({ status: "approved" })); });
     expect(host).not.toHaveTextContent("Votre demande a été approuvée");
+    expect(button("Réessayer le suivi")).toBeEnabled();
   });
 
   it("cancels a private lookup on sign-out and ignores it after another account signs in", async () => {

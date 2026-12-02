@@ -9,9 +9,9 @@ import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailab
 import PublicPlacePosts from "@/components/business/PublicPlacePosts";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
+import { recordDirectoryVisit } from "@/lib/directoryVisit";
 import { publicContentUrl } from "@/lib/businessContent";
-import { loadPublicPlace, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
 import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
@@ -62,8 +62,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
           if (!accountId || signal.aborted) return;
           // The API rejects this scope if the cookie no longer belongs to the
           // opening account. Never recover with the replacement user's ID.
-          await ownedApi("me/directory-preferences/" + encodeURIComponent(id), "PUT", { action: "view", accountId }, signal);
-          if (!signal.aborted) await cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, accountId] });
+          await recordDirectoryVisit(cache, id, accountId, signal);
         }).catch(() => { /* History must not interrupt viewing a public listing. */ });
       })
       .catch(error => {
