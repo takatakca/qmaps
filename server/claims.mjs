@@ -41,6 +41,12 @@ export async function claimQueue(db) {
   return (await db.query("SELECT * FROM public.qmaps_pending_place_claims()")).rows;
 }
 
+export async function readClaimDecision(db, claimId) {
+  const { rows: [receipt] } = await db.query("SELECT * FROM public.qmaps_read_place_claim_decision($1)", [claimId]);
+  if (!receipt) throw new ApiError(404, "Demande introuvable");
+  return receipt;
+}
+
 export function decideClaim(db, claimId, decision) {
   return claimStatus(db.query("SELECT public.qmaps_decide_place_claim($1,$2,true) AS status",
     [claimId, decision]), ["approved", "rejected"]);

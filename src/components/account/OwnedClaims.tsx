@@ -22,11 +22,30 @@ type Claim = {
   createdAt: string;
 };
 type Decision = "approve" | "reject";
+type DecisionAttempt = Pick<Claim, "id" | "placeName"> & { decision: Decision };
+type DecisionReceipt = {
+  id: string;
+  status: "pending" | "approved" | "rejected" | "superseded";
+  decidedByViewer: boolean;
+  attributionConfirmed: boolean;
+};
 
 const emptyClaimContact: ClaimContact = { contactName: "", email: "", message: "" };
 
 const forAccount = (path: string, userId: string) => path + "?" + new URLSearchParams({ account: userId });
 const missingRoute = (error: unknown) => error instanceof QmapsRequestError && error.status === 404;
+const ambiguousResponse = (error: unknown) => !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
+const decisionStatus = (decision: Decision) => decision === "approve" ? "approved" : "rejected";
+
+function verifiedDecisionReceipt(receipt: unknown, id: string): receipt is DecisionReceipt {
+  if (!receipt || typeof receipt !== "object" || !("id" in receipt) || receipt.id !== id ||
+      !("status" in receipt) || typeof receipt.status !== "string" ||
+      !["pending", "approved", "rejected", "superseded"].includes(receipt.status) ||
+      !("decidedByViewer" in receipt) || typeof receipt.decidedByViewer !== "boolean" ||
+      !("attributionConfirmed" in receipt) || typeof receipt.attributionConfirmed !== "boolean") return false;
+  return (!receipt.attributionConfirmed || receipt.status === "approved") &&
+    (!receipt.decidedByViewer || receipt.status === "approved" || receipt.status === "rejected");
+}
 
 export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlace }) {
   const cache = useQueryClient();
@@ -170,12 +189,14 @@ export function ClaimQueue({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
   const deciding = useRef(false);
   const locked = busy || query.isFetching;
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
+  const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
 
   function examine(id: string) {
-    if (locked || query.isError) return;
+    if (locked || query.isError || isUnresolved(id)) return;
     setReviewing(id);
     setDecision("approve");
     setConfirmed(false);
@@ -183,34 +204,68 @@ export function ClaimQueue({ userId }: { userId: string }) {
     setError("");
   }
 
+  function displayDecision({ id, decision }: DecisionAttempt) {
+    setReviewing(current => current === id ? null : current);
+    setConfirmed(false);
+    setError("");
+    setStatus(decision === "approve" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.");
+  }
+
+  async function readDecision(attempt: DecisionAttempt) {
+    let retry = false;
+    try {
+      const path = `console/claims/${encodeURIComponent(attempt.id)}`;
+      const receipt = await ownedApi<unknown>(forAccount(path, userId), "GET");
+      if (!verifiedDecisionReceipt(receipt, attempt.id)) retry = true;
+      else if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
+          (attempt.decision === "reject" || receipt.attributionConfirmed)) displayDecision(attempt);
+    } catch (failure) {
+      // Older API images have no receipt route. Denials cannot confirm a decision either.
+      retry = ambiguousResponse(failure);
+    }
+    setUnresolved(previous => {
+      const others = previous.filter(item => item.id !== attempt.id);
+      return retry ? [...others, attempt] : others;
+    });
+    // Refresh the list for triage, never use absence from it to infer a decision.
+    await query.refetch();
+  }
+
+  async function retryDecision(attempt: DecisionAttempt) {
+    if (deciding.current || locked) return;
+    deciding.current = true;
+    setBusy(true);
+    setStatus("");
+    setError(unconfirmed);
+    try { await readDecision(attempt); }
+    finally { deciding.current = false; setBusy(false); }
+  }
+
   async function decide(claim: Claim) {
     if (deciding.current || locked || !confirmed || reviewing !== claim.id || query.isError ||
-        !query.data?.some(row => row.id === claim.id)) return;
+        isUnresolved(claim.id) || !query.data?.some(row => row.id === claim.id)) return;
     deciding.current = true;
     setBusy(true);
     setError("");
     setStatus("");
+    const attempt = { id: claim.id, placeName: claim.placeName, decision };
     try {
       const path = `console/claims/${encodeURIComponent(claim.id)}/${decision}`;
-      const expected = decision === "approve" ? "approved" : "rejected";
       const receipt = await ownedApi<unknown>(forAccount(path, userId), "POST", { confirmed: true });
-      if (!receipt || typeof receipt !== "object" || !("status" in receipt) || receipt.status !== expected) {
+      if (!receipt || typeof receipt !== "object" || !("status" in receipt) || receipt.status !== decisionStatus(decision)) {
         setError(unconfirmed);
         setConfirmed(false);
-        await query.refetch();
+        await readDecision(attempt);
         return;
       }
-      setReviewing(null);
-      setConfirmed(false);
-      setStatus(expected === "approved" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.");
+      displayDecision(attempt);
       await query.refetch();
     } catch (failure) {
-      const ambiguous = !(failure instanceof QmapsRequestError) || failure.status === 408 || failure.status >= 500;
+      const ambiguous = ambiguousResponse(failure);
       setError(ambiguous ? unconfirmed : failure.message);
       setConfirmed(false);
-      // A lost reply may follow a committed decision. Only reread the scoped
-      // queue. Absence from that queue is not a receipt for either outcome.
-      if (ambiguous || failure.status === 409) await query.refetch();
+      if (ambiguous) await readDecision(attempt);
+      else if (failure.status === 409) await query.refetch();
     } finally {
       deciding.current = false;
       setBusy(false);
@@ -223,6 +278,10 @@ export function ClaimQueue({ userId }: { userId: string }) {
     <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
+    {unresolved.map(attempt => <div key={attempt.id} className="space-y-2">
+      <p>Le résultat reste à vérifier pour {attempt.placeName}.</p>
+      <Button variant="outline" disabled={locked} onClick={() => void retryDecision(attempt)}>Relire la décision</Button>
+    </div>)}
     {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
       <p role="alert">{query.error.message}</p>
       <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>
@@ -230,7 +289,7 @@ export function ClaimQueue({ userId }: { userId: string }) {
       {query.data.map(claim => <li key={claim.id} className="space-y-2 rounded border p-3">
         <Link className="font-semibold underline" to={ownedListingUrl(claim.placeId)}>{claim.placeName}</Link>
         <p>Demande reçue le <time dateTime={claim.createdAt}>{new Date(claim.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
-        {reviewing !== claim.id ? <Button variant="outline" disabled={locked} onClick={() => examine(claim.id)}>Examiner la demande</Button> : <>
+        {reviewing !== claim.id || isUnresolved(claim.id) ? <Button variant="outline" disabled={locked || isUnresolved(claim.id)} onClick={() => examine(claim.id)}>Examiner la demande</Button> : <>
           <p>{claim.contactName} · {claim.email}</p>
           <p className="whitespace-pre-wrap break-words">{claim.message}</p>
           <div className="flex flex-wrap gap-2">

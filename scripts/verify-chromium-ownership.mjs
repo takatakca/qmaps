@@ -64,7 +64,9 @@ const writable = (path, method) => writeRoutes.has(`${method} ${path}`) ||
 const receipts = [];
 let targetClaim;
 let approvalAttempts = 0;
-let lostApproval = false;
+let lostApproval;
+let verifiedDecisionAfterLoss = false;
+const decisionReply = Promise.withResolvers();
 let verifiedQueueAfterLoss = false;
 let profileAttempts = 0;
 let lostProfileReceipt;
@@ -138,13 +140,25 @@ const site = createServer(async (req, res) => {
         if (Array.isArray(queue)) {
           const row = queue.find(claim => claim?.placeId === id);
           if (!targetClaim && uuid.test(row?.id ?? "")) targetClaim = { id: row.id, search: url.search };
-          if (afterLostApproval && url.search === targetClaim?.search && !row &&
-              queue.every(claim => claim?.id !== targetClaim.id)) verifiedQueueAfterLoss = true;
+          if (afterLostApproval && url.search === afterLostApproval.query &&
+              headers.cookie === afterLostApproval.session && !row &&
+              queue.every(claim => claim?.id !== afterLostApproval.id)) verifiedQueueAfterLoss = true;
         }
       }
-      if (loseApprovalReceipt && claimId && upstream.status === 200 && parseFixtureJson(output)?.status === "approved") {
-        lostApproval = true;
+      if (loseApprovalReceipt && !lostApproval && claimId && headers.cookie &&
+          upstream.status === 200 && parseFixtureJson(output)?.status === "approved") {
+        lostApproval = { id: claimId, query: url.search, session: headers.cookie };
         return refuse(res, 503);
+      }
+      if (afterLostApproval && path === `${claimsPath}/${afterLostApproval.id}` && req.method === "GET" &&
+          url.search === afterLostApproval.query && headers.cookie === afterLostApproval.session && upstream.status === 200) {
+        const decision = parseFixtureJson(output);
+        if (decision?.id === afterLostApproval.id && decision.status === "approved" &&
+            decision.decidedByViewer === true && decision.attributionConfirmed === true) {
+          verifiedDecisionAfterLoss = true;
+          // Let Chromium prove it does not display success while this exact receipt is still in transit.
+          await bounded(decisionReply.promise, "release the synthetic claim receipt", 10_000);
+        }
       }
       if (loseApprovalReceipt && path === profilePath && upstream.status === 200) {
         const profile = parseFixtureJson(output);
@@ -270,10 +284,15 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await click(confirm, "approve the exact synthetic claim");
   const approvedMessage = "Demande approuvée. La fiche a été attribuée.";
   if (loseApprovalReceipt) {
-    await waitFor("unconfirmed approval message", () => text("Le serveur n’a pas confirmé cette décision."));
+    await waitFor("fresh account-scoped claim detail confirms the viewer's exact attribution", () => verifiedDecisionAfterLoss);
+    try {
+      assert.equal(await text(approvedMessage), false, "The claims queue alone must not confirm an attribution");
+    } finally {
+      decisionReply.resolve();
+    }
+    await waitFor("the UI confirms the attribution only after reading the exact receipt", () => text(approvedMessage));
     await waitFor("fresh account-scoped claim queue no longer lists the synthetic request", async () =>
       lostApproval && verifiedQueueAfterLoss && !(await exists(requestRow)));
-    assert.equal(await text(approvedMessage), false, "A missing receipt must not announce a confirmed decision");
   } else {
     await waitFor("approved claim receipt", () => text(approvedMessage));
   }
@@ -362,7 +381,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     [{ path: postsPath, method: "POST", status: 201 }]);
   if (loseApprovalReceipt) assert.equal(postAttempts, 1, "Only one publication request may reach the synthetic API");
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
-  if (loseApprovalReceipt) console.log("Chromium recovery smoke passed: lost approval receipt, account-scoped queue refresh, no resubmission");
+  if (loseApprovalReceipt) console.log("Chromium recovery smoke passed: exact claim decision receipt, account-scoped queue refresh, no resubmission");
   if (loseApprovalReceipt) console.log("Chromium profile recovery passed: exact account-scoped read after lost save receipt without replay");
   console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");
   if (loseApprovalReceipt) console.log("Chromium post recovery passed: matched publication UUID after lost receipt");

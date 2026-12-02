@@ -52,6 +52,7 @@ do $test$
 begin
   if has_table_privilege('public.business_claim_requests','SELECT')
     or has_function_privilege('public.qmaps_place_claim_status(uuid)','EXECUTE')
+    or has_function_privilege('public.qmaps_read_place_claim_decision(uuid)','EXECUTE')
     or has_function_privilege('public.qmaps_submit_place_claim(uuid,text,text,text)','EXECUTE')
     or has_function_privilege('public.qmaps_pending_place_claims()','EXECUTE')
     or has_function_privilege('public.qmaps_decide_place_claim(uuid,text,boolean)','EXECUTE') then
@@ -128,7 +129,7 @@ $test$;
 reset role;
 
 do $test$
-declare target uuid := 'f3000000-0000-4000-8000-000000000001';
+declare target uuid := 'f3000000-0000-4000-8000-000000000001'; accepted_request uuid;
 begin
   if not exists (
     select 1 from public.business_claim_requests q join public.businesses b on b.id=q.business_id
@@ -142,6 +143,36 @@ begin
     where b.id='f3000000-0000-4000-8000-000000000004'
       and b.is_claimed and b.owner_user_id='f3000000-0000-4000-8000-000000000012'
   ) then raise exception 'Invalid approval, reviewer, ownership or provenance'; end if;
+
+  select id into strict accepted_request from public.business_claim_requests where business_id=target and status='approved';
+  perform set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000010',true);
+  if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
+    where status='approved' and "decidedByViewer" and "attributionConfirmed") then
+    raise exception 'Receipt should confirm an active assignment by the current reviewer';
+  end if;
+  update public.businesses set is_active=false where id=target;
+  if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
+    where status='approved' and "decidedByViewer" and not "attributionConfirmed") then
+    raise exception 'Receipt must not confirm an inactive assignment';
+  end if;
+  update public.businesses set is_active=true,owner_user_id='f3000000-0000-4000-8000-000000000012' where id=target;
+  if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
+    where status='approved' and "decidedByViewer" and not "attributionConfirmed") then
+    raise exception 'Receipt must not confirm an assignment that has changed owner';
+  end if;
 end
 $test$;
 rollback;
+
+\if :{?claims_other_admin_token_hash}
+-- The second reviewer is only for the live HTTP receipt, not an owner fixture.
+begin;
+insert into auth.users(id,raw_user_meta_data) values
+  ('f3000000-0000-4000-8000-000000000014','{"display_name":"Claim QA Other Reviewer"}');
+insert into qmaps_private.accounts(user_id,handle,password_hash,recovery_hash) values
+  ('f3000000-0000-4000-8000-000000000014','qa-claims-0014',repeat('0',32)||':'||repeat('0',128),repeat('0',64));
+insert into public.user_roles(user_id,role) values ('f3000000-0000-4000-8000-000000000014','admin');
+insert into qmaps_private.sessions(token_hash,user_id,expires_at) values
+  (:'claims_other_admin_token_hash','f3000000-0000-4000-8000-000000000014',now()+interval '1 hour');
+commit;
+\endif

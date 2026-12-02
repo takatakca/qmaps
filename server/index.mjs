@@ -13,7 +13,7 @@ import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
-import { claimContact, claimQueue, decideClaim, readClaim, submitClaim } from "./claims.mjs";
+import { claimContact, claimQueue, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
 import { decideWaitlist, ownerWaitlist, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
   account,
@@ -40,7 +40,7 @@ const placeRoute = new RegExp(
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
 const consoleClaimRoute = new RegExp(
-  "^/v1/console/claims(?:/(" + uuid + ")/(approve|reject))?$",
+  "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject))?)?$",
   "i",
 );
 const moderationRoute = new RegExp(
@@ -233,10 +233,12 @@ async function route(req, res) {
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact)));
   }
   const consoleClaim = consoleClaimRoute.exec(path);
-  if (consoleClaim && (consoleClaim[1] ? method === "POST" : method === "GET")) {
+  if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
+    res.setHeader("Cache-Control", "private, no-store");
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
-    if (!consoleClaim[1]) return reply(res, 200, await scoped(id, claimQueue));
+    if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1]
+      ? db => readClaimDecision(db, consoleClaim[1]) : claimQueue, { readOnly: true }));
     return reply(res, 200, await scoped(id, async db => {
       const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
       if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");

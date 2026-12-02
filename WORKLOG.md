@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-claim-decision-receipt | done, reçu administratif privé et recette ajoutés | vérifier le résultat exact d’une décision de revendication dont le reçu se perd | vérifier le même administrateur et la même fiche sans rejouer la décision
+
 2026-12-02 | Codex | codex/qmaps-release-upgrade-rollback | done, recette de migration et retour arrière ajoutée | répéter la mise à niveau depuis la révision API servie et le retour à cette image | vérifier le schéma, le catalogue et l’isolation des préférences sur la même base jetable
 
 2026-12-02 | Codex | codex/qmaps-profile-save-reconcile | done, relecture de l’enregistrement et recette ajoutées | confirmer une modification de fiche même si le reçu est perdu | relire la même fiche et conserver le brouillon sans rejouer le PUT

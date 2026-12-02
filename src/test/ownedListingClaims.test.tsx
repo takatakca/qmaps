@@ -435,11 +435,21 @@ describe("claiming a QMAPS listing", () => {
 
 describe("deciding a claim in the QMAPS console", () => {
   const queuePath = api + "console/claims" + account;
+  const detailPath = api + "console/claims/" + claimId + account;
   const approvePath = api + "console/claims/" + claimId + "/approve" + account;
+  const rejectPath = api + "console/claims/" + claimId + "/reject" + account;
   const pendingRow = { id: claimId, placeId, placeName: "Restaurant Pilote", ...claimContact, createdAt: "2026-11-30T12:00:00Z" };
   const confirmLabel = "Confirmer l’attribution";
+  const rejectLabel = "Confirmer le refus";
+  const approvedDetail = { id: claimId, status: "approved", decidedByViewer: true, attributionConfirmed: true };
+  const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
+  const retryDecision = "Relire la décision";
 
-  async function openApproval(replies: { queue: () => Response | Promise<Response>; post: () => Response | Promise<Response> }) {
+  async function openApproval(replies: {
+    queue: () => Response | Promise<Response>;
+    post: () => Response | Promise<Response>;
+    detail?: () => Response | Promise<Response>;
+  }, decision: "approve" | "reject" = "approve") {
     const request = vi.fn(async (url: string, options?: RequestInit) => {
       if (url === api + "me") return Response.json({ ...viewer, roles: ["admin"] });
       if (url === api + "console") return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" });
@@ -447,7 +457,8 @@ describe("deciding a claim in the QMAPS console", () => {
       if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
       if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route)) return Response.json([]);
       if (url === queuePath && options?.method === "GET") return replies.queue();
-      if (url === approvePath && options?.method === "POST") {
+      if (url === detailPath && options?.method === "GET") return replies.detail?.() ?? Response.json({ error: "Introuvable" }, { status: 404 });
+      if (url === (decision === "approve" ? approvePath : rejectPath) && options?.method === "POST") {
         expect(JSON.parse(String(options.body))).toEqual({ confirmed: true });
         return replies.post();
       }
@@ -457,13 +468,14 @@ describe("deciding a claim in the QMAPS console", () => {
     await open("/console");
     await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
     await act(async () => button("Examiner la demande")!.click());
+    if (decision === "reject") await act(async () => button("Refuser")!.click());
     await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
-    expect(button(confirmLabel)).toBeEnabled();
+    expect(button(decision === "approve" ? confirmLabel : rejectLabel)).toBeEnabled();
     return () => request.mock.calls.flatMap(([url, options]) =>
-      url === queuePath || options?.method === "POST" ? [[options?.method, url]] : []);
+      url === queuePath || url === detailPath || options?.method === "POST" ? [[options?.method, url]] : []);
   }
 
-  it.each([503, 408, "réseau"])("relit la file exacte après un reçu perdu (%s) sans déduire le verdict d’une file vide", async failure => {
+  it.each([503, 408, "réseau"])("se replie sur la file de l’ancienne API après un reçu perdu (%s) sans déduire le verdict d’une file vide", async failure => {
     let pending = true;
     const requests = await openApproval({
       queue: () => Response.json(pending ? [pendingRow] : []),
@@ -480,7 +492,7 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(host).not.toHaveTextContent("La fiche a été attribuée");
     expect(host).not.toHaveTextContent("Demande refusée.");
     expect(host).not.toHaveTextContent(pendingRow.email);
-    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", queuePath]]);
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
   });
 
   it("ne réémet pas la décision si la vérification échoue et permet une reprise en lecture seule", async () => {
@@ -498,7 +510,7 @@ describe("deciding a claim in the QMAPS console", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("File temporairement indisponible"));
     expect(host).toHaveTextContent("Le serveur n’a pas confirmé cette décision.");
     expect(button(confirmLabel)?.disabled ?? true).toBe(true);
-    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", queuePath]]);
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
 
     unavailable = false;
     expect(button("Réessayer")).toBeEnabled();
@@ -507,8 +519,100 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(host.querySelector('input[type="checkbox"]')).not.toBeChecked();
     expect(button(confirmLabel)).toBeDisabled();
     expect(host).not.toHaveTextContent("La fiche a été attribuée");
-    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", queuePath], ["GET", queuePath]]);
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath], ["GET", queuePath]]);
   });
+
+  it.each([
+    { decision: "approve" as const, failure: 503 },
+    { decision: "approve" as const, failure: 408 },
+    { decision: "reject" as const, failure: "réseau" },
+    { decision: "reject" as const, failure: "reçu vide" },
+  ])("confirme $decision seulement par le reçu exact après $failure, puis relit la file", async ({ decision, failure }) => {
+    let pending = true;
+    const approve = decision === "approve";
+    const requests = await openApproval({
+      queue: () => Response.json(pending ? [pendingRow] : []),
+      post: () => {
+        pending = false;
+        if (typeof failure === "number") return Response.json({ error: "Réponse perdue" }, { status: failure });
+        if (failure === "réseau") throw new TypeError("Réponse perdue");
+        return new Response(null, { status: 204 });
+      },
+      detail: () => Response.json(approve ? approvedDetail : {
+        ...approvedDetail, status: "rejected", attributionConfirmed: false,
+      }),
+    }, decision);
+    await act(async () => button(approve ? confirmLabel : rejectLabel)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(approve
+      ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée."));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+    expect(host).not.toHaveTextContent(unconfirmed);
+    expect(requests()).toEqual([
+      ["GET", queuePath], ["POST", approve ? approvePath : rejectPath], ["GET", detailPath], ["GET", queuePath],
+    ]);
+  });
+
+  it.each([
+    { ...approvedDetail, id: placeId },
+    { ...approvedDetail, decidedByViewer: false },
+    { ...approvedDetail, attributionConfirmed: false },
+    { ...approvedDetail, status: "superseded" },
+    { ...approvedDetail, status: "rejected" },
+    { ...approvedDetail, status: "pending" },
+  ])("ne confirme pas une attribution ambiguë avec un autre reçu (%j)", async detail => {
+    const requests = await openApproval({
+      queue: () => Response.json([pendingRow]),
+      post: () => Response.json({ error: "Réponse perdue" }, { status: 503 }),
+      detail: () => Response.json(detail),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(unconfirmed));
+    expect(host).not.toHaveTextContent("La fiche a été attribuée");
+    expect(host).not.toHaveTextContent("Demande refusée.");
+    expect(requests().slice(0, 3)).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath]]);
+    expect(requests().filter(([method]) => method === "POST")).toHaveLength(1);
+    expect(button(confirmLabel)?.disabled ?? true).toBe(true);
+  });
+
+  it.each(["503", "JSON invalide", "données incomplètes"])(
+    "n’autorise que la même relecture si le reçu reste indisponible (%s)", async failure => {
+      let pending = true;
+      let resolveRetry!: (response: Response) => void;
+      const waiting = new Promise<Response>(resolve => { resolveRetry = resolve; });
+      let firstRead = true;
+      const requests = await openApproval({
+        queue: () => Response.json(pending ? [pendingRow] : []),
+        post: () => {
+          pending = false;
+          return Response.json({ error: "Réponse perdue" }, { status: 503 });
+        },
+        detail: () => {
+          if (!firstRead) return waiting;
+          firstRead = false;
+          if (failure === "JSON invalide") return new Response("texte", { status: 200 });
+          if (failure === "données incomplètes") return Response.json({ status: "approved", id: claimId });
+          return Response.json({ error: "Lecture indisponible" }, { status: 503 });
+        },
+      });
+      await act(async () => button(confirmLabel)!.click());
+      await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+      expect(host).toHaveTextContent(unconfirmed);
+      expect(button(confirmLabel)?.disabled ?? true).toBe(true);
+      expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
+
+      const retry = button(retryDecision)!;
+      await act(async () => { retry.click(); retry.click(); });
+      expect(button(confirmLabel)?.disabled ?? true).toBe(true);
+      expect(requests()).toEqual([
+        ["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath], ["GET", detailPath],
+      ]);
+      await act(async () => resolveRetry(Response.json(approvedDetail)));
+      await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+      expect(requests()).toEqual([
+        ["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath], ["GET", detailPath], ["GET", queuePath],
+      ]);
+    },
+  );
 
   it("conserve un refus 403 explicite sans lancer de relecture automatique", async () => {
     const requests = await openApproval({
@@ -521,6 +625,20 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(host.querySelector('input[type="checkbox"]')).not.toBeChecked();
     expect(button(confirmLabel)).toBeDisabled();
     expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath]]);
+  });
+
+  it("préserve le conflit 409 explicite et ne relit que la file", async () => {
+    const requests = await openApproval({
+      queue: () => Response.json([pendingRow]),
+      post: () => Response.json({ error: "La demande n’est plus disponible" }, { status: 409 }),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("La demande n’est plus disponible"));
+    expect(host).not.toHaveTextContent(unconfirmed);
+    expect(host).not.toHaveTextContent("La fiche a été attribuée");
+    expect(host.querySelector('input[type="checkbox"]')).not.toBeChecked();
+    expect(button(confirmLabel)).toBeDisabled();
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", queuePath]]);
   });
 
   it("n’émet qu’un seul POST pour deux clics de confirmation rapprochés", async () => {
@@ -597,6 +715,7 @@ describe("deciding a claim in the QMAPS console", () => {
       if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
       if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route)) return Response.json([]);
       if (url === queue && options?.method === "GET") return Response.json([row]);
+      if (url === detailPath && options?.method === "GET") return Response.json({ error: "Introuvable" }, { status: 404 });
       if (url === action && options?.method === "POST") return returned === null
         ? new Response(null, { status: 204 }) : Response.json({ status: returned });
       throw new Error("Unexpected console claim route");
@@ -615,6 +734,7 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(host).not.toHaveTextContent("Demande refusée.");
     expect(host).toHaveTextContent(row.placeName);
     expect(button(confirmation)).toBeDisabled();
+    expect(request.mock.calls.filter(([url, options]) => url === detailPath && options?.method === "GET")).toHaveLength(1);
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([action]);
   });
 });
