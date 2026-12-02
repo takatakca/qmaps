@@ -46,8 +46,9 @@ type ClaimDraft = {
   outcome: "refused" | "unconfirmed" | null;
   error: string;
   busy: boolean;
+  sessionRequired: boolean;
 };
-const emptyClaimDraft: ClaimDraft = { draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false };
+const emptyClaimDraft: ClaimDraft = { draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false, sessionRequired: false };
 const claimSubmissionConflict = "La demande n’est plus disponible";
 type ClaimDrafts = {
   records: Record<string, ClaimDraft>;
@@ -216,12 +217,12 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   });
   const { records, sending, update, forget } = useClaimDrafts();
   const draftKey = userId + ":" + place.id;
-  const { draft, submission, outcome, busy, error } = records[draftKey] ?? emptyClaimDraft;
+  const { draft, submission, outcome, busy, error, sessionRequired } = records[draftKey] ?? emptyClaimDraft;
   const patch = (changes: Partial<ClaimDraft>) =>
     update(draftKey, previous => ({ ...previous, ...changes }));
   const status = query.data?.status;
   const eligibility = query.data?.eligibility;
-  const showForm = !query.isError && eligibility === "eligible" && (status === "none" || status === "rejected");
+  const showForm = !sessionRequired && !query.isError && eligibility === "eligible" && (status === "none" || status === "rejected");
   const canSubmit = showForm && !query.isFetching;
   const locked = busy || query.isFetching;
   const expired = query.error instanceof QmapsRequestError && query.error.status === 401;
@@ -277,6 +278,12 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     } catch (failure) {
       const ambiguous = ambiguousResponse(failure);
       const refusal = failure instanceof QmapsRequestError ? failure : null;
+      if (refusal?.status === 401) {
+        // Keep this reference: an older attempt may already have reached the
+        // server, even though this particular request was refused.
+        patch({ sessionRequired: true, error: "" });
+        return;
+      }
       patch({ error: ambiguous || !refusal
         ? "L’envoi n’a pas été confirmé. Vérifiez votre saisie avant de réessayer."
         : refusal.message });
@@ -297,7 +304,13 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
 
   return <section aria-labelledby="qmaps-claim-title" className="space-y-3 rounded-lg border p-4">
     <h2 id="qmaps-claim-title" className="text-2xl font-bold">Gestion de la fiche · {place.name}</h2>
-    {query.isPending ? <p>Vérification de votre demande…</p>
+    {sessionRequired ? <div className="space-y-2">
+        <p role="alert">Votre session doit être vérifiée. Votre brouillon est conservé.</p>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => {
+          patch({ sessionRequired: false });
+          onVerifySession();
+        }}>Vérifier ma connexion</Button>
+      </div> : query.isPending ? <p>Vérification de votre demande…</p>
       : query.isError ? <div className="space-y-2">
         <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
         {expired ? (

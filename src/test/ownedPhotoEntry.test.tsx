@@ -113,7 +113,7 @@ describe("photo de la bonne fiche QMAPS", () => {
     await show("Photo publiée");
     expect(host.querySelector(`img[src="/api/v1/photos/${photoId}"]`)).not.toBeNull();
     expect(request.mock.calls.filter(([, options]) => options.method === "POST").map(([url]) => url))
-      .toEqual([api + "places/" + listing + "/photos"]);
+      .toEqual([api + "places/" + listing + "/photos?account=" + viewer.id]);
     expect(host.querySelector(`a[href="${ownedListingUrl(listing)}"]`)).toHaveTextContent("Retour à la fiche");
   });
 
@@ -130,7 +130,7 @@ describe("photo de la bonne fiche QMAPS", () => {
     await render(ownedListingPhotoUrl(example), example);
     await show("Aucune photo ne peut être déposée depuis une fiche d’exemple.");
     expect(host.querySelector('input[type="file"]')).toBeNull();
-    expect(request.mock.calls.every(([url]) => !url.endsWith("/photos"))).toBe(true);
+    expect(request.mock.calls.every(([url]) => !new URL(url, "https://qmaps.ca").pathname.endsWith("/photos"))).toBe(true);
   });
 
   it("does not expose the composer when the place cannot be loaded", async () => {
@@ -139,7 +139,7 @@ describe("photo de la bonne fiche QMAPS", () => {
     await render(ownedListingPhotoUrl(listing));
     await show("Fiche introuvable");
     expect(host.querySelector('input[type="file"]')).toBeNull();
-    expect(request.mock.calls.every(([url]) => !url.endsWith("/photos"))).toBe(true);
+    expect(request.mock.calls.every(([url]) => !new URL(url, "https://qmaps.ca").pathname.endsWith("/photos"))).toBe(true);
     expect(wantsOwnedPhoto(new URLSearchParams("onglet=photo&fiche=a&fiche=b"))).toBe(false);
     expect(wantsOwnedPhoto(new URLSearchParams("onglet=photo&fiche=a&mode=gestion"))).toBe(false);
   });

@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-ownership-session-recovery | done, changement de compte testé | retrouver le brouillon et lier la galerie au vrai compte | aucune reconnexion ou commande réelle, vérifier le candidat isolé
+
 2026-12-02 | Codex | codex/qmaps-classic-closure-status-receipt | done, reçu et relecture testés | vérifier une décision Classic avant de l’inscrire au journal | garder la note et ne rejouer aucune écriture
 
 2026-12-02 | Codex | codex/qmaps-merchant-queue-specialties | done, reçus et reprises testés | relire chaque demande et exiger le reçu des spécialités | aucune décision ni modification de fiche en production

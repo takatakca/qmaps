@@ -452,12 +452,35 @@ assert.equal(upload.status, 201);
 const visitorPhoto = (await upload.json()).id;
 const photoPath = "/v1/photos/" + visitorPhoto;
 const galleryPath = "/v1/places/" + place.id + "/photos";
+const browserGallery = galleryPath.replace("/v1/", "/v1/browser/");
+const browserPhoto = photoPath.replace("/v1/", "/v1/browser/");
+const ownerGalleryScope = "?account=" + owner.user_id;
+const customerGalleryScope = "?account=" + customer.user_id;
+for (const [path, method, token] of [
+  [browserGallery + ownerGalleryScope, "GET", customer.token],
+  [browserPhoto + ownerGalleryScope, "DELETE", customer.token],
+  [browserPhoto + "/report" + customerGalleryScope, "POST", owner.token],
+]) {
+  assert.deepEqual(await request(path, method, token, undefined, 409), { error: "Session modifiée" });
+}
+const rejectedUpload = await fetch(api + browserGallery + ownerGalleryScope, {
+  method: "POST",
+  headers: {
+    Cookie: "__Host-qmaps_session=" + customer.token,
+    Origin: "https://qmaps.ca",
+    "Content-Type": "image/png",
+  },
+  body: png,
+});
+assert.equal(rejectedUpload.status, 409);
+assert.deepEqual(await rejectedUpload.json(), { error: "Session modifiée" });
+assert.deepEqual((await request(galleryPath)).photos.map(photo => photo.id), [visitorPhoto]);
 const image = await fetch(api + photoPath);
 assert.equal(image.status, 200);
 assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
 assert.equal((await request(galleryPath)).photos[0].mine, false);
 assert.equal(
-  (await request(galleryPath, "GET", customer.token)).photos[0].mine,
+  (await request(browserGallery + customerGalleryScope, "GET", customer.token)).photos[0].mine,
   true,
 );
 await request(photoPath, "DELETE", owner.token, undefined, 404);
@@ -472,18 +495,25 @@ await request(
   undefined,
   403,
 );
-const ownerUpload = await fetch(api + galleryPath, {
+const ownerUpload = await fetch(api + browserGallery + ownerGalleryScope, {
   method: "POST",
   headers: {
-    Authorization: "Bearer " + owner.token,
+    Cookie: "__Host-qmaps_session=" + owner.token,
+    Origin: "https://qmaps.ca",
     "Content-Type": "image/png",
   },
   body: png,
 });
 assert.equal(ownerUpload.status, 201);
 const ownerPhoto = (await ownerUpload.json()).id;
+const ownerBrowserCover = "/v1/browser/photos/" + ownerPhoto + "/cover";
+assert.deepEqual(
+  await request(ownerBrowserCover + customerGalleryScope, "PUT", owner.token, undefined, 409),
+  { error: "Session modifiée" },
+);
+assert.ok((await request(galleryPath)).photos.every(photo => !photo.cover));
 await request(
-  "/v1/photos/" + ownerPhoto + "/cover",
+  ownerBrowserCover + ownerGalleryScope,
   "PUT",
   owner.token,
   undefined,
@@ -494,6 +524,7 @@ assert.equal(gallery.photos[0].id, ownerPhoto);
 assert.equal(gallery.photos[0].cover, true);
 assert.equal(gallery.photos[0].merchant_photo, true);
 await request(photoPath, "DELETE", customer.token, undefined, 204);
+console.log("QMAPS owned media requests reject a changed account without changing the gallery.");
 // A signed-in merchant can personalize its own existing listing, not change
 // ownership, location, visibility, or another merchant's listing.
 const profilePath = `/v1/places/${place.id}/profile`;

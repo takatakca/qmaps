@@ -811,6 +811,7 @@ export default function OwnedWorkspace() {
   const [user, setUser] = useState<QmapsUser | null>(null),
     [ready, setReady] = useState(false),
     [error, setError] = useState("");
+  const [claimDraftOwner, setClaimDraftOwner] = useState<string | null>(null);
   const [recoveryEntry, setRecoveryEntry] = useState<typeof loginEntryMode | null>(null);
   const holdingRecovery = recoveryEntry === loginEntryMode;
   // Back/Forward may deliberately switch the login entry and remount its form.
@@ -821,6 +822,7 @@ export default function OwnedWorkspace() {
     try {
       const current = await ownedApi<QmapsUser>("me");
       cache.setQueryData(["qmaps-bookmark-account"], current.id);
+      setClaimDraftOwner(current.id);
       setUser(current);
     } catch (e) {
       setUser(null);
@@ -841,6 +843,7 @@ export default function OwnedWorkspace() {
       cache.removeQueries({ queryKey: ["qmaps-public-bookmarks"] });
       cache.removeQueries({ queryKey: directoryPreferenceKey });
       cache.removeQueries({ queryKey: directoryCandidateKey });
+      setClaimDraftOwner(null);
       setUser(null);
       setError("");
     } catch (e) {
@@ -910,6 +913,9 @@ export default function OwnedWorkspace() {
             .
           </p>
         )}
+        {/* Keep the draft in memory while verifying the session. Only an
+            exact account can render it, and another account discards it. */}
+        <OwnedClaimDraftScope key={claimDraftOwner ?? "anonymous"}>
         {!ready ? (
           <p>Vérification de la session…</p>
         ) : error ? (
@@ -946,7 +952,7 @@ export default function OwnedWorkspace() {
             <p role="alert">Accès propriétaire requis.</p>
           )
         ) : (
-          <OwnedClaimDraftScope key={user.id}>
+          <>
             {claimHistoryEntry ? (
               <OwnClaimHistory key={user.id} viewer={user.id} available={user.claim_history_available === true} />
             ) : (
@@ -964,8 +970,9 @@ export default function OwnedWorkspace() {
                   : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
               </PostFeedbackScope>
             )}
-          </OwnedClaimDraftScope>
+          </>
         )}
+        </OwnedClaimDraftScope>
       </div>
     </main>
   );
