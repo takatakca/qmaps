@@ -90,7 +90,7 @@ function bookmarkRequest(write: () => Promise<Response>, read = () => Response.j
     if (url === favorites) return read();
     if (url.startsWith(detail + "/photos?")) return Response.json({ photos: [], next: null });
     if (url === detail + "/guest-settings") return Response.json({ waitlist: false });
-    if ([detail + "/posts", detail + "/reviews"].includes(url)) return Response.json([]);
+    if ([detail + "/posts", detail + "/reviews?account=" + viewer.id].includes(url)) return Response.json([]);
     throw new Error("Unexpected account request: " + url);
   });
 }
@@ -196,7 +196,7 @@ describe("Favorites entry from Collections", () => {
       const detailPrefix = api + "places/" + nativePlace.id;
       if (url.startsWith(detailPrefix + "/photos?")) return Response.json({ photos: [], next: null });
       if (url === detailPrefix + "/guest-settings") return Response.json({ waitlist: false });
-      if ([detailPrefix + "/posts", detailPrefix + "/reviews"].includes(url)) return Response.json([]);
+      if ([detailPrefix + "/posts", detailPrefix + "/reviews?account=" + viewer.id].includes(url)) return Response.json([]);
       throw new Error("Unexpected account request: " + url);
     });
     vi.stubGlobal("fetch", request);

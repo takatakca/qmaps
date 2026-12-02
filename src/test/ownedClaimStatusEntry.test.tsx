@@ -47,8 +47,8 @@ function commonRead(url: string, listing = place) {
   if (url === api + `places/${listing.id}`) return Response.json(listing);
   if (url === api + `places/${listing.id}/guest-settings`) return Response.json({ waitlist: false, reservations: false });
   if (url === api + `places/${listing.id}/photos?offset=0`) return Response.json({ photos: [], next: null });
-  if (url.startsWith(api + "places?") || ["posts", "reviews"].some(section =>
-    url === api + `places/${listing.id}/${section}`)) return Response.json([]);
+  if (url.startsWith(api + "places?") || url === api + `places/${listing.id}/posts` || [client, observer].some(account =>
+    url === api + `places/${listing.id}/reviews?account=${account.id}`)) return Response.json([]);
   throw new Error("Unexpected read in claimant follow-up fixture");
 }
 
