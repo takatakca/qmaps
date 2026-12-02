@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-claim-status-entry | done, suivi privé et tests ajoutés | retrouver la décision depuis une fiche déjà attribuée | lire la demande du compte courant sans nouvelle écriture
+
 2026-12-02 | Codex | codex/qmaps-mobile-claim-handoff | done, lien natif et tests ciblés ajoutés | ouvrir la revendication depuis une fiche native admissible | utiliser la fiche exacte et le navigateur externe sans transférer la session
 
 2026-12-02 | Codex | codex/qmaps-claim-current-management | done, accès courant et historique séparés en recette | vérifier le droit actuel de gérer une ancienne revendication approuvée | conserver l’historique sans proposer un accès qui n’existe plus
