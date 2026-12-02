@@ -190,6 +190,10 @@ async function run(request, file) {
       message((await request(profilePath(client), 409, staleLabel, {
         ...client, method: "PUT", body: { ...expected, expected },
       })).data, staleLabel, "La fiche a changé depuis sa lecture");
+      const { data: compatible } = await request(profilePath(client), 200, "Compatible profile edit after upgrade", {
+        ...client, method: "PUT", body: { name: editedName, description: "" },
+      });
+      checkEdit(compatible);
       checkEdit((await request(profilePath(client), 200, "Persisted private profile after upgrade", client)).data);
       await readPublicListing(first, editedName);
       await readEditedOwnerList();
