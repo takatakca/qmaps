@@ -252,6 +252,10 @@ check_schema_grant 'the receipt INSERT grant' \
 check_schema_grant 'the authenticated claim-history EXECUTE grant' \
   'revoke execute on function public.qmaps_own_place_claim_history(uuid) from authenticated' \
   'grant execute on function public.qmaps_own_place_claim_history(uuid) to authenticated'
+check_schema_grant 'the compatible profile EXECUTE grant' \
+  'revoke execute on function public.qmaps_edit_owned_place_profile(uuid,text,text) from authenticated' \
+  'grant execute on function public.qmaps_edit_owned_place_profile(uuid,text,text) to authenticated'
+printf '%s\n' 'Both health aliases require the compatible owner profile operation.'
 check_schema_grant 'the guarded profile EXECUTE grant' \
   'revoke execute on function public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text) from authenticated' \
   'grant execute on function public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text) to authenticated'

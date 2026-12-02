@@ -57,7 +57,7 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
     } catch (e) {
       // A lost or invalid reply can arrive after the password change was committed.
       // Have the user verify their login before offering another recovery write.
-      const refused = e instanceof QmapsRequestError && e.status >= 400 && e.status < 500;
+      const refused = e instanceof QmapsRequestError && e.status >= 400 && e.status < 500 && e.status !== 408;
       if (recoveryFlow && !refused) {
         setPassword("");
         setCode("");

@@ -13,50 +13,71 @@ import {
   Scale, FileText, HelpCircle, LogOut, Briefcase, Inbox, BarChart3, Search
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import type { Tables } from "@/integrations/supabase/types";
 
-const MerchantMore = () => {
+type Identity = Pick<NonNullable<ReturnType<typeof useAuth>["user"]>, "id" | "email">;
+type MenuRead = {
+  attempt: number;
+  business: Tables<"businesses"> | null;
+  profileName: string | null;
+  businessError: boolean;
+  profileError: boolean;
+};
+
+const MerchantMoreContent = ({ user, signOut }: { user: Identity; signOut: () => Promise<void> }) => {
   const navigate = useNavigate();
-  const { user, signOut } = useAuth();
-  const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
-  const [profile, setProfile] = useState<Pick<Tables<"profiles">, "id" | "display_name" | "avatar_url" | "created_at" | "updated_at"> | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<MenuRead | null>(null);
 
   useEffect(() => {
-    if (!user) return;
-    const fetch = async () => {
-      const [{ data: owned }, { data: prof }] = await Promise.all([
-        supabase.from("businesses").select("*").eq("owner_user_id", user.id).order("name", { ascending: true }),
-        supabase.from("profiles").select("id, display_name, avatar_url, created_at, updated_at").eq("id", user.id).maybeSingle(),
+    let current = true;
+    const load = async () => {
+      // A failure in one read should not hide the other confirmed result.
+      const [owned, identity] = await Promise.allSettled([
+        Promise.resolve().then(() => supabase.from("businesses").select("*").eq("owner_user_id", user.id).order("name", { ascending: true })),
+        Promise.resolve().then(() => supabase.from("profiles").select("id,display_name").eq("id", user.id).maybeSingle()),
       ]);
-      setBusiness(chooseMerchantBusiness(owned ?? [], getSavedMerchantBusinessId(user.id)));
-      setProfile(prof);
-      setLoading(false);
+      if (!current) return;
+      const rows = owned.status === "fulfilled" && !owned.value.error && Array.isArray(owned.value.data) &&
+        owned.value.data.every(row => row?.owner_user_id === user.id) ? owned.value.data : null;
+      const profile = identity.status === "fulfilled" && !identity.value.error &&
+        (!identity.value.data || identity.value.data.id === user.id) ? identity.value.data : undefined;
+      setResult({
+        attempt,
+        business: rows ? chooseMerchantBusiness(rows, getSavedMerchantBusinessId(user.id)) : null,
+        profileName: profile?.display_name ?? null,
+        businessError: rows === null,
+        profileError: profile === undefined,
+      });
     };
-    fetch();
-  }, [user]);
+    void load();
+    return () => { current = false; };
+  }, [attempt, user.id]);
 
   const handleLogout = async () => {
     await signOut();
     navigate("/auth");
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <p className="text-muted-foreground">Chargement...</p>
-        <MerchantBottomNav />
-      </div>
-    );
-  }
-
-  const displayName = profile?.display_name || user?.email?.split("@")[0] || "Utilisateur";
+  const confirmed = result?.attempt === attempt ? result : null;
+  const business = confirmed?.business ?? null;
+  const displayName = confirmed?.profileName || user.email?.split("@")[0] || "Utilisateur";
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
       {/* Header */}
       <MerchantPageHeader title="Menu" back={false} right={<button onClick={() => navigate("/merchant/business-info")} aria-label="Paramètres" className="p-2 rounded-full hover:bg-accent"><Settings size={20} className="text-muted-foreground" /></button>} />
+
+      {!confirmed && <p role="status" className="px-4 py-3 text-sm text-muted-foreground">Chargement de votre compte…</p>}
+      {confirmed && (confirmed.businessError || confirmed.profileError) && (
+        <div className="px-4 py-3 space-y-2">
+          {confirmed.businessError && <p role="alert" className="text-sm text-destructive">Impossible de charger votre commerce.</p>}
+          {confirmed.profileError && <p role="alert" className="text-sm text-destructive">Impossible de charger votre profil.</p>}
+          <Button type="button" variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Réessayer</Button>
+        </div>
+      )}
 
       {/* Business card */}
       {business && (
@@ -193,6 +214,12 @@ const MerchantMore = () => {
       <MerchantBottomNav />
     </div>
   );
+};
+
+const MerchantMore = () => {
+  const { user, signOut } = useAuth();
+  // ProtectedMerchantRoute owns access and the login continuation.
+  return user ? <MerchantMoreContent key={user.id} user={user} signOut={signOut} /> : null;
 };
 
 /* Reusable sub-components */

@@ -1,3 +1,9 @@
+2026-12-02 | Codex | codex/qmaps-account-receipt-timeout | done, relecture et changement de compte testés | distinguer les échecs de lecture du menu marchand et préserver le bon commerce | vérifier les deux domaines sans API de production
+
+2026-12-02 | Codex | codex/qmaps-account-receipt-timeout | done, prérequis santé testé en simulation | exiger l’opération de profil compatible sur les deux alias | confirmer le refus et la restauration sur PostgreSQL jetable
+
+2026-12-02 | Codex | codex/qmaps-account-receipt-timeout | done, les deux reçus testés | conserver la reprise après inscription ou récupération avec réponse expirée | vérifier le reçu et empêcher un nouvel envoi involontaire
+
 2026-12-02 | Codex | codex/qmaps-claim-decision-missing-receipt | done, refus et relecture testés | conserver la décision incertaine si le reçu n’est pas disponible | relire sans renvoyer la décision
 
 2026-12-02 | Codex | codex/qmaps-waitlist-next-request | done, filtres et relecture testés | séparer les avis introuvables d’une panne et garder le filtre actif | aucun changement d’avis en recette servie

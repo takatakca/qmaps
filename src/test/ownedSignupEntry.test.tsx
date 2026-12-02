@@ -224,8 +224,10 @@ describe("entry to the owned account", () => {
   it.each([
     ["register", () => Response.json({}, { status: 201 })],
     ["register", () => new Response(null, { status: 204 })],
+    ["register", () => Response.json({ error: "Réponse de recette expirée" }, { status: 408 })],
     ["recover", () => Response.json({ recovery_code: "wrong-shape" })],
     ["recover", () => new Response("<html>Erreur</html>", { status: 200 })],
+    ["recover", () => Response.json({ error: "Réponse de recette expirée" }, { status: 408 })],
   ] as const)("does not complete %s without a valid one-time recovery receipt", async (mode, response) => {
     let authenticated = false;
     const write = api + "accounts/" + mode;
