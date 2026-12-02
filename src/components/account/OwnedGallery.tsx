@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { loadPublicPlaceSection, ownedApi } from "@/lib/ownedApi";
+import { loadPublicPlaceSection, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
 
 type Photo = {
@@ -11,6 +11,7 @@ type Photo = {
   cover: boolean;
 };
 type Page = { photos: Photo[]; next: number | null };
+const publishedPhotoId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 function readGalleryPage(value: unknown, offset: number): Page {
   const invalid = () => new Error("Page de galerie illisible");
@@ -52,10 +53,19 @@ export default function OwnedGallery({
   });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [needsGalleryRead, setNeedsGalleryRead] = useState(false);
+  const writeDisabled = busy || needsGalleryRead;
   const sending = useRef(false);
   const [removal, setRemoval] = useState<string | null>(null);
+  async function refreshGallery() {
+    const result = await gallery.refetch({ throwOnError: false });
+    if (needsGalleryRead && result.isSuccess) {
+      setNeedsGalleryRead(false);
+      setMessage("Vérifiez si votre photo figure déjà dans la galerie avant de la republier.");
+    }
+  }
   async function run(task: () => Promise<unknown>, success: string) {
-    if (readOnly || sending.current) return;
+    if (readOnly || needsGalleryRead || sending.current) return;
     sending.current = true;
     setBusy(true);
     setMessage("");
@@ -73,7 +83,7 @@ export default function OwnedGallery({
   }
   function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (readOnly || sending.current) return;
+    if (readOnly || needsGalleryRead || sending.current) return;
     const form = event.currentTarget;
     const file = new FormData(form).get("photo");
     if (!(file instanceof File) || !file.size || file.size > 3 * 1024 * 1024) {
@@ -81,7 +91,16 @@ export default function OwnedGallery({
       return;
     }
     void run(async () => {
-      await ownedApi(path, "POST", file);
+      try {
+        const receipt = await ownedApi<{ id?: unknown } | null>(path, "POST", file);
+        if (typeof receipt?.id !== "string" || !publishedPhotoId.test(receipt.id)) {
+          throw new Error("Reçu de photo incomplet");
+        }
+      } catch (error) {
+        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
+        setNeedsGalleryRead(true);
+        throw new Error("La publication de la photo n’a pas été confirmée. Vérifiez la galerie avant de réessayer.");
+      }
       form.reset();
     }, "Photo publiée");
   }
@@ -97,11 +116,11 @@ export default function OwnedGallery({
             name="photo"
             type="file"
             required
-            disabled={busy}
+            disabled={writeDisabled}
             accept="image/jpeg,image/png"
           />
         </label>
-        <Button disabled={busy} variant="outline">
+        <Button disabled={writeDisabled} variant="outline">
           Publier la photo
         </Button>
       </form>}
@@ -111,12 +130,14 @@ export default function OwnedGallery({
         <div className="space-y-2">
           <p role="alert">{gallery.isFetchNextPageError ? "Impossible de charger la suite des photos."
             : gallery.data ? "Impossible d’actualiser les photos." : "Impossible de charger les photos."}</p>
-          {!gallery.isFetchNextPageError && <Button type="button" variant="outline" disabled={busy || gallery.isFetching}
-            onClick={() => void gallery.refetch()}>Réessayer la lecture des photos</Button>}
         </div>
       ) : !photos.length ? (
         <p>Aucune photo publiée.</p>
       ) : null}
+      {(needsGalleryRead || (gallery.isError && !gallery.isFetchNextPageError)) && (
+        <Button type="button" variant="outline" disabled={busy || gallery.isFetching}
+          onClick={() => void refreshGallery()}>Réessayer la lecture des photos</Button>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         {photos.map((photo) => (
           <figure className="space-y-2 rounded border p-2" key={photo.id}>
@@ -136,7 +157,7 @@ export default function OwnedGallery({
             </figcaption>
             {!readOnly && photo.mine && photo.merchant_photo && !photo.cover && (
               <Button
-                disabled={busy}
+                disabled={writeDisabled}
                 variant="outline"
                 onClick={() =>
                   void run(
@@ -152,7 +173,7 @@ export default function OwnedGallery({
               removal === photo.id ? (
                 <div className="flex gap-2">
                   <Button
-                    disabled={busy}
+                    disabled={writeDisabled}
                     onClick={() =>
                       void run(
                         () => ownedApi("photos/" + photo.id, "DELETE"),
@@ -162,13 +183,13 @@ export default function OwnedGallery({
                   >
                     Confirmer le retrait
                   </Button>
-                  <Button variant="outline" disabled={busy} onClick={() => setRemoval(null)}>
+                  <Button variant="outline" disabled={writeDisabled} onClick={() => setRemoval(null)}>
                     Annuler
                   </Button>
                 </div>
               ) : (
                 <Button
-                  disabled={busy}
+                  disabled={writeDisabled}
                   variant="outline"
                   onClick={() => setRemoval(photo.id)}
                 >
@@ -177,7 +198,7 @@ export default function OwnedGallery({
               )
             ) : (
               <Button
-                disabled={busy}
+                disabled={writeDisabled}
                 variant="outline"
                 onClick={() =>
                   void run(
