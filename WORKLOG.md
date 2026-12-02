@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-stable-api-evidence | done, faux succès reproduits puis rejetés | encadrer les contrôles par le SHA exact et exiger le JSON attendu | aucun nouveau droit ou écritures de recette en production
+
 2026-12-02 | Codex | codex/qmaps-billing-portal-provider | done, refus et compatibilité testés | distinguer les forfaits manuels et références Stripe | aucun appel fournisseur en recette simulée
 
 2026-12-02 | Codex | codex/qmaps-classic-admin-role-retry | done, contrôle et reprise testés | garder le journal fermé si les rôles sont inconnus | relire le même compte sans changer ses droits

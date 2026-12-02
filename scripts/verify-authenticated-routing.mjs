@@ -103,6 +103,10 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     must(Array.isArray(data), `${session.origin} — liste inattendue (${path}).`);
     return data;
   };
+  const verifyConsoleRefusal = async session => {
+    const refused = await get(session, "/console", 403);
+    must(refused?.error === "Accès propriétaire requis", `${session.origin} — l’API QMAPS ne confirme pas le refus de la console.`);
+  };
   const preference = async session => (await list(session, preferences)).find(item => item?.id === placeId);
   const write = (session, action) => call(session.origin, `${preferences}/${placeId}`, 204, {
     method: "PUT", cookie: session.cookie, body: { action, accountId: session.id },
@@ -132,23 +136,25 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         const otherAccount = merchant.id === unrelated ? "00000000-0000-4000-8000-000000000002" : unrelated;
         const refusal = await get(merchant, scopedProfile(otherAccount), 409);
         must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
-        await call(origin, "/console", 403, { cookie: merchant.cookie });
+        await verifyConsoleRefusal(merchant);
       }
       if (admin) {
         const adminConsole = await get(admin, "/console");
-        must(adminConsole?.api === "QMAPS", `${origin} — console QMAPS inattendue.`);
+        must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
+          [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
+          `${origin} — console QMAPS inattendue.`);
       }
       if (scope === "client") {
         for (const session of [client, current.OBSERVER]) {
           const account = new URLSearchParams({ account: session.id });
           await list(session, preferences + "?" + account);
           await list(session, "/me/bookmarks?" + account);
-          await call(origin, "/console", 403, { cookie: session.cookie });
+          await verifyConsoleRefusal(session);
         }
       } else if (client) {
         must(!(await list(client, "/me/places")).some(item => item?.id === placeId),
           `${origin} — la fiche commerçant apparaît dans les fiches du client.`);
-        await call(origin, "/console", 403, { cookie: client.cookie });
+        await verifyConsoleRefusal(client);
         must((await get(client, `/directory/${placeId}`))?.id === placeId,
           `${origin} — la fiche de recette n’est pas accessible au client.`);
       }
