@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-payment-methods-portal | done, action et verrou uniques testés | ouvrir les méthodes de paiement depuis Facturation | confirmer le contexte du marchand sans appeler Stripe en recette
+
 2026-12-02 | Codex | codex/qmaps-console-photo-decision-recovery | done, recette UI et HTTP isolée vérifiées | relire les signalements après une décision indisponible ou incertaine | garder le compte exact et ne pas rejouer la décision
 
 2026-12-02 | Codex | codex/qmaps-managed-listing-navigation | done, navigation et reçu tardif testés | quitter le lien exact avant de changer de fiche gérée | conserver les reçus rattachés au compte et à la fiche

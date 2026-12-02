@@ -170,6 +170,67 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
     subscription.provider === "stripe" && Boolean(subscription.provider_subscription_id) &&
     (status === "active" || status === "trialing");
   const awaitingCheckout = returnedFromCheckout && !hasRecordedStripeSubscription;
+  const canOpenPortal = Boolean(businessId && !subLoading && !subscriptionError && !isFree && subscription?.provider_customer_id);
+
+  const openPortal = async () => {
+    if (portalRequest.current || !businessId || !canOpenPortal) return;
+    const request = new AbortController();
+    portalRequest.current = request;
+    setPortalLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke(
+        "create-merchant-billing-portal-session",
+        { body: { business_id: businessId }, signal: request.signal }
+      );
+      const payload = await readBillingSessionReply(data, error);
+      if (request.signal.aborted) return;
+      if (payload?.url) {
+        window.location.href = payload.url;
+        return;
+      }
+      const code = payload?.error;
+      if (code === "provider_not_configured") {
+        toast({ title: "Bientôt disponible", description: payload?.message });
+      } else if (code === "no_customer") {
+        toast({
+          title: "Aucun abonnement actif",
+          description: "Choisissez un plan pour commencer.",
+        });
+        navigate("/merchant/billing/plans");
+      } else if (code === "unauthorized") {
+        toast({
+          title: "Connexion requise",
+          description: "Veuillez vous reconnecter.",
+          variant: "destructive",
+          action: <ToastAction altText="Se reconnecter" onClick={() => navigate("/auth?role=merchant")}>Se reconnecter</ToastAction>,
+        });
+      } else if (code === "forbidden") {
+        toast({
+          title: "Accès refusé",
+          description: "Cette entreprise ne vous appartient pas.",
+          variant: "destructive",
+        });
+      } else {
+        toast({
+          title: "Impossible d'ouvrir le portail",
+          description: payload?.message || "Veuillez réessayer plus tard.",
+          variant: "destructive",
+        });
+      }
+    } catch {
+      if (request.signal.aborted) return;
+      toast({
+        title: "Impossible d'ouvrir le portail",
+        description: "Veuillez réessayer plus tard.",
+        variant: "destructive",
+      });
+    } finally {
+      if (portalRequest.current === request) {
+        portalRequest.current = null;
+        setPortalLoading(false);
+      }
+    }
+  };
 
   return (
     <div className="min-h-screen bg-background max-w-lg mx-auto">
@@ -240,75 +301,18 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
                     Vous êtes sur le plan gratuit. Découvrez ce que les plans payants offrent.
                   </p>
                 )}
-                {subscription?.provider_customer_id && (
+                {canOpenPortal && (
                   <Button
+                    type="button"
                     className="w-full justify-between rounded-full"
-                    disabled={portalLoading || !businessId}
-                    onClick={async () => {
-                      if (portalRequest.current || !businessId) return;
-                      const request = new AbortController();
-                      portalRequest.current = request;
-                      setPortalLoading(true);
-                      try {
-                        const { data, error } = await supabase.functions.invoke(
-                          "create-merchant-billing-portal-session",
-                          { body: { business_id: businessId }, signal: request.signal }
-                        );
-                        const payload = await readBillingSessionReply(data, error);
-                        if (request.signal.aborted) return;
-                        if (payload?.url) {
-                          window.location.href = payload.url;
-                          return;
-                        }
-                        const code = payload?.error;
-                        if (code === "provider_not_configured") {
-                          toast({ title: "Bientôt disponible", description: payload?.message });
-                        } else if (code === "no_customer") {
-                          toast({
-                            title: "Aucun abonnement actif",
-                            description: "Choisissez un plan pour commencer.",
-                          });
-                          navigate("/merchant/billing/plans");
-                        } else if (code === "unauthorized") {
-                          toast({
-                            title: "Connexion requise",
-                            description: "Veuillez vous reconnecter.",
-                            variant: "destructive",
-                            action: <ToastAction altText="Se reconnecter" onClick={() => navigate("/auth?role=merchant")}>Se reconnecter</ToastAction>,
-                          });
-                        } else if (code === "forbidden") {
-                          toast({
-                            title: "Accès refusé",
-                            description: "Cette entreprise ne vous appartient pas.",
-                            variant: "destructive",
-                          });
-                        } else {
-                          toast({
-                            title: "Impossible d'ouvrir le portail",
-                            description: payload?.message || "Veuillez réessayer plus tard.",
-                            variant: "destructive",
-                          });
-                        }
-                      } catch {
-                        if (request.signal.aborted) return;
-                        toast({
-                          title: "Impossible d'ouvrir le portail",
-                          description: "Veuillez réessayer plus tard.",
-                          variant: "destructive",
-                        });
-                      } finally {
-                        if (portalRequest.current === request) {
-                          portalRequest.current = null;
-                          setPortalLoading(false);
-                        }
-                      }
-                    }}
+                    disabled={portalLoading}
+                    onClick={openPortal}
                   >
                     <span>{portalLoading ? "Ouverture..." : "Gérer l'abonnement"}</span>
                     {portalLoading ? <Loader2 size={16} className="animate-spin" /> : <ChevronRight size={16} />}
                   </Button>
                 )}
-                {!awaitingCheckout && (!subscription?.provider_customer_id || subscriptionInactive) && (
+                {!awaitingCheckout && (!canOpenPortal || subscriptionInactive) && (
                   <Button
                     variant="outline"
                     className="w-full justify-between rounded-full"
@@ -402,11 +406,13 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
             <CardTitle className="text-base font-bold">Méthodes de paiement</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            {!awaitingCheckout && (
+            {!awaitingCheckout && canOpenPortal && (
               <Button
+                type="button"
                 variant="outline"
                 className="w-full justify-center gap-2"
-                onClick={() => navigate("/merchant/billing/plans")}
+                disabled={portalLoading}
+                onClick={openPortal}
               >
                 <CreditCard size={16} />
                 Gérer les méthodes de paiement
