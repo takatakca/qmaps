@@ -9,6 +9,7 @@ if (!["localhost", "127.0.0.1"].includes(new URL(api).hostname))
   throw Error("A disposable local database is required");
 async function request(path, method = "GET", token, body, status = 200) {
   const headers = {};
+  if (path.startsWith("/v1/browser/") && method !== "GET") headers.Origin = "https://qmaps.ca";
   if (token) {
     if (path.startsWith("/v1/browser/")) headers.Cookie = "__Host-qmaps_session=" + token;
     else headers.Authorization = "Bearer " + token;
@@ -18,6 +19,7 @@ async function request(path, method = "GET", token, body, status = 200) {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "error",
   });
   assert.equal(r.status, status, method + " " + path);
   return r.status === 204 ? null : r.json();
@@ -257,6 +259,15 @@ const attempts = await Promise.all(
 assert.equal(attempts[0].request.id, attempts[1].request.id);
 assert.equal(attempts[0].request.status, "pending");
 assert.equal((await request(closure, "GET", owner.token)).request, null);
+const browserClosure = (member) => "/v1/browser/me/closure?account=" + member.user_id;
+assert.equal((await request(browserClosure(customer), "GET", customer.token)).request.id, attempts[0].request.id);
+for (const method of ["GET", "POST", "DELETE"]) {
+  const mismatch = await request(browserClosure(owner), method, customer.token,
+    method === "POST" ? { confirmation: "DELETE" } : undefined, 409);
+  assert.deepEqual(mismatch, { error: "Session modifiée" });
+}
+assert.equal((await request(browserClosure(owner), "GET", owner.token)).request, null);
+assert.equal((await request(browserClosure(customer), "GET", customer.token)).request.status, "pending");
 await request("/v1/console/closures", "GET", customer.token, undefined, 403);
 await request(
   "/v1/console/closures/" + attempts[0].request.id + "/start",
@@ -266,15 +277,17 @@ await request(
   403,
 );
 await request(closure, "DELETE", owner.token, undefined, 409);
+assert.equal((await request(browserClosure(customer), "DELETE", customer.token)).request.status, "canceled");
 for (let retry = 0; retry < 2; retry++)
   assert.equal(
     (await request(closure, "DELETE", customer.token)).request.status,
     "canceled",
   );
-const next = await request(closure, "POST", customer.token, {
+const next = await request(browserClosure(customer), "POST", customer.token, {
   confirmation: "DELETE",
 });
 assert.notEqual(next.request.id, attempts[0].request.id);
+console.log("Client closure receipt uses the exact browser account without changing either account on a mismatched session");
 const reviewsPath = "/v1/places/" + place.id + "/reviews";
 await request(
   reviewsPath,

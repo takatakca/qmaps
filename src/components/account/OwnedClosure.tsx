@@ -19,19 +19,30 @@ type Closure = {
 };
 
 export function OwnedClosure({ userId }: { userId: string }) {
+  return <ScopedOwnedClosure key={userId} userId={userId} />;
+}
+
+function ScopedOwnedClosure({ userId }: { userId: string }) {
+  const route = "me/closure?" + new URLSearchParams({ account: userId });
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sessionChanged, setSessionChanged] = useState(false);
   const [error, setError] = useState("");
+  const changing = useRef(false);
   const query = useQuery({
     queryKey: ["qmaps-closure", userId],
-    queryFn: () => ownedApi<{ request: Closure | null }>("me/closure"),
+    queryFn: ({ signal }) => ownedApi<{ request: Closure | null }>(route, "GET", undefined, signal),
+    retry: false,
   });
+  const locked = busy || sessionChanged || query.fetchStatus !== "idle";
   async function change(method: "POST" | "DELETE") {
+    if (changing.current || locked || !query.isSuccess) return;
+    changing.current = true;
     setBusy(true);
     setError("");
     try {
       await ownedApi(
-        "me/closure",
+        route,
         method,
         method === "POST" ? { confirmation: confirmation.trim() } : undefined,
       );
@@ -39,7 +50,9 @@ export function OwnedClosure({ userId }: { userId: string }) {
       await query.refetch();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Demande impossible");
+      if (changedClosureSession(e)) setSessionChanged(true);
     } finally {
+      changing.current = false;
       setBusy(false);
     }
   }
@@ -52,7 +65,8 @@ export function OwnedClosure({ userId }: { userId: string }) {
     return (
       <p role="alert">
         {query.error.message}{" "}
-        <Button onClick={() => void query.refetch()}>Réessayer</Button>
+        {!sessionChanged && !changedClosureSession(query.error) &&
+          <Button disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>}
       </p>
     );
   const item = query.data.request;
@@ -67,7 +81,7 @@ export function OwnedClosure({ userId }: { userId: string }) {
       {item?.status === "pending" ? (
         <Button
           variant="outline"
-          disabled={busy}
+          disabled={locked}
           onClick={() => void change("DELETE")}
         >
           Annuler ma demande
@@ -83,12 +97,13 @@ export function OwnedClosure({ userId }: { userId: string }) {
           <Input
             autoComplete="off"
             id="confirm-closure"
+            disabled={locked}
             value={confirmation}
             onChange={(e) => setConfirmation(e.target.value)}
           />
           <Button
             variant="destructive"
-            disabled={busy || !isDeletionConfirmationValid(confirmation)}
+            disabled={locked || !isDeletionConfirmationValid(confirmation)}
           >
             Demander la suppression de mon compte
           </Button>
