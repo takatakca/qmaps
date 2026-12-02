@@ -26,21 +26,22 @@ export default function OwnedWaitlistAvailability(props: Props) {
     retry: false,
   });
 
-  if (availability.isPending || (availability.isFetching && (availability.isError || !availability.isFetchedAfterMount))) {
-    return <p role="status" className="text-sm text-muted-foreground">Vérification de la liste d’attente…</p>;
-  }
-  if (availability.isError) {
-    return <div className="space-y-2">
+  const checking = availability.isPending || (availability.isFetching && (availability.isError || !availability.isFetchedAfterMount));
+  const notice = checking
+    ? <p role="status" className="text-sm text-muted-foreground">Vérification de la liste d’attente…</p>
+    : availability.isError ? <div className="space-y-2">
       <p role="alert">Impossible de vérifier la liste d’attente.</p>
       <Button type="button" variant="outline" onClick={() => void availability.refetch()}>
         Vérifier la liste d’attente
       </Button>
-    </div>;
-  }
-  if (!availability.data) return "showDisabled" in props && props.showDisabled
-    ? <p>Ce commerce ne propose pas de liste d’attente en ce moment.</p> : null;
-  if ("publicCredentials" in props) return (
-    <Button asChild variant="outline"><Link to={ownedListingWaitlistUrl(place)}>Joindre la liste d’attente</Link></Button>
-  );
-  return <OwnedWaitlistForm key={`${props.viewer}:${place}`} place={place} />;
+    </div> : null;
+  const canJoin = !notice && availability.data === true;
+  if ("publicCredentials" in props) return notice ?? (canJoin
+    ? <Button asChild variant="outline"><Link to={ownedListingWaitlistUrl(place)}>Joindre la liste d’attente</Link></Button>
+    : null);
+  return <>
+    {notice}
+    {!notice && !canJoin && props.showDisabled && <p>Ce commerce ne propose pas de liste d’attente en ce moment.</p>}
+    <OwnedWaitlistForm key={`${props.viewer}:${place}`} place={place} viewer={props.viewer} canJoin={canJoin} />
+  </>;
 }

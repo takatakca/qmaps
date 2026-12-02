@@ -41,6 +41,7 @@ const placeRoute = new RegExp(
 );
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
+const ownWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/(" + uuid + ")$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
 const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject))?)?$",
@@ -117,6 +118,17 @@ function scoped(id, fn, options) {
     return fn(db);
   }, options);
 }
+async function ownWaitlistStatus(db, place, viewer, request) {
+  // Merchant access to this table must not broaden this customer-side read.
+  const { rows: [row] } = await db.query(
+    `SELECT id,status FROM public.guest_requests
+     WHERE business_id=$1 AND user_id=$2 AND id=$3 AND kind='waitlist'`,
+    [place, viewer, request],
+  );
+  if (!row) throw new ApiError(404, "Demande de liste d’attente introuvable");
+  return row;
+}
+
 function imageType(buf) {
   if (
     buf.length >= 24 &&
@@ -196,7 +208,8 @@ async function route(req, res) {
             ('public.qmaps_pending_place_claims_with_availability()'),
             ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
-            ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)')
+            ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)'),
+            ('public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text)')
           ) AS required(signature)
           WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
         ), false) AS ready
@@ -239,6 +252,14 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  const ownRequest = ownWaitlistRoute.exec(path);
+  if (ownRequest && method === "GET") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    return reply(res, 200, await scoped(viewer,
+      db => ownWaitlistStatus(db, ownRequest[1], viewer, ownRequest[2]), { readOnly: true }));
+  }
   const waitlist = ownerWaitlistRoute.exec(path);
   if (waitlist && (method === "GET" || (waitlist[2] && method === "PATCH"))) {
     res.setHeader("Cache-Control", "private, no-store");
@@ -625,12 +646,13 @@ async function route(req, res) {
     // The two exact snapshots may contain up to four UTF-8 bytes per character
     // or escaped characters. Leave room for both while bounding this route.
     const data = await body(req, 32768);
-    const name = field(data, "name", 512);
-    if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key)) ||
-      /\p{Cc}/u.test(name)) {
+    if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const { expected } = data;
+    const descriptionOnly = expected !== undefined && !Object.hasOwn(data, "name");
+    const name = descriptionOnly ? null : field(data, "name", 512);
+    if (name !== null && /\p{Cc}/u.test(name)) throw new ApiError(400, "Profil du commerce invalide");
     let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
     if (expected !== undefined) {
       if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
@@ -640,7 +662,9 @@ async function route(req, res) {
             (typeof expected.description !== "string" || expected.description.includes("\0")))) {
         throw new ApiError(400, "Version de la fiche invalide");
       }
-      statement = "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)";
+      statement = descriptionOnly ?
+        "SELECT * FROM public.qmaps_edit_owned_place_description_guarded($1,$2,$3,$4)" :
+        "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)";
     }
     // The guarded function checks the revision and ownership before it can
     // preserve a verbatim legacy value (including NULL or overlong text).
@@ -650,7 +674,7 @@ async function route(req, res) {
     if (!keepDescription && (description === null || description.length > 2000 || description.includes("\0"))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
-    const values = [profileRoute[1], name, description];
+    const values = descriptionOnly ? [profileRoute[1], description] : [profileRoute[1], name, description];
     if (expected !== undefined) values.push(expected.name, expected.description);
     try {
       const result = await scoped(viewer, (db) => db.query(statement, values));
@@ -934,6 +958,7 @@ async function route(req, res) {
     return reply(res, 204);
   }
   if (action === "waitlist" && method === "POST") {
+    checkExpectedAccount(url.searchParams, id);
     const obj = await body(req);
     if (
       !Number.isInteger(obj.party_size) ||
