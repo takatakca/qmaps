@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-merchant-edit-selection | done, compte et fiche isolés dans l’éditeur | empêcher les coordonnées d’une fiche de partir sur une autre | préserver la saisie quand un enregistrement antérieur revient
+
 2026-12-02 | Codex | codex/qmaps-incomplete-plan-comparison | done, parcours et contrôles Checkout simulés | rouvrir le comparateur depuis un abonnement incomplet | ne pas relancer Checkout ni présumer l’expiration
 
 2026-12-02 | Codex | codex/qmaps-category-replacement-recovery | done, remplacement et échecs testés | ne retirer une catégorie qu’après confirmation de sa remplaçante | relire la fiche et conserver la sélection sans rejouer les écritures

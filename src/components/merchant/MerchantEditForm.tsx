@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +22,11 @@ const MerchantEditForm = ({ business, onSaved }: Props) => {
   const [address, setAddress] = useState(business.address);
   const [hours, setHours] = useState(business.hours || "");
   const [price, setPrice] = useState(business.price_level || 1);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
   const handleSave = async () => {
     setSaving(true);
@@ -30,6 +35,8 @@ const MerchantEditForm = ({ business, onSaved }: Props) => {
       .update({ name, description: desc, phone, address, hours, price_level: price })
       .eq("id", business.id);
 
+    // A response for the previous selection must not refresh the new editor.
+    if (!active.current) return;
     if (error) {
       toast({ title: "Erreur", description: error.message, variant: "destructive" });
     } else {
