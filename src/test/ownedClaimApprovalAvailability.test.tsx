@@ -111,4 +111,34 @@ describe("administrator claim approval availability", () => {
       ["GET", queue + account], ["POST", route("approve")], ["GET", queue + account],
     ]);
   });
+
+  it("holds an unconfirmed write through a missing receipt and only retries the read", async () => {
+    let reads = 0;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === queue + account && options.method === "GET") return Response.json(reads > 1 ? [] : [row]);
+      if (url === route("approve") && options.method === "POST") return new Response(null, { status: 408 });
+      if (url === receipt && options.method === "GET") {
+        reads++;
+        if (reads === 1) return Response.json({ error: "Demande introuvable" }, { status: 404 });
+        return Response.json({ id: row.id, status: "approved", decidedByViewer: true, attributionConfirmed: true });
+      }
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await examine();
+    await act(async () => checkbox().click());
+    await act(async () => button("Confirmer l’attribution")!.click());
+    await vi.waitFor(() => expect(button("Relire la décision")).toBeEnabled());
+    expect(button("Examiner la demande")).toBeDisabled();
+    expect(button("Confirmer l’attribution")).toBeUndefined();
+    expect(host).toHaveTextContent("Le résultat reste à vérifier pour Fiche de recette.");
+    expect(host).not.toHaveTextContent("Demande approuvée.");
+    await act(async () => button("Relire la décision")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+    expect(button("Relire la décision")).toBeUndefined();
+    expect(request.mock.calls.map(([url, options]) => [options.method, url])).toEqual([
+      ["GET", queue + account], ["POST", route("approve")], ["GET", receipt], ["GET", queue + account],
+      ["GET", receipt], ["GET", queue + account],
+    ]);
+  });
 });

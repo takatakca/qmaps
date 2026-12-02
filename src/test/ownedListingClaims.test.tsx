@@ -1152,9 +1152,10 @@ describe("deciding a claim in the QMAPS console", () => {
     unavailable = false;
     expect(button("Réessayer")).toBeEnabled();
     await act(async () => button("Réessayer")!.click());
-    await vi.waitFor(() => expect(host).toHaveTextContent(pendingRow.email));
-    expect(host.querySelector('input[type="checkbox"]')).not.toBeChecked();
-    expect(button(confirmLabel)).toBeDisabled();
+    await vi.waitFor(() => expect(button("Relire la décision")).toBeEnabled(), { timeout: 3000 });
+    expect(button("Examiner la demande")).toBeDisabled();
+    expect(button(confirmLabel)).toBeUndefined();
+    expect(host).not.toHaveTextContent(pendingRow.email);
     expect(host).not.toHaveTextContent("La fiche a été attribuée");
     expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath], ["GET", queuePath]]);
   });
@@ -1410,10 +1411,13 @@ describe("deciding a claim in the QMAPS console", () => {
     await act(async () => button(confirmation)!.click());
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Le serveur n’a pas confirmé cette décision."));
     await vi.waitFor(() => expect(request.mock.calls.filter(([url, options]) => url === queue && options?.method === "GET")).toHaveLength(2));
+    // The GET can be recorded before React completes the read-only retry UI.
+    await vi.waitFor(() => expect(button("Relire la décision")).toBeEnabled(), { timeout: 3000 });
     expect(host).not.toHaveTextContent("La fiche a été attribuée");
     expect(host).not.toHaveTextContent("Demande refusée.");
     expect(host).toHaveTextContent(row.placeName);
-    expect(button(confirmation)).toBeDisabled();
+    expect(button(confirmation)).toBeUndefined();
+    expect(button("Examiner la demande")).toBeDisabled();
     expect(request.mock.calls.filter(([url, options]) => url === detailPath && options?.method === "GET")).toHaveLength(1);
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([action]);
   });
