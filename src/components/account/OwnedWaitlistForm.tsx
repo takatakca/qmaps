@@ -15,6 +15,7 @@ const statusText = {
   completed: "terminée",
 };
 type Status = keyof typeof statusText;
+const terminalStatuses = new Set<Status>(["declined", "cancelled", "completed"]);
 
 function isStatus(status: unknown): status is Status {
   return typeof status === "string" && Object.prototype.hasOwnProperty.call(statusText, status);
@@ -33,6 +34,8 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
   const statusCheck = useRef<AbortController | null>(null);
   const path = "places/" + encodeURIComponent(place) + "/waitlist";
   const account = "?" + new URLSearchParams({ account: viewer });
+  const canPrepareAfterReceipt = canJoin && receipt !== null &&
+    receipt.status !== null && terminalStatuses.has(receipt.status);
 
   useEffect(() => () => statusCheck.current?.abort(), []);
 
@@ -74,7 +77,7 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
   }
 
   async function verifyStatus() {
-    if (!receipt || statusCheck.current) return;
+    if (phase.current !== "received" || !receipt || statusCheck.current) return;
     const check = new AbortController();
     statusCheck.current = check;
     setCheckingStatus(true);
@@ -101,6 +104,14 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
     setError("");
   }
 
+  function prepareAfterReceipt() {
+    if (!canPrepareAfterReceipt || phase.current !== "received" || statusCheck.current) return;
+    // Only reopen a clean form. A new request requires its own submit.
+    phase.current = "idle";
+    setReceipt(null);
+    setError("");
+  }
+
   if (!canJoin && !receipt) return null;
 
   return <section className="space-y-3" aria-labelledby={label}>
@@ -112,6 +123,9 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
       <Button type="button" variant="outline" disabled={checkingStatus} onClick={() => void verifyStatus()}>
         {checkingStatus ? "Vérification…" : "Vérifier l’état de ma demande"}
       </Button>
+      {canPrepareAfterReceipt && <Button type="button" variant="outline" disabled={checkingStatus} onClick={prepareAfterReceipt}>
+        Préparer une nouvelle demande
+      </Button>}
     </> : <form className="space-y-3" aria-busy={busy} onSubmit={event => void submit(event)}>
       <Label htmlFor={label + "-name"}>Nom pour l’accueil</Label>
       <Input id={label + "-name"} name="name" required maxLength={80} disabled={busy} readOnly={needsVerification} />

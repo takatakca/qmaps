@@ -39,7 +39,8 @@ afterEach(() => {
 async function mount(
   respond: () => Response | Promise<Response>,
   enabled: unknown = true,
-  readStatus = () => Response.json({ error: "Service de recette indisponible" }, { status: 404 }),
+  readStatus: () => Response | Promise<Response> =
+    () => Response.json({ error: "Service de recette indisponible" }, { status: 404 }),
 ) {
   const post = vi.fn(async (_options: RequestInit) => respond());
   const fetch = vi.fn(async (url: string, options: RequestInit) => {
@@ -65,6 +66,8 @@ async function mount(
 const button = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Joindre la liste d’attente");
 const verifyStatus = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Vérifier l’état de ma demande");
 const prepareAnother = () => [...host.querySelectorAll("button")].find(b => b.textContent === "J’ai vérifié, préparer un nouvel envoi");
+
+const prepareCompleted = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Préparer une nouvelle demande");
 
 function fill(name: string, people: number) {
   const form = button()!.closest("form")!;
@@ -142,6 +145,65 @@ describe("QMAPS browser waitlist request confirmation", () => {
   });
 
   it.each([
+    ["declined", "refusée"],
+    ["cancelled", "annulée"],
+    ["completed", "terminée"],
+  ])("allows only an explicit fresh submission after confirmed %s", async (terminal, label) => {
+    const nextId = "7834792a-9f1a-4666-ae59-4b6704649519";
+    let deliveries = 0;
+    let status = "accepted";
+    const { post } = await mount(() => ++deliveries === 1 ? receipt() :
+      Response.json({ id: nextId, status: "pending" }, { status: 201 }),
+    true, () => Response.json({ id: receiptId, status }));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => { fill("Premier accueil", 3)(); });
+    await vi.waitFor(() => expect(verifyStatus()).toBeEnabled());
+    expect(prepareCompleted()).toBeUndefined();
+    await act(async () => { verifyStatus()!.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : acceptée."));
+    expect(prepareCompleted()).toBeUndefined();
+
+    status = terminal;
+    await act(async () => { verifyStatus()!.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent(`Dernier état confirmé : ${label}.`));
+    expect(prepareCompleted()).toBeEnabled();
+    expect(button()).toBeUndefined();
+    await act(async () => { prepareCompleted()!.click(); });
+    expect(button()).toBeEnabled();
+    expect(host.querySelector('input[name="name"]')).toHaveValue("");
+    expect(host.querySelector('input[name="people"]')).toHaveValue(2);
+    expect(post).toHaveBeenCalledTimes(1);
+
+    await act(async () => { fill("Nouvel accueil", 4)(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande reçue pour 4 personnes."));
+    expect(prepareCompleted()).toBeUndefined();
+    expect(post.mock.calls.map(([options]) => JSON.parse(String(options.body)))).toEqual([
+      { name: "Premier accueil", party_size: 3 }, { name: "Nouvel accueil", party_size: 4 },
+    ]);
+  });
+
+  it("blocks a new request while the earlier terminal status is being checked again", async () => {
+    let reads = 0;
+    let finish!: (response: Response) => void;
+    const nextRead = new Promise<Response>(resolve => { finish = resolve; });
+    const { post } = await mount(receipt, true, () => ++reads === 1
+      ? Response.json({ id: receiptId, status: "completed" })
+      : nextRead);
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => { fill("Accueil recette", 2)(); });
+    await vi.waitFor(() => expect(verifyStatus()).toBeEnabled());
+    await act(async () => { verifyStatus()!.click(); });
+    await vi.waitFor(() => expect(prepareCompleted()).toBeEnabled());
+    await act(async () => { verifyStatus()!.click(); });
+    expect(prepareCompleted()).toBeDisabled();
+    await act(async () => finish(Response.json({ id: place, status: "completed" })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier l’état actuel de cette demande."));
+    expect(prepareCompleted()).toBeUndefined();
+    expect(button()).toBeUndefined();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
     ["unavailable route", () => Response.json({ error: "Introuvable" }, { status: 404 })],
     ["wrong receipt", () => Response.json({ id: place, status: "accepted" })],
     ["unexpected status", () => Response.json({ id: receiptId, status: "ready" })],
@@ -175,6 +237,7 @@ describe("QMAPS browser waitlist request confirmation", () => {
     expect(button()).toBeUndefined();
     await act(async () => { verifyStatus()!.click(); });
     await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : terminée."));
+    expect(prepareCompleted()).toBeUndefined();
     expect(post).toHaveBeenCalledTimes(1);
   });
 
