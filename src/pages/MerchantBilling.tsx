@@ -167,12 +167,16 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
   const subscriptionInactive = status === "canceled";
   // A return URL is not payment proof. Only a recorded Stripe subscription can end the pending display.
   const returnedFromCheckout = searchParams.get("checkout") === "success";
-  const hasRecordedStripeSubscription = businessId !== null && subscription?.business_id === businessId &&
-    subscription.provider === "stripe" && Boolean(subscription.provider_subscription_id) &&
+  // A transferred listing can still have the Stripe row of its previous billing owner.
+  const selectedSubscription = businessId !== null && subscription?.business_id === businessId;
+  const confirmedBillingOwner = selectedSubscription && Boolean(user?.id && subscription?.user_id === user.id);
+  const portalCustomer = stripePortalCustomerId(subscription?.provider, subscription?.provider_customer_id);
+  const billingOwnerNeedsReview = selectedSubscription && !confirmedBillingOwner && Boolean(portalCustomer);
+  const hasRecordedStripeSubscription = confirmedBillingOwner &&
+    subscription?.provider === "stripe" && Boolean(subscription.provider_subscription_id) &&
     (status === "active" || status === "trialing");
   const awaitingCheckout = returnedFromCheckout && !hasRecordedStripeSubscription;
-  const canOpenPortal = Boolean(businessId && !subLoading && !subscriptionError && !isFree &&
-    stripePortalCustomerId(subscription?.provider, subscription?.provider_customer_id));
+  const canOpenPortal = Boolean(confirmedBillingOwner && !subLoading && !subscriptionError && !isFree && portalCustomer);
 
   const openPortal = async () => {
     if (portalRequest.current || !businessId || !canOpenPortal) return;
@@ -301,6 +305,11 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
                 {isFree && !awaitingCheckout && (
                   <p className="text-xs text-muted-foreground">
                     Vous êtes sur le plan gratuit. Découvrez ce que les plans payants offrent.
+                  </p>
+                )}
+                {billingOwnerNeedsReview && (
+                  <p className="text-xs text-muted-foreground">
+                    La facturation de cette fiche n’est pas rattachée à ce compte. Contactez l’assistance QMAPS.
                   </p>
                 )}
                 {canOpenPortal && (

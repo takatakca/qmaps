@@ -48,7 +48,7 @@ const savedCheckoutEvent = {
   business_id: "checkout-business", created_at: "2026-12-01T10:00:00.000Z",
 };
 const stripeRow = {
-  provider: "stripe", plan: "pro", status: "active", business_id: "checkout-business",
+  provider: "stripe", plan: "pro", status: "active", business_id: "checkout-business", user_id: "qa-owner",
   provider_subscription_id: "sub_fixture", provider_customer_id: "cus_fixture",
 };
 let root: Root;
@@ -88,6 +88,31 @@ async function open(path: string) {
 }
 const button = (name: string) => [...host.querySelectorAll("button")]
   .find(item => item.textContent?.trim() === name);
+
+it.each(["/merchant/billing", "/merchant/billing?checkout=success"])(
+  "does not treat the prior billing owner's Stripe row as current for %s", async path => {
+    // The listing is now owned by the viewer, but its old Stripe row has not
+    // been transferred. The server correctly refuses the old owner's portal.
+    fixture.readSubscription.mockResolvedValue({
+      data: { ...stripeRow, user_id: "prior-billing-owner-fixture" }, error: null,
+    });
+    await open(path);
+    expect(host).toHaveTextContent("ProActif");
+    expect(host).toHaveTextContent("La facturation de cette fiche n’est pas rattachée à ce compte.");
+    const returned = path.includes("checkout=");
+    if (returned) expect(host).toHaveTextContent("Confirmation de l’abonnement en attente");
+    expect(button("Gérer l'abonnement")).toBeUndefined();
+    expect(button("Gérer les méthodes de paiement")).toBeUndefined();
+    if (returned) {
+      expect(button("Vérifier l’abonnement")).toBeEnabled();
+      fixture.readSubscription.mockResolvedValue({ data: stripeRow, error: null });
+      await act(async () => button("Vérifier l’abonnement")?.click());
+      expect(host).not.toHaveTextContent("Confirmation de l’abonnement en attente");
+      expect(button("Gérer l'abonnement")).toBeEnabled();
+    }
+    expect(fixture.paymentFunction).not.toHaveBeenCalled();
+  },
+);
 
 it("waits for the saved subscription after Checkout and rechecks the same owned commerce without new payment", async () => {
   fixture.readSubscription.mockImplementation(async (_column, id) => ({
