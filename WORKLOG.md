@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-sandbox-receipt-subscription | done, lecture de preuve testée | exiger l’abonnement du même événement Sandbox | ne pas confondre un forfait ancien avec le nouveau Checkout
+
 2026-12-02 | Codex | codex/qmaps-merchant-service-selection | done, lectures et actions isolées | empêcher une réponse tardive d’afficher les réglages d’une autre fiche | garder les suppressions sous le même commerce
 
 2026-12-02 | Codex | codex/qmaps-hidden-claim-followup-retry | done, suivi et clic client testés | relire le dossier exact et enregistrer la vraie consultation | pas de renvoi de demande ni d’attribution à un autre compte
