@@ -211,10 +211,29 @@ describe("QMAPS live routing smoke", () => {
       expect(paths.slice(0, 4).every(path => path.endsWith("/release"))).toBe(true);
       expect(paths.slice(4, -4).every(path => !path.endsWith("/release"))).toBe(true);
       expect(paths.slice(-4)).toEqual(paths.slice(0, 4));
-      expect(paths).toHaveLength(28);
+      expect(paths).toHaveLength(29);
       expect(results.filter(result => result.error)).toEqual([]);
       expect(results.filter(result => result.phase === "avant les contrôles")).toHaveLength(4);
       expect(results.filter(result => result.phase === "après les contrôles")).toHaveLength(4);
+    });
+
+    it("does not certify a matching image when the direct API has not reached PostgreSQL readiness", async () => {
+      const direct = "https://api.qmaps.ca/v1/health";
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        if (url.endsWith("/release")) return manifest(sha);
+        if (url !== direct) return apiResponse(url);
+        expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
+        expect(new Headers(options.headers).has("Authorization")).toBe(false);
+        return Response.json({ error: "Service temporairement indisponible" }, { status: 503 });
+      });
+      const results = await runCli(["--api-sha", sha], request);
+      expect(results.filter(result => result.error)).toEqual([
+        { url: direct, error: expect.stringContaining("HTTP 503") },
+      ]);
+      const requests = request.mock.calls.map(([url]) => url);
+      expect(requests.filter(url => url === direct)).toHaveLength(1);
+      expect(requests.indexOf(direct)).toBeGreaterThanOrEqual(4);
+      expect(requests.indexOf(direct)).toBeLessThan(requests.length - 4);
     });
 
     it("does not read a release manifest when no exact API SHA was requested", async () => {
