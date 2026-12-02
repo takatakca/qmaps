@@ -28,7 +28,7 @@ type Claim = {
   approvalAvailable?: unknown;
 };
 type Decision = "approve" | "reject";
-type DecisionAttempt = Pick<Claim, "id" | "placeName"> & { decision: Decision };
+type DecisionAttempt = Pick<Claim, "id" | "placeName"> & { decision: Decision; statusReported?: boolean };
 type DecisionReceipt = {
   id: string;
   status: "pending" | "approved" | "rejected" | "superseded";
@@ -329,25 +329,29 @@ export function ClaimQueue({ userId }: { userId: string }) {
     setError("");
   }
 
-  function displayDecision({ id, decision }: DecisionAttempt) {
-    setReviewing(current => current === id ? null : current);
-    setConfirmed(false);
-    setError("");
-    setStatus(decision === "approve" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.");
-  }
-
   async function readDecision(attempt: DecisionAttempt) {
     let retry = false;
+    let note = "";
     try {
       const path = `console/claims/${encodeURIComponent(attempt.id)}`;
       const receipt = await ownedApi<unknown>(forAccount(path, userId), "GET");
       if (!verifiedDecisionReceipt(receipt, attempt.id)) retry = true;
       else if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
-          (attempt.decision === "reject" || receipt.attributionConfirmed)) displayDecision(attempt);
+          (attempt.decision === "reject" || receipt.attributionConfirmed)) {
+        note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.";
+      }
     } catch (failure) {
-      // Older API images have no receipt route. Denials cannot confirm a decision either.
+      // An older API reports only the status. It cannot confirm who made the decision or current ownership.
+      if (attempt.statusReported && missingRoute(failure)) {
+        note = attempt.decision === "approve"
+          ? "Statut retourné : demande approuvée. L’auteur de la décision et l’attribution ne sont pas vérifiés."
+          : "Statut retourné : demande refusée. L’auteur de la décision n’est pas vérifié.";
+      }
       retry = ambiguousResponse(failure);
     }
+    if (note) setReviewing(current => current === attempt.id ? null : current);
+    setStatus(note);
+    setError(note ? "" : unconfirmed);
     setUnresolved(previous => {
       const others = previous.filter(item => item.id !== attempt.id);
       return retry ? [...others, attempt] : others;
@@ -378,14 +382,12 @@ export function ClaimQueue({ userId }: { userId: string }) {
     try {
       const path = `console/claims/${encodeURIComponent(claim.id)}/${decision}`;
       const receipt = await ownedApi<unknown>(forAccount(path, userId), "POST", { confirmed: true });
-      if (!receipt || typeof receipt !== "object" || !("status" in receipt) || receipt.status !== decisionStatus(decision)) {
-        setError(unconfirmed);
-        setConfirmed(false);
-        await readDecision(attempt);
-        return;
-      }
-      displayDecision(attempt);
-      await query.refetch();
+      // A nominal response can also report the status left by another administrator's earlier decision.
+      const statusReported = !!receipt && typeof receipt === "object" && "status" in receipt &&
+        receipt.status === decisionStatus(decision);
+      if (!statusReported) setError(unconfirmed);
+      setConfirmed(false);
+      await readDecision({ ...attempt, statusReported });
     } catch (failure) {
       const ambiguous = ambiguousResponse(failure);
       setError(ambiguous ? unconfirmed : failure.message);

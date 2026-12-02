@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-claim-nominal-receipt | done, états nominaux et reçus testés | confirmer uniquement la décision de l’auteur exact | conserver le statut non vérifié pour les anciennes images
+
 2026-12-02 | Codex | codex/qmaps-claim-terminal-replay | done, reprises ambiguës et nouveaux envois testés | séparer la reprise d’une revendication refusée et le nouvel envoi | vérifier les références et conserver la saisie
 
 2026-12-02 | Codex | codex/qmaps-sponsored-draft-selection | done, brouillons par fiche testés | éviter le transfert de texte de ville et de budget | restaurer le brouillon non envoyé de chaque entreprise
