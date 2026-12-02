@@ -106,6 +106,7 @@ jobs:
           claims_other_admin_token_hash=$(printf '%s' "$QMAPS_TEST_CLAIMS_OTHER_ADMIN_TOKEN" | sha256sum | cut -d' ' -f1)
           compose exec -T qmaps-db psql -X -U postgres -d qmaps -v claims_admin_token_hash="$claims_admin_token_hash" -v claims_other_admin_token_hash="$claims_other_admin_token_hash" < server/test/claims.sql
           node server/test/claims-live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
+          node server/test/closure-admin-account-live.mjs
           QMAPS_TEST_PHOTO_ADMIN_TOKEN="$QMAPS_TEST_CLAIMS_ADMIN_TOKEN" node server/test/photo-moderation-live.mjs
           unset QMAPS_TEST_CLAIMS_ADMIN_TOKEN QMAPS_TEST_CLAIMS_OTHER_ADMIN_TOKEN claims_admin_token_hash claims_other_admin_token_hash
           node server/test/authenticated-routing-live.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)"

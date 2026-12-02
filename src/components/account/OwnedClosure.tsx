@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ownedApi } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
   DELETE_CONFIRMATION_TOKEN,
@@ -133,22 +133,38 @@ function ClosureReview({ id, busy, onFinish }: { id: string; busy: boolean; onFi
 }
 
 export function ClosureQueue({ userId }: { userId: string }) {
+  return <ScopedClosureQueue key={userId} userId={userId} />;
+}
+
+const changedClosureSession = (error: unknown) => error instanceof QmapsRequestError &&
+  error.status === 409 && error.message === "Session modifiée";
+
+function ScopedClosureQueue({ userId }: { userId: string }) {
+  const account = "?" + new URLSearchParams({ account: userId });
   const list = useQuery({
     queryKey: [...ownedAdminQueryKey(userId), "closures"],
-    queryFn: () =>
-      ownedApi<(Closure & { user_id: string })[]>("console/closures"),
+    queryFn: ({ signal }) =>
+      ownedApi<(Closure & { user_id: string })[]>("console/closures" + account, "GET", undefined, signal),
+    retry: false,
   });
   const [busy, setBusy] = useState(false);
+  const [sessionChanged, setSessionChanged] = useState(false);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<{ userId: string; id: string; operation: "start" | "finish" } | null>(null);
+  const processing = useRef(false);
+  const scopeBlocked = sessionChanged || changedClosureSession(list.error);
+  const locked = busy || scopeBlocked || list.fetchStatus !== "idle";
   async function process(id: string, operation: "start" | "finish", confirmation?: string) {
-    if (busy || (operation === "finish" && confirmation !== id)) return;
+    if (processing.current || locked || !list.isSuccess ||
+        (operation === "finish" && confirmation !== id)) return;
+    processing.current = true;
     setBusy(true);
     setError("");
     setReceipt(null);
+    let refresh = true;
     try {
       const response = await ownedApi<unknown>(
-        "console/closures/" + id + "/" + operation,
+        `console/closures/${encodeURIComponent(id)}/${operation}${account}`,
         "POST",
         operation === "finish" ? { confirmation } : undefined,
       );
@@ -157,15 +173,20 @@ export function ClosureQueue({ userId }: { userId: string }) {
       setReceipt({ userId, id, operation });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Mise à jour impossible");
+      if (changedClosureSession(e)) {
+        setSessionChanged(true);
+        refresh = false;
+      }
     } finally {
-      await list.refetch();
+      if (refresh) await list.refetch();
+      processing.current = false;
       setBusy(false);
     }
   }
   return (
     <section className="space-y-2">
       <h3 className="text-xl font-semibold">Demandes de fermeture</h3>
-      {receipt?.userId === userId && <p role="status">
+      {!scopeBlocked && receipt?.userId === userId && <p role="status">
         {receipt.operation === "finish" ? "Fermeture confirmée" : "Prise en charge confirmée"} pour la demande {receipt.id}.
       </p>}
       {list.isPending ? (
@@ -173,9 +194,9 @@ export function ClosureQueue({ userId }: { userId: string }) {
       ) : list.isError ? (
         <div className="space-y-2">
           <p role="alert">{list.error.message}</p>
-          <Button type="button" variant="outline" disabled={busy || list.isFetching} onClick={() => void list.refetch()}>
+          {!scopeBlocked && <Button type="button" variant="outline" disabled={locked} onClick={() => void list.refetch()}>
             Réessayer de charger les demandes
-          </Button>
+          </Button>}
         </div>
       ) : list.data.length === 0 ? (
         <p>Aucune demande en attente de traitement.</p>
@@ -190,14 +211,14 @@ export function ClosureQueue({ userId }: { userId: string }) {
               </p>
               {r.status === "pending" && (
                 <Button
-                  disabled={busy}
+                  disabled={locked}
                   onClick={() => void process(r.id, "start")}
                 >
                   Prendre en charge
                 </Button>
               )}
               {r.status === "processing" && (
-                <ClosureReview key={`${userId}:${r.id}`} id={r.id} busy={busy}
+                <ClosureReview key={`${userId}:${r.id}`} id={r.id} busy={locked}
                   onFinish={(confirmation) => void process(r.id, "finish", confirmation)} />
               )}
             </li>

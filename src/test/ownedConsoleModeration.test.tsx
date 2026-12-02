@@ -10,6 +10,7 @@ const webRelease = "/qmaps-release.json", apiRelease = "/api/v1/release";
 const webSha = "a".repeat(40), apiSha = "b".repeat(40);
 const owner = { id: "qa-owner", handle: "qa-owner", roles: ["admin"] };
 const photoQueue = "console/photo-reports?account=" + owner.id;
+const closureQueue = "console/closures?account=" + owner.id;
 const photo = { id: "b962bb74-d5d0-4d10-bfe3-cc48d86c7782", name: "Commerce de recette", reports: 1 };
 let host: HTMLDivElement;
 let root: Root;
@@ -49,7 +50,7 @@ async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof
       { id: "qa-report", target_type: "business", target_id: "qa-place", details: "Signalement de recette", created_at: "2026-11-27" },
     ]);
     if (url === api + photoQueue) return Response.json(photos);
-    if (url === api + "console/closures") return Response.json([]);
+    if (url === api + closureQueue) return Response.json([]);
     if (url === api + "console/claims?account=" + owner.id) return Response.json({ error: "Introuvable" }, { status: 404 });
     throw new Error("Unexpected request in the owned console test");
   });
@@ -184,7 +185,7 @@ describe("owned console moderation navigation", () => {
       ]) : undefined,
     });
     await vi.waitFor(() => expect(host).toHaveTextContent("Signalement de recette"));
-    const paths = ["console", "console/listing-reports", photoQueue, "console/closures", "console/claims?account=" + owner.id];
+    const paths = ["console", "console/listing-reports", photoQueue, closureQueue, "console/claims?account=" + owner.id];
     await vi.waitFor(() => expect(reads()).toEqual(expect.arrayContaining(paths.map(path => api + path))));
     const refresh = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Actualiser");
     await vi.waitFor(() => expect(refresh()).toBeEnabled());
