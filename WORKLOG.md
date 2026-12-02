@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-dashboard-structured-hours | done, heures et historique testés | synchroniser le résumé des plages et garder 25 consultations visibles | préserver heures spéciales et comptes isolés
+
 2026-12-02 | Codex | codex/qmaps-claim-pending-attempt | done, reçus et contrôle média testés | préserver le brouillon avec un état générique et préparer la preuve photo liée à la release | distinguer CI et cible réelle
 
 2026-12-02 | Codex | codex/qmaps-admin-audit-pagination | done, pagination de lecture testée | éviter la coupure silencieuse du journal à 200 entrées | garder les filtres sans écrire ni changer les droits

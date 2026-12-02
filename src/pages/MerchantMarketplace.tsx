@@ -521,7 +521,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
       {/* ===== EDIT MODALS ===== */}
       {editBasic && <EditBasicInfoModal open={editBasic} onClose={() => setEditBasic(false)} business={business} onSaved={fetchBusiness} />}
       {editAddress && <EditAddressModal open={editAddress} onClose={() => setEditAddress(false)} business={business} onSaved={() => void fetchBusiness()} />}
-      {editHours && <EditHoursModal open={editHours} onClose={() => setEditHours(false)} business={business} onSaved={fetchBusiness} />}
+      {editHours && <EditHoursModal open={editHours} onClose={() => setEditHours(false)} business={business} onSaved={() => void fetchBusiness()} />}
       {editSpecialties && <EditSpecialtiesModal open={editSpecialties} onClose={() => setEditSpecialties(false)} business={business} onSaved={fetchBusiness} />}
       {editHistory && <EditHistoryModal open={editHistory} onClose={() => setEditHistory(false)} business={business} onSaved={fetchBusiness} />}
       {editCategories && <EditCategoryModal open={editCategories} onClose={() => setEditCategories(false)} business={business} onSaved={fetchBusiness} />}

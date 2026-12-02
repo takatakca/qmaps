@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
+import { verifyDirectoryPreferencesVisibility } from "./directory-preferences-visibility-live.mjs";
 import { verifyLegacyProfileDescription } from "./legacy-profile-description-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
@@ -101,3 +102,9 @@ await verifyAuthenticatedRouting(fixture, (address, options) => {
 }, log, "client");
 assert.equal(closed - previouslyClosed, 2 * origins.size, "Les six sessions du parcours client doivent être révoquées.");
 console.log("Read-only browser QA: two customers, scoped reads and six revoked sessions without fixture writes.");
+
+await verifyDirectoryPreferencesVisibility(localApi, ({ viewer, observer, prefix }, sql) => docker([
+  "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+  "-v", "ON_ERROR_STOP=1", "-v", "viewer=" + viewer, "-v", "observer=" + observer,
+  "-v", "prefix=" + prefix, "-f", "-",
+], sql));

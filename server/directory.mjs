@@ -288,18 +288,20 @@ export async function directoryResults(db, params, viewer) {
 }
 
 export async function directoryPreferences(db, userId) {
+  // Hidden listings must not take slots from the most recent visible visits.
   const { rows } = await db.query(`
     WITH recent AS (
-      SELECT business_id, viewed_at FROM public.qmaps_directory_preferences
-      WHERE user_id = $1 AND NOT dismissed AND viewed_at IS NOT NULL
-      ORDER BY viewed_at DESC, business_id LIMIT 25
+      SELECT b.id, b.city, p.viewed_at
+      FROM public.qmaps_directory_preferences p JOIN public.businesses b ON b.id = p.business_id
+      WHERE p.user_id = $1 AND NOT p.dismissed AND p.viewed_at IS NOT NULL AND ${visible}
+      ORDER BY p.viewed_at DESC, p.business_id LIMIT 25
     ), preferences AS (
-      SELECT b.id, b.city, false AS dismissed, ARRAY(
+      SELECT recent.id, recent.city, false AS dismissed, ARRAY(
         SELECT c.id FROM public.qmaps_effective_directory_categories bc
         JOIN public.categories c ON c.id = bc.category_id AND c.is_active
-        WHERE bc.business_id = b.id ORDER BY c.id
+        WHERE bc.business_id = recent.id ORDER BY c.id
       ) AS category_ids, recent.viewed_at
-      FROM recent JOIN public.businesses b ON b.id = recent.business_id WHERE ${visible}
+      FROM recent
       UNION ALL
       SELECT business_id, NULL, true, '{}'::uuid[], NULL::timestamptz
       FROM public.qmaps_directory_preferences WHERE user_id = $1 AND dismissed

@@ -8,21 +8,22 @@ import { useToast } from "@/hooks/use-toast";
 import { Save } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import EditAddressModal, { type MerchantAddress } from "./info/EditAddressModal";
+import EditHoursModal, { type MerchantWeeklyHours } from "./info/EditHoursModal";
 
 interface Props {
   business: Tables<"businesses">;
   onSaved: () => void;
-  onAddressSaved: (address: MerchantAddress) => void;
+  onDetailsSaved: (details: MerchantAddress | MerchantWeeklyHours) => void;
 }
 
-const MerchantEditForm = ({ business, onSaved, onAddressSaved }: Props) => {
+const MerchantEditForm = ({ business, onSaved, onDetailsSaved }: Props) => {
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState(business.name);
   const [desc, setDesc] = useState(business.description || "");
   const [phone, setPhone] = useState(business.phone || "");
   const [editingAddress, setEditingAddress] = useState(false);
-  const [hours, setHours] = useState(business.hours || "");
+  const [editingHours, setEditingHours] = useState(false);
   const [price, setPrice] = useState(business.price_level || 1);
   const active = useRef(false);
   useLayoutEffect(() => {
@@ -34,7 +35,7 @@ const MerchantEditForm = ({ business, onSaved, onAddressSaved }: Props) => {
     setSaving(true);
     const { error } = await supabase
       .from("businesses")
-      .update({ name, description: desc, phone, hours, price_level: price })
+      .update({ name, description: desc, phone, price_level: price })
       .eq("id", business.id);
 
     // A response for the previous selection must not refresh the new editor.
@@ -61,10 +62,20 @@ const MerchantEditForm = ({ business, onSaved, onAddressSaved }: Props) => {
         </Button>
         <EditAddressModal
           open={editingAddress} business={business} onClose={() => setEditingAddress(false)}
-          onSaved={(confirmed) => { if (active.current) onAddressSaved(confirmed); }}
+          onSaved={(confirmed) => { if (active.current) onDetailsSaved(confirmed); }}
         />
       </div>
-      <div><Label>Heures</Label><Input value={hours} onChange={e => setHours(e.target.value)} placeholder="9h - 17h" /></div>
+      <div className="space-y-1">
+        <p className="text-sm font-medium">Heures d’ouverture</p>
+        <p className="whitespace-pre-line text-sm">{business.hours || "Non renseignées"}</p>
+        <Button type="button" variant="outline" disabled={saving} onClick={() => setEditingHours(true)}>
+          Modifier les heures
+        </Button>
+        <EditHoursModal
+          open={editingHours} business={business} onClose={() => setEditingHours(false)}
+          onSaved={(confirmed) => { if (active.current) onDetailsSaved(confirmed); }}
+        />
+      </div>
       <div>
         <Label>Niveau de prix</Label>
         <div className="flex gap-2 mt-1">

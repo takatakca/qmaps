@@ -19,11 +19,13 @@ import {
 } from "@/lib/businessHours";
 import type { Tables } from "@/integrations/supabase/types";
 
+export type MerchantWeeklyHours = Pick<Tables<"businesses">, "id" | "hours_json" | "hours">;
+
 interface Props {
   open: boolean;
   onClose: () => void;
   business: Pick<Tables<"businesses">, "id" | "hours_json">;
-  onSaved: () => void;
+  onSaved: (hours: MerchantWeeklyHours) => void;
 }
 
 const EditHoursModal = ({ open, onClose, business, onSaved }: Props) => {
@@ -94,19 +96,21 @@ const EditHoursModal = ({ open, onClose, business, onSaved }: Props) => {
 
     setSaving(true);
     const text = summarizeWeeklyHours(week);
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("businesses")
       .update({ hours_json: toJson(week), hours: text })
       .eq("id", business.id)
-      .select("id")
+      .select("id,hours_json,hours")
       .single();
     setSaving(false);
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
+    const confirmed = parseWeeklyHours(data?.hours_json);
+    if (error || !data || data.id !== business.id || data.hours !== text || !confirmed ||
+      JSON.stringify(confirmed) !== JSON.stringify(parseWeeklyHours(week))) {
+      toast({ title: "Heures non confirmées", description: error?.message ?? "Votre saisie est conservée.", variant: "destructive" });
       return;
     }
     toast({ title: "Heures sauvegardées" });
-    onSaved();
+    onSaved(data);
     onClose();
   };
 

@@ -3,6 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MerchantDashboard from "@/pages/MerchantDashboard";
+import BusinessInfoTab from "@/components/business/BusinessInfoTab";
+import { isBusinessOpenNow } from "@/lib/searchFilters";
+import { formatDayHours } from "@/lib/businessHours";
 
 const fixtures = vi.hoisted(() => ({ read: vi.fn(), patch: vi.fn(), toast: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "qa-merchant" }, loading: false }) }));
@@ -84,8 +87,8 @@ async function changeName(text: string) {
   });
 }
 
-function patchFields({ name, description, phone, hours, price_level }: typeof second) {
-  return { name, description, phone, hours, price_level };
+function patchFields({ name, description, phone, price_level }: typeof second) {
+  return { name, description, phone, price_level };
 }
 
 describe("editing the selected merchant listing", () => {
@@ -96,8 +99,10 @@ describe("editing the selected merchant listing", () => {
     const shown = formValues();
     expect(host).toHaveTextContent(second.address);
     expect(host).not.toHaveTextContent(first.address);
+    expect(host).toHaveTextContent(second.hours);
+    expect(host).not.toHaveTextContent(first.hours);
     await act(async () => save()!.click());
-    expect(shown).toEqual([second.name, second.description, second.phone, second.hours]);
+    expect(shown).toEqual([second.name, second.description, second.phone]);
     expect(fixtures.patch).toHaveBeenCalledExactlyOnceWith("id", second.id, patchFields(second));
     expect(fixtures.read).toHaveBeenCalledWith("owner_user_id", "qa-merchant");
   });
@@ -149,6 +154,68 @@ describe("editing the selected merchant listing", () => {
     await act(async () => save()!.click());
     expect(fixtures.patch).toHaveBeenLastCalledWith("id", second.id, patchFields({ ...second, name: "Brouillon boutique Bravo" }));
     expect(stored.address).toBe(address);
+  });
+
+  it("met à jour l’horaire public du commerce choisi sans toucher au brouillon général ni aux heures spéciales", async () => {
+    const oldMonday = { closed: false, blocks: [{ open: "09:00", close: "17:00" }] };
+    const newMonday = { closed: false, blocks: [{ open: "12:00", close: "17:00" }] };
+    const special = { "2026-12-25": { closed: true, blocks: [] } };
+    const stored = { ...second, hours_json: { monday: oldMonday }, special_hours: special };
+    const mondayTen = new Date("2026-11-30T10:00:00-05:00");
+    fixtures.read.mockResolvedValue({ data: [first, stored], error: null });
+    fixtures.patch.mockImplementation((column: string, id: string, fields: Partial<typeof stored>) => {
+      expect([column, id]).toEqual(["id", second.id]);
+      Object.assign(stored, fields);
+      return { data: { id, hours: stored.hours, hours_json: stored.hours_json }, error: null };
+    });
+    const publicHost = document.body.appendChild(document.createElement("div"));
+    const publicRoot = createRoot(publicHost);
+    const renderPublic = () => act(async () => publicRoot.render(<BusinessInfoTab
+      hours={stored.hours} hoursJson={stored.hours_json} specialHours={stored.special_hours}
+      isOpen={isBusinessOpenNow(stored, mondayTen)} website={null} phone={null} address={stored.address}
+      city={stored.city} region="QC" postalCode={null} amenities={null} latitude={null} longitude={null}
+    />));
+    try {
+      await renderPublic();
+      expect(publicHost.querySelector("#business-hours")).toHaveTextContent("Ouvert maintenant");
+      expect(publicHost.querySelector("#business-hours")).toHaveTextContent(formatDayHours(oldMonday));
+
+      await open();
+      await switchToSecond();
+      await changeName("Brouillon du commerce Bravo");
+      const edit = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Modifier les heures")!;
+      await act(async () => edit.click());
+      expect(fixtures.patch).not.toHaveBeenCalled();
+      const dialog = document.body.querySelector('[role="dialog"]')!;
+      const monday = dialog.querySelector<HTMLInputElement>('input[aria-label="Ouverture Lundi, plage 1"]')!;
+      expect(monday).toHaveValue("09:00");
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(monday, "12:00");
+        monday.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const confirm = [...dialog.querySelectorAll("button")].find(button => button.textContent?.trim() === "Sauvegarder")!;
+      await act(async () => confirm.click());
+      expect(fixtures.patch).toHaveBeenCalledTimes(1);
+      expect(fixtures.patch.mock.calls[0][2]).toEqual({
+        hours: expect.stringContaining("Lundi: " + formatDayHours(newMonday)),
+        hours_json: expect.objectContaining({ monday: expect.objectContaining(newMonday) }),
+      });
+      expect(stored.special_hours).toEqual(special);
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+      expect(host).toHaveTextContent(stored.hours);
+      expect(nameField()).toHaveValue("Brouillon du commerce Bravo");
+      expect(fixtures.read).toHaveBeenCalledTimes(1);
+
+      await renderPublic();
+      expect(publicHost.querySelector("#business-hours")).toHaveTextContent("Fermé maintenant");
+      expect(publicHost.querySelector("#business-hours")).toHaveTextContent(formatDayHours(newMonday));
+      expect(publicHost.querySelector("#business-hours")).not.toHaveTextContent(formatDayHours(oldMonday));
+      await act(async () => save()!.click());
+      expect(fixtures.patch).toHaveBeenLastCalledWith("id", second.id, patchFields({ ...second, name: "Brouillon du commerce Bravo" }));
+    } finally {
+      act(() => publicRoot.unmount());
+      publicHost.remove();
+    }
   });
 
   it("does not let a late save for Alpha reload or clear the new draft for Bravo", async () => {
