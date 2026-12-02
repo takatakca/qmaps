@@ -22,7 +22,9 @@ const clientRoles = {
 const consoleStats = { api: "QMAPS", database: "PostgreSQL / PostGIS", places: 1, accounts: 2, media: 0 };
 const consoleRefusal = () => Response.json({ error: "Accès propriétaire requis" }, { status: 403 });
 
-function clientRequests(failRead = false, consoleReply: (origin: string) => Response = consoleRefusal) {
+type ClientList = "/me/directory-preferences" | "/me/bookmarks";
+function clientRequests(failRead = false, consoleReply: (origin: string) => Response = consoleRefusal,
+  clientListReply: (path: ClientList, origin: string) => unknown[] = () => []) {
   const opened = new Map<string, { origin: string; handle: keyof typeof clientRoles }>();
   const closed: string[] = [];
   const reads: string[] = [];
@@ -71,7 +73,7 @@ function clientRequests(failRead = false, consoleReply: (origin: string) => Resp
     if (path === "/me/directory-preferences" || path === "/me/bookmarks") {
       expect([...target.searchParams]).toEqual([["account", id]]);
       if (failRead) return Response.json({ error: "Lecture interrompue" }, { status: 503 });
-      return Response.json([]);
+      return Response.json(clientListReply(path, target.origin));
     }
     throw new Error("Unexpected read by a customer QA session");
   });
@@ -165,6 +167,36 @@ describe("QMAPS authenticated release verification", () => {
       ...Array.from({ length: 6 }, () => "POST /api/v1/browser/accounts/login"),
       ...Array.from({ length: 6 }, () => "POST /api/v1/browser/accounts/logout"),
     ]);
+  });
+
+  it("accepts real preference and bookmark row shapes, including a nullable city and empty category list", async () => {
+    const id = fixture().QMAPS_QA_PLACE_ID;
+    const category = "1e680001-0000-4000-8000-000000000001";
+    const { request, opened, closed } = clientRequests(false, consoleRefusal, path => path === "/me/bookmarks"
+      ? [{ id, name: "Commerce de recette", city: null }]
+      : [{ id, city: "Montréal", dismissed: false, category_ids: [category] },
+        { id: category, city: null, dismissed: true, category_ids: [] }]);
+    const report = vi.fn();
+    await verifyAuthenticatedRouting(clientFixture(), request, report, "client");
+    expect(report).toHaveBeenCalledTimes(3);
+    expect(opened.size).toBe(0);
+    expect(closed).toHaveLength(6);
+  });
+
+  it.each([
+    ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: "false", category_ids: [] }]],
+    ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: true, category_ids: ["invalid"] }]],
+    ["/me/bookmarks", [null]],
+    ["/me/bookmarks", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: "Montréal" }]],
+  ] as const)("does not certify an incompatible %s row and still closes every session", async (brokenPath, brokenData) => {
+    const { request, opened, closed } = clientRequests(false, consoleRefusal, (path, origin) =>
+      path === brokenPath && origin === clientOrigins[2] ? [...brokenData] : []);
+    const report = vi.fn();
+    await expect(verifyAuthenticatedRouting(clientFixture(), request, report, "client"))
+      .rejects.toThrow(`liste inattendue (${brokenPath})`);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(opened.size).toBe(0);
+    expect(closed).toHaveLength(6);
   });
 
   it("still closes every issued customer session on a failed preferences read", async () => {

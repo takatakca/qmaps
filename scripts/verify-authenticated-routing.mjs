@@ -10,6 +10,12 @@ const scopes = {
 const preferences = "/me/directory-preferences";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+const isUuid = value => typeof value === "string" && value.length === 36 && uuid.test(value);
+const isCity = value => value === null || typeof value === "string";
+const isPreference = row => isUuid(row?.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
+  Array.isArray(row.category_ids) && row.category_ids.every(isUuid);
+const isBookmark = row => isUuid(row?.id) && typeof row.name === "string" && isCity(row.city);
+
 function must(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -98,9 +104,10 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
 
   const get = async (session, path, status = 200) =>
     json(await call(session.origin, path, status, { cookie: session.cookie }));
-  const list = async (session, path) => {
+  const list = async (session, path, acceptsRow) => {
     const data = await get(session, path);
-    must(Array.isArray(data), `${session.origin} — liste inattendue (${path}).`);
+    must(Array.isArray(data) && (!acceptsRow || data.every(acceptsRow)),
+      `${session.origin} — liste inattendue (${path.split("?", 1)[0]}).`);
     return data;
   };
   const verifyConsoleRefusal = async session => {
@@ -147,8 +154,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       if (scope === "client") {
         for (const session of [client, current.OBSERVER]) {
           const account = new URLSearchParams({ account: session.id });
-          await list(session, preferences + "?" + account);
-          await list(session, "/me/bookmarks?" + account);
+          await list(session, preferences + "?" + account, isPreference);
+          await list(session, "/me/bookmarks?" + account, isBookmark);
           await verifyConsoleRefusal(session);
         }
       } else if (client) {

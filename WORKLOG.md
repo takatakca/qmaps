@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-client-read-shapes | done, réponses de lecture testées | refuser les favoris et préférences client incompatibles | accepter les listes vides et clore toutes les sessions
+
 2026-12-02 | Codex | codex/qmaps-sandbox-receipt-subscription | done, lecture de preuve testée | exiger l’abonnement du même événement Sandbox | ne pas confondre un forfait ancien avec le nouveau Checkout
 
 2026-12-02 | Codex | codex/qmaps-merchant-service-selection | done, lectures et actions isolées | empêcher une réponse tardive d’afficher les réglages d’une autre fiche | garder les suppressions sous le même commerce

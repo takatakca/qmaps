@@ -18,6 +18,8 @@ node scripts/verify-authenticated-routing.mjs --live-qa --merchant-only
 node scripts/verify-authenticated-routing.mjs --live-qa --admin-only
 ```
 
+Le mode client accepte les listes vides et vérifie le format des préférences et favoris retournés. Il n’ajoute ni ne modifie de données pour remplir les listes.
+
 Un refus de console est confirmé uniquement par le `403` JSON de QMAPS. Une page `403` intermédiaire ne prouve pas que l’application refuse ce rôle.
 
 Le mode doit être explicite. `--live-qa` sans mode n’ouvre aucune session. Utiliser seulement les comptes de recette identifiés `qa-…` et autorisés. Ne jamais mettre mots de passe, jetons, cookies ou corps de réponse dans le suivi. Consigner les domaines, le SHA de l’API et le résultat. Une lecture réussie n’est pas une preuve d’écriture, d’inscription, de revendication, de modération ou de paiement.
