@@ -12,7 +12,9 @@ export default function DirectoryBookmark({ id, className }: { id: string; class
   const { toast } = useToast();
   const lock = useRef(false);
   const [verifying, setVerifying] = useState(false);
-  const account = useDirectoryAccount();
+  const account = useDirectoryAccount({ revalidateOnFocus: true });
+  const checkingAccount = account.isPending || account.fetchStatus !== "idle";
+  const confirmedAccount = account.isSuccess && !checkingAccount;
   const key = ["qmaps-public-bookmarks", account.data] as const;
   const saved = useQuery({
     queryKey: key,
@@ -23,11 +25,16 @@ export default function DirectoryBookmark({ id, className }: { id: string; class
       }
       return places;
     },
-    enabled: !!account.data,
+    enabled: confirmedAccount && !!account.data,
+    // The identity observer must finish before a focus refresh can read favourites.
+    refetchOnWindowFocus: false,
     retry: false,
-    staleTime: 15000,
+    // Keep the shared list warm across cards, but not across a newer identity
+    // receipt. A manual post-identity verification can satisfy either path.
+    staleTime: query => query.state.dataUpdatedAt >= account.dataUpdatedAt ? 15000 : 0,
   });
-  const selected = saved.data?.some(place => place.id === id) ?? false;
+  const checking = checkingAccount || (confirmedAccount && !!account.data && (saved.isPending || saved.fetchStatus !== "idle"));
+  const selected = confirmedAccount && !checking && saved.isSuccess && saved.data.some(place => place.id === id);
   const write = useMutation({
     mutationFn: async ({ expectedAccount, remove }: { expectedAccount: string; remove: boolean }) => {
       const current = await currentDirectoryAccount();
@@ -57,15 +64,15 @@ export default function DirectoryBookmark({ id, className }: { id: string; class
     onSettled: () => { lock.current = false; },
   });
   const needsVerification = write.isError && write.variables?.expectedAccount === account.data;
-  const failed = account.isError || saved.isError;
+  const failed = account.isError || (confirmedAccount && saved.isError);
   async function verifyModification(expectedAccount: string) {
     if (lock.current) return;
     lock.current = true;
     setVerifying(true);
     try {
-      const refreshed = await account.refetch();
+      const refreshed = await account.refetch({ cancelRefetch: false });
       if (!refreshed.isSuccess || refreshed.data !== expectedAccount || cache.getQueryData(directoryAccountKey) !== expectedAccount) return;
-      const currentBookmarks = await saved.refetch();
+      const currentBookmarks = await saved.refetch({ cancelRefetch: false });
       if (currentBookmarks.isSuccess && cache.getQueryData(directoryAccountKey) === expectedAccount) write.reset();
     } finally {
       lock.current = false;
@@ -73,11 +80,11 @@ export default function DirectoryBookmark({ id, className }: { id: string; class
     }
   }
   return <button type="button" className={className}
-    aria-label={needsVerification ? "Vérifier les favoris" : failed ? "Recharger les favoris" : selected ? "Retirer des favoris" : "Enregistrer"}
+    aria-label={checking ? "Vérification des favoris…" : needsVerification ? "Vérifier les favoris" : failed ? "Recharger les favoris" : selected ? "Retirer des favoris" : "Enregistrer"}
     title={needsVerification ? "Vérifier les favoris" : undefined}
     aria-pressed={selected}
-    aria-busy={verifying || undefined}
-    disabled={account.isPending || (!!account.data && saved.isPending) || write.isPending || verifying}
+    aria-busy={checking || verifying || undefined}
+    disabled={checking || write.isPending || verifying}
     onClick={event => {
       event.stopPropagation();
       if (needsVerification && account.data) { void verifyModification(account.data); return; }

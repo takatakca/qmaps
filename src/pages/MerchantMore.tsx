@@ -154,7 +154,7 @@ const MerchantMore = () => {
 
         {/* APP INFO */}
         <Section title="Infos de l'application">
-          <MenuItem icon={MapPin} label="Ajouter des emplacements" onClick={() => navigate("/merchant/business-info")} />
+          <MenuItem icon={MapPin} label="Ajouter des emplacements" onClick={() => navigate("/add-business")} />
           <MenuItem icon={CreditCard} label="Facturation" onClick={() => navigate("/merchant/billing")} />
           <MenuItem icon={Bell} label="Paramètres de notification" onClick={() => navigate("/merchant/notifications")} />
           <MenuItem icon={ShieldCheck} label="Paramètres de sécurité" onClick={() => navigate("/settings")} />
