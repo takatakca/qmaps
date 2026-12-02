@@ -39,6 +39,7 @@ const placeRoute = new RegExp(
     ")(?:/(bookmark|guest-settings|waitlist|photos|posts|reviews|report|block-publisher))?$",
   "i",
 );
+const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
 const consoleClaimRoute = new RegExp(
@@ -344,6 +345,8 @@ async function route(req, res) {
     if (method !== "GET") requireUser(id);
     checkExpectedAccount(url.searchParams, id);
   }
+  const ownerReply = ownerReplyRoute.exec(path);
+  if (ownerReply && method === "PUT") checkExpectedAccount(url.searchParams, requireUser(id));
   const keyedPlaceCreation = path === "/v1/me/place-creations" && method === "POST";
   if (keyedPlaceCreation) checkExpectedAccount(url.searchParams, requireUser(id));
   const publishing =
@@ -657,10 +660,6 @@ async function route(req, res) {
       ).rows,
     );
   }
-  const ownerReply = new RegExp(
-    "^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$",
-    "i",
-  ).exec(path);
   if (ownerReply && method === "PUT") {
     requireUser(id);
     const message = field(await body(req), "body", 2000);

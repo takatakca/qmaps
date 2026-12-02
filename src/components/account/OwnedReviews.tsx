@@ -33,6 +33,7 @@ function reviewReceipt(value: unknown, expectedId?: string) {
     (expectedId === undefined || value.id === expectedId);
 }
 const unconfirmed = "La modification de l’avis n’a pas été confirmée.";
+type ReplyAttempt = { id: string; body: string };
 const changedReviewAccount = (error: unknown) => error instanceof QmapsRequestError &&
   error.status === 409 && error.message === "Session modifiée";
 
@@ -56,26 +57,52 @@ function ScopedReviews({
   publicCredentials,
 }: OwnedReviewsProps) {
   const path = "places/" + place + "/reviews";
-  const customer = !readOnly && !owner;
-  const customerPath = `${path}?${new URLSearchParams({ account: viewer })}`;
+  const scopedEdit = !readOnly;
+  const account = new URLSearchParams({ account: viewer });
+  const scopedPath = `${path}?${account}`;
   const preview = readOnly && !owner ? publicCredentials : undefined;
   const reviews = useQuery({
-    queryKey: ["qmaps-owned-reviews", place, viewer, customer ? "customer" : preview ?? "default"],
+    queryKey: ["qmaps-owned-reviews", place, viewer, scopedEdit ? (owner ? "merchant" : "customer") : preview ?? "default"],
     queryFn: async ({ signal }) => readReviewList(preview
       ? await loadPublicPlaceSection<unknown>(place, "reviews", preview, signal)
-      : await ownedApi<unknown>(customer ? customerPath : path, "GET", undefined, signal)),
+      : await ownedApi<unknown>(scopedEdit ? scopedPath : path, "GET", undefined, signal)),
     retry: false,
   });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [needsRead, setNeedsRead] = useState(false);
+  const [pendingReply, setPendingReply] = useState<ReplyAttempt | null>(null);
   const [sessionChanged, setSessionChanged] = useState(false);
   const sending = useRef(false);
   const mine = reviews.data?.find((review) => review.mine);
-  const scopeReadRefused = customer && changedReviewAccount(reviews.error);
+  const scopeReadRefused = scopedEdit && changedReviewAccount(reviews.error);
   const scopeBlocked = sessionChanged || scopeReadRefused;
-  const actionsDisabled = busy || scopeBlocked || needsRead || !reviews.isSuccess || reviews.fetchStatus !== "idle";
+  const actionsDisabled = busy || scopeBlocked || needsRead || pendingReply !== null || !reviews.isSuccess || reviews.fetchStatus !== "idle";
+  async function checkReply(attempt: ReplyAttempt) {
+    setPendingReply(attempt);
+    const result = await reviews.refetch({ throwOnError: false });
+    if (changedReviewAccount(result.error)) {
+      setSessionChanged(true);
+      setMessage("Session modifiée");
+      return;
+    }
+    const matchingSubject = result.isSuccess ? result.data.filter(review => review.id === attempt.id) : [];
+    if (matchingSubject.length !== 1) {
+      setMessage("Impossible de vérifier si votre réponse a été publiée.");
+      return;
+    }
+    setPendingReply(null);
+    setMessage(matchingSubject[0].owner_reply === attempt.body ? "Réponse publiée" : unconfirmed);
+  }
   async function refreshReviews() {
+    if (sending.current || scopeBlocked) return;
+    if (pendingReply) {
+      sending.current = true;
+      setBusy(true);
+      try { await checkReply(pendingReply); }
+      finally { sending.current = false; setBusy(false); }
+      return;
+    }
     const result = await reviews.refetch({ throwOnError: false });
     if (result.isSuccess) setNeedsRead(false);
   }
@@ -83,7 +110,7 @@ function ScopedReviews({
     setMessage(unconfirmed);
     setNeedsRead(true);
   }
-  async function save(action: () => Promise<unknown>, confirmed: (receipt: unknown) => boolean, success: string) {
+  async function save(action: () => Promise<unknown>, confirmed: (receipt: unknown) => boolean, success: string, reply?: ReplyAttempt) {
     if (readOnly || sending.current || actionsDisabled) return;
     sending.current = true;
     setBusy(true);
@@ -91,16 +118,19 @@ function ScopedReviews({
     try {
       const receipt = await action();
       if (!confirmed(receipt)) {
-        markUnconfirmed();
+        if (reply) await checkReply(reply);
+        else markUnconfirmed();
         return;
       }
       setMessage(success);
       // A failed follow-up read must not make an accepted write look unsuccessful.
       await reviews.refetch({ throwOnError: false });
     } catch (error) {
-      if (customer && changedReviewAccount(error)) {
+      if (scopedEdit && changedReviewAccount(error)) {
         setSessionChanged(true);
         setMessage("Session modifiée");
+      } else if (reply && (!(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500)) {
+        await checkReply(reply);
       } else if (error instanceof SyntaxError) markUnconfirmed();
       else setMessage(error instanceof Error ? error.message : "Action impossible");
     } finally {
@@ -116,7 +146,7 @@ function ScopedReviews({
     <section className="space-y-4">
       <h3 className="text-xl font-semibold">Avis de la communauté</h3>
       {reviews.isPending && <p role="status">Chargement des avis…</p>}
-      {(reviews.isError || needsRead) && (
+      {(reviews.isError || needsRead || pendingReply !== null) && (
         <div className="space-y-2">
           {reviews.isError && <p role="alert">{scopeReadRefused ? "Session modifiée" :
             (reviews.data ? "Impossible d’actualiser les avis." : "Impossible de charger les avis.")}</p>}
@@ -145,13 +175,12 @@ function ScopedReviews({
                 <form
                   className="space-y-2"
                   onSubmit={(e) => {
-                    const data = values(e);
+                    const draft = values(e).get("reply");
+                    if (typeof draft !== "string") return;
+                    const reply = { id: review.id, body: draft.trim() };
                     void save(
-                      () =>
-                        ownedApi(path + "/" + review.id + "/reply", "PUT", {
-                          body: data.get("reply"),
-                        }),
-                      noContentReceipt, "Réponse publiée",
+                      () => ownedApi(`${path}/${encodeURIComponent(review.id)}/reply?${account}`, "PUT", { body: reply.body }),
+                      noContentReceipt, "Réponse publiée", reply,
                     );
                   }}
                 >
@@ -180,7 +209,7 @@ function ScopedReviews({
                 const data = values(e);
                 void save(
                   () =>
-                      ownedApi(customerPath, "PUT", {
+                      ownedApi(scopedPath, "PUT", {
                       rating: Number(data.get("rating")),
                       body: data.get("review"),
                     }),
@@ -226,7 +255,7 @@ function ScopedReviews({
                   type="button"
                   variant="outline"
                   onClick={() =>
-                    void save(() => ownedApi(customerPath, "DELETE"), noContentReceipt, "Avis retiré")
+                    void save(() => ownedApi(scopedPath, "DELETE"), noContentReceipt, "Avis retiré")
                   }
                 >
                   Retirer mon avis

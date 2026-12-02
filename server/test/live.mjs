@@ -329,13 +329,12 @@ await request(
   { body: "Réponse" },
   403,
 );
-await request(
-  reviewsPath + "/" + review.id + "/reply",
-  "PUT",
-  owner.token,
-  { body: "Merci de votre visite" },
-  204,
-);
+const ownerReplyPath = reviewsPath + "/" + review.id + "/reply?account=";
+const mismatchedOwnerReply = await request(ownerReplyPath + customer.user_id, "PUT", owner.token,
+  { body: "Réponse à ne pas publier" }, 409);
+assert.deepEqual(mismatchedOwnerReply, { error: "Session modifiée" });
+assert.equal((await request(reviewsPath))[0].owner_reply, null);
+await request(ownerReplyPath + owner.user_id, "PUT", owner.token, { body: "Merci de votre visite" }, 204);
 assert.equal(
   (await request(reviewsPath))[0].owner_reply,
   "Merci de votre visite",
