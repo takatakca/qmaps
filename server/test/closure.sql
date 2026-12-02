@@ -51,9 +51,18 @@ begin
   update public.reports set reporter_user_id=gen_random_uuid() where id=flag;
   if not public.qmaps_start_closure(merchant_case) or not public.qmaps_start_closure(case_id) then raise exception 'Cases not claimed'; end if;
   if public.qmaps_finish_closure(merchant_case) <> 'review_required' then raise exception 'Merchant data not held'; end if;
+  -- A removed listing keeps a tombstone against replay, but the account’s
+  -- verified erasure must remove that receipt without manual action.
+  insert into qmaps_private.place_creation_requests(user_id,request_id,payload_hash,name,city)
+    values (client_id,gen_random_uuid(),repeat('a',64),'Fiche anciennement créée','Laval');
+  if has_table_privilege('authenticated','qmaps_private.place_creation_requests','SELECT')
+     or has_table_privilege('anon','qmaps_private.place_creation_requests','SELECT') then
+    raise exception 'Creation receipts must remain private to the gateway';
+  end if;
   if public.qmaps_finish_closure(case_id) <> 'completed' or public.qmaps_finish_closure(case_id) <> 'completed' then raise exception 'Close or retry failed'; end if;
   if exists(select 1 from auth.users where id=client_id) or exists(select 1 from qmaps_private.accounts where user_id=client_id)
      or exists(select 1 from qmaps_private.sessions where user_id=client_id) or exists(select 1 from public.profiles where id=client_id)
+     or exists(select 1 from qmaps_private.place_creation_requests where user_id=client_id)
      then raise exception 'Identity or access survived deletion'; end if;
   if not exists(select 1 from public.account_deletion_requests where id=case_id and status='completed') or
     (select count(*) from public.account_deletion_request_events where request_id=case_id) <> 3 then raise exception 'Missing audit history'; end if;

@@ -8,6 +8,7 @@ import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
 import { ClaimQueue, OwnedClaim, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
+import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink";
 import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
@@ -230,7 +231,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     [selected, setSelected] = useState<QmapsPlace | null>(initialPlace);
   const [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
-  const [creationReceipt, setCreationReceipt] = useState<{ id: string | null } | null>(null);
+  const [creationReceipt, setCreationReceipt] = useState<string | null>(null);
   const [feedbackByListing, setFeedbackByListing] = useContext(PostFeedbackContext)!;
   function setPostFeedback(key: string, feedback: PostFeedback | null) {
     setFeedbackByListing(previous => ({ ...previous, [key]: feedback }));
@@ -238,7 +239,6 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const postSubmission = useRef(false);
   const [postAttempts, setPostAttempts] = useState<Record<string, PostAttempt | null>>({});
   const [postReview, setPostReview] = useState<{ requestId: string; mode: "checked" | "matching" | "resumed" } | null>(null);
-  const placeSubmission = useRef(false);
   const [bookmarkPending, setBookmarkPending] = useState(false);
   const bookmarkSubmission = useRef(false);
   const selectionRevision = useRef(0);
@@ -266,20 +266,6 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     setSelected(null);
     setNote("");
   };
-  async function act(task: () => Promise<unknown>, message: string) {
-    setBusy(true);
-    setNote("");
-    try {
-      await task();
-      setNote(message);
-      await list.refetch();
-      if (selected) await posts.refetch();
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : "Action impossible");
-    } finally {
-      setBusy(false);
-    }
-  }
   async function changeBookmark(place: QmapsPlace) {
     if (bookmarkSubmission.current) return;
     bookmarkSubmission.current = true;
@@ -638,63 +624,12 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               <Button>Rechercher</Button>
             </form>
           )}
-          {tab === "merchant" && (
-            <details className="rounded-lg border p-4">
-              <summary className="cursor-pointer font-semibold">
-                Créer ma fiche
-              </summary>
-              <form
-                className="mt-4 space-y-2"
-                aria-busy={busy}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (busy || placeSubmission.current) return;
-                  const el = e.currentTarget;
-                  const d = new FormData(el);
-                  placeSubmission.current = true;
-                  void act(async () => {
-                    // The form may have outlived the session in this tab.
-                    // A fresh /me check also works with older QMAPS APIs.
-                    const account = await currentDirectoryAccount();
-                    if (account === null) throw new QmapsRequestError(401,
-                      "Votre session QMAPS a expiré. Reconnectez-vous avant de réessayer. Votre saisie est conservée.");
-                    if (account !== user.id) throw new QmapsRequestError(409,
-                      "La session QMAPS a changé. Retrouvez le compte initial avant de réessayer. Votre saisie est conservée.");
-                    const created = await ownedApi<{ id?: unknown }>("places", "POST", {
-                      name: d.get("name"),
-                      city: d.get("city"),
-                      address: d.get("address"),
-                    });
-                    setCreationReceipt({ id: nativePlaceId(created?.id) });
-                    el.reset();
-                  }, "Fiche créée").finally(() => { placeSubmission.current = false; });
-                }}
-              >
-                {[
-                  ["name", "Nom du commerce"],
-                  ["city", "Ville"],
-                  ["address", "Adresse"],
-                ].map(([key, title]) => (
-                  <div key={key}>
-                    <Label htmlFor={"place-" + key}>{title}</Label>
-                    <Input
-                      name={key}
-                      id={"place-" + key}
-                      required
-                      maxLength={key === "address" ? 250 : 100}
-                      disabled={busy}
-                    />
-                  </div>
-                ))}
-                <Button disabled={busy}>Créer ma fiche</Button>
-              </form>
-            </details>
-          )}
-          {tab === "merchant" && creationReceipt && (creationReceipt.id ? (
-            <Button asChild variant="outline">
-              <Link to={ownedListingManageUrl(creationReceipt.id)}>Gérer la fiche créée</Link>
-            </Button>
-          ) : <p>Le lien de gestion n’a pas été confirmé. Rechargez vos commerces avant de créer une autre fiche.</p>)}
+          {tab === "merchant" && <OwnedPlaceCreation key={user.id} account={user.id} disabled={busy}
+            refresh={async () => (await list.refetch()).isSuccess}
+            onCreated={id => { setCreationReceipt(id); void list.refetch(); }} />}
+          {tab === "merchant" && creationReceipt && <Button asChild variant="outline">
+            <Link to={ownedListingManageUrl(creationReceipt)}>Gérer la fiche créée</Link>
+          </Button>}
           {list.isPending ? (
             <p>Chargement…</p>
           ) : list.isError ? (
@@ -729,7 +664,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               Recharger les favoris
             </Button>
           )}
-          {tab === "merchant" && (list.isError || (creationReceipt && !creationReceipt.id)) && (
+          {tab === "merchant" && list.isError && (
             <Button type="button" variant="outline" disabled={busy || list.isFetching} onClick={() => void list.refetch()}>
               Réessayer de charger mes commerces
             </Button>

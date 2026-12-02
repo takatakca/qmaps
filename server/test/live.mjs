@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { verifyDirectoryPreferenceReconnect } from "./directory-preferences-reconnect-live.mjs";
+import { verifyPlaceCreationReceipt } from "./place-creation-receipt-live.mjs";
 const api = (process.env.QMAPS_TEST_ORIGIN || "http://127.0.0.1:3102").replace(
   /\/$/,
   "",
@@ -649,3 +650,5 @@ console.log(
 await verifyDirectoryPreferenceReconnect(api, {
   handle: browserHandle, password, first: bistro.id, second: place.id, categoryId: restaurant.id,
 });
+
+await verifyPlaceCreationReceipt(request);
