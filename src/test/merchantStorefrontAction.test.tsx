@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StorefrontActionCard from "@/components/merchant/StorefrontActionCard";
 import MerchantMarketplace from "@/pages/MerchantMarketplace";
+import MerchantCTA from "@/pages/MerchantCTA";
 import { merchantContentKey } from "@/lib/businessContent";
 import { getSavedMerchantBusinessId, saveMerchantBusinessId } from "@/lib/merchantSelection";
 
@@ -23,11 +24,13 @@ const shop = {
   id: "shop-a", owner_user_id: "owner", name: "Mon premier commerce", city: "Laval",
   address: "Rue de recette", avg_rating: 0, reviews_count: 0, is_active: true,
 };
+const secondShop = { ...shop, id: "shop-b", name: "Commerce de vitrine" };
 const savedAction = {
-  business_id: "shop-b", title: "Voir le catalogue", body: "Les nouveautés sont en ligne.",
+  id: "action-b", kind: "action", business_id: "shop-b", title: "Voir le catalogue", body: "Les nouveautés sont en ligne.",
   link_url: "https://example.ca/catalogue", is_published: true,
 };
 let actions: (typeof savedAction)[];
+let businesses: (typeof shop)[];
 let denied: boolean;
 let host: HTMLDivElement;
 let root: Root;
@@ -40,7 +43,9 @@ beforeEach(() => {
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   actions = [{ ...savedAction }];
+  businesses = [shop, secondShop];
   denied = false;
+  mock.user = { id: "owner" };
   mock.fetch.mockReset().mockImplementation(async (raw: string, init: RequestInit) => {
     const url = new URL(raw);
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
@@ -48,8 +53,9 @@ beforeEach(() => {
     });
     if (init.method !== "GET") throw new Error("Écriture inattendue dans une recette de vitrine");
     if (url.pathname.endsWith("/businesses")) {
-      expect(url.searchParams.get("owner_user_id")).toBe("eq.owner");
-      return json([shop, { ...shop, id: "shop-b", name: "Commerce de vitrine" }]);
+      expect(url.searchParams.get("owner_user_id")).toBe("eq." + mock.user.id);
+      const id = url.searchParams.get("id");
+      return json(businesses.filter(row => row.owner_user_id === mock.user.id && (!id || id === "eq." + row.id)));
     }
     if (url.pathname.endsWith("/business_categories")) return json([]);
     if (url.pathname.endsWith("/business_content")) {
@@ -69,13 +75,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function open(page: ReactNode) {
+async function open(page: ReactNode, entry = "/merchant/marketplace") {
   await act(async () => root.render(
-    <MemoryRouter initialEntries={["/merchant/marketplace"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <QueryClientProvider client={cache}>
         <Routes>
           <Route path="/merchant/marketplace" element={page} />
-          <Route path="/merchant/cta" element={<p>Éditeur du bouton</p>} />
+          <Route path="/merchant/cta" element={<MerchantCTA />} />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -84,6 +90,11 @@ async function open(page: ReactNode) {
 
 const card = () => host.querySelector('[aria-label="Appel à l’action"]');
 const publicLink = () => card()?.querySelector('a[href^="/business/"]');
+const manageControl = () => [...(card()?.querySelectorAll("button,a") ?? [])]
+  .find(control => control.textContent?.trim() === "Gérer le bouton") as HTMLButtonElement | undefined;
+const manage = () => act(async () => manageControl()?.click());
+const businessReads = () => mock.fetch.mock.calls.map(([raw]) => new URL(raw)).filter(url => url.pathname.endsWith("/businesses"));
+const actionReads = () => mock.fetch.mock.calls.map(([raw]) => new URL(raw)).filter(url => url.pathname.endsWith("/business_content"));
 async function show(text: string) {
   for (let attempt = 0; attempt < 100 && !card()?.textContent?.includes(text); attempt++) {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
@@ -93,7 +104,7 @@ async function show(text: string) {
 
 describe("Appel à l’action de la vitrine", () => {
   it("affiche le bouton réel du commerce sélectionné et ouvre l’éditeur sur ce même commerce", async () => {
-    actions.push({ ...savedAction, business_id: "shop-a", title: "Autre catalogue" });
+    actions.push({ ...savedAction, id: "action-a", business_id: "shop-a", title: "Autre catalogue" });
     saveMerchantBusinessId("owner", "shop-b");
     await open(<MerchantMarketplace />);
     await show("Voir le catalogue");
@@ -104,9 +115,56 @@ describe("Appel à l’action de la vitrine", () => {
     expect(publicLink()).toHaveAttribute("href", "/business/shop-b");
 
     saveMerchantBusinessId("owner", "shop-a");
-    await act(async () => card()?.querySelector<HTMLAnchorElement>('a[href="/merchant/cta"]')?.click());
-    expect(host).toHaveTextContent("Éditeur du bouton");
+    expect(manageControl()?.tagName).toBe("BUTTON");
+    expect(manageControl()).toHaveAttribute("type", "button");
+    await manage();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Commerce · Commerce de vitrine"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Voir le catalogue"));
+    expect(host).not.toHaveTextContent("Autre catalogue");
+    expect(getSavedMerchantBusinessId("owner")).toBe("shop-a");
+    expect(businessReads().at(-1)?.searchParams.get("id")).toBe("eq.shop-b");
+    expect(host.querySelector("select")).toBeNull();
+  });
+
+  it("ne remplace pas la fiche ciblée par un autre commerce si le droit de gérer la première disparaît", async () => {
+    saveMerchantBusinessId("owner", "shop-b");
+    await open(<MerchantMarketplace />);
+    await show("Voir le catalogue");
+    businesses = [shop];
+    await manage();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’est plus disponible."));
+    expect(host).not.toHaveTextContent(shop.name);
+    expect(host).not.toHaveTextContent("Créer le bouton");
+    expect(businessReads().at(-1)?.searchParams.get("id")).toBe("eq.shop-b");
+    expect(actionReads().map(url => url.searchParams.get("business_id"))).toEqual(["eq.shop-b"]);
+    expect(mock.fetch.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
+  });
+
+  it("ne transmet pas le contexte de vitrine d’un compte précédent au nouvel éditeur", async () => {
+    saveMerchantBusinessId("owner", "shop-b");
+    await open(<MerchantMarketplace />);
+    await show("Voir le catalogue");
+    const reads = businessReads().length;
+    mock.user = { id: "nouveau-compte" };
+    businesses = [{ ...shop, owner_user_id: mock.user.id }];
+    await manage();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’est plus disponible."));
+    expect(businessReads()).toHaveLength(reads);
+    expect(actionReads()).toHaveLength(1);
+    expect(host).not.toHaveTextContent("Créer le bouton");
+  });
+
+  it("garde le choix de commerces dans l’éditeur ouvert par sa route directe", async () => {
+    await open(<p>Vitrine hors parcours</p>, "/merchant/cta");
+    await vi.waitFor(() => expect(host.querySelector("select")).toHaveValue("shop-a"));
+    const select = host.querySelector("select")!;
+    await act(async () => {
+      select.value = "shop-b";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Voir le catalogue"));
     expect(getSavedMerchantBusinessId("owner")).toBe("shop-b");
+    expect(businessReads().at(-1)?.searchParams.get("id")).toBeNull();
   });
 
   it.each([
