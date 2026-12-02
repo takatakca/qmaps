@@ -205,7 +205,7 @@ export async function verifyApiRelease(expectedSha, request = fetch) {
   }));
 }
 
-async function runCli(args) {
+export async function runCli(args, request = fetch) {
   let pages = false;
   let sha;
   let claimPlace;
@@ -227,20 +227,27 @@ async function runCli(args) {
     if (sha === undefined) throw new TypeError("La vérification des médias exige --api-sha.");
     requireMediaIds(mediaPlace, mediaPhoto);
   }
-  return (await Promise.all([
-    verifyLiveRouting(),
-    pages ? verifyDirectoryPages() : [],
-    sha === undefined ? [] : verifyApiRelease(sha),
-    claimPlace === undefined ? [] : verifyClaimRouting(claimPlace),
-    media ? verifyPublicMedia(mediaPlace, mediaPhoto) : [],
+  const readRelease = async phase => (await verifyApiRelease(sha, request))
+    .map(result => ({ ...result, phase }));
+  // A manifest fetched alongside the route probes can still show the previous
+  // replica even if the release changed during the observations.
+  const before = sha === undefined ? [] : await readRelease("avant les contrôles");
+  const routes = (await Promise.all([
+    verifyLiveRouting(request),
+    pages ? verifyDirectoryPages(request) : [],
+    claimPlace === undefined ? [] : verifyClaimRouting(claimPlace, request),
+    media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
   ])).flat();
+  const after = sha === undefined ? [] : await readRelease("après les contrôles");
+  return [...before, ...routes, ...after];
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const results = await runCli(process.argv.slice(2));
-    for (const { url, error } of results) {
-      console.log(error ? `ÉCHEC ${url} — ${error}` : `OK ${url}`);
+    for (const { url, error, phase } of results) {
+      const label = phase ? `${url} (${phase})` : url;
+      console.log(error ? `ÉCHEC ${label} — ${error}` : `OK ${label}`);
     }
     if (results.some(result => result.error)) process.exitCode = 1;
   } catch (error) {
