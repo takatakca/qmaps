@@ -59,14 +59,19 @@ export async function ownerWaitlist(db, place, viewer, [afterTime, afterId]) {
   return { requests: requests.slice(0, pageSize), nextCursor };
 }
 
+export async function ownerWaitlistStatus(db, place, viewer, request) {
+  const { rows: [row] } = await db.query(
+    `SELECT r.id,r.status FROM public.guest_requests r, public.businesses b WHERE ${requestScope}`,
+    [place, viewer, request],
+  );
+  if (!row) throw new ApiError(404, "Demande de liste d’attente introuvable");
+  return row;
+}
+
 export async function decideWaitlist(db, place, viewer, request, { from, to }) {
   const params = [place, viewer, request];
-  const current = await db.query(
-    `SELECT r.status FROM public.guest_requests r, public.businesses b WHERE ${requestScope}`,
-    params,
-  );
-  if (!current.rowCount) throw new ApiError(404, "Demande de liste d’attente introuvable");
-  if (current.rows[0].status !== from) throw new ApiError(409, "La demande a déjà changé");
+  const current = await ownerWaitlistStatus(db, place, viewer, request);
+  if (current.status !== from) throw new ApiError(409, "La demande a déjà changé");
   const updated = await db.query(
     `UPDATE public.guest_requests r SET status=$5 FROM public.businesses b
      WHERE ${requestScope} AND r.status=$4 RETURNING r.id,r.status`,

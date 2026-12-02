@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-waitlist-decision-state | done, résultat exact et droits testés | lire l’état d’une demande de file sortie du catalogue actif | ne pas rejouer la décision ni attribuer son résultat
+
 2026-12-02 | Codex | codex/qmaps-checkout-attempt-reservation | done, contention et reprise isolées testées | réserver une première session Stripe à paramètres immuables | laisser toute issue inconnue en attente et distinguer Sandbox
 
 2026-12-02 | Codex | codex/qmaps-checkout-owner-scope | done, réponses différées testées | annuler le suivi de l’ancien Checkout après changement de compte ou fiche | préserver la nouvelle tentative explicite sans lancer de paiement

@@ -184,6 +184,19 @@ assert.deepEqual((await listQueue(listing, owner)).requests.map(({ id }) => id),
 assert.deepEqual((await transition(listing, waiting.id, owner, "accepted", "completed")).data,
   { id: waiting.id, status: "completed" });
 assert.deepEqual(await listQueue(listing, owner), empty);
+// The PATCH acknowledgement might be lost. A request disappears from the
+// active list once terminal, but the owner can verify its exact private state.
+const receipt = baseQueue(listing) + "/" + waiting.id;
+assert.deepEqual(await payload(receipt + accountQuery(owner), { member: owner, browser: true }),
+  { id: waiting.id, status: "completed" });
+assert.deepEqual(await payload(receipt + accountQuery(owner), { member: owner }),
+  { id: waiting.id, status: "completed" });
+await request(receipt, { status: 401, browser: true });
+await request(receipt + accountQuery(guest), { member: guest, status: 404 });
+await request(receipt + accountQuery(other), { member: owner, status: 409, browser: true });
+await request(baseQueue(sameOwnerListing) + "/" + waiting.id + accountQuery(owner),
+  { member: owner, status: 404 });
+assert.deepEqual(await listQueue(listing, owner), empty, "A status read must not change the queue");
 await transition(listing, waiting.id, owner, "accepted", "cancelled", { status: 409 });
 assert.deepEqual(await payload(settings(listing)), settingsOff);
 

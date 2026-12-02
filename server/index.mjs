@@ -15,7 +15,7 @@ import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimRequestId, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
-import { decideWaitlist, ownerWaitlist, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
+import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
   account,
   ApiError,
@@ -212,14 +212,16 @@ async function route(req, res) {
   }
   const id = await userFor(pool, authorization);
   const waitlist = ownerWaitlistRoute.exec(path);
-  if (waitlist && (waitlist[2] ? method === "PATCH" : method === "GET")) {
-    const viewer = requireUser(id);
+  if (waitlist && (method === "GET" || (waitlist[2] && method === "PATCH"))) {
     res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (!waitlist[2]) {
       const cursor = waitlistCursor(url.searchParams);
       return reply(res, 200, await scoped(viewer, db => ownerWaitlist(db, waitlist[1], viewer, cursor), { readOnly: true }));
     }
+    if (method === "GET") return reply(res, 200, await scoped(viewer,
+      db => ownerWaitlistStatus(db, waitlist[1], viewer, waitlist[2]), { readOnly: true }));
     const transition = waitlistTransition(await body(req));
     return reply(res, 200, await scoped(viewer, db => decideWaitlist(db, waitlist[1], viewer, waitlist[2], transition)));
   }
