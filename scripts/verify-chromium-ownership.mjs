@@ -45,6 +45,7 @@ const claimPath = `/compte?fiche=${id}&mode=revendication`;
 const managePath = `/compte?onglet=commerces&fiche=${id}&mode=gestion`;
 const waitlistPath = `/compte?onglet=attente&fiche=${id}`;
 const api = "/api/v1/browser/";
+const applicantClaimPath = `${api}places/${id}/claim`;
 const claimsPath = api + "console/claims";
 const updatedName = `${name} — vérifiée`;
 const profilePath = `${api}places/${id}/profile`;
@@ -54,7 +55,7 @@ const settingsPath = `${api}places/${id}/guest-settings`;
 const postTitle = `Actualité de recette — ${id.slice(0, 8)}`;
 const postBody = "Première actualité publiée par le propriétaire de la fiche de recette.";
 const writeRoutes = new Set([
-  `POST ${api}accounts/login`, `POST ${api}accounts/logout`, `POST ${api}places/${id}/claim`, `PUT ${profilePath}`,
+  `POST ${api}accounts/login`, `POST ${api}accounts/logout`, `POST ${applicantClaimPath}`, `PUT ${profilePath}`,
   `PUT ${termsPath}`, `POST ${postsPath}`,
 ]);
 if (loseApprovalReceipt) writeRoutes.add(`PUT ${settingsPath}`);
@@ -62,6 +63,13 @@ const approval = new RegExp(`^${api}console/claims/([0-9a-f-]{36})/approve$`, "i
 const writable = (path, method) => writeRoutes.has(`${method} ${path}`) ||
   (method === "POST" && uuid.test(approval.exec(path)?.[1] ?? ""));
 const receipts = [];
+const usedSockets = new WeakSet();
+let applicantAttempts = 0;
+let applicantFreshSocket = null;
+let applicantUpstreamStatus = null;
+let lostApplicantReceipt;
+let applicantReadAfterTimeout = 0;
+let verifiedApplicantAfterTimeout = false;
 let targetClaim;
 let approvalAttempts = 0;
 let lostApproval;
@@ -97,6 +105,12 @@ function refuse(res, status) {
 }
 const site = createServer(async (req, res) => {
   try {
+    const freshSocket = !usedSockets.has(req.socket);
+    usedSockets.add(req.socket);
+    // Chromium transparently resends a 408 from a reused HTTP/1.1 socket.
+    // Use a fresh connection up to the synthetic 408 so JS sees the real
+    // status without the proxy swallowing or silently serving a second POST.
+    if (loseApprovalReceipt && !lostApplicantReceipt) res.setHeader("Connection", "close");
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
     const read = ["GET", "HEAD"].includes(req.method);
@@ -105,6 +119,7 @@ const site = createServer(async (req, res) => {
       if (!read && req.headers.origin !== `http://127.0.0.1:${site.address().port}`) return refuse(res, 403);
       const claimId = req.method === "POST" ? approval.exec(path)?.[1] : undefined;
       const account = url.searchParams.get("account");
+      const afterLostApplicant = lostApplicantReceipt;
       const afterLostApproval = lostApproval;
       const afterLostProfile = lostProfileReceipt;
       const afterLostPost = lostPostSession;
@@ -116,6 +131,11 @@ const site = createServer(async (req, res) => {
       const headers = { origin: "https://qmaps.ca" }; // Local test adapter only, not a change to the production origin gate.
       for (const key of ["cookie", "content-type"]) if (req.headers[key]) headers[key] = req.headers[key];
       const body = read ? undefined : await collect(req, 128_000);
+      const applicantPost = path === applicantClaimPath && req.method === "POST";
+      const applicantRead = path === applicantClaimPath && req.method === "GET" && afterLostApplicant &&
+        headers.cookie === afterLostApplicant.session && url.search === afterLostApplicant.query;
+      if (applicantPost && ++applicantAttempts === 1) applicantFreshSocket = freshSocket;
+      if (applicantRead) applicantReadAfterTimeout++;
       if (path === profilePath && req.method === "PUT") profileAttempts++;
       if (path === postsPath && req.method === "POST") postAttempts++;
       const setting = path === settingsPath && req.method === "PUT" ? parseFixtureJson(body) : undefined;
@@ -128,12 +148,22 @@ const site = createServer(async (req, res) => {
       const upstream = await fetch(fixture.apiOrigin + path.slice(4) + url.search, {
         method: req.method, headers, body, redirect: "error", signal: AbortSignal.timeout(8_000),
       });
+      if (applicantPost && applicantUpstreamStatus === null) applicantUpstreamStatus = upstream.status;
       const output = upstream.body ? await collect(upstream.body, 2_000_000) : undefined;
       const responseHeaders = { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" };
       const cookies = upstream.headers.getSetCookie();
       if (cookies.length) responseHeaders["set-cookie"] = cookies;
       if (!read) receipts.push({ path, method: req.method, status: upstream.status });
       // Examine only replies about the synthetic listing, never authentication bodies.
+      if (loseApprovalReceipt && path === applicantClaimPath && upstream.status === 200 &&
+          parseFixtureJson(output)?.status === "pending") {
+        if (applicantPost && !lostApplicantReceipt && headers.cookie &&
+            uuid.test(account ?? "") && url.search === `?account=${account}`) {
+          lostApplicantReceipt = { session: headers.cookie, query: url.search };
+          return refuse(res, 408);
+        }
+        if (applicantRead) verifiedApplicantAfterTimeout = true;
+      }
       if (path === claimsPath && req.method === "GET" && uuid.test(account ?? "") &&
           url.search === `?account=${account}` && upstream.status === 200) {
         const queue = parseFixtureJson(output);
@@ -267,7 +297,20 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await type("#claim-email", "qmaps-ownership@example.invalid");
   await type("#claim-message", "Recette locale de vérification de la gestion de cette fiche.");
   await click(button("Envoyer la demande"), "submit claim");
-  await waitFor("pending ownership receipt", () => text("Votre demande est en cours de vérification."));
+  const pendingMessage = "Votre demande est en cours de vérification.";
+  if (loseApprovalReceipt) {
+    try {
+      await waitFor("fresh account-scoped claim read confirms pending after the submission time-out", async () =>
+        verifiedApplicantAfterTimeout && await text(pendingMessage));
+    } catch (error) {
+      throw new Error(`${error.message} (posts=${applicantAttempts}, freshSocket=${applicantFreshSocket}, ` +
+        `upstreamStatus=${applicantUpstreamStatus}, injected408=${Boolean(lostApplicantReceipt)}, ` +
+        `scopedReads=${applicantReadAfterTimeout}, pendingRead=${verifiedApplicantAfterTimeout})`, { cause: error });
+    }
+    assert.equal(applicantFreshSocket, true, "The injected 408 must be sent on a fresh Chromium connection");
+  } else {
+    await waitFor("pending ownership receipt", () => text(pendingMessage));
+  }
   await goto("/console");
   await waitFor("claimant refused admin access", () => text("Accès propriétaire requis."));
   await logout();
@@ -370,7 +413,8 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     assert.equal(settingsAttempts, 2, "Only the two explicit waitlist changes may reach the synthetic API");
   }
   assert.equal(cdp.writes(), 0, "Unexpected browser write attempted");
-  assert.equal(receipts.filter(event => event.path === `${api}places/${id}/claim` && event.status === 200).length, 1);
+  assert.equal(receipts.filter(event => event.path === applicantClaimPath && event.status === 200).length, 1);
+  if (loseApprovalReceipt) assert.equal(applicantAttempts, 1, "Only one submission may reach the synthetic API");
   assert.equal(approvalAttempts, 1, "Only one approval request may reach the synthetic API");
   assert.equal(receipts.filter(event => approval.test(event.path) && event.status === 200).length, 1);
   assert.equal(receipts.filter(event => event.path === profilePath && event.status === 200).length, 1);
@@ -381,6 +425,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     [{ path: postsPath, method: "POST", status: 201 }]);
   if (loseApprovalReceipt) assert.equal(postAttempts, 1, "Only one publication request may reach the synthetic API");
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
+  if (loseApprovalReceipt) console.log("Chromium claim submission recovery passed: account-scoped pending read after 408 without replay");
   if (loseApprovalReceipt) console.log("Chromium recovery smoke passed: exact claim decision receipt, account-scoped queue refresh, no resubmission");
   if (loseApprovalReceipt) console.log("Chromium profile recovery passed: exact account-scoped read after lost save receipt without replay");
   console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");

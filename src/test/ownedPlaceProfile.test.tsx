@@ -153,6 +153,48 @@ describe("édition dans Mon commerce", () => {
     },
   );
 
+  it("affiche immédiatement la fiche confirmée sans attendre l’observateur du cache", async () => {
+    const initial = { id: place, name: "Marché", description: "À remplacer" };
+    const saved = { id: place, name: "Marché du quartier", description: "Nouvelle description" };
+    const newer = { id: place, name: "Marché rénové", description: "Modification ultérieure" };
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse temporairement indisponible"))
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValueOnce(newer);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => {
+      type("#owned-profile-name", HTMLInputElement.prototype, ` ${saved.name} `);
+      type("#owned-profile-description", HTMLTextAreaElement.prototype, ` ${saved.description} `);
+    });
+
+    const scheduled: (() => void)[] = [];
+    notifyManager.setScheduler(callback => { scheduled.push(callback); });
+    try {
+      await submitProfile();
+      expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+      expect(scheduled.length).toBeGreaterThan(0);
+      expect(host).toHaveTextContent("Fiche enregistrée.");
+      expect(host.querySelector("#owned-profile-name")).toHaveValue(saved.name);
+      expect(host.querySelector("#owned-profile-description")).toHaveValue(saved.description);
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(host.querySelector("button[type=submit]")).toBeDisabled();
+      expect([...host.querySelectorAll("button")].some(button => button.textContent === "Réessayer")).toBe(false);
+    } finally {
+      notifyManager.setScheduler(callback => setTimeout(callback, 0));
+      await act(async () => { scheduled.splice(0).forEach(callback => callback()); });
+    }
+
+    const queryKey = ["qmaps-owned-place-profile", viewer, place];
+    await act(async () => client.refetchQueries({ queryKey, exact: true }));
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(newer.name));
+    expect(host.querySelector("#owned-profile-description")).toHaveValue(newer.description);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"],
+    ]);
+  });
+
   it("garde une écriture ambiguë en attente si le GET échoue et ne relance que la lecture", async () => {
     const initial = { id: place, name: "Marché", description: null };
     const saved = { id: place, name: "Nouvelle enseigne", description: null };
