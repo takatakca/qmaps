@@ -152,6 +152,27 @@ describe("claiming a QMAPS listing", () => {
     expect(request.mock.calls.filter(([, options]) => options.method !== "GET").map(([url]) => url)).toEqual([nativeLogin]);
   });
 
+  it("verifies the session when the linked claim's initial listing read expires", async () => {
+    let signedIn = true;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return signedIn ? Response.json(viewer)
+        : Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (url === placePath) {
+        signedIn = false;
+        return Response.json({ error: "Session expirée" }, { status: 401 });
+      }
+      throw new Error("No private claim read before the listing is verified");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(button("Réessayer")).toBeUndefined();
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Connectez-vous ou créez un compte QMAPS pour demander la gestion"));
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", placePath, api + "me"]);
+  });
+
   it.each([false, true])("reprend le brouillon après un refus de session sans l’exposer à un autre compte (%s)", async otherAccount => {
     const nextViewer = otherAccount ? { ...viewer, id: claimId, handle: "autre-compte" } : viewer;
     const nativeLogin = api + "accounts/login";

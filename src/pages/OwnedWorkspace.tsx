@@ -708,9 +708,12 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
   });
   if (place.isPending) return <p>Chargement de la fiche…</p>;
   if (place.isError) {
+    const expiredSession = claimEntry && place.error instanceof QmapsRequestError && place.error.status === 401;
     const unavailable = <div role="alert" className="space-y-2">
       <p>{place.error.message}</p>
-      <Button variant="outline" onClick={() => void place.refetch()}>Réessayer</Button>{" "}
+      {expiredSession
+        ? <Button variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
+        : <Button variant="outline" onClick={() => void place.refetch()}>Réessayer</Button>}{" "}
       <Link className="underline" to="/compte">Retour au catalogue</Link>
     </div>;
     if (claimHistory && !(placeId in exampleListings) && place.error instanceof QmapsRequestError && place.error.status === 404) {
@@ -768,16 +771,24 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     followClaimFor={claimFollowup && place.data?.id === placeId ? placeId : undefined} />;
 }
 
-function ManagedMarketplace({ user, placeId }: { user: QmapsUser; placeId: string }) {
+function ManagedMarketplace({ user, placeId, onVerifySession }: { user: QmapsUser; placeId: string; onVerifySession: () => void }) {
   // A claim result or a URL is not current ownership. Only the private
   // merchant catalogue can select the listing for this account.
   const places = useQuery({ ...merchantPlaceQuery(user.id), refetchOnMount: "always" });
   if (places.isPending || !places.isFetchedAfterMount)
     return <p>Vérification de la gestion de cette fiche…</p>;
-  if (places.isError) return <div role="alert" className="space-y-2">
-    <p>{places.error.message}</p>
-    <Button variant="outline" onClick={() => void places.refetch()}>Réessayer</Button>
-  </div>;
+  if (places.isError) {
+    const { error } = places;
+    // Repeating the same account-bound read cannot recover a changed session.
+    const needsSession = error instanceof QmapsRequestError && (error.status === 401 ||
+      (error.status === 409 && error.message === "Session modifiée"));
+    return <div role="alert" className="space-y-2">
+      <p>{error.message}</p>
+      {needsSession
+        ? <Button variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
+        : <Button variant="outline" onClick={() => void places.refetch()}>Réessayer</Button>}
+    </div>;
+  }
   const place = places.data.find(item => item.id === placeId);
   if (!place || exampleListingTitle(place)) return <div className="space-y-2">
     <p role="alert">Cette fiche ne fait pas partie des commerces que vous pouvez gérer.</p>
@@ -1002,7 +1013,8 @@ export default function OwnedWorkspace() {
                 {!claimEntry && !waitlistEntry && <PublicationTerms key={user.id} userId={user.id} />}
                 {placeId
                   ? managementEntry
-                    ? <ManagedMarketplace key={user.id + ":" + placeId} user={user} placeId={placeId} />
+                    ? <ManagedMarketplace key={user.id + ":" + placeId} user={user} placeId={placeId}
+                      onVerifySession={() => void refresh()} />
                     : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
                       claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}
                       claimFollowup={claimFollowup} claimHistory={claimHistory} onVerifySession={() => void refresh()} />

@@ -333,6 +333,65 @@ describe("entry to the owned merchant catalogue", () => {
       .toHaveTextContent("Voir la fiche publique"));
   });
 
+  it.each([401, 409])("verifies the current session before retrying an exact management link (%s)", async code => {
+    signedIn = true;
+    let session: string | null = "qa-owner";
+    let initialList = true;
+    const manageUrl = ownedListingManageUrl(placeId);
+    const otherPlacesUrl = "/api/v1/browser/me/places?account=qa-other";
+    const profilePath = "/api/v1/browser/places/" + placeId + "/profile";
+    const normal = apiMock([], [ownedPlace]);
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => {
+      if (path === "/api/v1/browser/me") return session
+        ? Response.json({ id: session, handle: session, roles: ["user"] })
+        : Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (path === ownedPlacesUrl && initialList) {
+        initialList = false;
+        session = code === 401 ? null : "qa-other";
+        return Response.json({ error: code === 401 ? "Session expirée" : "Session modifiée" }, { status: code });
+      }
+      if (path === otherPlacesUrl) return Response.json([]);
+      return normal(path, options);
+    });
+    cache.setQueryData(["qmaps-owned-places", "qa-owner", "merchant"], [ownedPlace]);
+    vi.stubGlobal("fetch", fetchOwned);
+    const openVerification = () => [...host.querySelectorAll("button")]
+      .find(button => button.textContent === "Vérifier ma connexion");
+    const reads = (url: string) => fetchOwned.mock.calls.filter(([path]) => path === url).length;
+
+    await open(manageUrl, true);
+    await vi.waitFor(() => expect(openVerification()).toBeEnabled());
+    expect(host).not.toHaveTextContent(ownedPlace.name);
+    expect(fetchOwned.mock.calls.some(([path]) => path.startsWith(profilePath))).toBe(false);
+    await act(async () => openVerification()!.click());
+    expect(host.querySelector("[data-workspace-location]")?.textContent).toBe(manageUrl);
+
+    if (code === 401) {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Connectez-vous avec le compte QMAPS qui gère cette fiche."));
+      expect(reads(ownedPlacesUrl)).toBe(1);
+      expect(reads("/api/v1/browser/me")).toBe(2);
+      expect(fetchOwned.mock.calls.some(([path]) => path.startsWith(profilePath))).toBe(false);
+      session = "qa-owner";
+      const login = [...host.querySelectorAll("button")].find(button => button.textContent === "Session de recette prête");
+      await act(async () => login!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
+      const paths = fetchOwned.mock.calls.map(([path]) => path);
+      const afterLogin = paths.slice(paths.lastIndexOf("/api/v1/browser/me") + 1);
+      expect(afterLogin.indexOf(ownedPlacesUrl)).toBeGreaterThanOrEqual(0);
+      expect(afterLogin.indexOf(ownerProfileUrl)).toBeGreaterThan(afterLogin.indexOf(ownedPlacesUrl));
+      expect(reads(ownerProfileUrl)).toBe(1);
+    } else {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer."));
+      expect(reads(ownedPlacesUrl)).toBe(1);
+      expect(reads(otherPlacesUrl)).toBe(1);
+      expect(reads("/api/v1/browser/me")).toBe(2);
+      expect(host).not.toHaveTextContent(ownedPlace.name);
+      expect(fetchOwned.mock.calls.some(([path]) => path.startsWith(profilePath))).toBe(false);
+    }
+    expect(host.querySelector("[data-workspace-location]")?.textContent).toBe(manageUrl);
+    expect(fetchOwned.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+  });
+
   it("exits the exact management URL before opening another owned listing and keeps it available when the first grant is lost", async () => {
     signedIn = true;
     const secondary = { id: "a54c1742-3806-4e7c-87f5-e31707c803dc", name: "Deuxième commerce", city: "Laval" };
