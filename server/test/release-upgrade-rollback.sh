@@ -110,7 +110,7 @@ check_database() {
 schema_marker() {
   execute_sql "select exists (select 1 from information_schema.columns where table_schema='public' and table_name='business_claim_requests' and column_name='resolution_reason')"
 }
-check_api() {
+bind_api() {
   local phase=$1 image_id=$2 api binding
   api=$(compose ps -q --no-trunc qmaps-api)
   [[ $api =~ ^[0-9a-f]{64}$ && $(docker container inspect --format '{{.Image}}' "$api") == "$image_id" ]] ||
@@ -118,6 +118,10 @@ check_api() {
   binding=$(docker port "$api" 3000/tcp)
   [[ $binding =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] || fail "The disposable API must only listen on loopback"
   export QMAPS_TEST_ORIGIN="http://$binding"
+}
+check_api() {
+  local phase=$1 image_id=$2
+  bind_api "$phase" "$image_id"
   [[ $phase != baseline ]] || [[ ! -e $qa/fixture.json ]] || fail "The baseline fixture was already created"
   # These two scripts own their public-safe assertions and do not print tokens.
   node "$candidate/server/test/live-release.mjs"
@@ -142,6 +146,14 @@ run "Build the candidate migrator and API ($candidate_sha)" compose build qmaps-
 new_image_id=$(docker image inspect --format '{{.Id}}' "$new_image")
 [[ $new_image_id != "$old_image_id" ]] || fail "Candidate build overwrote or reused the baseline API image"
 
+# Deliberately skip the migrator once on this disposable volume. A stamped,
+# reachable candidate must not advertise readiness before its schema exists.
+run "Start only the candidate before migrating the disposable database" compose up -d --no-deps --force-recreate --no-build --pull never qmaps-api
+check_database
+[[ $(ledger) == "$before" ]] || fail "The negative readiness test unexpectedly migrated the database"
+bind_api pending "$new_image_id"
+node "$candidate/server/test/schema-readiness-live.mjs" pending
+
 run "Apply candidate migrations in place" compose run --rm --no-deps qmaps-migrate
 check_database
 after=$(ledger)
@@ -156,6 +168,24 @@ check_database
 run "Start only the candidate API" compose up --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 qmaps-api
 check_database
 check_api candidate "$new_image_id"
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+
+# Restore each grant even when the readiness assertion fails. These are
+# separate checks on the same disposable database, not role changes in use.
+check_schema_grant() {
+  local label=$1 revoked=$2 restored=$3 grant_check=0
+  execute_sql "$revoked" >/dev/null
+  node "$candidate/server/test/schema-readiness-live.mjs" pending || grant_check=$?
+  execute_sql "$restored" >/dev/null
+  [[ $grant_check == 0 ]] || fail "The candidate advertised readiness without $label"
+  node "$candidate/server/test/schema-readiness-live.mjs" ready
+}
+check_schema_grant 'the receipt INSERT grant' \
+  'revoke insert on qmaps_private.place_creation_requests from qmaps_gateway' \
+  'grant insert on qmaps_private.place_creation_requests to qmaps_gateway'
+check_schema_grant 'the authenticated claim-history EXECUTE grant' \
+  'revoke execute on function public.qmaps_own_place_claim_history(uuid) from authenticated' \
+  'grant execute on function public.qmaps_own_place_claim_history(uuid) to authenticated'
 
 compose_manifest="$baseline/compose.qmaps.yaml"
 export QMAPS_UPGRADE_API_CONTEXT="$baseline" QMAPS_UPGRADE_API_IMAGE="$old_image"

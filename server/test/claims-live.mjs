@@ -45,6 +45,9 @@ async function request(path, { method = "GET", member, data, browser = false,
   if (method === "GET" && /^\/v1\/(?:browser\/)?console\/claims\/[a-f0-9-]{36}(?:\?|$)/.test(path)) {
     assert.ok(cacheDirectives.includes("private"), "Individual decision receipts must be private even on refusal");
   }
+  if (method === "GET" && /^\/v1\/(?:browser\/)?me\/claims(?:\?|$)/.test(path)) {
+    assert.ok(cacheDirectives.includes("private"), "Claim history must be private even on refusal");
+  }
   return { status: response.status, data: await response.json() };
 }
 
@@ -363,5 +366,30 @@ assert.deepEqual((await post(claim("0003"), first, otherPlaceAttempt)).data, rec
 assert.equal((await pendingAt("0002", primary.email)).length, 1);
 assert.equal((await pendingAt("0003", primary.email)).filter(({ message }) => message === otherPlaceAttempt.message).length, 1);
 assert.equal((await pendingAt("0002", rival.email)).length, 1);
+
+const ownHistory = "/v1/me/claims";
+assert.equal((await data("/v1/me", { member: first })).claim_history_available, true);
+await request(ownHistory, { browser: true, status: 401 });
+await request(ownHistory, { member: first, status: 400 });
+await request(inAccount(ownHistory, second), { member: first, browser: true, status: 409 });
+await request(inAccount(ownHistory, first) + "&after=unknown", { member: first, status: 400 });
+await request(inAccount(ownHistory, first) + "&after=" + fixture("0002") + "&after=" + fixture("0003"),
+  { member: first, status: 400 });
+const historyA = await data(inAccount(ownHistory, first), { member: first });
+assert.deepEqual(await data(inAccount(ownHistory, first), { member: first, browser: true }), historyA);
+assert.equal(historyA.nextAfter, null);
+assert.deepEqual(historyA.items.map(item => item.placeId), [fixture("0001"), fixture("0002"), fixture("0003")]);
+for (const item of historyA.items) {
+  assert.deepEqual(Object.keys(item).sort(), ["createdAt", "name", "placeId", "status"]);
+  assert.ok(Number.isFinite(Date.parse(item.createdAt)));
+}
+const decisionA = await state("0001", first);
+assert.equal(historyA.items[0].status, decisionA.reason === "superseded" ? "superseded" : decisionA.status);
+assert.deepEqual(await data(inAccount(ownHistory, first) + "&after=" + fixture("0002"), { member: first }),
+  { items: historyA.items.slice(2), nextAfter: null });
+const adminHistory = await data(inAccount(ownHistory, admin), { member: admin });
+assert.ok(adminHistory.items.every(item => item.placeId === fixture("0003") || item.placeId === fixture("0004")),
+  "An administrator sees only their own claims on the member endpoint");
+console.log("QMAPS account-scoped claim history: native/browser, cursor, private projection verified");
 
 console.log("QMAPS native and browser claim authenticity, private decision receipts, concurrent approval and keyed rejection replay verified");
