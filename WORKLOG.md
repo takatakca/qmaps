@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-classic-closure-status-receipt | done, reçu et relecture testés | vérifier une décision Classic avant de l’inscrire au journal | garder la note et ne rejouer aucune écriture
+
 2026-12-02 | Codex | codex/qmaps-merchant-queue-specialties | done, reçus et reprises testés | relire chaque demande et exiger le reçu des spécialités | aucune décision ni modification de fiche en production
 
 2026-12-02 | Codex | codex/qmaps-publication-terms-account-binding | done, comptes isolés en recette | vérifier le compte avant lecture et confirmation des conditions | ne consentir pour aucun compte réel, vérifier le candidat PostgreSQL

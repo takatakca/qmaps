@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import AdminLayout from "@/components/admin/AdminLayout";
@@ -10,6 +10,7 @@ import { toast } from "@/hooks/use-toast";
 import {
   ACCOUNT_DELETION_STATUSES,
   STATUS_LABELS_FR,
+  isValidDeletionStatus,
   type AccountDeletionStatus,
 } from "@/lib/accountDeletion";
 
@@ -19,6 +20,7 @@ interface DeletionRequest {
   status: AccountDeletionStatus;
   reason: string | null;
   requested_at: string;
+  updated_at: string;
   processed_at: string | null;
   processed_by: string | null;
   internal_note: string | null;
@@ -117,6 +119,10 @@ const AdminAccountDeletions = () => {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
+  const [statusChecks, setStatusChecks] = useState<Record<string, "unconfirmed" | "read-failed">>({});
+  const statusBusy = useRef(false);
+  const administrator = useRef(user?.id);
+  administrator.current = user?.id;
 
   const fetchRequests = async () => {
     setLoading(true);
@@ -141,41 +147,83 @@ const AdminAccountDeletions = () => {
   }, []);
 
   const updateStatus = async (req: DeletionRequest, newStatus: AccountDeletionStatus) => {
-    if (!user) return;
+    if (!user || statusBusy.current) return;
+    const actor = user.id;
+    const scope = `${actor}:${req.id}`;
+    if (statusChecks[scope]) return;
+    const readRequired = () => setStatusChecks(prev => ({ ...prev, [scope]: "unconfirmed" }));
+    if (!Number.isFinite(Date.parse(req.updated_at))) { readRequired(); return; }
+    statusBusy.current = true;
     setBusyId(req.id);
     const note = notes[req.id]?.trim() || null;
+    const processedAt = newStatus === "pending" ? null : new Date().toISOString();
     const patch: Partial<DeletionRequest> = {
       status: newStatus,
-      processed_at: newStatus === "pending" ? null : new Date().toISOString(),
-      processed_by: newStatus === "pending" ? null : user.id,
+      processed_at: processedAt,
+      processed_by: newStatus === "pending" ? null : actor,
     };
     if (note) patch.internal_note = note;
 
-    const { error } = await supabase
-      .from("account_deletion_requests")
-      .update(patch)
-      .eq("id", req.id);
+    try {
+      const { data, error } = await supabase.from("account_deletion_requests").update(patch)
+        .eq("id", req.id).eq("status", req.status).eq("updated_at", req.updated_at)
+        .select("id,status,processed_at,processed_by,internal_note").maybeSingle();
+      if (administrator.current !== actor) return;
+      const matchingTime = processedAt === null ? data?.processed_at === null
+        : typeof data?.processed_at === "string" && Date.parse(data.processed_at) === Date.parse(processedAt);
+      if (error || data?.id !== req.id || data.status !== newStatus || data.processed_by !== patch.processed_by
+          || !matchingTime || (note !== null && data.internal_note !== note)) {
+        readRequired();
+        return;
+      }
 
-    if (error) {
+      let audited = false;
+      try {
+        const { error: auditError } = await supabase.from("account_deletion_request_events").insert({
+          request_id: req.id,
+          actor_user_id: actor,
+          event_type: "status_changed",
+          previous_status: req.status,
+          new_status: newStatus,
+          note,
+        });
+        audited = !auditError;
+      } catch { /* The status receipt does not confirm the separate audit insert. */ }
+      if (administrator.current !== actor) return;
+      setNotes(prev => ({ ...prev, [req.id]: "" }));
+      toast({ title: audited ? "Mis à jour" : "Statut confirmé, historique non confirmé",
+        description: `Statut : ${STATUS_LABELS_FR[newStatus]}`, ...(audited ? {} : { variant: "destructive" }) });
+      void fetchRequests();
+    } catch {
+      if (administrator.current === actor) readRequired();
+    } finally {
+      statusBusy.current = false;
       setBusyId(null);
-      toast({ title: "Échec", description: error.message, variant: "destructive" });
-      return;
     }
+  };
 
-    // Insert audit event for status change
-    await supabase.from("account_deletion_request_events").insert({
-      request_id: req.id,
-      actor_user_id: user.id,
-      event_type: "status_changed",
-      previous_status: req.status,
-      new_status: newStatus,
-      note,
-    });
-
-    setNotes((prev) => ({ ...prev, [req.id]: "" }));
-    setBusyId(null);
-    toast({ title: "Mis à jour", description: `Statut : ${STATUS_LABELS_FR[newStatus]}` });
-    fetchRequests();
+  const verifyStatus = async (req: DeletionRequest) => {
+    if (!user || statusBusy.current) return;
+    const actor = user.id;
+    const scope = `${actor}:${req.id}`;
+    statusBusy.current = true;
+    setBusyId(req.id);
+    try {
+      const { data, error } = await supabase.from("account_deletion_requests").select("*").eq("id", req.id).maybeSingle();
+      if (administrator.current !== actor) return;
+      if (error || (data && (data.id !== req.id || data.user_id !== req.user_id ||
+          !isValidDeletionStatus(data.status) || !Number.isFinite(Date.parse(data.updated_at))))) {
+        throw new Error("Exact deletion request not confirmed");
+      }
+      setRequests(prev => data ? prev.map(item => item.id === req.id ? data as DeletionRequest : item)
+        : prev.filter(item => item.id !== req.id));
+      setStatusChecks(prev => { const next = { ...prev }; delete next[scope]; return next; });
+    } catch {
+      if (administrator.current === actor) setStatusChecks(prev => ({ ...prev, [scope]: "read-failed" }));
+    } finally {
+      statusBusy.current = false;
+      setBusyId(null);
+    }
   };
 
   const addNoteOnly = async (req: DeletionRequest) => {
@@ -230,6 +278,7 @@ const AdminAccountDeletions = () => {
           <div className="space-y-3">
             {requests.map((req) => {
               const historyScope = `${user?.id}:${req.id}`;
+              const statusCheck = statusChecks[historyScope];
               return (
                 <div
                   key={req.id}
@@ -277,11 +326,18 @@ const AdminAccountDeletions = () => {
                       placeholder="Note interne (optionnel)…"
                       rows={2}
                     />
+                    {statusCheck && <div className="space-y-2">
+                      <p role="alert" className="text-sm text-destructive">Le changement de statut n’a pas été confirmé.
+                        {statusCheck === "read-failed" && " Impossible de relire ce dossier."}</p>
+                      <Button size="sm" variant="outline" disabled={busyId === req.id} onClick={() => void verifyStatus(req)}>
+                        Vérifier cette demande
+                      </Button>
+                    </div>}
                     <div className="flex flex-wrap gap-2">
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={busyId === req.id}
+                        disabled={busyId === req.id || !!statusCheck}
                         onClick={() => addNoteOnly(req)}
                       >
                         Ajouter note seulement
@@ -291,7 +347,7 @@ const AdminAccountDeletions = () => {
                           key={s}
                           size="sm"
                           variant={s === "rejected" ? "destructive" : s === "completed" ? "default" : "outline"}
-                          disabled={busyId === req.id}
+                          disabled={busyId === req.id || !!statusCheck}
                           onClick={() => updateStatus(req, s)}
                         >
                           {STATUS_LABELS_FR[s]}
