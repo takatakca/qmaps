@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-classic-menu-create | done, reçu et compte vérifiés en recette | éviter les doublons quand le reçu de création du menu se perd | confirmer l’article exact, sans deuxième ajout automatique, avec la même session
+
 2026-12-02 | Codex | codex/qmaps-classic-privacy-truth | done, quatre régressions testées | retirer les commandes de confidentialité sans effet | indiquer les choix indisponibles et garder les liens réels sans changer la politique
 
 2026-12-02 | Codex | codex/qmaps-classic-business-mail-receipt | done, huit cas de messagerie testés | garder le brouillon suivant et lier les requêtes au compte et au fil actifs | relire seulement l’envoi exact du même auteur avant un autre envoi volontaire
