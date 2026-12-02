@@ -158,8 +158,69 @@ describe("connexion et inscription classiques", () => {
     expect(host).not.toHaveTextContent("Retour aux avis confirmé");
     expect(input("email")).toHaveValue(email);
     expect(input("password")).toHaveValue("");
-    expect(fake.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Confirmez votre courriel" }));
+    expect(fake.toast).toHaveBeenCalledWith({
+      title: "Confirmez votre courriel",
+      description: "Si vous avez reçu un lien de confirmation, ouvrez-le pour activer votre compte QMAPS.",
+    });
+    expect(host.querySelector('[role="status"]')).toBeNull();
     expect(fake.getUser).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("guide la confirmation de courriel et reprend exactement la fiche après connexion (%s)", async pro => {
+    const id = "de1b0001-0000-4000-8000-000000000001";
+    const path = "/auth?" + new URLSearchParams({ next: "business-claim:" + id });
+    fake.signUp.mockResolvedValue({ error: null, data: { user, session: null } });
+    await render(path);
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    if (pro) await press("Professionnel");
+    const loginLabel = pro ? "Connexion professionnelle" : "Se connecter";
+    await press(pro ? "Pas encore de compte pro? S'inscrire" : "Pas de compte? S'inscrire");
+    await fill("signup-email", email);
+    await fill("signup-password", testPassword);
+    await press(pro ? "Créer mon compte pro" : "S'inscrire");
+
+    const guidance = () => host.querySelector('[role="status"]');
+    expect(guidance()).toBeVisible();
+    expect(guidance()).toHaveTextContent("Confirmez votre courriel");
+    expect(guidance()).toHaveTextContent("gardant cet onglet ouvert");
+    expect(guidance()).toHaveTextContent("Revenez ensuite ici et connectez-vous pour reprendre la revendication de cette fiche.");
+    expect(host.querySelector("output")?.textContent).toBe(path);
+    expect(input("email")).toHaveValue(email);
+    expect(input("password")).toHaveValue("");
+    expect(fake.signIn).not.toHaveBeenCalled();
+    expect(fake.signUp).toHaveBeenCalledExactlyOnceWith(email, testPassword, "");
+    expect(fake.getUser).not.toHaveBeenCalled();
+    expect(fake.from).not.toHaveBeenCalled();
+    expect(fake.refreshRoles).not.toHaveBeenCalled();
+
+    fake.signIn.mockResolvedValueOnce({ error: { message: "Email not confirmed" }, data: { user: null, session: null } });
+    await fill("password", testPassword);
+    await press(loginLabel);
+    expect(guidance()).toBeVisible();
+    expect(host.querySelector("output")?.textContent).toBe(path);
+
+    await press(loginLabel);
+    expect(guidance()).toBeNull();
+    expect(host.querySelector("output")?.textContent).toBe("/business/" + id + "?revendiquer=1");
+    expect(host).toHaveTextContent("Retour à la fiche confirmé");
+    expect(fake.signIn.mock.calls).toEqual([[email, testPassword], [email, testPassword]]);
+    expect(fake.from).not.toHaveBeenCalled();
+    expect(fake.refreshRoles).not.toHaveBeenCalled();
+  });
+
+  it("ne montre pas les instructions de reprise pour un identifiant de revendication mal formé", async () => {
+    fake.signUp.mockResolvedValue({ error: null, data: { user, session: null } });
+    await render("/auth?" + new URLSearchParams({ mode: "signup", next: "business-claim:malforme" }));
+    await fill("signup-email", email);
+    await fill("signup-password", testPassword);
+    await press("S'inscrire");
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(fake.toast).toHaveBeenCalledWith({
+      title: "Confirmez votre courriel",
+      description: "Si vous avez reçu un lien de confirmation, ouvrez-le pour activer votre compte QMAPS.",
+    });
+    expect(fake.signIn).not.toHaveBeenCalled();
+    expect(fake.from).not.toHaveBeenCalled();
   });
 
   it("ne déclare pas la connexion lorsque le reçu de session est absent", async () => {
