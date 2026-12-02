@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-mobile-claim-handoff | done, lien natif et tests ciblés ajoutés | ouvrir la revendication depuis une fiche native admissible | utiliser la fiche exacte et le navigateur externe sans transférer la session
+
 2026-12-02 | Codex | codex/qmaps-claim-current-management | done, accès courant et historique séparés en recette | vérifier le droit actuel de gérer une ancienne revendication approuvée | conserver l’historique sans proposer un accès qui n’existe plus
 
 2026-12-02 | Codex | codex/qmaps-claim-submission-key | done, référence de soumission et recette de retransmission ajoutées | distinguer une retransmission réseau d’une nouvelle revendication volontaire | retrouver le résultat de la demande d’origine même après une décision admin

@@ -43,6 +43,7 @@ struct PublicPlaceReadCheck {
         #if canImport(Security)
         try checkKeychainDeletion()
         #endif
+        try checkClaimHandoff()
         for failure in [expired, invalid] {
             let stale = Fixture("expired-account")
             let result = try await stale.read { token in
@@ -143,7 +144,50 @@ struct PublicPlaceReadCheck {
         } catch is CancellationError {
             try check(cancelled.requests.isEmpty && cancelled.clears == 0, "no work after cancellation")
         }
-        print("iOS public detail recovery verified: typed expiry, one guest retry, errors and viewer isolation")
+        print("iOS public detail recovery and scoped claim handoff verified")
+    }
+
+    private static func checkClaimHandoff() throws {
+        let selected = "24fcef35-3337-4361-8da1-d7d8fba83479"
+        let another = "1fccf97e-8bd3-4b86-9896-17100f2a8c3b"
+        let demo = "a9bf0001-0000-4000-8000-000000000002"
+        func place(_ id: String, name: String = "Commerce de recette", claimable: Any? = true) throws -> Place {
+            var fixture: [String: Any] = [
+                "id": id, "name": name, "city": "Montréal", "address": "12 rue de recette",
+                "description": "Description à conserver", "claim_url": "https://example.invalid/ignore"
+            ]
+            fixture["claimable"] = claimable
+            return try JSONDecoder().decode(Place.self, from: JSONSerialization.data(withJSONObject: fixture))
+        }
+
+        let eligible = try place(selected)
+        let url = eligible.claimManagementURL(selectedID: selected)
+        try check(url?.absoluteString == "https://qmaps.ca/compte?fiche=\(selected)&mode=revendication",
+                  "eligible matching detail uses only the fixed HTTPS claim route")
+        try check(eligible.claimManagementURL(selectedID: another) == nil, "a different selection has no claim link")
+        let mismatched = try place(another)
+        try check(mismatched.claimManagementURL(selectedID: selected) == nil, "a different detail ID has no claim link")
+        for noncanonical in [selected.uppercased(), "not-a-uuid"] {
+            let invalid = try place(noncanonical)
+            try check(invalid.claimManagementURL(selectedID: noncanonical) == nil, "a noncanonical UUID has no claim link")
+        }
+
+        let unavailable: [Any?] = [false, nil, NSNull(), "true", 1, ["flag": true]]
+        for value in unavailable {
+            let hidden = try place(selected, claimable: value)
+            try check(hidden.claimManagementURL(selectedID: selected) == nil, "only a real Boolean true opens the claim link")
+            try check(hidden.city == "Montréal" && hidden.address == "12 rue de recette" &&
+                      hidden.description == "Description à conserver", "bad eligibility does not hide the public details")
+        }
+
+        for title in ["Café du quartier", "QMAPS Démo — Café du quartier"] {
+            let example = try place(demo, name: title)
+            try check(example.claimManagementURL(selectedID: demo) == nil, "the exact seeded demonstration never shows a claim link")
+        }
+        let real = try place(demo, name: "Café véritable")
+        try check(real.claimManagementURL(selectedID: demo) != nil, "a repurposed ID with a distinct real name is not a demo")
+        let sameTitle = try place(selected, name: "Café du quartier")
+        try check(sameTitle.claimManagementURL(selectedID: selected) != nil, "a real listing with the same title is not a demo")
     }
 
     #if canImport(Security)

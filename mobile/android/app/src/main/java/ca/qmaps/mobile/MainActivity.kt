@@ -115,7 +115,7 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun readPublicPlace(id: String, done: (JSONObject) -> Unit) {
+    private fun readPublicPlace(id: String, done: (JSONObject, PublicPlaceViewer) -> Unit) {
         val ticket = epoch
         val viewer = vault.viewer()
         pending = true
@@ -126,7 +126,8 @@ class MainActivity : Activity() {
                 if (isDestroyed || ticket != epoch) return@runOnUiThread
                 pending = false
                 status.text = ""
-                read.resultFor(vault.viewer())?.onSuccess(done)?.onFailure { error ->
+                val current = vault.viewer()
+                read.resultFor(current)?.onSuccess { done(it, current) }?.onFailure { error ->
                     status.text = error.message ?: "Connexion impossible"
                 }
             }
@@ -238,7 +239,8 @@ class MainActivity : Activity() {
     }
     private fun detail(id:String) {
         screen="Fiche";shell("Fiche du commerce")
-        readPublicPlace(id) { row ->
+        val ticket = epoch
+        readPublicPlace(id) { row, viewer ->
             content.addView(label(row.getString("name"),22f,true))
             content.addView(label(row.getString("city")+" · "+row.getString("address")))
             if(!row.isNull("description"))content.addView(label(row.getString("description")))
@@ -253,6 +255,14 @@ class MainActivity : Activity() {
                 credit.datasetNoticeUrl?.let { url ->
                     content.addView(creditLink("Archive ODbL et attribution", url))
                 }
+            }
+            PlaceClaimHandoff.fromDetail(id, row, ticket, viewer)?.let { handoff ->
+                content.addView(action("Demander la gestion sur qmaps.ca", availableWhileLoading = true) {
+                    if (isDestroyed || screen != "Fiche" || epoch != ticket) return@action
+                    val url = handoff.urlIfCurrent(epoch, vault.viewer())
+                    if (url == null) status.text = "La session a changé. Rouvrez cette fiche."
+                    else openExternalLink(url)
+                })
             }
             content.addView(action("Signaler la fiche") { report(id, ListingReportSubject.BUSINESS) })
             if (row.optBoolean("can_block")) {
@@ -362,9 +372,10 @@ class MainActivity : Activity() {
         }
         render()
     }
-    private fun creditLink(title: String, url: String) = action(title, availableWhileLoading = true) {
+    private fun creditLink(title: String, url: String) = action(title, availableWhileLoading = true) { openExternalLink(url) }
+    private fun openExternalLink(url: String) {
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (_: ActivityNotFoundException) {
             status.text = "Ouvrez $url dans un navigateur."
         }

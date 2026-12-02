@@ -5,6 +5,46 @@ struct Place: Identifiable, Decodable {
     let address, description: String?
     let can_block: Bool?
     let attributes: ListingSourceAttribution?
+    let claimable: Bool?
+
+    private enum Key: String, CodingKey {
+        case id, name, city, address, description, can_block, attributes, claimable
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Key.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        city = try values.decode(String.self, forKey: .city)
+        address = try values.decodeIfPresent(String.self, forKey: .address)
+        description = try values.decodeIfPresent(String.self, forKey: .description)
+        can_block = try values.decodeIfPresent(Bool.self, forKey: .can_block)
+        attributes = try values.decodeIfPresent(ListingSourceAttribution.self, forKey: .attributes)
+        // Old or malformed eligibility must not hide the public detail.
+        claimable = try? values.decode(Bool.self, forKey: .claimable)
+    }
+
+    private static let demoTitles = [
+        "a9bf0001-0000-4000-8000-000000000001": "Bistro de nuit",
+        "a9bf0001-0000-4000-8000-000000000002": "Café du quartier",
+        "a9bf0001-0000-4000-8000-000000000003": "Atelier de services",
+    ]
+
+    // Call only for a detail read that still belongs to the current viewer.
+    func claimManagementURL(selectedID: String) -> URL? {
+        guard claimable == true, id == selectedID,
+              UUID(uuidString: selectedID)?.uuidString.lowercased() == selectedID else { return nil }
+        if let title = Self.demoTitles[id], name == title || name == "QMAPS Démo — " + title { return nil }
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = "qmaps.ca"
+        url.path = "/compte"
+        url.queryItems = [
+            URLQueryItem(name: "fiche", value: selectedID),
+            URLQueryItem(name: "mode", value: "revendication"),
+        ]
+        return url.url
+    }
 }
 
 struct DirectoryFilters {

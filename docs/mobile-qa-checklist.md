@@ -48,6 +48,8 @@ Pair with `docs/smoke-tests.md` for behaviour coverage and
 - [ ] "Ask" tab can submit a question (if logged in)
 - [ ] Share sheet opens, copy link works
 - [ ] Report button reachable, opens dialog
+- [ ] Native Android and iOS show “Demander la gestion sur qmaps.ca” only for the exact eligible listing. Absent or invalid eligibility, a different listing, or a demo must not show it.
+- [ ] On an isolated fixture, the native link opens the exact claim page in the external browser without sending the native session. Opening the link does not submit a claim.
 
 ## 5. Reviews
 
