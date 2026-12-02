@@ -58,6 +58,9 @@ jobs:
           VITE_SUPABASE_PROJECT_ID: qmaps-ci
 
 
+      - name: Test Chromium target discovery without network access
+        run: node --test scripts/chromium-loopback.test.mjs
+
       - name: Select packaged Chrome for the loopback smoke test
         run: sh scripts/select-ci-chrome.sh
 

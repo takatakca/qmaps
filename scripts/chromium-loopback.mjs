@@ -24,6 +24,67 @@ export async function waitFor(label, inspect, milliseconds = 12_000) {
   throw new Error(`Timeout: ${label}`);
 }
 
+function loopbackDebuggerSocket(value, port, path) {
+  if (typeof value !== "string") return null;
+  try {
+    const socket = new URL(value);
+    return socket.protocol === "ws:" && socket.hostname === "127.0.0.1" && socket.port === port &&
+      socket.pathname === path && !socket.search && !socket.hash && !socket.username && !socket.password
+      ? socket.href : null;
+  } catch { return null; }
+}
+
+export function chromePageDebuggerProbe(profile, {
+  readActivePort = () => readFile(join(profile, "DevToolsActivePort"), "utf8"),
+  request = fetch,
+} = {}) {
+  let creationRequested = false;
+  let phase = "active port file";
+  const readJson = async (port, path, method = "GET") => {
+    const reply = await request(`http://127.0.0.1:${port}${path}`, {
+      method, redirect: "error", signal: AbortSignal.timeout(900),
+    });
+    return reply.ok ? reply.json() : null;
+  };
+  const blankPageSocket = (page, port) =>
+    page?.type === "page" && page.url === "about:blank" && typeof page.id === "string" &&
+    /^[a-zA-Z0-9_-]+$/.test(page.id)
+      ? loopbackDebuggerSocket(page.webSocketDebuggerUrl, port, `/devtools/page/${page.id}`) : null;
+
+  return {
+    get phase() { return phase; },
+    async inspect() {
+      try {
+        phase = "active port file";
+        const [port, browserPath] = (await readActivePort()).split(/\r?\n/);
+        if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) return null;
+        phase = "page list";
+        const targets = await readJson(port, "/json/list");
+        if (!Array.isArray(targets)) return null;
+        const blanks = targets.filter(target => target?.type === "page" && target.url === "about:blank");
+        if (blanks.length) {
+          phase = "blank page debugger";
+          return blanks.map(target => blankPageSocket(target, port)).find(Boolean) ?? null;
+        }
+        phase = "requested blank page";
+        if (creationRequested) return null;
+
+        // Browser DevTools can be ready before the default page exists. Verify
+        // that this listener belongs to the fresh profile before creating one.
+        phase = "browser debugger";
+        if (!/^\/devtools\/browser\/[a-zA-Z0-9_-]+$/.test(browserPath)) return null;
+        const version = await readJson(port, "/json/version");
+        if (typeof version?.Browser !== "string" ||
+            !loopbackDebuggerSocket(version.webSocketDebuggerUrl, port, browserPath)) return null;
+
+        phase = "creating blank page";
+        creationRequested = true; // An unanswered creation may still have succeeded. Never send it twice.
+        return blankPageSocket(await readJson(port, "/json/new?about:blank", "PUT"), port);
+      } catch { return null; }
+    },
+  };
+}
+
 async function connect(url, origin, writable) {
   const socket = new WebSocket(url);
   const pending = new Map();
@@ -95,22 +156,18 @@ export async function withLoopbackChromium(site, run, { writable = () => false }
     let diagnostics = "";
     browser.stderr.on("data", chunk => { diagnostics = (diagnostics + chunk.toString()).slice(-2048); });
     browser.once("error", error => { launchError = error; });
+    const debuggerProbe = chromePageDebuggerProbe(profile);
     // A cold runner can expose DevTools before the first page is ready.
     // This startup budget does not relax any route or user-flow assertion.
     const ws = await waitFor("Chrome page debugger", async () => {
       if (launchError) throw launchError;
       if (browser.exitCode !== null || browser.signalCode !== null)
         throw new Error(`Chrome exited (${browser.exitCode ?? browser.signalCode}) before opening DevTools`);
-      try {
-        const [port] = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n");
-        if (!/^\d{1,5}$/.test(port)) return null;
-        const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(900) });
-        const pages = await response.json();
-        const page = pages.find(target => target.type === "page" && target.url === "about:blank");
-        const socket = page && new URL(page.webSocketDebuggerUrl);
-        return socket?.protocol === "ws:" && socket.hostname === "127.0.0.1" && socket.port === port ? socket.href : null;
-      } catch { return null; }
-    }, 30_000).catch(error => { throw new Error(error.message + (diagnostics.trim() ? "\n" + diagnostics.trim() : ""), { cause: error }); });
+      return debuggerProbe.inspect();
+    }, 30_000).catch(error => {
+      const phase = error.message === "Timeout: Chrome page debugger" ? ` (${debuggerProbe.phase})` : "";
+      throw new Error(error.message + phase + (diagnostics.trim() ? "\n" + diagnostics.trim() : ""), { cause: error });
+    });
     cdp = await connect(ws, origin, writable);
     const evaluate = async expression => {
       let result;
