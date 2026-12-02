@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useNavigate, useSearchParams } from "react
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import BusinessDetail from "@/pages/BusinessDetail";
 import { clientAuthDestination } from "@/lib/clientAuthDestination";
+import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 
 const fake = vi.hoisted(() => ({
   owner: null as { id: string; email: string } | null,
@@ -29,9 +30,10 @@ const place = "de1b0001-0000-4000-8000-000000000001";
 const draft = {
   id: place, name: "Marché de recette", city: "Montréal", address: "12 rue de recette",
   description: "Une fiche locale", country: "CA", is_active: true, is_claimed: false,
-  photos: [], owner_user_id: null as string | null, avg_rating: 0, reviews_count: 0,
+  photos: [], owner_user_id: null as string | null, avg_rating: 0, reviews_count: 0, business_history: null as string | null,
 };
 let listing = { ...draft };
+let lookupId = place;
 let root: Root;
 let host: HTMLDivElement;
 let cache: QueryClient;
@@ -39,6 +41,7 @@ let cache: QueryClient;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   listing = { ...draft };
+  lookupId = place;
   fake.owner = member;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -46,7 +49,7 @@ beforeEach(() => {
   fake.fetch.mockReset().mockImplementation(async (input: string, options: RequestInit) => {
     const url = new URL(input);
     if (options.method !== "GET") return new Response(null, { status: 201 });
-    if (url.pathname === "/rest/v1/businesses" && url.searchParams.get("id") === "eq." + place)
+    if (url.pathname === "/rest/v1/businesses" && url.searchParams.get("id") === "eq." + lookupId)
       return Response.json([listing]);
     return Response.json([]);
   });
@@ -71,7 +74,7 @@ function AuthWitness({ onConfirm }: { onConfirm: () => void }) {
 
 async function show(onConfirm: () => void = () => undefined) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter initialEntries={["/business/" + place]}
+    <MemoryRouter initialEntries={["/business/" + lookupId]}
       future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Routes>
         <Route path="/business/:id" element={<BusinessDetail />} />
@@ -85,6 +88,38 @@ async function show(onConfirm: () => void = () => undefined) {
 
 const claimButton = (name: string) => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === name);
 const legacyClaims = () => fake.fetch.mock.calls.filter(([input]) => new URL(String(input)).pathname.endsWith("/business_claims"));
+
+const specialties = "Pain au levain façonné sur place.\nPâtisseries sans gluten le samedi.";
+
+it("affiche une seule fois la description Classic publique, distincte de l’historique et du SEO", async () => {
+  fake.owner = null;
+  listing = { ...listing, is_claimed: true, description: specialties, business_history: "Notre atelier a ouvert en 2004." };
+  await show();
+  const description = host.querySelector('section[aria-label="À propos du commerce"]');
+  expect(description?.querySelector("p")?.textContent).toBe(specialties);
+  expect(host.textContent?.split(specialties)).toHaveLength(2);
+  expect(host).toHaveTextContent("Notre atelier a ouvert en 2004.");
+  expect(document.head.querySelector('meta[name="description"]')?.getAttribute("content")).toBe(specialties);
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it.each(["hidden", "demo", "different-id", "blank"])("n’affiche pas de description Classic inadmissible (%s)", async mode => {
+  listing.description = specialties;
+  if (mode === "hidden") {
+    listing.is_active = false;
+    listing.owner_user_id = member.id;
+  } else if (mode === "demo") {
+    [lookupId, listing.name] = Object.entries(exampleListings as Record<string, string>)[0];
+    listing.id = lookupId;
+  } else if (mode === "different-id") {
+    listing.id = "d042ac19-4827-4d1c-8f00-9ff7ca3053b4";
+  } else {
+    listing.description = "  \n ";
+  }
+  await show();
+  expect(host.querySelector('section[aria-label="À propos du commerce"]')).toBeNull();
+  expect(host.textContent).not.toContain(specialties);
+});
 
 it.each(["Revendiquer", "Revendiquer ce commerce"])("ouvre le formulaire documenté, sans demande automatique (%s)", async label => {
   await show();

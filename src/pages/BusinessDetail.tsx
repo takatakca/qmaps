@@ -173,6 +173,8 @@ const Listing = () => {
     else setClaimOpen(true);
   };
   const website = businessWebsite(business.website);
+  const publicDescription = exactClaimListing && business.is_active === true && !exampleTitle
+    ? business.description?.trim() : undefined;
   const seoTitle = `${business.name}${business.city ? ` · ${business.city}` : ""} | QMaps`;
   const seoDescription = (business.description?.trim()
     ? business.description
@@ -249,6 +251,13 @@ const Listing = () => {
           }, 50);
         }}
       />
+
+      {publicDescription && (
+        <section className="mx-4 mt-4 space-y-2 rounded-xl border p-4" aria-label="À propos du commerce">
+          <h2 className="font-heading font-semibold">À propos du commerce</h2>
+          <p className="whitespace-pre-line break-words">{publicDescription}</p>
+        </section>
+      )}
 
       {(business.logo_url || business.business_history || business.founding_year || business.profile_highlights?.length > 0) &&
         <section className="mx-4 mt-4 space-y-2 rounded-xl border p-4">
