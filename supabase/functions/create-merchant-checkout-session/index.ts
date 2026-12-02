@@ -13,13 +13,12 @@ const corsHeaders = {
 type Plan = "starter" | "pro" | "premium";
 const VALID_PLANS: Plan[] = ["starter", "pro", "premium"];
 
-function planToPriceId(plan: Plan): string | null {
-  const map: Record<Plan, string | undefined> = {
+function configuredPlanPrices(): Record<Plan, string | undefined> {
+  return {
     starter: Deno.env.get("STRIPE_STARTER_PRICE_ID"),
     pro: Deno.env.get("STRIPE_PRO_PRICE_ID"),
     premium: Deno.env.get("STRIPE_PREMIUM_PRICE_ID"),
   };
-  return map[plan] ?? null;
 }
 
 function subscriptionConflict(error: string, message: string) {
@@ -32,6 +31,13 @@ function subscriptionConflict(error: string, message: string) {
 function unverifiedSubscription() {
   return subscriptionConflict("subscription_unverified",
     "Impossible de confirmer votre abonnement Stripe. Aucun paiement n’a été lancé.");
+}
+
+function unverifiedPrice() {
+  return new Response(JSON.stringify({
+    error: "price_unverified",
+    message: "Le tarif Stripe choisi n’a pas pu être confirmé. Réessayez plus tard.",
+  }), { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
 
 type CheckoutAttempt = {
@@ -163,7 +169,8 @@ Deno.serve(async (req) => {
       );
     }
 
-    const priceId = planToPriceId(plan);
+    const priceIds = configuredPlanPrices();
+    const priceId = priceIds[plan];
     if (!priceId) {
       return new Response(
         JSON.stringify({
@@ -220,18 +227,16 @@ Deno.serve(async (req) => {
       terminalSubscription = current;
     }
 
+    // One Stripe Price cannot identify two different QMAPS plans.
+    if (VALID_PLANS.some(other => other !== plan && priceIds[other] === priceId)) return unverifiedPrice();
+
     // Validate a configured price before reserving. A bad price must not leave
     // an indeterminate Checkout attempt blocking the listing after correction.
     const price = await stripe.prices.retrieve(priceId).catch(() => null);
     // QMAPS always sends quantity 1, which Checkout does not accept for a
     // metered Price.
     if (!price || price.id !== priceId || !price.active || price.type !== "recurring" ||
-        !price.recurring || price.recurring.usage_type === "metered") {
-      return new Response(JSON.stringify({
-        error: "price_unverified",
-        message: "Le tarif Stripe choisi n’a pas pu être confirmé. Réessayez plus tard.",
-      }), { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    }
+        !price.recurring || price.recurring.usage_type === "metered") return unverifiedPrice();
 
     // An idempotency key is account-scoped. A changed configured key must
     // not replay a creation against a potentially different Stripe account.
