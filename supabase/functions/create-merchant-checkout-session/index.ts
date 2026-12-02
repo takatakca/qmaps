@@ -3,6 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import Stripe from "https://esm.sh/stripe@16.12.0?target=deno";
 import { resolveCheckoutReturnOrigin } from "../_shared/checkout-return-origin.ts";
+import { stripeKeyMode, stripeModeMismatch } from "../_shared/stripe-key-mode.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -95,6 +96,9 @@ Deno.serve(async (req) => {
       );
     }
 
+    const sandboxOnly = Deno.env.get("QMAPS_STRIPE_SANDBOX_ONLY") === "true";
+    if (sandboxOnly && stripeKeyMode(stripeKey) !== "test") return stripeModeMismatch(corsHeaders);
+
     const authHeader = req.headers.get("Authorization");
     if (!authHeader?.startsWith("Bearer ")) {
       return new Response(JSON.stringify({ error: "unauthorized" }), {
@@ -158,6 +162,7 @@ Deno.serve(async (req) => {
     const origin = resolveCheckoutReturnOrigin(
       req.headers.get("origin"),
       Deno.env.get("QMAPS_ALLOWED_RETURN_ORIGINS"),
+      sandboxOnly,
     );
     if (!origin) {
       return new Response(
