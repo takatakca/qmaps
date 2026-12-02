@@ -60,6 +60,39 @@ async function profileButton(label: string) {
 }
 
 describe("édition dans Mon commerce", () => {
+  it.each(["  Description héritée\n ", "é".repeat(2001)])("garde la description héritée en renommant la fiche (%#)", async description => {
+    const initial = { id: place, name: "Marché", description };
+    const saved = { ...initial, name: "Nouvelle enseigne" };
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, saved.name));
+    await submitProfile();
+
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      name: saved.name, description, expected: { name: initial.name, description },
+    });
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+  });
+
+  it("ne confirme pas un reçu ou une relecture qui remplace une description NULL par une chaîne vide", async () => {
+    const initial = { id: place, name: "Marché", description: null };
+    const changed = { ...initial, name: "Nouvelle enseigne", description: "" };
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(changed).mockResolvedValueOnce(changed);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, changed.name));
+    await submitProfile();
+
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      name: changed.name, description: "", expected: { name: initial.name, description: null },
+    });
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(host).not.toHaveTextContent("Fiche enregistrée.");
+  });
+
   it.each([null, "", " Ancienne description "])("saves valid changes plus the exact reviewed description (%j)", async description => {
     const initial = { id: place, name: " Marché ", description };
     const saved = { id: place, name: "Marché quartier", description: "Marché de quartier." };

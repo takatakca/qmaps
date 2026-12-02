@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-owner-profile-description | done, migration et reçus isolés testés | conserver la description héritée inchangée lors du renommage | garder le contrôle du propriétaire et du conflit de révision
+
 2026-12-02 | Codex | codex/qmaps-merchant-address-editor | done, déplacement et adresse équivalente testés | partager l’éditeur d’adresse marchand entre tableau et Vitrine | préserver le brouillon général et ne pas conserver une épingle périmée
 
 2026-12-02 | Codex | codex/qmaps-go-no-go-diagnostics | done, tests rouges et verts reproduits | identifier la suite Vitest en échec dans Go/No-Go | garder le blocage et ne pas publier les sorties brutes
