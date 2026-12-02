@@ -72,10 +72,21 @@ type Report = {
   id: string;
   target_type: "user" | "business";
   target_id: string;
+  source_business_id?: string | null;
   details: string;
   created_at: string;
 };
 const listingId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function PublisherSource({ listing }: { listing?: string | null }) {
+  if (typeof listing !== "string" || listing.length !== 36 || !listingId.test(listing)) {
+    return <p className="text-sm text-muted-foreground">Fiche d’origine non consignée.</p>;
+  }
+  return <a className="block w-fit text-sm text-primary underline" href={ownedListingUrl(listing.toLowerCase())}
+    target="_blank" rel="noopener noreferrer">
+    Consulter la fiche d’origine (nouvel onglet)
+  </a>;
+}
 
 export function PublisherModeration({ userId }: { userId: string }) {
   const query = useQuery({
@@ -134,6 +145,7 @@ export function PublisherModeration({ userId }: { userId: string }) {
                   Consulter la fiche publique (nouvel onglet)
                 </a>
               )}
+              {r.target_type === "user" && <PublisherSource listing={r.source_business_id} />}
               <Button
                 disabled={busy}
                 variant="outline"

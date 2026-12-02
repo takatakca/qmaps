@@ -88,7 +88,44 @@ try {
   await request(preview + account, { token: adminToken, status: 404 });
   await request(photo, { status: 404 });
   await request(photo, { method: "DELETE", token: owner.token, status: 204 });
+
+  const [origin, sibling] = await Promise.all(["A", "B"].map(async label => (await (await request("/v1/places", {
+    method: "POST", token: owner.token, status: 201,
+    json: { name: `Fiche de recette ${label}`, city: "Montréal", address: `${label} rue Fictive` },
+  })).json())));
+  const listingQueue = "/v1/browser/console/listing-reports";
+  const originDetails = "Motif de recette depuis la fiche A.";
+  const reportPublisher = (listing, token, details) => request(`/v1/browser/places/${listing.id}/report`, {
+    method: "POST", token, json: { subject: "user", details }, status: 204,
+  });
+  await reportPublisher(origin, visitor.token, originDetails);
+  await reportPublisher(sibling, visitor.token, "Nouvelle tentative depuis la fiche B.");
+  const secondVisitor = await register();
+  await reportPublisher(sibling, secondVisitor.token, "Autre signalement depuis la fiche B.");
+
+  await request(listingQueue, { status: 401 });
+  await request(listingQueue, { token: visitor.token, status: 403 });
+  await request(listingQueue, { token: owner.token, status: 403 });
+  const publisherReports = (await (await request(listingQueue, { token: adminToken })).json())
+    .filter(item => item.target_type === "user" && item.target_id === owner.user_id);
+  assert.equal(publisherReports.length, 2, "Deduplication by reporter and publisher is unchanged");
+  const fromOrigin = publisherReports.find(item => item.details === originDetails);
+  const fromSibling = publisherReports.find(item => item.details === "Autre signalement depuis la fiche B.");
+  assert.equal(fromOrigin?.source_business_id, origin.id, "A duplicate must keep the first report's origin");
+  assert.equal(fromSibling?.source_business_id, sibling.id);
+  assert.equal(report.source_business_id, null, "A business report already identifies its listing as the target");
+  assert.equal("reporter_user_id" in fromOrigin, false);
+
+  await request(`${listingQueue}/${fromSibling.id}/dismiss`, { method: "POST", token: adminToken, status: 204 });
+  for (const listing of [origin, sibling]) {
+    const publicPlace = await (await request(`/v1/browser/directory/${listing.id}`)).json();
+    assert.equal(publicPlace.id, listing.id);
+    assert.equal("source_business_id" in publicPlace, false);
+  }
+  await request(`${listingQueue}/${fromOrigin.id}/hide`, { method: "POST", token: adminToken, status: 204 });
+  for (const listing of [origin, sibling]) await request(`/v1/browser/directory/${listing.id}`, { status: 404 });
   console.log("Reported photo preview verified with a hidden listing and a disposable QMAPS administrator");
+  console.log("Publisher report origins and unchanged publisher-wide moderation verified on disposable listings");
 } finally {
   for (const token of sessions) await request("/v1/accounts/logout", { method: "POST", token, status: 204 });
 }
