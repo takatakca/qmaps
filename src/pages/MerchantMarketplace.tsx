@@ -9,6 +9,7 @@ import StarRating from "@/components/StarRating";
 import EditBasicInfoModal from "@/components/merchant/info/EditBasicInfoModal";
 import EditAddressModal from "@/components/merchant/info/EditAddressModal";
 import EditHoursModal from "@/components/merchant/info/EditHoursModal";
+import EditSpecialHoursModal from "@/components/merchant/info/EditSpecialHoursModal";
 import EditSpecialtiesModal from "@/components/merchant/info/EditSpecialtiesModal";
 import EditHistoryModal from "@/components/merchant/info/EditHistoryModal";
 import EditCategoryModal from "@/components/merchant/info/EditCategoryModal";
@@ -51,6 +52,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
   const [editBasic, setEditBasic] = useState(false);
   const [editAddress, setEditAddress] = useState(false);
   const [editHours, setEditHours] = useState(false);
+  const [editSpecialHours, setEditSpecialHours] = useState(false);
   const [editSpecialties, setEditSpecialties] = useState(false);
   const [editHistory, setEditHistory] = useState(false);
   const [editCategories, setEditCategories] = useState(false);
@@ -399,7 +401,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
           ) : (
             <p className="text-sm text-muted-foreground">Heures non configurées. <button onClick={() => setEditHours(true)} className="text-primary font-medium">Ajouter →</button></p>
           )}
-          <Button variant="outline" size="sm" className="rounded-full mt-3 w-full" onClick={() => setEditHours(true)}>
+          <Button variant="outline" size="sm" className="rounded-full mt-3 w-full" onClick={() => setEditSpecialHours(true)}>
             <Plus size={14} className="mr-1" /> Ajouter des heures spéciales
           </Button>
         </div>
@@ -522,6 +524,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
       {editBasic && <EditBasicInfoModal open={editBasic} onClose={() => setEditBasic(false)} business={business} onSaved={fetchBusiness} />}
       {editAddress && <EditAddressModal open={editAddress} onClose={() => setEditAddress(false)} business={business} onSaved={() => void fetchBusiness()} />}
       {editHours && <EditHoursModal open={editHours} onClose={() => setEditHours(false)} business={business} onSaved={() => void fetchBusiness()} />}
+      {editSpecialHours && <EditSpecialHoursModal open={editSpecialHours} onClose={() => setEditSpecialHours(false)} business={business} onSaved={() => void fetchBusiness()} />}
       {editSpecialties && <EditSpecialtiesModal open={editSpecialties} onClose={() => setEditSpecialties(false)} business={business} onSaved={fetchBusiness} />}
       {editHistory && <EditHistoryModal open={editHistory} onClose={() => setEditHistory(false)} business={business} onSaved={fetchBusiness} />}
       {editCategories && <EditCategoryModal open={editCategories} onClose={() => setEditCategories(false)} business={business} onSaved={fetchBusiness} />}

@@ -697,9 +697,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     </div>
   );
 }
-function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry, waitlistEntry, claimFollowup, claimHistory }: {
+function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry, waitlistEntry, claimFollowup, claimHistory, onVerifySession }: {
   user: QmapsUser; placeId: string; reviewEntry: boolean; claimEntry: boolean; photoEntry: boolean; waitlistEntry: boolean;
-  claimFollowup: boolean; claimHistory: boolean;
+  claimFollowup: boolean; claimHistory: boolean; onVerifySession: () => void;
 }) {
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
@@ -740,7 +740,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
       <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
     </section>
-  ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={place.data} />;
+  ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={place.data} onVerifySession={onVerifySession} />;
   if (photoEntry) return (
     <section className="space-y-4" aria-labelledby="photo-entry-title">
       <h2 id="photo-entry-title" className="text-2xl font-bold">Ajouter une photo à cette fiche</h2>
@@ -951,7 +951,7 @@ export default function OwnedWorkspace() {
                     ? <ManagedMarketplace key={user.id + ":" + placeId} user={user} placeId={placeId} />
                     : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
                       claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}
-                      claimFollowup={claimFollowup} claimHistory={claimHistory} />
+                      claimFollowup={claimFollowup} claimHistory={claimHistory} onVerifySession={() => void refresh()} />
                   : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
               </PostFeedbackScope>
             )}

@@ -168,7 +168,9 @@ export function OwnedUnavailableClaimHistory({ userId, placeId, unavailable }: {
   </section>;
 }
 
-export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlace }) {
+export function OwnedClaim({ userId, place, onVerifySession }: {
+  userId: string; place: QmapsPlace; onVerifySession: () => void;
+}) {
   const cache = useQueryClient();
   const placePath = "places/" + encodeURIComponent(place.id);
   const path = forAccount(placePath + "/claim", userId);
@@ -222,6 +224,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   const showForm = !query.isError && eligibility === "eligible" && (status === "none" || status === "rejected");
   const canSubmit = showForm && !query.isFetching;
   const locked = busy || query.isFetching;
+  const expired = query.error instanceof QmapsRequestError && query.error.status === 401;
   const resumingRejected = status === "rejected" && submission !== null && sameClaimContact(submission.contact, draft);
 
   const verifiedClosed = query.isSuccess && !query.isFetching &&
@@ -297,7 +300,9 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
     {query.isPending ? <p>Vérification de votre demande…</p>
       : query.isError ? <div className="space-y-2">
         <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
-        {!missingRoute(query.error) && <Button variant="outline" onClick={() => void query.refetch()} disabled={locked}>Réessayer</Button>}
+        {expired ? (
+          <Button variant="outline" onClick={onVerifySession} disabled={locked}>Vérifier ma connexion</Button>
+        ) : !missingRoute(query.error) && <Button variant="outline" onClick={() => void query.refetch()} disabled={locked}>Réessayer</Button>}
       </div>
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
