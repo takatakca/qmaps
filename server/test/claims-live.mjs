@@ -5,15 +5,21 @@ const origin = new URL(process.env.QMAPS_TEST_ORIGIN || "http://127.0.0.1:3102")
 assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the isolated local API");
 assert.ok(["http:", "https:"].includes(origin.protocol));
 const adminToken = process.env.QMAPS_TEST_CLAIMS_ADMIN_TOKEN;
-assert.match(adminToken ?? "", /^[A-Za-z0-9_-]{43}$/, "Local claim fixture admin session required");
+assert.ok(/^[A-Za-z0-9_-]{43}$/.test(adminToken ?? ""), "Local claim fixture admin session required");
 
 const fixture = (suffix) => `f3000000-0000-4000-8000-00000000${suffix}`;
 const admin = { user_id: fixture("0010"), token: adminToken };
+// A separate seeded account, not the owner used by the existing claim fixtures.
+const secondAdminToken = process.env.QMAPS_TEST_CLAIMS_OTHER_ADMIN_TOKEN;
+assert.ok(secondAdminToken === undefined || (/^[A-Za-z0-9_-]{43}$/.test(secondAdminToken) && secondAdminToken !== adminToken),
+  "A separate local reviewer session is required when requested");
+const otherAdmin = secondAdminToken && { user_id: fixture("0014"), token: secondAdminToken };
 const place = (suffix) => `/v1/places/${fixture(suffix)}`;
 const claim = (suffix) => `${place(suffix)}/claim`;
 const queuePath = "/v1/console/claims";
 const inAccount = (path, member) => `${path}?account=${member.user_id}`;
 const action = (id, decision) => `${queuePath}/${id}/${decision}`;
+const receiptPath = (id) => `${queuePath}/${id}`;
 
 async function request(path, { method = "GET", member, data, browser = false,
   originHeader = "https://qmaps.ca", status = 200, } = {}) {
@@ -33,7 +39,11 @@ async function request(path, { method = "GET", member, data, browser = false,
   });
   const expected = Array.isArray(status) ? status : [status];
   assert.ok(expected.includes(response.status), `${method} ${path}: expected ${expected.join(" / ")}, got ${response.status}`);
-  assert.equal(response.headers.get("cache-control"), "no-store");
+  const cacheDirectives = (response.headers.get("cache-control") ?? "").split(",").map(value => value.trim());
+  assert.ok(cacheDirectives.includes("no-store"), "Claim responses must not be cached");
+  if (method === "GET" && /^\/v1\/(?:browser\/)?console\/claims\/[a-f0-9-]{36}(?:\?|$)/.test(path)) {
+    assert.ok(cacheDirectives.includes("private"), "Individual decision receipts must be private even on refusal");
+  }
   return { status: response.status, data: await response.json() };
 }
 
@@ -48,6 +58,13 @@ const review = (id, decision, options = {}) =>
   post(action(id, decision), admin, { confirmed: true }, options);
 const queue = (options = {}) => data(inAccount(queuePath, admin), { member: admin, ...options });
 const fieldSet = ["contactName", "createdAt", "email", "id", "message", "placeId", "placeName"];
+async function receipt(id, expected, { member = admin, browser = false, bindAccount = true } = {}) {
+  const path = receiptPath(id);
+  const value = await data(bindAccount ? inAccount(path, member) : path, { member, browser });
+  assert.ok(value && Object.keys(value).sort().join(",") === "attributionConfirmed,decidedByViewer,id,status",
+    "The decision receipt must not contain claimant details or either account identity");
+  assert.deepEqual(value, { id, ...expected });
+}
 
 const handle = `claims-ci-${randomBytes(6).toString("hex")}`;
 const password = randomBytes(24).toString("base64url");
@@ -116,6 +133,15 @@ assert.equal(firstRequest.email, primary.email);
 assert.equal(firstRequest.message, primary.message);
 assert.ok(Number.isFinite(Date.parse(firstRequest.createdAt)));
 
+const pendingReceipt = { status: "pending", decidedByViewer: false, attributionConfirmed: false };
+await receipt(firstRequest.id, pendingReceipt, { bindAccount: false });
+await receipt(firstRequest.id, pendingReceipt, { browser: true });
+await request(receiptPath(firstRequest.id), { status: 401 });
+await request(receiptPath(firstRequest.id), { status: 401, browser: true });
+await request(inAccount(receiptPath(firstRequest.id), first), { member: first, status: 403 });
+await request(inAccount(receiptPath(firstRequest.id), second), { member: admin, browser: true, status: 409 });
+await request(inAccount(receiptPath(fixture("0099")), admin), { member: admin, status: 404 });
+
 await post(action(firstRequest.id, "approve"), second, { confirmed: true }, { status: 403 });
 await request(inAccount(action(firstRequest.id, "reject"), first), {
   member: admin, method: "POST", data: { confirmed: true }, status: 409,
@@ -152,6 +178,14 @@ assert.ok((await data(inAccount("/v1/me/places", ownerSession), { member: ownerS
 await request(inAccount("/v1/me/places", ownerSession), { member: otherSession, browser: true, status: 409 });
 const winningRequest = [firstRequest, secondRequest][winner];
 const losingRequest = [firstRequest, secondRequest][1 - winner];
+const approvedReceipt = { status: "approved", decidedByViewer: true, attributionConfirmed: true };
+await receipt(winningRequest.id, approvedReceipt);
+await receipt(winningRequest.id, approvedReceipt, { browser: true });
+await receipt(losingRequest.id, { status: "superseded", decidedByViewer: false, attributionConfirmed: false }, { browser: true });
+if (otherAdmin) {
+  await receipt(winningRequest.id, { ...approvedReceipt, decidedByViewer: false }, { member: otherAdmin, browser: true });
+  await request(inAccount(receiptPath(winningRequest.id), admin), { member: otherAdmin, status: 409 });
+}
 assert.deepEqual((await review(winningRequest.id, "approve")).data, { status: "approved" });
 await review(winningRequest.id, "reject", { status: 409 });
 await review(losingRequest.id, "approve", { status: 409 });
@@ -182,6 +216,9 @@ const forRejection = (await queue()).filter(({ placeId }) => placeId === fixture
 assert.equal(forRejection.length, 1, "Simultaneous submissions must leave one pending request");
 assert.deepEqual((await review(forRejection[0].id, "reject", { browser: true })).data, { status: "rejected" });
 assert.deepEqual((await review(forRejection[0].id, "reject")).data, { status: "rejected" });
+const rejectedReceipt = { status: "rejected", decidedByViewer: true, attributionConfirmed: false };
+await receipt(forRejection[0].id, rejectedReceipt, { browser: true });
+if (otherAdmin) await receipt(forRejection[0].id, { ...rejectedReceipt, decidedByViewer: false }, { member: otherAdmin });
 assert.deepEqual(await state("0002", second), { status: "rejected" });
 assert.deepEqual(await state("0002", first), { status: "none" });
 assert.equal((await data(place("0002"))).claimable, true);
@@ -237,4 +274,4 @@ assert.deepEqual(losingClaimEvidence, {
   laterExplicitReject: 409,
 }, "The competing claimant must get a terminal result and no longer be waiting in the admin queue");
 
-console.log("QMAPS native and browser claim authenticity, privacy and concurrent approval verified");
+console.log("QMAPS native and browser claim authenticity, private decision receipts and concurrent approval verified");
