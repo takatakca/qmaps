@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-closure-client-account | done, isolation et compatibilité testées | lier le formulaire de fermeture au compte client affiché | verrouiller sans rejouer après changement de session
+
 2026-12-02 | Codex | codex/qmaps-owner-profile-description | done, migration et reçus isolés testés | conserver la description héritée inchangée lors du renommage | garder le contrôle du propriétaire et du conflit de révision
 
 2026-12-02 | Codex | codex/qmaps-merchant-address-editor | done, déplacement et adresse équivalente testés | partager l’éditeur d’adresse marchand entre tableau et Vitrine | préserver le brouillon général et ne pas conserver une épingle périmée

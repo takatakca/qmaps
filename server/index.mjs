@@ -332,6 +332,7 @@ async function route(req, res) {
   ).exec(path);
   if (path === "/v1/me/closure" && ["GET", "POST", "DELETE"].includes(method)) {
     requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
     if (method === "POST" && (await body(req)).confirmation !== "DELETE")
       throw new ApiError(400, "Saisissez DELETE pour confirmer la demande");
     const operation = { GET: "read", POST: "request", DELETE: "cancel" }[
