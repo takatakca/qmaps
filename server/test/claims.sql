@@ -99,9 +99,14 @@ do $test$
 declare target uuid := 'f3000000-0000-4000-8000-000000000001';
 begin
   if public.qmaps_place_claim_status(target) <> 'none' then raise exception 'Unexpected initial status'; end if;
-  if public.qmaps_submit_place_claim(target,'QA applicant','qa-user@example.invalid','Verified business details will follow.') <> 'pending'
-    or public.qmaps_submit_place_claim(target,'Retry spoof','retry@example.invalid','This retry must preserve original details.') <> 'pending' then
-    raise exception 'Submission was not idempotent';
+  if public.qmaps_submit_place_claim(target,'QA applicant','qa-user@example.invalid','Verified business details will follow.') is distinct from 'pending' then
+    raise exception 'Initial submission was not accepted';
+  end if;
+  if public.qmaps_submit_place_claim(target,' QA applicant ',' qa-user@example.invalid ',' Verified business details will follow. ') is distinct from 'pending' then
+    raise exception 'Identical normalized submission was not idempotent';
+  end if;
+  if public.qmaps_submit_place_claim(target,'Retry spoof','retry@example.invalid','This retry must preserve original details.') is distinct from 'conflict' then
+    raise exception 'Changed submission was incorrectly confirmed';
   end if;
   if public.qmaps_place_claim_status(target) <> 'pending' or
      exists (select 1 from public.businesses b where b.id=target and (b.owner_user_id is not null or b.is_claimed)) then
