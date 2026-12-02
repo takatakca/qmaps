@@ -78,7 +78,8 @@ function Requests({
         .single();
       if (error) throw error;
     },
-    onSuccess: () => {
+    onSuccess: (_result, cancelled) => {
+      if (cancelled) return;
       setKind(null);
       setDate("");
     },
@@ -197,8 +198,9 @@ function Requests({
       )}
       {update.isError && (
         <p role="alert">
-          Enregistrement impossible. Vérifiez la date et vos demandes, puis
-          réessayez.
+          {update.variables
+            ? "L’annulation n’a pas été confirmée. Vérifiez l’état de cette demande."
+            : "Enregistrement impossible. Vérifiez la date et vos demandes, puis réessayez."}
         </p>
       )}
       {mine.data?.map((row) => (

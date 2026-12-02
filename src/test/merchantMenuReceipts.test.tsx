@@ -5,15 +5,21 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import MerchantMenu from "@/pages/MerchantMenu";
 import { saveMerchantBusinessId } from "@/lib/merchantSelection";
 
-const fake = vi.hoisted(() => ({ fetch: vi.fn(), toast: vi.fn(), owner: { id: "local-menu-owner" } }));
+const fake = vi.hoisted(() => ({ fetch: vi.fn(), toast: vi.fn(), session: vi.fn(), owner: { id: "local-menu-owner" } }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.owner }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fake.toast }) }));
 vi.mock("@/integrations/supabase/client", async () => {
   const { createClient } = await import("@supabase/supabase-js");
-  return { supabase: createClient("https://test.invalid", "test-key", {
+  const supabase = createClient("https://test.invalid", "test-key", {
     auth: { persistSession: false }, global: { fetch: fake.fetch },
-  }) };
+  });
+  vi.spyOn(supabase.auth, "getSession").mockImplementation(fake.session);
+  return { supabase };
 });
+
+const fixtureSession = (id: string) => ({ data: { session: { user: { id }, access_token: "menu-fixture-" + id } }, error: null });
+const bearerMatches = (headers: HeadersInit | undefined, id: string) =>
+  new Headers(headers).get("Authorization") === "Bearer " + fixtureSession(id).data.session.access_token;
 
 const originalItem = {
   id: "local-menu-item", business_id: "selected-shop", name: "Article d’origine",
@@ -21,11 +27,12 @@ const originalItem = {
   is_available: true, sort_order: 0, photo_url: null,
 };
 let items: typeof originalItem[];
-let writes: { method: string; url: URL; returned: boolean; priceCents?: number | null }[];
+let writes: { method: string; url: URL; returned: boolean; priceCents?: number | null; itemId?: string }[];
 let applyWrite: boolean;
 let loseWriteReceipt: boolean;
 let businessesUnavailable: boolean;
 let itemsUnavailable: boolean;
+let exactReadMissingBody: boolean;
 let uploadPending: Promise<Response> | undefined;
 let writePending: Promise<void> | undefined;
 let host: HTMLDivElement;
@@ -35,12 +42,15 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("confirm", vi.fn(() => true));
   fake.toast.mockReset();
+  fake.owner = { id: "local-menu-owner" };
+  fake.session.mockReset().mockImplementation(async () => fixtureSession(fake.owner.id));
   items = [{ ...originalItem }];
   writes = [];
   applyWrite = false;
   loseWriteReceipt = false;
   businessesUnavailable = false;
   itemsUnavailable = false;
+  exactReadMissingBody = false;
   uploadPending = undefined;
   writePending = undefined;
   saveMerchantBusinessId(fake.owner.id, "selected-shop");
@@ -68,12 +78,14 @@ beforeEach(() => {
     const businessFilter = url.searchParams.get("business_id");
     if (options.method === "GET") {
       if (itemsUnavailable) return json({ message: "Service indisponible" }, 503);
-      return json(items.filter(item => "eq." + item.business_id === businessFilter));
+      const itemFilter = url.searchParams.get("id");
+      if (itemFilter && exactReadMissingBody) return new Response(null, { status: 204 });
+      return json(items.filter(item => "eq." + item.business_id === businessFilter && (!itemFilter || "eq." + item.id === itemFilter)));
     }
     const method = options.method ?? "";
     const returned = new Headers(options.headers).get("prefer")?.includes("return=representation") ?? false;
     const fields = options.body ? JSON.parse(String(options.body)) : {};
-    writes.push({ method, url, returned, priceCents: fields.price_cents });
+    writes.push({ method, url, returned, priceCents: fields.price_cents, itemId: fields.id });
     if (writePending) await writePending;
     if (!applyWrite) {
       return returned
@@ -90,12 +102,14 @@ beforeEach(() => {
       items = items.filter(item => item.id !== id);
       written = target;
     } else if (method === "POST") {
-      written = { ...originalItem, ...fields, id: "new-item" };
+      const newId = fields.id ?? "db-generated-item-" + writes.length;
+      if (items.some(item => item.id === newId)) return json({ code: "23505", message: "Existing ID" }, 409);
+      written = { ...originalItem, ...fields, id: newId };
       items.push(written);
     }
     if (!returned || loseWriteReceipt) return new Response(null, { status: 204 });
     if (!written) return json({ code: "PGRST116", details: "The result contains 0 rows" }, 406);
-    return json({ id: written.id, business_id: written.business_id }, method === "POST" ? 201 : 200);
+    return json(method === "POST" ? written : { id: written.id, business_id: written.business_id }, method === "POST" ? 201 : 200);
   });
 });
 
@@ -345,6 +359,134 @@ it("still adds and edits the item for the selected shop on confirmed receipts", 
   expect(host).toHaveTextContent("Article corrigé");
   expect(writes[1]).toMatchObject({ method: "PATCH", returned: true });
   expect(writes[1].url.searchParams.get("business_id")).toBe("eq.selected-shop");
+});
+
+it("confirms a created item by exact readback after a lost receipt instead of offering to create it twice", async () => {
+  applyWrite = true;
+  loseWriteReceipt = true;
+  await open();
+  await click("Ajouter");
+  await enterName("Nouvel article retrouvé");
+  await click("Sauvegarder");
+  // The affected revision re-enables this save while the already created item is in the list.
+  if (button("Sauvegarder") && !button("Sauvegarder")?.disabled) await click("Sauvegarder");
+  expect(items.filter(item => item.name === "Nouvel article retrouvé")).toHaveLength(1);
+  expect(writes.map(write => write.method)).toEqual(["POST"]);
+  const id = writes[0].itemId;
+  expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  const exactReads = fake.fetch.mock.calls.filter(([path, options]) => options.method === "GET" &&
+    new URL(path).searchParams.get("id") === "eq." + id);
+  expect(exactReads).toHaveLength(1);
+  expect(new URL(exactReads[0][0]).searchParams.get("business_id")).toBe("eq.selected-shop");
+  expect(fake.toast).toHaveBeenCalledExactlyOnceWith({ title: "Article ajouté" });
+  expect(nameField()).toBeNull();
+});
+
+it("allows only a deliberate retry with the same reference after a confirmed absence", async () => {
+  await open();
+  await click("Ajouter");
+  await enterName("Nouvel article à reprendre");
+  await click("Sauvegarder");
+  expect(nameField()).toHaveValue("Nouvel article à reprendre");
+  expect(button("Sauvegarder")).toBeDisabled();
+  expect(button("Réessayer l’ajout initial")).toBeEnabled();
+  expect(items).toHaveLength(1);
+  expect(writes.map(write => write.method)).toEqual(["POST"]);
+
+  applyWrite = true;
+  await click("Réessayer l’ajout initial");
+  expect(writes.map(write => write.method)).toEqual(["POST", "POST"]);
+  expect(writes[0].itemId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(writes[1].itemId).toBe(writes[0].itemId);
+  expect(items.filter(item => item.name === "Nouvel article à reprendre")).toHaveLength(1);
+  expect(nameField()).toBeNull();
+});
+
+it("requires a new exact read without permitting another save if the readback has no JSON body", async () => {
+  applyWrite = true;
+  loseWriteReceipt = true;
+  exactReadMissingBody = true;
+  await open();
+  await click("Ajouter");
+  await enterName("Article avec lecture incomplète");
+  await click("Sauvegarder");
+  expect(nameField()).toHaveValue("Article avec lecture incomplète");
+  expect(button("Sauvegarder")).toBeDisabled();
+  expect(button("Réessayer l’ajout initial")).toBeUndefined();
+  expect(button("Vérifier cet article")).toBeEnabled();
+  expect(writes).toHaveLength(1);
+  exactReadMissingBody = false;
+  await click("Vérifier cet article");
+  expect(writes).toHaveLength(1);
+  expect(nameField()).toBeNull();
+});
+
+it("keeps an edited draft while the first creation is uncertain, then saves as an edit of the exact new item", async () => {
+  applyWrite = true;
+  loseWriteReceipt = true;
+  await open();
+  await click("Ajouter");
+  await enterName("Article envoyé");
+  const finish = pauseMenuWrite();
+  await click("Sauvegarder");
+  await enterName("Nom modifié pendant l’ajout");
+  await finish();
+  expect(nameField()).toHaveValue("Nom modifié pendant l’ajout");
+  expect(document.querySelector('[role="dialog"]')).toHaveTextContent("Modifier l'article");
+  loseWriteReceipt = false;
+  await click("Sauvegarder");
+  expect(writes.map(write => write.method)).toEqual(["POST", "PATCH"]);
+  expect(writes[1].url.searchParams.get("id")).toBe("eq." + writes[0].itemId);
+  expect(items.filter(item => item.name === "Nom modifié pendant l’ajout")).toHaveLength(1);
+  expect(items).toHaveLength(2);
+});
+
+it("keeps the creation draft when the active session no longer matches the displayed owner", async () => {
+  await open();
+  await click("Ajouter");
+  await enterName("Article gardé après changement de connexion");
+  const before = fake.fetch.mock.calls.length;
+  fake.session.mockResolvedValue(fixtureSession("replacement-owner"));
+  await click("Sauvegarder");
+  expect(writes).toHaveLength(0);
+  expect(fake.fetch.mock.calls).toHaveLength(before);
+  expect(nameField()).toHaveValue("Article gardé après changement de connexion");
+  expect(document.querySelector('[role="dialog"] [role="alert"]')).toHaveTextContent("La connexion a changé.");
+});
+
+it("pins the selected owner's temporary bearer on the creation and readback even after the SDK relays a changed session", async () => {
+  applyWrite = true;
+  loseWriteReceipt = true;
+  await open();
+  await click("Ajouter");
+  await enterName("Article au bon compte");
+  const before = fake.fetch.mock.calls.length;
+  fake.session.mockResolvedValueOnce(fixtureSession(fake.owner.id)).mockResolvedValue(fixtureSession("replacement-owner"));
+  await click("Sauvegarder");
+
+  const exactScope = fake.fetch.mock.calls.slice(before).filter(([path, options]) =>
+    options.method === "POST" || (options.method === "GET" && new URL(path).searchParams.has("id")));
+  expect(exactScope.map(([, options]) => [options.method, bearerMatches(options.headers, fake.owner.id)]))
+    .toEqual([["POST", true], ["GET", true]]);
+  expect(exactScope.every(([, options]) => options.signal instanceof AbortSignal)).toBe(true);
+  expect(nameField()).toBeNull();
+  expect(writes.map(write => write.method)).toEqual(["POST"]);
+});
+
+it("does not start the creation after changing the displayed account during the session lookup", async () => {
+  await open();
+  await click("Ajouter");
+  await enterName("Brouillon de l’ancien compte");
+  const original = fixtureSession(fake.owner.id);
+  let resolveSession!: (session: ReturnType<typeof fixtureSession>) => void;
+  fake.session.mockImplementationOnce(() => new Promise(resolve => { resolveSession = resolve; }));
+  await click("Sauvegarder");
+  fake.owner = { id: "replacement-owner" };
+  await open();
+  await act(async () => resolveSession(original));
+  expect(writes).toHaveLength(0);
+  expect(nameField()).toBeNull();
+  expect(fake.toast).not.toHaveBeenCalled();
 });
 
 it("refreshes public availability and deletion only after the matching item receipt", async () => {
