@@ -141,6 +141,37 @@ async function run(request, file) {
       "Signed-in claim route", observer)).data;
     if (phase === "candidate") requireCheck(signedClaim?.status === "none", "Unexpected state for untouched synthetic claim");
     else message(signedClaim, "Signed-in claim route", "Introuvable");
+
+    const profilePath = (viewer) => `/places/${first}/profile?account=${viewer.id}`;
+    const historyPath = (viewer) => `/me/claims?account=${viewer.id}`;
+    if (phase === "candidate") {
+      const { data: profile } = await request(profilePath(client), 200, "Owned profile after upgrade", client);
+      requireCheck(profile?.id === first && profile.name === listingName(0, fixture.seed) && profile.description === null,
+        "Owned profile after upgrade: wrong listing or fields");
+      message((await request(profilePath(observer), 404, "Non-owner profile after upgrade", observer)).data,
+        "Non-owner profile after upgrade", "Introuvable");
+      message((await request(profilePath(client), 409, "Changed profile account after upgrade", observer)).data,
+        "Changed profile account after upgrade", "Session modifiée");
+
+      message((await request("/me/claims", 401, "Guest claim history after upgrade")).data,
+        "Guest claim history after upgrade", "Connexion requise");
+      const { data: history } = await request(historyPath(observer), 200, "Own legacy claim history after upgrade", observer);
+      requireCheck(Array.isArray(history?.items) && history.items.length === 1 && history.nextAfter === null,
+        "Own legacy claim history after upgrade: expected one saved request");
+      const [previous] = history.items;
+      requireCheck(previous?.placeId === second && previous.name === listingName(1, fixture.seed) && previous.status === "rejected" &&
+        typeof previous.createdAt === "string" && Date.parse(previous.createdAt) === Date.parse("2026-02-28T12:00:00Z") &&
+        Object.keys(previous).sort().join(",") === "createdAt,name,placeId,status",
+        "Own legacy claim history after upgrade: unexpected state or projection");
+      const { data: otherHistory } = await request(historyPath(client), 200, "Separate claim history after upgrade", client);
+      requireCheck(Array.isArray(otherHistory?.items) && otherHistory.items.length === 0 && otherHistory.nextAfter === null,
+        "Separate claim history after upgrade: unexpected request");
+      message((await request(historyPath(observer), 409, "Changed claim history account after upgrade", client)).data,
+        "Changed claim history account after upgrade", "Session modifiée");
+    } else {
+      message((await request(profilePath(client), 404, "Legacy owner profile route", client)).data, "Legacy owner profile route", "Introuvable");
+      message((await request(historyPath(observer), 404, "Legacy claim history route", observer)).data, "Legacy claim history route", "Introuvable");
+    }
     if (seed) await file.writeFile(JSON.stringify(fixture) + "\n", "utf8");
   } finally {
     const closed = await Promise.allSettled([...openSessions].map(cookie =>
@@ -169,6 +200,7 @@ try {
     await file.close();
   }
   console.log(`QMAPS release ${phase}: exact listings, isolated consultations and dismissals, and claim route verified`);
+  if (phase === "candidate") console.log("QMAPS upgraded volume: exact owner profile and isolated nonempty legacy claim history verified.");
 } catch (error) {
   console.error("QMAPS isolated release fixture failed: " + (error instanceof FixtureError ? error.message : "unexpected local error"));
   process.exitCode = 1;
