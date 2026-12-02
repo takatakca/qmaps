@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminOwnerTransfers from "@/pages/admin/AdminOwnerTransfers";
 
-const api = vi.hoisted(() => ({ from: vi.fn(), select: vi.fn(), rpc: vi.fn(), update: vi.fn(), toast: vi.fn() }));
+const api = vi.hoisted(() => ({ from: vi.fn(), select: vi.fn(), readExact: vi.fn(), rpc: vi.fn(), update: vi.fn(), toast: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from, rpc: api.rpc } }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "qa-admin" } }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: api.toast }) }));
@@ -23,6 +23,9 @@ beforeEach(() => {
   queueError = null;
   currentTransfers = [transfer];
   api.select.mockImplementation((columns: string) => {
+    if (columns.includes("reviewed_by")) return { eq: (key: string, value: string) => ({
+      maybeSingle: () => api.readExact(key, value),
+    }) };
     const fail = queueError ?? (columns.includes("business:business_id(") ? "PGRST200" : null);
     const result = { data: fail ? null : currentTransfers, error: fail ? { message: fail } : null };
     const query = { order: () => query, limit: () => query, eq: () => Promise.resolve(result) };
@@ -76,6 +79,68 @@ describe("classic admin owner transfer receipts", () => {
       expect(host).toHaveTextContent("Reprise officielle");
     },
   );
+
+  const approvedTransfer = { id: transfer.id, business_id: transfer.business_id,
+    status: "approved", reviewed_by: "qa-admin", admin_note: null };
+
+  it("reconciles a committed transfer with a lost response by reading the exact recorded decision once", async () => {
+    api.rpc.mockImplementationOnce(async () => { currentTransfers = []; throw new TypeError("Reçu perdu"); });
+    api.readExact.mockResolvedValueOnce({ data: approvedTransfer, error: null });
+    await act(async () => root.render(<AdminOwnerTransfers />));
+    await click("Approuver");
+    expect(api.readExact).toHaveBeenCalledExactlyOnceWith("id", transfer.id);
+    expect(api.rpc).toHaveBeenCalledTimes(1);
+    expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Transfert approuvé" }));
+    expect(host).toHaveTextContent("Aucune demande.");
+  });
+
+  it.each([{ reviewed_by: "qa-autre-admin" }, { admin_note: "Autre décision" }, { business_id: "qa-autre-commerce" }])(
+    "does not confirm a different recorded transfer decision after a lost response (%j)", async mismatch => {
+      api.rpc.mockImplementationOnce(async () => { currentTransfers = []; throw new TypeError("Reçu perdu"); });
+      api.readExact.mockResolvedValueOnce({ data: { ...approvedTransfer, ...mismatch }, error: null });
+      await act(async () => root.render(<AdminOwnerTransfers />));
+      await click("Approuver");
+      expect(api.readExact).toHaveBeenCalledExactlyOnceWith("id", transfer.id);
+      expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Transfert approuvé" }));
+      expect(api.rpc).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps the exact read-only recovery available when the pending queue no longer includes the request", async () => {
+    api.rpc.mockImplementationOnce(async () => { currentTransfers = []; return { data: null, error: { code: "PGRST000" } }; });
+    api.readExact.mockResolvedValueOnce({ data: null, error: { code: "PGRST000" } })
+      .mockResolvedValueOnce({ data: approvedTransfer, error: null });
+    await act(async () => root.render(<AdminOwnerTransfers />));
+    await click("Approuver");
+    expect(host).toHaveTextContent("Aucune demande.");
+    expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Transfert approuvé" }));
+    await click("Relire cette demande de transfert");
+    expect(api.readExact.mock.calls).toEqual([["id", transfer.id], ["id", transfer.id]]);
+    expect(api.rpc).toHaveBeenCalledTimes(1);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Transfert approuvé" }));
+    expect(host).not.toHaveTextContent("Relire cette demande de transfert");
+  });
+
+  it("keeps a displayed transfer locked when the exact read is still pending", async () => {
+    api.rpc.mockRejectedValueOnce(new TypeError("Reçu perdu"));
+    api.readExact.mockRejectedValueOnce(new TypeError("Lecture indisponible"))
+      .mockResolvedValueOnce({ data: { ...approvedTransfer, status: "pending", reviewed_by: null }, error: null })
+      .mockImplementationOnce(async () => { currentTransfers = []; return { data: approvedTransfer, error: null }; });
+    await act(async () => root.render(<AdminOwnerTransfers />));
+    await click("Approuver");
+    const disabled = (label: string) => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
+    expect(disabled("Approuver")).toBeDisabled();
+    expect(disabled("Rejeter")).toBeDisabled();
+    await click("Relire cette demande de transfert");
+    expect(disabled("Approuver")).toBeDisabled();
+    expect(disabled("Rejeter")).toBeDisabled();
+    expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Transfert approuvé" }));
+    await click("Relire cette demande de transfert");
+    expect(host).not.toHaveTextContent("Relire cette demande de transfert");
+    expect(api.rpc).toHaveBeenCalledTimes(1);
+    expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Transfert approuvé" }));
+  });
 
   it("accepts an exact receipt and only reloads the verified queue", async () => {
     api.rpc.mockImplementationOnce(async () => { currentTransfers = []; return { data: "approved", error: null }; });

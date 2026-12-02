@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-transfer-highlights | done, transfert et fiche testés | relire une décision et éditer les vrais points forts | pas de renvoi de décision ni d’écriture de recette en production
+
 2026-12-02 | Codex | codex/qmaps-claim-upgrade-evidence | done, file et même volume testés | exiger la file de revendications et les vraies lectures après migration | aucune session ou écriture de recette en production
 
 2026-12-02 | Codex | codex/qmaps-billing-portal-owner-ui | done, transfert et relecture testés | garder les commandes Stripe pour le bon titulaire | ne pas confirmer un Checkout sans rapprochement ni appeler Stripe

@@ -207,6 +207,39 @@ it("n’ouvre aucun formulaire de logo pour une autre fiche si la fiche ciblée 
   expect(fake.fetch.mock.calls.some(([input]) => new URL(String(input)).searchParams.get("select") === "logo_url,profile_highlights")).toBe(false);
 });
 
+function storefrontHighlights() {
+  const heading = [...host.querySelectorAll("h3")].find(item => item.textContent === "Points forts de l'entreprise")!;
+  return heading.closest("section") ?? heading.parentElement!.parentElement!;
+}
+
+it("affiche les points forts enregistrés et ouvre leur éditeur pour la même fiche", async () => {
+  const stored = ["eco", "gift", "ancienne-valeur", "toString"];
+  readBusinesses = () => Response.json([{ ...listing, profile_highlights: stored }]);
+  await show();
+  expect(storefrontHighlights()).toHaveTextContent("Pratiques écoresponsables");
+  expect(storefrontHighlights()).toHaveTextContent("Cartes cadeaux");
+  expect(storefrontHighlights()).not.toHaveTextContent(/Happy hour|Familial|Terrasse|Upgrade|ancienne-valeur|toString/);
+
+  readBusinesses = () => Response.json([{ ...listing, id: "autre-commerce" }, listing]);
+  readLogo = id => {
+    expect(id).toBe(`eq.${listing.id}`);
+    return Response.json({ logo_url: logoUrl, profile_highlights: ["eco", "gift"] });
+  };
+  await clickButton("Modifier les points forts");
+  expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/highlights$/);
+  await vi.waitFor(() => {
+    const label = [...host.querySelectorAll("fieldset label")].find(el => el.textContent?.trim() === "Cartes cadeaux");
+    expect(label?.querySelector("input")).toBeChecked();
+  });
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it("n’annonce aucun point fort si la fiche n’en a pas d’enregistré", async () => {
+  await show();
+  expect(storefrontHighlights()).toHaveTextContent("Aucun point fort enregistré.");
+  expect(storefrontHighlights()).not.toHaveTextContent(/Happy hour|Familial|Terrasse|Upgrade/);
+});
+
 it("garde le raccourci du logo lié au compte qui a ouvert la fiche", async () => {
   await show();
   await clickStorefrontLogo();
