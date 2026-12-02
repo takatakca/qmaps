@@ -1,0 +1,175 @@
+import { randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
+import { dirname, isAbsolute, resolve } from "node:path";
+
+const [phase, filename, ...extra] = process.argv.slice(2);
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const exact = (value, expression, length) => typeof value === "string" && value.length === length && expression.test(value);
+const id = value => exact(value, uuid, 36);
+const names = ["client", "observer"];
+const preferences = "/me/directory-preferences";
+
+class FixtureError extends Error {}
+function requireCheck(condition, message) {
+  if (!condition) throw new FixtureError(message);
+}
+const accountHandle = (role, seed) => `qa-upgrade-${role}-${seed}`;
+const listingName = (index, seed) => `Commerce QMAPS de mise à niveau ${seed} ${index + 1}`;
+const city = "Laval";
+const message = (result, label, expected) => requireCheck(result?.error === expected, `${label}: unexpected JSON error`);
+
+function transport(origin) {
+  return async function request(path, expected, label, { method = "GET", cookie, body } = {}) {
+    const headers = { Accept: "application/json" };
+    if (cookie) headers.Cookie = cookie;
+    if (method !== "GET") headers.Origin = "https://qmaps.ca"; // Browser-origin check on the loopback API only.
+    if (body) headers["Content-Type"] = "application/json";
+    let response;
+    try {
+      response = await fetch(origin + "/v1/browser" + path, {
+        method, headers, body: body && JSON.stringify(body),
+        redirect: "error", signal: AbortSignal.timeout(8_000),
+      });
+    } catch {
+      throw new FixtureError(`${label}: loopback request failed`);
+    }
+    requireCheck(response.status === expected, `${label}: expected HTTP ${expected}, got ${response.status}`);
+    if (expected === 204) return {};
+    requireCheck(/^application\/json\b/i.test(response.headers.get("content-type") ?? ""), `${label}: expected JSON`);
+    let data;
+    try { data = await response.json(); } catch { throw new FixtureError(`${label}: invalid JSON`); }
+    return { data, cookie: /^(__Host-qmaps_session=[A-Za-z0-9_-]{43})(?:;|$)/.exec(response.headers.get("set-cookie") ?? "")?.[1] };
+  };
+}
+
+function validFixture(record) {
+  return record?.version === 1 && exact(record.seed, /^[a-f0-9]{16}$/, 16) &&
+    Array.isArray(record.listings) && record.listings.length === 2 && record.listings.every(id) &&
+    record.listings[0] !== record.listings[1] && names.every(role => id(record.actors?.[role]?.id) &&
+      exact(record.actors[role].password, /^[A-Za-z0-9_-]{32}$/, 32)) && record.actors.client.id !== record.actors.observer.id;
+}
+
+async function run(request, file) {
+  const openSessions = new Set();
+  try {
+    const { data: health } = await request("/health", 200, "Local database health");
+    requireCheck(health?.service === "QMAPS" && health.database === "PostgreSQL", "Expected a local QMAPS PostgreSQL stack");
+    const seed = phase === "baseline" ? randomBytes(8).toString("hex") : null;
+    let fixture;
+    if (seed) fixture = { version: 1, seed, actors: {}, listings: [] };
+    else {
+      try { fixture = JSON.parse(await file.readFile("utf8")); }
+      catch { throw new FixtureError("Invalid private fixture file"); }
+      requireCheck(validFixture(fixture), "Invalid private fixture receipt");
+    }
+    const guestError = (await request(preferences, 401, "Guest preference access")).data;
+    message(guestError, "Guest preference access", "Connexion requise");
+
+    const sessions = {};
+    for (const role of names) {
+      const actor = seed ? { password: randomBytes(24).toString("base64url") } : fixture.actors[role];
+      const handle = accountHandle(role, fixture.seed);
+      const action = seed ? "register" : "login";
+      const { cookie } = await request(`/accounts/${action}`, seed ? 201 : 200, `${role} ${action}`, {
+        method: "POST", body: { handle, password: actor.password },
+      });
+      requireCheck(cookie, `${role}: missing browser session`);
+      openSessions.add(cookie);
+      const { data: viewer } = await request("/me", 200, `${role} current account`, { cookie });
+      requireCheck(id(viewer?.id) && viewer.handle === handle && (seed || viewer.id === actor.id),
+        `${role}: did not reconnect to the exact account`);
+      if (seed) fixture.actors[role] = { id: viewer.id, password: actor.password };
+      sessions[role] = { cookie, id: viewer.id };
+    }
+    const { client, observer } = sessions;
+    requireCheck(client.id !== observer.id, "The two accounts must be distinct");
+    const read = async (role, expected) => {
+      const session = sessions[role];
+      const label = `${role} saved preferences`;
+      const { data: rows } = await request(`${preferences}?account=${session.id}`, 200, label, session);
+      requireCheck(Array.isArray(rows) && rows.length === expected.length && expected.every(entry => rows.some(row =>
+        row?.id === entry.id && row.city === (entry.dismissed ? null : city) && row.dismissed === entry.dismissed &&
+        Array.isArray(row.category_ids) && row.category_ids.length === 0)), `${label}: unexpected consultations or dismissals`);
+    };
+
+    if (seed) {
+      await read("client", []);
+      await read("observer", []);
+      const terms = "/me/publication-terms";
+      const { data: termsRead } = await request(terms, 200, "Synthetic merchant terms", client);
+      requireCheck(typeof termsRead?.version === "string" && /^\d{4}-\d{2}-\d{2}$/.test(termsRead.version),
+        "Synthetic merchant terms: missing revision");
+      const { data: consent } = await request(terms, 200, "Synthetic merchant terms receipt", {
+        ...client, method: "PUT", body: { version: termsRead.version },
+      });
+      requireCheck(consent?.accepted === true, "Synthetic merchant terms were not accepted");
+      for (const index of [0, 1]) {
+        const name = listingName(index, seed);
+        const { data: place } = await request("/places", 201, "Synthetic listing creation", {
+          ...client, method: "POST", body: { name, city, address: "1 rue Fictive" },
+        });
+        requireCheck(id(place?.id) && place.name === name, "Incorrect synthetic listing receipt");
+        fixture.listings.push(place.id);
+      }
+      const write = (session, place, action) => request(`${preferences}/${place}`, 204, `Synthetic ${action} preference`, {
+        ...session, method: "PUT", body: { action, accountId: session.id },
+      });
+      const [first, second] = fixture.listings;
+      await write(client, first, "view");
+      await write(client, second, "view");
+      await read("client", [first, second].map(id => ({ id, dismissed: false })));
+      await write(client, first, "dismiss");
+      await write(observer, first, "view");
+    }
+    requireCheck(validFixture(fixture), "Invalid synthetic fixture identities");
+    const [first, second] = fixture.listings;
+    for (const [index, listing] of fixture.listings.entries()) {
+      const { data: place } = await request(`/places/${listing}`, 200, "Guest listing identity");
+      requireCheck(place?.id === listing && place.name === listingName(index, fixture.seed) && place.city === city,
+        "Guest listing no longer matches the saved synthetic fixture");
+    }
+    await read("client", [{ id: second, dismissed: false }, { id: first, dismissed: true }]);
+    await read("observer", [{ id: first, dismissed: false }]);
+    const wrongScope = (await request(`${preferences}?account=${client.id}`, 409, "Changed preference account", observer)).data;
+    message(wrongScope, "Changed preference account", "Session modifiée");
+
+    const claim = `/places/${first}/claim`;
+    const claimError = phase === "candidate" ? [401, "Connexion requise"] : [404, "Introuvable"];
+    message((await request(claim, claimError[0], "Guest claim route")).data, "Guest claim route", claimError[1]);
+    const signedClaim = (await request(`${claim}?account=${observer.id}`, phase === "candidate" ? 200 : 404,
+      "Signed-in claim route", observer)).data;
+    if (phase === "candidate") requireCheck(signedClaim?.status === "none", "Unexpected state for untouched synthetic claim");
+    else message(signedClaim, "Signed-in claim route", "Introuvable");
+    if (seed) await file.writeFile(JSON.stringify(fixture) + "\n", "utf8");
+  } finally {
+    const closed = await Promise.allSettled([...openSessions].map(cookie =>
+      request("/accounts/logout", 204, "Synthetic session cleanup", { method: "POST", cookie })));
+    requireCheck(closed.every(result => result.status === "fulfilled"), "Could not close a synthetic session");
+  }
+}
+
+try {
+  requireCheck(["baseline", "candidate", "rollback"].includes(phase) && !extra.length && filename &&
+    isAbsolute(filename) && resolve(filename) === filename, "Usage: release-upgrade-fixture.mjs <baseline|candidate|rollback> <privateFile>");
+  const origin = process.env.QMAPS_TEST_ORIGIN ?? "";
+  const port = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(origin)?.[1];
+  requireCheck(port && Number(port) >= 1024 && Number(port) <= 65535 && origin.endsWith(`:${port}`), "Expected an explicit disposable loopback origin");
+  const parent = await lstat(dirname(filename));
+  requireCheck(parent.isDirectory() && (parent.mode & 0o777) === 0o700 && parent.uid === process.getuid(),
+    "Fixture directory must be private and owned by the runner");
+  const file = await open(filename, constants.O_NOFOLLOW | constants.O_NONBLOCK | (phase === "baseline"
+    ? constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY : constants.O_RDONLY), 0o600);
+  try {
+    const stats = await file.stat();
+    requireCheck(stats.isFile() && stats.nlink === 1 && (stats.mode & 0o777) === 0o600 && stats.uid === process.getuid() &&
+      stats.size <= 8_192, "Fixture file must be private, regular and bounded");
+    await run(transport(origin), file);
+  } finally {
+    await file.close();
+  }
+  console.log(`QMAPS release ${phase}: exact listings, isolated consultations and dismissals, and claim route verified`);
+} catch (error) {
+  console.error("QMAPS isolated release fixture failed: " + (error instanceof FixtureError ? error.message : "unexpected local error"));
+  process.exitCode = 1;
+}

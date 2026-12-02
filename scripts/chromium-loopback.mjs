@@ -95,6 +95,8 @@ export async function withLoopbackChromium(site, run, { writable = () => false }
     let diagnostics = "";
     browser.stderr.on("data", chunk => { diagnostics = (diagnostics + chunk.toString()).slice(-2048); });
     browser.once("error", error => { launchError = error; });
+    // A cold runner can expose DevTools before the first page is ready.
+    // This startup budget does not relax any route or user-flow assertion.
     const ws = await waitFor("Chrome page debugger", async () => {
       if (launchError) throw launchError;
       if (browser.exitCode !== null || browser.signalCode !== null)
@@ -108,7 +110,7 @@ export async function withLoopbackChromium(site, run, { writable = () => false }
         const socket = page && new URL(page.webSocketDebuggerUrl);
         return socket?.protocol === "ws:" && socket.hostname === "127.0.0.1" && socket.port === port ? socket.href : null;
       } catch { return null; }
-    }).catch(error => { throw new Error(error.message + (diagnostics.trim() ? "\n" + diagnostics.trim() : ""), { cause: error }); });
+    }, 30_000).catch(error => { throw new Error(error.message + (diagnostics.trim() ? "\n" + diagnostics.trim() : ""), { cause: error }); });
     cdp = await connect(ws, origin, writable);
     const evaluate = async expression => {
       let result;
