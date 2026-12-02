@@ -13,6 +13,9 @@ type Draft = ProfileFields & { baseline: ProfileRevision };
 const revision = ({ name, description }: OwnedProfile): ProfileRevision => ({ name, description });
 const fields = (profile: OwnedProfile): ProfileFields => ({ name: profile.name, description: profile.description ?? "" });
 const sameFields = (a: ProfileFields, b: ProfileFields) => a.name === b.name && a.description === b.description;
+const uncertainReceipt = "Les modifications n’ont pas été confirmées. Votre brouillon est conservé.";
+const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
+  && error.message === "La fiche a changé depuis sa lecture";
 
 function verifiedProfile(value: unknown, place: string): OwnedProfile | null {
   if (!value || typeof value !== "object" || !("id" in value) || value.id !== place
@@ -21,59 +24,97 @@ function verifiedProfile(value: unknown, place: string): OwnedProfile | null {
   return { id: value.id, name: value.name, description: typeof value.description === "string" ? value.description : null };
 }
 
-function ProfileEditor({ profile, refreshing, failedRefresh, retry, save }: {
+function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confirm }: {
   profile: OwnedProfile;
   refreshing: boolean;
   failedRefresh: boolean;
-  retry: () => void;
-  save: (profile: ProfileFields, expected: ProfileRevision) => Promise<void>;
+  reload: () => Promise<OwnedProfile | null>;
+  save: (profile: ProfileFields, expected: ProfileRevision) => Promise<OwnedProfile | null>;
+  confirm: (profile: OwnedProfile) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [awaitingRead, setAwaitingRead] = useState<ProfileFields | null>(null);
   const saving = useRef(false);
   const current = fields(profile);
   const { name, description } = draft ?? current;
   const changes = { name: name.trim(), description: description.trim() };
   const conflict = draft !== null && (draft.baseline.name !== profile.name || draft.baseline.description !== profile.description);
-  const canSave = draft !== null && Boolean(changes.name) && !sameFields(changes, current) && !conflict && !busy && !refreshing && !failedRefresh;
+  const canSave = draft !== null && Boolean(changes.name) && !sameFields(changes, current) && !conflict
+    && !busy && !refreshing && !failedRefresh && !awaitingRead;
 
   function edit(next: ProfileFields) {
     setDraft(sameFields(next, current) ? null : { ...next, baseline: draft?.baseline ?? revision(profile) });
     setStatus(null);
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft || !canSave || saving.current) return;
+  async function run(work: () => Promise<void>) {
+    if (saving.current) return;
     saving.current = true;
     setBusy(true);
-    setStatus(null);
     try {
-      await save(changes, draft.baseline);
-      setDraft(null);
-      setStatus({ ok: true, text: "Fiche enregistrée." });
-    } catch (error) {
-      setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
+      await work();
     } finally {
       saving.current = false;
       setBusy(false);
     }
+  }
+
+  async function saved(verified: OwnedProfile) {
+    await confirm(verified);
+    setDraft(null);
+    setStatus({ ok: true, text: "Fiche enregistrée." });
+  }
+
+  async function reconcile(submitted: ProfileFields) {
+    const actual = await reload();
+    if (!actual) return;
+    setAwaitingRead(null);
+    if (sameFields(fields(actual), submitted)) await saved(actual);
+    else setStatus({ ok: false, text: uncertainReceipt });
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft || !canSave) return;
+    await run(async () => {
+      setStatus(null);
+      try {
+        const receipt = await save(changes, draft.baseline);
+        if (receipt) await saved(receipt);
+        else {
+          // A lost response does not tell us whether the first PUT committed.
+          setAwaitingRead(changes);
+          await reconcile(changes);
+        }
+      } catch (error) {
+        if (revisionConflict(error)) await reload();
+        setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
+      }
+    });
+  }
+
+  function retry() {
+    void run(async () => {
+      if (awaitingRead) await reconcile(awaitingRead);
+      else await reload();
+    });
   }
   return (
     <form className="space-y-3 rounded-xl border p-4" onSubmit={submit}>
       <h3 className="font-semibold">Modifier ma fiche</h3>
       <div className="space-y-1">
         <Label htmlFor="owned-profile-name">Nom affiché</Label>
-        <Input id="owned-profile-name" value={name} required maxLength={512} disabled={busy}
+        <Input id="owned-profile-name" value={name} required maxLength={512} disabled={busy || Boolean(awaitingRead)}
           onChange={e => edit({ name: e.target.value, description })} />
       </div>
       <div className="space-y-1">
         <Label htmlFor="owned-profile-description">Description</Label>
-        <Textarea id="owned-profile-description" value={description} maxLength={2000} disabled={busy}
+        <Textarea id="owned-profile-description" value={description} maxLength={2000} disabled={busy || Boolean(awaitingRead)}
           onChange={e => edit({ name, description: e.target.value })} />
       </div>
-      {failedRefresh ? <div className="space-y-2">
+      {awaitingRead && busy ? <p role="status">Vérification de l’enregistrement…</p> : failedRefresh || awaitingRead ? <div className="space-y-2">
         <p role="alert">Impossible de revérifier la fiche.{draft && " Votre brouillon est conservé."}</p>
         <Button type="button" variant="outline" disabled={refreshing || busy} onClick={retry}>Réessayer</Button>
       </div> : conflict && <div className="space-y-2">
@@ -83,7 +124,7 @@ function ProfileEditor({ profile, refreshing, failedRefresh, retry, save }: {
         </Button>
       </div>}
       <Button type="submit" disabled={!canSave}>Enregistrer les modifications</Button>
-      {status && !conflict && !failedRefresh && <p role={status.ok ? "status" : "alert"}>{status.text}</p>}
+      {status && !conflict && !failedRefresh && !awaitingRead && <p role={status.ok ? "status" : "alert"}>{status.text}</p>}
     </form>
   );
 }
@@ -115,19 +156,20 @@ export default function OwnedPlaceProfile({ place, viewer, onSave }: {
       onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <ProfileEditor key={`${viewer}:${place}`} profile={result.data} refreshing={result.isFetching}
-    failedRefresh={result.isError} retry={() => void result.refetch()} save={async (changes, expected) => {
+    failedRefresh={result.isError} reload={async () => {
+      const fresh = await result.refetch();
+      return fresh.isSuccess ? fresh.data : null;
+    }} save={async (changes, expected) => {
       let reply: unknown;
       try {
         reply = await ownedApi<unknown>(endpoint, "PUT", { ...changes, expected });
       } catch (error) {
-        if (error instanceof QmapsRequestError && error.status === 409 && error.message === "La fiche a changé depuis sa lecture") {
-          await result.refetch();
-        }
-        throw error;
+        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
+        return null;
       }
       const updated = verifiedProfile(reply, place);
-      if (!updated || !sameFields(fields(updated), changes))
-        throw new Error("Les modifications n’ont pas été confirmées. Votre brouillon est conservé.");
+      return updated && sameFields(fields(updated), changes) ? updated : null;
+    }} confirm={async (updated) => {
       // A GET started during the save must not replace the freshly saved values.
       await cache.cancelQueries({ queryKey, exact: true });
       cache.setQueryData(queryKey, updated);

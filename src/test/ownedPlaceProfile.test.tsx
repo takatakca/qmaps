@@ -103,7 +103,7 @@ describe("édition dans Mon commerce", () => {
     { id: place, name: "Nouvelle enseigne" },
   ])("keeps the local draft and cache unchanged on an unconfirmed write (%j)", async reply => {
     const initial = { id: place, name: "Ancienne enseigne", description: null };
-    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(reply);
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(reply).mockResolvedValueOnce(initial);
     const onSave = vi.fn();
     await mount(onSave);
     await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, "Nouvelle enseigne"));
@@ -112,7 +112,127 @@ describe("édition dans Mon commerce", () => {
     expect(host.querySelector("#owned-profile-name")).toHaveValue("Nouvelle enseigne");
     expect(onSave).not.toHaveBeenCalled();
     expect(client.getQueryData(["qmaps-owned-place-profile", viewer, place])).toEqual(initial);
+    expect(api).toHaveBeenNthCalledWith(3, endpoint, "GET", undefined, expect.any(AbortSignal));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+    expect(host.querySelector("button[type=submit]")).toBeEnabled();
+  });
+
+  it.each(["503", "réseau", "reçu sans corps", "reçu d’une autre fiche"])(
+    "confirme une écriture ambiguë par un GET exact qui retrouve la fiche enregistrée (%s)", async failure => {
+      const initial = { id: place, name: "Marché", description: "À effacer" };
+      const saved = { id: place, name: "Nouvelle enseigne", description: null };
+      api.mockResolvedValueOnce(initial);
+      if (failure === "503") api.mockRejectedValueOnce(new QmapsRequestError(503, "Réponse temporairement indisponible"));
+      else if (failure === "réseau") api.mockRejectedValueOnce(new TypeError("Connexion interrompue"));
+      else if (failure === "reçu sans corps") api.mockResolvedValueOnce(undefined);
+      else api.mockResolvedValueOnce({ ...saved, id: viewer });
+      api.mockResolvedValueOnce(saved);
+      const onSave = vi.fn();
+      await mount(onSave);
+      await act(async () => {
+        type("#owned-profile-name", HTMLInputElement.prototype, ` ${saved.name} `);
+        type("#owned-profile-description", HTMLTextAreaElement.prototype, "  ");
+      });
+      await submitProfile();
+
+      await vi.waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith(saved));
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(host.querySelector("#owned-profile-name")).toHaveValue(saved.name);
+      expect(host.querySelector("#owned-profile-description")).toHaveValue("");
+      expect(host.querySelector("button[type=submit]")).toBeDisabled();
+      expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+        name: saved.name, description: "",
+        expected: { name: initial.name, description: initial.description },
+      });
+      expect(api).toHaveBeenNthCalledWith(3, endpoint, "GET", undefined, expect.any(AbortSignal));
+      await submitProfile();
+      expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+        [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"],
+      ]);
+      expect(onSave).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("garde une écriture ambiguë en attente si le GET échoue et ne relance que la lecture", async () => {
+    const initial = { id: place, name: "Marché", description: null };
+    const saved = { id: place, name: "Nouvelle enseigne", description: null };
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse temporairement indisponible"))
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Lecture temporairement indisponible"))
+      .mockResolvedValueOnce(saved);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, saved.name));
+    await submitProfile();
+
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de revérifier la fiche."));
+    expect(host.querySelector("#owned-profile-name")).toHaveValue(saved.name);
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+    await submitProfile();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+
+    await profileButton("Réessayer");
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith(saved));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    expect(api).toHaveBeenNthCalledWith(4, endpoint, "GET", undefined, expect.any(AbortSignal));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"],
+    ]);
+  });
+
+  it("préserve le conflit existant si le GET de vérification retrouve une autre modification", async () => {
+    const initial = { id: place, name: "Marché", description: null };
+    const sameNameDifferentText = { id: place, name: "Nouvelle enseigne", description: "Une description différente." };
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse temporairement indisponible"))
+      .mockResolvedValueOnce(sameNameDifferentText);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => {
+      type("#owned-profile-name", HTMLInputElement.prototype, sameNameDifferentText.name);
+      type("#owned-profile-description", HTMLTextAreaElement.prototype, "Brouillon à conserver.");
+    });
+    await submitProfile();
+
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("La fiche a changé pendant votre modification."));
+    expect(host.querySelector("#owned-profile-description")).toHaveValue("Brouillon à conserver.");
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+    await profileButton("Charger la version actuelle");
+    expect(host.querySelector("#owned-profile-description")).toHaveValue(sameNameDifferentText.description);
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+  });
+
+  it.each([400, 401, 403])("ne relit pas une écriture explicitement refusée (%s)", async code => {
+    const initial = { id: place, name: "Marché", description: null };
+    api.mockResolvedValueOnce(initial).mockRejectedValueOnce(new QmapsRequestError(code, "Modification refusée"));
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, "Nouvelle enseigne"));
+    await submitProfile();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Modification refusée"));
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Nouvelle enseigne");
+    expect(onSave).not.toHaveBeenCalled();
     expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+  });
+
+  it("ne convertit jamais le refus CAS explicite en succès, même si le GET retrouve les champs voulus", async () => {
+    const initial = { id: place, name: "Marché", description: null };
+    const saved = { id: place, name: "Nouvelle enseigne", description: null };
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(writeConflict())
+      .mockResolvedValueOnce(saved);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, ` ${saved.name} `));
+    await submitProfile();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("La fiche a changé pendant votre modification."));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(host.querySelector("#owned-profile-name")).toHaveValue(` ${saved.name} `);
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
   });
 
   it("does not repeat a PUT when two submits arrive before React renders", async () => {
