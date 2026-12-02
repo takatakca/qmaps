@@ -12,7 +12,7 @@ type ProfileRevision = Pick<OwnedProfile, "name" | "description">;
 type Draft = ProfileFields & { baseline: ProfileRevision };
 const revision = ({ name, description }: OwnedProfile): ProfileRevision => ({ name, description });
 const fields = (profile: OwnedProfile): ProfileFields => ({ name: profile.name, description: profile.description ?? "" });
-const sameFields = (a: ProfileFields, b: ProfileFields) => a.name === b.name && a.description === b.description;
+const sameFields = (a: ProfileRevision, b: ProfileRevision) => a.name === b.name && a.description === b.description;
 const uncertainReceipt = "Les modifications n’ont pas été confirmées. Votre brouillon est conservé.";
 const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
   && error.message === "La fiche a changé depuis sa lecture";
@@ -35,7 +35,7 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [awaitingRead, setAwaitingRead] = useState<ProfileFields | null>(null);
+  const [awaitingRead, setAwaitingRead] = useState<ProfileRevision | null>(null);
   const [savedReceipt, setSavedReceipt] = useState<{ prior: OwnedProfile; verified: OwnedProfile } | null>(null);
   const saving = useRef(false);
   // The mutation receipt and clearing the draft must paint together, even
@@ -48,9 +48,15 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
   }, [profile, savedReceipt]);
   const current = fields(shown);
   const { name, description } = draft ?? current;
-  const changes = { name: name.trim(), description: description.trim() };
+  // Normalize an intentional description edit only. A rename must send the
+  // exact legacy description while the textarea still renders NULL as empty.
+  const changes = { name: name.trim(), description: description === current.description ? description : description.trim() };
+  const intended: ProfileRevision = {
+    name: changes.name,
+    description: changes.description === current.description ? shown.description : changes.description || null,
+  };
   const conflict = draft !== null && (draft.baseline.name !== shown.name || draft.baseline.description !== shown.description);
-  const canSave = draft !== null && Boolean(changes.name) && !sameFields(changes, current) && !conflict
+  const canSave = draft !== null && Boolean(changes.name) && !sameFields(intended, shown) && !conflict
     && !busy && !refreshing && !failedRefresh && !awaitingRead;
 
   function edit(next: ProfileFields) {
@@ -77,11 +83,11 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
     setStatus({ ok: true, text: "Fiche enregistrée." });
   }
 
-  async function reconcile(submitted: ProfileFields) {
+  async function reconcile(submitted: ProfileRevision) {
     const actual = await reload();
     if (!actual) return;
     setAwaitingRead(null);
-    if (sameFields(fields(actual), submitted)) await saved(actual);
+    if (sameFields(actual, submitted)) await saved(actual);
     else setStatus({ ok: false, text: uncertainReceipt });
   }
 
@@ -92,11 +98,11 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
       setStatus(null);
       try {
         const receipt = await save(changes, draft.baseline);
-        if (receipt) await saved(receipt);
+        if (receipt && sameFields(receipt, intended)) await saved(receipt);
         else {
           // A lost response does not tell us whether the first PUT committed.
-          setAwaitingRead(changes);
-          await reconcile(changes);
+          setAwaitingRead(intended);
+          await reconcile(intended);
         }
       } catch (error) {
         if (revisionConflict(error)) await reload();
@@ -177,8 +183,7 @@ export default function OwnedPlaceProfile({ place, viewer, onSave }: {
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }
-      const updated = verifiedProfile(reply, place);
-      return updated && sameFields(fields(updated), changes) ? updated : null;
+      return verifiedProfile(reply, place);
     }} confirm={async (updated) => {
       // A GET started during the save must not replace the freshly saved values.
       await cache.cancelQueries({ queryKey, exact: true });

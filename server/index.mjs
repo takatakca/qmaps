@@ -557,14 +557,12 @@ async function route(req, res) {
     // or escaped characters. Leave room for both while bounding this route.
     const data = await body(req, 32768);
     const name = field(data, "name", 512);
-    const description = typeof data.description === "string" ? data.description.trim() : null;
     if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key)) ||
-      /\p{Cc}/u.test(name) || description === null || description.length > 2000 || description.includes("\0")) {
+      /\p{Cc}/u.test(name)) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const { expected } = data;
     let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
-    const values = [profileRoute[1], name, description];
     if (expected !== undefined) {
       if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
           Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
@@ -574,8 +572,17 @@ async function route(req, res) {
         throw new ApiError(400, "Version de la fiche invalide");
       }
       statement = "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)";
-      values.push(expected.name, expected.description);
     }
+    // The guarded function checks the revision and ownership before it can
+    // preserve a verbatim legacy value (including NULL or overlong text).
+    const keepDescription = expected !== undefined && data.description === expected.description;
+    const description = keepDescription ? data.description :
+      typeof data.description === "string" ? data.description.trim() : null;
+    if (!keepDescription && (description === null || description.length > 2000 || description.includes("\0"))) {
+      throw new ApiError(400, "Profil du commerce invalide");
+    }
+    const values = [profileRoute[1], name, description];
+    if (expected !== undefined) values.push(expected.name, expected.description);
     try {
       const result = await scoped(viewer, (db) => db.query(statement, values));
       return reply(res, 200, first(result));

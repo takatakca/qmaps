@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
+import { verifyLegacyProfileDescription } from "./legacy-profile-description-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
 assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
@@ -42,6 +43,20 @@ try {
     body: { name: "Fiche QMAPS de recette", city: "Montréal", address: "Adresse de recette" },
   });
   fixture.QMAPS_QA_PLACE_ID = place.id;
+  // The restore drill finds the preference fixture by its fixed name. Use a
+  // separate listing for the profile test, which deliberately renames it.
+  const legacyPlace = await setup("/v1/places", {
+    method: "POST", token, status: 201,
+    body: { name: "Fiche héritée de recette", city: "Montréal", address: "Adresse héritée de recette" },
+  });
+  await verifyLegacyProfileDescription({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    seedDescription: description => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `value=${description ?? ""}`,
+      "-v", `has_value=${description !== null}`, "-f", "-",
+    ], `UPDATE public.businesses SET description=CASE WHEN :'has_value'::boolean THEN :'value' ELSE NULL END
+        WHERE id=:'fixture_id'::uuid;`),
+  });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([
     "exec", dbContainer, "psql", "-X", "-U", "postgres", "-d", "qmaps",
