@@ -13,9 +13,11 @@ describe("Merchant business creation UX", () => {
     expect(dashboard).not.toContain("is_claimed: true");
   });
 
-  it("returns a newly assigned owner to the merchant portal", () => {
+  it("returns the confirmed owner to the merchant portal rather than trusting a form toggle", () => {
     const form = read("src/pages/AddBusiness.tsx");
     expect(form).toContain('owner_user_id: relationship === "owner" ? user.id : null');
-    expect(form).toContain('navigate(relationship === "owner" ? "/merchant" : "/")');
+    expect(form).toContain("const ownListing = receipt.owner_user_id === user.id");
+    expect(form).toContain("if (ownListing) saveMerchantBusinessId(user.id, receipt.id)");
+    expect(form).toContain('navigate(ownListing ? "/merchant" : "/")');
   });
 });
