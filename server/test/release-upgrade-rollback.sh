@@ -267,6 +267,22 @@ check_schema_grant 'the claim submission receipt EXECUTE grant' \
   'grant execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) to authenticated'
 printf '%s\n' 'QMAPS readiness covers guarded profile and claim submission receipt on both aliases.'
 
+# The owned catalogue and profile issue SELECT as authenticated. Complete
+# column-level grants are sufficient; a missing profile column is not.
+owner_columns_check=0
+profile_select_check=0
+execute_sql 'revoke select on public.businesses from authenticated;
+grant select (id,name,city,owner_user_id,description) on public.businesses to authenticated' >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" ready || owner_columns_check=$?
+execute_sql 'revoke select (description) on public.businesses from authenticated' >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" pending || profile_select_check=$?
+execute_sql 'revoke select (id,name,city,owner_user_id) on public.businesses from authenticated;
+grant select on public.businesses to authenticated' >/dev/null
+[[ $owner_columns_check == 0 ]] || fail 'The candidate rejected complete column grants for owner reads'
+[[ $profile_select_check == 0 ]] || fail 'The candidate advertised readiness without the owner profile description SELECT grant'
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+printf '%s\n' 'Both health aliases require the exact authenticated owner catalogue and profile SELECT columns.'
+
 compose_manifest="$baseline/compose.qmaps.yaml"
 export QMAPS_UPGRADE_API_CONTEXT="$baseline" QMAPS_UPGRADE_API_IMAGE="$old_image"
 export SOURCE_COMMIT="$baseline_sha"
