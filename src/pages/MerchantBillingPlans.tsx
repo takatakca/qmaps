@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Check, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -72,15 +72,19 @@ const MerchantBillingPlans = () => {
     return () => { cancelled = true; };
   }, [ownerId, businessReadAttempt]);
 
-  useEffect(() => () => {
-    checkoutRequest.current?.abort();
-    checkoutRequest.current = null;
-  }, []);
+  useLayoutEffect(() => {
+    setCheckoutLoading(null);
+    return () => {
+      // Close the previous account/listing attempt before the new scope is usable.
+      checkoutRequest.current?.abort();
+      checkoutRequest.current = null;
+    };
+  }, [ownerId, selectedBizId]);
 
   const startCheckout = async (plan: PlanKey) => {
     // A second click can arrive before React commits checkoutLoading.
     if (checkoutRequest.current) return;
-    if (!selectedBizId) {
+    if (!ownerId || !selectedBizId) {
       toast({
         title: "Aucune entreprise",
         description: "Réclamez d'abord une entreprise pour souscrire à un plan.",
@@ -108,7 +112,7 @@ const MerchantBillingPlans = () => {
       if (request.signal.aborted) return;
       if (payload?.url) {
         // Billing may order owned businesses differently after the external handoff.
-        if (user) saveMerchantBusinessId(user.id, selectedBizId);
+        saveMerchantBusinessId(ownerId, selectedBizId);
         window.location.href = payload.url;
         return;
       }
@@ -119,7 +123,7 @@ const MerchantBillingPlans = () => {
           description: payload?.message || "Les paiements ne sont pas encore activés.",
         });
       } else if (code === "subscription_exists") {
-        if (user) saveMerchantBusinessId(user.id, selectedBizId);
+        saveMerchantBusinessId(ownerId, selectedBizId);
         toast({
           title: "Abonnement existant",
           description: "Gérez votre abonnement depuis la facturation.",

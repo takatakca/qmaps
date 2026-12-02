@@ -30,10 +30,7 @@ function ReconnectLocation() {
 
 let host: HTMLDivElement;
 let root: Root;
-async function openPlans() {
-  host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
+async function renderPlans() {
   await act(async () => {
     root.render(<MemoryRouter initialEntries={["/previous", "/merchant/billing/plans"]} initialIndex={1}
       future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
@@ -47,6 +44,19 @@ async function openPlans() {
   });
 }
 
+async function openPlans() {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await renderPlans();
+}
+
+function switchAccount() {
+  fixtures.user = { id: "qa-owner-b" };
+  fixtures.businesses = [{ id: "qa-business-b", name: "Commerce Bravo" }, { id: "qa-business-c", name: "Commerce Charlie" }];
+  return renderPlans();
+}
+
 async function chooseFirstAvailablePlan() {
   const button = Array.from(host.querySelectorAll("button"))
     .find(item => item.textContent === "Choisir ce plan" && !item.disabled);
@@ -56,6 +66,7 @@ async function chooseFirstAvailablePlan() {
 
 describe("merchant plans Checkout conflicts", () => {
   beforeEach(() => {
+    fixtures.user = { id: "qa-owner" };
     fixtures.status = "active";
     fixtures.businesses = [{ id: "qa-business", name: "QA commerce" }];
     fixtures.readBusinesses.mockReset().mockImplementation(async () => ({ data: fixtures.businesses, error: null }));
@@ -200,6 +211,56 @@ describe("merchant plans Checkout conflicts", () => {
     expect(options.signal?.aborted).toBe(true);
     expect(fixtures.toast).not.toHaveBeenCalled();
     expect(getSavedMerchantBusinessId(fixtures.user.id)).toBeNull();
+  });
+
+  it.each([
+    { case: "URL de transfert", data: { url: "#old-checkout-fixture" } },
+    { case: "abonnement existant", data: { error: "subscription_exists" } },
+  ])("ignore $case d’un ancien compte tant que les nouveaux plans restent montés", async ({ data }) => {
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash;
+    window.history.replaceState(null, "", "#before-old-checkout");
+    try {
+      let finish!: (value: unknown) => void;
+      fixtures.invoke.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      await openPlans();
+      await chooseFirstAvailablePlan();
+      const checkoutA = fixtures.invoke.mock.calls[0][1];
+      await switchAccount();
+      expect(host).toHaveTextContent("Commerce Bravo");
+      await act(async () => finish({ data, error: null }));
+      expect(window.location.hash).toBe("#before-old-checkout");
+      expect(host.querySelector("h1")).toHaveTextContent("Plans QMaps");
+      expect(checkoutA.signal?.aborted).toBe(true);
+      expect(fixtures.toast).not.toHaveBeenCalled();
+      expect(getSavedMerchantBusinessId("qa-owner")).toBeNull();
+      expect(getSavedMerchantBusinessId(fixtures.user.id)).toBeNull();
+      expect(fixtures.invoke).toHaveBeenCalledTimes(1);
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it("libère le nouveau compte sans attendre l’ancien reçu et garde son propre verrou", async () => {
+    let finishA!: (value: unknown) => void;
+    let finishB!: (value: unknown) => void;
+    fixtures.invoke.mockReturnValueOnce(new Promise(resolve => { finishA = resolve; }));
+    fixtures.invoke.mockReturnValueOnce(new Promise(resolve => { finishB = resolve; }));
+    await openPlans();
+    await chooseFirstAvailablePlan();
+    await switchAccount();
+    await chooseFirstAvailablePlan();
+    const [first, second] = fixtures.invoke.mock.calls;
+    expect(first[1].signal.aborted).toBe(true);
+    expect(second[1].signal.aborted).toBe(false);
+    expect(second[1].body).toEqual({ business_id: "qa-business-b", plan: "pro" });
+    await act(async () => finishA({ data: { error: "provider_not_configured" }, error: null }));
+    const planButtons = [...host.querySelectorAll("button")].filter(button => button.textContent === "Choisir ce plan");
+    expect(planButtons.length).toBeGreaterThan(0);
+    expect(planButtons.every(button => button.disabled)).toBe(true);
+    expect(fixtures.toast).not.toHaveBeenCalled();
+    await act(async () => finishB({ data: { error: "provider_not_configured" }, error: null }));
+    expect(planButtons.some(button => !button.disabled)).toBe(true);
+    expect(fixtures.toast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "Bientôt disponible" }));
   });
 
   it("pins the selected owned business before an accepted Checkout handoff", async () => {
