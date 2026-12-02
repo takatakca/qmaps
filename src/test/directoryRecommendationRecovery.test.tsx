@@ -266,6 +266,41 @@ describe("recommendations account verification on browser focus", () => {
     expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
   });
 
+  it("offers identity recovery even when preferences of the unconfirmed account are still pending", async () => {
+    const fixture = focusFixture();
+    const finishObsoletePreferences = fixture.holdPreferences();
+    await mount();
+    await until(() => expect(fixture.requests).toContainEqual({
+      path: "/me/directory-preferences", account: "qa-one", method: "GET",
+    }));
+    const before = fixture.requests.length;
+    const failIdentity = fixture.holdIdentity();
+    await browserRefocus();
+    await until(() => expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]));
+    expect(host).toHaveTextContent("Chargement…");
+
+    await act(async () => failIdentity(busy()));
+    await until(() => expect(host).toHaveTextContent("Recommandations temporairement indisponibles."));
+    expect(retryButton()).toBeEnabled();
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Recommandations temporairement indisponibles.");
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(host).not.toHaveTextContent(fixture.guestListing.name);
+
+    fixture.setViewer("qa-two");
+    await act(async () => retryButton()!.click());
+    await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
+    await act(async () => finishObsoletePreferences(Response.json([])));
+    expect(host).toHaveTextContent(fixture.nextListing.name);
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(fixture.requests.slice(before + 1, before + 2)).toEqual([{ path: "/me", account: null, method: "GET" }]);
+    expect(fixture.requests.slice(before + 2).map(item => item.path).sort()).toEqual([
+      "/directory", "/me/bookmarks", "/me/directory-preferences",
+    ]);
+    expect(fixture.requests.slice(before + 2).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+  });
+
   it("does not treat a failed session recheck as a guest and resumes only guest reads after a real 401", async () => {
     const fixture = focusFixture();
     await mount();

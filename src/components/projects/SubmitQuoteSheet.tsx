@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -41,7 +41,9 @@ const QuoteForm = ({ open, onOpenChange, projectRequestId, onSubmitted, ownerId 
   const [message, setMessage] = useState("");
   const [priceMin, setPriceMin] = useState("");
   const [priceMax, setPriceMax] = useState("");
+  const [priceError, setPriceError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const priceId = useId();
 
   useEffect(() => {
     if (!ownerId || !open) return;
@@ -70,7 +72,17 @@ const QuoteForm = ({ open, onOpenChange, projectRequestId, onSubmitted, ownerId 
       toast({ title: "Choisissez une entreprise", variant: "destructive" });
       return;
     }
-    if (!message.trim() && !priceMin && !priceMax) {
+    const min = priceMin === "" ? null : Number(priceMin);
+    const max = priceMax === "" ? null : Number(priceMax);
+    if ([min, max].some(value => value !== null && (!Number.isFinite(value) || value < 0))) {
+      setPriceError("Entrez des montants positifs ou nuls.");
+      return;
+    }
+    if (min !== null && max !== null && min > max) {
+      setPriceError("Le prix minimum ne peut pas dépasser le prix maximum.");
+      return;
+    }
+    if (!message.trim() && min === null && max === null) {
       toast({
         title: "Ajoutez une fourchette de prix ou un message",
         variant: "destructive",
@@ -82,8 +94,8 @@ const QuoteForm = ({ open, onOpenChange, projectRequestId, onSubmitted, ownerId 
       project_request_id: projectRequestId,
       business_id: businessId,
       message: message.trim() || null,
-      quoted_price_min: priceMin ? Number(priceMin) : null,
-      quoted_price_max: priceMax ? Number(priceMax) : null,
+      quoted_price_min: min,
+      quoted_price_max: max,
     });
     setSubmitting(false);
     if (error) {
@@ -144,14 +156,20 @@ const QuoteForm = ({ open, onOpenChange, projectRequestId, onSubmitted, ownerId 
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label className="text-xs">Prix min ($)</Label>
-              <Input type="number" inputMode="numeric" value={priceMin} onChange={e => setPriceMin(e.target.value)} />
+              <Label className="text-xs" htmlFor={`${priceId}-min`}>Prix min ($)</Label>
+              <Input id={`${priceId}-min`} type="number" min="0" step="any" inputMode="decimal"
+                aria-invalid={!!priceError} aria-describedby={priceError ? `${priceId}-error` : undefined}
+                value={priceMin} onChange={e => { setPriceMin(e.target.value); setPriceError(""); }} />
             </div>
             <div>
-              <Label className="text-xs">Prix max ($)</Label>
-              <Input type="number" inputMode="numeric" value={priceMax} onChange={e => setPriceMax(e.target.value)} />
+              <Label className="text-xs" htmlFor={`${priceId}-max`}>Prix max ($)</Label>
+              <Input id={`${priceId}-max`} type="number" min="0" step="any" inputMode="decimal"
+                aria-invalid={!!priceError} aria-describedby={priceError ? `${priceId}-error` : undefined}
+                value={priceMax} onChange={e => { setPriceMax(e.target.value); setPriceError(""); }} />
             </div>
           </div>
+
+          {priceError && <p id={`${priceId}-error`} role="alert" className="text-xs text-destructive">{priceError}</p>}
 
           <div>
             <Label className="text-xs">Message au client</Label>
