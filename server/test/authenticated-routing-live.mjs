@@ -43,10 +43,16 @@ try {
     body: { name: "Fiche QMAPS de recette", city: "Montréal", address: "Adresse de recette" },
   });
   fixture.QMAPS_QA_PLACE_ID = place.id;
-  await verifyLegacyProfileDescription({ localApi, place, owner: created.MERCHANT, observer: created.OBSERVER,
+  // The restore drill finds the preference fixture by its fixed name. Use a
+  // separate listing for the profile test, which deliberately renames it.
+  const legacyPlace = await setup("/v1/places", {
+    method: "POST", token, status: 201,
+    body: { name: "Fiche héritée de recette", city: "Montréal", address: "Adresse héritée de recette" },
+  });
+  await verifyLegacyProfileDescription({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
     seedDescription: description => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
-      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${place.id}`, "-v", `value=${description ?? ""}`,
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `value=${description ?? ""}`,
       "-v", `has_value=${description !== null}`, "-f", "-",
     ], `UPDATE public.businesses SET description=CASE WHEN :'has_value'::boolean THEN :'value' ELSE NULL END
         WHERE id=:'fixture_id'::uuid;`),
