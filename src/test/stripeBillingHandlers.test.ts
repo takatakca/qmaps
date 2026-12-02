@@ -518,13 +518,14 @@ function checkoutRaceFixture() {
     if (!session || !canReadProviderSession) throw new Error("Unknown fixture session");
     return session;
   });
+  const retrievePrice = vi.fn(async (id: string) => {
+    if (!priceValid) throw new Error("Fixture price does not exist");
+    return { id, active: true, type: "recurring", recurring: {
+      interval: "month", usage_type: id === meteredPrice ? "metered" : "licensed",
+    } };
+  });
   const provider = { checkout: { sessions: { create, retrieve } },
-    prices: { retrieve: vi.fn(async (id: string) => {
-      if (!priceValid) throw new Error("Fixture price does not exist");
-      return { id, active: true, type: "recurring", recurring: {
-        interval: "month", usage_type: id === meteredPrice ? "metered" : "licensed",
-      } };
-    }) },
+    prices: { retrieve: retrievePrice },
     subscriptions: { retrieve: vi.fn(async () => billedSubscription) } };
   const db = { auth: { getUser: async () => ({ data: { user: { id: owner } }, error: null }) },
     from: (table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({
@@ -541,7 +542,7 @@ function checkoutRaceFixture() {
     }));
   };
   return {
-    admin, worker, create, retrieve, sessions, writes,
+    admin, worker, create, retrieve, retrievePrice, sessions, writes,
     loseNextResponse: () => { lostResponse = true; },
     setPriceValid: (valid: boolean) => { priceValid = valid; },
     setMeteredPrice: (id: string) => { meteredPrice = id; },
@@ -794,6 +795,31 @@ describe("durable first Checkout attempt", () => {
     });
     expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0][0].line_items).toEqual([{ price: "price_licensed_fixture", quantity: 1 }]);
+  });
+
+  it.each(["starter", "pro"])("does not reserve a price shared across QMAPS plans when purchasing %s", async plan => {
+    const { worker, admin, create, retrievePrice } = checkoutRaceFixture();
+    const rejected = await worker({ STRIPE_PRO_PRICE_ID: "price_test_starter" })(plan);
+    const beforeCorrection = { reservations: admin.rows.size, calls: create.mock.calls.length, reads: retrievePrice.mock.calls.length };
+    const corrected = await worker()(plan);
+    expect({ rejected: rejected.status, ...beforeCorrection, corrected: corrected.status }).toEqual({
+      rejected: 503, reservations: 0, calls: 0, reads: 0, corrected: 200,
+    });
+    expect(await rejected.json()).toMatchObject({ error: "price_unverified" });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0]).toMatchObject({
+      line_items: [{ price: `price_test_${plan}`, quantity: 1 }], metadata: { plan },
+    });
+  });
+
+  it("preserves a separate price unaffected by the ambiguous mapping", async () => {
+    const { worker, create } = checkoutRaceFixture();
+    expect((await worker({
+      STRIPE_PRO_PRICE_ID: "price_test_starter", STRIPE_PREMIUM_PRICE_ID: "price_unique_premium_fixture",
+    })("premium")).status).toBe(200);
+    expect(create.mock.calls[0][0]).toMatchObject({
+      line_items: [{ price: "price_unique_premium_fixture", quantity: 1 }], metadata: { plan: "premium" },
+    });
   });
 
   it("cannot POST when the reservation migration is unavailable", async () => {
