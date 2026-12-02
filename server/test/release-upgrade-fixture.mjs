@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
@@ -7,7 +7,7 @@ const [phase, filename, ...extra] = process.argv.slice(2);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const exact = (value, expression, length) => typeof value === "string" && value.length === length && expression.test(value);
 const id = value => exact(value, uuid, 36);
-const names = ["client", "observer"];
+const names = ["client", "observer", "reviewer"];
 const preferences = "/me/directory-preferences";
 
 class FixtureError extends Error {}
@@ -45,10 +45,11 @@ function transport(origin) {
 }
 
 function validFixture(record) {
-  return record?.version === 1 && exact(record.seed, /^[a-f0-9]{16}$/, 16) &&
-    Array.isArray(record.listings) && record.listings.length === 2 && record.listings.every(id) &&
-    record.listings[0] !== record.listings[1] && names.every(role => id(record.actors?.[role]?.id) &&
-      exact(record.actors[role].password, /^[A-Za-z0-9_-]{32}$/, 32)) && record.actors.client.id !== record.actors.observer.id;
+  return record?.version === 2 && exact(record.seed, /^[a-f0-9]{16}$/, 16) &&
+    Array.isArray(record.listings) && record.listings.length === 3 && record.listings.every(id) &&
+    new Set(record.listings).size === 3 && names.every(role => id(record.actors?.[role]?.id) &&
+      exact(record.actors[role].password, /^[A-Za-z0-9_-]{32}$/, 32)) &&
+    new Set(names.map(role => record.actors[role].id)).size === names.length;
 }
 
 async function run(request, file) {
@@ -58,7 +59,7 @@ async function run(request, file) {
     requireCheck(health?.service === "QMAPS" && health.database === "PostgreSQL", "Expected a local QMAPS PostgreSQL stack");
     const seed = phase === "baseline" ? randomBytes(8).toString("hex") : null;
     let fixture;
-    if (seed) fixture = { version: 1, seed, actors: {}, listings: [] };
+    if (seed) fixture = { version: 2, seed, actors: {}, listings: [] };
     else {
       try { fixture = JSON.parse(await file.readFile("utf8")); }
       catch { throw new FixtureError("Invalid private fixture file"); }
@@ -83,8 +84,9 @@ async function run(request, file) {
       if (seed) fixture.actors[role] = { id: viewer.id, password: actor.password };
       sessions[role] = { cookie, id: viewer.id };
     }
-    const { client, observer } = sessions;
-    requireCheck(client.id !== observer.id, "The two accounts must be distinct");
+    const { client, observer, reviewer } = sessions;
+    requireCheck(new Set(names.map(role => sessions[role].id)).size === names.length,
+      "The synthetic accounts must be distinct");
     const read = async (role, expected) => {
       const session = sessions[role];
       const label = `${role} saved preferences`;
@@ -105,7 +107,7 @@ async function run(request, file) {
         ...client, method: "PUT", body: { version: termsRead.version },
       });
       requireCheck(consent?.accepted === true, "Synthetic merchant terms were not accepted");
-      for (const index of [0, 1]) {
+      for (const index of [0, 1, 2]) {
         const name = listingName(index, seed);
         const { data: place } = await request("/places", 201, "Synthetic listing creation", {
           ...client, method: "POST", body: { name, city, address: "1 rue Fictive" },
@@ -124,7 +126,8 @@ async function run(request, file) {
       await write(observer, first, "view");
     }
     requireCheck(validFixture(fixture), "Invalid synthetic fixture identities");
-    const [first, second] = fixture.listings;
+    const [first, second, handoff] = fixture.listings;
+    const handoffName = listingName(2, fixture.seed);
     const editedName = editedListingName(fixture.seed);
     async function readPublicListing(listing, name) {
       const { data: place } = await request(`/places/${listing}`, 200, "Guest listing identity");
@@ -137,6 +140,12 @@ async function run(request, file) {
         rows.some(row => row?.id === first && row.name === editedName && row.city === city) &&
         rows.some(row => row?.id === second && row.name === listingName(1, fixture.seed) && row.city === city),
         "Persisted merchant listing identities: wrong selection or name");
+    }
+    async function readHandoffOwner() {
+      const { data: rows } = await request(`/me/places?account=${observer.id}`, 200, "Transferred owner listing identities", observer);
+      requireCheck(Array.isArray(rows) && rows.length === 1 && rows[0]?.id === handoff &&
+        rows[0]?.name === handoffName && rows[0]?.city === city,
+        "Transferred owner listing identities: wrong selection or missing listing");
     }
     for (const [index, listing] of fixture.listings.entries()) {
       await readPublicListing(listing, phase === "rollback" && index === 0 ? editedName : listingName(index, fixture.seed));
@@ -197,10 +206,58 @@ async function run(request, file) {
         "Separate claim history after upgrade: unexpected request");
       message((await request(historyPath(observer), 409, "Changed claim history account after upgrade", client)).data,
         "Changed claim history account after upgrade", "Session modifiée");
+
+      const claimPath = viewer => `/places/${handoff}/claim?account=${viewer.id}`;
+      const candidateHandoff = (await request(`/places/${handoff}`, 200, "Preexisting claimable guest listing")).data;
+      requireCheck(candidateHandoff?.id === handoff && candidateHandoff.claimable === true,
+        "Preexisting synthetic listing is not claimable after upgrade");
+      const requestId = randomUUID();
+      const submission = (await request(claimPath(observer), 200, "Persisted claim submission after upgrade", {
+        ...observer, method: "POST", body: {
+          requestId, contactName: "Demandeur de recette", email: "demandeur@example.invalid",
+          message: "Vérification de l’attribution sur le volume de recette.",
+        },
+      })).data;
+      requireCheck(submission?.status === "pending" && submission.requestId === requestId,
+        "Claim submission after upgrade did not confirm the exact request");
+      const queuePath = `/console/claims?account=${reviewer.id}`;
+      const { data: queue } = await request(queuePath, 200, "Admin queue after upgraded claim", reviewer);
+      requireCheck(Array.isArray(queue), "Admin queue did not return claim rows");
+      const entries = queue.filter(row => row?.placeId === handoff);
+      requireCheck(entries.length === 1 && id(entries[0]?.id) && entries[0]?.placeName === handoffName &&
+        entries[0]?.approvalAvailable === true, "Admin queue did not show the exact eligible claim");
+      const [entry] = entries;
+      const decision = (await request(`/console/claims/${entry.id}/approve?account=${reviewer.id}`, 200, "Approve upgraded claim", {
+        ...reviewer, method: "POST", body: { confirmed: true },
+      })).data;
+      requireCheck(decision?.status === "approved", "Admin approval did not confirm the claim");
+      const receipt = (await request(`/console/claims/${entry.id}?account=${reviewer.id}`, 200, "Exact upgraded claim decision", reviewer)).data;
+      requireCheck(receipt?.id === entry.id && receipt.status === "approved" && receipt.decidedByViewer === true &&
+        receipt.attributionConfirmed === true, "Upgraded decision receipt did not confirm attribution");
+      const result = (await request(claimPath(observer), 200, "Claimant management status after approval", observer)).data;
+      requireCheck(result?.status === "approved" && result.managementAvailable === true,
+        "Approved applicant cannot access management");
+      const ownerPath = viewer => `/places/${handoff}/profile?account=${viewer.id}`;
+      const owned = (await request(ownerPath(observer), 200, "Exact profile of the newly approved owner", observer)).data;
+      requireCheck(owned?.id === handoff && owned.name === handoffName && owned.description === null,
+        "The newly approved owner cannot read the exact profile");
+      const attributedGuest = (await request(`/places/${handoff}`, 200, "Attributed guest listing")).data;
+      requireCheck(attributedGuest?.id === handoff && attributedGuest.claimable === false,
+        "The approved listing still appears claimable");
+      message((await request(ownerPath(client), 404, "Unrelated account after approval", client)).data,
+        "Unrelated account after approval", "Introuvable");
+      await readEditedOwnerList();
+      await readHandoffOwner();
     } else {
       message((await request(profilePath(client), 404, "Legacy owner profile route", client)).data, "Legacy owner profile route", "Introuvable");
       message((await request(historyPath(observer), 404, "Legacy claim history route", observer)).data, "Legacy claim history route", "Introuvable");
-      if (phase === "rollback") await readEditedOwnerList();
+      if (phase === "rollback") {
+        const oldHandoff = `/places/${handoff}/profile?account=${observer.id}`;
+        message((await request(oldHandoff, 404, "Legacy handoff profile route", observer)).data,
+          "Legacy handoff profile route", "Introuvable");
+        await readEditedOwnerList();
+        await readHandoffOwner();
+      }
     }
     if (seed) await file.writeFile(JSON.stringify(fixture) + "\n", "utf8");
   } finally {
@@ -232,7 +289,9 @@ try {
   console.log(`QMAPS release ${phase}: exact listings, isolated consultations and dismissals, and claim route verified`);
   if (phase === "candidate") console.log("QMAPS upgraded volume: exact owner profile and isolated nonempty legacy claim history verified.");
   if (phase === "candidate") console.log("QMAPS upgraded volume: guarded owner profile edit and stale revision verified.");
+  if (phase === "candidate") console.log("QMAPS migrated volume confirms claim approval and exact newly owned profile.");
   if (phase === "rollback") console.log("QMAPS guarded profile edit persists in the old API public listing and owner list after rollback.");
+  if (phase === "rollback") console.log("QMAPS approved claim ownership persists in the old API after image rollback.");
 } catch (error) {
   console.error("QMAPS isolated release fixture failed: " + (error instanceof FixtureError ? error.message : "unexpected local error"));
   process.exitCode = 1;

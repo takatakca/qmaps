@@ -139,28 +139,40 @@ check_ledger "$baseline" "$before"
 [[ $(schema_marker) == f ]] || fail "Baseline already has the candidate schema marker"
 check_api baseline "$old_image_id"
 
-# Add one legacy row to the existing synthetic pair while the old schema is
-# still running. The exact second listing stays owned by the client, and its
-# declined claimant must recover the nonempty history only in their account.
-historical_claim=$(cat <<'SQL'
+# Prepare only the three exact preexisting fixtures while the baseline runs:
+# a legacy rejection, an unowned listing to claim, and an independent reviewer.
+claim_fixtures=$(cat <<'SQL'
 WITH fixture AS (
-  SELECT observer.user_id, b.id AS business_id
+  SELECT observer.user_id, reviewer.user_id AS reviewer_id,
+    historical.id AS historical_id, handoff.id AS handoff_id
   FROM qmaps_private.accounts observer
   JOIN qmaps_private.accounts owner ON owner.handle=replace(observer.handle,'qa-upgrade-observer-','qa-upgrade-client-')
-  JOIN public.businesses b ON b.owner_user_id=owner.user_id
-    AND b.name='Commerce QMAPS de mise à niveau ' || right(observer.handle,16) || ' 2'
-  WHERE observer.handle ~ '^qa-upgrade-observer-[0-9a-f]{16}$' AND b.is_active
+  JOIN qmaps_private.accounts reviewer ON reviewer.handle=replace(observer.handle,'qa-upgrade-observer-','qa-upgrade-reviewer-')
+  JOIN public.businesses historical ON historical.owner_user_id=owner.user_id
+    AND historical.name='Commerce QMAPS de mise à niveau ' || right(observer.handle,16) || ' 2'
+  JOIN public.businesses handoff ON handoff.owner_user_id=owner.user_id
+    AND handoff.name='Commerce QMAPS de mise à niveau ' || right(observer.handle,16) || ' 3'
+  WHERE observer.handle ~ '^qa-upgrade-observer-[0-9a-f]{16}$' AND historical.is_active AND handoff.is_active
 ), seeded AS (
   INSERT INTO public.business_claim_requests(business_id,user_id,status,contact_name,business_email,message,created_at)
-  SELECT business_id,user_id,'rejected','Demandeur de recette','recette@example.invalid',
+  SELECT historical_id,user_id,'rejected','Demandeur de recette','recette@example.invalid',
     'Ancienne demande refusée sur le volume jetable.',TIMESTAMPTZ '2026-02-28 12:00:00 UTC'
   FROM fixture WHERE (SELECT count(*) FROM fixture)=1
   RETURNING id
+), opened AS (
+  UPDATE public.businesses b SET owner_user_id=NULL,is_claimed=false
+  FROM fixture WHERE b.id=fixture.handoff_id AND (SELECT count(*) FROM fixture)=1
+  RETURNING b.id
+), role_granted AS (
+  INSERT INTO public.user_roles(user_id,role)
+  SELECT reviewer_id,'admin' FROM fixture WHERE (SELECT count(*) FROM fixture)=1
+  RETURNING user_id
 )
-SELECT count(*) FROM seeded
+SELECT concat_ws(':',(SELECT count(*) FROM seeded),(SELECT count(*) FROM opened),(SELECT count(*) FROM role_granted))
 SQL
 )
-[[ $(execute_sql "$historical_claim") == 1 ]] || fail "Expected one exact legacy claim on the disposable baseline"
+[[ $(execute_sql "$claim_fixtures") == 1:1:1 ]] ||
+  fail "Expected one legacy claim, one eligible listing and one synthetic reviewer on the disposable baseline"
 
 compose_manifest="$candidate/compose.qmaps.yaml"
 export QMAPS_UPGRADE_API_CONTEXT="$candidate" QMAPS_UPGRADE_API_IMAGE="$new_image"
