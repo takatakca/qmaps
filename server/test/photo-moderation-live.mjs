@@ -9,7 +9,7 @@ assert.match(adminToken ?? "", /^[A-Za-z0-9_-]{43}$/, "Disposable admin fixture 
 async function request(path, { method = "GET", token, json, image, status = 200 } = {}) {
   const headers = {
     ...(token && (path.startsWith("/v1/browser/")
-      ? { Cookie: "__Host-qmaps_session=" + token } : { Authorization: "Bearer " + token })),
+      ? { Cookie: "__Host-qmaps_session=" + token, Origin: "https://qmaps.ca" } : { Authorization: "Bearer " + token })),
     ...(json && { "Content-Type": "application/json" }),
     ...(image && { "Content-Type": "image/png" }),
   };
@@ -72,7 +72,19 @@ try {
   assert.equal(image.headers.get("cache-control"), "private, no-store");
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
 
-  await request(`/v1/console/photo-reports/${id}/dismiss`, { method: "POST", token: adminToken, status: 204 });
+  // A console mounted for another account must not read the queue or
+  // dismiss a report using the administrator cookie now in the browser.
+  const browserQueue = "/v1/browser/console/photo-reports";
+  const wrongAccount = `?account=${visitor.user_id}`;
+  const dismissal = `${browserQueue}/${id}/dismiss`;
+  await request(browserQueue + wrongAccount, { token: adminToken, status: 409 });
+  await request(dismissal + wrongAccount, { method: "POST", token: adminToken, status: 409 });
+  const scopedQueue = await (await request(browserQueue + account, { token: adminToken })).json();
+  assert.deepEqual(scopedQueue.find(item => item.id === id), queue.find(item => item.id === id));
+  await request(preview + account, { token: adminToken });
+  await request(dismissal + account, { method: "POST", token: adminToken, status: 204 });
+  await request(dismissal + account, { method: "POST", token: adminToken, status: 404 });
+  assert.ok(!(await (await request(browserQueue + account, { token: adminToken })).json()).some(item => item.id === id));
   await request(preview + account, { token: adminToken, status: 404 });
   await request(photo, { status: 404 });
   await request(photo, { method: "DELETE", token: owner.token, status: 204 });

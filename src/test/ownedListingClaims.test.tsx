@@ -652,7 +652,7 @@ describe("deciding a claim in the QMAPS console", () => {
       if (url === api + "console") return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" });
       if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
       if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
-      if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route)) return Response.json([]);
+      if (["console/listing-reports", "console/photo-reports" + account, "console/closures"].some(route => url === api + route)) return Response.json([]);
       if (url === queuePath && options?.method === "GET") return replies.queue();
       if (url === detailPath && options?.method === "GET") return replies.detail?.() ?? Response.json({ error: "Introuvable" }, { status: 404 });
       if (url === (decision === "approve" ? approvePath : rejectPath) && options?.method === "POST") {
@@ -867,7 +867,7 @@ describe("deciding a claim in the QMAPS console", () => {
       if (url === api + "me") return Response.json({ ...viewer, roles: ["admin"] });
       if (url === api + "console") return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" });
       if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
-      if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route)) return Response.json([]);
+      if (["console/listing-reports", "console/photo-reports" + account, "console/closures"].some(route => url === api + route)) return Response.json([]);
       if (url === api + "console/claims" + account) return Response.json(pending ? [row] : []);
       if (url === action && options?.method === "POST") {
         expect(JSON.parse(String(options.body))).toEqual({ confirmed: true });
@@ -910,7 +910,7 @@ describe("deciding a claim in the QMAPS console", () => {
       if (url === api + "console") return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" });
       if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
       if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
-      if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route)) return Response.json([]);
+      if (["console/listing-reports", "console/photo-reports" + account, "console/closures"].some(route => url === api + route)) return Response.json([]);
       if (url === queue && options?.method === "GET") return Response.json([row]);
       if (url === detailPath && options?.method === "GET") return Response.json({ error: "Introuvable" }, { status: 404 });
       if (url === action && options?.method === "POST") return returned === null
