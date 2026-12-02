@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-merchant-role-readiness | done, lectures et garde testées | attendre la lecture confirmée du rôle marchand | vérifier que le compte autorisé ouvre son tableau sans rétablissement automatique
+
 2026-12-02 | Codex | codex/qmaps-account-receipt-timeout | done, relecture et changement de compte testés | distinguer les échecs de lecture du menu marchand et préserver le bon commerce | vérifier les deux domaines sans API de production
 
 2026-12-02 | Codex | codex/qmaps-account-receipt-timeout | done, prérequis santé testé en simulation | exiger l’opération de profil compatible sur les deux alias | confirmer le refus et la restauration sur PostgreSQL jetable
