@@ -139,6 +139,29 @@ check_ledger "$baseline" "$before"
 [[ $(schema_marker) == f ]] || fail "Baseline already has the candidate schema marker"
 check_api baseline "$old_image_id"
 
+# Add one legacy row to the existing synthetic pair while the old schema is
+# still running. The exact second listing stays owned by the client, and its
+# declined claimant must recover the nonempty history only in their account.
+historical_claim=$(cat <<'SQL'
+WITH fixture AS (
+  SELECT observer.user_id, b.id AS business_id
+  FROM qmaps_private.accounts observer
+  JOIN qmaps_private.accounts owner ON owner.handle=replace(observer.handle,'qa-upgrade-observer-','qa-upgrade-client-')
+  JOIN public.businesses b ON b.owner_user_id=owner.user_id
+    AND b.name='Commerce QMAPS de mise à niveau ' || right(observer.handle,16) || ' 2'
+  WHERE observer.handle ~ '^qa-upgrade-observer-[0-9a-f]{16}$' AND b.is_active
+), seeded AS (
+  INSERT INTO public.business_claim_requests(business_id,user_id,status,contact_name,business_email,message,created_at)
+  SELECT business_id,user_id,'rejected','Demandeur de recette','recette@example.invalid',
+    'Ancienne demande refusée sur le volume jetable.',TIMESTAMPTZ '2026-02-28 12:00:00 UTC'
+  FROM fixture WHERE (SELECT count(*) FROM fixture)=1
+  RETURNING id
+)
+SELECT count(*) FROM seeded
+SQL
+)
+[[ $(execute_sql "$historical_claim") == 1 ]] || fail "Expected one exact legacy claim on the disposable baseline"
+
 compose_manifest="$candidate/compose.qmaps.yaml"
 export QMAPS_UPGRADE_API_CONTEXT="$candidate" QMAPS_UPGRADE_API_IMAGE="$new_image"
 export SOURCE_COMMIT="$candidate_sha"

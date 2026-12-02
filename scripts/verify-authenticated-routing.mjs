@@ -15,6 +15,10 @@ const isCity = value => value === null || typeof value === "string";
 const isPreference = row => isUuid(row?.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
   Array.isArray(row.category_ids) && row.category_ids.every(isUuid);
 const isBookmark = row => isUuid(row?.id) && typeof row.name === "string" && isCity(row.city);
+const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
+  typeof row.placeName === "string" && row.placeName.trim().length > 0 &&
+  typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)) &&
+  typeof row.approvalAvailable === "boolean";
 
 function must(condition, message) {
   if (!condition) throw new Error(message);
@@ -150,6 +154,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
           [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
           `${origin} — console QMAPS inattendue.`);
+        await list(admin, "/console/claims?" + new URLSearchParams({ account: admin.id }), isClaimQueueRow);
       }
       if (scope === "client") {
         for (const session of [client, current.OBSERVER]) {
@@ -169,7 +174,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       must(!canonical || roles.every(role => current[role].id === canonical[role].id),
         `${origin} — comptes différents du domaine principal.`);
       sessions.push(current);
-      const result = scope === "admin" ? "accès administrateur à la console" :
+      const result = scope === "admin" ? "console et file de revendications lisibles, aucune décision envoyée" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
         scope === "client" ? "deux comptes clients, préférences et favoris lisibles, console refusée, aucune écriture métier" :
         "sessions, fiche du commerçant et accès console";
