@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -7,8 +7,21 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
 type Thread = { business_id: string; merchant_id: string; customer_id: string };
+type Attempt = { id: string; body: string; revision: number };
+type Receipt = Thread & { id: string; author_id: string; body: string };
+const receiptFields = "id,business_id,merchant_id,customer_id,author_id,body";
+const exactReceipt = (row: Receipt | null, attempt: Attempt, thread: Thread, viewer: string) =>
+  row?.id === attempt.id && row.author_id === viewer && row.body === attempt.body &&
+  row.business_id === thread.business_id && row.merchant_id === thread.merchant_id &&
+  row.customer_id === thread.customer_id;
 
-export function MessageThread({
+export function MessageThread(props: { thread: Thread; userId: string }) {
+  const { thread, userId } = props;
+  const scope = JSON.stringify([thread.business_id, thread.merchant_id, thread.customer_id, userId]);
+  return <ScopedMessageThread key={scope} {...props} />;
+}
+
+function ScopedMessageThread({
   thread,
   userId,
 }: {
@@ -22,9 +35,15 @@ export function MessageThread({
     thread.merchant_id,
     thread.customer_id,
     userId,
-  ];
+  ] as const;
   const [draft, setDraft] = useState("");
-  const [messageId, setMessageId] = useState(() => crypto.randomUUID());
+  const revision = useRef(0);
+  const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState<Attempt | null>(null);
+  const [retry, setRetry] = useState<Attempt | null>(null);
+  const [notice, setNotice] = useState("");
+  const request = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => request.current?.abort(), []);
   const [limit, setLimit] = useState(20);
   const messages = useQuery({
     queryKey: [...key, limit],
@@ -41,35 +60,52 @@ export function MessageThread({
       return data;
     },
   });
-  const send = useMutation({
-    mutationFn: async () => {
-      const body = draft.trim();
-      const result = await supabase
-        .from("business_mail")
-        .insert({ ...thread, id: messageId, body })
-        .select("id")
-        .single();
-      if (result.error) {
-        if (result.error.code !== "23505") throw result.error;
-        const previous = await supabase
-          .from("business_mail")
-          .select("author_id,body")
-          .match(thread)
-          .eq("id", messageId)
-          .single();
-        if (previous.data?.author_id !== userId || previous.data.body !== body)
-          throw result.error;
+  async function deliver(verify: boolean) {
+    if (request.current || verify !== Boolean(unconfirmed)) return;
+    const body = draft.trim();
+    if (!verify && (!body || !messages.isSuccess)) return;
+    const attempt = unconfirmed ?? (retry?.body === body ? { ...retry, revision: revision.current }
+      : { id: crypto.randomUUID(), body, revision: revision.current });
+    const active = new AbortController();
+    request.current = active;
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = verify
+        ? await supabase.from("business_mail").select(receiptFields)
+          .match(thread).eq("id", attempt.id).eq("author_id", userId).abortSignal(active.signal).maybeSingle()
+        : await supabase.from("business_mail").insert({ ...thread, id: attempt.id, body: attempt.body })
+          .select(receiptFields).abortSignal(active.signal).single();
+      if (active.signal.aborted) return;
+      if (result.error) throw result.error;
+      if (verify && result.data === null) {
+        setRetry(attempt);
+        setUnconfirmed(null);
+        setNotice("Aucun reçu correspondant trouvé. Votre brouillon est conservé.");
+        return;
       }
-    },
-    onSuccess: async () => {
-      setDraft("");
-      setMessageId(crypto.randomUUID());
-      await Promise.all([
+      if (!exactReceipt(result.data, attempt, thread, userId)) throw new Error("Envoi non confirmé");
+
+      setRetry(null);
+      setUnconfirmed(null);
+      // The receipt belongs to this send and cannot clear edits made while it was in flight.
+      if (revision.current === attempt.revision) setDraft("");
+      void Promise.allSettled([
         cache.invalidateQueries({ queryKey: key }),
         cache.invalidateQueries({ queryKey: ["business-inbox"] }),
       ]);
-    },
-  });
+    } catch {
+      if (!active.signal.aborted) {
+        setUnconfirmed(attempt);
+        if (verify) setNotice("La vérification est indisponible pour le moment.");
+      }
+    } finally {
+      if (!active.signal.aborted) {
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }
   return (
     <div className="space-y-3">
       {messages.isPending && <p>Chargement…</p>}
@@ -103,7 +139,7 @@ export function MessageThread({
         className="space-y-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (draft.trim() && !send.isPending) send.mutate();
+          void deliver(false);
         }}
       >
         <label>
@@ -112,15 +148,24 @@ export function MessageThread({
             required
             maxLength={2000}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              revision.current++;
+              setDraft(e.target.value);
+            }}
           />
         </label>
-        <Button disabled={send.isPending || !draft.trim() || messages.isError}>
+        <Button type="submit" disabled={busy || Boolean(unconfirmed) || !draft.trim() || !messages.isSuccess}>
           Envoyer
         </Button>
-        {send.isError && (
-          <p role="alert">Le message n’a pas pu être enregistré. Réessayez.</p>
+        {unconfirmed && (
+          <div className="space-y-2">
+            <p role="alert">Envoi non confirmé. Vérifiez-le avant de renvoyer.</p>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void deliver(true)}>
+              Vérifier l’envoi
+            </Button>
+          </div>
         )}
+        {notice && <p role="status">{notice}</p>}
       </form>
     </div>
   );
