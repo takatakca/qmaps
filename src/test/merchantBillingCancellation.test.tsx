@@ -20,6 +20,7 @@ vi.mock("@/hooks/useMerchantSubscription", () => ({
     plan: fixtures.plan, status: fixtures.status, isFree: fixtures.plan === "free",
     loading: fixtures.subscriptionLoading, error: fixtures.subscriptionError, refresh: fixtures.refreshSubscription,
     subscription: {
+      business_id: "qa-business", provider: "stripe", provider_subscription_id: "sub_qa",
       provider_customer_id: "cus_qa", current_period_end: "2030-04-30T00:00:00Z", cancel_at_period_end: true,
     },
   }),
@@ -100,6 +101,30 @@ describe("merchant subscription cancellation display", () => {
     expect(host.textContent).toContain("Plan actuel");
     expect(host.textContent).toContain("Période en cours");
     expect(host.textContent).toContain("annulation prévue");
+    expect(host).not.toHaveTextContent("Voir les plans");
+  });
+
+  it("allows plan comparison for a confirmed incomplete subscription without calling Checkout", async () => {
+    fixtures.status = "incomplete";
+    await open("/merchant/billing");
+
+    expect(host).toHaveTextContent("ProIncomplet");
+    expect(host).not.toHaveTextContent("Expiré");
+    const plans = [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Voir les plans");
+    expect(plans).toBeEnabled();
+    await act(async () => plans?.click());
+
+    expect(host.querySelector("h1")).toHaveTextContent(/^Plans QMAPS$/);
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps plan comparison hidden while a Checkout return remains unconfirmed", async () => {
+    fixtures.status = "incomplete";
+    await open("/merchant/billing?checkout=success");
+
+    expect(host).toHaveTextContent("Confirmation de l’abonnement en attente");
+    expect(host).not.toHaveTextContent("Voir les plans");
+    expect(fixtures.invoke).not.toHaveBeenCalled();
   });
 
   it("offers sign-in when the portal receives its documented unauthorized reply", async () => {

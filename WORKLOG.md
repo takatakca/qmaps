@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-incomplete-plan-comparison | done, parcours et contrôles Checkout simulés | rouvrir le comparateur depuis un abonnement incomplet | ne pas relancer Checkout ni présumer l’expiration
+
 2026-12-02 | Codex | codex/qmaps-category-replacement-recovery | done, remplacement et échecs testés | ne retirer une catégorie qu’après confirmation de sa remplaçante | relire la fiche et conserver la sélection sans rejouer les écritures
 
 2026-12-02 | Codex | codex/qmaps-report-origin | done, migration et recette UI/HTTP vérifiées | garder la fiche d’origine d’un signalement d’éditeur | donner à la modération un lien exact sans changer les droits

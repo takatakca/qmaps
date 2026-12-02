@@ -312,7 +312,7 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
                     {portalLoading ? <Loader2 size={16} className="animate-spin" /> : <ChevronRight size={16} />}
                   </Button>
                 )}
-                {!awaitingCheckout && (!canOpenPortal || subscriptionInactive) && (
+                {!awaitingCheckout && (!canOpenPortal || subscriptionInactive || status === "incomplete") && (
                   <Button
                     variant="outline"
                     className="w-full justify-between rounded-full"
