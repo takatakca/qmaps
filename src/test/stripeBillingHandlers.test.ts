@@ -1050,12 +1050,12 @@ describe("Stripe webhook acknowledgement", () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
-  it.each(["invoice.payment_succeeded", "invoice.payment_failed"])(
+  it.each(["invoice.paid", "invoice.payment_succeeded", "invoice.payment_failed"])(
     "records %s using the Basil invoice parent without changing the subscription",
     async eventType => {
       const { deliver, retrieve, rpc } = webhookFixture();
       const eventId = "evt_invoice_parent_fixture";
-      const amountPaid = eventType === "invoice.payment_succeeded" ? 4900 : 0;
+      const amountPaid = eventType === "invoice.payment_failed" ? 0 : 4900;
       const response = await deliver(eventType, {
         parent: { type: "subscription_details", subscription_details: { metadata: subscription().metadata } },
         amount_due: 4900, amount_paid: amountPaid, currency: "cad",
@@ -1072,18 +1072,51 @@ describe("Stripe webhook acknowledgement", () => {
     },
   );
 
-  it("does not use unrelated quote or invoice-level metadata as subscription receipt scope", async () => {
-    const { deliver, retrieve, rpc } = webhookFixture();
-    const response = await deliver("invoice.payment_succeeded", {
-      parent: { type: "quote_details", quote_details: { quote: "quote_local_fixture" }, subscription_details: null },
-      metadata: subscription().metadata,
-      amount_due: 1000, amount_paid: 1000, currency: "cad",
+  it("retains the exact legacy invoice.paid event and skips a replay of that event ID", async () => {
+    const { deliver, lookup, retrieve, rpc } = webhookFixture();
+    const eventType = "invoice.paid";
+    const eventId = "evt_legacy_paid_invoice_fixture";
+    const invoice = {
+      billing_reason: "subscription_cycle", status: "paid",
+      subscription_details: { metadata: subscription().metadata },
+      amount_due: 4900, amount_paid: 4900, currency: "cad",
+    };
+    expect((await deliver(eventType, invoice, eventId)).status).toBe(200);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("qmaps_apply_stripe_billing_event", {
+      p_event_id: eventId, p_event_type: eventType, p_business_id: businessId, p_user_id: userId,
+      p_subscription: null,
+      p_metadata: { raw_type: eventType, plan: "pro", amount_due: 4900, amount_paid: 4900, currency: "cad" },
     });
 
-    expect(response.status).toBe(200);
+    lookup.mockResolvedValueOnce({ data: { id: "recorded-fixture" }, error: null });
+    const replay = await deliver(eventType, invoice, eventId);
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ received: true, duplicate: true });
+    expect(rpc).toHaveBeenCalledOnce();
+
+    const attemptEventId = "evt_legacy_paid_invoice_attempt_fixture";
+    expect((await deliver("invoice.payment_succeeded", invoice, attemptEventId)).status).toBe(200);
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenLastCalledWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_event_id: attemptEventId, p_event_type: "invoice.payment_succeeded", p_subscription: null,
+    }));
     expect(retrieve).not.toHaveBeenCalled();
-    expect(rpc).not.toHaveBeenCalled();
   });
+
+  it.each(["invoice.paid", "invoice.payment_succeeded"])(
+    "does not use unrelated quote or invoice-level metadata as %s receipt scope", async eventType => {
+      const { deliver, retrieve, rpc } = webhookFixture();
+      const response = await deliver(eventType, {
+        parent: { type: "quote_details", quote_details: { quote: "quote_local_fixture" }, subscription_details: null },
+        metadata: subscription().metadata,
+        amount_due: 1000, amount_paid: 1000, currency: "cad",
+      });
+
+      expect(response.status).toBe(200);
+      expect(retrieve).not.toHaveBeenCalled();
+      expect(rpc).not.toHaveBeenCalled();
+    },
+  );
 
   const invoice = {
     subscription_details: { metadata: subscription().metadata }, amount_due: 4900, amount_paid: 4900, currency: "cad",

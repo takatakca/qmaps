@@ -217,6 +217,7 @@ Deno.serve(async (req) => {
         }
         break;
       }
+      case "invoice.paid":
       case "invoice.payment_succeeded":
       case "invoice.payment_failed": {
         const metadata = invoiceSubscriptionMetadata(event.data.object as VersionedInvoice);

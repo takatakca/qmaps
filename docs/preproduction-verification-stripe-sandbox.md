@@ -48,6 +48,8 @@ Configurer la version d’API de la destination pour correspondre à celle utili
 - `invoice.payment_succeeded`
 - `invoice.payment_failed`
 
+Une destination déjà abonnée à `invoice.paid` peut aussi enregistrer ce reçu. Si Stripe livre `invoice.paid` et `invoice.payment_succeeded` pour la même facture, l’historique contient deux événements Stripe distincts, pas deux paiements. La rediffusion du même identifiant d’événement reste dédupliquée et ces événements de facture ne modifient pas l’abonnement.
+
 ## Exécuter la recette
 
 1. **Annulation Checkout.** Se connecter comme marchand de recette et ouvrir `/merchant/billing/plans` en préproduction. Choisir un plan et vérifier que Stripe affiche le Sandbox attendu ainsi que le tarif et la périodicité configurés. Quitter Checkout avec son lien de retour. Vérifier le retour sur l’origine de préproduction, à `/merchant/billing/plans?checkout=cancel`, et confirmer que le plan gratuit est inchangé.
