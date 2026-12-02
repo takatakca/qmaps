@@ -9,6 +9,7 @@ const api = "/api/v1/browser/";
 const webRelease = "/qmaps-release.json", apiRelease = "/api/v1/release";
 const webSha = "a".repeat(40), apiSha = "b".repeat(40);
 const owner = { id: "qa-owner", handle: "qa-owner", roles: ["admin"] };
+const photoQueue = "console/photo-reports?account=" + owner.id;
 const photo = { id: "b962bb74-d5d0-4d10-bfe3-cc48d86c7782", name: "Commerce de recette", reports: 1 };
 let host: HTMLDivElement;
 let root: Root;
@@ -47,7 +48,7 @@ async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof
     if (url === api + "console/listing-reports") return Response.json([
       { id: "qa-report", target_type: "business", target_id: "qa-place", details: "Signalement de recette", created_at: "2026-11-27" },
     ]);
-    if (url === api + "console/photo-reports") return Response.json(photos);
+    if (url === api + photoQueue) return Response.json(photos);
     if (url === api + "console/closures") return Response.json([]);
     if (url === api + "console/claims?account=" + owner.id) return Response.json({ error: "Introuvable" }, { status: 404 });
     throw new Error("Unexpected request in the owned console test");
@@ -77,7 +78,7 @@ describe("owned console moderation navigation", () => {
     expect(section).toHaveTextContent("Masquer la fiche");
     expect(section).toHaveTextContent("Photos signalées");
     expect(host.querySelector('a[href="/admin"]')).toBeNull();
-    expect(reads()).toEqual(expect.arrayContaining([api + "console/listing-reports", api + "console/photo-reports"]));
+    expect(reads()).toEqual(expect.arrayContaining([api + "console/listing-reports", api + photoQueue]));
     await vi.waitFor(() => expect(reads()).toContain(api + "console/claims?account=" + owner.id));
     expect(host).not.toHaveTextContent("Demandes de gestion des fiches");
   });
@@ -183,7 +184,7 @@ describe("owned console moderation navigation", () => {
       ]) : undefined,
     });
     await vi.waitFor(() => expect(host).toHaveTextContent("Signalement de recette"));
-    const paths = ["console", "console/listing-reports", "console/photo-reports", "console/closures", "console/claims?account=" + owner.id];
+    const paths = ["console", "console/listing-reports", photoQueue, "console/closures", "console/claims?account=" + owner.id];
     await vi.waitFor(() => expect(reads()).toEqual(expect.arrayContaining(paths.map(path => api + path))));
     const refresh = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Actualiser");
     await vi.waitFor(() => expect(refresh()).toBeEnabled());
@@ -209,12 +210,12 @@ describe("owned console moderation navigation", () => {
     expect(image()).toBeNull();
     expect(host).toHaveTextContent("Impossible d’afficher la photo signalée");
     expect(host).toHaveTextContent("Conserver la photo");
-    expect(reads()).toContain(api + "console/photo-reports");
+    expect(reads()).toContain(api + photoQueue);
   });
 
   it("can retry a failed preview in place even when refreshing the report keeps the same photo", async () => {
     const reads = await openConsole(owner.roles, 200, [photo]);
-    const queue = api + "console/photo-reports";
+    const queue = api + photoQueue;
     const image = () => host.querySelector<HTMLImageElement>('img[alt="Photo signalée de Commerce de recette"]');
     const byLabel = (label: string) => [...host.querySelectorAll("button")].find(button => button.textContent === label);
     await vi.waitFor(() => expect(image()).toHaveAttribute("src", "/api/v1/photos/" + photo.id));
@@ -232,7 +233,7 @@ describe("owned console moderation navigation", () => {
     await act(async () => retry()!.click());
     expect(image()).toHaveAttribute("src", "/api/v1/photos/" + photo.id);
     await act(async () => image()!.dispatchEvent(new Event("error")));
-    expect(image()).toHaveAttribute("src", queue + "/" + photo.id + "/preview?account=" + owner.id);
+    expect(image()).toHaveAttribute("src", api + "console/photo-reports/" + photo.id + "/preview?account=" + owner.id);
     expect(host).not.toHaveTextContent("Impossible d’afficher la photo signalée");
     expect(host).toHaveTextContent("Conserver la photo");
     expect(reads()).toEqual(calls);

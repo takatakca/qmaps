@@ -119,7 +119,7 @@ function Console({ userId }: { userId: string }) {
       <section id="moderation" aria-labelledby="moderation-title" tabIndex={-1} className="scroll-mt-4 space-y-5">
         <h2 id="moderation-title" className="text-2xl font-bold">Modération de l’annuaire QMAPS</h2>
         <PublisherModeration userId={userId} />
-        <PhotoModeration userId={userId} />
+        <PhotoModeration key={userId} userId={userId} />
       </section>
       <ClosureQueue userId={userId} />
       <ClaimQueue key={userId} userId={userId} />
