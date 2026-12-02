@@ -425,6 +425,61 @@ describe("Emplacements disponibles pour un nouveau brouillon", () => {
 });
 
 describe("Actions de campagne sponsorisée", () => {
+  it("ne transfère pas un brouillon non soumis vers un autre commerce et le restaure au retour", async () => {
+    const other = { id: "business-bravo", name: "Commerce Bravo" };
+    fixture.readBusinesses.mockResolvedValue({ data: [fixture.business, other], error: null });
+    fixture.insert.mockImplementation((row) => ({ select: () => ({ single: async () => ({
+      data: { id: "draft-bravo", business_id: row.business_id, user_id: fixture.user.id, status: "draft" }, error: null,
+    }) }) }));
+    await open(<MerchantSponsored />);
+    await click("Nouvelle");
+    await enterField("#headline", "Campagne du premier commerce");
+    await enterField("#city", "Laval");
+    await enterBudget("12,50");
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    const selectBusiness = async (name: string) => {
+      const trigger = host.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+      const previousScroll = HTMLElement.prototype.scrollIntoView;
+      HTMLElement.prototype.scrollIntoView = vi.fn();
+      try {
+        await act(async () => {
+          trigger.focus();
+          trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        });
+        const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+          .find(item => item.textContent?.trim() === name)!;
+        expect(option).toBeDefined();
+        await act(async () => option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+        expect(trigger).toHaveTextContent(name);
+      } finally {
+        if (previousScroll) HTMLElement.prototype.scrollIntoView = previousScroll;
+        else delete HTMLElement.prototype.scrollIntoView;
+      }
+    };
+    await selectBusiness(other.name);
+    await click("Nouvelle");
+    expect(fixture.insert).not.toHaveBeenCalled();
+    const visibleFields = ["#headline", "#city", "#budget"].map(selector => document.querySelector<HTMLInputElement>(selector)?.value);
+    await enterField("#headline", "Campagne Bravo");
+    await click("Créer le brouillon");
+    expect(fixture.insert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      business_id: other.id, user_id: fixture.user.id, status: "draft", headline: "Campagne Bravo",
+      target_city: null, daily_budget_cents: null,
+    }));
+    expect(visibleFields).toEqual(["", "", ""]);
+    await selectBusiness(fixture.business.name);
+    await click("Nouvelle");
+    expect(document.querySelector("#headline")).toHaveValue("Campagne du premier commerce");
+    expect(document.querySelector("#city")).toHaveValue("Laval");
+    expect(document.querySelector("#budget")).toHaveValue("12,50");
+    expect(fixture.insert).toHaveBeenCalledTimes(1);
+    expect(fixture.update).not.toHaveBeenCalled();
+  });
+
   it("ne confond pas un catalogue marchand indisponible avec une absence de commerce et le recharge", async () => {
     saveMerchantBusinessId(fixture.user.id, fixture.business.id);
     fixture.readBusinesses.mockResolvedValueOnce({ data: null, error: { message: "Catalogue indisponible" } })
