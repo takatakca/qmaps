@@ -175,7 +175,22 @@ async function route(req, res) {
       : undefined
     : req.headers.authorization;
   if (path === "/v1/health" && method === "GET") {
-    await pool.query("SELECT 1 FROM qmaps_private.accounts LIMIT 0");
+    // Verify this image's receipt store and authenticated claim history, not
+    // only database connectivity. Report no schema or account details.
+    const { rows: [schema] } = await pool.query(`
+      WITH dependencies AS (
+        SELECT to_regclass('qmaps_private.accounts') AS accounts,
+               to_regclass('qmaps_private.place_creation_requests') AS receipt,
+               to_regprocedure('public.qmaps_own_place_claim_history(uuid)') AS claim_history
+      )
+      SELECT coalesce(has_schema_privilege(to_regnamespace('qmaps_private'), 'USAGE')
+        AND has_table_privilege(accounts, 'SELECT')
+        AND has_table_privilege(receipt, 'SELECT')
+        AND has_table_privilege(receipt, 'INSERT')
+        AND has_function_privilege('authenticated', claim_history, 'EXECUTE'), false) AS ready
+      FROM dependencies
+    `);
+    if (schema?.ready !== true) throw new ApiError(503, "Service temporairement indisponible");
     return reply(res, 200, {
       service: "QMAPS",
       database: "PostgreSQL",
