@@ -261,6 +261,20 @@ describe("merchant subscription cancellation display", () => {
     expect(fixtures.invoke).not.toHaveBeenCalled();
   });
 
+  it("opens billing management from the dashboard for a confirmed paid subscription", async () => {
+    fixtures.status = "active";
+    fixtures.plan = "pro";
+    await open("/merchant");
+
+    const manage = [...host.querySelectorAll("button")].find(item => item.textContent?.includes("Gérer"));
+    expect(manage).toHaveTextContent("Pro");
+    await act(async () => manage?.click());
+
+    expect(host.querySelector("h1")).toHaveTextContent(/^Facturation$/);
+    expect(host).toHaveTextContent("Gérer l'abonnement");
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+  });
+
   it("routes the dashboard's inactive subscription back to billing history", async () => {
     await open("/merchant");
     const button = Array.from(host.querySelectorAll("button"))

@@ -250,7 +250,7 @@ const MerchantDashboard = () => {
                 </div>
               ) : (
                 <button
-                  onClick={() => navigate(subscriptionInactive ? "/merchant/billing" : "/merchant/billing/plans")}
+                  onClick={() => navigate(isFree && !subscriptionInactive ? "/merchant/billing/plans" : "/merchant/billing")}
                   className="w-full flex items-center justify-between gap-2 mb-4 px-3 py-2 rounded-lg border border-border bg-card hover:bg-accent transition-colors"
                 >
                   <div className="flex items-center gap-2 text-sm">
