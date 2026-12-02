@@ -66,6 +66,62 @@ describe("claiming a QMAPS listing", () => {
     expect(host.querySelector('a[href="/auth"]')).toBeNull();
   });
 
+  it("rechecks an expired session and returns from native login to the same pending claim", async () => {
+    let signedIn = true;
+    const nativeLogin = api + "accounts/login";
+    const credentials = { handle: viewer.handle, password: "mot-de-passe-synthétique" };
+    const expired = () => Response.json({ error: "Connexion requise" }, { status: 401 });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me" && options.method === "GET") return signedIn ? Response.json(viewer) : expired();
+      if (url === placePath && options.method === "GET") return Response.json({
+        id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true,
+      });
+      if (url === claimPath && options.method === "GET") return signedIn ? Response.json({ status: "pending" }) : expired();
+      if (url === nativeLogin && options.method === "POST") {
+        expect(JSON.parse(String(options.body))).toEqual(credentials);
+        signedIn = true;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("Unexpected expired-session claim request");
+    });
+    const calls = (path: string) => request.mock.calls.filter(([url]) => url === path).length;
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+
+    signedIn = false;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Connexion requise"));
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    expect(button("Réessayer")).toBeUndefined();
+    expect(calls(claimPath)).toBe(2);
+    expect(calls(api + "me")).toBe(1);
+    expect(calls(nativeLogin)).toBe(0);
+
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche."));
+    expect(host).toHaveTextContent("Connexion par identifiant");
+    expect(calls(claimPath)).toBe(2);
+    expect(calls(api + "me")).toBe(2);
+    expect(calls(nativeLogin)).toBe(0);
+    expect(host.querySelector('a[href="/auth"]')).toBeNull();
+
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      for (const [id, value] of [["q-handle", credentials.handle], ["q-pass", credentials.password]]) {
+        const input = host.querySelector<HTMLInputElement>("#" + id)!;
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await act(async () => button("Se connecter")!.click());
+    await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+    expect(host).toHaveTextContent("Gestion de la fiche · Restaurant Pilote");
+    expect(calls(api + "me")).toBe(3);
+    expect(calls(claimPath)).toBe(3);
+    expect(request.mock.calls.filter(([, options]) => options.method !== "GET").map(([url]) => url)).toEqual([nativeLogin]);
+  });
+
   it("submits only the private pending request, then opens that exact owned editor after approval", async () => {
     let status = "none";
     const request = vi.fn(async (url: string, options: RequestInit) => {

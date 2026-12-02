@@ -7,6 +7,7 @@ import MerchantMarketplace from "@/pages/MerchantMarketplace";
 import MerchantPhotos from "@/pages/MerchantPhotos";
 import MerchantHighlights from "@/pages/MerchantHighlights";
 import MerchantMore from "@/pages/MerchantMore";
+import { isBusinessOpenNow } from "@/lib/searchFilters";
 
 const fake = vi.hoisted(() => ({ owner: { id: "pro-de-recette" }, fetch: vi.fn(), toast: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.owner, loading: false }) }));
@@ -30,6 +31,7 @@ let claimed: boolean;
 let readBusinesses: (owner: string) => Response | Promise<Response>;
 let readLogo: (id: string) => Response;
 let coverReply: (image: string) => Response | Promise<Response>;
+let specialHoursReply: (fields: Record<string, unknown>) => Response;
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
@@ -42,6 +44,7 @@ beforeEach(() => {
   readBusinesses = () => Response.json([{ ...listing, is_claimed: claimed }]);
   readLogo = () => Response.json({ logo_url: logoUrl, profile_highlights: [] });
   coverReply = image => Response.json({ ...listing, image_url: image });
+  specialHoursReply = () => { throw new Error("Écriture d’heures inattendue"); };
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -53,8 +56,8 @@ beforeEach(() => {
     }
     if (url.pathname === "/rest/v1/businesses" && options.method === "PATCH") {
       expect(url.searchParams.get("id")).toBe("eq." + listing.id);
-      const { image_url } = JSON.parse(String(options.body));
-      return coverReply(image_url);
+      const fields = JSON.parse(String(options.body));
+      return Object.prototype.hasOwnProperty.call(fields, "special_hours") ? specialHoursReply(fields) : coverReply(fields.image_url);
     }
     expect(options.method).toBe("GET");
     if (url.pathname === "/rest/v1/businesses") {
@@ -118,6 +121,54 @@ it("ouvre uniquement le formulaire des renseignements depuis la modification du 
   expect(dialog).toHaveTextContent("Cette modification ne confirme pas la revendication de la fiche.");
   expect(dialog).not.toHaveTextContent("QMAPS vérifiera vos modifications");
   expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+});
+
+it("enregistre une fermeture datée depuis la Vitrine sans modifier les heures hebdomadaires", async () => {
+  const holiday = "2026-12-25";
+  const regular = { friday: { closed: false, blocks: [{ open: "09:00", close: "17:00" }] } };
+  let special: Record<string, unknown> | null = null;
+  readBusinesses = () => Response.json([{ ...listing, hours_json: regular, special_hours: special }]);
+  specialHoursReply = fields => {
+    expect(fields).toEqual({ special_hours: { [holiday]: { closed: true, blocks: [], note: "" } } });
+    special = fields.special_hours as Record<string, unknown>;
+    return Response.json({ id: listing.id });
+  };
+  const fridayMorning = new Date("2026-12-25T15:00:00Z");
+  const followingFriday = new Date("2027-01-01T15:00:00Z");
+  const currentBusiness = () => ({ ...listing, hours_json: regular, special_hours: special });
+  expect(isBusinessOpenNow(currentBusiness(), fridayMorning)).toBe(true);
+
+  await show();
+  const weeklySection = [...host.querySelectorAll("h3")].find(h => h.textContent === "Heures d'ouverture")!;
+  const weeklyEdit = [...weeklySection.parentElement.querySelectorAll("button")][0];
+  await act(async () => weeklyEdit.click());
+  let dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog).toHaveTextContent("Heures d'ouverture");
+  expect(dialog.querySelector("input[type=date]")).toBeNull();
+  await act(async () => [...dialog.querySelectorAll("button")].find(b => b.textContent?.trim() === "Annuler")!.click());
+  await clickButton("Ajouter des heures spéciales");
+  dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog).toHaveTextContent("Heures spéciales");
+  const date = dialog.querySelector<HTMLInputElement>("input[type=date]")!;
+  expect(date).toBeEnabled();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(date, holiday);
+    date.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const inDialog = (label: string) => [...dialog.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!;
+  await act(async () => inDialog("Ajouter").click());
+  expect(dialog).toHaveTextContent(holiday);
+  expect(dialog).toHaveTextContent("Fermé");
+  expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  await act(async () => inDialog("Sauvegarder").click());
+  expect(fake.fetch.mock.calls.filter(([, options]) => options.method === "PATCH")).toHaveLength(1);
+  expect(fake.toast).toHaveBeenCalledWith({ title: "Heures spéciales sauvegardées" });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(isBusinessOpenNow(currentBusiness(), fridayMorning)).toBe(false);
+  expect(isBusinessOpenNow(currentBusiness(), followingFriday)).toBe(true);
+
+  await clickButton("Ajouter des heures spéciales");
+  expect(document.querySelector('[role="dialog"]')).toHaveTextContent(holiday);
 });
 
 it("ouvre l’onglet marchand qui affiche réellement les avis", async () => {

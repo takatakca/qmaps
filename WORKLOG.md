@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-claim-reconnect-special-hours | done, connexion et date testées | reprendre la même revendication et éditer la bonne exception | ne pas renvoyer la demande ni modifier l’horaire hebdomadaire
+
 2026-12-02 | Codex | codex/qmaps-atomic-migration-receipts | done, reprise vérifiée en recette | rendre le schéma et son reçu atomiques | ne pas réécrire les SQL historiques ni migrer en production
 
 2026-12-02 | Codex | codex/qmaps-stripe-sdk-alignment | done, tests et contrôle Deno | aligner les types avec l’API Stripe déjà configurée | aucun changement de requête ni paiement réel
