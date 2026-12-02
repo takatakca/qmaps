@@ -17,34 +17,52 @@ interface AuditRow {
   created_at: string;
 }
 
-type AuditScope = { account: string | undefined; action: string; target: string; attempt: number };
-type AuditRead = { scope: AuditScope; rows: AuditRow[] | null };
+const PAGE_SIZE = 200;
+const AUDIT_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const AUDIT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+type AuditCursor = { time: string; id: string };
+type AuditScope = { account: string; action: string; target: string; after: AuditCursor | null; attempt: number };
+type AuditRead = { scope: AuditScope; rows: AuditRow[] | null; next: AuditCursor | null };
 
-const AdminAuditLogs = () => {
-  const { user } = useAuth();
+function auditCursor(row: AuditRow | undefined): AuditCursor | null {
+  if (!row || typeof row.id !== "string" || row.id.length !== 36 || !AUDIT_ID.test(row.id) ||
+      typeof row.created_at !== "string" || row.created_at.trim() !== row.created_at ||
+      !AUDIT_TIME.test(row.created_at) || !Number.isFinite(Date.parse(row.created_at))) return null;
+  // Keep PostgreSQL's exact timestamp precision, never reformat via Date.
+  return { time: row.created_at, id: row.id };
+}
+
+function AuditLog({ account }: { account: string }) {
   const [read, setRead] = useState<AuditRead | null>(null);
   const [seenTargets, setSeenTargets] = useState<{ account: string | undefined; values: string[] }>({ account: undefined, values: [] });
   const [actionFilter, setActionFilter] = useState("all");
   const [targetFilter, setTargetFilter] = useState("all");
   const [attempt, setAttempt] = useState(0);
+  const [pages, setPages] = useState<(AuditCursor | null)[]>([null]);
+  const after = pages[pages.length - 1];
   const scope = useMemo<AuditScope>(() => ({
-    account: user?.id, action: actionFilter, target: targetFilter, attempt,
-  }), [user?.id, actionFilter, targetFilter, attempt]);
+    account, action: actionFilter, target: targetFilter, after, attempt,
+  }), [account, actionFilter, targetFilter, after, attempt]);
 
   useEffect(() => {
-    if (!scope.account) return;
     const controller = new AbortController();
     void (async () => {
       try {
         let query = supabase.from("admin_audit_logs").select("*")
-          .order("created_at", { ascending: false }).limit(200);
+          .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE + 1);
+        if (scope.after) {
+          const { time, id } = scope.after;
+          query = query.or(`created_at.lt.${time},and(created_at.eq.${time},id.lt.${id})`);
+        }
         if (scope.action !== "all") query = query.eq("action", scope.action);
         if (scope.target !== "all") query = query.eq("target_type", scope.target);
         const { data, error } = await query.abortSignal(controller.signal);
         if (controller.signal.aborted) return;
         if (error || !Array.isArray(data)) throw new Error("Audit read failed");
-        const rows = data as AuditRow[];
-        setRead({ scope, rows });
+        const rows = (data as AuditRow[]).slice(0, PAGE_SIZE);
+        const next = data.length > PAGE_SIZE ? auditCursor(rows[PAGE_SIZE - 1]) : null;
+        if (data.length > PAGE_SIZE && !next) throw new Error("Audit cursor not confirmed");
+        setRead({ scope, rows, next });
         setSeenTargets(previous => ({
           account: scope.account,
           values: [...new Set([
@@ -53,7 +71,7 @@ const AdminAuditLogs = () => {
           ])],
         }));
       } catch {
-        if (!controller.signal.aborted) setRead({ scope, rows: null });
+        if (!controller.signal.aborted) setRead({ scope, rows: null, next: null });
       }
     })();
     return () => controller.abort();
@@ -68,9 +86,9 @@ const AdminAuditLogs = () => {
   const summary = summarizeAuditLogs(rows);
 
   return (
-    <AdminLayout title="Journal d'audit">
+    <>
       <div className="flex flex-wrap gap-2 mb-4">
-        <Select value={actionFilter} onValueChange={setActionFilter}>
+        <Select value={actionFilter} onValueChange={action => { setActionFilter(action); setPages([null]); }}>
           <SelectTrigger className="w-56" aria-label="Filtrer par action"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Toutes les actions</SelectItem>
@@ -79,7 +97,7 @@ const AdminAuditLogs = () => {
             ))}
           </SelectContent>
         </Select>
-        <Select value={targetFilter} onValueChange={setTargetFilter}>
+        <Select value={targetFilter} onValueChange={target => { setTargetFilter(target); setPages([null]); }}>
           <SelectTrigger className="w-48" aria-label="Filtrer par cible"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Toutes les cibles</SelectItem>
@@ -143,8 +161,22 @@ const AdminAuditLogs = () => {
           ))}
         </div>
       )}
-    </AdminLayout>
+      {(pages.length > 1 || current?.next) && (
+        <nav aria-label="Pages du journal d’audit" className="mt-4 flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" disabled={pages.length === 1}
+            onClick={() => setPages(pages.slice(0, -1))}>Entrées plus récentes</Button>
+          <span className="text-sm text-muted-foreground">Page {pages.length}</span>
+          <Button type="button" variant="outline" disabled={!current?.next}
+            onClick={() => { if (current?.next) setPages([...pages, current.next]); }}>Entrées plus anciennes</Button>
+        </nav>
+      )}
+    </>
   );
+}
+
+const AdminAuditLogs = () => {
+  const { user } = useAuth();
+  return <AdminLayout title="Journal d'audit">{user && <AuditLog key={user.id} account={user.id} />}</AdminLayout>;
 };
 
 export default AdminAuditLogs;

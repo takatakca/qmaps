@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-admin-audit-pagination | done, pagination de lecture testée | éviter la coupure silencieuse du journal à 200 entrées | garder les filtres sans écrire ni changer les droits
+
 2026-12-02 | Codex | codex/qmaps-owner-reply-reconcile | done, réponse et consultation isolées | relire le bon avis et garder l’identité à l’ouverture de la fiche | vérifier le refus du mauvais compte en recette
 
 2026-12-02 | Codex | codex/qmaps-claim-route-recovery | done, reprise en mémoire et contrôle des routes testés | garder les références exactes et refuser une preuve partielle de livraison | séparer recette isolée et production
