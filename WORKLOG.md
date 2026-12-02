@@ -1,4 +1,4 @@
-2026-12-02 | Codex | codex/qmaps-classic-business-mail-receipt | done, trois régressions testées | garder le brouillon suivant dans la messagerie commerce | relire seulement l’envoi exact du même auteur avant un autre envoi volontaire
+2026-12-02 | Codex | codex/qmaps-classic-business-mail-receipt | done, huit cas de messagerie testés | garder le brouillon suivant et lier les requêtes au compte et au fil actifs | relire seulement l’envoi exact du même auteur avant un autre envoi volontaire
 
 2026-12-02 | Codex | codex/qmaps-classic-amenities-receipt | done, quatre régressions testées | conserver le brouillon des commodités après une réponse incertaine | relire la fiche du propriétaire et ne jamais rejouer la sauvegarde automatiquement
 

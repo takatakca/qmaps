@@ -10,6 +10,20 @@ type Thread = { business_id: string; merchant_id: string; customer_id: string };
 type Attempt = { id: string; body: string; revision: number };
 type Receipt = Thread & { id: string; author_id: string; body: string };
 const receiptFields = "id,business_id,merchant_id,customer_id,author_id,body";
+const accountUnavailable = "Impossible de confirmer le compte actif.";
+
+// The SDK resolves its default bearer asynchronously. Bind the request to the
+// session we actually checked so an intervening account change cannot rebind it.
+async function mailboxAuthorization(viewer: string, signal: AbortSignal) {
+  if (signal.aborted) return null;
+  try {
+    const { data: { session }, error } = await supabase.auth.getSession();
+    if (signal.aborted || error || session?.user.id !== viewer || !session.access_token) return null;
+    return `Bearer ${session.access_token}`;
+  } catch {
+    return null;
+  }
+}
 const exactReceipt = (row: Receipt | null, attempt: Attempt, thread: Thread, viewer: string) =>
   row?.id === attempt.id && row.author_id === viewer && row.body === attempt.body &&
   row.business_id === thread.business_id && row.merchant_id === thread.merchant_id &&
@@ -48,14 +62,17 @@ function ScopedMessageThread({
   const messages = useQuery({
     queryKey: [...key, limit],
     refetchInterval: 20000,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      const authorization = await mailboxAuthorization(userId, signal);
+      if (!authorization || signal.aborted) throw new Error(accountUnavailable);
       const { data, error } = await supabase
         .from("business_mail")
         .select("id,body,author_id,created_at")
         .match(thread)
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
-        .limit(limit + 1);
+        .limit(limit + 1)
+        .setHeader("Authorization", authorization).abortSignal(signal);
       if (error) throw error;
       return data;
     },
@@ -71,11 +88,18 @@ function ScopedMessageThread({
     setBusy(true);
     setNotice("");
     try {
+      const authorization = await mailboxAuthorization(userId, active.signal);
+      if (active.signal.aborted) return;
+      if (!authorization) {
+        setNotice(accountUnavailable);
+        return;
+      }
       const result = verify
         ? await supabase.from("business_mail").select(receiptFields)
-          .match(thread).eq("id", attempt.id).eq("author_id", userId).abortSignal(active.signal).maybeSingle()
+          .match(thread).eq("id", attempt.id).eq("author_id", userId)
+          .setHeader("Authorization", authorization).abortSignal(active.signal).maybeSingle()
         : await supabase.from("business_mail").insert({ ...thread, id: attempt.id, body: attempt.body })
-          .select(receiptFields).abortSignal(active.signal).single();
+          .select(receiptFields).setHeader("Authorization", authorization).abortSignal(active.signal).single();
       if (active.signal.aborted) return;
       if (result.error) throw result.error;
       if (verify && result.data === null) {
@@ -92,7 +116,7 @@ function ScopedMessageThread({
       if (revision.current === attempt.revision) setDraft("");
       void Promise.allSettled([
         cache.invalidateQueries({ queryKey: key }),
-        cache.invalidateQueries({ queryKey: ["business-inbox"] }),
+        cache.invalidateQueries({ queryKey: ["business-inbox", userId] }),
       ]);
     } catch {
       if (!active.signal.aborted) {
@@ -195,7 +219,9 @@ function Threads({
   const threads = useQuery({
     queryKey: ["business-inbox", userId, businessId ?? "customer", limit],
     refetchInterval: 20000,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      const authorization = await mailboxAuthorization(userId, signal);
+      if (!authorization || signal.aborted) throw new Error(accountUnavailable);
       let query = supabase.from("business_mail_threads").select("*");
       query = businessId
         ? query.eq("merchant_id", userId).eq("business_id", businessId)
@@ -203,7 +229,8 @@ function Threads({
       const { data, error } = await query
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
-        .limit(limit + 1);
+        .limit(limit + 1)
+        .setHeader("Authorization", authorization).abortSignal(signal);
       if (error) throw error;
       return data;
     },
