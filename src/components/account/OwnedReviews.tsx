@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { loadPublicPlaceSection, ownedApi } from "@/lib/ownedApi";
+import { loadPublicPlaceSection, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
 
 type Review = {
@@ -33,35 +33,48 @@ function reviewReceipt(value: unknown, expectedId?: string) {
     (expectedId === undefined || value.id === expectedId);
 }
 const unconfirmed = "La modification de l’avis n’a pas été confirmée.";
+const changedReviewAccount = (error: unknown) => error instanceof QmapsRequestError &&
+  error.status === 409 && error.message === "Session modifiée";
 
-export default function OwnedReviews({
-  place,
-  owner,
-  viewer,
-  readOnly = false,
-  publicCredentials,
-}: {
+type OwnedReviewsProps = {
   place: string;
   owner: boolean;
   viewer: string;
   readOnly?: boolean;
   publicCredentials?: BrowserReadCredentials;
-}) {
+};
+
+export default function OwnedReviews(props: OwnedReviewsProps) {
+  return <ScopedReviews key={`${props.place}:${props.viewer}`} {...props} />;
+}
+
+function ScopedReviews({
+  place,
+  owner,
+  viewer,
+  readOnly = false,
+  publicCredentials,
+}: OwnedReviewsProps) {
   const path = "places/" + place + "/reviews";
+  const customer = !readOnly && !owner;
+  const customerPath = `${path}?${new URLSearchParams({ account: viewer })}`;
   const preview = readOnly && !owner ? publicCredentials : undefined;
   const reviews = useQuery({
-    queryKey: preview ? ["qmaps-owned-reviews", place, viewer, preview] : ["qmaps-owned-reviews", place, viewer],
+    queryKey: ["qmaps-owned-reviews", place, viewer, customer ? "customer" : preview ?? "default"],
     queryFn: async ({ signal }) => readReviewList(preview
       ? await loadPublicPlaceSection<unknown>(place, "reviews", preview, signal)
-      : await ownedApi<unknown>(path, "GET", undefined, signal)),
+      : await ownedApi<unknown>(customer ? customerPath : path, "GET", undefined, signal)),
     retry: false,
   });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [needsRead, setNeedsRead] = useState(false);
+  const [sessionChanged, setSessionChanged] = useState(false);
   const sending = useRef(false);
   const mine = reviews.data?.find((review) => review.mine);
-  const actionsDisabled = busy || needsRead || !reviews.isSuccess || reviews.isFetching;
+  const scopeReadRefused = customer && changedReviewAccount(reviews.error);
+  const scopeBlocked = sessionChanged || scopeReadRefused;
+  const actionsDisabled = busy || scopeBlocked || needsRead || !reviews.isSuccess || reviews.fetchStatus !== "idle";
   async function refreshReviews() {
     const result = await reviews.refetch({ throwOnError: false });
     if (result.isSuccess) setNeedsRead(false);
@@ -85,7 +98,10 @@ export default function OwnedReviews({
       // A failed follow-up read must not make an accepted write look unsuccessful.
       await reviews.refetch({ throwOnError: false });
     } catch (error) {
-      if (error instanceof SyntaxError) markUnconfirmed();
+      if (customer && changedReviewAccount(error)) {
+        setSessionChanged(true);
+        setMessage("Session modifiée");
+      } else if (error instanceof SyntaxError) markUnconfirmed();
       else setMessage(error instanceof Error ? error.message : "Action impossible");
     } finally {
       sending.current = false;
@@ -102,9 +118,10 @@ export default function OwnedReviews({
       {reviews.isPending && <p role="status">Chargement des avis…</p>}
       {(reviews.isError || needsRead) && (
         <div className="space-y-2">
-          {reviews.isError && <p role="alert">{reviews.data ? "Impossible d’actualiser les avis." : "Impossible de charger les avis."}</p>}
-          <Button type="button" variant="outline" disabled={busy || reviews.isFetching}
-            onClick={() => void refreshReviews()}>Réessayer la lecture des avis</Button>
+          {reviews.isError && <p role="alert">{scopeReadRefused ? "Session modifiée" :
+            (reviews.data ? "Impossible d’actualiser les avis." : "Impossible de charger les avis.")}</p>}
+          {!scopeBlocked && <Button type="button" variant="outline" disabled={busy || reviews.isFetching}
+            onClick={() => void refreshReviews()}>Réessayer la lecture des avis</Button>}
         </div>
       )}
       {reviews.data && (
@@ -163,7 +180,7 @@ export default function OwnedReviews({
                 const data = values(e);
                 void save(
                   () =>
-                    ownedApi(path, "PUT", {
+                      ownedApi(customerPath, "PUT", {
                       rating: Number(data.get("rating")),
                       body: data.get("review"),
                     }),
@@ -179,6 +196,7 @@ export default function OwnedReviews({
                 <select
                   name="rating"
                   required
+                  disabled={scopeBlocked}
                   defaultValue={mine?.rating ?? ""}
                   className="rounded border p-1"
                 >
@@ -196,6 +214,7 @@ export default function OwnedReviews({
                   name="review"
                   defaultValue={mine?.body ?? ""}
                   required
+                  disabled={scopeBlocked}
                   maxLength={4000}
                   className="block w-full rounded border p-2"
                 />
@@ -207,7 +226,7 @@ export default function OwnedReviews({
                   type="button"
                   variant="outline"
                   onClick={() =>
-                    void save(() => ownedApi(path, "DELETE"), noContentReceipt, "Avis retiré")
+                    void save(() => ownedApi(customerPath, "DELETE"), noContentReceipt, "Avis retiré")
                   }
                 >
                   Retirer mon avis
@@ -217,7 +236,7 @@ export default function OwnedReviews({
           )}
         </>
       )}
-      {message && <p role="status">{message}</p>}
+      {message && !scopeReadRefused && <p role={sessionChanged ? "alert" : "status"}>{message}</p>}
     </section>
   );
 }

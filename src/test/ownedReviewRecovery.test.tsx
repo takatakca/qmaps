@@ -7,6 +7,9 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 
 const listing = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const reviewPath = "/api/v1/browser/places/" + listing + "/reviews";
+const viewer = "qa-review";
+const observer = "qa-other-reviewer";
+const reviewFor = (account: string) => reviewPath + "?" + new URLSearchParams({ account });
 const unavailable = () => Response.json({ error: "Service indisponible" }, { status: 503 });
 const saved = { id: "2155ce85-5e7d-4df4-a0ea-61ff93cc77bd", rating: 5, body: "Très belle expérience", author: "Client de recette", owner_reply: null, mine: true };
 let root: Root;
@@ -27,8 +30,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(readOnly = false, owner = false, includeListing = false) {
-  const reviews = <OwnedReviews place={listing} viewer="qa-review" owner={owner} readOnly={readOnly}
+async function mount(readOnly = false, owner = false, includeListing = false, currentViewer = viewer) {
+  const reviews = <OwnedReviews place={listing} viewer={currentViewer} owner={owner} readOnly={readOnly}
     publicCredentials={readOnly ? "omit" : undefined} />;
   await act(async () => root.render(<QueryClientProvider client={client}>
     {includeListing ? <ErrorBoundary><h1>Fiche de recette</h1>{reviews}</ErrorBoundary> : reviews}
@@ -58,6 +61,64 @@ function draft(form: HTMLFormElement, reply?: string) {
 const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
 describe("native listing review recovery", () => {
+  it.each(["PUT", "DELETE"] as const)("keeps the old account's edit from changing another viewer's review (%s)", async method => {
+    let principal = viewer;
+    const otherReview = { ...saved, id: "0338ccbf-ebaa-42de-8630-bbc39b4f9eba", body: "Avis propre à l’autre compte" };
+    const reviews = new Map([[viewer, saved], [observer, otherReview]]);
+    const writes: string[] = [];
+    const request = vi.fn(async (r: string, options: RequestInit) => {
+      const url = new URL(r, "https://qmaps.test");
+      if (url.pathname !== reviewPath) throw new Error("Unexpected scoped review fixture route");
+      if (url.searchParams.has("account") && url.searchParams.get("account") !== principal)
+        return Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (options.method === "GET") return Response.json(reviews.has(principal) ? [reviews.get(principal)] : []);
+      writes.push(principal);
+      if (options.method === "PUT") {
+        const existing = reviews.get(principal)!;
+        reviews.set(principal, { ...existing, ...JSON.parse(String(options.body)) });
+        return Response.json({ id: existing.id });
+      }
+      if (options.method === "DELETE") { reviews.delete(principal); return new Response(null, { status: 204 }); }
+      throw new Error("Unexpected scoped review fixture method");
+    });
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await shown("Modifier mon avis");
+    const form = host.querySelector("form")!;
+    draft(form);
+    principal = observer;
+    await act(async () => { if (method === "PUT") submit(form); else button("Retirer mon avis")!.click(); });
+    expect(writes).toEqual([]);
+    expect(reviews.get(observer)).toEqual(otherReview);
+    await shown("Session modifiée");
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée");
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    expect(button("Retirer mon avis")).toBeDisabled();
+    expect(form.querySelector("textarea")).toHaveValue(saved.body);
+    expect(host).not.toHaveTextContent(otherReview.body);
+    expect(host).not.toHaveTextContent("Avis retiré");
+    await act(async () => { submit(form); button("Retirer mon avis")!.click(); });
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [reviewFor(viewer), "GET"], [reviewFor(viewer), method],
+    ]);
+
+    await mount(false, false, false, observer);
+    await shown(otherReview.body);
+    expect(button("Retirer mon avis")).toBeEnabled();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("does not present a different viewer’s editable review when the read bound to the old account fails", async () => {
+    const request = vi.fn(async (url: string, _options: RequestInit) => url === reviewFor(viewer)
+      ? Response.json({ error: "Session modifiée" }, { status: 409 }) : Response.json([saved]));
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await shown("Session modifiée");
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée");
+    expect(host.querySelector("form, button")).toBeNull();
+    expect(request).toHaveBeenCalledExactlyOnceWith(reviewFor(viewer), expect.objectContaining({ method: "GET" }));
+  });
+
   it.each([
     { label: "object", receipt: { items: [] } },
     { label: "null row", receipt: [null] },
@@ -92,7 +153,7 @@ describe("native listing review recovery", () => {
     expect(host).toHaveTextContent("Réponse du commerce · Merci de votre visite");
     expect(host.querySelector("textarea")).toHaveValue("");
     expect(request.mock.calls.map(([url, options]) => [url, options.method, options.credentials])).toEqual([
-      [reviewPath, "GET", "same-origin"], [reviewPath, "GET", "same-origin"],
+      [reviewFor(viewer), "GET", "same-origin"], [reviewFor(viewer), "GET", "same-origin"],
     ]);
   });
 
@@ -204,7 +265,7 @@ describe("native listing review recovery", () => {
     expect(host.querySelector("[role='alert']")).toBeNull();
     expect(button("Enregistrer mon avis")).toBeEnabled();
     expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toEqual([
-      [reviewPath, expect.objectContaining({
+      [reviewFor(viewer), expect.objectContaining({
         credentials: "same-origin", body: JSON.stringify({ rating: saved.rating, body: saved.body }),
       })],
     ]);

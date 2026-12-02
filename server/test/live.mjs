@@ -302,6 +302,16 @@ const review = await request(reviewsPath, "PUT", customer.token, {
 });
 assert.equal((await request(reviewsPath))[0].mine, false);
 assert.equal((await request(reviewsPath, "GET", customer.token))[0].mine, true);
+const browserReviews = (member) => `/v1/browser/places/${place.id}/reviews?account=${member.user_id}`;
+for (const method of ["GET", "PUT", "DELETE"]) {
+  assert.deepEqual(await request(browserReviews(owner), method, customer.token,
+    method === "PUT" ? { rating: 1, body: "Édition de recette au mauvais compte" } : undefined, 409),
+  { error: "Session modifiée" });
+}
+const scopedReview = (await request(browserReviews(customer), "GET", customer.token))[0];
+assert.deepEqual({ id: scopedReview.id, rating: scopedReview.rating, body: scopedReview.body, mine: scopedReview.mine },
+  { id: review.id, rating: 4, body: "Essai client", mine: true });
+console.log("Client review GET, PUT and DELETE reject a mismatched browser account without changing the saved review");
 assert.equal(
   (
     await request(reviewsPath, "PUT", customer.token, {

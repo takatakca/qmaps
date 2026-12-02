@@ -313,6 +313,11 @@ async function route(req, res) {
     }
     throw new ApiError(404, "Introuvable");
   }
+  const place = placeRoute.exec(path);
+  if (place?.[2] === "reviews" && ["GET", "PUT", "DELETE"].includes(method)) {
+    if (method !== "GET") requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+  }
   const publishing =
     (path === "/v1/places" && method === "POST") ||
     (method === "PUT" &&
@@ -644,7 +649,6 @@ async function route(req, res) {
     );
     return replyPhoto(res, value);
   }
-  const place = placeRoute.exec(path);
   if (!place) throw new ApiError(404, "Introuvable");
   const [, business, action] = place;
   if (action === "report" && method === "POST") {
