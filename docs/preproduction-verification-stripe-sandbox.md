@@ -75,13 +75,14 @@ Pour distinguer les deux états d’annulation dans QMAPS, vérifier que l’ann
 
 ## Vérifier le reçu Sandbox
 
-Après avoir confirmé le projet isolé, exécuter cette lecture **uniquement dans la base de préproduction**. Remplacer les identifiants par ceux de la fiche, du marchand et de la livraison Checkout de cette recette et choisir le plan attendu.
+Après avoir confirmé le projet isolé, exécuter cette lecture **uniquement dans la base de préproduction**. Remplacer les identifiants par ceux de la fiche et du marchand de recette. Copier l’identifiant de l’événement Stripe `checkout.session.completed` de cette recette et l’identifiant d’abonnement `data.object.subscription` de ce même événement. Choisir le plan attendu.
 
 ```sql
 with recette as (
   select '<fiche_de_recette>'::uuid as fiche,
          '<marchand_de_recette>'::uuid as marchand,
          '<evenement_checkout_sandbox>'::text as evenement,
+         '<abonnement_de_ce_checkout_sandbox>'::text as abonnement,
          '<starter_pro_ou_premium>'::text as plan
 )
 select
@@ -93,12 +94,13 @@ select
   exists (select 1 from public.merchant_subscriptions s
     where s.business_id = r.fiche and s.user_id = r.marchand
       and s.provider = 'stripe' and s.plan = r.plan and s.status in ('active', 'trialing')
+      and s.provider_subscription_id = r.abonnement
       and nullif(btrim(s.provider_subscription_id), '') is not null
   ) as plan_stripe_enregistre
 from recette r;
 ```
 
-Attendre un seul reçu et un plan Stripe enregistré avant de confirmer l’étape 3. Ces deux résultats ne contiennent ni données client ni identifiants Stripe. Après rediffusion du même événement, le nombre de reçus doit rester à un et l’état de l’abonnement doit rester inchangé.
+Attendre un seul reçu et la confirmation de l’abonnement issu de ce Checkout avant de valider l’étape 3. Un abonnement antérieur du même forfait ne suffit pas. Ces deux résultats ne contiennent ni données client ni identifiants Stripe. Après rediffusion du même événement, le nombre de reçus doit rester à un et l’état de cet abonnement doit rester inchangé.
 
 ## Consigner les résultats et nettoyer
 
