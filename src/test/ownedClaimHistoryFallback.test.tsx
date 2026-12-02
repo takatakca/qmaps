@@ -1,0 +1,163 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
+
+const api = "/api/v1/browser/";
+const place = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+const demo = "a9bf0001-0000-4000-8000-000000000001";
+const client = { id: "1c94d892-3bc2-5237-99a2-71502232c0cc", handle: "qa-history-a", roles: ["user"] };
+const observer = { id: "780b1e80-27f4-4922-8629-1ea7dd0324f3", handle: "qa-history-b", roles: ["user"] };
+const detail = (id = place) => `${api}places/${id}`;
+const claim = (viewer = client) => `${detail()}/claim?account=${viewer.id}`;
+const page = (id = place) => `/compte?fiche=${id}&mode=revendication`;
+const missing = () => Response.json({ error: "Fiche introuvable" }, { status: 404 });
+const label = "Cette fiche n’est pas accessible dans l’annuaire.";
+let host: HTMLDivElement;
+let root: Root;
+let cache: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => act(callback));
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  host.remove();
+  notifyManager.setNotifyFunction(callback => callback());
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function open(path = page()) {
+  await act(async () => root.render(<QueryClientProvider client={cache}>
+    <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <OwnedWorkspace />
+    </MemoryRouter>
+  </QueryClientProvider>));
+}
+
+const button = (text: string) => [...host.querySelectorAll("button")].find(item => item.textContent === text);
+const noPrivateManagement = () => {
+  expect(host).not.toHaveTextContent("Nom privé inattendu");
+  expect(host).not.toHaveTextContent("synthétique@example.test");
+  expect(host.querySelector('a[href*="mode=gestion"], form, #claim-email')).toBeNull();
+};
+
+describe("private history of a listing absent from the public directory", () => {
+  it.each([
+    [{ status: "pending" }, "Votre demande est en cours de vérification."],
+    [{ status: "approved", managementAvailable: true }, "Votre demande a été approuvée."],
+    [{ status: "rejected" }, "Votre demande n’a pas été approuvée."],
+    [{ status: "rejected", reason: "superseded" }, "La fiche a été attribuée à une autre personne."],
+  ] as const)("shows only confirmed history for %j", async (receipt, copy) => {
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === detail()) return missing();
+      if (url === claim()) return Response.json({ ...receipt, name: "Nom privé inattendu", email: "synthétique@example.test" });
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent(copy));
+    expect(host).toHaveTextContent(label);
+    noPrivateManagement();
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [api + "me", "GET"], [detail(), "GET"], [claim(), "GET"],
+    ]);
+  });
+
+  it.each([
+    [200, { status: "none" }], [404, { error: "Introuvable" }], [503, { error: "Service indisponible" }],
+    [409, { error: "Session modifiée", status: "approved" }],
+  ] as const)("keeps the actual public error for private response HTTP %s", async (status, receipt) => {
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === detail()) return missing();
+      if (url === claim()) return Response.json(receipt, { status });
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith(claim(), expect.objectContaining({ method: "GET" })));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable"));
+    expect(host).not.toHaveTextContent(label);
+    noPrivateManagement();
+  });
+
+  it.each([page(demo), `${page()}&fiche=${demo}`, `${page()}&mode=revendication`])(
+    "does not read private history for an example or ambiguous URL", async path => {
+      const request = vi.fn(async (url: string) => url === api + "me" ? Response.json(client)
+        : url === api + "me/publication-terms" ? Response.json({ version: "qa", accepted: true }) : missing());
+      vi.stubGlobal("fetch", request);
+      await open(path);
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable"));
+      expect(request.mock.calls.some(([url]) => url.includes("/claim?"))).toBe(false);
+    },
+  );
+
+  it("does not use the claim fallback for a public availability failure other than 404", async () => {
+    const request = vi.fn(async (url: string) => url === api + "me" ? Response.json(client)
+      : Response.json({ error: "Service indisponible" }, { status: 503 }));
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Service indisponible"));
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", detail()]);
+  });
+
+  it("ignores a timed-out history response even if the old request later succeeds", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | null | undefined;
+    let release!: (response: Response) => void;
+    const held = new Promise<Response>(resolve => { release = resolve; });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === detail()) return missing();
+      if (url === claim()) { signal = options.signal; return held; }
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+    expect(signal?.aborted).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable");
+    await act(async () => { release(Response.json({ status: "approved" })); });
+    expect(host).not.toHaveTextContent("Votre demande a été approuvée");
+  });
+
+  it("cancels a private lookup on sign-out and ignores it after another account signs in", async () => {
+    let current = client;
+    let signal: AbortSignal | null | undefined;
+    let release!: (response: Response) => void;
+    const held = new Promise<Response>(resolve => { release = resolve; });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(current);
+      if (url === api + "accounts/logout") return new Response(null, { status: 204 });
+      if (url === api + "accounts/login") { current = observer; return Response.json({}); }
+      if (url === detail()) return missing();
+      if (url === claim()) { signal = options.signal; return held; }
+      if (url === claim(observer)) return Response.json({ status: "none" });
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    await act(async () => button("Se déconnecter")!.click());
+    await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+    const form = host.querySelector<HTMLInputElement>("#q-handle")!.form!;
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith(claim(observer), expect.objectContaining({ method: "GET" })));
+    await act(async () => release(Response.json({ status: "approved" })));
+    expect(host).toHaveTextContent("Fiche introuvable");
+    expect(host).not.toHaveTextContent("Votre demande a été approuvée");
+    noPrivateManagement();
+  });
+});

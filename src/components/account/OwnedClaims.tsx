@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ type Claim = {
   email: string;
   message: string;
   createdAt: string;
+  approvalAvailable?: unknown;
 };
 type Decision = "approve" | "reject";
 type DecisionAttempt = Pick<Claim, "id" | "placeName"> & { decision: Decision };
@@ -41,6 +42,9 @@ const forAccount = (path: string, userId: string) => path + "?" + new URLSearchP
 const missingRoute = (error: unknown) => error instanceof QmapsRequestError && error.status === 404;
 const ambiguousResponse = (error: unknown) => !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
 const decisionStatus = (decision: Decision) => decision === "approve" ? "approved" : "rejected";
+// Legacy API snapshots lack this field. Any explicit non-boolean-true value
+// keeps approval unavailable without hiding the administrator's review options.
+const allowsApproval = (claim: Claim) => claim.approvalAvailable === undefined || claim.approvalAvailable === true;
 
 function verifiedDecisionReceipt(receipt: unknown, id: string): receipt is DecisionReceipt {
   if (!receipt || typeof receipt !== "object" || !("id" in receipt) || receipt.id !== id ||
@@ -70,6 +74,47 @@ export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; plac
   });
   if (!query.isSuccess || query.fetchStatus !== "idle" || !query.data) return null;
   return <Button asChild variant="outline"><Link to={ownedListingClaimUrl(placeId)}>Suivre ma demande de gestion</Link></Button>;
+}
+
+export function OwnedUnavailableClaimHistory({ userId, placeId, unavailable }: {
+  userId: string; placeId: string; unavailable: ReactNode;
+}) {
+  const history = useQuery({
+    queryKey: ["qmaps-own-unavailable-claim-history", userId, placeId],
+    queryFn: async ({ signal }) => {
+      if (signal.aborted) return null;
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      signal.addEventListener("abort", abort, { once: true });
+      const aborted = new Promise<null>(resolve => {
+        controller.signal.addEventListener("abort", () => resolve(null), { once: true });
+      });
+      const timeout = setTimeout(abort, 8_000);
+      try {
+        const route = forAccount(`places/${encodeURIComponent(placeId)}/claim`, userId);
+        const result = await Promise.race([ownedApi<Partial<ClaimState> | null>(route, "GET", undefined, controller.signal), aborted]);
+        if (result?.status === "pending") return "Votre demande est en cours de vérification.";
+        if (result?.status === "approved") return "Votre demande a été approuvée.";
+        if (result?.status === "rejected") return result.reason === "superseded"
+          ? "La fiche a été attribuée à une autre personne." : "Votre demande n’a pas été approuvée.";
+        return null;
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", abort);
+      }
+    },
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+  });
+  if (history.isPending || history.isFetching) return <p role="status">Vérification de votre demande…</p>;
+  if (!history.isSuccess || !history.data) return unavailable;
+  return <section className="space-y-2">
+    <h2 className="text-xl font-semibold">Historique de votre demande de gestion</h2>
+    <p role="status">{history.data}</p>
+    <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
+    <Link className="underline" to="/compte">Retour au catalogue</Link>
+  </section>;
 }
 
 export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlace }) {
@@ -259,7 +304,7 @@ export function ClaimQueue({ userId }: { userId: string }) {
   const [error, setError] = useState("");
   const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
   const deciding = useRef(false);
-  const locked = busy || query.isFetching;
+  const locked = busy || query.fetchStatus !== "idle";
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
 
@@ -310,8 +355,9 @@ export function ClaimQueue({ userId }: { userId: string }) {
   }
 
   async function decide(claim: Claim) {
+    const current = query.data?.find(row => row.id === claim.id);
     if (deciding.current || locked || !confirmed || reviewing !== claim.id || query.isError ||
-        isUnresolved(claim.id) || !query.data?.some(row => row.id === claim.id)) return;
+        isUnresolved(claim.id) || !current || (decision === "approve" && !allowsApproval(current))) return;
     deciding.current = true;
     setBusy(true);
     setError("");
@@ -354,26 +400,31 @@ export function ClaimQueue({ userId }: { userId: string }) {
       <p role="alert">{query.error.message}</p>
       <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>
     </div> : query.data.length === 0 ? <p>Aucune demande en attente.</p> : <ul className="space-y-2">
-      {query.data.map(claim => <li key={claim.id} className="space-y-2 rounded border p-3">
-        <Link className="font-semibold underline" to={ownedListingUrl(claim.placeId)}>{claim.placeName}</Link>
-        <p>Demande reçue le <time dateTime={claim.createdAt}>{new Date(claim.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
-        {reviewing !== claim.id || isUnresolved(claim.id) ? <Button variant="outline" disabled={locked || isUnresolved(claim.id)} onClick={() => examine(claim.id)}>Examiner la demande</Button> : <>
-          <p>{claim.contactName} · {claim.email}</p>
-          <p className="whitespace-pre-wrap break-words">{claim.message}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button variant={decision === "approve" ? "default" : "outline"} aria-pressed={decision === "approve"} disabled={locked} onClick={() => { setDecision("approve"); setConfirmed(false); }}>Approuver</Button>
-            <Button variant={decision === "reject" ? "default" : "outline"} aria-pressed={decision === "reject"} disabled={locked} onClick={() => { setDecision("reject"); setConfirmed(false); }}>Refuser</Button>
-          </div>
-          <label className="flex items-start gap-2">
-            <input className="mt-1" type="checkbox" checked={confirmed} disabled={locked} onChange={event => setConfirmed(event.target.checked)} />
-            {decision === "approve" ? "J’ai vérifié que cette personne est autorisée à gérer la fiche du commerce." : "Je confirme que cette demande doit être refusée."}
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={locked || !confirmed} onClick={() => void decide(claim)}>{decision === "approve" ? "Confirmer l’attribution" : "Confirmer le refus"}</Button>
-            <Button variant="outline" disabled={locked} onClick={() => { setReviewing(null); setConfirmed(false); }}>Annuler</Button>
-          </div>
-        </>}
-      </li>)}
+      {query.data.map(claim => {
+        const approvalAvailable = allowsApproval(claim);
+        const decisionUnavailable = decision === "approve" && !approvalAvailable;
+        return <li key={claim.id} className="space-y-2 rounded border p-3">
+          <Link className="font-semibold underline" to={ownedListingUrl(claim.placeId)}>{claim.placeName}</Link>
+          <p>Demande reçue le <time dateTime={claim.createdAt}>{new Date(claim.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
+          {reviewing !== claim.id || isUnresolved(claim.id) ? <Button variant="outline" disabled={locked || isUnresolved(claim.id)} onClick={() => examine(claim.id)}>Examiner la demande</Button> : <>
+            <p>{claim.contactName} · {claim.email}</p>
+            <p className="whitespace-pre-wrap break-words">{claim.message}</p>
+            {!approvalAvailable && <p>Cette demande ne peut pas être approuvée pour le moment.</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button variant={decision === "approve" && approvalAvailable ? "default" : "outline"} aria-pressed={decision === "approve" && approvalAvailable} disabled={locked || !approvalAvailable} onClick={() => { setDecision("approve"); setConfirmed(false); }}>Approuver</Button>
+              <Button variant={decision === "reject" ? "default" : "outline"} aria-pressed={decision === "reject"} disabled={locked} onClick={() => { setDecision("reject"); setConfirmed(false); }}>Refuser</Button>
+            </div>
+            <label className="flex items-start gap-2">
+              <input className="mt-1" type="checkbox" checked={confirmed && !decisionUnavailable} disabled={locked || decisionUnavailable} onChange={event => setConfirmed(event.target.checked)} />
+              {decision === "approve" ? "J’ai vérifié que cette personne est autorisée à gérer la fiche du commerce." : "Je confirme que cette demande doit être refusée."}
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={locked || !confirmed || decisionUnavailable} onClick={() => void decide(claim)}>{decision === "approve" ? "Confirmer l’attribution" : "Confirmer le refus"}</Button>
+              <Button variant="outline" disabled={locked} onClick={() => { setReviewing(null); setConfirmed(false); }}>Annuler</Button>
+            </div>
+          </>}
+        </li>;
+      })}
     </ul>}
   </section>;
 }

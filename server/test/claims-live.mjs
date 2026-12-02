@@ -58,7 +58,7 @@ const owns = async (member, suffix) =>
 const review = (id, decision, options = {}) =>
   post(action(id, decision), admin, { confirmed: true }, options);
 const queue = (options = {}) => data(inAccount(queuePath, admin), { member: admin, ...options });
-const fieldSet = ["contactName", "createdAt", "email", "id", "message", "placeId", "placeName"];
+const fieldSet = ["approvalAvailable", "contactName", "createdAt", "email", "id", "message", "placeId", "placeName"];
 async function receipt(id, expected, { member = admin, browser = false, bindAccount = true } = {}) {
   const path = receiptPath(id);
   const value = await data(bindAccount ? inAccount(path, member) : path, { member, browser });
@@ -129,6 +129,8 @@ assert.equal(requestsBeforeRival.length, 1, "Idempotent retry must leave one req
 const [firstRequest] = requestsBeforeRival;
 assert.deepEqual(Object.keys(firstRequest).sort(), fieldSet);
 assert.equal(firstRequest.placeName, initialPlace.name);
+assert.equal(firstRequest.approvalAvailable, true);
+assert.deepEqual((await queue()).find(({ id }) => id === firstRequest.id), firstRequest);
 assert.equal(firstRequest.contactName, primary.contactName);
 assert.equal(firstRequest.email, primary.email);
 assert.equal(firstRequest.message, primary.message);
@@ -203,7 +205,7 @@ const approvedPlace = await data(place("0001"), { browser: true });
 assert.deepEqual(approvedPlace, { ...initialPlace, claimable: false, can_block: true });
 for (const member of [undefined, first, second]) {
   const publicPlace = await data(place("0001"), { member });
-  for (const key of ["owner_user_id", "ownerId", "claim", "claim_status", ...fieldSet.slice(0, 3), "message"]) {
+  for (const key of ["owner_user_id", "ownerId", "claim", "claim_status", "approvalAvailable", "contactName", "createdAt", "email", "message"]) {
     assert.equal(Object.hasOwn(publicPlace, key), false, `Public place must not expose ${key}`);
   }
   for (const field of [...Object.values(primary), ...Object.values(rival), first.user_id, second.user_id]) {
@@ -229,6 +231,7 @@ assert.equal((await queue()).some(({ id }) => id === forRejection[0].id), false)
 await post(claim("0003"), admin, primary);
 const self = (await queue()).find(({ placeId, email }) => placeId === fixture("0003") && email === primary.email);
 assert.ok(self?.id);
+assert.equal(self.approvalAvailable, false);
 await review(self.id, "approve", { status: 403 });
 assert.deepEqual(await state("0003", admin), { status: "pending" });
 assert.equal(await owns(admin, "0003"), false);
@@ -250,7 +253,9 @@ const storefrontAction = {
 };
 assert.deepEqual(alreadyOwned.storefront_action, storefrontAction);
 assert.deepEqual((await data(place("0004"), { browser: true })).storefront_action, storefrontAction);
-assert.ok((await queue()).some(({ id, placeId }) => id === fixture("0011") && placeId === fixture("0004")));
+const occupied = (await queue()).find(({ id }) => id === fixture("0011"));
+assert.equal(occupied?.placeId, fixture("0004"));
+assert.equal(occupied.approvalAvailable, false);
 await review(fixture("0011"), "approve", { status: 409 });
 assert.deepEqual(await data(place("0004")), alreadyOwned);
 assert.equal(await owns(admin, "0004"), false);
@@ -282,6 +287,17 @@ assert.deepEqual({
 await request(place("0005"), { status: 404 });
 await request(inAccount(claim("0005"), first), { member: first, status: 404 });
 await post(claim("0005"), first, primary, { status: 404 });
+const inactiveClaimId = fixture("0016");
+const inactiveClaim = (await queue()).find(({ id }) => id === inactiveClaimId);
+assert.equal(inactiveClaim?.placeId, fixture("0005"));
+assert.equal(inactiveClaim.approvalAvailable, false);
+assert.deepEqual((await queue({ browser: true })).find(({ id }) => id === inactiveClaimId), inactiveClaim);
+await receipt(inactiveClaimId, pendingReceipt);
+await review(inactiveClaimId, "approve", { status: 409 });
+await receipt(inactiveClaimId, pendingReceipt);
+assert.deepEqual((await review(inactiveClaimId, "reject", { browser: true })).data, { status: "rejected" });
+await receipt(inactiveClaimId, rejectedReceipt);
+assert.equal((await queue()).some(({ id }) => id === inactiveClaimId), false);
 assert.equal((await data(place("0006"))).claimable, false);
 await post(claim("0006"), first, primary, { status: 409 });
 
