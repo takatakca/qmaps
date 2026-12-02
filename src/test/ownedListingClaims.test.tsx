@@ -291,6 +291,40 @@ describe("claiming a QMAPS listing", () => {
     });
   }
 
+  it("counts claim limits like the API without cutting short Unicode text", async () => {
+    const posts: unknown[] = [];
+    const request = claimRequests((method, options) => {
+      if (method === "GET") return Response.json({ status: "none" });
+      posts.push(JSON.parse(String(options.body)));
+      return Response.json({ status: "pending" });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    const form = host.querySelector("form")!;
+    const enter = (field: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    await act(async () => {
+      enter(form.querySelector<HTMLInputElement>("#claim-contact-name")!, claimContact.contactName);
+      enter(form.querySelector<HTMLInputElement>("#claim-email")!, claimContact.email);
+    });
+    const message = form.querySelector<HTMLTextAreaElement>("#claim-message")!;
+    for (const invalid of ["👍".repeat(6), "👍".repeat(1001)]) {
+      await act(async () => enter(message, invalid));
+      await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("de 12 à 1 000 caractères"));
+      expect(posts).toHaveLength(0);
+    }
+    const valid = "👍".repeat(1000);
+    expect(message.maxLength).toBeGreaterThanOrEqual(valid.length);
+    await act(async () => enter(message, valid));
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(posts).toEqual([{ ...keyedClaim, message: valid }]);
+  });
+
   const managementUrl = `/compte?onglet=commerces&fiche=${placeId}&mode=gestion`;
   const ownedCatalogue = api + "me/places" + account;
   const lostAccess = "Ce compte ne gère plus cette fiche.";

@@ -14,6 +14,7 @@ type Draft = ProfileFields & { baseline: ProfileRevision };
 const revision = ({ name, description }: OwnedProfile): ProfileRevision => ({ name, description });
 const fields = (profile: OwnedProfile): ProfileFields => ({ name: profile.name, description: profile.description ?? "" });
 const sameFields = (a: ProfileRevision, b: ProfileRevision) => a.name === b.name && a.description === b.description;
+const countCharacters = (text: string) => Array.from(text).length;
 const uncertainReceipt = "Les modifications n’ont pas été confirmées. Votre brouillon est conservé.";
 const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
   && error.message === "La fiche a changé depuis sa lecture";
@@ -52,7 +53,8 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
   // Only normalize intentional edits. Omit an inherited name the old form
   // cannot safely round-trip, so an older API refuses instead of renaming it.
   const normalizedName = name.trim();
-  const preserveName = name === current.name && (normalizedName !== name || name.length > 512 || /\p{Cc}/u.test(name));
+  const invalidName = countCharacters(normalizedName) > 512 || /\p{Cc}/u.test(normalizedName);
+  const preserveName = name === current.name && (normalizedName !== name || normalizedName.length > 512 || invalidName);
   const changes: ProfileChanges = {
     ...(preserveName ? {} : { name: normalizedName }),
     description: description === current.description ? description : description.trim(),
@@ -61,9 +63,11 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
     name: changes.name ?? shown.name,
     description: changes.description === current.description ? shown.description : changes.description || null,
   };
+  const nameLimitExceeded = !preserveName && invalidName;
+  const descriptionLimitExceeded = description !== current.description && countCharacters(changes.description) > 2000;
   const conflict = draft !== null && (draft.baseline.name !== shown.name || draft.baseline.description !== shown.description);
   const canSave = draft !== null && Boolean(intended.name) && !sameFields(intended, shown) && !conflict
-    && !busy && !refreshing && !failedRefresh && !awaitingRead;
+    && !nameLimitExceeded && !descriptionLimitExceeded && !busy && !refreshing && !failedRefresh && !awaitingRead;
 
   function edit(next: ProfileFields) {
     setDraft(sameFields(next, current) ? null : { ...next, baseline: draft?.baseline ?? revision(shown) });
@@ -128,13 +132,17 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
       <h3 className="font-semibold">Modifier ma fiche</h3>
       <div className="space-y-1">
         <Label htmlFor="owned-profile-name">Nom affiché</Label>
-        <Input id="owned-profile-name" value={name} required maxLength={512} disabled={busy || Boolean(awaitingRead)}
+        <Input id="owned-profile-name" value={name} required maxLength={2 * 512} disabled={busy || Boolean(awaitingRead)}
+          aria-invalid={nameLimitExceeded} aria-describedby={nameLimitExceeded ? "owned-profile-name-error" : undefined}
           onChange={e => edit({ name: e.target.value, description })} />
+        {nameLimitExceeded && <p id="owned-profile-name-error" role="alert">Le nom doit compter au plus 512 caractères, sans caractères de contrôle.</p>}
       </div>
       <div className="space-y-1">
         <Label htmlFor="owned-profile-description">Description</Label>
-        <Textarea id="owned-profile-description" value={description} maxLength={2000} disabled={busy || Boolean(awaitingRead)}
+        <Textarea id="owned-profile-description" value={description} maxLength={2 * 2000} disabled={busy || Boolean(awaitingRead)}
+          aria-invalid={descriptionLimitExceeded} aria-describedby={descriptionLimitExceeded ? "owned-profile-description-error" : undefined}
           onChange={e => edit({ name, description: e.target.value })} />
+        {descriptionLimitExceeded && <p id="owned-profile-description-error" role="alert">La description doit compter au plus 2 000 caractères.</p>}
       </div>
       {awaitingRead && busy ? <p role="status">Vérification de l’enregistrement…</p> : failedRefresh || awaitingRead ? <div className="space-y-2">
         <p role="alert">Impossible de revérifier la fiche.{draft && " Votre brouillon est conservé."}</p>

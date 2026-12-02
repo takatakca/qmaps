@@ -60,6 +60,30 @@ async function profileButton(label: string) {
 }
 
 describe("édition dans Mon commerce", () => {
+  it("allows the PostgreSQL character limits without submitting over-limit Unicode edits", async () => {
+    const initial = { id: place, name: "Marché", description: null };
+    const saved = { id: place, name: "🍎".repeat(512), description: "🍎".repeat(2000) };
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
+    await mount();
+    const name = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
+    const description = host.querySelector<HTMLTextAreaElement>("#owned-profile-description")!;
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, saved.description + "x"));
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    await submitProfile();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET"]);
+    expect(name.maxLength).toBeGreaterThanOrEqual(saved.name.length);
+    expect(description.maxLength).toBeGreaterThanOrEqual(saved.description.length);
+    await act(async () => {
+      type("#owned-profile-name", HTMLInputElement.prototype, saved.name);
+      type("#owned-profile-description", HTMLTextAreaElement.prototype, saved.description);
+    });
+    await submitProfile();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Fiche enregistrée."));
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      name: saved.name, description: saved.description, expected: { name: initial.name, description: null },
+    });
+  });
+
   it.each(["  Description héritée\n ", "é".repeat(2001)])("garde la description héritée en renommant la fiche (%#)", async description => {
     const initial = { id: place, name: "Marché", description };
     const saved = { ...initial, name: "Nouvelle enseigne" };

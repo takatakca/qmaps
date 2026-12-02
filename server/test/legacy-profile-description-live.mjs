@@ -47,5 +47,15 @@ export async function verifyLegacyProfileDescription({ localApi, place, owner, o
   const { name, description } = await read();
   const changed = await save({ name, description: "  Nouvelle description  ", expected: { name, description } });
   assert.equal(changed.description, "Nouvelle description");
+  const unicode = { name: "🍎".repeat(512), description: "🍎".repeat(2000) };
+  const expected = { name, description: changed.description };
+  assert.deepEqual(await save({ ...unicode, expected }), { id: place.id, ...unicode });
+  assert.deepEqual(await read(), { id: place.id, ...unicode });
+  await save({ name: unicode.name + "x", description: unicode.description, expected: unicode }, 400);
+  await save({ description: unicode.description + "x", expected: unicode }, 400);
+  assert.deepEqual(await read(), { id: place.id, ...unicode });
+  // Restore the fixture for downstream merchant tests.
+  await save({ ...expected, expected: unicode });
+  console.log("Owner profile accepts Unicode character caps without truncation and rejects the next character.");
   console.log("Guarded renames preserve exact legacy descriptions (including 2,001 characters, empty and NULL)");
 }
