@@ -12,7 +12,11 @@ import { ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
 type ClaimContact = { contactName: string; email: string; message: string };
 type SubmissionAttempt = { requestId: string; contact: ClaimContact };
-type ClaimState = Status & { reason?: "superseded"; eligibility?: "eligible" | "ineligible" | "unknown" };
+type ClaimState = Status & {
+  reason?: "superseded";
+  eligibility?: "eligible" | "ineligible" | "unknown";
+  management?: "available" | "unavailable" | "unknown";
+};
 type Claim = {
   id: string;
   placeId: string;
@@ -56,8 +60,24 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   const query = useQuery<ClaimState>({
     queryKey,
     queryFn: async ({ signal }) => {
-      const { status, reason } = await ownedApi<(Partial<Status> & { reason?: unknown }) | undefined>(path, "GET", undefined, signal) ?? {};
-      if (status === "pending" || status === "approved") return { status };
+      const { status, reason, managementAvailable } = await ownedApi<(Partial<Status> & {
+        reason?: unknown; managementAvailable?: unknown;
+      }) | undefined>(path, "GET", undefined, signal) ?? {};
+      if (status === "pending") return { status };
+      if (status === "approved") {
+        if (typeof managementAvailable === "boolean") return { status, management: managementAvailable ? "available" : "unavailable" };
+        if (managementAvailable === undefined) {
+          // Existing claim APIs return the historical state only. Confirm the
+          // same listing in the current account's real management collection.
+          try {
+            const owned = await ownedApi<unknown>(forAccount("me/places", userId), "GET", undefined, signal);
+            if (Array.isArray(owned) && owned.every(row => row && typeof row.id === "string" && row.id)) {
+              return { status, management: owned.some(row => row.id === place.id) ? "available" : "unavailable" };
+            }
+          } catch { /* Keep the history visible without claiming current access. */ }
+        }
+        return { status, management: "unknown" };
+      }
       if (status !== "none" && status !== "rejected") throw new Error("Impossible de vérifier le statut de votre demande.");
       const claim: ClaimState = { status };
       if (status === "rejected" && reason === "superseded") claim.reason = reason;
@@ -159,7 +179,12 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       </div>
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
-        <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>
+        {query.isFetching ? <p>Vérification de l’accès à la gestion…</p> : query.data?.management === "available" ? (
+          <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>
+        ) : query.data?.management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : <>
+          <p role="alert">Impossible de vérifier l’accès à la gestion.</p>
+          <Button variant="outline" onClick={() => void query.refetch()} disabled={locked}>Vérifier l’accès</Button>
+        </>}
       </div>
       : status === "pending" ? <div className="space-y-2">
         <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>

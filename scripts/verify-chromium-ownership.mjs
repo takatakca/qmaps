@@ -68,9 +68,13 @@ let applicantAttempts = 0;
 let applicantFreshSocket = null;
 let applicantUpstreamStatus = null;
 let applicantKeyEchoed = false;
+let applicantAccountQuery;
 let lostApplicantReceipt;
 let applicantReadAfterTimeout = 0;
 let verifiedApplicantAfterTimeout = false;
+let checkingClaimantManagement = false;
+let verifiedClaimantManagement = false;
+const claimantManagementReply = Promise.withResolvers();
 let targetClaim;
 let approvalAttempts = 0;
 let lostApproval;
@@ -121,6 +125,7 @@ const site = createServer(async (req, res) => {
       const claimId = req.method === "POST" ? approval.exec(path)?.[1] : undefined;
       const account = url.searchParams.get("account");
       const afterLostApplicant = lostApplicantReceipt;
+      const checkClaimantManagement = checkingClaimantManagement;
       const afterLostApproval = lostApproval;
       const afterLostProfile = lostProfileReceipt;
       const afterLostPost = lostPostSession;
@@ -156,11 +161,13 @@ const site = createServer(async (req, res) => {
       if (cookies.length) responseHeaders["set-cookie"] = cookies;
       if (!read) receipts.push({ path, method: req.method, status: upstream.status });
       // Examine only replies about the synthetic listing, never authentication bodies.
-      if (loseApprovalReceipt && path === applicantClaimPath && upstream.status === 200) {
+      if (path === applicantClaimPath && upstream.status === 200) {
         const claim = parseFixtureJson(output);
+        const scopedApplicantPost = applicantPost && headers.cookie && uuid.test(account ?? "") &&
+          url.search === `?account=${account}`;
         if (claim?.status === "pending") {
-          if (applicantPost && !lostApplicantReceipt && headers.cookie &&
-              uuid.test(account ?? "") && url.search === `?account=${account}`) {
+          if (scopedApplicantPost) applicantAccountQuery ??= url.search;
+          if (loseApprovalReceipt && scopedApplicantPost && !lostApplicantReceipt) {
             const requestId = parseFixtureJson(body)?.requestId;
             applicantKeyEchoed = typeof requestId === "string" && requestId.length === 36 &&
               requestUuid.test(requestId) && claim.requestId === requestId;
@@ -170,6 +177,12 @@ const site = createServer(async (req, res) => {
             }
           }
           if (applicantRead) verifiedApplicantAfterTimeout = true;
+        }
+        if (checkClaimantManagement && req.method === "GET" && headers.cookie && url.search === applicantAccountQuery &&
+            claim?.status === "approved" && claim.managementAvailable === true) {
+          verifiedClaimantManagement = true;
+          // A historical approval must not expose the CTA before the scoped read confirms current management.
+          await bounded(claimantManagementReply.promise, "release the synthetic claimant's management receipt", 10_000);
         }
       }
       if (path === claimsPath && req.method === "GET" && uuid.test(account ?? "") &&
@@ -349,10 +362,20 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   }
   await logout();
 
+  checkingClaimantManagement = true;
   await goto(claimPath);
   await login(fixture.applicant);
+  const manageLink = find(`a[href="${managePath}"]`);
+  await waitFor("fresh claimant status confirms current management for the exact account and listing", () => verifiedClaimantManagement);
+  try {
+    assert.equal(await exists(manageLink), false, "The management link must wait for current management confirmation");
+  } finally {
+    checkingClaimantManagement = false;
+    claimantManagementReply.resolve();
+  }
   await waitFor("claimant sees approved access", () => text("Votre demande a été approuvée."));
-  await click(find(`a[href="${managePath}"]`), "approved link to the exact listing editor");
+  await waitFor("claimant sees the management CTA", () => evaluate(`${manageLink}?.textContent.trim() === 'Gérer cette fiche'`));
+  await click(manageLink, "approved link to the exact listing editor");
   await waitFor("exact owned listing management destination", () => evaluate(`location.pathname + location.search === ${literal(managePath)}`));
   await type("#owned-profile-name", updatedName);
   await click(button("Enregistrer les modifications"), "save owned listing profile");
@@ -433,6 +456,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     [{ path: postsPath, method: "POST", status: 201 }]);
   if (loseApprovalReceipt) assert.equal(postAttempts, 1, "Only one publication request may reach the synthetic API");
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
+  console.log("Chromium claimant management passed: current ownership confirmed before showing the exact management link");
   if (loseApprovalReceipt) console.log("Chromium claim submission recovery passed: exact request UUID and account-scoped pending read after 408 without replay");
   if (loseApprovalReceipt) console.log("Chromium recovery smoke passed: exact claim decision receipt, account-scoped queue refresh, no resubmission");
   if (loseApprovalReceipt) console.log("Chromium profile recovery passed: exact account-scoped read after lost save receipt without replay");

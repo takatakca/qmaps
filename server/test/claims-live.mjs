@@ -16,6 +16,7 @@ assert.ok(secondAdminToken === undefined || (/^[A-Za-z0-9_-]{43}$/.test(secondAd
 const otherAdmin = secondAdminToken && { user_id: fixture("0014"), token: secondAdminToken };
 const place = (suffix) => `/v1/places/${fixture(suffix)}`;
 const claim = (suffix) => `${place(suffix)}/claim`;
+const profile = (suffix) => `${place(suffix)}/profile`;
 const queuePath = "/v1/console/claims";
 const inAccount = (path, member) => `${path}?account=${member.user_id}`;
 const action = (id, decision) => `${queuePath}/${id}/${decision}`;
@@ -168,7 +169,7 @@ assert.deepEqual(decisions.map(({ status }) => status).sort(), [200, 409]);
 const states = await Promise.all([state("0001", first), state("0001", second)]);
 const winner = decisions.findIndex(({ status }) => status === 200);
 assert.deepEqual(decisions[winner].data, { status: "approved" });
-assert.deepEqual(states[winner], { status: "approved" });
+assert.equal(states[winner].status, "approved");
 assert.ok(["pending", "rejected"].includes(states[1 - winner].status));
 assert.deepEqual(await Promise.all([owns(first, "0001"), owns(second, "0001")]), [winner === 0, winner === 1]);
 const ownerSession = [first, second][winner];
@@ -254,6 +255,29 @@ await review(fixture("0011"), "approve", { status: 409 });
 assert.deepEqual(await data(place("0004")), alreadyOwned);
 assert.equal(await owns(admin, "0004"), false);
 await post(claim("0004"), second, rival, { status: 409 });
+
+// The old approval is still part of this applicant's history, but it must not
+// stand in for the merchant access that is now held by a different account.
+const historicalNative = await state("0004", admin);
+const historicalBrowser = await state("0004", admin, { browser: true });
+assert.equal(historicalNative.status, "approved");
+assert.equal(historicalBrowser.status, "approved");
+await request(inAccount(claim("0004"), admin), { member: first, browser: true, status: 409 });
+assert.deepEqual(await state("0004", first), { status: "none" });
+assert.equal((await data(inAccount("/v1/me/places", admin), { member: admin, browser: true }))
+  .some(({ id }) => id === fixture("0004")), false);
+await request(inAccount(profile("0004"), admin), { member: admin, status: 404 });
+await request(inAccount(profile("0004"), admin), { member: admin, browser: true, status: 404 });
+assert.equal((await data(inAccount(profile("0001"), ownerSession), { member: ownerSession })).id, fixture("0001"));
+assert.deepEqual({
+  historicalNative, historicalBrowser,
+  currentNative: states[winner], currentBrowser: await state("0001", ownerSession, { browser: true }),
+}, {
+  historicalNative: { status: "approved", managementAvailable: false },
+  historicalBrowser: { status: "approved", managementAvailable: false },
+  currentNative: { status: "approved", managementAvailable: true },
+  currentBrowser: { status: "approved", managementAvailable: true },
+}, "Historical approval must be distinct from confirmed current management on both transports");
 
 await request(place("0005"), { status: 404 });
 await request(inAccount(claim("0005"), first), { member: first, status: 404 });

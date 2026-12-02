@@ -42,6 +42,11 @@ insert into public.business_content (id,business_id,kind,title,body,link_url,is_
 insert into public.business_claim_requests (id,business_id,user_id,contact_name,business_email,message) values
   ('f3000000-0000-4000-8000-000000000011','f3000000-0000-4000-8000-000000000004',
    'f3000000-0000-4000-8000-000000000013','QA applicant', 'qa-claim@example.invalid','Owner assigned after the initial claim request.');
+-- A historical approval remains intact even though this synthetic listing now belongs to a different account.
+insert into public.business_claim_requests (id,business_id,user_id,status,contact_name,business_email,message,reviewed_at) values
+  ('f3000000-0000-4000-8000-000000000015','f3000000-0000-4000-8000-000000000004',
+   'f3000000-0000-4000-8000-000000000010','approved','QA former owner','qa-former-owner@example.invalid',
+   'Original verified request before the synthetic reassignment.',now()-interval '1 day');
 commit;
 
 -- Validate the generated database permissions without changing the fixtures
@@ -146,6 +151,9 @@ begin
 
   select id into strict accepted_request from public.business_claim_requests where business_id=target and status='approved';
   perform set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000010',true);
+  if public.qmaps_place_claim_state('f3000000-0000-4000-8000-000000000004') <> 'approved' then
+    raise exception 'The historical approval must remain available to the original applicant';
+  end if;
   if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
     where status='approved' and "decidedByViewer" and "attributionConfirmed") then
     raise exception 'Receipt should confirm an active assignment by the current reviewer';
