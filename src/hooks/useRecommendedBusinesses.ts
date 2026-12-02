@@ -63,13 +63,15 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
   });
 
   const requiresPreferences = !!account.data;
+  const checkingPreferences = requiresPreferences && (preferences.isPending || preferences.isFetching);
   const failed = account.isError || candidates.isError || (requiresPreferences && preferences.isError);
   const loading = account.isPending || account.isFetching || (account.isSuccess && candidates.isPending)
-    || (requiresPreferences && preferences.isPending)
-    || (failed && (account.isFetching || candidates.isFetching || preferences.isFetching));
-  const ready = accountConfirmed && candidates.isSuccess && (!requiresPreferences || preferences.isSuccess);
+    || checkingPreferences || (failed && candidates.isFetching);
+  const ready = accountConfirmed && candidates.isSuccess && !checkingPreferences
+    && (!requiresPreferences || preferences.isSuccess);
 
-  // Do not interpret an unavailable private preference list as no dismissals.
+  // A cached list may not include a dismissal made in a different tab.
+  // Wait for the current private read, and never treat failure as no dismissals.
   // Ordinary directory search and the other public listings are independent.
   const history = ready ? preferences.data ?? [] : [];
   const viewed = history.filter(item => !item.dismissed);

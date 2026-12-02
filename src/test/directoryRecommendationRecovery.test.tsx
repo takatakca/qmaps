@@ -163,11 +163,12 @@ describe("native directory recommendation recovery", () => {
   });
 });
 
-function focusFixture() {
+function focusFixture({ dismissed = true } = {}) {
   const nextListing = { ...visible, id: "account-b-listing", name: "Recommandation du compte B" };
   const guestListing = { ...visible, id: "guest-listing", name: "Recommandation invitée de recette" };
   let viewer: string | null = "qa-one";
   let nextSession: Promise<Response> | undefined;
+  let nextPreferences: Promise<Response> | undefined;
   const requests: Array<{ path: string; account: string | null; method: string }> = [];
   vi.stubGlobal("fetch", vi.fn(async (raw: string, init: RequestInit) => {
     const url = new URL(raw, "https://qmaps.ca");
@@ -182,8 +183,11 @@ function focusFixture() {
       }
       case "/directory":
         return Response.json({ items: account === "qa-one" ? [hidden, visible] : account === "qa-two" ? [nextListing] : [guestListing], next: null });
-      case "/me/directory-preferences":
-        return Response.json(account === "qa-one" ? [{ id: hidden.id, city: null, dismissed: true, category_ids: [] }] : []);
+      case "/me/directory-preferences": {
+        const held = nextPreferences;
+        nextPreferences = undefined;
+        return held ?? Response.json(account === "qa-one" && dismissed ? [{ id: hidden.id, city: null, dismissed: true, category_ids: [] }] : []);
+      }
       case "/me/bookmarks": return Response.json([]);
       default: throw new Error("Requête de recette inattendue");
     }
@@ -192,6 +196,11 @@ function focusFixture() {
     holdIdentity: () => {
       let finish!: (value: Response) => void;
       nextSession = new Promise(resolve => { finish = resolve; });
+      return finish;
+    },
+    holdPreferences: () => {
+      let finish!: (value: Response) => void;
+      nextPreferences = new Promise(resolve => { finish = resolve; });
       return finish;
     },
   };
@@ -205,6 +214,34 @@ async function browserRefocus() {
 }
 
 describe("recommendations account verification on browser focus", () => {
+  it("does not restore cached recommendations until the same account’s current dismissals are read", async () => {
+    const fixture = focusFixture({ dismissed: false });
+    await mount();
+    await until(() => expect(host).toHaveTextContent(hidden.name));
+    const before = fixture.requests.length;
+    const finishIdentity = fixture.holdIdentity();
+    const finishPreferences = fixture.holdPreferences();
+    await browserRefocus();
+    await until(() => expect(host).not.toHaveTextContent(hidden.name));
+    expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]);
+
+    await act(async () => finishIdentity(Response.json({ id: "qa-one" })));
+    await until(() => expect(fixture.requests.slice(before + 1)).toContainEqual({
+      path: "/me/directory-preferences", account: "qa-one", method: "GET",
+    }));
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(host).toHaveTextContent("Chargement…");
+    expect(host.querySelector("button")).toBeNull();
+
+    await act(async () => finishPreferences(Response.json([
+      { id: hidden.id, city: null, dismissed: true, category_ids: [] },
+    ])));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-one" && item.method === "GET")).toBe(true);
+  });
+
   it("rechecks a still-fresh session and does not show or refresh recommendations of the former account", async () => {
     const fixture = focusFixture();
     await mount();
