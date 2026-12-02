@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-storefront-action-reconcile | done, relecture exacte et refus testés | confirmer la mise à jour du bouton sans rejouer un PATCH | conserver le brouillon en attendant le résultat
+
 2026-12-02 | Codex | codex/qmaps-claim-history-readiness | done, suivi privé et schéma testé | retrouver ses dossiers masqués sans divulgation et vérifier les dépendances de l’image | protéger le web si l’API ne déclare pas la route
 
 2026-12-02 | Codex | codex/qmaps-claim-nominal-receipt | done, états nominaux et reçus testés | confirmer uniquement la décision de l’auteur exact | conserver le statut non vérifié pour les anciennes images

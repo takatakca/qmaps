@@ -16,6 +16,9 @@ import OwnedBusinessPanel from "./OwnedBusinessPanel";
 type EditorProps = { businessId: string; userId: string; kind: ContentKind; businessActive: boolean };
 const pageSize = 10;
 const receiptColumns = "id,business_id,kind,title,body,link_url,is_published";
+type ContentValues = Pick<BusinessContent, "title" | "body" | "link_url" | "is_published">;
+type ContentReceipt = ContentValues & Pick<BusinessContent, "id" | "business_id" | "kind">;
+const ambiguousStatus = (status: number) => status === 0 || status === 408 || status >= 500;
 
 function Editor({ businessId, userId, kind, businessActive }: EditorProps) {
   const cache = useQueryClient();
@@ -156,9 +159,41 @@ function ContentForm({
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [error, setError] = useState("");
+  const [unverifiedAction, setUnverifiedAction] = useState<ContentValues | null>(null);
+  const verifyExistingAction = row !== null && kind === "action";
+  const readOnly = busy || unverifiedAction !== null;
+  function matches(receipt: ContentReceipt | null, values: ContentValues) {
+    return receipt?.id === id && receipt.business_id === businessId && receipt.kind === kind
+      && receipt.title === values.title && receipt.body === values.body
+      && receipt.link_url === values.link_url && receipt.is_published === values.is_published;
+  }
+  async function readActionResult(values: ContentValues) {
+    setUnverifiedAction(values);
+    try {
+      const { data, error } = await supabase.from("business_content")
+        .select(receiptColumns).eq("id", id).eq("business_id", businessId).eq("kind", kind).maybeSingle();
+      if (error || !data || data.id !== id || data.business_id !== businessId || data.kind !== kind
+        || typeof data.title !== "string" || typeof data.body !== "string"
+        || (data.link_url !== null && typeof data.link_url !== "string") || typeof data.is_published !== "boolean") {
+        throw new Error("Lecture du bouton non confirmée");
+      }
+      setUnverifiedAction(null);
+      if (matches(data, values)) onSaved(values.is_published);
+      else setError("Enregistrement non confirmé. Votre saisie est conservée.");
+    } catch {
+      setError("Impossible de vérifier l’enregistrement du bouton. Votre saisie est conservée.");
+    }
+  }
+  async function retryActionRead() {
+    if (!unverifiedAction || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try { await readActionResult(unverifiedAction); }
+    finally { lock.current = false; setBusy(false); }
+  }
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (!canSave || lock.current) return;
+    if (!canSave || lock.current || unverifiedAction) return;
     const link = publicContentUrl(url.trim());
     if (
       !title.trim() ||
@@ -185,8 +220,15 @@ function ContentForm({
       const result = await write.select(receiptColumns).single();
       let receipt = result.data;
       if (result.error) {
+        if (verifyExistingAction && ambiguousStatus(result.status)) {
+          await readActionResult(values);
+          return;
+        }
         // A committed insert can lose its acknowledgement. Only accept the exact persisted draft.
-        if (row || result.error.code !== "23505") throw result.error;
+        if (row || result.error.code !== "23505") {
+          setError("Enregistrement impossible. Votre saisie est conservée.");
+          return;
+        }
         const lookup = await table
           .select(receiptColumns)
           .eq("id", id)
@@ -196,15 +238,15 @@ function ContentForm({
         if (lookup.error) throw lookup.error;
         receipt = lookup.data;
       }
-      if (!receipt || receipt.id !== id || receipt.business_id !== businessId || receipt.kind !== kind
-        || receipt.title !== values.title || receipt.body !== values.body
-        || receipt.link_url !== link || receipt.is_published !== published) {
-        setError("Enregistrement non confirmé. Votre saisie est conservée.");
+      if (!matches(receipt, values)) {
+        if (verifyExistingAction) await readActionResult(values);
+        else setError("Enregistrement non confirmé. Votre saisie est conservée.");
         return;
       }
       onSaved(published);
     } catch {
-      setError("Enregistrement impossible. Votre saisie est conservée.");
+      if (verifyExistingAction) await readActionResult(values);
+      else setError("Enregistrement impossible. Votre saisie est conservée.");
     } finally {
       lock.current = false;
       setBusy(false);
@@ -218,7 +260,7 @@ function ContentForm({
           required
           maxLength={100}
           value={title}
-          disabled={busy}
+          disabled={readOnly}
           onChange={(e) => setTitle(e.target.value)}
         />
       </label>
@@ -227,7 +269,7 @@ function ContentForm({
         <Textarea
           maxLength={2000}
           value={body}
-          disabled={busy}
+          disabled={readOnly}
           onChange={(e) => setBody(e.target.value)}
         />
       </label>
@@ -238,7 +280,7 @@ function ContentForm({
           required={kind === "action"}
           maxLength={2048}
           value={url}
-          disabled={busy}
+          disabled={readOnly}
           onChange={(e) => setUrl(e.target.value)}
         />
       </label>
@@ -246,16 +288,19 @@ function ContentForm({
         <input
           type="checkbox"
           checked={published}
-          disabled={busy}
+          disabled={readOnly}
           onChange={(e) => setPublished(e.target.checked)}
         />
         {businessActive ? "Publier sur la fiche du commerce" : "Rendre visible une fois la fiche active"}
       </label>
       {error && <p role="alert">{error}</p>}
       <div className="flex gap-3">
-        <Button disabled={busy || !canSave}>
+        <Button disabled={readOnly || !canSave}>
           {busy ? "Enregistrement…" : "Enregistrer"}
         </Button>
+        {unverifiedAction && <Button type="button" variant="outline" disabled={busy} onClick={() => void retryActionRead()}>
+          Relire le bouton
+        </Button>}
         <Button
           type="button"
           variant="outline"
