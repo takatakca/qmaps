@@ -5,6 +5,7 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 type ActiveStatus = "pending" | "accepted";
 type NextStatus = "accepted" | "declined" | "completed" | "cancelled";
+type RequestStatus = ActiveStatus | NextStatus;
 type QueueRequest = { id: string; guest_name: string; party_size: number; status: ActiveStatus; created_at: string };
 type QueuePage = { requests: QueueRequest[]; nextCursor: string | null };
 type Feedback = { text: string; failed?: boolean };
@@ -14,6 +15,11 @@ const actions = {
 } as const;
 const idFormat = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const cursorFormat = /^[A-Za-z0-9_-]{1,160}$/;
+const statusText: Record<RequestStatus, string> = {
+  pending: "en attente", accepted: "acceptée", declined: "refusée", completed: "terminée", cancelled: "annulée",
+};
+const isStatus = (value: unknown): value is RequestStatus =>
+  typeof value === "string" && Object.prototype.hasOwnProperty.call(statusText, value);
 const requestTime = new Intl.DateTimeFormat("fr-CA", {
   dateStyle: "medium", timeStyle: "short", timeZone: "America/Toronto",
 });
@@ -39,6 +45,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
   const [history, setHistory] = useState<(string | null)[]>([null]);
   const [working, setWorking] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
   const changing = useRef(false);
   const path = "places/" + encodeURIComponent(place) + "/waitlist/queue";
   const account = new URLSearchParams({ account: viewer });
@@ -70,6 +77,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     changing.current = true;
     setWorking(true);
     setFeedback(null);
+    setUnconfirmedId(null);
     try {
       const receipt = await ownedApi<{ id: string; status: NextStatus }>(
         path + "/" + encodeURIComponent(row.id) + "?" + account, "PATCH", { from: row.status, to },
@@ -77,6 +85,8 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
       if (receipt?.id !== row.id || receipt.status !== to) throw new Error("Unconfirmed transition");
       setFeedback({ text: "La demande a été mise à jour." });
     } catch (error) {
+      if (!(error instanceof QmapsRequestError) || error.status === 408 || error.status === 409 || error.status >= 500)
+        setUnconfirmedId(row.id);
       setFeedback({ failed: true, text: error instanceof QmapsRequestError && error.status === 409
         ? "La demande ou la session a changé. Vérifiez son état avant de réessayer."
         : "La mise à jour n’a pas pu être confirmée. Vérifiez l’état de la demande avant de réessayer." });
@@ -84,6 +94,28 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
       // Confirmations are independent of a subsequent read. Never resend the PATCH.
       await cache.cancelQueries({ queryKey, exact: true });
       await cache.invalidateQueries({ queryKey, exact: true });
+      changing.current = false;
+      setWorking(false);
+    }
+  }
+
+  async function verifyStatus() {
+    if (changing.current || blocked || !open || !unconfirmedId) return;
+    changing.current = true;
+    setWorking(true);
+    try {
+      const state = await ownedApi<{ id?: unknown; status?: unknown }>(
+        path + "/" + encodeURIComponent(unconfirmedId) + "?" + account, "GET",
+      );
+      if (state?.id !== unconfirmedId || !isStatus(state.status))
+        throw new Error("Unconfirmed waitlist status");
+      // This read verifies the current state, not who made the decision.
+      setFeedback({ text: "La demande est actuellement " + statusText[state.status] + "." });
+      setUnconfirmedId(null);
+    } catch {
+      // An old API, lost access, or malformed response cannot prove an outcome.
+      setFeedback({ failed: true, text: "Impossible de vérifier l’état de cette demande. Aucun nouvel envoi n’a été effectué." });
+    } finally {
       changing.current = false;
       setWorking(false);
     }
@@ -106,6 +138,9 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     <div id={panel} hidden={!open} className="space-y-3" aria-busy={open && blocked}>
       {open && <>
         {feedback && <p role={feedback.failed ? "alert" : "status"}>{feedback.text}</p>}
+        {unconfirmedId && <Button type="button" variant="outline" disabled={blocked} onClick={() => void verifyStatus()}>
+          Vérifier l’état de la demande
+        </Button>}
         {query.isPending || query.isFetching ? <p role="status">Chargement des demandes…</p>
           : query.isError ? <div className="space-y-2">
             <p role="alert">{unavailable ? "La file native n’est pas disponible pour cette fiche."

@@ -141,6 +141,51 @@ describe("native merchant waitlist", () => {
     expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "PATCH", "GET"]);
   });
 
+  it.each(["completed", "cancelled"] as const)(
+    "reads a vanished request after a lost terminal response (%s), without replaying",
+    async status => {
+      api.mockResolvedValueOnce({ requests: [{ ...row, status: "accepted" }], nextCursor: null })
+        .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse perdue"))
+        .mockResolvedValueOnce({ requests: [], nextCursor: null })
+        .mockResolvedValueOnce({ id, status });
+      await render();
+      await open();
+      await vi.waitFor(() => expect(button("Terminer")).toBeEnabled());
+      await act(async () => button("Terminer").click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en cours sur cette page."));
+      expect(host).toHaveTextContent("La mise à jour n’a pas pu être confirmée.");
+      expect(button("Vérifier l’état de la demande")).toBeEnabled();
+      await act(async () => button("Vérifier l’état de la demande").click());
+      await vi.waitFor(() => expect(host).toHaveTextContent(
+        status === "completed" ? "La demande est actuellement terminée." : "La demande est actuellement annulée."));
+      expect(host).not.toHaveTextContent("La demande a été mise à jour.");
+      expect(button("Vérifier l’état de la demande")).toBeUndefined();
+      expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "PATCH", "GET", "GET"]);
+      expect(api).toHaveBeenNthCalledWith(4, patchPath, "GET");
+    },
+  );
+
+  it("does not infer a terminal result from an older API or a different request", async () => {
+    api.mockResolvedValueOnce({ requests: [row], nextCursor: null })
+      .mockRejectedValueOnce(new QmapsRequestError(409, "État modifié"))
+      .mockResolvedValueOnce({ requests: [], nextCursor: null })
+      .mockRejectedValueOnce(new QmapsRequestError(404, "Introuvable"))
+      .mockResolvedValueOnce({ id: otherRow.id, status: "declined" });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Refuser")).toBeEnabled());
+    await act(async () => button("Refuser").click());
+    await vi.waitFor(() => expect(button("Vérifier l’état de la demande")).toBeEnabled());
+    for (let count = 4; count <= 5; count++) {
+      await act(async () => button("Vérifier l’état de la demande").click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier l’état de cette demande."));
+      expect(api).toHaveBeenCalledTimes(count);
+      expect(host).not.toHaveTextContent("La demande est actuellement refusée.");
+      expect(button("Vérifier l’état de la demande")).toBeEnabled();
+    }
+    expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "PATCH", "GET", "GET", "GET"]);
+  });
+
   it("does not reopen an old private queue when a transition completes after a viewer change", async () => {
     let resolve!: (receipt: unknown) => void;
     const pending = new Promise(accept => { resolve = accept; });
