@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { readBusinessStatus, STATUS_LABELS } from "@/lib/businessStatus";
 import { publicContentUrl } from "@/lib/businessContent";
+import { highlights } from "@/lib/profileHighlights";
 import type { Tables } from "@/integrations/supabase/types";
 
 const MerchantMarketplace = () => {
@@ -121,7 +122,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
     navigate("/merchant/photos", { state: { merchantGallery: { ownerId: user.id, businessId: business.id } } });
   };
 
-  const openLogoEditor = () => {
+  const openPublicProfileEditor = () => {
     if (business?.owner_user_id !== user.id) return;
     navigate("/merchant/highlights", { state: { merchantLogo: { ownerId: user.id, businessId: business.id } } });
   };
@@ -191,6 +192,8 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
   const dayNamesFr = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
   const claimConfirmed = business.is_claimed === true;
   const logo = publicContentUrl(business.logo_url);
+  const savedHighlights = (business.profile_highlights ?? [])
+    .filter((id): id is keyof typeof highlights => Object.prototype.hasOwnProperty.call(highlights, id));
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
@@ -256,7 +259,7 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
           </div>
           <span className="text-xs text-foreground font-medium">Voir les avis</span>
         </button>
-        <button type="button" onClick={openLogoEditor} className="flex flex-col items-center gap-1.5">
+        <button type="button" onClick={openPublicProfileEditor} className="flex flex-col items-center gap-1.5">
           <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center">
             <ImageIcon size={20} className="text-foreground" />
           </div>
@@ -472,23 +475,25 @@ function MarketplaceForAccount({ user }: { user: { id: string } }) {
           </Button>
         </div>
 
-        {/* ===== BUSINESS HIGHLIGHTS (LOCKED) ===== */}
-        <div className="bg-card rounded-xl border border-border p-4 opacity-80">
-          <div className="flex items-center gap-2 mb-2">
-            <h3 className="font-heading font-bold text-foreground">Points forts de l'entreprise</h3>
-            <span className="bg-primary/10 text-primary text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-              <Lock size={10} /> Upgrade
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-2 mb-3">
-            {["Happy hour", "Familial", "Terrasse"].map(h => (
-              <span key={h} className="bg-muted text-muted-foreground text-xs px-3 py-1.5 rounded-full">{h}</span>
-            ))}
-          </div>
-          <Button variant="outline" size="sm" className="rounded-full" onClick={() => navigate("/merchant/optimization")}>
-            En savoir plus
+        <section aria-labelledby="merchant-profile-highlights" className="bg-card rounded-xl border border-border p-4">
+          <h3 id="merchant-profile-highlights" className="font-heading font-bold text-foreground mb-2">
+            Points forts de l'entreprise
+          </h3>
+          {savedHighlights.length ? (
+            <ul className="flex flex-wrap gap-2">
+              {savedHighlights.map(id => (
+                <li key={id} className="bg-muted text-muted-foreground text-xs px-3 py-1.5 rounded-full">
+                  {highlights[id]}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">Aucun point fort enregistré.</p>
+          )}
+          <Button type="button" variant="outline" size="sm" className="rounded-full mt-3" onClick={openPublicProfileEditor}>
+            Modifier les points forts
           </Button>
-        </div>
+        </section>
 
         {/* ===== BUSINESS STATUS ===== */}
         {(() => {
