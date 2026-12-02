@@ -1,0 +1,41 @@
+name: Stripe Edge typecheck
+
+on:
+  pull_request:
+    paths:
+      - "supabase/functions/create-merchant-checkout-session/**"
+      - "supabase/functions/create-merchant-billing-portal-session/**"
+      - "supabase/functions/stripe-webhook/**"
+      - "supabase/functions/_shared/checkout-return-origin.ts"
+      - "supabase/functions/_shared/stripe-portal-customer.ts"
+      - "supabase/config.toml"
+      - ".github/workflows/stripe-edge-typecheck.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "supabase/functions/create-merchant-checkout-session/**"
+      - "supabase/functions/create-merchant-billing-portal-session/**"
+      - "supabase/functions/stripe-webhook/**"
+      - "supabase/functions/_shared/checkout-return-origin.ts"
+      - "supabase/functions/_shared/stripe-portal-customer.ts"
+      - "supabase/config.toml"
+      - ".github/workflows/stripe-edge-typecheck.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
+      - name: Check Stripe functions without invoking them
+        run: >-
+          deno check --node-modules-dir=none --no-lock
+          supabase/functions/create-merchant-checkout-session/index.ts
+          supabase/functions/create-merchant-billing-portal-session/index.ts
+          supabase/functions/stripe-webhook/index.ts
