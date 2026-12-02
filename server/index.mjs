@@ -195,12 +195,19 @@ async function route(req, res) {
     const { rows: [schema] } = await pool.query(`
       WITH dependencies AS (
         SELECT to_regclass('qmaps_private.accounts') AS accounts,
-               to_regclass('qmaps_private.place_creation_requests') AS receipt
+               to_regclass('qmaps_private.place_creation_requests') AS receipt,
+               to_regclass('public.businesses') AS businesses
       )
       SELECT coalesce(has_schema_privilege(to_regnamespace('qmaps_private'), 'USAGE')
         AND has_table_privilege(accounts, 'SELECT')
         AND has_table_privilege(receipt, 'SELECT')
         AND has_table_privilege(receipt, 'INSERT')
+        AND NOT EXISTS (
+          SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description')) AS needed(column_name)
+          LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
+            AND attribute.attname=needed.column_name AND attribute.attnum>0 AND NOT attribute.attisdropped
+          WHERE has_column_privilege('authenticated',businesses,attribute.attnum,'SELECT') IS DISTINCT FROM true
+        )
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES
             ('public.qmaps_own_place_claim_history(uuid)'),

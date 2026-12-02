@@ -875,23 +875,77 @@ describe("claiming a QMAPS listing", () => {
     else expect(posts[1].requestId).toBe(posts[0].requestId);
   });
 
-  it("does not turn an account-change conflict into a listing refusal", async () => {
-    let sent = false;
-    const request = claimRequests(method => {
-      if (method === "POST") sent = true;
-      return sent ? Response.json({ error: "Session modifiée" }, { status: 409 })
-        : Response.json({ status: "none" });
+  it.each([
+    { trigger: "POST", sameAccount: true },
+    { trigger: "POST", sameAccount: false },
+    { trigger: "GET", sameAccount: false },
+  ])("verifies the session after a claim $trigger conflict without replay (same account: $sameAccount)", async ({ trigger, sameAccount }) => {
+    const other = { ...viewer, id: claimId, handle: "autre-compte" };
+    const otherPath = placePath + "/claim?account=" + other.id;
+    let current = viewer;
+    const posts: { requestId: string }[] = [];
+    const changed = () => Response.json({ error: "Session modifiée" }, { status: 409 });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(current);
+      if (url === placePath && options.method === "GET") return Response.json({
+        id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true,
+      });
+      if (url === claimPath && options.method === "GET") return current.id === viewer.id
+        ? Response.json({ status: "none" }) : changed();
+      if (url === otherPath && options.method === "GET" && current.id === other.id) return Response.json({ status: "none" });
+      if (url === claimPath && options.method === "POST") {
+        const payload = JSON.parse(String(options.body));
+        expect(payload).toEqual(keyedClaim);
+        posts.push(payload);
+        if (posts.length === 1) {
+          current = other;
+          return changed();
+        }
+        expect(current.id).toBe(viewer.id);
+        return Response.json({ status: "pending", requestId: payload.requestId });
+      }
+      throw new Error("Unexpected claim session-check request");
     });
+    const reads = () => request.mock.calls.filter(([url, options]) => url.includes("/claim?") && options.method === "GET").map(([url]) => url);
+    const field = (name: string) => host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`);
     vi.stubGlobal("fetch", request);
     await open();
     await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
-    await act(async () => claimForm()());
-    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
-    expect(host.querySelector("form")).toBeNull();
+    await act(async () => {
+      for (const [name, value] of Object.entries(claimContact)) {
+        const node = field(name)!;
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), "value")!.set!.call(node, value);
+        node.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    if (trigger === "POST") {
+      await act(async () => button("Envoyer la demande")!.click());
+    } else {
+      current = other;
+      await act(async () => cache.refetchQueries({ queryKey: ["qmaps-own-claim", viewer.id, placeId], exact: true }));
+    }
+    await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(button("Réessayer")).toBeUndefined();
     expect(host).not.toHaveTextContent("Ce nouvel envoi n’a pas été enregistré.");
-    expect(host).not.toHaveTextContent("Votre demande est en cours de vérification");
-    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method))
-      .toEqual(["GET", "POST", "GET"]);
+    expect(field("email")).toBeNull();
+    expect(reads()).toEqual(trigger === "POST" ? [claimPath] : [claimPath, claimPath]);
+    expect(posts).toHaveLength(trigger === "POST" ? 1 : 0);
+
+    if (sameAccount) current = viewer;
+    const afterClick = request.mock.calls.length;
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    const paths = request.mock.calls.slice(afterClick).map(([url]) => url);
+    expect(paths[0]).toBe(api + "me");
+    expect(paths.filter(url => url.includes("/claim?"))).toEqual([sameAccount ? claimPath : otherPath]);
+    expect(posts).toHaveLength(trigger === "POST" ? 1 : 0);
+    for (const [name, value] of Object.entries(claimContact)) expect(field(name)).toHaveValue(sameAccount ? value : "");
+    if (sameAccount) {
+      await act(async () => button("Envoyer la demande")!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+      expect(posts).toHaveLength(2);
+      expect(posts[1].requestId).toBe(posts[0].requestId);
+    }
   });
 
   it("allows a rejected claimant to send a new pending request for a still-eligible place", async () => {

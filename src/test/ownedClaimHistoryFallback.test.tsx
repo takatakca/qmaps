@@ -157,6 +157,7 @@ describe("private history of a listing absent from the public directory", () => 
       await vi.waitFor(() => expect(host).toHaveTextContent("Reconnectez-vous au compte qui a envoyé ces demandes."));
       expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(0);
       expect(button("Voir les demandes suivantes")).toBeUndefined();
+      expect(button("Vérifier ma connexion")).toBeUndefined();
     } else {
       await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger la suite de vos demandes."));
       expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(20);
@@ -166,6 +167,48 @@ describe("private history of a listing absent from the public directory", () => 
     }
     expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
       [api + "me", "GET"], [list, "GET"], [next, "GET"], ...(code === 503 ? [[next, "GET"]] : []),
+    ]);
+  });
+
+  it.each([401, 409])("relit la session avant de rouvrir un historique privé refusé (%i)", async code => {
+    const path = "/compte?onglet=revendications";
+    const first = api + "me/claims?account=" + client.id;
+    const other = api + "me/claims?account=" + observer.id;
+    const items = Array.from({ length: 20 }, (_, i) => ({
+      placeId: "00000000-0000-4000-8000-" + String(i + 1).padStart(12, "0"), name: "Ancien dossier " + i,
+      status: "pending", createdAt: "2026-12-01T20:00:00.000Z",
+    }));
+    const next = first + "&after=" + items[19].placeId;
+    let current: typeof client | null = client;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return current ? Response.json({ ...current, claim_history_available: true })
+        : Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (url === first) return Response.json({ items, nextAfter: items[19].placeId });
+      if (url === next) {
+        current = code === 401 ? null : observer;
+        return Response.json({ error: code === 401 ? "Connexion requise" : "Session modifiée" }, { status: code });
+      }
+      if (url === other) return Response.json({ items: [{ ...items[0], placeId: place, name: "Dossier du compte courant" }], nextAfter: null });
+      throw new Error("Lecture inattendue du suivi");
+    });
+    vi.stubGlobal("fetch", request);
+    await open(path);
+    await vi.waitFor(() => expect(button("Voir les demandes suivantes")).toBeEnabled());
+    await act(async () => button("Voir les demandes suivantes")!.click());
+    await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(host).not.toHaveTextContent("Ancien dossier");
+    expect(button("Voir les demandes suivantes")).toBeUndefined();
+    await act(async () => button("Vérifier ma connexion")!.click());
+    if (code === 401) {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Connectez-vous à votre compte QMAPS pour retrouver vos demandes de gestion."));
+    } else {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Dossier du compte courant"));
+      expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(1);
+    }
+    expect(host).not.toHaveTextContent("Ancien dossier");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      api + "me", first, next, api + "me", ...(code === 409 ? [other] : []),
     ]);
   });
 

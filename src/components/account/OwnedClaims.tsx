@@ -87,6 +87,8 @@ function useClaimDrafts() {
 const forAccount = (path: string, userId: string) => path + "?" + new URLSearchParams({ account: userId });
 const missingRoute = (error: unknown) => error instanceof QmapsRequestError && error.status === 404;
 const ambiguousResponse = (error: unknown) => !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
+const needsSessionVerification = (error: unknown) => error instanceof QmapsRequestError &&
+  (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
 const decisionStatus = (decision: Decision) => decision === "approve" ? "approved" : "rejected";
 // Legacy API snapshots lack this field. Any explicit non-boolean-true value
 // keeps approval unavailable without hiding the administrator's review options.
@@ -226,7 +228,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   const showForm = !sessionRequired && !query.isError && eligibility === "eligible" && (status === "none" || status === "rejected");
   const canSubmit = showForm && !query.isFetching;
   const locked = busy || query.isFetching;
-  const expired = query.error instanceof QmapsRequestError && query.error.status === 401;
+  const verifySession = needsSessionVerification(query.error);
   const resumingRejected = status === "rejected" && submission !== null && sameClaimContact(submission.contact, draft);
 
   const verifiedClosed = query.isSuccess && !query.isFetching &&
@@ -280,9 +282,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     } catch (failure) {
       const ambiguous = ambiguousResponse(failure);
       const refusal = failure instanceof QmapsRequestError ? failure : null;
-      if (refusal?.status === 401) {
+      if (needsSessionVerification(refusal)) {
         // Keep this reference: an older attempt may already have reached the
-        // server, even though this particular request was refused.
+        // server. A stale account-bound GET cannot resolve the current session.
         patch({ sessionRequired: true, error: "" });
         return;
       }
@@ -315,7 +317,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       </div> : query.isPending ? <p>Vérification de votre demande…</p>
       : query.isError ? <div className="space-y-2">
         <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
-        {expired ? (
+        {verifySession ? (
           <Button variant="outline" onClick={onVerifySession} disabled={locked}>Vérifier ma connexion</Button>
         ) : !missingRoute(query.error) && <Button variant="outline" onClick={() => void query.refetch()} disabled={locked}>Réessayer</Button>}
       </div>

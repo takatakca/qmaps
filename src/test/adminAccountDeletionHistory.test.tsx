@@ -18,11 +18,15 @@ const past = { id: "60510000-0000-4000-8000-000000000003", request_id: first.id,
   event_type: "status_changed", created_at: now, note: "Prise en charge confirmée en recette", previous_status: "pending", new_status: "processing" };
 const unavailable = "Impossible de charger l’historique de cette demande.";
 const noEvents = "Aucun événement enregistré.";
+const queueUnavailable = "Impossible de charger les demandes de suppression.";
+const retryQueue = "Réessayer de charger les demandes";
 type HistoryReply = { data: Array<typeof past> | null; error: { message: string } | null };
+type QueueReply = { data: Array<typeof first> | null; error: { message: string } | null };
 let host: HTMLDivElement;
 let root: Root;
 let scopes: { ids: string[]; account: string; signal?: AbortSignal }[];
 let history: () => Promise<HistoryReply>;
+let loadQueue: () => Promise<QueueReply>;
 let requests: number;
 let refreshedRows: typeof first[];
 let exactReadIds: string[];
@@ -36,12 +40,16 @@ beforeEach(() => {
   refreshedRows = [first, second];
   exactReadIds = [];
   history = async () => ({ data: [], error: null });
+  loadQueue = async () => ({ data: refreshedRows, error: null });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   api.from.mockImplementation((table: string) => {
     if (table === "account_deletion_requests") return {
       select: () => ({
-        order: () => ({ limit: async () => { requests++; return { data: refreshedRows, error: null }; } }),
+        order: () => ({ limit: () => {
+          const read = () => { requests++; return loadQueue(); };
+          return { abortSignal: read, then: (resolve: (value: QueueReply) => unknown) => read().then(resolve) };
+        } }),
         eq: (field: string, id: string) => {
           expect(field).toBe("id");
           return { maybeSingle: async () => {
@@ -117,6 +125,58 @@ function statusReply(outcome: "exact" | "missing" | "other") {
 }
 
 describe("Classic administrator account deletion history", () => {
+  it.each([false, true])("distinguishes a refused queue from a confirmed empty queue (empty=%s)", async empty => {
+    loadQueue = async () => ({ data: null, error: { message: "Service de recette indisponible" } });
+    await open();
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent(queueUnavailable);
+    expect(host).not.toHaveTextContent("Aucune demande pour le moment.");
+    expect(row(first)).toBeNull();
+    loadQueue = async () => ({ data: empty ? [] : [first], error: null });
+    await click(host, retryQueue);
+    expect(host).not.toHaveTextContent(queueUnavailable);
+    if (empty) expect(host).toHaveTextContent("Aucune demande pour le moment.");
+    else expect(row(first)).toBeInTheDocument();
+    expect(requests).toBe(2);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.insert).not.toHaveBeenCalled();
+  });
+
+  it("holds stale queue actions until a successful read without withdrawing or repeating the exact status receipt", async () => {
+    statusReply("exact");
+    api.insert.mockResolvedValue({ error: null });
+    await open();
+    loadQueue = async () => ({ data: null, error: { message: "Service de recette indisponible" } });
+    await click(row(first), "Complétée");
+    expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Mis à jour", description: "Statut : Complétée" }));
+    expect(host).toHaveTextContent(queueUnavailable);
+    expect(row(first)).toBeNull();
+    expect(row(second)).toBeNull();
+    expect(host).not.toHaveTextContent("Aucune demande pour le moment.");
+    loadQueue = async () => ({ data: [{ ...first, status: "completed", updated_at: "2026-12-02T09:01:00+00:00" }], error: null });
+    await click(host, retryQueue);
+    expect(row(first)?.querySelector(".items-start")).toHaveTextContent("Complétée");
+    expect(host).not.toHaveTextContent(queueUnavailable);
+    expect(requests).toBe(3);
+    expect(api.update).toHaveBeenCalledOnce();
+    expect(api.insert).toHaveBeenCalledOnce();
+  });
+
+  it("shows only the confirmed queue for the active administrator after a late previous read", async () => {
+    let finish!: (value: QueueReply) => void;
+    loadQueue = () => new Promise(resolve => { finish = resolve; });
+    await open();
+    admin.id = "qa-admin-b";
+    loadQueue = async () => ({ data: [second], error: null });
+    await open();
+    expect(row(second)).toBeInTheDocument();
+    await act(async () => finish({ data: [first], error: null }));
+    expect(row(first)).toBeNull();
+    expect(row(second)).toBeInTheDocument();
+    expect(requests).toBe(2);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.insert).not.toHaveBeenCalled();
+  });
+
   it("shows a failed history read without calling it empty and retries only the opened request", async () => {
     history = async () => ({ data: null, error: { message: "Service de recette indisponible" } });
     await open();
