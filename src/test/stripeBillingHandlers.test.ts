@@ -512,6 +512,7 @@ describe("Stripe webhook acknowledgement", () => {
     expect((await deliver("customer.subscription.updated", subscription("active"), "evt_older")).status).toBe(200);
 
     expect(rpc.mock.calls.map(([, { p_subscription }]) => p_subscription.status)).toEqual(["canceled", "canceled"]);
+    expect(rpc.mock.calls.map(([, { p_subscription }]) => p_subscription.raw_stripe_status)).toEqual(["canceled", "canceled"]);
     expect(retrieve).toHaveBeenCalledExactlyOnceWith("sub_mock");
     expect(rpc.mock.calls.map(([, { p_event_id }]) => p_event_id)).toEqual(["evt_cancel", "evt_older"]);
   });
@@ -524,6 +525,16 @@ describe("Stripe webhook acknowledgement", () => {
 
     expect((await deliver(type, object)).status).toBe(500);
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("forwards a reversible Stripe pause separately from an irreversible cancellation", async () => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    retrieve.mockResolvedValueOnce(subscription("paused"));
+
+    expect((await deliver()).status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_subscription: expect.objectContaining({ status: "canceled", raw_stripe_status: "paused" }),
+    }));
   });
 
   it("forwards the verified Stripe incomplete_expired state distinctly from ordinary incomplete", async () => {
