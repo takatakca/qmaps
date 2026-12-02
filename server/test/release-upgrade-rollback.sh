@@ -154,6 +154,36 @@ check_database
 bind_api pending "$new_image_id"
 node "$candidate/server/test/schema-readiness-live.mjs" pending
 
+# Force failure at the exact receipt-persistence step of a real migration.
+# PostgreSQL must not leave #011's new column visible without its receipt.
+receipt_refusal=$(cat <<'SQL'
+CREATE FUNCTION qmaps_private.qmaps_ci_refuse_011_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.filename = '011-place-claim-supersession.sql' THEN
+    RAISE EXCEPTION 'QMAPS CI refused migration receipt 011';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER qmaps_ci_refuse_011_receipt BEFORE INSERT ON qmaps_private.schema_migrations
+  FOR EACH ROW EXECUTE FUNCTION qmaps_private.qmaps_ci_refuse_011_receipt();
+SQL
+)
+execute_sql "$receipt_refusal" >/dev/null
+if compose run --rm --no-deps qmaps-migrate >"$qa/command.log" 2>&1; then
+  fail "The deliberately refused migration receipt did not stop the migrator"
+fi
+grep -Fq 'QMAPS CI refused migration receipt 011' "$qa/command.log" ||
+  fail "The disposable migrator failed before the expected receipt refusal"
+execute_sql 'DROP TRIGGER qmaps_ci_refuse_011_receipt ON qmaps_private.schema_migrations;
+DROP FUNCTION qmaps_private.qmaps_ci_refuse_011_receipt()' >/dev/null
+check_database
+failed=$(ledger)
+prior_to_011=$(expected_migrations "$candidate" | sed '/^011-place-claim-supersession\.sql$/,$d')
+[[ $(printf '%s\n' "$failed" | cut -f 1) == "$prior_to_011" ]] ||
+  fail "Receipt failure changed the completed migration prefix or recorded #011"
+[[ $(schema_marker) == f ]] || fail "A failed receipt left migration #011's schema committed"
+
 run "Apply candidate migrations in place" compose run --rm --no-deps qmaps-migrate
 check_database
 after=$(ledger)
@@ -164,6 +194,7 @@ before_count=$(printf '%s\n' "$before" | wc -l)
 run "Confirm migration replay is a no-op" compose run --rm --no-deps qmaps-migrate
 check_database
 [[ $(ledger) == "$after" ]] || fail "Migration replay changed the applied ledger"
+printf '%s\n' 'QMAPS migration 011 and its receipt roll back together, then retry exactly once.'
 
 run "Start only the candidate API" compose up --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 qmaps-api
 check_database
