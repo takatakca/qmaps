@@ -228,7 +228,7 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, id);
     const placeId = placeClaim[1];
     if (method === "GET")
-      return reply(res, 200, await scoped(id, db => readClaim(db, placeId)));
+      return reply(res, 200, await scoped(id, db => readClaim(db, placeId), { readOnly: true }));
     const input = await body(req);
     const contact = claimContact(input);
     const requestId = claimRequestId(input);

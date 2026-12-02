@@ -35,9 +35,14 @@ async function claimStatus(result, expected) {
   return { status };
 }
 
-export function readClaim(db, placeId) {
-  return claimStatus(db.query("SELECT public.qmaps_place_claim_state($1) AS status", [placeId]),
-    ["none", "pending", "approved", "rejected", "superseded"]);
+export async function readClaim(db, placeId) {
+  const result = await db.query(
+    `SELECT public.qmaps_place_claim_state($1) AS status,
+      EXISTS (SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=auth.uid()) AS management_available`,
+    [placeId],
+  );
+  const claim = await claimStatus(result, ["none", "pending", "approved", "rejected", "superseded"]);
+  return claim.status === "approved" ? { ...claim, managementAvailable: result.rows[0].management_available === true } : claim;
 }
 
 export async function submitClaim(db, placeId, input, requestId) {

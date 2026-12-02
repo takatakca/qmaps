@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-claim-current-management | done, accès courant et historique séparés en recette | vérifier le droit actuel de gérer une ancienne revendication approuvée | conserver l’historique sans proposer un accès qui n’existe plus
+
 2026-12-02 | Codex | codex/qmaps-claim-submission-key | done, référence de soumission et recette de retransmission ajoutées | distinguer une retransmission réseau d’une nouvelle revendication volontaire | retrouver le résultat de la demande d’origine même après une décision admin
 
 2026-12-02 | Codex | codex/qmaps-claim-submission-timeout | done, relecture après délai et recette ajoutées | distinguer le délai dépassé d’un refus de revendication | relire l’état du même demandeur sans rejouer la soumission et garder le profil confirmé en attendant le cache
