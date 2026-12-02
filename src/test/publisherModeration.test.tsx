@@ -4,10 +4,12 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PublicationTerms, PublisherModeration } from "@/components/account/PublisherModeration";
 
-const queue = "/api/v1/browser/console/listing-reports";
+const base = "/api/v1/browser/console/listing-reports";
+const accountHint = "?account=qa-admin";
+const queue = base + accountHint;
 const listing = { id: "e351bb72-6cbd-4de5-8c01-65afb1b6ff99", target_type: "business", target_id: "1944a6d1-a00d-49b9-84b0-c480074e3f26", details: "Premier signalement", created_at: "2026-11-30" };
 const publisher = { id: "9d1f72c0-4fdc-449d-a731-baf12d9665c7", target_type: "user", target_id: "e687bf7a-41a8-4ef5-80d5-204e37efb984", details: "Signalement d’éditeur encore ouvert", created_at: "2026-11-30" };
-const hide = `${queue}/${listing.id}/hide`;
+const hide = `${base}/${listing.id}/hide${accountHint}`;
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
@@ -182,6 +184,83 @@ describe("admin moderation of listing reports", () => {
     expect(host).not.toHaveTextContent(listing.details);
     expect(host).not.toHaveTextContent("Confirmer");
     expect(requests()).toEqual([["GET", queue], ["POST", hide], ["GET", queue]]);
+  });
+
+  it.each([503, 408, 200])("refreshes without confirming or resending a decision after ambiguous HTTP %i", async status => {
+    let committed = false;
+    const requests = await mount(async (url, options) => {
+      if (url === queue && options.method === "GET") return Response.json(committed ? [publisher] : [listing, publisher]);
+      if (url === hide && options.method === "POST") {
+        committed = true;
+        return Response.json(status === 200 ? { ok: true } : { error: "Reçu indisponible" }, { status });
+      }
+      throw new Error("Unexpected moderation request");
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    await click("Masquer la fiche");
+    await click("Confirmer");
+    await vi.waitFor(() => {
+      expect(host.querySelector('[role="alert"]')).toHaveTextContent("La décision n’a pas été confirmée.");
+      expect(host).not.toHaveTextContent(listing.details);
+    });
+    expect(host).toHaveTextContent(publisher.details);
+    expect(host).not.toHaveTextContent("Confirmer");
+    expect(requests()).toEqual([["GET", queue], ["POST", hide], ["GET", queue]]);
+  });
+
+  it("locks an unconfirmed decision until a successful read, then restores open work without a second POST", async () => {
+    let reads = 0;
+    const dismiss = `${base}/${listing.id}/dismiss${accountHint}`;
+    const requests = await mount(async (url, options) => {
+      if (url === queue && options.method === "GET") {
+        reads++;
+        if (reads === 2) return Response.json({ error: "File momentanément inaccessible" }, { status: 503 });
+        return Response.json([listing]);
+      }
+      if (url === dismiss && options.method === "POST") throw new TypeError("Failed to fetch");
+      throw new Error("Unexpected moderation request");
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    await click("Classer sans action");
+    await vi.waitFor(() => expect(host).toHaveTextContent("File momentanément inaccessible"));
+    expect(host).not.toHaveTextContent("Classer sans action");
+    await click("Réessayer de charger les signalements");
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    expect([...host.querySelectorAll("button")].find(item => item.textContent === "Classer sans action")).toBeEnabled();
+    expect(requests()).toEqual([["GET", queue], ["POST", dismiss], ["GET", queue], ["GET", queue]]);
+  });
+
+  it("preserves the receipt-confirmed decision and refreshes once after HTTP 204", async () => {
+    let committed = false;
+    const requests = await mount(async (url, options) => {
+      if (url === queue && options.method === "GET") return Response.json(committed ? [] : [listing]);
+      if (url === hide && options.method === "POST") {
+        committed = true;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("Unexpected moderation request");
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    await click("Masquer la fiche");
+    await click("Confirmer");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucun signalement ouvert."));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(requests()).toEqual([["GET", queue], ["POST", hide], ["GET", queue]]);
+  });
+
+  it("locks the previous administrator's report after a session change instead of replaying the decision", async () => {
+    const requests = await mount(async (url, options) => {
+      if (url === queue && options.method === "GET") return Response.json([listing]);
+      if (url === hide && options.method === "POST") return Response.json({ error: "Session modifiée" }, { status: 409 });
+      throw new Error("Unexpected moderation request");
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    await click("Masquer la fiche");
+    await click("Confirmer");
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée");
+    expect(host).not.toHaveTextContent("Confirmer");
+    expect([...host.querySelectorAll("button")].find(item => item.textContent === "Masquer la fiche")).toBeDisabled();
+    expect(requests()).toEqual([["GET", queue], ["POST", hide]]);
   });
 
   it("does not turn an authorization refusal into a completed decision", async () => {

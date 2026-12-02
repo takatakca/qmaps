@@ -116,16 +116,25 @@ try {
   assert.equal(report.source_business_id, null, "A business report already identifies its listing as the target");
   assert.equal("reporter_user_id" in fromOrigin, false);
 
-  await request(`${listingQueue}/${fromSibling.id}/dismiss`, { method: "POST", token: adminToken, status: 204 });
+  const wrongListingQueue = await request(listingQueue + wrongAccount, { token: adminToken, status: 409 });
+  assert.deepEqual(await wrongListingQueue.json(), { error: "Session modifiée" });
+  const listingHide = `${listingQueue}/${fromOrigin.id}/hide`;
+  const wrongListingDecision = await request(listingHide + wrongAccount, { method: "POST", token: adminToken, status: 409 });
+  assert.deepEqual(await wrongListingDecision.json(), { error: "Session modifiée" });
+  await request(listingQueue + wrongAccount, { token: visitor.token, status: 403 });
+  const afterRefusal = await (await request(listingQueue + account, { token: adminToken })).json();
+  assert.deepEqual(afterRefusal.filter(item => item.target_type === "user" && item.target_id === owner.user_id), publisherReports);
+
+  await request(`${listingQueue}/${fromSibling.id}/dismiss${account}`, { method: "POST", token: adminToken, status: 204 });
   for (const listing of [origin, sibling]) {
     const publicPlace = await (await request(`/v1/browser/directory/${listing.id}`)).json();
     assert.equal(publicPlace.id, listing.id);
     assert.equal("source_business_id" in publicPlace, false);
   }
-  await request(`${listingQueue}/${fromOrigin.id}/hide`, { method: "POST", token: adminToken, status: 204 });
+  await request(listingHide + account, { method: "POST", token: adminToken, status: 204 });
   for (const listing of [origin, sibling]) await request(`/v1/browser/directory/${listing.id}`, { status: 404 });
   console.log("Reported photo preview verified with a hidden listing and a disposable QMAPS administrator");
-  console.log("Publisher report origins and unchanged publisher-wide moderation verified on disposable listings");
+  console.log("Publisher report origins, administrator account scope, and unchanged publisher-wide moderation verified on disposable listings");
 } finally {
   for (const token of sessions) await request("/v1/accounts/logout", { method: "POST", token, status: 204 });
 }

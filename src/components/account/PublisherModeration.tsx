@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
@@ -88,29 +88,55 @@ function PublisherSource({ listing }: { listing?: string | null }) {
   </a>;
 }
 
+const reportRoute = "console/listing-reports";
+const decisionUnconfirmed = "La décision n’a pas été confirmée. Vérifiez la file avant de réessayer.";
+const accessRefused = (error: unknown) => error instanceof QmapsRequestError &&
+  ([401, 403].includes(error.status) || (error.status === 409 && error.message === "Session modifiée"));
+
 export function PublisherModeration({ userId }: { userId: string }) {
+  const account = "?" + new URLSearchParams({ account: userId });
   const query = useQuery({
     queryKey: [...ownedAdminQueryKey(userId), "listing-reports"],
-    queryFn: () => ownedApi<Report[]>("console/listing-reports"),
+    queryFn: async ({ signal }) => {
+      const rows = await ownedApi<Report[]>(reportRoute + account, "GET", undefined, signal);
+      if (!Array.isArray(rows)) throw new Error("La file des signalements n’a pas pu être vérifiée.");
+      return rows;
+    },
+    networkMode: "always",
+    retry: false,
   });
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [confirm, setConfirm] = useState("");
+  const [blockedAfterRefusal, setBlockedAfterRefusal] = useState(false);
+  const submitting = useRef(false);
+  const locked = busy || query.fetchStatus !== "idle" || blockedAfterRefusal;
   async function decide(id: string, action: "hide" | "dismiss") {
+    if (submitting.current || locked || !query.isSuccess || !query.data.some(row => row.id === id) ||
+        (action === "hide" && confirm !== id)) return;
+    submitting.current = true;
     setBusy(true);
     setError("");
     try {
-      await ownedApi("console/listing-reports/" + id + "/" + action, "POST");
+      const receipt = await ownedApi<unknown>(`${reportRoute}/${encodeURIComponent(id)}/${action}${account}`, "POST");
+      // The moderation API confirms only with HTTP 204, not an arbitrary 2xx body.
+      if (receipt !== undefined) throw new Error(decisionUnconfirmed);
       setConfirm("");
       await query.refetch();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Traitement impossible");
-      if (e instanceof QmapsRequestError && e.status === 409) {
-        // Another decision may have closed the report. Read its current state; never replay the action.
-        setConfirm("");
+      setConfirm("");
+      if (e instanceof QmapsRequestError && accessRefused(e)) {
+        setBlockedAfterRefusal(true);
+        setError(e.message);
+      } else if (!(e instanceof QmapsRequestError) || [404, 408, 409].includes(e.status) || e.status >= 500) {
+        setError(e instanceof QmapsRequestError && e.status === 409 ? e.message : decisionUnconfirmed);
+        // A lost receipt can mean the action committed. Never replay it or infer success from absence.
         await query.refetch();
+      } else {
+        setError(e.message);
       }
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -124,9 +150,9 @@ export function PublisherModeration({ userId }: { userId: string }) {
       ) : query.isError ? (
         <div className="space-y-2">
           <p role="alert">{query.error.message}</p>
-          <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          {!accessRefused(query.error) && <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>
             Réessayer de charger les signalements
-          </Button>
+          </Button>}
         </div>
       ) : query.data.length === 0 ? (
         <p>Aucun signalement ouvert.</p>
@@ -147,7 +173,7 @@ export function PublisherModeration({ userId }: { userId: string }) {
               )}
               {r.target_type === "user" && <PublisherSource listing={r.source_business_id} />}
               <Button
-                disabled={busy}
+                disabled={locked}
                 variant="outline"
                 onClick={() => void decide(r.id, "dismiss")}
               >
@@ -161,19 +187,19 @@ export function PublisherModeration({ userId }: { userId: string }) {
                       : "La fiche sera retirée du catalogue."}
                   </p>
                   <Button
-                    disabled={busy}
+                    disabled={locked}
                     variant="destructive"
                     onClick={() => void decide(r.id, "hide")}
                   >
                     Confirmer
                   </Button>
-                  <Button variant="outline" onClick={() => setConfirm("")}>
+                  <Button variant="outline" disabled={locked} onClick={() => setConfirm("")}>
                     Annuler
                   </Button>
                 </>
               ) : (
                 <Button
-                  disabled={busy}
+                  disabled={locked}
                   variant="outline"
                   onClick={() => setConfirm(r.id)}
                 >
