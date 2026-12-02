@@ -41,3 +41,14 @@ jobs:
           supabase/functions/create-merchant-checkout-session/index.ts
           supabase/functions/create-merchant-billing-portal-session/index.ts
           supabase/functions/stripe-webhook/index.ts
+      - name: Cache runtime imports for the signed receipt fixture
+        run: >-
+          deno cache --no-config --no-check --no-lock --no-npm --node-modules-dir=none
+          --import-map=supabase/functions/stripe-webhook/test/import-map.json
+          supabase/functions/stripe-webhook/index.ts
+      - name: Verify the signed Checkout receipt offline
+        run: >-
+          deno test --no-config --no-check --no-lock --no-npm --node-modules-dir=none
+          --cached-only --deny-net --deny-env --deny-run --no-prompt
+          --import-map=supabase/functions/stripe-webhook/test/import-map.json
+          supabase/functions/stripe-webhook/test/signed-receipt.test.ts
