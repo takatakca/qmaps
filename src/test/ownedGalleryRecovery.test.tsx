@@ -177,6 +177,22 @@ describe("QMAPS public and account gallery recovery", () => {
     ]);
   });
 
+  it("ne confond pas un conflit de photo avec un changement de compte", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({
+        photos: [{ id: publishedPhoto, merchant_photo: true, mine: true, cover: false }], next: null,
+      }))
+      .mockResolvedValueOnce(Response.json({ error: "Conflit" }, { status: 409 }));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(host).toHaveTextContent("Conflit"));
+    expect(host).not.toHaveTextContent("Session modifiée");
+    expect(button("Choisir comme couverture")).toBeEnabled();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     { label: "Choisir comme couverture", action: "/cover", method: "PUT", mine: true },
     { label: "Confirmer le retrait", action: "", method: "DELETE", mine: true },

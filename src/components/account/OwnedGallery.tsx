@@ -59,8 +59,9 @@ export default function OwnedGallery({
   const [message, setMessage] = useState("");
   const [needsGalleryRead, setNeedsGalleryRead] = useState(false);
   const [sessionChanged, setSessionChanged] = useState(false);
-  const wrongAccount = !readOnly && (sessionChanged ||
-    (gallery.error instanceof QmapsRequestError && gallery.error.status === 409));
+  const changedAccount = (error: unknown) => error instanceof QmapsRequestError &&
+    error.status === 409 && error.message === "Session modifiée";
+  const wrongAccount = !readOnly && (sessionChanged || changedAccount(gallery.error));
   const writeDisabled = busy || needsGalleryRead || wrongAccount;
   const sending = useRef(false);
   const [removal, setRemoval] = useState<string | null>(null);
@@ -82,7 +83,7 @@ export default function OwnedGallery({
       setMessage(success);
       await gallery.refetch({ throwOnError: false });
     } catch (e) {
-      if (e instanceof QmapsRequestError && e.status === 409) setSessionChanged(true);
+      if (changedAccount(e)) setSessionChanged(true);
       else setMessage(e instanceof Error ? e.message : "Action impossible");
     } finally {
       sending.current = false;
