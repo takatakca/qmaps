@@ -49,10 +49,70 @@ const EVENT_LABEL: Record<DeletionEvent["event_type"], string> = {
   note_added: "Note ajoutée",
 };
 
+type HistoryRead = { attempt: number; events: DeletionEvent[] | null };
+
+function DeletionHistory({ requestId, open, onToggle }: { requestId: string; open: boolean; onToggle: () => void }) {
+  const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<HistoryRead | null>(null);
+  const current = read?.attempt === attempt ? read : null;
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from("account_deletion_request_events")
+          .select("*").eq("request_id", requestId)
+          .order("created_at", { ascending: false }).order("id", { ascending: false })
+          .abortSignal(controller.signal);
+        if (error || !Array.isArray(data) || data.some(event => event?.request_id !== requestId)) {
+          throw new Error("Deletion history not confirmed");
+        }
+        if (!controller.signal.aborted) setRead({ attempt, events: data as DeletionEvent[] });
+      } catch {
+        if (!controller.signal.aborted) setRead({ attempt, events: null });
+      }
+    })();
+    return () => controller.abort();
+  }, [attempt, open, requestId]);
+
+  return <>
+    <button type="button" aria-expanded={open} onClick={() => {
+      if (!open) setAttempt(value => value + 1);
+      onToggle();
+    }} className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
+      <History size={14} />
+      {open ? "Masquer" : "Afficher"} l'historique{current?.events ? ` (${current.events.length})` : ""}
+    </button>
+    {open && <div className="border-t border-border pt-3 space-y-2">
+      {!current ? <p role="status" className="text-xs text-muted-foreground">Chargement de l’historique…</p>
+        : current.events === null ? <>
+          <p role="alert" className="text-sm">Impossible de charger l’historique de cette demande.</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>
+            Réessayer cet historique
+          </Button>
+        </> : !current.events.length
+          ? <p className="text-xs text-muted-foreground">Aucun événement enregistré.</p>
+          : current.events.map(ev => (
+            <div key={ev.id} className="text-xs bg-muted/30 rounded-md p-2 space-y-1">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-semibold text-foreground">{EVENT_LABEL[ev.event_type]}</span>
+                <span className="text-muted-foreground">{new Date(ev.created_at).toLocaleString("fr-CA")}</span>
+              </div>
+              {ev.previous_status && ev.new_status && ev.previous_status !== ev.new_status && (
+                <p className="text-muted-foreground">{STATUS_LABELS_FR[ev.previous_status]} → {STATUS_LABELS_FR[ev.new_status]}</p>
+              )}
+              {ev.note && <p className="text-foreground">{ev.note}</p>}
+              {ev.actor_user_id && <p className="font-mono text-[10px] text-muted-foreground truncate">Acteur : {ev.actor_user_id}</p>}
+            </div>
+          ))}
+    </div>}
+  </>;
+}
+
 const AdminAccountDeletions = () => {
   const { user } = useAuth();
   const [requests, setRequests] = useState<DeletionRequest[]>([]);
-  const [events, setEvents] = useState<Record<string, DeletionEvent[]>>({});
   const [loading, setLoading] = useState(true);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -73,18 +133,6 @@ const AdminAccountDeletions = () => {
     const reqs = (data || []) as DeletionRequest[];
     setRequests(reqs);
 
-    if (reqs.length > 0) {
-      const { data: evData } = await supabase
-        .from("account_deletion_request_events")
-        .select("*")
-        .in("request_id", reqs.map((r) => r.id))
-        .order("created_at", { ascending: false });
-      const grouped: Record<string, DeletionEvent[]> = {};
-      for (const ev of (evData || []) as DeletionEvent[]) {
-        (grouped[ev.request_id] ||= []).push(ev);
-      }
-      setEvents(grouped);
-    }
     setLoading(false);
   };
 
@@ -181,8 +229,7 @@ const AdminAccountDeletions = () => {
         ) : (
           <div className="space-y-3">
             {requests.map((req) => {
-              const reqEvents = events[req.id] || [];
-              const isOpen = expandedHistory[req.id];
+              const historyScope = `${user?.id}:${req.id}`;
               return (
                 <div
                   key={req.id}
@@ -253,50 +300,8 @@ const AdminAccountDeletions = () => {
                     </div>
                   </div>
 
-                  <button
-                    onClick={() =>
-                      setExpandedHistory((prev) => ({ ...prev, [req.id]: !prev[req.id] }))
-                    }
-                    className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    <History size={14} />
-                    {isOpen ? "Masquer" : "Afficher"} l'historique ({reqEvents.length})
-                  </button>
-
-                  {isOpen && (
-                    <div className="border-t border-border pt-3 space-y-2">
-                      {reqEvents.length === 0 ? (
-                        <p className="text-xs text-muted-foreground">Aucun événement enregistré.</p>
-                      ) : (
-                        reqEvents.map((ev) => (
-                          <div
-                            key={ev.id}
-                            className="text-xs bg-muted/30 rounded-md p-2 space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <span className="font-semibold text-foreground">
-                                {EVENT_LABEL[ev.event_type]}
-                              </span>
-                              <span className="text-muted-foreground">
-                                {new Date(ev.created_at).toLocaleString("fr-CA")}
-                              </span>
-                            </div>
-                            {ev.previous_status && ev.new_status && ev.previous_status !== ev.new_status && (
-                              <p className="text-muted-foreground">
-                                {STATUS_LABELS_FR[ev.previous_status]} → {STATUS_LABELS_FR[ev.new_status]}
-                              </p>
-                            )}
-                            {ev.note && <p className="text-foreground">{ev.note}</p>}
-                            {ev.actor_user_id && (
-                              <p className="font-mono text-[10px] text-muted-foreground truncate">
-                                Acteur : {ev.actor_user_id}
-                              </p>
-                            )}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
+                  {user && <DeletionHistory key={historyScope} requestId={req.id} open={Boolean(expandedHistory[historyScope])}
+                    onToggle={() => setExpandedHistory(prev => ({ ...prev, [historyScope]: !prev[historyScope] }))} />}
                 </div>
               );
             })}
