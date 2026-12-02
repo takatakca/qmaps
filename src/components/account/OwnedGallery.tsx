@@ -42,19 +42,26 @@ export default function OwnedGallery({
 }) {
   const path = "places/" + place + "/photos";
   const preview = readOnly ? publicCredentials : undefined;
+  const account = new URLSearchParams({ account: viewer }).toString();
+  const photoAction = (id: string, action = "") => "photos/" + encodeURIComponent(id) + action + "?" + account;
   const gallery = useInfiniteQuery({
     queryKey: preview ? ["qmaps-gallery", place, viewer, preview] : ["qmaps-gallery", place, viewer],
     initialPageParam: 0,
     queryFn: async ({ pageParam, signal }) => readGalleryPage(preview
       ? await loadPublicPlaceSection<unknown>(place, "photos", preview, signal, pageParam)
-      : await ownedApi<unknown>(path + "?offset=" + pageParam, "GET", undefined, signal), pageParam),
+      : await ownedApi<unknown>(
+        path + "?offset=" + pageParam + (readOnly ? "" : "&" + account), "GET", undefined, signal,
+      ), pageParam),
     retry: false,
     getNextPageParam: (last) => last.next ?? undefined,
   });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [needsGalleryRead, setNeedsGalleryRead] = useState(false);
-  const writeDisabled = busy || needsGalleryRead;
+  const [sessionChanged, setSessionChanged] = useState(false);
+  const wrongAccount = !readOnly && (sessionChanged ||
+    (gallery.error instanceof QmapsRequestError && gallery.error.status === 409));
+  const writeDisabled = busy || needsGalleryRead || wrongAccount;
   const sending = useRef(false);
   const [removal, setRemoval] = useState<string | null>(null);
   async function refreshGallery() {
@@ -65,7 +72,7 @@ export default function OwnedGallery({
     }
   }
   async function run(task: () => Promise<unknown>, success: string) {
-    if (readOnly || needsGalleryRead || sending.current) return;
+    if (readOnly || writeDisabled || sending.current) return;
     sending.current = true;
     setBusy(true);
     setMessage("");
@@ -75,7 +82,8 @@ export default function OwnedGallery({
       setMessage(success);
       await gallery.refetch({ throwOnError: false });
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Action impossible");
+      if (e instanceof QmapsRequestError && e.status === 409) setSessionChanged(true);
+      else setMessage(e instanceof Error ? e.message : "Action impossible");
     } finally {
       sending.current = false;
       setBusy(false);
@@ -83,7 +91,7 @@ export default function OwnedGallery({
   }
   function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (readOnly || needsGalleryRead || sending.current) return;
+    if (readOnly || writeDisabled || sending.current) return;
     const form = event.currentTarget;
     const file = new FormData(form).get("photo");
     if (!(file instanceof File) || !file.size || file.size > 3 * 1024 * 1024) {
@@ -92,7 +100,7 @@ export default function OwnedGallery({
     }
     void run(async () => {
       try {
-        const receipt = await ownedApi<{ id?: unknown } | null>(path, "POST", file);
+        const receipt = await ownedApi<{ id?: unknown } | null>(path + "?" + account, "POST", file);
         if (typeof receipt?.id !== "string" || !publishedPhotoId.test(receipt.id)) {
           throw new Error("Reçu de photo incomplet");
         }
@@ -124,7 +132,9 @@ export default function OwnedGallery({
           Publier la photo
         </Button>
       </form>}
-      {gallery.isPending ? (
+      {wrongAccount ? (
+        <p role="alert">Session modifiée. Rouvrez votre espace QMAPS pour continuer.</p>
+      ) : gallery.isPending ? (
         <p role="status">Chargement des photos…</p>
       ) : gallery.isError ? (
         <div className="space-y-2">
@@ -134,7 +144,7 @@ export default function OwnedGallery({
       ) : !photos.length ? (
         <p>Aucune photo publiée.</p>
       ) : null}
-      {(needsGalleryRead || (gallery.isError && !gallery.isFetchNextPageError)) && (
+      {!wrongAccount && (needsGalleryRead || (gallery.isError && !gallery.isFetchNextPageError)) && (
         <Button type="button" variant="outline" disabled={busy || gallery.isFetching}
           onClick={() => void refreshGallery()}>Réessayer la lecture des photos</Button>
       )}
@@ -155,13 +165,13 @@ export default function OwnedGallery({
               {photo.merchant_photo ? "Commerce" : "Visiteur"}
               {photo.cover ? " · Couverture" : ""}
             </figcaption>
-            {!readOnly && photo.mine && photo.merchant_photo && !photo.cover && (
+            {!readOnly && !wrongAccount && photo.mine && photo.merchant_photo && !photo.cover && (
               <Button
                 disabled={writeDisabled}
                 variant="outline"
                 onClick={() =>
                   void run(
-                    () => ownedApi("photos/" + photo.id + "/cover", "PUT"),
+                    () => ownedApi(photoAction(photo.id, "/cover"), "PUT"),
                     "Couverture modifiée",
                   )
                 }
@@ -169,14 +179,14 @@ export default function OwnedGallery({
                 Choisir comme couverture
               </Button>
             )}
-            {!readOnly && (photo.mine ? (
+            {!readOnly && !wrongAccount && (photo.mine ? (
               removal === photo.id ? (
                 <div className="flex gap-2">
                   <Button
                     disabled={writeDisabled}
                     onClick={() =>
                       void run(
-                        () => ownedApi("photos/" + photo.id, "DELETE"),
+                        () => ownedApi(photoAction(photo.id), "DELETE"),
                         "Photo retirée",
                       )
                     }
@@ -202,7 +212,7 @@ export default function OwnedGallery({
                 variant="outline"
                 onClick={() =>
                   void run(
-                    () => ownedApi("photos/" + photo.id + "/report", "POST"),
+                    () => ownedApi(photoAction(photo.id, "/report"), "POST"),
                     "Signalement enregistré",
                   )
                 }
@@ -213,7 +223,7 @@ export default function OwnedGallery({
           </figure>
         ))}
       </div>
-      {gallery.hasNextPage && (
+      {!wrongAccount && gallery.hasNextPage && (
         <Button
           variant="outline"
           disabled={busy || gallery.isFetching}

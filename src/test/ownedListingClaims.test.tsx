@@ -152,6 +152,78 @@ describe("claiming a QMAPS listing", () => {
     expect(request.mock.calls.filter(([, options]) => options.method !== "GET").map(([url]) => url)).toEqual([nativeLogin]);
   });
 
+  it.each([false, true])("reprend le brouillon après un refus de session sans l’exposer à un autre compte (%s)", async otherAccount => {
+    const nextViewer = otherAccount ? { ...viewer, id: claimId, handle: "autre-compte" } : viewer;
+    const nativeLogin = api + "accounts/login";
+    let connected = true;
+    let activeViewer = viewer;
+    const submissions: { requestId: string }[] = [];
+    const expired = () => Response.json({ error: "Connexion requise" }, { status: 401 });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me" && options.method === "GET") return connected ? Response.json(activeViewer) : expired();
+      if (url === placePath && options.method === "GET") return Response.json({
+        id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true,
+      });
+      if (url === placePath + "/claim?account=" + activeViewer.id && options.method === "GET")
+        return Response.json({ status: "none" });
+      if (url === claimPath && options.method === "POST") {
+        const payload = JSON.parse(String(options.body));
+        expect(payload).toEqual(keyedClaim);
+        submissions.push(payload);
+        if (submissions.length === 1) {
+          connected = false;
+          return expired();
+        }
+        return Response.json({ status: "pending", requestId: payload.requestId });
+      }
+      if (url === nativeLogin && options.method === "POST") {
+        connected = true;
+        activeViewer = nextViewer;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("Unexpected claim reconnect request");
+    });
+    const field = (id: string) => host.querySelector<HTMLInputElement | HTMLTextAreaElement>("#" + id);
+    const input = async (id: string, value: string) => act(async () => {
+      const node = field(id)!;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), "value")!.set!.call(node, value);
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await input("claim-contact-name", claimContact.contactName);
+    await input("claim-email", claimContact.email);
+    await input("claim-message", claimContact.message);
+    await act(async () => button("Envoyer la demande")!.click());
+    await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(button("Envoyer la demande")).toBeUndefined();
+    expect(field("claim-email")).toBeNull();
+    expect(submissions).toHaveLength(1);
+
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(field("q-handle")).not.toBeNull());
+    expect(host).not.toHaveTextContent(claimContact.message);
+    expect(field("claim-email")).toBeNull();
+    await input("q-handle", nextViewer.handle);
+    await input("q-pass", "mot-de-passe-synthétique");
+    await act(async () => button("Se connecter")!.click());
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    expect(button("Vérifier ma connexion")).toBeUndefined();
+    expect(submissions).toHaveLength(1);
+    expect(field("claim-contact-name")).toHaveValue(otherAccount ? "" : claimContact.contactName);
+    expect(field("claim-email")).toHaveValue(otherAccount ? "" : claimContact.email);
+    expect(field("claim-message")).toHaveValue(otherAccount ? "" : claimContact.message);
+    expect(request.mock.calls.filter(([url, options]) => url.includes("/claim?") && options.method === "GET").map(([url]) => url))
+      .toEqual([claimPath, placePath + "/claim?account=" + nextViewer.id]);
+    if (!otherAccount) {
+      await act(async () => button("Envoyer la demande")!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+      expect(submissions).toHaveLength(2);
+      expect(submissions[1].requestId).toBe(submissions[0].requestId);
+    }
+  });
+
   it("submits only the private pending request, then opens that exact owned editor after approval", async () => {
     let status = "none";
     const request = vi.fn(async (url: string, options: RequestInit) => {

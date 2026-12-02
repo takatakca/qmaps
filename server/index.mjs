@@ -357,6 +357,10 @@ async function route(req, res) {
     if (method !== "GET") requireUser(id);
     checkExpectedAccount(url.searchParams, id);
   }
+  if (place?.[2] === "photos" && ["GET", "POST"].includes(method)) {
+    if (method === "POST") requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+  }
   const ownerReply = ownerReplyRoute.exec(path);
   if (ownerReply && method === "PUT") checkExpectedAccount(url.searchParams, requireUser(id));
   const keyedPlaceCreation = path === "/v1/me/place-creations" && method === "POST";
@@ -692,6 +696,7 @@ async function route(req, res) {
       (method === "PUT" && photo[2] === "cover") ||
       (method === "POST" && photo[2] === "report"))
   ) {
+    checkExpectedAccount(url.searchParams, requireUser(id));
     await changePhoto(pool, photo[1], id, photo[2] || "delete");
     return reply(res, 204);
   }

@@ -121,6 +121,88 @@ describe("QMAPS public and account gallery recovery", () => {
     ]);
   });
 
+  it("keeps the selected file and does not publish under the account from another tab", async () => {
+    let signedIn = "qa-gallery";
+    const publishedBy: string[] = [];
+    const request = vi.fn(async (path: string, options: RequestInit) => {
+      const url = new URL(path, "https://qmaps.ca");
+      expect(url.pathname).toBe(galleryPath);
+      const account = url.searchParams.get("account");
+      if (account !== null && account !== signedIn)
+        return Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (options.method === "POST") {
+        publishedBy.push(signedIn);
+        return Response.json({ id: publishedPhoto }, { status: 201 });
+      }
+      return gallery([]);
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(host).toHaveTextContent("Aucune photo publiée."));
+    const form = host.querySelector("form")!;
+    const reset = vi.spyOn(form, "reset");
+    const submit = selectTestPhoto(form);
+
+    signedIn = "qa-other-gallery";
+    await act(async () => submit());
+    expect(publishedBy).toEqual([]);
+    await until(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
+    expect(host).not.toHaveTextContent("Photo publiée");
+    expect(reset).not.toHaveBeenCalled();
+    expect(form.querySelector('input[type="file"]')).not.toBeNull();
+    expect(button("Publier la photo")).toBeDisabled();
+    await act(async () => submit());
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [galleryPath + "?offset=0&account=qa-gallery", "GET"], [galleryPath + "?account=qa-gallery", "POST"],
+    ]);
+  });
+
+  it("stops offering account actions after a scoped gallery read reports a switched session", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({
+        photos: [{ id: publishedPhoto, merchant_photo: true, mine: true, cover: false }], next: null,
+      }))
+      .mockResolvedValueOnce(Response.json({ error: "Session modifiée" }, { status: 409 }));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Retirer ma photo")).toBeEnabled());
+    await act(async () => { await cache.invalidateQueries({ queryKey: ["qmaps-gallery", id, "qa-gallery"], exact: true }); });
+    await until(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
+    expect(button("Retirer ma photo")).toBeUndefined();
+    expect(button("Choisir comme couverture")).toBeUndefined();
+    expect(button("Réessayer la lecture des photos")).toBeUndefined();
+    expect(button("Publier la photo")).toBeDisabled();
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [galleryPath + "?offset=0&account=qa-gallery", "GET"], [galleryPath + "?offset=0&account=qa-gallery", "GET"],
+    ]);
+  });
+
+  it.each([
+    { label: "Choisir comme couverture", action: "/cover", method: "PUT", mine: true },
+    { label: "Confirmer le retrait", action: "", method: "DELETE", mine: true },
+    { label: "Signaler", action: "/report", method: "POST", mine: false },
+  ])("uses the displayed account for $label and does not retry a refused action", async ({ label, action, method, mine }) => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({
+        photos: [{ id: publishedPhoto, merchant_photo: mine, mine, cover: false }], next: null,
+      }))
+      .mockResolvedValueOnce(Response.json({ error: "Session modifiée" }, { status: 409 }));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    if (method === "DELETE") {
+      await until(() => expect(button("Retirer ma photo")).toBeEnabled());
+      await act(async () => button("Retirer ma photo")!.click());
+    }
+    await until(() => expect(button(label)).toBeEnabled());
+    await act(async () => button(label)!.click());
+    await until(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
+    expect(button(label)).toBeUndefined();
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [galleryPath + "?offset=0&account=qa-gallery", "GET"],
+      ["/api/v1/browser/photos/" + publishedPhoto + action + "?account=qa-gallery", method],
+    ]);
+  });
+
   it("uploads only once on repeated submit and preserves the confirmation if reloading fails", async () => {
     let started = false;
     let readable = false;
@@ -149,7 +231,7 @@ describe("QMAPS public and account gallery recovery", () => {
     await act(async () => button("Réessayer la lecture des photos")!.click());
     await until(() => expect(urls()).toEqual(["/api/v1/photos/" + publishedPhoto]));
     expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toEqual([
-      [galleryPath, expect.objectContaining({ body: expect.any(File), credentials: "same-origin" })],
+      [galleryPath + "?account=qa-gallery", expect.objectContaining({ body: expect.any(File), credentials: "same-origin" })],
     ]);
   });
 
@@ -179,7 +261,7 @@ describe("QMAPS public and account gallery recovery", () => {
     expect(button("Publier la photo")).toBeDisabled();
     const attempted = () => request.mock.calls.map(([path, options]) => [path, options.method]);
     await act(async () => submit());
-    expect(attempted()).toEqual([[galleryPath + "?offset=0", "GET"], [galleryPath, "POST"]]);
+    expect(attempted()).toEqual([[galleryPath + "?offset=0&account=qa-gallery", "GET"], [galleryPath + "?account=qa-gallery", "POST"]]);
     await act(async () => button("Réessayer la lecture des photos")!.click());
     await until(() => expect(host).toHaveTextContent("Impossible d’actualiser les photos."));
     expect(button("Publier la photo")).toBeDisabled();
@@ -191,8 +273,8 @@ describe("QMAPS public and account gallery recovery", () => {
     expect(host).not.toHaveTextContent("Photo publiée");
     expect(reset).not.toHaveBeenCalled();
     expect(attempted()).toEqual([
-      [galleryPath + "?offset=0", "GET"], [galleryPath, "POST"],
-      [galleryPath + "?offset=0", "GET"], [galleryPath + "?offset=0", "GET"],
+      [galleryPath + "?offset=0&account=qa-gallery", "GET"], [galleryPath + "?account=qa-gallery", "POST"],
+      [galleryPath + "?offset=0&account=qa-gallery", "GET"], [galleryPath + "?offset=0&account=qa-gallery", "GET"],
     ]);
   });
 });
