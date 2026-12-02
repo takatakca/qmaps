@@ -1053,6 +1053,45 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(button(confirmLabel)?.disabled ?? true).toBe(true);
   });
 
+  it.each(["approve", "reject"] as const)(
+    "garde la décision %s en vérification tant que le reçu exact est encore en attente", async decision => {
+      let pending = true;
+      const approving = decision === "approve";
+      const action = approving ? approvePath : rejectPath;
+      const confirm = approving ? confirmLabel : rejectLabel;
+      const requests = await openApproval({
+        queue: () => Response.json(pending ? [pendingRow] : []),
+        post: () => Response.json({ error: "Reçu perdu" }, { status: 503 }),
+        detail: () => Response.json(pending
+          ? { id: claimId, status: "pending", decidedByViewer: false, attributionConfirmed: false }
+          : { ...approvedDetail, status: approving ? "approved" : "rejected", attributionConfirmed: approving }),
+      }, decision);
+      await act(async () => button(confirm)!.click());
+      await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+      expect(host).toHaveTextContent(unconfirmed);
+      expect(button("Examiner la demande")).toBeDisabled();
+      expect(button(confirm)).toBeUndefined();
+      expect(requests()).toEqual([["GET", queuePath], ["POST", action], ["GET", detailPath], ["GET", queuePath]]);
+
+      await act(async () => button(retryDecision)!.click());
+      await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+      expect(button("Examiner la demande")).toBeDisabled();
+      expect(host).not.toHaveTextContent(approving ? "La fiche a été attribuée." : "Demande refusée.");
+
+      pending = false;
+      await act(async () => button(retryDecision)!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent(
+        approving ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.",
+      ));
+      expect(button(retryDecision)).toBeUndefined();
+      expect(host).not.toHaveTextContent(unconfirmed);
+      expect(requests()).toEqual([
+        ["GET", queuePath], ["POST", action], ["GET", detailPath], ["GET", queuePath],
+        ["GET", detailPath], ["GET", queuePath], ["GET", detailPath], ["GET", queuePath],
+      ]);
+    },
+  );
+
   it.each(["503", "JSON invalide", "données incomplètes"])(
     "n’autorise que la même relecture si le reçu reste indisponible (%s)", async failure => {
       let pending = true;

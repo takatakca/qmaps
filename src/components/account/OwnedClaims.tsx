@@ -386,7 +386,8 @@ export function ClaimQueue({ userId }: { userId: string }) {
     try {
       const path = `console/claims/${encodeURIComponent(attempt.id)}`;
       const receipt = await ownedApi<unknown>(forAccount(path, userId), "GET");
-      if (!verifiedDecisionReceipt(receipt, attempt.id)) retry = true;
+      // A valid pending receipt may have been read before the first write finished.
+      if (!verifiedDecisionReceipt(receipt, attempt.id) || receipt.status === "pending") retry = true;
       else if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
           (attempt.decision === "reject" || receipt.attributionConfirmed)) {
         note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.";

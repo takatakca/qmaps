@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-admin-readback-recovery | done, relectures et reçus testés | garder une décision ouverte et relire le dossier Classic exact | ni renvoi automatique ni modification des droits
+
 2026-12-02 | Codex | codex/qmaps-direct-api-readiness | done, échec direct et suite vérifiés | exiger la santé PostgreSQL directe avec le SHA exact | garder les lectures anonymes et le mode sans SHA
 
 2026-12-02 | Codex | codex/qmaps-claim-signup-confirmation | done, reçu sans session et reprise testés | indiquer comment reprendre la fiche dans l’onglet d’origine | conserver la redirection et ne pas soumettre de demande
