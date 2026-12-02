@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 
 export interface MerchantServiceArea {
@@ -29,99 +29,58 @@ export interface ServiceAreaInput {
  * Manages a merchant's service areas and service categories for a given
  * business. Used by the Projects marketplace to match leads to providers.
  */
-export const useMerchantServiceSetup = (businessId?: string) => {
-  const [areas, setAreas] = useState<MerchantServiceArea[]>([]);
-  const [categories, setCategories] = useState<MerchantServiceCategory[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchAll = useCallback(async () => {
-    if (!businessId) {
-      setAreas([]);
-      setCategories([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const [areasRes, catsRes] = await Promise.all([
-      supabase
-        .from("merchant_service_areas")
-        .select("*")
-        .eq("business_id", businessId)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("merchant_service_categories")
-        .select("*")
-        .eq("business_id", businessId),
-    ]);
-    if (areasRes.error || catsRes.error) {
-      setError(areasRes.error?.message ?? catsRes.error?.message ?? "Unknown error");
-    } else {
-      setError(null);
-    }
-    setAreas((areasRes.data ?? []) as unknown as MerchantServiceArea[]);
-    setCategories((catsRes.data ?? []) as unknown as MerchantServiceCategory[]);
-    setLoading(false);
-  }, [businessId]);
-
-  useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
-
-  const addArea = useCallback(
-    async (input: ServiceAreaInput) => {
-      if (!businessId) return { error: "Missing business" as const };
-      const { error } = await supabase
-        .from("merchant_service_areas")
-        .insert({ ...input, business_id: businessId });
-      if (!error) await fetchAll();
-      return { error: error?.message ?? null };
+export const useMerchantServiceSetup = (ownerId: string, businessId: string) => {
+  const cache = useQueryClient();
+  const queryKey = ["merchant-service-setup", ownerId, businessId] as const;
+  const services = useQuery({
+    queryKey,
+    queryFn: async () => {
+      const [areas, categories] = await Promise.all([
+        supabase.from("merchant_service_areas").select("*").eq("business_id", businessId)
+          .order("created_at", { ascending: false }),
+        supabase.from("merchant_service_categories").select("*").eq("business_id", businessId),
+      ]);
+      if (areas.error || categories.error) throw areas.error ?? categories.error;
+      return { areas: areas.data as MerchantServiceArea[], categories: categories.data as MerchantServiceCategory[] };
     },
-    [businessId, fetchAll],
-  );
+  });
 
-  const removeArea = useCallback(
-    async (id: string) => {
-      const { error } = await supabase
-        .from("merchant_service_areas")
-        .delete()
-        .eq("id", id);
-      if (!error) await fetchAll();
-      return { error: error?.message ?? null };
-    },
-    [fetchAll],
-  );
+  // A late write may refresh the matching editor, never a different listing or account.
+  async function refreshAfter(error: { message: string } | null) {
+    if (!error) await cache.invalidateQueries({ queryKey, exact: true });
+    return { error: error?.message ?? null };
+  }
 
-  const addCategory = useCallback(
-    async (categoryId: string) => {
-      if (!businessId) return { error: "Missing business" as const };
-      const { error } = await supabase
-        .from("merchant_service_categories")
-        .insert({ business_id: businessId, category_id: categoryId });
-      if (!error) await fetchAll();
-      return { error: error?.message ?? null };
-    },
-    [businessId, fetchAll],
-  );
+  async function addArea(input: ServiceAreaInput) {
+    const { error } = await supabase.from("merchant_service_areas")
+      .insert({ ...input, business_id: businessId });
+    return refreshAfter(error);
+  }
 
-  const removeCategory = useCallback(
-    async (id: string) => {
-      const { error } = await supabase
-        .from("merchant_service_categories")
-        .delete()
-        .eq("id", id);
-      if (!error) await fetchAll();
-      return { error: error?.message ?? null };
-    },
-    [fetchAll],
-  );
+  async function removeArea(id: string) {
+    const { error } = await supabase.from("merchant_service_areas")
+      .delete().eq("id", id).eq("business_id", businessId);
+    return refreshAfter(error);
+  }
+
+  async function addCategory(categoryId: string) {
+    const { error } = await supabase.from("merchant_service_categories")
+      .insert({ business_id: businessId, category_id: categoryId });
+    return refreshAfter(error);
+  }
+
+  async function removeCategory(id: string) {
+    const { error } = await supabase.from("merchant_service_categories")
+      .delete().eq("id", id).eq("business_id", businessId);
+    return refreshAfter(error);
+  }
 
   return {
-    areas,
-    categories,
-    loading,
-    error,
-    refresh: fetchAll,
+    areas: services.data?.areas ?? [],
+    categories: services.data?.categories ?? [],
+    loading: services.isPending,
+    error: services.isError,
+    refresh: services.refetch,
     addArea,
     removeArea,
     addCategory,
