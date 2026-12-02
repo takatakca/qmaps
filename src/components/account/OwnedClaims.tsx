@@ -417,7 +417,9 @@ export function ClaimQueue({ userId }: { userId: string }) {
           ? "Statut retourné : demande approuvée. L’auteur de la décision et l’attribution ne sont pas vérifiés."
           : "Statut retourné : demande refusée. L’auteur de la décision n’est pas vérifié.";
       }
-      retry = ambiguousResponse(failure);
+      // The exact receipt may be temporarily unavailable after a lost POST.
+      // A 404 and a still-pending queue cannot prove the first decision failed.
+      retry = ambiguousResponse(failure) || (missingRoute(failure) && !attempt.statusReported);
     }
     if (note) setReviewing(current => current === attempt.id ? null : current);
     setStatus(note);

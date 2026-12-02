@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-claim-decision-missing-receipt | done, refus et relecture testés | conserver la décision incertaine si le reçu n’est pas disponible | relire sans renvoyer la décision
+
 2026-12-02 | Codex | codex/qmaps-waitlist-next-request | done, filtres et relecture testés | séparer les avis introuvables d’une panne et garder le filtre actif | aucun changement d’avis en recette servie
 
 2026-12-02 | Codex | codex/qmaps-waitlist-next-request | done, états terminaux et reprise testés | rouvrir le formulaire seulement après un état terminal confirmé | une nouvelle demande exige sa propre soumission
