@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-exact-management-session-read | done, trois régressions testées | relire la session avant de rouvrir le lien de gestion ou de revendication | refuser une fiche hors du catalogue confirmé et ne rejouer aucune écriture
+
 2026-12-02 | Codex | codex/qmaps-verify-browser-signout | done, navigation et relecture testées | séparer le profil Classic par compte et distinguer une panne d’un zéro | confirmer les lectures sans accès à l’API de production
 
 2026-12-02 | Codex | codex/qmaps-verify-browser-signout | done, limites de saisie testées | faire correspondre les longueurs de revendication et de profil aux caractères PostgreSQL | vérifier sur la base de recette les bornes exactes sans les relever
