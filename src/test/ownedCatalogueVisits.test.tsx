@@ -70,7 +70,7 @@ function fixture() {
     const { pathname, searchParams } = new URL(raw, "https://qmaps.ca");
     const path = pathname.slice(api.length);
     if (path === "me") return Response.json({ id: principal, handle: "recette", roles: ["user"] });
-    if (path === "me/publication-terms") return Response.json({ version: "recette", accepted: true });
+    if (path.split("?")[0] === "me/publication-terms") return Response.json({ version: "recette", accepted: true });
     if (path === "places") return Response.json([listing, demo]);
     if (path === "me/places" && searchParams.get("account") === principal) return Response.json([listing]);
     if (path === "places/" + listing.id || path === "directory/" + listing.id) return Response.json(listing);

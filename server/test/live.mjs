@@ -54,6 +54,20 @@ await request(
   { name: "Refusé", city: "Laval", address: "Test" },
   403,
 );
+const browserTerms = "/v1/browser/me/publication-terms";
+const ownerTerms = browserTerms + "?account=" + owner.user_id;
+const customerTerms = browserTerms + "?account=" + customer.user_id;
+const termsBefore = await request(ownerTerms, "GET", owner.token);
+assert.equal(termsBefore.accepted, false);
+assert.deepEqual(
+  await request(ownerTerms, "GET", customer.token, undefined, 409),
+  { error: "Session modifiée" },
+);
+assert.deepEqual(
+  await request(ownerTerms, "PUT", customer.token, { version: termsBefore.version }, 409),
+  { error: "Session modifiée" },
+);
+assert.deepEqual(await request(customerTerms, "GET", customer.token), termsBefore);
 for (const member of [owner, customer]) {
   assert.equal(
     (await request("/v1/me/publication-terms", "GET", member.token)).accepted,
@@ -68,13 +82,17 @@ for (const member of [owner, customer]) {
   );
   assert.equal(
     (
-      await request("/v1/me/publication-terms", "PUT", member.token, {
-        version: "2026-11-21",
-      })
+      await request(
+        member === owner ? ownerTerms : "/v1/me/publication-terms",
+        "PUT",
+        member.token,
+        { version: termsBefore.version },
+      )
     ).accepted,
     true,
   );
 }
+console.log("QMAPS publication terms keep displayed and authenticated accounts bound.");
 const place = await request(
   "/v1/places",
   "POST",

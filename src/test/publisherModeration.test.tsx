@@ -48,15 +48,17 @@ describe("publisher terms after an administrator action", () => {
   const account = "qa-publisher";
   const key = ["publication-terms", account] as const;
   const route = "/api/v1/browser/me/publication-terms";
+  const scopedRoute = route + "?account=" + account;
   const version = "2026-11-21";
 
   it.each([
     { code: 401, message: "Connexion requise" },
     { code: 403, message: "Publication suspendue" },
+    { code: 409, message: "Session modifiée" },
   ])("does not conceal a current HTTP $code refusal behind previous acceptance or offer to retry it", async ({ code, message }) => {
     let failed = false;
     const requests = await mount(async (url, options) => {
-      if (url !== route || options.method !== "GET") throw new Error("Unexpected publication request");
+      if (url !== scopedRoute || options.method !== "GET") throw new Error("Unexpected publication request");
       return failed ? Response.json({ error: message }, { status: code }) : Response.json({ version, accepted: true });
     }, <PublicationTerms userId={account} />);
     await vi.waitFor(() => expect(cache.getQueryData(key)).toEqual({ version, accepted: true }));
@@ -67,13 +69,13 @@ describe("publisher terms after an administrator action", () => {
     expect(cache.getQueryData(key)).toEqual({ version, accepted: true });
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(message));
     expect(host.querySelector("button")).toBeNull();
-    expect(requests()).toEqual([["GET", route], ["GET", route]]);
+    expect(requests()).toEqual([["GET", scopedRoute], ["GET", scopedRoute]]);
   });
 
   it.each([false, true])("retries only the same terms read after a 503 (prior acceptance: %s)", async previouslyAccepted => {
     let temporarilyDown = !previouslyAccepted;
     const requests = await mount(async (url, options) => {
-      if (url !== route || options.method !== "GET") throw new Error("Unexpected publication request");
+      if (url !== scopedRoute || options.method !== "GET") throw new Error("Unexpected publication request");
       return temporarilyDown ? Response.json({ error: "Service temporairement indisponible" }, { status: 503 })
         : Response.json({ version, accepted: previouslyAccepted });
     }, <PublicationTerms userId={account} />);
@@ -90,13 +92,36 @@ describe("publisher terms after an administrator action", () => {
     await click("Réessayer les conditions");
     if (previouslyAccepted) await vi.waitFor(() => expect(host).toBeEmptyDOMElement());
     else await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
-    expect(requests()).toEqual(Array(previouslyAccepted ? 3 : 2).fill(["GET", route]));
+    expect(requests()).toEqual(Array(previouslyAccepted ? 3 : 2).fill(["GET", scopedRoute]));
+  });
+
+  it("keeps consent with the displayed account when another tab signs in to a different account", async () => {
+    const otherAccount = "qa-other-publisher";
+    const acceptance = new Map([[account, false], [otherAccount, false]]);
+    let cookieAccount = account;
+    const requests = await mount(async (url, options) => {
+      const requestUrl = new URL(url, "https://qmaps.ca");
+      expect(requestUrl.pathname).toBe(route);
+      const expected = requestUrl.searchParams.get("account");
+      if (expected !== null && expected !== cookieAccount)
+        return Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (options.method === "PUT") acceptance.set(cookieAccount, true);
+      return Response.json({ version, accepted: acceptance.get(cookieAccount) });
+    }, <PublicationTerms userId={account} />);
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
+    cookieAccount = otherAccount;
+    await click("J’accepte les conditions de publication");
+    expect([...acceptance.values()]).toEqual([false, false]);
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
+    expect(host).not.toHaveTextContent("J’accepte les conditions de publication");
+    expect(requests()).toEqual([["GET", scopedRoute], ["PUT", scopedRoute]]);
   });
 
   it("still offers acceptance when the current response allows it, then hides the panel after confirmation", async () => {
     let accepted = false;
     const requests = await mount(async (url, options) => {
-      if (url !== route) throw new Error("Unexpected publication request");
+      if (url !== scopedRoute) throw new Error("Unexpected publication request");
       if (options.method === "PUT") {
         expect(JSON.parse(String(options.body))).toEqual({ version });
         accepted = true;
@@ -106,7 +131,7 @@ describe("publisher terms after an administrator action", () => {
     await vi.waitFor(() => expect(host.querySelector('a[href="/terms"]')).toHaveTextContent("Lire les conditions"));
     await click("J’accepte les conditions de publication");
     await vi.waitFor(() => expect(host).toBeEmptyDOMElement());
-    expect(requests()).toEqual([["GET", route], ["PUT", route], ["GET", route]]);
+    expect(requests()).toEqual([["GET", scopedRoute], ["PUT", scopedRoute], ["GET", scopedRoute]]);
   });
 });
 

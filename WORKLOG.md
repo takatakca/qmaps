@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-publication-terms-account-binding | done, comptes isolés en recette | vérifier le compte avant lecture et confirmation des conditions | ne consentir pour aucun compte réel, vérifier le candidat PostgreSQL
+
 2026-12-02 | Codex | codex/qmaps-stripe-sandbox-isolation | done, garde testée en simulation | exclure les hôtes de production et le mauvais mode Stripe | le vrai Checkout et le webhook exigent le Sandbox confirmé
 
 2026-12-02 | Codex | codex/qmaps-client-quote-retry | done, reprise et formulaire testés | écarter la réponse tardive de l’ancien compte et valider les bornes du devis | vérifier les deux parcours sans écriture en production

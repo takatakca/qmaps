@@ -37,7 +37,7 @@ async function mount(respond: () => Response | Promise<Response>, enabled: unkno
   const post = vi.fn(async (_options: RequestInit) => respond());
   const fetch = vi.fn(async (url: string, options: RequestInit) => {
     if (url === api + "me") return Response.json(guest);
-    if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+    if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === endpoint) return Response.json({ id: place, name: "Café de recette", city: "Montréal" });
     if (url === endpoint + "/guest-settings") return Response.json({ waitlist: enabled });
     if (url === endpoint + "/posts") return Response.json([]);
