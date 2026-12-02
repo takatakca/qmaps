@@ -10,7 +10,7 @@ describe("Phase 3 — vitrine edit modals", () => {
     expect(src).toMatch(/from\("business_categories"\)\s*\.delete\(\)/);
     expect(src).toMatch(/from\("business_categories"\)\s*\.insert\(/);
     // Save must compute a diff and be disabled when nothing changed.
-    expect(src).toContain("disabled={saving || !dirty}");
+    expect(src).toContain('disabled={saving || !dirty || readState !== "ready"}');
     // Loading state must exist so editor doesn't render an empty list while fetching.
     expect(src).toContain("Chargement...");
   });
