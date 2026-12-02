@@ -5,7 +5,7 @@ import {
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
-import { ClaimQueue, OwnedClaim, OwnedClaimStatusLink } from "@/components/account/OwnedClaims";
+import { ClaimQueue, OwnedClaim, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import OwnedLogin from "@/components/account/OwnedLogin";
 import { exampleListingTitle } from "@/lib/exampleListing";
+import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
   ownedAccountUrl, ownedListingManageUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
@@ -711,9 +712,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     </div>
   );
 }
-function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry, waitlistEntry, claimFollowup }: {
+function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry, waitlistEntry, claimFollowup, claimHistory }: {
   user: QmapsUser; placeId: string; reviewEntry: boolean; claimEntry: boolean; photoEntry: boolean; waitlistEntry: boolean;
-  claimFollowup: boolean;
+  claimFollowup: boolean; claimHistory: boolean;
 }) {
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
@@ -721,13 +722,17 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     retry: false,
   });
   if (place.isPending) return <p>Chargement de la fiche…</p>;
-  if (place.isError) return (
-    <div role="alert" className="space-y-2">
+  if (place.isError) {
+    const unavailable = <div role="alert" className="space-y-2">
       <p>{place.error.message}</p>
       <Button variant="outline" onClick={() => void place.refetch()}>Réessayer</Button>{" "}
       <Link className="underline" to="/compte">Retour au catalogue</Link>
-    </div>
-  );
+    </div>;
+    if (claimHistory && !(placeId in exampleListings) && place.error instanceof QmapsRequestError && place.error.status === 404) {
+      return <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable} />;
+    }
+    return unavailable;
+  }
   if (waitlistEntry) {
     const listing = place.data;
     const exact = listing && nativePlaceId(listing.id) === placeId && typeof listing.name === "string";
@@ -799,6 +804,7 @@ export default function OwnedWorkspace() {
   const claimFollowup = pathname === ownedAccountUrl && params.getAll("fiche").length === 1 &&
     !params.has("mode") && !params.has("onglet");
   const claimEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedClaim(params);
+  const claimHistory = claimEntry && params.getAll("fiche").length === 1;
   const photoEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedPhoto(params);
   const waitlistEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedWaitlist(params);
   const reviewEntry = pathname === ownedAccountUrl && !claimEntry && !managementEntry && wantsOwnedReview(params);
@@ -950,7 +956,8 @@ export default function OwnedWorkspace() {
               ? managementEntry
                 ? <ManagedMarketplace key={user.id + ":" + placeId} user={user} placeId={placeId} />
                 : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
-                  claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry} claimFollowup={claimFollowup} />
+                  claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}
+                  claimFollowup={claimFollowup} claimHistory={claimHistory} />
               : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
           </>
         )}

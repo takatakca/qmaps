@@ -54,7 +54,7 @@ export async function submitClaim(db, placeId, input, requestId) {
 }
 
 export async function claimQueue(db) {
-  return (await db.query("SELECT * FROM public.qmaps_pending_place_claims()")).rows;
+  return (await db.query("SELECT * FROM public.qmaps_pending_place_claims_with_availability()")).rows;
 }
 
 export async function readClaimDecision(db, claimId) {

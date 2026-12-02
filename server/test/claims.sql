@@ -41,13 +41,37 @@ insert into public.business_content (id,business_id,kind,title,body,link_url,is_
    'Brouillon de bouton QA','Ne pas afficher ce brouillon.','https://example.invalid/draft-store',false);
 insert into public.business_claim_requests (id,business_id,user_id,contact_name,business_email,message) values
   ('f3000000-0000-4000-8000-000000000011','f3000000-0000-4000-8000-000000000004',
-   'f3000000-0000-4000-8000-000000000013','QA applicant', 'qa-claim@example.invalid','Owner assigned after the initial claim request.');
+   'f3000000-0000-4000-8000-000000000013','QA applicant', 'qa-claim@example.invalid','Owner assigned after the initial claim request.'),
+  ('f3000000-0000-4000-8000-000000000016','f3000000-0000-4000-8000-000000000005',
+   'f3000000-0000-4000-8000-000000000013','QA inactive applicant','qa-inactive@example.invalid','Listing hidden after the initial claim request.');
 -- A historical approval remains intact even though this synthetic listing now belongs to a different account.
 insert into public.business_claim_requests (id,business_id,user_id,status,contact_name,business_email,message,reviewed_at) values
   ('f3000000-0000-4000-8000-000000000015','f3000000-0000-4000-8000-000000000004',
    'f3000000-0000-4000-8000-000000000010','approved','QA former owner','qa-former-owner@example.invalid',
    'Original verified request before the synthetic reassignment.',now()-interval '1 day');
 commit;
+
+-- The candidate queue must be readable in a read-only transaction without
+-- dropping pending requests or altering what older API images can read.
+begin read only;
+set local role authenticated;
+select set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000010',true);
+do $test$
+begin
+  if (select jsonb_agg(to_jsonb(q) order by q."createdAt",q.id) from public.qmaps_pending_place_claims() q)
+    is distinct from
+    (select jsonb_agg(to_jsonb(q)-'approvalAvailable' order by q."createdAt",q.id)
+      from public.qmaps_pending_place_claims_with_availability() q) then
+    raise exception 'Approval availability changed the historical queue';
+  end if;
+  if (select count(*) from public.qmaps_pending_place_claims_with_availability() q
+      where q.id in ('f3000000-0000-4000-8000-000000000011','f3000000-0000-4000-8000-000000000016')
+        and q."approvalAvailable" is false) <> 2 then
+    raise exception 'Occupied and inactive listings are not eligible for approval';
+  end if;
+end
+$test$;
+rollback;
 
 -- Validate the generated database permissions without changing the fixtures
 -- that the HTTP integration test will subsequently use.
@@ -60,6 +84,7 @@ begin
     or has_function_privilege('public.qmaps_read_place_claim_decision(uuid)','EXECUTE')
     or has_function_privilege('public.qmaps_submit_place_claim(uuid,text,text,text)','EXECUTE')
     or has_function_privilege('public.qmaps_pending_place_claims()','EXECUTE')
+    or has_function_privilege('public.qmaps_pending_place_claims_with_availability()','EXECUTE')
     or has_function_privilege('public.qmaps_decide_place_claim(uuid,text,boolean)','EXECUTE') then
     raise exception 'Anonymous grants expose native claims';
   end if;
@@ -96,6 +121,10 @@ begin
     raise exception 'Non-admin retrieved the queue';
   exception when insufficient_privilege then null; end;
   begin
+    perform 1 from public.qmaps_pending_place_claims_with_availability();
+    raise exception 'Non-admin retrieved approval eligibility';
+  exception when insufficient_privilege then null; end;
+  begin
     perform public.qmaps_decide_place_claim('f3000000-0000-4000-8000-000000000011','approve',true);
     raise exception 'Non-admin attempted approval';
   exception when insufficient_privilege then null; end;
@@ -121,6 +150,10 @@ begin
   end if;
   select q.id into strict claim_id from public.qmaps_pending_place_claims() q
     where q."placeId"=target and q.email='qa-user@example.invalid' and q."contactName"='QA applicant';
+  if (select q."approvalAvailable" from public.qmaps_pending_place_claims_with_availability() q
+      where q.id=claim_id) is not true then
+    raise exception 'An eligible non-self claim was not made available';
+  end if;
   begin
     perform public.qmaps_decide_place_claim(claim_id,'approve',false);
     raise exception 'Approval without confirmation succeeded';
