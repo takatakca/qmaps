@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-classic-admin-role-retry | done, contrôle et reprise testés | garder le journal fermé si les rôles sont inconnus | relire le même compte sans changer ses droits
+
 2026-12-02 | Codex | codex/qmaps-dashboard-structured-hours | done, heures et historique testés | synchroniser le résumé des plages et garder 25 consultations visibles | préserver heures spéciales et comptes isolés
 
 2026-12-02 | Codex | codex/qmaps-claim-pending-attempt | done, reçus et contrôle média testés | préserver le brouillon avec un état générique et préparer la preuve photo liée à la release | distinguer CI et cible réelle

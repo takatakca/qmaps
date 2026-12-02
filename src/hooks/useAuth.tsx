@@ -10,44 +10,57 @@ interface AuthContextType {
   loading: boolean;
   roles: AppRole[];
   rolesLoading: boolean;
+  rolesUnavailable: boolean;
   isMerchant: boolean;
   isAdmin: boolean;
   signUp: (email: string, password: string, displayName?: string) => Promise<AuthResponse>;
   signIn: (email: string, password: string) => Promise<AuthResponse>;
   signOut: () => Promise<void>;
-  refreshRoles: () => Promise<void>;
+  refreshRoles: (expectedUserId?: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const NO_ROLES: AppRole[] = [];
+// No state means the current role read has not settled. A null result is a failed read, never a verified denial.
+type RoleState = { ownerId: string; roles: AppRole[] | null } | null;
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   // A role applies only to the exact account for which it was loaded.
-  const [roleState, setRoleState] = useState<{ ownerId: string | null; roles: AppRole[] }>({
-    ownerId: null, roles: NO_ROLES,
-  });
+  const [roleState, setRoleState] = useState<RoleState>(null);
   const activeOwnerId = useRef<string | null>(null);
   const roleRequestVersion = useRef(0);
 
   const fetchRoles = async (userId: string): Promise<void> => {
     const version = ++roleRequestVersion.current;
-    const { data, error } = await supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId);
-    if (activeOwnerId.current !== userId || roleRequestVersion.current !== version) return;
-    if (error) {
-      setRoleState({ ownerId: userId, roles: NO_ROLES });
+    const current = () => activeOwnerId.current === userId && roleRequestVersion.current === version;
+    try {
+      const { data, error } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", userId);
+      if (!current()) return;
+      if (error || !Array.isArray(data)) {
+        setRoleState({ ownerId: userId, roles: null });
+        return;
+      }
+      setRoleState({ ownerId: userId, roles: data.map(row => row.role as AppRole) });
+    } catch (error) {
+      if (!current()) return;
+      setRoleState({ ownerId: userId, roles: null });
       throw error;
     }
-    setRoleState({ ownerId: userId, roles: (data ?? []).map((row) => row.role as AppRole) });
   };
 
-  const refreshRoles = async () => {
-    if (activeOwnerId.current) await fetchRoles(activeOwnerId.current);
+  const refreshRoles = async (expectedUserId?: string) => {
+    const userId = activeOwnerId.current;
+    if (!userId || (expectedUserId !== undefined && expectedUserId !== userId)) return;
+    if (expectedUserId !== undefined) {
+      setRoleState(previous => previous?.ownerId === userId && previous.roles === null ? null : previous);
+    }
+    await fetchRoles(userId);
   };
 
   useEffect(() => {
@@ -59,7 +72,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (activeOwnerId.current !== nextUserId) {
         activeOwnerId.current = nextUserId;
         roleRequestVersion.current += 1;
-        setRoleState({ ownerId: null, roles: NO_ROLES });
+        setRoleState(null);
       }
       setSession(next);
       setUser(next?.user ?? null);
@@ -114,17 +127,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // Prevent a pending role lookup from restoring privilege after sign-out.
     activeOwnerId.current = null;
     roleRequestVersion.current += 1;
-    setRoleState({ ownerId: null, roles: NO_ROLES });
+    setRoleState(null);
     await supabase.auth.signOut();
   };
 
-  const roles = user && roleState.ownerId === user.id ? roleState.roles : NO_ROLES;
-  const rolesLoading = !!user && roleState.ownerId !== user.id;
+  const currentRoleState = user && roleState?.ownerId === user.id ? roleState : null;
+  const roles = currentRoleState?.roles ?? NO_ROLES;
+  const rolesLoading = !!user && currentRoleState === null;
+  const rolesUnavailable = currentRoleState?.roles === null;
   const isMerchant = roles.includes("merchant") || roles.includes("admin");
   const isAdmin = roles.includes("admin");
 
   return (
-    <AuthContext.Provider value={{ user, session, loading, roles, rolesLoading, isMerchant, isAdmin, signUp, signIn, signOut, refreshRoles }}>
+    <AuthContext.Provider value={{ user, session, loading, roles, rolesLoading, rolesUnavailable, isMerchant, isAdmin, signUp, signIn, signOut, refreshRoles }}>
       {children}
     </AuthContext.Provider>
   );
