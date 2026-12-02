@@ -2,6 +2,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import Stripe from "https://esm.sh/stripe@14.21.0?target=deno";
 import { resolveCheckoutReturnOrigin } from "../_shared/checkout-return-origin.ts";
+import { stripePortalCustomerId } from "../_shared/stripe-portal-customer.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -99,16 +100,17 @@ Deno.serve(async (req) => {
 
     const { data: sub, error: subscriptionError } = await supabase
       .from("merchant_subscriptions")
-      .select("user_id, provider_customer_id")
+      .select("user_id, provider, provider_customer_id")
       .eq("business_id", businessId)
       .maybeSingle();
     if (subscriptionError) throw new Error("Unable to load the merchant subscription");
 
-    if (!sub?.provider_customer_id) {
+    const customer = stripePortalCustomerId(sub?.provider, sub?.provider_customer_id);
+    if (!customer) {
       return new Response(
         JSON.stringify({
           error: "no_customer",
-          message: "Aucun abonnement actif. Choisissez un plan pour commencer.",
+          message: "Aucun compte Stripe associé à cette fiche.",
         }),
         { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -127,7 +129,7 @@ Deno.serve(async (req) => {
 
     const stripe = new Stripe(stripeKey, { apiVersion: "2024-06-20" });
     const portal = await stripe.billingPortal.sessions.create({
-      customer: sub.provider_customer_id,
+      customer,
       return_url: `${origin}/merchant/billing`,
     });
 

@@ -26,6 +26,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useMerchantSubscription } from "@/hooks/useMerchantSubscription";
 import { planLabel, statusLabel } from "@/lib/billing";
 import { readBillingSessionReply } from "@/lib/merchantBillingSession";
+import { stripePortalCustomerId } from "../../supabase/functions/_shared/stripe-portal-customer";
 import type { Tables } from "@/integrations/supabase/types";
 
 type BillingBusinessRead = { attempt: number } & (
@@ -170,7 +171,8 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
     subscription.provider === "stripe" && Boolean(subscription.provider_subscription_id) &&
     (status === "active" || status === "trialing");
   const awaitingCheckout = returnedFromCheckout && !hasRecordedStripeSubscription;
-  const canOpenPortal = Boolean(businessId && !subLoading && !subscriptionError && !isFree && subscription?.provider_customer_id);
+  const canOpenPortal = Boolean(businessId && !subLoading && !subscriptionError && !isFree &&
+    stripePortalCustomerId(subscription?.provider, subscription?.provider_customer_id));
 
   const openPortal = async () => {
     if (portalRequest.current || !businessId || !canOpenPortal) return;
@@ -193,8 +195,8 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
         toast({ title: "Bientôt disponible", description: payload?.message });
       } else if (code === "no_customer") {
         toast({
-          title: "Aucun abonnement actif",
-          description: "Choisissez un plan pour commencer.",
+          title: "Portail Stripe indisponible",
+          description: payload?.message || "Aucun compte Stripe associé à cette fiche.",
         });
         navigate("/merchant/billing/plans");
       } else if (code === "unauthorized") {
