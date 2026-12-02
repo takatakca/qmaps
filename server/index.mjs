@@ -369,11 +369,8 @@ async function route(req, res) {
     if (!roles.rowCount) throw new ApiError(403, "Accès propriétaire requis");
     if (listingReport) {
       if (!listingReport[1] && method === "GET") {
-        const entries = await scoped(id, (db) =>
-          db.query(
-            "SELECT id,target_type,target_id,reason,details,created_at FROM public.reports WHERE target_type IN ('user','business') AND status IN ('open','reviewing') ORDER BY created_at,id",
-          ),
-        );
+        const entries = await scoped(id, (db) => db.query("SELECT * FROM public.qmaps_console_listing_reports()"),
+          { readOnly: true });
         return reply(res, 200, entries.rows);
       }
       if (listingReport[1] && method === "POST") {

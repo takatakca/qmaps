@@ -109,6 +109,40 @@ describe("publisher terms after an administrator action", () => {
 });
 
 describe("admin moderation of listing reports", () => {
+  const originName = "Consulter la fiche d’origine (nouvel onglet)";
+
+  it("uses the saved origin for a publisher report without changing the direct business report link", async () => {
+    const origin = "2d08ed5b-d599-49fe-a119-60386d88c0a4";
+    const reports = [{ ...publisher, source_business_id: origin.toUpperCase() }, { ...listing, source_business_id: origin }];
+    const requests = await mount(async (url, options) => {
+      if (url === queue && options.method === "GET") return Response.json(reports);
+      throw new Error("Unexpected source-link request");
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent(publisher.details));
+    const [publisherRow, businessRow] = host.querySelectorAll("li");
+    const link = publisherRow.querySelector("a");
+    expect(link).toHaveAccessibleName(originName);
+    expect(link).toHaveAttribute("href", `/business/${origin}?annuaire=qmaps`);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(businessRow.querySelector("a")).toHaveAttribute("href", `/business/${listing.target_id}?annuaire=qmaps`);
+    expect(businessRow.querySelector("a")).toHaveAccessibleName("Consulter la fiche publique (nouvel onglet)");
+    expect(requests()).toEqual([["GET", queue]]);
+  });
+
+  it.each([undefined, null, "https://example.invalid/commerce", `${listing.target_id}\n`, [listing.target_id]])(
+    "does not invent a source link for absent or invalid origin %j", async origin => {
+      const requests = await mount(async (url, options) => {
+        if (url === queue && options.method === "GET") return Response.json([{ ...publisher, source_business_id: origin }]);
+        throw new Error("Unexpected source-link request");
+      });
+      await vi.waitFor(() => expect(host).toHaveTextContent(publisher.details));
+      expect(host).toHaveTextContent("Fiche d’origine non consignée.");
+      expect(host.querySelector("li a")).toBeNull();
+      expect(requests()).toEqual([["GET", queue]]);
+    },
+  );
+
   it("shows only the canonical public listing of a valid business report without leaving the queue", async () => {
     const invalid = { ...listing, id: "9a6778ce-6458-4d5a-8aa3-94179b238a03", target_id: "bad-id", details: "Signalement sans fiche identifiable" };
     const requests = await mount(async (url, options) => {

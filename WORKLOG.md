@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-report-origin | done, migration et recette UI/HTTP vérifiées | garder la fiche d’origine d’un signalement d’éditeur | donner à la modération un lien exact sans changer les droits
+
 2026-12-02 | Codex | codex/qmaps-payment-methods-portal | done, action et verrou uniques testés | ouvrir les méthodes de paiement depuis Facturation | confirmer le contexte du marchand sans appeler Stripe en recette
 
 2026-12-02 | Codex | codex/qmaps-console-photo-decision-recovery | done, recette UI et HTTP isolée vérifiées | relire les signalements après une décision indisponible ou incertaine | garder le compte exact et ne pas rejouer la décision

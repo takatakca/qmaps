@@ -9,6 +9,7 @@ declare
   merchant_case uuid;
   listing uuid;
   flag uuid;
+  legacy_publisher_report uuid;
 begin
   insert into auth.users(id) values(admin_id),(client_id),(merchant_id);
   insert into public.user_roles(user_id,role) values(admin_id,'admin');
@@ -25,7 +26,25 @@ begin
   perform set_config('qmaps.user_id',client_id::text,true);
   if not public.qmaps_report_listing(listing,'business','Essai du traitement') then raise exception 'Could not report listing'; end if;
   select id into strict flag from public.reports where reporter_user_id=client_id and target_id=listing;
+  -- Historical inserts retain the original shape and have no inferred source.
+  insert into public.reports(reporter_user_id,target_type,target_id,reason,details)
+    values(admin_id,'user',merchant_id,'other','Signalement historique') returning id into legacy_publisher_report;
+  if has_column_privilege('authenticated','public.reports','source_business_id','SELECT')
+     or has_column_privilege('anon','public.reports','source_business_id','SELECT')
+     or has_function_privilege('anon','public.qmaps_console_listing_reports()','EXECUTE') then
+    raise exception 'Publisher report source must not have direct member or guest reads';
+  end if;
+  begin
+    perform public.qmaps_console_listing_reports();
+    raise exception 'A non-admin could read the private listing report queue';
+  exception when insufficient_privilege then
+    null;
+  end;
   perform set_config('qmaps.user_id',admin_id::text,true);
+  if not exists(select 1 from public.qmaps_console_listing_reports() r where r.id=legacy_publisher_report
+    and r.target_type='user' and r.target_id=merchant_id and r.source_business_id is null) then
+    raise exception 'Historical publisher report missing or incorrectly attributed';
+  end if;
   if not public.qmaps_moderate_listing(flag,'hide') then raise exception 'Could not resolve report'; end if;
   if exists(select 1 from public.businesses where id=listing and is_active) then raise exception 'Reported listing still visible'; end if;
   -- The moderation audit may need manual retention processing. Test closure on a clean reporter identity.
