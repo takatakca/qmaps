@@ -80,6 +80,7 @@ set local role anon;
 do $test$
 begin
   if has_table_privilege('public.business_claim_requests','SELECT')
+    or has_function_privilege('public.qmaps_own_place_claim_history(uuid)','EXECUTE')
     or has_function_privilege('public.qmaps_place_claim_status(uuid)','EXECUTE')
     or has_function_privilege('public.qmaps_read_place_claim_decision(uuid)','EXECUTE')
     or has_function_privilege('public.qmaps_submit_place_claim(uuid,text,text,text)','EXECUTE')
@@ -217,3 +218,51 @@ insert into qmaps_private.sessions(token_hash,user_id,expires_at) values
   (:'claims_other_admin_token_hash','f3000000-0000-4000-8000-000000000014',now()+interval '1 hour');
 commit;
 \endif
+
+-- The claimant may find the exact history even after a listing is masked.
+-- Existing account indexes suffice to paginate the review history.
+begin;
+insert into public.businesses(id,name,address,city)
+select ('f4000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'Fiche de suivi '||n,'Fictif','Ville de recette'
+from generate_series(1,21) n;
+insert into public.business_claim_requests(business_id,user_id,status,contact_name,business_email,message)
+select ('f4000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
+  'f3000000-0000-4000-8000-000000000013','rejected','Nom privé','privé@example.invalid','Note privée'
+from generate_series(1,21) n;
+insert into public.business_claim_requests(business_id,user_id,status,contact_name,business_email,message,created_at)
+values('f4000000-0000-4000-8000-000000000001','f3000000-0000-4000-8000-000000000013','pending',
+       'Nom privé','privé@example.invalid','Note privée',now()-interval '1 day');
+insert into qmaps_private.publisher_blocks(viewer,publisher,label)
+values('f3000000-0000-4000-8000-000000000013','f3000000-0000-4000-8000-000000000012','Éditeur bloqué');
+set local role authenticated;
+select set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000013',true);
+do $test$
+begin
+  if public.qmaps_place_claim_state('f3000000-0000-4000-8000-000000000005') <> 'pending' then
+    raise exception 'Existing exact hidden follow-up unavailable';
+  end if;
+  if (select count(*) from public.qmaps_own_place_claim_history(null)) <> 21 or
+     (select count(*) from public.qmaps_own_place_claim_history('f4000000-0000-4000-8000-000000000018')) <> 3 then
+    raise exception 'Claim history page or continuation incorrect';
+  end if;
+  if (select count(*) from public.qmaps_own_place_claim_history(null) h
+      where h."placeId" in ('f3000000-0000-4000-8000-000000000004','f3000000-0000-4000-8000-000000000005')
+        and h.name is null and h.status='pending') <> 2 then
+    raise exception 'A hidden or blocked listing was disclosed or omitted from private history';
+  end if;
+  if (select count(*) from public.qmaps_own_place_claim_history(null) h
+      where h."placeId"='f4000000-0000-4000-8000-000000000001' and h.status='pending'
+        and h.name='Fiche de suivi 1') <> 1 then
+    raise exception 'History disagrees with exact claim state or repeats a listing';
+  end if;
+end
+$test$;
+select set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000012',true);
+do $test$
+begin
+  if exists(select 1 from public.qmaps_own_place_claim_history(null)) then
+    raise exception 'Claim history included a different account';
+  end if;
+end
+$test$;
+rollback;

@@ -13,6 +13,7 @@ import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink";
 import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
+import OwnClaimHistory from "@/components/account/OwnClaimHistory";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
@@ -28,8 +29,8 @@ import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
-  ownedAccountUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
-  wantsOwnedListingManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
+  ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
   ownedApi,
@@ -761,6 +762,7 @@ export default function OwnedWorkspace() {
   const placeId = nativePlaceId(params.get("fiche"));
   const merchantEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedMerchantTab(params);
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
+  const claimHistoryEntry = pathname === ownedAccountUrl && wantsOwnedClaimHistory(params);
   const managementEntry = pathname === ownedAccountUrl && Boolean(placeId) &&
     params.getAll("fiche").length === 1 && wantsOwnedListingManagement(params);
   const claimFollowup = pathname === ownedAccountUrl && params.getAll("fiche").length === 1 &&
@@ -894,6 +896,7 @@ export default function OwnedWorkspace() {
             {reviewEntry && <p>Connectez-vous ou créez un compte QMAPS pour écrire un avis sur un commerce.</p>}
             {photoEntry && <p>Connectez-vous ou créez un compte QMAPS pour ajouter une photo à cette fiche.</p>}
             {waitlistEntry && <p>Connectez-vous à votre compte QMAPS pour rejoindre la liste d’attente de cette fiche.</p>}
+            {claimHistoryEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos demandes de gestion.</p>}
             {claimEntry && <p>Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche.</p>}
             <OwnedLogin
               key={loginEntryMode}
@@ -911,8 +914,13 @@ export default function OwnedWorkspace() {
           ) : (
             <p role="alert">Accès propriétaire requis.</p>
           )
+        ) : claimHistoryEntry ? (
+          <OwnClaimHistory key={user.id} viewer={user.id} available={user.claim_history_available === true} />
         ) : (
           <PostFeedbackScope key={user.id}>
+            {user.claim_history_available === true && <Link className="inline-block underline" to={ownedClaimHistoryUrl}>
+              Mes demandes de gestion
+            </Link>}
             {!claimEntry && !waitlistEntry && <PublicationTerms key={user.id} userId={user.id} />}
             {placeId
               ? managementEntry

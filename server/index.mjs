@@ -15,6 +15,7 @@ import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimRequestId, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
+import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
   account,
@@ -224,6 +225,13 @@ async function route(req, res) {
       db => ownerWaitlistStatus(db, waitlist[1], viewer, waitlist[2]), { readOnly: true }));
     const transition = waitlistTransition(await body(req));
     return reply(res, 200, await scoped(viewer, db => decideWaitlist(db, waitlist[1], viewer, waitlist[2], transition)));
+  }
+  if (path === "/v1/me/claims" && method === "GET") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
+    const after = ownClaimHistoryCursor(url.searchParams);
+    checkExpectedAccount(url.searchParams, viewer);
+    return reply(res, 200, await scoped(viewer, db => ownClaimHistory(db, after), { readOnly: true }));
   }
   const placeClaim = placeClaimRoute.exec(path);
   if (placeClaim && ["GET", "POST"].includes(method)) {
@@ -504,6 +512,7 @@ async function route(req, res) {
       handle: first(result).handle,
       roles: roles.rows.map((r) => r.role),
       place_creation_request_available: true,
+      claim_history_available: true,
     });
   }
   if (path === "/v1/places" && method === "GET") {

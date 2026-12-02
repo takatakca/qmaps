@@ -6,12 +6,14 @@ const reviewIntent = "avis";
 const photoIntent = "photo";
 const waitlistIntent = "attente";
 const claimIntent = "revendication";
+const claimHistoryTab = "revendications";
 const managementIntent = "gestion";
 
 export const ownedAccountUrl = "/compte";
 export const ownedSignupUrl = ownedAccountUrl + "?mode=inscription";
 export const ownedMerchantUrl = ownedAccountUrl + "?onglet=" + merchantTab;
 export const ownedFavoritesUrl = ownedAccountUrl + "?onglet=" + favoritesTab;
+export const ownedClaimHistoryUrl = ownedAccountUrl + "?onglet=" + claimHistoryTab;
 export const ownedReviewUrl = ownedAccountUrl + "?onglet=" + reviewIntent;
 
 export function wantsOwnedSignup(params: URLSearchParams) {
@@ -53,6 +55,11 @@ export function ownedListingManageUrl(id: string) {
 export function wantsOwnedListingManagement(params: URLSearchParams) {
   return params.getAll("mode").length === 1 && params.get("mode") === managementIntent &&
     params.getAll("onglet").length === 1 && wantsOwnedMerchantTab(params);
+}
+
+export function wantsOwnedClaimHistory(params: URLSearchParams) {
+  return params.getAll("onglet").length === 1 && params.get("onglet") === claimHistoryTab &&
+    !params.has("fiche") && !params.has("mode");
 }
 
 export function wantsOwnedClaim(params: URLSearchParams) {

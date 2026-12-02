@@ -52,6 +52,88 @@ const noPrivateManagement = () => {
 };
 
 describe("private history of a listing absent from the public directory", () => {
+  it("finds a hidden listing’s existing private claim from the account without remembering its link", async () => {
+    const list = api + "me/claims?account=" + client.id;
+    const history = "/compte?onglet=revendications";
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...client, claim_history_available: true });
+      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url.startsWith(api + "places?")) return Response.json([]);
+      if (url === detail()) return missing();
+      if (url === claim()) return Response.json({ status: "pending" });
+      if (url === list) return Response.json({ items: [{
+        placeId: place, name: null, status: "pending", createdAt: "2026-12-01T20:00:00.000Z",
+      }], nextAfter: null });
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/compte");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Mon commerce"));
+    expect(request.mock.calls.some(([url]) => url === list)).toBe(false);
+    const discover = host.querySelector<HTMLAnchorElement>(`a[href="${history}"]`);
+    expect(discover).toHaveTextContent("Mes demandes de gestion");
+    await act(async () => discover!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Fiche indisponible dans l’annuaire"));
+    expect(host).toHaveTextContent("En cours de vérification");
+    const follow = host.querySelector<HTMLAnchorElement>(`a[href="${page()}"]`);
+    expect(follow).toHaveTextContent("Suivre cette demande");
+    await act(async () => follow!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+    expect(host).toHaveTextContent(label);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    expect(request.mock.calls.filter(([url]) => url === list || url === detail() || url === claim()).map(([url]) => url))
+      .toEqual([list, detail(), claim()]);
+  });
+
+  it("does not promise an empty history on the old API", async () => {
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/compte?onglet=revendications");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le suivi des demandes n’est pas disponible"));
+    expect(host).not.toHaveTextContent("Aucune demande de gestion enregistrée");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([503, 409])("binds the next history page to the same account (HTTP %s)", async code => {
+    const list = api + "me/claims?account=" + client.id;
+    const row = (i: number) => ({
+      placeId: "00000000-0000-4000-8000-" + String(i).padStart(12, "0"), name: "Fiche de suivi " + i,
+      status: "approved", createdAt: "2026-12-01T20:00:00.000Z",
+    });
+    const items = Array.from({ length: 20 }, (_, i) => row(i + 1));
+    const next = list + "&after=" + items[19].placeId;
+    let nextReads = 0;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...client, claim_history_available: true });
+      if (url === list) return Response.json({ items, nextAfter: items[19].placeId });
+      if (url === next) return ++nextReads === 1 ? Response.json({ error: "Suivi indisponible" }, { status: code })
+        : Response.json({ items: [row(21)], nextAfter: null });
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/compte?onglet=revendications");
+    await vi.waitFor(() => expect(button("Voir les demandes suivantes")).toBeEnabled());
+    expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(20);
+    await act(async () => button("Voir les demandes suivantes")!.click());
+    if (code === 409) {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Reconnectez-vous au compte qui a envoyé ces demandes."));
+      expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(0);
+      expect(button("Voir les demandes suivantes")).toBeUndefined();
+    } else {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger la suite de vos demandes."));
+      expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(20);
+      await act(async () => button("Réessayer")!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Fiche de suivi 21"));
+      expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(21);
+    }
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [api + "me", "GET"], [list, "GET"], [next, "GET"], ...(code === 503 ? [[next, "GET"]] : []),
+    ]);
+  });
+
   it.each([
     [{ status: "pending" }, "Votre demande est en cours de vérification."],
     [{ status: "approved", managementAvailable: true }, "Votre demande a été approuvée."],
