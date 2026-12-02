@@ -6,25 +6,27 @@ import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 
 export function PublicationTerms({ userId }: { userId: string }) {
+  const path = "me/publication-terms?account=" + encodeURIComponent(userId);
   const query = useQuery({
     queryKey: ["publication-terms", userId],
     queryFn: () =>
-      ownedApi<{ version: string; accepted: boolean }>("me/publication-terms"),
+      ownedApi<{ version: string; accepted: boolean }>(path),
     retry: false,
   });
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Error | null>(null);
+  const sessionChanged = error instanceof QmapsRequestError && error.status === 409;
   const [busy, setBusy] = useState(false);
   async function accept() {
-    if (!query.isSuccess || query.data.accepted) return;
+    if (!query.isSuccess || query.data.accepted || sessionChanged) return;
     setBusy(true);
-    setError("");
+    setError(null);
     try {
-      await ownedApi("me/publication-terms", "PUT", {
+      await ownedApi(path, "PUT", {
         version: query.data.version,
       });
       await query.refetch();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Action impossible");
+      setError(e instanceof Error ? e : new Error("Action impossible"));
     } finally {
       setBusy(false);
     }
@@ -53,18 +55,20 @@ export function PublicationTerms({ userId }: { userId: string }) {
           >
             Lire les conditions de publication QMAPS
           </a>
-          <div>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => void accept()}
-            >
-              J’accepte les conditions de publication
-            </Button>
-          </div>
+          {!sessionChanged && (
+            <div>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void accept()}
+              >
+                J’accepte les conditions de publication
+              </Button>
+            </div>
+          )}
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error.message}</p>}
     </section>
   );
 }

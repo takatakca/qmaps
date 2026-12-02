@@ -72,7 +72,7 @@ function requestFixture(bookmarkStatus = 200) {
     if (url === api + "me") return signedIn
       ? Response.json(viewer)
       : Response.json({ error: "Connexion requise" }, { status: 401 });
-    if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+    if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === favorites) return bookmarkStatus === 200
       ? Response.json([nativePlace])
       : Response.json({ error: "Session modifiée" }, { status: bookmarkStatus });
@@ -86,7 +86,7 @@ function bookmarkRequest(write: () => Promise<Response>, read = () => Response.j
     if (url === detail + "/bookmark?account=" + viewer.id && options.method === "DELETE") return write();
     expect(options.method).toBe("GET");
     if (url === api + "me") return Response.json(viewer);
-    if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+    if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === favorites) return read();
     if (url.startsWith(detail + "/photos?")) return Response.json({ photos: [], next: null });
     if (url === detail + "/guest-settings") return Response.json({ waitlist: false });
@@ -191,7 +191,7 @@ describe("Favorites entry from Collections", () => {
     const request = vi.fn(async (url: string, options: RequestInit) => {
       expect(options.method).toBe("GET");
       if (url === api + "me") return Response.json(actualViewer);
-      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
       if (url === favorites) return Response.json([nativePlace]);
       const detailPrefix = api + "places/" + nativePlace.id;
       if (url.startsWith(detailPrefix + "/photos?")) return Response.json({ photos: [], next: null });

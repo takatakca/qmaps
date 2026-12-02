@@ -57,7 +57,7 @@ describe("private history of a listing absent from the public directory", () => 
     const history = "/compte?onglet=revendications";
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json({ ...client, claim_history_available: true });
-      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
       if (url.startsWith(api + "places?")) return Response.json([]);
       if (url === detail()) return missing();
       if (url === claim()) return Response.json({ status: "pending" });
@@ -215,7 +215,7 @@ describe("private history of a listing absent from the public directory", () => 
   it.each([page(demo), `${page()}&fiche=${demo}`, `${page()}&mode=revendication`])(
     "does not read private history for an example or ambiguous URL", async path => {
       const request = vi.fn(async (url: string) => url === api + "me" ? Response.json(client)
-        : url === api + "me/publication-terms" ? Response.json({ version: "qa", accepted: true }) : missing());
+        : url.split("?")[0] === api + "me/publication-terms" ? Response.json({ version: "qa", accepted: true }) : missing());
       vi.stubGlobal("fetch", request);
       await open(path);
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable"));

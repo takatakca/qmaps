@@ -31,7 +31,7 @@ function apiMock(catalogue: Place[] = [], merchantPlaces: Place[] = [], profileA
     if (path === "me") return signedIn
       ? Response.json({ id: "qa-owner", handle: "qa-owner", roles: ["user"] })
       : Response.json({ error: "Connexion requise" }, { status: 401 });
-    if (path === "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+    if (path.split("?")[0] === "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (input === ownedPlacesUrl) return Response.json(merchantPlaces);
     if (input === ownerProfileUrl) return profileAvailable
       ? Response.json({ id: placeId, name: ownedPlace.name, description: null })

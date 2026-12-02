@@ -43,7 +43,7 @@ async function open(listing = place) {
 }
 
 function commonRead(url: string, listing = place) {
-  if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+  if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
   if (url === api + `places/${listing.id}`) return Response.json(listing);
   if (url === api + `places/${listing.id}/guest-settings`) return Response.json({ waitlist: false, reservations: false });
   if (url === api + `places/${listing.id}/photos?offset=0`) return Response.json({ photos: [], next: null });

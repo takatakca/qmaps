@@ -321,6 +321,7 @@ async function route(req, res) {
     return reply(res, 200, await scoped(id, db => directoryDetail(db, directoryPlace[1])));
   if (path === "/v1/me/publication-terms" && ["GET", "PUT"].includes(method)) {
     requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
     if (method === "PUT" && (await body(req)).version !== termsVersion)
       throw new ApiError(400, "Version des conditions incorrecte");
     return reply(res, 200, await publishingTerms(pool, id, method === "PUT"));

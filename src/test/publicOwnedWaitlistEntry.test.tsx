@@ -51,7 +51,7 @@ function intercept(settings: (url: string, init: RequestInit) => Response | Prom
       authenticated = true;
       return Response.json({ token, handle: viewer.handle });
     }
-    if (url === api + "me/publication-terms") return Response.json({ version: "synthetic", accepted: true });
+    if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "synthetic", accepted: true });
     if (url.includes("places?")) return Response.json([]);
     if (url.endsWith("/guest-settings")) return settings(url, init);
     if (/\/photos\?/.test(url)) return Response.json({ photos: [], next: null });

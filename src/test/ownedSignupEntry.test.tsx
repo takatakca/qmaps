@@ -102,7 +102,7 @@ describe("entry to the owned account", () => {
     const request = await open(ownedSignupUrl, async url => {
       if (url === api + "me") return signedIn ? Response.json(account) : Response.json({}, { status: 401 });
       if (url === api + "accounts/register") return result.response;
-      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
       if (url.startsWith(api + "places?")) return Response.json([]);
       throw new Error("Unexpected account request");
     });
@@ -183,7 +183,7 @@ describe("entry to the owned account", () => {
     const request = await open(ownedFavoritesUrl, async url => {
       if (url === api + "me") return signedIn ? Response.json(account) : Response.json({}, { status: 401 });
       if (url === api + "accounts/recover") return result.response;
-      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
       if (url === `${api}me/bookmarks?account=${account.id}`) return Response.json([]);
       throw new Error("Unexpected account request");
     });
@@ -235,7 +235,7 @@ describe("entry to the owned account", () => {
         authenticated = true;
         return response();
       }
-      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
       if (url === `${api}me/bookmarks?account=${account.id}` || url.startsWith(api + "places?")) return Response.json([]);
       throw new Error("Unexpected account request");
     });

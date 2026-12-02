@@ -164,7 +164,7 @@ describe("claiming a QMAPS listing", () => {
         status = "pending";
         return Response.json({ status }, { status: 201 });
       }
-      if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
       if (url === api + "me/places" + account) return Response.json([
         { id: claimId, name: "Autre commerce déjà détenu", city: "Laval" },
         { id: placeId, name: "Restaurant Pilote", city: "Montréal" },

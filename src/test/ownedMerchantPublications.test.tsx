@@ -46,7 +46,7 @@ async function open(publish: (draft: Submission) => Response | Promise<Response>
   const send = vi.fn(publish);
   const request = vi.fn(async (url: string, options: RequestInit) => {
     if (url === api + "me") return Response.json(account);
-    if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+    if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === api + "me/places?account=" + account.id) return Response.json([place, otherPlace]);
     if (url.endsWith("/guest-settings")) return Response.json({ waitlist: false });
     if (url.endsWith("/profile?account=" + account.id)) return Response.json({ id: selected.id, name: selected.name, description: null });
