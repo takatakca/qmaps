@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus, Pencil, Trash2, Loader2, EyeOff, Eye, Upload, X } from "lucide-react";
@@ -41,6 +41,21 @@ const emptyDraft = (): Draft => ({
 });
 
 type MenuWriteReceipt = Pick<Tables<"business_menu_items">, "id" | "business_id">;
+type MenuCreateFields = Pick<Tables<"business_menu_items">,
+  "name" | "description" | "category" | "price_cents" | "photo_url" | "is_available" | "sort_order">;
+type MenuCreateAttempt = {
+  id: string;
+  businessId: string;
+  changes: MenuCreateFields;
+  revision: number;
+};
+type MenuCreateRecovery = { attempt: MenuCreateAttempt; status: "unconfirmed" | "absent" | "session-changed" };
+const menuCreateFields = "id,business_id,name,description,category,price_cents,photo_url,is_available,sort_order";
+
+function exactCreatedItem(row: (MenuWriteReceipt & MenuCreateFields) | null, attempt: MenuCreateAttempt) {
+  return row?.id === attempt.id && row.business_id === attempt.businessId &&
+    (Object.keys(attempt.changes) as (keyof MenuCreateFields)[]).every(key => row[key] === attempt.changes[key]);
+}
 
 function requireMenuReceipt(data: MenuWriteReceipt | null, error: unknown, businessId: string, itemId?: string) {
   if (error || !data?.id || data.business_id !== businessId || (itemId && data.id !== itemId)) {
@@ -62,23 +77,30 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
   const [businessError, setBusinessError] = useState(false);
   const [menu, setMenu] = useState<MenuRead | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
+  const [createRecovery, setCreateRecovery] = useState<MenuCreateRecovery | null>(null);
+  const draftRevision = useRef(0);
   const [saving, setSaving] = useState(false);
   const [priceInvalid, setPriceInvalid] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const menuFileRef = useRef<HTMLInputElement>(null);
   const imageUpload = useRef<symbol | null>(null);
   const menuWrite = useRef(false);
+  const createRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => createRequest.current?.abort(), []);
   const reads = useRef({ active: false, businesses: 0, menu: 0 });
   const ownMenu = menu && menu.businessId === business?.id ? menu : null;
   const menuReady = ownMenu?.status === "ready";
   const canEdit = menuReady && !saving;
 
   const updateDraft = (changes: Partial<Draft>) => {
+    draftRevision.current++;
     setEditing(current => current ? { ...current, ...changes } : current);
   };
 
   const dismissDraft = () => {
+    if (menuWrite.current) return;
     imageUpload.current = null;
+    setCreateRecovery(null);
     setUploadingImage(false);
     setEditing(null);
   };
@@ -178,6 +200,8 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
   const openDraft = (draft: Draft) => {
     if (!menuReady || menuWrite.current) return;
     imageUpload.current = null;
+    draftRevision.current++;
+    setCreateRecovery(null);
     setUploadingImage(false);
     setPriceInvalid(false);
     setEditing(draft);
@@ -195,12 +219,13 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
       sort_order: item.sort_order ?? 0,
     });
 
-  const runMenuWrite = async (businessId: string, failureTitle: string, write: () => Promise<void>) => {
-    if (!reads.current.active || !menuReady || menuWrite.current) return;
+  const runMenuWrite = async (businessId: string, failureTitle: string, write: () => Promise<void | false>, readOnly = false) => {
+    if (!reads.current.active || (!readOnly && !menuReady) || menuWrite.current) return;
     menuWrite.current = true;
     setSaving(true);
+    let refresh = true;
     try {
-      await write();
+      refresh = await write() !== false;
     } catch {
       if (reads.current.active) toast({
         title: failureTitle, description: "Vérifiez le menu avant de réessayer.", variant: "destructive",
@@ -208,7 +233,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
     } finally {
       try {
         // A missing receipt does not prove the write failed. Read back; never replay.
-        await fetchMenu(businessId);
+        if (refresh) await fetchMenu(businessId);
       } finally {
         menuWrite.current = false;
         if (reads.current.active) setSaving(false);
@@ -216,8 +241,70 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
     }
   };
 
+  function confirmCreate(attempt: MenuCreateAttempt) {
+    setCreateRecovery(null);
+    toast({ title: "Article ajouté" });
+    const changedDuringCreate = draftRevision.current !== attempt.revision;
+    setEditing(current => current && changedDuringCreate ? { ...current, id: attempt.id } : null);
+  }
+
+  async function readCreate(attempt: MenuCreateAttempt, authorization: string, signal: AbortSignal) {
+    try {
+      const { data, error } = await supabase.from("business_menu_items").select(menuCreateFields)
+        .eq("business_id", attempt.businessId).eq("id", attempt.id).limit(2)
+        .setHeader("Authorization", authorization).abortSignal(signal);
+      if (signal.aborted || !reads.current.active) return;
+      if (!error && Array.isArray(data) && data.length === 0) setCreateRecovery({ attempt, status: "absent" });
+      else if (!error && Array.isArray(data) && data.length === 1 && exactCreatedItem(data[0], attempt)) confirmCreate(attempt);
+      else setCreateRecovery({ attempt, status: "unconfirmed" });
+    } catch {
+      if (!signal.aborted && reads.current.active) setCreateRecovery({ attempt, status: "unconfirmed" });
+    }
+  }
+
+  async function runCreate(attempt: MenuCreateAttempt, verifyOnly = false) {
+    if (attempt.businessId !== business?.id || business.owner_user_id !== ownerId) return;
+    await runMenuWrite(attempt.businessId, "Ajout non confirmé", async () => {
+      const active = new AbortController();
+      createRequest.current = active;
+      const { signal } = active;
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (signal.aborted || !reads.current.active) return false;
+        if (error || data.session?.user.id !== ownerId || !data.session.access_token) {
+          setCreateRecovery({ attempt, status: "session-changed" });
+          return false;
+        }
+        // Keep this operation bound to the checked session even if the SDK
+        // resolves its default Authorization header after an account change.
+        const authorization = `Bearer ${data.session.access_token}`;
+        if (!verifyOnly) {
+          try {
+            const { data: row, error: writeError } = await supabase.from("business_menu_items")
+              .insert({ ...attempt.changes, id: attempt.id, business_id: attempt.businessId })
+              .select(menuCreateFields).setHeader("Authorization", authorization).abortSignal(signal).maybeSingle();
+            if (signal.aborted || !reads.current.active) return false;
+            if (!writeError && exactCreatedItem(row, attempt)) {
+              confirmCreate(attempt);
+              return;
+            }
+          } catch { /* Only a re-read of this ID can resolve an uncertain creation. */ }
+        }
+        if (!signal.aborted && reads.current.active) await readCreate(attempt, authorization, signal);
+        if (signal.aborted || !reads.current.active) return false;
+      } catch {
+        if (!signal.aborted && reads.current.active) {
+          setCreateRecovery({ attempt, status: "session-changed" });
+        }
+        return false;
+      } finally {
+        if (createRequest.current === active) createRequest.current = null;
+      }
+    }, verifyOnly);
+  }
+
   const handleSave = async () => {
-    if (!business || !menuReady || !editing || imageUpload.current || menuWrite.current) return;
+    if (!business || !menuReady || !editing || createRecovery || imageUpload.current || menuWrite.current) return;
     if (!editing.name.trim()) {
       toast({ title: "Nom requis", variant: "destructive" });
       return;
@@ -232,7 +319,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
       return;
     }
     setPriceInvalid(false);
-    const changes = {
+    const changes: MenuCreateFields = {
       name: editing.name.trim(),
       description: editing.description.trim() || null,
       category: editing.category.trim() || null,
@@ -241,15 +328,17 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
       is_available: editing.is_available,
       sort_order: editing.sort_order ?? 0,
     };
+    if (!editing.id) {
+      await runCreate({ id: crypto.randomUUID(), businessId: business.id, changes, revision: draftRevision.current });
+      return;
+    }
     await runMenuWrite(business.id, "Enregistrement non confirmé", async () => {
-      const write = editing.id
-        ? supabase.from("business_menu_items").update(changes).eq("id", editing.id).eq("business_id", business.id)
-        : supabase.from("business_menu_items").insert({ ...changes, business_id: business.id });
-      const { data, error } = await write.select("id,business_id").maybeSingle();
+      const { data, error } = await supabase.from("business_menu_items").update(changes)
+        .eq("id", editing.id).eq("business_id", business.id).select("id,business_id").maybeSingle();
       if (!reads.current.active) return;
       requireMenuReceipt(data, error, business.id, editing.id);
 
-      toast({ title: editing.id ? "Article mis à jour" : "Article ajouté" });
+      toast({ title: "Article mis à jour" });
       setEditing(null);
     });
   };
@@ -378,6 +467,21 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
           </DialogHeader>
           {editing && (
             <div className="space-y-3">
+              {createRecovery && (
+                <div className="space-y-2">
+                  <p role="alert">{createRecovery.status === "absent"
+                    ? "L’ajout initial n’apparaît pas dans le menu. Votre saisie est conservée."
+                    : createRecovery.status === "session-changed" ? "La connexion a changé. Votre saisie est conservée."
+                      : "L’ajout de cet article n’a pas été confirmé. Votre saisie est conservée."}</p>
+                  {createRecovery.status === "absent" ? (
+                    <Button type="button" variant="outline" disabled={!canEdit || uploadingImage}
+                      onClick={() => void runCreate(createRecovery.attempt)}>Réessayer l’ajout initial</Button>
+                  ) : (
+                    <Button type="button" variant="outline" disabled={saving}
+                      onClick={() => void runCreate(createRecovery.attempt, true)}>Vérifier cet article</Button>
+                  )}
+                </div>
+              )}
               {ownMenu?.status === "failed" && (
                 <div className="space-y-2">
                   <p role="alert">Impossible de charger le menu. Votre saisie est conservée.</p>
@@ -479,7 +583,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
               </div>
               <div className="flex gap-3 justify-end pt-2">
                 <Button variant="outline" onClick={dismissDraft} disabled={saving}>Annuler</Button>
-                <Button onClick={handleSave} disabled={!canEdit || uploadingImage}>
+                <Button onClick={handleSave} disabled={!canEdit || uploadingImage || Boolean(createRecovery)}>
                   {saving ? <Loader2 size={14} className="animate-spin mr-2" /> : null}
                   Sauvegarder
                 </Button>

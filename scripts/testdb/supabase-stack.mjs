@@ -164,11 +164,12 @@ console.log("Passed Classic sponsored draft, submission, approval, public eligib
 // Verify the menu contract used by the browser, including the public read after a merchant edit.
 const itemTable = table + "business_menu_items";
 const itemPath = params => itemTable + "?" + new URLSearchParams(params);
+const menuId = randomUUID();
 const menuRow = await request(itemPath({ select: "id,business_id" }), {
   method: "POST", expected: 201, session: owner, single: true,
-  body: { business_id: business, name: "Menu de recette", is_available: true, price_cents: 425 },
+  body: { id: menuId, business_id: business, name: "Menu de recette", is_available: true, price_cents: 425 },
 });
-assert.match(menuRow.id, /^[0-9a-f-]{36}$/i);
+assert.equal(menuRow.id, menuId);
 assert.equal(menuRow.business_id, business);
 const menuIdentity = { id: "eq." + menuRow.id, business_id: "eq." + business };
 const publicMenu = itemPath({ ...menuIdentity, is_available: "eq.true", select: "id,name" });
