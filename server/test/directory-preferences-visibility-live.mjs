@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+
+/** Exercise the exact browser route on a disposable API with a fixture-only SQL loader. */
+export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
+  const origin = new URL(api);
+  assert.ok(origin.protocol === "http:" && origin.hostname === "127.0.0.1" &&
+    origin.origin === api && origin.port, "Use an isolated loopback QMAPS API.");
+
+  const base = "/v1/browser";
+  const preferences = "/me/directory-preferences";
+  const prefix = randomBytes(4).toString("hex") + "-0000-4000-8000-";
+  const place = number => prefix + String(number).padStart(12, "0");
+  const opened = new Set();
+
+  async function send(path, status, { cookie, method = "GET", body } = {}) {
+    const headers = { Accept: "application/json" };
+    if (cookie) headers.Cookie = cookie;
+    if (method !== "GET") headers.Origin = "https://qmaps.ca";
+    if (body) headers["Content-Type"] = "application/json";
+    const response = await fetch(api + base + path, {
+      method, headers, body: body && JSON.stringify(body),
+      redirect: "error", signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(response.status, status, method + " " + path);
+    return response;
+  }
+
+  async function login(action, credentials) {
+    const response = await send("/accounts/" + action, action === "register" ? 201 : 200, {
+      method: "POST", body: credentials,
+    });
+    const cookie = /^(__Host-qmaps_session=[A-Za-z0-9_-]{43})(?:;|$)/.exec(response.headers.get("set-cookie") ?? "")?.[1];
+    assert.ok(cookie, "Browser session was issued.");
+    opened.add(cookie);
+    const { id } = await (await send("/me", 200, { cookie })).json();
+    assert.match(id, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
+    return { cookie, id };
+  }
+
+  async function logout(cookie) {
+    await send("/accounts/logout", 204, { method: "POST", cookie });
+    opened.delete(cookie);
+    await send(preferences, 401, { cookie });
+  }
+
+  const read = async (viewer, account = viewer.id, status = 200) => {
+    const response = await send(preferences + "?account=" + account, status, { cookie: viewer.cookie });
+    assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/);
+    return response.json();
+  };
+
+  try {
+    await send(preferences, 401);
+    const credentials = () => ({ handle: "qa-history-" + randomBytes(5).toString("hex"),
+      password: randomBytes(24).toString("base64url") });
+    const firstLogin = credentials();
+    const viewer = await login("register", firstLogin);
+    const observer = await login("register", credentials());
+
+    // Rows 1–25 were consulted more recently, but 1–13 since withdrew, and
+    // the observer's rows 14–25 become hidden only to the main viewer.
+    await loadFixture({ viewer: viewer.id, observer: observer.id, prefix }, `
+      BEGIN;
+      INSERT INTO public.businesses (id,name,city,address,is_active,is_claimed,owner_user_id)
+      SELECT (:'prefix' || lpad(n::text,12,'0'))::uuid, 'Historique fictif ' || n,
+             'QMAPS QA History Visibility', 'Rue fictive', n > 13, n BETWEEN 14 AND 25,
+             CASE WHEN n BETWEEN 14 AND 25 THEN :'observer'::uuid END
+      FROM generate_series(1,56) AS n;
+      INSERT INTO public.business_categories (business_id,category_id)
+      SELECT (:'prefix' || '000000000026')::uuid, c.id FROM public.categories c
+      WHERE c.slug='restaurants' AND c.is_active;
+      INSERT INTO public.qmaps_directory_preferences (user_id,business_id,viewed_at,dismissed)
+      SELECT :'viewer'::uuid, (:'prefix' || lpad(n::text,12,'0'))::uuid,
+             CASE WHEN n < 56 THEN TIMESTAMPTZ '2026-06-01 00:00:00+00' - (n / 2) * INTERVAL '1 second' END,
+             n = 55
+      FROM generate_series(1,56) AS n;
+      INSERT INTO public.qmaps_directory_preferences (user_id,business_id,viewed_at,dismissed)
+      VALUES (:'observer'::uuid, (:'prefix' || '000000000014')::uuid, '2026-06-01 00:00:01+00', false),
+             (:'observer'::uuid, (:'prefix' || '000000000054')::uuid, '2026-06-01 00:00:00+00', false);
+      COMMIT;`);
+
+    await send("/directory/" + place(1), 404, { cookie: observer.cookie });
+    await send("/directory/" + place(14), 200, { cookie: viewer.cookie });
+    await send("/places/" + place(14) + "/block-publisher", 204, { method: "PUT", cookie: viewer.cookie });
+    await send("/directory/" + place(14), 404, { cookie: viewer.cookie });
+    await send("/directory/" + place(14), 200, { cookie: observer.cookie });
+
+    const rows = await read(viewer);
+    const visibleVisits = Array.from({ length: 25 }, (_, i) => place(i + 26));
+    assert.deepEqual(rows.filter(row => !row.dismissed).map(row => row.id), visibleVisits,
+      "Only visible visits consume the quota, ordered newest first with stable ID ties.");
+    assert.deepEqual(Object.keys(rows[0]).sort(), ["category_ids", "city", "dismissed", "id"]);
+    assert.ok(rows[0].category_ids.length > 0, "Category projection is unchanged.");
+    assert.deepEqual(rows.slice(25), [{ id: place(55), city: null, dismissed: true, category_ids: [] }],
+      "Dismissal output is unchanged and separate from the visit quota.");
+    const observerBefore = await read(observer);
+    assert.deepEqual(observerBefore.map(row => row.id), [place(14), place(54)]);
+    await read(observer, viewer.id, 409);
+
+    await logout(viewer.cookie);
+    const renewed = await login("login", firstLogin);
+    assert.equal(renewed.id, viewer.id);
+    assert.ok(renewed.cookie !== viewer.cookie, "Reconnect must issue a new session.");
+    assert.deepEqual(await read(renewed), rows);
+    assert.deepEqual(await read(observer), observerBefore);
+  } finally {
+    await Promise.all([...opened].map(logout));
+  }
+  console.log("25 visible consultations survive withdrawn/blocked listings, with stable ordering, reconnect and isolated observer.");
+}
