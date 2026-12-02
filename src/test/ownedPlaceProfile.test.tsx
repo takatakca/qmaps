@@ -215,8 +215,9 @@ describe("édition dans Mon commerce", () => {
     expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
 
     await profileButton("Réessayer");
-    await vi.waitFor(() => expect(onSave).toHaveBeenCalledExactlyOnceWith(saved));
+    await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent("Fiche enregistrée."));
     expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
     expect(host.querySelector("button[type=submit]")).toBeDisabled();
     expect(api).toHaveBeenNthCalledWith(4, endpoint, "GET", undefined, expect.any(AbortSignal));
     expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([

@@ -22,6 +22,7 @@ const PanelFallback = () => (
   </div>
 );
 import type { Tables } from "@/integrations/supabase/types";
+import type { MerchantAddress } from "@/components/merchant/info/EditAddressModal";
 import { useMerchantSubscription } from "@/hooks/useMerchantSubscription";
 import { planLabel } from "@/lib/billing";
 import { Badge } from "@/components/ui/badge";
@@ -137,6 +138,13 @@ const MerchantDashboard = () => {
     const owned = businesses.find((business) => business.id === businessId);
     if (!owned) return;
     setSelectedBiz(owned);
+  };
+
+  const applyConfirmedAddress = (address: MerchantAddress) => {
+    const update = (place: Tables<"businesses">) => place.id === address.id && place.owner_user_id === user?.id
+      ? { ...place, ...address } : place;
+    setBusinesses(current => current.map(update));
+    setSelectedBiz(current => current && update(current));
   };
 
   const handleCreateBusiness = () => {
@@ -274,7 +282,7 @@ const MerchantDashboard = () => {
               {selectedBiz && tab === "overview" && <MerchantOverview business={selectedBiz} reviews={reviewsForBusinessId === selectedBiz.id ? reviews : []} onRefresh={fetchBusinesses} />}
               {selectedBiz && tab === "performance" && <MerchantPerformance business={selectedBiz} />}
               {user && selectedBiz && tab === "edit" && <MerchantEditForm
-                key={`${user.id}:${selectedBiz.id}`} business={selectedBiz} onSaved={fetchBusinesses}
+                key={`${user.id}:${selectedBiz.id}`} business={selectedBiz} onSaved={fetchBusinesses} onAddressSaved={applyConfirmedAddress}
               />}
               {selectedBiz && tab === "reviews" && !reviewsLoading && reviewsForBusinessId === selectedBiz.id && reviewsError && (
                 <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">

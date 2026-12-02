@@ -16,11 +16,14 @@ const comparableProvince = (value: string) => {
 };
 const comparablePostalCode = (value: string | null) => (value ?? "").replace(/\s+/g, "").toUpperCase();
 
+export type MerchantAddress = Pick<Tables<"businesses">,
+  "id" | "address" | "city" | "region" | "postal_code" | "latitude" | "longitude">;
+
 interface Props {
   open: boolean;
   onClose: () => void;
-  business: Pick<Tables<"businesses">, "id" | "address" | "city" | "region" | "postal_code" | "latitude" | "longitude">;
-  onSaved: () => void;
+  business: MerchantAddress;
+  onSaved: (address: MerchantAddress) => void;
 }
 
 const EditAddressForm = ({ open, onClose, business, onSaved }: Props) => {
@@ -71,7 +74,7 @@ const EditAddressForm = ({ open, onClose, business, onSaved }: Props) => {
         throw new Error("Unconfirmed address");
       }
       toast({ title: "Adresse mise à jour!" });
-      onSaved();
+      onSaved(data);
       onClose();
     } catch {
       setSaveError("L’adresse n’a pas été confirmée. Votre saisie est conservée.");
