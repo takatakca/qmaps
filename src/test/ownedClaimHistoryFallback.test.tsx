@@ -138,13 +138,15 @@ describe("private history of a listing absent from the public directory", () => 
     let signal: AbortSignal | null | undefined;
     let release!: (response: Response) => void;
     const held = new Promise<Response>(resolve => { release = resolve; });
+    let finishObserver!: (response: Response) => void;
+    const observerLookup = new Promise<Response>(resolve => { finishObserver = resolve; });
     const request = vi.fn(async (url: string, options: RequestInit) => {
       if (url === api + "me") return Response.json(current);
       if (url === api + "accounts/logout") return new Response(null, { status: 204 });
       if (url === api + "accounts/login") { current = observer; return Response.json({}); }
       if (url === detail()) return missing();
       if (url === claim()) { signal = options.signal; return held; }
-      if (url === claim(observer)) return Response.json({ status: "none" });
+      if (url === claim(observer)) return observerLookup;
       throw new Error("Unexpected private history request");
     });
     vi.stubGlobal("fetch", request);
@@ -155,9 +157,20 @@ describe("private history of a listing absent from the public directory", () => 
     const form = host.querySelector<HTMLInputElement>("#q-handle")!.form!;
     await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await vi.waitFor(() => expect(request).toHaveBeenCalledWith(claim(observer), expect.objectContaining({ method: "GET" })));
-    await act(async () => release(Response.json({ status: "approved" })));
-    expect(host).toHaveTextContent("Fiche introuvable");
+    await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent("Vérification de votre demande…"));
+    await act(async () => {
+      release(Response.json({ status: "approved", managementAvailable: true, name: "Nom privé inattendu", email: "synthétique@example.test" }));
+      await held;
+    });
+    expect(host.querySelector('[role="status"]')).toHaveTextContent("Vérification de votre demande…");
     expect(host).not.toHaveTextContent("Votre demande a été approuvée");
     noPrivateManagement();
+
+    await act(async () => finishObserver(Response.json({ status: "none" })));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable"));
+    expect(host).not.toHaveTextContent("Votre demande a été approuvée");
+    noPrivateManagement();
+    expect(request.mock.calls.filter(([url]) => url.startsWith(`${detail()}/claim?`)).map(([url, options]) => [url, options.method]))
+      .toEqual([[claim(), "GET"], [claim(observer), "GET"]]);
   });
 });
