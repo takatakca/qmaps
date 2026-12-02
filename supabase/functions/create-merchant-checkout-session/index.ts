@@ -223,7 +223,10 @@ Deno.serve(async (req) => {
     // Validate a configured price before reserving. A bad price must not leave
     // an indeterminate Checkout attempt blocking the listing after correction.
     const price = await stripe.prices.retrieve(priceId).catch(() => null);
-    if (!price || price.id !== priceId || !price.active || price.type !== "recurring" || !price.recurring) {
+    // QMAPS always sends quantity 1, which Checkout does not accept for a
+    // metered Price.
+    if (!price || price.id !== priceId || !price.active || price.type !== "recurring" ||
+        !price.recurring || price.recurring.usage_type === "metered") {
       return new Response(JSON.stringify({
         error: "price_unverified",
         message: "Le tarif Stripe choisi n’a pas pu être confirmé. Réessayez plus tard.",

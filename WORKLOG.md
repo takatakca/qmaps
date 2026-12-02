@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-checkout-metered-price | done, simulation Stripe verte | refuser le prix à l’usage avant la réservation du Checkout à quantité fixe | garder le Sandbox et la livraison de fonction distincts
+
 2026-12-02 | Codex | codex/qmaps-dismiss-focus-refresh | done, régression deux onglets vérifiée en recette | attendre les préférences courantes avant de réafficher les recommandations du même compte | vérifier que le retrait reste masqué au retour
 
 2026-12-02 | Codex | codex/qmaps-storefront-action-reconcile | done, relecture exacte et refus testés | confirmer la mise à jour du bouton sans rejouer un PATCH | conserver le brouillon en attendant le résultat
