@@ -144,12 +144,13 @@ describe("claiming a QMAPS listing", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
   });
 
-  it.each(["network", "unconfirmed reply"])("recovers a submitted claim after %s without submitting again", async mode => {
+  it.each(["network", "unconfirmed reply", "HTTP 408"])("recovers a submitted claim after %s without submitting again", async mode => {
     let sent = false;
     const request = claimRequests(method => {
       if (method === "GET") return Response.json({ status: sent ? "pending" : "none" });
       sent = true;
       if (mode === "network") return Promise.reject(new TypeError("Failed to fetch"));
+      if (mode === "HTTP 408") return Response.json({ error: "Réponse hors délai" }, { status: 408 });
       return Response.json({ status: "unknown" }, { status: 201 });
     });
     vi.stubGlobal("fetch", request);
@@ -159,19 +160,24 @@ describe("claiming a QMAPS listing", () => {
     await act(async () => submit());
     await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
     expect(host.querySelector("form")).toBeNull();
+    expect(host.querySelector('a[href*="onglet=commerces"]')).toBeNull();
     expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
       "GET", "POST", "GET",
     ]);
   });
 
-  it("keeps the contact draft after an ambiguous write and an unavailable read", async () => {
+  it.each([
+    { code: 503, afterRetry: "none" },
+    { code: 408, afterRetry: "none" },
+    { code: 408, afterRetry: "pending" },
+  ])("retries only the status read after HTTP $code and an unavailable read ($afterRetry)", async ({ code, afterRetry }) => {
     let reads = 0;
     const request = claimRequests(method => {
-      if (method === "POST") return Response.json({ error: "Réponse indisponible" }, { status: 503 });
+      if (method === "POST") return Response.json({ error: "Réponse indisponible" }, { status: code });
       reads += 1;
       return reads === 2
         ? Response.json({ error: "Le statut est momentanément indisponible." }, { status: 503 })
-        : Response.json({ status: "none" });
+        : Response.json({ status: reads === 1 ? "none" : afterRetry });
     });
     vi.stubGlobal("fetch", request);
     await open();
@@ -181,11 +187,36 @@ describe("claiming a QMAPS listing", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Le statut est momentanément indisponible."));
     expect(button("Envoyer la demande")).toBeUndefined();
     await act(async () => button("Réessayer")!.click());
+    if (afterRetry === "pending") {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+      expect(host.querySelector("form")).toBeNull();
+      expect(host.querySelector('a[href*="onglet=commerces"]')).toBeNull();
+      expect(request.mock.calls.filter(([url]) => url === placePath)).toHaveLength(2);
+    } else {
+      await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+      for (const [name, value] of Object.entries(claimContact))
+        expect(host.querySelector(`[name="${name}"]`)).toHaveValue(value);
+      expect(request.mock.calls.filter(([url]) => url === placePath)).toHaveLength(3);
+    }
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
+      "GET", "POST", "GET", "GET",
+    ]);
+  });
+
+  it.each([400, 403])("ne relit pas automatiquement une demande explicitement refusée (%d)", async code => {
+    const request = claimRequests(method => method === "POST"
+      ? Response.json({ error: "Demande refusée pour cette fiche." }, { status: code })
+      : Response.json({ status: "none" }));
+    vi.stubGlobal("fetch", request);
+    await open();
     await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Demande refusée pour cette fiche."));
+    expect(host).not.toHaveTextContent("Votre demande est en cours de vérification");
     for (const [name, value] of Object.entries(claimContact))
       expect(host.querySelector(`[name="${name}"]`)).toHaveValue(value);
     expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
-      "GET", "POST", "GET", "GET",
+      "GET", "POST",
     ]);
   });
 

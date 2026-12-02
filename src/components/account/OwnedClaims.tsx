@@ -112,11 +112,12 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       cache.setQueryData<ClaimState>(queryKey, { status: "pending" });
       setDraft(emptyClaimContact);
     } catch (failure) {
-      const ambiguous = !(failure instanceof QmapsRequestError) || failure.status >= 500;
-      setError(ambiguous
+      const ambiguous = ambiguousResponse(failure);
+      const refusal = failure instanceof QmapsRequestError ? failure : null;
+      setError(ambiguous || !refusal
         ? "L’envoi n’a pas été confirmé. Vérifiez votre saisie avant de réessayer."
-        : failure.message);
-      if (ambiguous || failure.status === 409) {
+        : refusal.message);
+      if (ambiguous || refusal?.status === 409) {
         // The service may have recorded the claim before losing its reply. Never replay the POST.
         const checked = await query.refetch();
         if (checked.data?.status === "pending" || checked.data?.status === "approved") setDraft(emptyClaimContact);
