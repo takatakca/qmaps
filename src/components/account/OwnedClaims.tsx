@@ -11,6 +11,7 @@ import { ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
 type ClaimContact = { contactName: string; email: string; message: string };
+type SubmissionAttempt = { requestId: string; contact: ClaimContact };
 type ClaimState = Status & { reason?: "superseded"; eligibility?: "eligible" | "ineligible" | "unknown" };
 type Claim = {
   id: string;
@@ -76,6 +77,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
     gcTime: 0,
   });
   const submitting = useRef(false);
+  const submission = useRef<SubmissionAttempt | null>(null);
   // Retained in memory for this account and listing if a read temporarily hides the form.
   const [draft, setDraft] = useState<ClaimContact>(emptyClaimContact);
   const [busy, setBusy] = useState(false);
@@ -102,14 +104,29 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       return;
     }
     submitting.current = true;
-    setDraft({ contactName, email, message });
+    const contact = { contactName, email, message };
+    const previous = submission.current;
+    // Keep the same key for this exact draft until its receipt is verified.
+    // The browser can also retransmit the original request below the UI.
+    const requestId = previous?.contact.contactName === contactName && previous.contact.email === email &&
+        previous.contact.message === message ? previous.requestId : crypto.randomUUID();
+    submission.current = { requestId, contact };
+    setDraft(contact);
     setBusy(true);
     setError("");
     try {
-      const result = await ownedApi<Status>(path, "POST", { contactName, email, message });
-      if (result?.status !== "pending") throw new Error("La demande n’a pas pu être confirmée.");
-      await cache.cancelQueries({ queryKey, exact: true });
-      cache.setQueryData<ClaimState>(queryKey, { status: "pending" });
+      const result = await ownedApi<Status & { requestId?: unknown }>(path, "POST", { ...contact, requestId });
+      const exact = result?.requestId === requestId;
+      if (result?.status === "pending" && (exact || result.requestId === undefined)) {
+        // A legacy server accepts the extra field but only returns pending.
+        await cache.cancelQueries({ queryKey, exact: true });
+        cache.setQueryData<ClaimState>(queryKey, { status: "pending" });
+      } else if (exact && (result.status === "approved" || result.status === "rejected")) {
+        // A server can answer a retransmission after the admin processed it.
+        // Reread current status and eligibility rather than showing stale pending.
+        await query.refetch();
+      } else throw new Error("La demande n’a pas pu être confirmée.");
+      submission.current = null;
       setDraft(emptyClaimContact);
     } catch (failure) {
       const ambiguous = ambiguousResponse(failure);
@@ -120,7 +137,12 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       if (ambiguous || refusal?.status === 409) {
         // The service may have recorded the claim before losing its reply. Never replay the POST.
         const checked = await query.refetch();
-        if (checked.data?.status === "pending" || checked.data?.status === "approved") setDraft(emptyClaimContact);
+        if (checked.isSuccess && (checked.data.status === "pending" || checked.data.status === "approved")) {
+          submission.current = null;
+          setDraft(emptyClaimContact);
+        }
+      } else {
+        submission.current = null;
       }
     } finally {
       submitting.current = false;

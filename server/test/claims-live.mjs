@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 const origin = new URL(process.env.QMAPS_TEST_ORIGIN || "http://127.0.0.1:3102");
 assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the isolated local API");
@@ -274,4 +274,54 @@ assert.deepEqual(losingClaimEvidence, {
   laterExplicitReject: 409,
 }, "The competing claimant must get a terminal result and no longer be waiting in the admin queue");
 
-console.log("QMAPS native and browser claim authenticity, private decision receipts and concurrent approval verified");
+const requestId = randomUUID();
+const keyedAttempt = { ...rival, requestId };
+const receiptFor = (status, requestId) => ({ status, requestId });
+const pendingAt = async (suffix, email) => (await queue()).filter(row => row.placeId === fixture(suffix) && row.email === email);
+const sent = (await post(claim("0002"), second, keyedAttempt, { browser: true })).data;
+const keyedQueue = await pendingAt("0002", rival.email);
+assert.equal(keyedQueue.length, 1);
+assert.deepEqual(Object.keys(keyedQueue[0]).sort(), fieldSet, "The admin queue must not expose the attempt key");
+await review(keyedQueue[0].id, "reject");
+await receipt(keyedQueue[0].id, rejectedReceipt);
+
+// Do not assert the first receipt shape until the late duplicate has actually
+// run. An old API ignored the key and reopened the manually refused request.
+const replayed = (await post(claim("0002"), second, keyedAttempt)).data;
+const afterLateReplay = await pendingAt("0002", rival.email);
+assert.deepEqual({ sent, replayed, pendingAfterLateReplay: afterLateReplay.length }, {
+  sent: receiptFor("pending", requestId), replayed: receiptFor("rejected", requestId), pendingAfterLateReplay: 0,
+}, "An exact late retry must report the terminal attempt without opening a new request");
+assert.deepEqual(await state("0002", second), { status: "rejected" });
+assert.deepEqual(await state("0002", first), { status: "none" });
+await post(claim("0002"), second, { ...keyedAttempt, message: "Different details under the original submission key." }, { status: 409 });
+await request(inAccount(claim("0002"), second), { method: "POST", member: first, data: keyedAttempt, browser: true, status: 409 });
+await post(claim("0002"), second, { ...keyedAttempt, requestId: "f3000000-0000-1000-8000-000000000099" }, { status: 400 });
+assert.equal((await pendingAt("0002", rival.email)).length, 0);
+
+const newKey = randomUUID();
+const newAttempt = { ...rival, message: "New application sent after a manually refused request.", requestId: newKey };
+const simultaneous = await Promise.all([
+  post(claim("0002"), second, newAttempt),
+  post(claim("0002"), second, newAttempt, { browser: true }),
+]);
+assert.deepEqual(simultaneous.map(({ data }) => data), [receiptFor("pending", newKey), receiptFor("pending", newKey)]);
+const nextQueue = await pendingAt("0002", rival.email);
+assert.equal(nextQueue.length, 1, "Concurrent native/browser deliveries must create one request");
+assert.notEqual(nextQueue[0].id, keyedQueue[0].id, "A deliberate new key is a new submission after refusal");
+assert.equal(nextQueue[0].message, newAttempt.message);
+assert.deepEqual((await post(claim("0002"), second, keyedAttempt, { browser: true })).data, receiptFor("rejected", requestId));
+await post(claim("0002"), second, { ...newAttempt, requestId: randomUUID() }, { browser: true, status: 409 });
+assert.deepEqual(await state("0002", second, { browser: true }), { status: "pending" });
+
+// The UUID is not a global lookup capability. Reusing it from a different
+// authenticated account or for another listing cannot read the prior rejection.
+const separateAttempt = { ...primary, requestId };
+assert.deepEqual((await post(claim("0002"), first, separateAttempt, { browser: true })).data, receiptFor("pending", requestId));
+const otherPlaceAttempt = { ...separateAttempt, message: "Independent claim on another listing with the same request key." };
+assert.deepEqual((await post(claim("0003"), first, otherPlaceAttempt)).data, receiptFor("pending", requestId));
+assert.equal((await pendingAt("0002", primary.email)).length, 1);
+assert.equal((await pendingAt("0003", primary.email)).filter(({ message }) => message === otherPlaceAttempt.message).length, 1);
+assert.equal((await pendingAt("0002", rival.email)).length, 1);
+
+console.log("QMAPS native and browser claim authenticity, private decision receipts, concurrent approval and keyed rejection replay verified");

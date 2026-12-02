@@ -13,7 +13,7 @@ import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
-import { claimContact, claimQueue, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
+import { claimContact, claimQueue, claimRequestId, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
 import { decideWaitlist, ownerWaitlist, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
   account,
@@ -229,8 +229,10 @@ async function route(req, res) {
     const placeId = placeClaim[1];
     if (method === "GET")
       return reply(res, 200, await scoped(id, db => readClaim(db, placeId)));
-    const contact = claimContact(await body(req));
-    return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact)));
+    const input = await body(req);
+    const contact = claimContact(input);
+    const requestId = claimRequestId(input);
+    return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId)));
   }
   const consoleClaim = consoleClaimRoute.exec(path);
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {

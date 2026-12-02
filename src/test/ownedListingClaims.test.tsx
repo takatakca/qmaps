@@ -17,6 +17,9 @@ const claimContact = {
   contactName: "Responsable de recette", email: "revue@example.test",
   message: "Je suis responsable de cet établissement.",
 };
+const requestUuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const otherRequestId = "f735c0a0-3d74-4286-9a47-d2561355f081";
+const keyedClaim = { ...claimContact, requestId: expect.stringMatching(requestUuid) };
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
@@ -70,7 +73,7 @@ describe("claiming a QMAPS listing", () => {
       if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
       if (url === claimPath && options.method === "GET") return Response.json({ status });
       if (url === claimPath && options.method === "POST") {
-        expect(JSON.parse(String(options.body))).toEqual(claimContact);
+        expect(JSON.parse(String(options.body))).toEqual(keyedClaim);
         status = "pending";
         return Response.json({ status }, { status: 201 });
       }
@@ -120,11 +123,11 @@ describe("claiming a QMAPS listing", () => {
     return () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   }
 
-  function claimRequests(handle: (method: string) => Response | Promise<Response>) {
+  function claimRequests(handle: (method: string, options: RequestInit) => Response | Promise<Response>) {
     return vi.fn(async (url: string, options: RequestInit) => {
       if (url === api + "me") return Response.json(viewer);
       if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
-      if (url === claimPath) return handle(String(options.method));
+      if (url === claimPath) return handle(String(options.method), options);
       throw new Error("Unexpected claim route");
     });
   }
@@ -160,6 +163,91 @@ describe("claiming a QMAPS listing", () => {
     await act(async () => submit());
     await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
     expect(host.querySelector("form")).toBeNull();
+    expect(host.querySelector('a[href*="onglet=commerces"]')).toBeNull();
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
+      "GET", "POST", "GET",
+    ]);
+  });
+
+  it.each([false, true])("garde la clé seulement pour la même demande normalisée après un résultat incertain (modifiée: %s)", async edited => {
+    const posts: Array<typeof claimContact & { requestId: string }> = [];
+    const request = claimRequests((method, options) => {
+      if (method === "GET") return Response.json({ status: "none" });
+      const body = JSON.parse(String(options.body));
+      posts.push(body);
+      return posts.length === 1
+        ? Response.json({ error: "Réponse hors délai" }, { status: 408 })
+        : Response.json({ status: "pending", requestId: body.requestId });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("L’envoi n’a pas été confirmé."));
+    expect(button("Envoyer la demande")).toBeEnabled();
+    expect(posts).toEqual([keyedClaim]);
+
+    const form = host.querySelector("form")!;
+    const message = edited ? "Je suis le nouveau responsable de cet établissement." : claimContact.message;
+    form.querySelector<HTMLTextAreaElement>('[name="message"]')!.value = ` ${message} `;
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(posts[1]).toEqual({ ...keyedClaim, message });
+    if (edited) expect(posts[1].requestId).not.toBe(posts[0].requestId);
+    else expect(posts[1].requestId).toBe(posts[0].requestId);
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
+      "GET", "POST", "GET", "POST",
+    ]);
+  });
+
+  it.each(["approved", "rejected"] as const)("relit le statut après un reçu final portant exactement la clé (%s)", async status => {
+    let finish!: (response: Response) => void;
+    const readback = new Promise<Response>(resolve => { finish = resolve; });
+    const posts: Array<typeof claimContact & { requestId: string }> = [];
+    const request = claimRequests((method, options) => {
+      if (method === "GET") return posts.length ? readback : Response.json({ status: "none" });
+      const body = JSON.parse(String(options.body));
+      posts.push(body);
+      return Response.json({ status: posts.length === 1 ? status : "pending", requestId: body.requestId });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
+      "GET", "POST", "GET",
+    ]));
+    expect(posts).toEqual([keyedClaim]);
+    expect(host).not.toHaveTextContent("Votre demande est en cours de vérification");
+    expect(host).not.toHaveTextContent("Votre demande a été approuvée");
+    expect(host.querySelector('a[href*="onglet=commerces"]')).toBeNull();
+
+    await act(async () => finish(Response.json({ status })));
+    if (status === "approved") {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée"));
+      expect(host.querySelector(`a[href="/compte?onglet=commerces&fiche=${placeId}&mode=gestion"]`)).toBeInTheDocument();
+      expect(posts).toHaveLength(1);
+      return;
+    }
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    expect(host).toHaveTextContent("Votre demande n’a pas été approuvée.");
+    expect(posts).toHaveLength(1);
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(posts).toEqual([keyedClaim, keyedClaim]);
+    expect(posts[1].requestId).not.toBe(posts[0].requestId);
+  });
+
+  it.each(["pending", "approved", "rejected"])("ne confirme pas un reçu %s qui renvoie la clé d’une autre tentative", async status => {
+    const request = claimRequests(method => method === "POST" ? Response.json({ status, requestId: otherRequestId })
+      : Response.json({ status: "none" }));
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("L’envoi n’a pas été confirmé."));
+    expect(button("Envoyer la demande")).toBeEnabled();
+    expect(host).not.toHaveTextContent("Votre demande est en cours de vérification");
     expect(host.querySelector('a[href*="onglet=commerces"]')).toBeNull();
     expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
       "GET", "POST", "GET",
@@ -287,7 +375,7 @@ describe("claiming a QMAPS listing", () => {
       if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
       if (url === claimPath && options.method === "GET") return Response.json({ status: "rejected" });
       if (url === claimPath && options.method === "POST") {
-        expect(JSON.parse(String(options.body))).toEqual(claimContact);
+        expect(JSON.parse(String(options.body))).toEqual(keyedClaim);
         return Response.json({ status: "pending" });
       }
       throw new Error("Unexpected claim route");
@@ -371,7 +459,7 @@ describe("claiming a QMAPS listing", () => {
       if (url === claimPath && options.method === "GET") return Response.json({ status: "rejected", reason: "superseded" });
       if (url === claimPath && options.method === "POST") {
         expect(reopened).toBe(true);
-        expect(JSON.parse(String(options.body))).toEqual(claimContact);
+        expect(JSON.parse(String(options.body))).toEqual(keyedClaim);
         return Response.json({ status: "pending" });
       }
       throw new Error("Unexpected claim route");

@@ -18,6 +18,14 @@ export function claimContact(input) {
   return [contactName, email, message];
 }
 
+export function claimRequestId({ requestId }) {
+  if (requestId === undefined) return undefined;
+  if (typeof requestId !== "string" || requestId.length !== 36 ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))
+    throw new ApiError(400, "Référence de demande invalide");
+  return requestId.toLowerCase();
+}
+
 async function claimStatus(result, expected) {
   const { rows: [{ status }] } = await result;
   if (status === "not_found") throw new ApiError(404, "Fiche ou demande introuvable");
@@ -32,9 +40,12 @@ export function readClaim(db, placeId) {
     ["none", "pending", "approved", "rejected", "superseded"]);
 }
 
-export function submitClaim(db, placeId, input) {
-  return claimStatus(db.query("SELECT public.qmaps_submit_place_claim($1,$2,$3,$4) AS status",
+export async function submitClaim(db, placeId, input, requestId) {
+  if (requestId === undefined) return claimStatus(db.query("SELECT public.qmaps_submit_place_claim($1,$2,$3,$4) AS status",
     [placeId, ...input]), ["pending"]);
+  const receipt = await claimStatus(db.query("SELECT public.qmaps_submit_place_claim_with_receipt($1,$2,$3,$4,$5) AS status",
+    [placeId, ...input, requestId]), ["pending", "approved", "rejected", "superseded"]);
+  return { ...receipt, requestId };
 }
 
 export async function claimQueue(db) {
