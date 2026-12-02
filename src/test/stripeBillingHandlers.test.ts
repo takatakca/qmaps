@@ -15,7 +15,10 @@ type StripeRoute =
 const businessId = "10000000-0000-4000-8000-000000000001";
 const userId = "20000000-0000-4000-8000-000000000001";
 
-type MockCheckoutParams = { line_items: { price: string; quantity: number }[] } & Record<string, unknown>;
+type MockCheckoutParams = {
+  line_items: { price: string; quantity: number }[];
+  metadata?: Record<string, string>;
+} & Record<string, unknown>;
 type MockCheckoutOptions = { idempotencyKey: string };
 const attemptDefaults = "30000000-0000-4000-8000-000000000001";
 const idem = expect.objectContaining({ idempotencyKey: expect.stringMatching(/^qmaps-checkout-v1:/) });
