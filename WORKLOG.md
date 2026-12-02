@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-closure-admin-account | done, refus et reçu testés | lier la file de fermetures au compte administrateur | ne pas rejouer une décision après changement de session
+
 2026-12-02 | Codex | codex/qmaps-directory-focus-account | done, changements de session testés | vérifier le compte au retour sur les recommandations | ne pas recharger les préférences d’un compte précédent
 
 2026-12-02 | Codex | codex/qmaps-merchant-edit-selection | done, compte et fiche isolés dans l’éditeur | empêcher les coordonnées d’une fiche de partir sur une autre | préserver la saisie quand un enregistrement antérieur revient
