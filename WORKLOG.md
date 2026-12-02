@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-stripe-sdk-alignment | done, tests et contrôle Deno | aligner les types avec l’API Stripe déjà configurée | aucun changement de requête ni paiement réel
+
 2026-12-02 | Codex | codex/qmaps-client-merchant-context | done, deux parcours simulés | revérifier le bon compte et sélectionner la nouvelle fiche après reçu | conserver le statut non revendiqué et les lectures sans écriture
 
 2026-12-02 | Codex | codex/qmaps-api-image-input-receipt | done, reçu en recette Docker | comparer les fichiers de l’API et du migrateur au candidat Git | ne pas confondre empreinte de recette et image de production

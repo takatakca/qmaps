@@ -1,6 +1,6 @@
 // Phase 7B — Create Stripe Customer Portal session for merchants.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import Stripe from "https://esm.sh/stripe@14.21.0?target=deno";
+import Stripe from "https://esm.sh/stripe@16.12.0?target=deno";
 import { resolveCheckoutReturnOrigin } from "../_shared/checkout-return-origin.ts";
 import { stripePortalCustomerId } from "../_shared/stripe-portal-customer.ts";
 
@@ -106,7 +106,7 @@ Deno.serve(async (req) => {
     if (subscriptionError) throw new Error("Unable to load the merchant subscription");
 
     const customer = stripePortalCustomerId(sub?.provider, sub?.provider_customer_id);
-    if (!customer) {
+    if (!sub || !customer) {
       return new Response(
         JSON.stringify({
           error: "no_customer",

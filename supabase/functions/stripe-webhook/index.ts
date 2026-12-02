@@ -1,7 +1,7 @@
 // Phase 7B — Stripe webhook handler. Source of truth for subscription state.
 // Persist a Stripe receipt and any subscription change in one database transaction.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import Stripe from "https://esm.sh/stripe@14.21.0?target=deno";
+import Stripe from "https://esm.sh/stripe@16.12.0?target=deno";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
