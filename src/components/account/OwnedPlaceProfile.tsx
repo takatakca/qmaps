@@ -8,6 +8,7 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 export type OwnedProfile = { id: string; name: string; description: string | null };
 type ProfileFields = { name: string; description: string };
+type ProfileChanges = { name?: string; description: string };
 type ProfileRevision = Pick<OwnedProfile, "name" | "description">;
 type Draft = ProfileFields & { baseline: ProfileRevision };
 const revision = ({ name, description }: OwnedProfile): ProfileRevision => ({ name, description });
@@ -29,7 +30,7 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
   refreshing: boolean;
   failedRefresh: boolean;
   reload: () => Promise<OwnedProfile | null>;
-  save: (profile: ProfileFields, expected: ProfileRevision) => Promise<OwnedProfile | null>;
+  save: (profile: ProfileChanges, expected: ProfileRevision) => Promise<OwnedProfile | null>;
   confirm: (profile: OwnedProfile) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -48,15 +49,20 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
   }, [profile, savedReceipt]);
   const current = fields(shown);
   const { name, description } = draft ?? current;
-  // Normalize an intentional description edit only. A rename must send the
-  // exact legacy description while the textarea still renders NULL as empty.
-  const changes = { name: name.trim(), description: description === current.description ? description : description.trim() };
+  // Only normalize intentional edits. Omit an inherited name the old form
+  // cannot safely round-trip, so an older API refuses instead of renaming it.
+  const normalizedName = name.trim();
+  const preserveName = name === current.name && (normalizedName !== name || name.length > 512 || /\p{Cc}/u.test(name));
+  const changes: ProfileChanges = {
+    ...(preserveName ? {} : { name: normalizedName }),
+    description: description === current.description ? description : description.trim(),
+  };
   const intended: ProfileRevision = {
-    name: changes.name,
+    name: changes.name ?? shown.name,
     description: changes.description === current.description ? shown.description : changes.description || null,
   };
   const conflict = draft !== null && (draft.baseline.name !== shown.name || draft.baseline.description !== shown.description);
-  const canSave = draft !== null && Boolean(changes.name) && !sameFields(intended, shown) && !conflict
+  const canSave = draft !== null && Boolean(intended.name) && !sameFields(intended, shown) && !conflict
     && !busy && !refreshing && !failedRefresh && !awaitingRead;
 
   function edit(next: ProfileFields) {
@@ -180,6 +186,10 @@ export default function OwnedPlaceProfile({ place, viewer, onSave }: {
       try {
         reply = await ownedApi<unknown>(endpoint, "PUT", { ...changes, expected });
       } catch (error) {
+      if (changes.name === undefined && error instanceof QmapsRequestError &&
+          error.status === 400 && error.message === "Champ invalide: name") {
+        throw new Error("Cette version ne peut pas conserver le nom actuel. Votre brouillon est conservé.");
+      }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }

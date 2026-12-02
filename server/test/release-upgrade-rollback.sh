@@ -140,7 +140,7 @@ check_ledger "$baseline" "$before"
 check_api baseline "$old_image_id"
 
 # Prepare only the three exact preexisting fixtures while the baseline runs:
-# a legacy rejection, an unowned listing to claim, and an independent reviewer.
+# a legacy rejection, an unowned listing with an imported name, and an independent reviewer.
 claim_fixtures=$(cat <<'SQL'
 WITH fixture AS (
   SELECT observer.user_id, reviewer.user_id AS reviewer_id,
@@ -160,7 +160,7 @@ WITH fixture AS (
   FROM fixture WHERE (SELECT count(*) FROM fixture)=1
   RETURNING id
 ), opened AS (
-  UPDATE public.businesses b SET owner_user_id=NULL,is_claimed=false
+  UPDATE public.businesses b SET owner_user_id=NULL,is_claimed=false,name='  ' || b.name || '  '
   FROM fixture WHERE b.id=fixture.handoff_id AND (SELECT count(*) FROM fixture)=1
   RETURNING b.id
 ), role_granted AS (
@@ -255,6 +255,9 @@ check_schema_grant 'the authenticated claim-history EXECUTE grant' \
 check_schema_grant 'the guarded profile EXECUTE grant' \
   'revoke execute on function public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text) from authenticated' \
   'grant execute on function public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text) to authenticated'
+check_schema_grant 'the exact description edit EXECUTE grant' \
+  'revoke execute on function public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text) from authenticated' \
+  'grant execute on function public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text) to authenticated'
 check_schema_grant 'the claim submission receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) from authenticated' \
   'grant execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) to authenticated'

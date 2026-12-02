@@ -127,11 +127,12 @@ async function run(request, file) {
     }
     requireCheck(validFixture(fixture), "Invalid synthetic fixture identities");
     const [first, second, handoff] = fixture.listings;
-    const handoffName = listingName(2, fixture.seed);
+    const handoffName = `  ${listingName(2, fixture.seed)}  `;
+    const handoffDescription = "Description vérifiée sur la fiche attribuée.";
     const editedName = editedListingName(fixture.seed);
-    async function readPublicListing(listing, name) {
+    async function readPublicListing(listing, name, description = null) {
       const { data: place } = await request(`/places/${listing}`, 200, "Guest listing identity");
-      requireCheck(place?.id === listing && place.name === name && place.city === city && place.description === null,
+      requireCheck(place?.id === listing && place.name === name && place.city === city && place.description === description,
         "Guest listing no longer matches the saved synthetic fixture");
     }
     async function readEditedOwnerList() {
@@ -148,7 +149,9 @@ async function run(request, file) {
         "Transferred owner listing identities: wrong selection or missing listing");
     }
     for (const [index, listing] of fixture.listings.entries()) {
-      await readPublicListing(listing, phase === "rollback" && index === 0 ? editedName : listingName(index, fixture.seed));
+      const name = phase === "rollback" && index === 0 ? editedName :
+        !seed && index === 2 ? handoffName : listingName(index, fixture.seed);
+      await readPublicListing(listing, name, phase === "rollback" && index === 2 ? handoffDescription : null);
     }
     await read("client", [{ id: second, dismissed: false }, { id: first, dismissed: true }]);
     await read("observer", [{ id: first, dismissed: false }]);
@@ -241,6 +244,21 @@ async function run(request, file) {
       const owned = (await request(ownerPath(observer), 200, "Exact profile of the newly approved owner", observer)).data;
       requireCheck(owned?.id === handoff && owned.name === handoffName && owned.description === null,
         "The newly approved owner cannot read the exact profile");
+      const original = { name: owned.name, description: owned.description };
+      const descriptionWrite = { description: handoffDescription, expected: original };
+      const { data: descriptionReceipt } = await request(ownerPath(observer), 200, "Description-only edit for the new owner", {
+        ...observer, method: "PUT", body: descriptionWrite,
+      });
+      requireCheck(descriptionReceipt?.id === handoff && descriptionReceipt.name === handoffName &&
+        descriptionReceipt.description === handoffDescription, "Description edit altered the imported name or returned the wrong receipt");
+      const staleDescription = await request(ownerPath(observer), 409, "Stale description-only revision", {
+        ...observer, method: "PUT", body: { ...descriptionWrite, description: "Cette version ne doit pas remplacer la description." },
+      });
+      message(staleDescription.data, "Stale description-only revision", "La fiche a changé depuis sa lecture");
+      const { data: reread } = await request(ownerPath(observer), 200, "Read the exact saved description", observer);
+      requireCheck(reread?.id === handoff && reread.name === handoffName && reread.description === handoffDescription,
+        "The name and description did not persist in the private profile");
+      await readPublicListing(handoff, handoffName, handoffDescription);
       const attributedGuest = (await request(`/places/${handoff}`, 200, "Attributed guest listing")).data;
       requireCheck(attributedGuest?.id === handoff && attributedGuest.claimable === false,
         "The approved listing still appears claimable");
@@ -290,8 +308,10 @@ try {
   if (phase === "candidate") console.log("QMAPS upgraded volume: exact owner profile and isolated nonempty legacy claim history verified.");
   if (phase === "candidate") console.log("QMAPS upgraded volume: guarded owner profile edit and stale revision verified.");
   if (phase === "candidate") console.log("QMAPS migrated volume confirms claim approval and exact newly owned profile.");
+  if (phase === "candidate") console.log("QMAPS new owner's description-only edit preserves the imported name exactly.");
   if (phase === "rollback") console.log("QMAPS guarded profile edit persists in the old API public listing and owner list after rollback.");
   if (phase === "rollback") console.log("QMAPS approved claim ownership persists in the old API after image rollback.");
+  if (phase === "rollback") console.log("QMAPS imported name and isolated description edit persist in the old API.");
 } catch (error) {
   console.error("QMAPS isolated release fixture failed: " + (error instanceof FixtureError ? error.message : "unexpected local error"));
   process.exitCode = 1;

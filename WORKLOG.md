@@ -1,3 +1,9 @@
+2026-12-02 | Codex | codex/qmaps-owned-profile-preserve-name | done, lecture client testée | suivre le reçu privé de liste d’attente | vérifier le web sans demande réelle
+
+2026-12-02 | Codex | codex/qmaps-owned-profile-preserve-name | done, reçu de refus vérifié | séparer file Classic indisponible et vide, relire le dossier exact | ne rejouer aucune décision
+
+2026-12-02 | Codex | codex/qmaps-owned-profile-preserve-name | done, champs et reprise testés | modifier uniquement une description sans renommer la fiche héritée | prouver la migration et le retour arrière en recette
+
 2026-12-02 | Codex | codex/qmaps-classic-editor-closure-notes | done, champs et reçus testés | n’écrire que les champs modifiés et confirmer les notes exactes | vérifier sur les deux domaines sans données de test réelles
 
 2026-12-02 | Codex | codex/qmaps-upgrade-claim-transfer | done, parcours ajouté à la recette | suivre attribution et gestion jusque dans le retour arrière | uniquement sur le volume PostgreSQL isolé de CI

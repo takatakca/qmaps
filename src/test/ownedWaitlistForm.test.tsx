@@ -14,7 +14,9 @@ const api = "/api/v1/browser/";
 const place = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const endpoint = api + "places/" + place;
 const guest = { id: "d9c48b2f-e28d-4d89-aa06-725a2e3f966c", handle: "qa-guest", roles: ["user"] };
-const receipt = () => Response.json({ id: "1756a3d2-f75c-4dad-9d9f-61baab34da84", status: "pending" }, { status: 201 });
+const receiptId = "1756a3d2-f75c-4dad-9d9f-61baab34da84";
+const receipt = () => Response.json({ id: receiptId, status: "pending" }, { status: 201 });
+const exactStatusPath = endpoint + "/waitlist/" + receiptId + "?account=" + guest.id;
 let root: Root;
 let host: HTMLDivElement;
 let cache: QueryClient;
@@ -34,15 +36,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(respond: () => Response | Promise<Response>, enabled: unknown = true) {
+async function mount(
+  respond: () => Response | Promise<Response>,
+  enabled: unknown = true,
+  readStatus = () => Response.json({ error: "Service de recette indisponible" }, { status: 404 }),
+) {
   const post = vi.fn(async (_options: RequestInit) => respond());
   const fetch = vi.fn(async (url: string, options: RequestInit) => {
     if (url === api + "me") return Response.json(guest);
     if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === endpoint) return Response.json({ id: place, name: "Café de recette", city: "Montréal" });
-    if (url === endpoint + "/guest-settings") return Response.json({ waitlist: enabled });
+    if (url === endpoint + "/guest-settings") return Response.json({ waitlist: typeof enabled === "function" ? enabled() : enabled });
     if (url === endpoint + "/posts") return Response.json([]);
-    if (url === endpoint + "/waitlist" && options.method === "POST") return post(options);
+    if (url.split("?")[0] === endpoint + "/waitlist" && options.method === "POST") return post(options);
+    if (url === exactStatusPath && options.method === "GET") return readStatus();
     if (url.startsWith(api + "places?")) return Response.json([]);
     throw new Error("Requête de recette inattendue");
   });
@@ -56,6 +63,7 @@ async function mount(respond: () => Response | Promise<Response>, enabled: unkno
 }
 
 const button = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Joindre la liste d’attente");
+const verifyStatus = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Vérifier l’état de ma demande");
 const prepareAnother = () => [...host.querySelectorAll("button")].find(b => b.textContent === "J’ai vérifié, préparer un nouvel envoi");
 
 function fill(name: string, people: number) {
@@ -117,6 +125,90 @@ describe("QMAPS browser waitlist request confirmation", () => {
     expect(post).toHaveBeenCalledTimes(2);
   });
 
+  it("reads the exact request and reports subsequent decisions without sending the form again", async () => {
+    let status = "accepted";
+    const { fetch, post } = await mount(receipt, true, () => Response.json({ id: receiptId, status }));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => { fill("Accueil recette", 2)(); });
+    await vi.waitFor(() => expect(verifyStatus()).toBeEnabled());
+    expect(host).toHaveTextContent("Dernier état confirmé : en attente.");
+    await act(async () => { verifyStatus()!.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : acceptée."));
+    status = "completed";
+    await act(async () => { verifyStatus()!.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : terminée."));
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath)).toHaveLength(2);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["unavailable route", () => Response.json({ error: "Introuvable" }, { status: 404 })],
+    ["wrong receipt", () => Response.json({ id: place, status: "accepted" })],
+    ["unexpected status", () => Response.json({ id: receiptId, status: "ready" })],
+  ])("keeps the receipt but does not confirm a state after %s", async (_label, response) => {
+    let reads = 0;
+    const { post } = await mount(receipt, true, () => ++reads === 1 ? response() : Response.json({ id: receiptId, status: "declined" }));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => { fill("Accueil recette", 2)(); });
+    await vi.waitFor(() => expect(verifyStatus()).toBeEnabled());
+    await act(async () => { verifyStatus()!.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier l’état actuel de cette demande."));
+    expect(host).toHaveTextContent("Demande reçue pour 2 personnes.");
+    expect(host).not.toHaveTextContent("Dernier état confirmé");
+    expect(button()).toBeUndefined();
+    await act(async () => { verifyStatus()!.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : refusée."));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a confirmed request readable after the merchant closes new arrivals", async () => {
+    let open = true;
+    const { post } = await mount(receipt, () => open, () => Response.json({ id: receiptId, status: "completed" }));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => { fill("Accueil recette", 2)(); });
+    await vi.waitFor(() => expect(verifyStatus()).toBeEnabled());
+    open = false;
+    await act(async () => {
+      await cache.invalidateQueries({ queryKey: ["qmaps-owned-waitlist-availability"] });
+    });
+    expect(verifyStatus()).toBeEnabled();
+    expect(button()).toBeUndefined();
+    await act(async () => { verifyStatus()!.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : terminée."));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a delayed receipt read when the account changes and never shows it to the new viewer", async () => {
+    const newViewer = "dfcfee92-79ba-4daf-b947-bda3e3268169";
+    let finish!: (response: Response) => void;
+    let readSignal: AbortSignal | undefined;
+    const fetch = vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith("/guest-settings")) return Response.json({ waitlist: true });
+      if (url === endpoint + "/waitlist?account=" + guest.id && options.method === "POST") return receipt();
+      if (url === exactStatusPath && options.method === "GET") {
+        readSignal = options.signal;
+        return new Promise<Response>(resolve => { finish = resolve; });
+      }
+      throw new Error("Requête de recette inattendue");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const render = (viewer: string) => act(async () => root.render(<QueryClientProvider client={cache}>
+      <OwnedWaitlistAvailability place={place} viewer={viewer} />
+    </QueryClientProvider>));
+    await render(guest.id);
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => { fill("Accueil recette", 2)(); });
+    await vi.waitFor(() => expect(verifyStatus()).toBeEnabled());
+    await act(async () => { verifyStatus()!.click(); });
+    expect(readSignal?.aborted).toBe(false);
+    await render(newViewer);
+    expect(readSignal?.aborted).toBe(true);
+    await act(async () => { finish(Response.json({ id: receiptId, status: "accepted" })); });
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    expect(host).not.toHaveTextContent("Dernier état confirmé");
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath)).toHaveLength(1);
+  });
+
   it("lets the client correct and submit after a definitive validation refusal", async () => {
     let deliveries = 0;
     const { post } = await mount(() => ++deliveries === 1
@@ -141,7 +233,7 @@ describe("QMAPS browser waitlist request confirmation", () => {
     const post = vi.fn(() => Response.json({ error: "Service indisponible" }, { status: 503 }));
     vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
       if (url.endsWith("/guest-settings")) return Response.json({ waitlist: true });
-      if (url === endpoint + "/waitlist" && options.method === "POST") return post();
+      if (url === endpoint + "/waitlist?account=" + guest.id && options.method === "POST") return post();
       throw new Error("Requête de recette inattendue");
     }));
     const render = (id: string, viewer: string) => act(async () => root.render(<QueryClientProvider client={cache}>

@@ -25,7 +25,7 @@ async function request(path, { method = "GET", member, body, status = 200, brows
   assert.ok(allowed.includes(response.status), `${method} ${path}: expected ${allowed.join(" / ")}, got ${response.status}`);
   const cache = response.headers.get("cache-control")?.split(",").map((directive) => directive.trim());
   assert.ok(cache?.includes("no-store"));
-  if (path.includes("/waitlist/queue") && response.ok) assert.ok(cache?.includes("private"));
+  if (path.includes("/waitlist/") && method === "GET") assert.ok(cache?.includes("private"));
   if (path.startsWith("/v1/browser/me/places?") && response.ok) assert.deepEqual(cache, ["no-store"]);
   return { status: response.status, data: response.status === 204 ? null : await response.json() };
 }
@@ -99,11 +99,26 @@ console.log("QMAPS waitlist-only settings passed: stale reservations preserved a
 const sendGuest = (member, name, party_size, target = listing) => payload(`${place(target)}/waitlist`, {
   method: "POST", member, body: { name, party_size }, status: 201,
 });
+await request(`${place(listing)}/waitlist${accountQuery(other)}`, { method: "POST", member: guest, browser: true,
+  body: { name: "Changement de session", party_size: 2 }, status: 409 });
 const waiting = await sendGuest(guest, "Client de recette A", 2);
 const rival = await sendGuest(other, "Client de recette B", 4);
 assert.deepEqual(Object.keys(waiting).sort(), ["id", "status"]);
 assert.equal(waiting.status, "pending");
 assert.equal(rival.status, "pending");
+
+const customerReceipt = (target, item) => `${place(target)}/waitlist/${item.id}`;
+const waitingReceipt = customerReceipt(listing, waiting);
+const readWaiting = (status) => payload(waitingReceipt + accountQuery(guest), { member: guest, browser: true })
+  .then(data => assert.deepEqual(data, { id: waiting.id, status }));
+await readWaiting("pending");
+await request(waitingReceipt, { browser: true, status: 401 });
+for (const member of [other, owner]) {
+  await request(waitingReceipt + accountQuery(member), { member, browser: true, status: 404 });
+}
+await request(waitingReceipt + accountQuery(guest), { member: other, browser: true, status: 409 });
+await request(customerReceipt(sameOwnerListing, waiting) + accountQuery(guest), { member: guest, browser: true, status: 404 });
+assert.deepEqual(await payload(customerReceipt(listing, rival) + accountQuery(other), { member: other, browser: true }), rival);
 
 const baseQueue = (target) => `${place(target)}/waitlist/queue`;
 const listQueue = (target, member, { after, ...options } = {}) =>
@@ -160,6 +175,7 @@ assert.equal(queue.requests.some(({ id }) => id === rival.id), true);
 
 assert.deepEqual((await transition(listing, waiting.id, owner, "pending", "accepted", { browser: true })).data,
   { id: waiting.id, status: "accepted" });
+await readWaiting("accepted");
 assert.equal((await listQueue(listing, owner)).requests.find(({ id }) => id === waiting.id).status, "accepted");
 await transition(listing, waiting.id, guest, "accepted", "cancelled", { status: 404 }); // This transition would pass guest RLS alone.
 await transition(listing, waiting.id, owner, "pending", "declined", { status: 409 });
@@ -183,6 +199,8 @@ await request(settings(listing), { method: "PUT", member: owner, body: settingsO
 assert.deepEqual((await listQueue(listing, owner)).requests.map(({ id }) => id), [waiting.id]);
 assert.deepEqual((await transition(listing, waiting.id, owner, "accepted", "completed")).data,
   { id: waiting.id, status: "completed" });
+await readWaiting("completed");
+console.log("QMAPS customer sees the exact pending, accepted and terminal waitlist receipt, including after the service closes");
 assert.deepEqual(await listQueue(listing, owner), empty);
 // The PATCH acknowledgement might be lost. A request disappears from the
 // active list once terminal, but the owner can verify its exact private state.

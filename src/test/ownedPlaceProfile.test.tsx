@@ -76,6 +76,40 @@ describe("édition dans Mon commerce", () => {
     expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
   });
 
+  it.each(["  Marché du quartier  ", "É".repeat(513)])(
+    "préserve le nom hérité lorsque seule la description change (%#)", async name => {
+      const initial = { id: place, name, description: null };
+      const saved = { ...initial, description: "Nouvelle description." };
+      api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
+      const onSave = vi.fn();
+      await mount(onSave);
+      await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, "  Nouvelle description.  "));
+      await submitProfile();
+
+      expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+        description: saved.description, expected: { name, description: null },
+      });
+      expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+      expect(host.querySelector("#owned-profile-name")).toHaveValue(name);
+      expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+    },
+  );
+
+  it("garde le brouillon si le nom hérité ne peut pas être préservé par l’ancienne API", async () => {
+    const initial = { id: place, name: " Marché du quartier ", description: null };
+    api.mockResolvedValueOnce(initial).mockRejectedValueOnce(new QmapsRequestError(400, "Champ invalide: name"));
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, "Brouillon de description."));
+    await submitProfile();
+
+    expect(host.querySelector("#owned-profile-name")).toHaveValue(initial.name);
+    expect(host.querySelector("#owned-profile-description")).toHaveValue("Brouillon de description.");
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Cette version ne peut pas conserver le nom actuel. Votre brouillon est conservé.");
+    expect(onSave).not.toHaveBeenCalled();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+  });
+
   it("ne confirme pas un reçu ou une relecture qui remplace une description NULL par une chaîne vide", async () => {
     const initial = { id: place, name: "Marché", description: null };
     const changed = { ...initial, name: "Nouvelle enseigne", description: "" };

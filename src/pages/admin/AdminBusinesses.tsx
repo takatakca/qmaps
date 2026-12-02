@@ -26,7 +26,13 @@ interface Claim {
   status: string;
   note: string | null;
   created_at: string;
+  updated_at: string;
 }
+
+const CLAIM_RECEIPT_FIELDS = "id,business_id,user_id,status" as const;
+
+const matchesClaim = (claim: Claim, row: Pick<Claim, "id" | "business_id" | "user_id"> | null) =>
+  row?.id === claim.id && row.business_id === claim.business_id && row.user_id === claim.user_id;
 
 const CLIENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -42,6 +48,10 @@ const AdminBusinesses = () => {
   };
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [claims, setClaims] = useState<Claim[]>([]);
+  const [claimQueue, setClaimQueue] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [activeClaim, setActiveClaim] = useState<string | null>(null);
+  const claimAction = useRef(false);
+  const [unconfirmedClaims, setUnconfirmedClaims] = useState<Record<string, boolean>>({});
   const [clientDrafts, setClientDrafts] = useState<Record<string, string>>({});
   const [linkPending, setLinkPending] = useState<Record<string, boolean>>({});
   const linkWrites = useRef(new Set<string>());
@@ -50,19 +60,43 @@ const AdminBusinesses = () => {
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const [{ data: biz }, { data: cl }] = await Promise.all([
-      supabase.from("businesses").select("id,name,city,is_active,is_claimed,owner_user_id,takatak_client_id,created_at")
-        .order("created_at", { ascending: false }).limit(100),
-      supabase.from("business_claims").select("*").eq("status", "pending").order("created_at", { ascending: false }),
-    ]);
-    setBusinesses((biz as Business[]) || []);
-    setClaims((cl as Claim[]) || []);
-    setLoading(false);
+  const loadClaims = useCallback(async () => {
+    setClaimQueue("loading");
+    try {
+      const { data, error } = await supabase.from("business_claims").select("*").eq("status", "pending")
+        .order("created_at", { ascending: false });
+      if (error || !Array.isArray(data)) throw new Error("File non confirmée");
+      setClaims(data);
+      setClaimQueue("ready");
+    } catch {
+      setClaimQueue("unavailable");
+    }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await supabase.from("businesses").select("id,name,city,is_active,is_claimed,owner_user_id,takatak_client_id,created_at")
+        .order("created_at", { ascending: false }).limit(100);
+      setBusinesses(data || []);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); void loadClaims(); }, [load, loadClaims]);
+
+  const withClaimAction = async (id: string, action: () => Promise<void>) => {
+    if (claimAction.current) return;
+    claimAction.current = true;
+    setActiveClaim(id);
+    try {
+      await action();
+    } finally {
+      claimAction.current = false;
+      setActiveClaim(null);
+    }
+  };
 
   const showVisibility = (id: string, active: boolean) => {
     setBusinesses(rows => rows.map(row => row.id === id ? { ...row, is_active: active } : row));
@@ -116,20 +150,23 @@ const AdminBusinesses = () => {
     return verified;
   });
 
-  const approveClaim = async (claim: Claim) => {
-    const { error: bizErr } = await supabase.from("businesses")
-      .update({ owner_user_id: claim.user_id, is_claimed: true })
-      .eq("id", claim.business_id);
-    if (bizErr) { toast({ title: "Erreur", description: bizErr.message, variant: "destructive" }); return; }
+  const approveClaim = (claim: Claim) => {
+    if (unconfirmedClaims[claim.id]) return;
+    return withClaimAction(claim.id, async () => {
+      const { error: bizErr } = await supabase.from("businesses")
+        .update({ owner_user_id: claim.user_id, is_claimed: true })
+        .eq("id", claim.business_id);
+      if (bizErr) { toast({ title: "Erreur", description: bizErr.message, variant: "destructive" }); return; }
 
-    const { error: clErr } = await supabase.from("business_claims")
-      .update({ status: "approved" }).eq("id", claim.id);
-    if (clErr) { toast({ title: "Erreur claim", description: clErr.message, variant: "destructive" }); return; }
+      const { error: clErr } = await supabase.from("business_claims")
+        .update({ status: "approved" }).eq("id", claim.id);
+      if (clErr) { toast({ title: "Erreur claim", description: clErr.message, variant: "destructive" }); return; }
 
-    await supabase.from("user_roles").upsert({ user_id: claim.user_id, role: "merchant" }, { onConflict: "user_id,role", ignoreDuplicates: true });
+      await supabase.from("user_roles").upsert({ user_id: claim.user_id, role: "merchant" }, { onConflict: "user_id,role", ignoreDuplicates: true });
 
-    toast({ title: "Réclamation approuvée" });
-    void load();
+      toast({ title: "Réclamation approuvée" });
+      await Promise.all([load(), loadClaims()]);
+    });
   };
 
   const showConfirmedClientLink = (id: string, clientId: string | null) => {
@@ -178,10 +215,57 @@ const AdminBusinesses = () => {
     }
   };
 
-  const rejectClaim = async (claim: Claim) => {
-    const { error } = await supabase.from("business_claims").update({ status: "rejected" }).eq("id", claim.id);
-    if (error) toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    else { toast({ title: "Réclamation rejetée" }); void load(); }
+  const removeClaim = (id: string) => setClaims(rows => rows.filter(row => row.id !== id));
+
+  const readClaim = async (claim: Claim) => {
+    try {
+      const { data, error } = await supabase.from("business_claims").select("*").eq("id", claim.id).maybeSingle();
+      if (error || !data || !matchesClaim(claim, data) || !data.updated_at) return false;
+      if (data.status === "pending") {
+        setClaims(rows => rows.map(row => row.id === claim.id ? data : row));
+      } else if (data.status === "approved" || data.status === "rejected") {
+        removeClaim(claim.id);
+        // An approval by someone else may also change the listing in the adjacent tab.
+        if (data.status === "approved") void load();
+      } else {
+        return false;
+      }
+      setUnconfirmedClaims(({ [claim.id]: _confirmed, ...rest }) => rest);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const retryClaimRead = (claim: Claim) => withClaimAction(claim.id, async () => {
+    if (!await readClaim(claim)) {
+      toast({ title: "Impossible de relire la réclamation", variant: "destructive" });
+    }
+  });
+
+  const rejectClaim = (claim: Claim) => {
+    if (claim.status !== "pending" || !claim.updated_at || unconfirmedClaims[claim.id]) return;
+    return withClaimAction(claim.id, async () => {
+      try {
+        const { data, error } = await supabase.from("business_claims").update({ status: "rejected" })
+          .eq("id", claim.id).eq("business_id", claim.business_id).eq("user_id", claim.user_id)
+          .eq("status", "pending").eq("updated_at", claim.updated_at)
+          .select(CLAIM_RECEIPT_FIELDS).maybeSingle();
+        if (error || !data || !matchesClaim(claim, data) || data.status !== "rejected") {
+          throw new Error("Rejet non confirmé");
+        }
+        removeClaim(claim.id);
+        toast({ title: "Réclamation rejetée" });
+      } catch {
+        setUnconfirmedClaims(current => ({ ...current, [claim.id]: true }));
+        toast({
+          title: "Rejet non confirmé",
+          description: "La demande est relue sans renvoyer la décision.",
+          variant: "destructive",
+        });
+        await readClaim(claim);
+      }
+    });
   };
 
   return (
@@ -189,7 +273,7 @@ const AdminBusinesses = () => {
       <Tabs value={tab} onValueChange={selectTab}>
         <TabsList>
           <TabsTrigger value="businesses">Entreprises</TabsTrigger>
-          <TabsTrigger value="claims">Réclamations ({claims.length})</TabsTrigger>
+          <TabsTrigger value="claims">Réclamations{claimQueue === "ready" ? ` (${claims.length})` : ""}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="businesses" className="space-y-3 mt-4">
@@ -236,7 +320,14 @@ const AdminBusinesses = () => {
         </TabsContent>
 
         <TabsContent value="claims" className="space-y-3 mt-4">
-          {claims.length === 0 ? (
+          {claimQueue === "loading" ? (
+            <p role="status" className="text-muted-foreground">Chargement des réclamations…</p>
+          ) : claimQueue === "unavailable" ? (
+            <Card className="space-y-2 p-4">
+              <p role="alert">Impossible de lire les réclamations.</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => void loadClaims()}>Réessayer la lecture des réclamations</Button>
+            </Card>
+          ) : claims.length === 0 ? (
             <Card className="p-8 text-center"><p className="text-muted-foreground">Aucune réclamation en attente.</p></Card>
           ) : claims.map(c => (
             <Card key={c.id} className="p-4">
@@ -244,8 +335,11 @@ const AdminBusinesses = () => {
               <p className="text-sm">Utilisateur : <span className="font-mono text-xs">{c.user_id}</span></p>
               {c.note && <p className="text-sm mt-2 p-2 bg-muted rounded">{c.note}</p>}
               <div className="flex gap-2 mt-3">
-                <Button size="sm" onClick={() => approveClaim(c)}>Approuver</Button>
-                <Button size="sm" variant="outline" onClick={() => rejectClaim(c)}>Rejeter</Button>
+                <Button size="sm" disabled={activeClaim !== null || unconfirmedClaims[c.id]} onClick={() => void approveClaim(c)}>Approuver</Button>
+                <Button size="sm" variant="outline" disabled={activeClaim !== null || unconfirmedClaims[c.id]} onClick={() => void rejectClaim(c)}>Rejeter</Button>
+                {unconfirmedClaims[c.id] && (
+                  <Button type="button" size="sm" variant="outline" disabled={activeClaim !== null} onClick={() => void retryClaimRead(c)}>Relire la réclamation</Button>
+                )}
               </div>
             </Card>
           ))}
