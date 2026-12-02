@@ -23,7 +23,7 @@ from (
 ) as doublons;
 ```
 
-S’il existe des doublons, bloquer cette mise à jour et préserver l’historique pour une réconciliation distincte. Si le résultat est zéro, appliquer la migration et le [correctif de remplacement d’abonnement](../supabase/migrations/20261201023523_guard_replaced_stripe_subscription.sql), puis déployer `create-merchant-checkout-session`, `create-merchant-billing-portal-session` et `stripe-webhook` depuis le même commit, avant d’activer la livraison Sandbox. Le frontend doit pointer sur ce projet via `VITE_SUPABASE_URL` et sa clé publique `VITE_SUPABASE_PUBLISHABLE_KEY`.
+S’il existe des doublons, bloquer cette mise à jour et préserver l’historique pour une réconciliation distincte. Si le résultat est zéro, appliquer la migration et le [correctif de remplacement d’abonnement](../supabase/migrations/20261201023523_guard_replaced_stripe_subscription.sql), puis appliquer la [migration de protection d’un état terminal confirmé](../supabase/migrations/20261202033623_guard_terminal_stripe_snapshot.sql) avant de déployer `create-merchant-checkout-session`, `create-merchant-billing-portal-session` et `stripe-webhook` depuis le même commit, avant d’activer la livraison Sandbox. Le frontend doit pointer sur ce projet via `VITE_SUPABASE_URL` et sa clé publique `VITE_SUPABASE_PUBLISHABLE_KEY`.
 
 | Variable serveur | Valeur attendue en préproduction |
 | --- | --- |
@@ -58,6 +58,8 @@ Configurer la version d’API de la destination pour correspondre à celle utili
 6. **Isolation.** Depuis une autre session marchande de test, vérifier que les données de facturation de la première fiche sont inaccessibles. En PostgreSQL jetable, les tests vérifient dans les deux sens que chaque marchand voit son propre abonnement et son reçu, jamais ceux de l’autre. Ils vérifient aussi que les rôles applicatifs ne peuvent pas créer de reçus Stripe et que les écritures manuelles autorisées restent possibles. Cette recette locale ne remplace pas le contrôle en préproduction. [Tests des droits sur les reçus](../server/test/billing-receipts.sql)
 
 Le test automatisé simule aussi une première livraison active reçue après l’annulation du même abonnement. Le webhook relit l’état actuel chez Stripe et l’abonnement reste annulé. Si cette lecture échoue, le webhook renvoie 500 sans enregistrer de reçu, pour permettre une nouvelle livraison. Une clé Sandbox restreinte doit autoriser la lecture des abonnements. Un test PostgreSQL complémentaire vérifie qu’un événement tardif d’annulation ou d’expiration de l’ancien abonnement conserve son reçu sans écraser l’abonnement de remplacement déjà suivi. Il ne prouve pas l’ordre de tous les événements distincts ni une livraison en Stripe Sandbox. [Tests du webhook](../src/test/stripeBillingHandlers.test.ts)
+
+Le test PostgreSQL couvre aussi un même abonnement dont un instantané relu avant l’annulation ou l’expiration terminale n’arrive qu’après. Le reçu tardif est conservé sans modifier l’abonnement. La migration ne déduit aucun état terminal des anciennes lignes et ne bloque pas la reprise après une pause. La signature du RPC reste identique. Un webhook déjà déployé qui envoie le statut Stripe brut peut continuer à l’appeler. Ce contrôle ne prouve pas l’ordre des autres transitions Stripe.
 
 La vérification Checkout protège un abonnement Stripe déjà enregistré dans QMAPS. Elle ne remplace pas une protection contre deux premiers Checkouts simultanés, avant que le webhook soit traité.
 

@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-stripe-terminal-snapshot | done, recette PostgreSQL et fonctions simulées | protéger un abonnement terminé d’un ancien instantané Stripe | garder le reçu et préserver la reprise de pause
+
 2026-12-02 | Codex | codex/qmaps-closure-admin-account | done, refus et reçu testés | lier la file de fermetures au compte administrateur | ne pas rejouer une décision après changement de session
 
 2026-12-02 | Codex | codex/qmaps-directory-focus-account | done, changements de session testés | vérifier le compte au retour sur les recommandations | ne pas recharger les préférences d’un compte précédent

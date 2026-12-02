@@ -249,6 +249,86 @@ reset role;
 
 set local role service_role;
 do $$
+declare
+  listing uuid := current_setting('qmaps.billing_test_listing_id')::uuid;
+  merchant uuid := current_setting('qmaps.billing_test_merchant_id')::uuid;
+  fixture jsonb := '{"plan":"pro","provider_customer_id":"cus_snapshot_fixture","current_period_end":"2027-01-01T00:00:00Z"}';
+  terminal text;
+  before_terminal text;
+  terminal_status text;
+  previous_snapshot jsonb;
+  terminal_snapshot jsonb;
+  delayed_delivery text;
+  paused_snapshot jsonb := fixture || '{"provider_subscription_id":"sub_pause_fixture","status":"canceled","raw_stripe_status":"paused"}';
+begin
+  foreach terminal in array array['canceled', 'incomplete_expired']
+  loop
+    -- Model the already-read snapshot arriving after the provider's terminal event.
+    before_terminal := case when terminal = 'canceled' then 'active' else 'incomplete' end;
+    terminal_status := case when terminal = 'canceled' then 'canceled' else 'incomplete' end;
+    previous_snapshot := fixture || jsonb_build_object('provider_subscription_id', 'sub_snapshot_' || terminal,
+      'status', before_terminal, 'raw_stripe_status', before_terminal);
+    terminal_snapshot := previous_snapshot || jsonb_build_object('status', terminal_status,
+      'raw_stripe_status', terminal, 'current_period_end', '2027-02-01T00:00:00Z');
+    if not public.qmaps_apply_stripe_billing_event('evt_seen_before_' || terminal,
+      'customer.subscription.created', listing, merchant, '{}', previous_snapshot) then
+      raise exception 'Expected the original Stripe receipt';
+    end if;
+    if not public.qmaps_apply_stripe_billing_event('evt_terminal_' || terminal,
+      'customer.subscription.updated', listing, merchant, '{}', terminal_snapshot) then
+      raise exception 'Expected the terminal Stripe receipt';
+    end if;
+    foreach delayed_delivery in array array['current_contract', 'legacy_contract']
+    loop
+      if not public.qmaps_apply_stripe_billing_event('evt_delayed_' || terminal || '_' || delayed_delivery,
+        'customer.subscription.updated', listing, merchant, '{}',
+        case when delayed_delivery = 'legacy_contract' then previous_snapshot - 'raw_stripe_status' else previous_snapshot end) then
+        raise exception 'Expected the delayed receipt without changing the confirmed subscription';
+      end if;
+      if not exists (select 1 from public.merchant_subscriptions where business_id = listing
+        and provider_subscription_id = 'sub_snapshot_' || terminal and status = terminal_status
+        and current_period_end = '2027-02-01T00:00:00Z'::timestamptz) then
+        raise exception 'Delayed same-subscription delivery overwrote confirmed % (% contract)', terminal, delayed_delivery;
+      end if;
+    end loop;
+    if (select count(*) from public.merchant_billing_events
+      where provider = 'stripe'
+        and provider_event_id in ('evt_delayed_' || terminal || '_current_contract',
+                                  'evt_delayed_' || terminal || '_legacy_contract')) <> 2 then
+      raise exception 'Expected one receipt per delayed event';
+    end if;
+    if not exists (select 1 from public.merchant_subscriptions where business_id = listing
+      and stripe_terminal_status = terminal) then
+      raise exception 'The verified terminal Stripe status was not retained';
+    end if;
+  end loop;
+
+  if not public.qmaps_apply_stripe_billing_event('evt_pause_fixture_start', 'checkout.session.completed',
+    listing, merchant, '{}', paused_snapshot || '{"status":"active","raw_stripe_status":"active"}') then
+    raise exception 'Expected the replacement receipt';
+  end if;
+  if not public.qmaps_apply_stripe_billing_event('evt_pause_fixture', 'customer.subscription.updated',
+    listing, merchant, '{}', paused_snapshot) then
+    raise exception 'Expected the pause receipt';
+  end if;
+  if not exists (select 1 from public.merchant_subscriptions where business_id = listing
+    and provider_subscription_id = 'sub_pause_fixture' and status = 'canceled' and stripe_terminal_status is null) then
+    raise exception 'A reversible Stripe pause was not stored correctly';
+  end if;
+  if not public.qmaps_apply_stripe_billing_event('evt_pause_fixture_resume', 'customer.subscription.updated',
+    listing, merchant, '{}', (paused_snapshot - 'raw_stripe_status') || '{"status":"active"}') then
+    raise exception 'Expected the legacy-compatible resumption receipt';
+  end if;
+  if not exists (select 1 from public.merchant_subscriptions where business_id = listing
+    and provider_subscription_id = 'sub_pause_fixture' and status = 'active' and stripe_terminal_status is null) then
+    raise exception 'A new subscription or pause resumption was incorrectly blocked';
+  end if;
+end;
+$$;
+reset role;
+
+set local role service_role;
+do $$
 begin
   if not public.qmaps_apply_stripe_billing_event(
     'evt_second_checkout_handoff', 'checkout.session.completed',

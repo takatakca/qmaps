@@ -167,7 +167,7 @@ Deno.serve(async (req) => {
     const subscriptionState = (sub: Stripe.Subscription, planKey: string) => ({
       plan: planKey,
       status: mapStatus(sub.status),
-      // Retain the terminal distinction without adding another stored status or column.
+      // Keep the provider's status separate from QMAPS's display state for reconciliation.
       raw_stripe_status: sub.status,
       provider_customer_id:
         typeof sub.customer === "string" ? sub.customer : sub.customer.id,
