@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-classic-guest-cancel-draft | done, deux régressions testées | garder la réservation Classic quand une demande indépendante est annulée | distinguer les deux résultats sans envoyer une autre demande
+
 2026-12-02 | Codex | codex/qmaps-classic-menu-create | done, reçu et compte vérifiés en recette | éviter les doublons quand le reçu de création du menu se perd | confirmer l’article exact, sans deuxième ajout automatique, avec la même session
 
 2026-12-02 | Codex | codex/qmaps-classic-privacy-truth | done, quatre régressions testées | retirer les commandes de confidentialité sans effet | indiquer les choix indisponibles et garder les liens réels sans changer la politique
