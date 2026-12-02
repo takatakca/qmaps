@@ -7,19 +7,21 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { Save } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
+import EditAddressModal, { type MerchantAddress } from "./info/EditAddressModal";
 
 interface Props {
   business: Tables<"businesses">;
   onSaved: () => void;
+  onAddressSaved: (address: MerchantAddress) => void;
 }
 
-const MerchantEditForm = ({ business, onSaved }: Props) => {
+const MerchantEditForm = ({ business, onSaved, onAddressSaved }: Props) => {
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState(business.name);
   const [desc, setDesc] = useState(business.description || "");
   const [phone, setPhone] = useState(business.phone || "");
-  const [address, setAddress] = useState(business.address);
+  const [editingAddress, setEditingAddress] = useState(false);
   const [hours, setHours] = useState(business.hours || "");
   const [price, setPrice] = useState(business.price_level || 1);
   const active = useRef(false);
@@ -32,7 +34,7 @@ const MerchantEditForm = ({ business, onSaved }: Props) => {
     setSaving(true);
     const { error } = await supabase
       .from("businesses")
-      .update({ name, description: desc, phone, address, hours, price_level: price })
+      .update({ name, description: desc, phone, hours, price_level: price })
       .eq("id", business.id);
 
     // A response for the previous selection must not refresh the new editor.
@@ -51,7 +53,17 @@ const MerchantEditForm = ({ business, onSaved }: Props) => {
       <div><Label>Nom</Label><Input value={name} onChange={e => setName(e.target.value)} /></div>
       <div><Label>Description</Label><Textarea value={desc} onChange={e => setDesc(e.target.value)} rows={3} /></div>
       <div><Label>Téléphone</Label><Input value={phone} onChange={e => setPhone(e.target.value)} /></div>
-      <div><Label>Adresse</Label><Input value={address} onChange={e => setAddress(e.target.value)} /></div>
+      <div className="space-y-1">
+        <p className="text-sm font-medium">Adresse</p>
+        <p className="text-sm">{business.address}{business.city ? ` · ${business.city}` : ""}</p>
+        <Button type="button" variant="outline" disabled={saving} onClick={() => setEditingAddress(true)}>
+          Modifier l’adresse
+        </Button>
+        <EditAddressModal
+          open={editingAddress} business={business} onClose={() => setEditingAddress(false)}
+          onSaved={(confirmed) => { if (active.current) onAddressSaved(confirmed); }}
+        />
+      </div>
       <div><Label>Heures</Label><Input value={hours} onChange={e => setHours(e.target.value)} placeholder="9h - 17h" /></div>
       <div>
         <Label>Niveau de prix</Label>

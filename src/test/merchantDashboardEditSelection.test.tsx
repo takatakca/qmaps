@@ -22,7 +22,10 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: (table: str
   expect(table).toBe("businesses");
   return {
     select: () => ({ eq: (key: string, user: string) => ({ order: () => fixtures.read(key, user) }) }),
-    update: (fields: unknown) => ({ eq: (key: string, id: string) => fixtures.patch(key, id, fields) }),
+    update: (fields: unknown) => ({ eq: (key: string, id: string) => {
+      const receipt = Promise.resolve(fixtures.patch(key, id, fields));
+      return Object.assign(receipt, { select: () => ({ single: () => receipt }) });
+    } }),
   };
 } } }));
 
@@ -81,8 +84,8 @@ async function changeName(text: string) {
   });
 }
 
-function patchFields({ name, description, phone, address, hours, price_level }: typeof second) {
-  return { name, description, phone, address, hours, price_level };
+function patchFields({ name, description, phone, hours, price_level }: typeof second) {
+  return { name, description, phone, hours, price_level };
 }
 
 describe("editing the selected merchant listing", () => {
@@ -91,10 +94,61 @@ describe("editing the selected merchant listing", () => {
     await changeName("Brouillon Alpha non enregistré");
     await switchToSecond();
     const shown = formValues();
+    expect(host).toHaveTextContent(second.address);
+    expect(host).not.toHaveTextContent(first.address);
     await act(async () => save()!.click());
-    expect(shown).toEqual([second.name, second.description, second.phone, second.address, second.hours]);
+    expect(shown).toEqual([second.name, second.description, second.phone, second.hours]);
     expect(fixtures.patch).toHaveBeenCalledExactlyOnceWith("id", second.id, patchFields(second));
     expect(fixtures.read).toHaveBeenCalledWith("owner_user_id", "qa-merchant");
+  });
+
+  it.each([
+    { change: "déménagement", street: "50 rue Nouvelle", unit: "", address: "50 rue Nouvelle", moved: true },
+    { change: "adresse équivalente avec local", street: "47  RUE Bravo ", unit: "Local 200", address: "47 RUE Bravo, Local 200", moved: false },
+  ])("utilise l’éditeur d’adresse exact pour $change sans écraser la saisie générale", async ({ street, unit, address, moved }) => {
+    const stored = { ...second, region: "QC", postal_code: "H7A 1B2", latitude: 45.54 as number | null, longitude: -73.68 as number | null };
+    fixtures.read.mockResolvedValue({ data: [first, stored], error: null });
+    fixtures.patch.mockImplementation((column: string, id: string, fields: Partial<typeof stored>) => {
+      expect([column, id]).toEqual(["id", second.id]);
+      Object.assign(stored, fields);
+      const { address, city, region, postal_code, latitude, longitude } = stored;
+      return { data: { id, address, city, region, postal_code, latitude, longitude }, error: null };
+    });
+
+    await open();
+    await switchToSecond();
+    await changeName("Brouillon boutique Bravo");
+    const edit = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Modifier l’adresse")!;
+    await act(async () => edit.click());
+    expect(fixtures.patch).not.toHaveBeenCalled();
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    expect(dialog).toHaveTextContent("Adresse de l'entreprise");
+    const inputs = dialog.querySelectorAll("input");
+    expect(inputs[0]).toHaveValue(second.address);
+    for (const [input, value] of [[inputs[0], street], [inputs[1], unit]] as const) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    const pinNotice = "L’ancien repère sera retiré de la carte.";
+    if (moved) expect(dialog).toHaveTextContent(pinNotice);
+    else expect(dialog).not.toHaveTextContent(pinNotice);
+    expect(fixtures.patch).not.toHaveBeenCalled();
+    const submit = [...dialog.querySelectorAll("button")].find(button => button.textContent?.trim() === "Sauvegarder")!;
+    await act(async () => submit.click());
+    expect(fixtures.patch).toHaveBeenCalledExactlyOnceWith("id", second.id, {
+      address, city: second.city, region: "QC", postal_code: "H7A 1B2", ...(moved ? { latitude: null, longitude: null } : {}),
+    });
+    expect(stored).toMatchObject({ address, latitude: moved ? null : 45.54, longitude: moved ? null : -73.68 });
+    expect(fixtures.read).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(host).toHaveTextContent(address);
+    expect(nameField()).toHaveValue("Brouillon boutique Bravo");
+
+    await act(async () => save()!.click());
+    expect(fixtures.patch).toHaveBeenLastCalledWith("id", second.id, patchFields({ ...second, name: "Brouillon boutique Bravo" }));
+    expect(stored.address).toBe(address);
   });
 
   it("does not let a late save for Alpha reload or clear the new draft for Bravo", async () => {
