@@ -6,6 +6,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { resolveCheckoutReturnOrigin } from "../../supabase/functions/_shared/checkout-return-origin";
 import { stripePortalCustomerId } from "../../supabase/functions/_shared/stripe-portal-customer";
+import { stripeKeyMode, stripeModeMismatch } from "../../supabase/functions/_shared/stripe-key-mode";
 
 type Handler = (request: Request) => Promise<Response>;
 type StripeRoute =
@@ -141,6 +142,7 @@ function loadHandler(
       }
       if (specifier === "../_shared/checkout-return-origin.ts") return { resolveCheckoutReturnOrigin };
       if (specifier === "../_shared/stripe-portal-customer.ts") return { stripePortalCustomerId };
+      if (specifier === "../_shared/stripe-key-mode.ts") return { stripeKeyMode, stripeModeMismatch };
       throw new Error("Unexpected dependency " + specifier);
     },
   }, { filename: route + "/index.ts" });
@@ -265,7 +267,7 @@ describe.each([
   "create-merchant-billing-portal-session",
 ] as const)("%s browser return origin", route => {
   const origin = "https://local-qmaps-preproduction.test.invalid";
-  async function run(configured: boolean) {
+  async function run(configured: boolean, suppliedOrigin: string | null = origin, overrides: Record<string, string> = {}) {
     const from = vi.fn((table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({
       data: table === "businesses" ? { id: businessId, owner_user_id: userId } : {
         user_id: userId, provider: "stripe", provider_subscription_id: "sub_local_origin_fixture", provider_customer_id: "cus_local_origin_fixture",
@@ -284,10 +286,11 @@ describe.each([
       checkout: { sessions: { create } },
       billingPortal: { sessions: { create } },
       subscriptions: { retrieve },
-    }, configured ? { QMAPS_ALLOWED_RETURN_ORIGINS: origin } : {});
+    }, { ...(configured ? { QMAPS_ALLOWED_RETURN_ORIGINS: origin } : {}), ...overrides });
     const reply = await handler(new Request(origin + "/" + route, {
       method: "POST",
-      headers: { Authorization: "Bearer local-origin-session", "Content-Type": "application/json", origin },
+      headers: { Authorization: "Bearer local-origin-session", "Content-Type": "application/json",
+        ...(suppliedOrigin === null ? {} : { origin: suppliedOrigin }) },
       body: JSON.stringify({ business_id: businessId, plan: "pro" }),
     }));
     return { reply, from, retrieve, create };
@@ -317,6 +320,60 @@ describe.each([
       expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(destinations));
     }
   });
+
+  it.each([null, "https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"])(
+    "refuses a production or missing return origin (%s) on an explicitly isolated Sandbox",
+    async suppliedOrigin => {
+      const { reply, retrieve, create } = await run(true, suppliedOrigin, {
+        QMAPS_STRIPE_SANDBOX_ONLY: "true", STRIPE_SECRET_KEY: "sk_test_synthetic_fixture",
+        QMAPS_ALLOWED_RETURN_ORIGINS: origin + ", https://qmaps.ca, https://www.qmaps.ca, https://qmaps.takatak.ca",
+      });
+      expect(reply.status).toBe(400);
+      expect(await reply.json()).toMatchObject({ error: "return_origin_not_allowed" });
+      expect(retrieve).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("allows the exact isolated HTTPS origin with a restricted Sandbox credential", async () => {
+    const { reply, create } = await run(true, origin, {
+      QMAPS_STRIPE_SANDBOX_ONLY: "true", STRIPE_SECRET_KEY: "rk_test_synthetic_fixture",
+    });
+    expect(reply.status).toBe(200);
+    expect(create).toHaveBeenCalledOnce();
+  });
+
+  it.each(["sk_live_synthetic_fixture", "synthetic-unclassified-key"])(
+    "returns a mode error before opening a session on an isolated Sandbox with %s",
+    async key => {
+      const { reply, retrieve, create } = await run(true, origin, {
+        QMAPS_STRIPE_SANDBOX_ONLY: "true", STRIPE_SECRET_KEY: key,
+      });
+      expect(reply.status).toBe(503);
+      expect(await reply.json()).toMatchObject({ error: "provider_mode_mismatch" });
+      expect(retrieve).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps provider-less isolated fixtures unavailable without an error about origin or mode", async () => {
+    const { reply, create } = await run(true, origin, {
+      QMAPS_STRIPE_SANDBOX_ONLY: "true", STRIPE_SECRET_KEY: "",
+    });
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toMatchObject({ error: "provider_not_configured" });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each(["sk_live_synthetic_fixture", "sk_test_synthetic_fixture"])(
+    "preserves the legacy return fallback without explicit Sandbox isolation (%s)", async key => {
+      const { reply, create } = await run(false, null, { STRIPE_SECRET_KEY: key });
+      expect(reply.status).toBe(200);
+      expect(create.mock.calls[0][0]).toMatchObject(route === "create-merchant-checkout-session"
+        ? { success_url: "https://qmaps.ca/merchant/billing?checkout=success" }
+        : { return_url: "https://qmaps.ca/merchant/billing" });
+    },
+  );
 });
 
 const recordedStripeSubscription = {
@@ -875,6 +932,42 @@ function webhookFixture(
 }
 
 describe("Stripe webhook acknowledgement", () => {
+  it.each([[false, 200], [true, 503]] as const)(
+    "requires a matching signed test event when Sandbox isolation is explicit (livemode %s)",
+    async (livemode, status) => {
+      const { deliver, lookup, retrieve, rpc } = webhookFixture(undefined, false, {
+        QMAPS_STRIPE_SANDBOX_ONLY: "true", STRIPE_SECRET_KEY: "rk_test_synthetic_fixture",
+      });
+      const response = await deliver("checkout.session.completed", checkoutSession, "evt_sandbox_signed_fixture", livemode);
+      expect(response.status).toBe(status);
+      if (livemode) {
+        expect(lookup).not.toHaveBeenCalled();
+        expect(retrieve).not.toHaveBeenCalled();
+        expect(rpc).not.toHaveBeenCalled();
+      } else {
+        expect(retrieve).toHaveBeenCalledExactlyOnceWith("sub_mock");
+        expect(rpc).toHaveBeenCalledExactlyOnceWith("qmaps_apply_stripe_billing_event",
+          expect.objectContaining({ p_event_id: "evt_sandbox_signed_fixture" }));
+      }
+    },
+  );
+
+  it.each([
+    ["sk_live_synthetic_fixture", true], ["synthetic-unclassified-key", false],
+  ] as const)("rejects a non-test credential on an explicitly isolated webhook before checking receipts (%s)",
+    async (key, livemode) => {
+      const { deliver, lookup, retrieve, rpc } = webhookFixture(undefined, false, {
+        QMAPS_STRIPE_SANDBOX_ONLY: "true", STRIPE_SECRET_KEY: key,
+      });
+      const response = await deliver("checkout.session.completed", checkoutSession, "evt_sandbox_mode_fixture", livemode);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: "provider_mode_mismatch" });
+      expect(lookup).not.toHaveBeenCalled();
+      expect(retrieve).not.toHaveBeenCalled();
+      expect(rpc).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["lookup", "transaction"] as const)(
     "returns a retryable response after a %s failure",
     async (failure) => {

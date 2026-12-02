@@ -2,6 +2,7 @@
 // Persist a Stripe receipt and any subscription change in one database transaction.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import Stripe from "https://esm.sh/stripe@16.12.0?target=deno";
+import { stripeKeyMode, stripeModeMismatch } from "../_shared/stripe-key-mode.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -109,6 +110,11 @@ Deno.serve(async (req) => {
     );
   }
 
+  const keyMode = stripeKeyMode(stripeKey);
+  if (Deno.env.get("QMAPS_STRIPE_SANDBOX_ONLY") === "true" && keyMode !== "test") {
+    return stripeModeMismatch(corsHeaders);
+  }
+
   const sig = req.headers.get("stripe-signature");
   if (!sig) {
     return new Response("Missing signature", { status: 400, headers: corsHeaders });
@@ -127,13 +133,9 @@ Deno.serve(async (req) => {
 
   // Invoice receipts and deletions may not make a Stripe API request, so
   // verify that a signed event agrees with the configured key's known mode.
-  const keyMode = /^(?:sk|rk)_(test|live)_/.exec(stripeKey)?.[1];
   if (keyMode && event.livemode !== (keyMode === "live")) {
     console.warn("Stripe webhook event mode does not match the configured API key");
-    return new Response(JSON.stringify({ error: "provider_mode_mismatch" }), {
-      status: 503,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return stripeModeMismatch(corsHeaders);
   }
 
   try {
