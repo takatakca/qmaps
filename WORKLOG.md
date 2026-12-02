@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-classic-privacy-truth | done, quatre régressions testées | retirer les commandes de confidentialité sans effet | indiquer les choix indisponibles et garder les liens réels sans changer la politique
+
 2026-12-02 | Codex | codex/qmaps-classic-business-mail-receipt | done, huit cas de messagerie testés | garder le brouillon suivant et lier les requêtes au compte et au fil actifs | relire seulement l’envoi exact du même auteur avant un autre envoi volontaire
 
 2026-12-02 | Codex | codex/qmaps-classic-amenities-receipt | done, quatre régressions testées | conserver le brouillon des commodités après une réponse incertaine | relire la fiche du propriétaire et ne jamais rejouer la sauvegarde automatiquement
