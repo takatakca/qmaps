@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -11,59 +12,33 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
-const Profile = () => {
-  const { user, loading, signOut } = useAuth();
+function ProfileAccount({ accountId, signOut }: { accountId: string; signOut: () => Promise<void> }) {
   const navigate = useNavigate();
-  const [profile, setProfile] = useState<{ display_name: string | null; email: string | null } | null>(null);
-  const [stats, setStats] = useState({ reviews: 0, bookmarks: 0, photos: 0 });
   const [impactTab, setImpactTab] = useState<"reviews" | "photos">("reviews");
-
-  useEffect(() => {
-    if (!user) return;
-    supabase.from("profiles").select("display_name").eq("id", user.id).maybeSingle().then(({ data }) => {
-      // Email comes from the authenticated session, not from the publicly-readable profile row.
-      setProfile({ display_name: data?.display_name ?? null, email: user.email ?? null });
-    });
-    supabase.from("reviews").select("id", { count: "exact", head: true }).eq("user_id", user.id).then(({ count }) => setStats(s => ({ ...s, reviews: count || 0 })));
-    supabase.from("bookmarks").select("id", { count: "exact", head: true }).eq("user_id", user.id).then(({ count }) => setStats(s => ({ ...s, bookmarks: count || 0 })));
-  }, [user]);
-
-  if (loading) return (
-    <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
-      <div className="px-4 pt-8 space-y-4">
-        <div className="flex flex-col items-center gap-3">
-          <Skeleton className="w-20 h-20 rounded-full" />
-          <Skeleton className="h-6 w-40" />
-          <Skeleton className="h-4 w-32" />
-        </div>
-        <div className="flex justify-around">
-          {[1,2,3,4].map(i => <Skeleton key={i} className="w-16 h-16 rounded-xl" />)}
-        </div>
-      </div>
-      <BottomNav />
-    </div>
-  );
-
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
-        <div className="px-4 pt-12 text-center">
-          <div className="w-20 h-20 rounded-full bg-muted flex items-center justify-center mx-auto mb-4">
-            <User size={36} className="text-muted-foreground" />
-          </div>
-          <h1 className="font-heading text-xl font-bold text-foreground mb-2">Connectez-vous</h1>
-          <p className="text-sm text-muted-foreground mb-6">Accédez à vos avis, collections et plus</p>
-          <div className="flex flex-col gap-3 items-center">
-            <Button onClick={() => navigate("/auth")} className="rounded-full gap-2 w-56"><LogIn size={16} /> Se connecter (Client)</Button>
-            <Button onClick={() => navigate("/auth?role=merchant")} variant="outline" className="rounded-full gap-2 w-56"><Store size={16} /> Espace Professionnel</Button>
-          </div>
-        </div>
-        <BottomNav />
-      </div>
-    );
-  }
-
-  const displayName = profile?.display_name || "Utilisateur";
+  const profile = useQuery({
+    queryKey: ["classic-profile-name", accountId],
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.from("profiles").select("id,display_name")
+        .eq("id", accountId).abortSignal(signal).maybeSingle();
+      if (error || (data && data.id !== accountId)) throw new Error("Profil non confirmé");
+      return data?.display_name ?? null;
+    },
+  });
+  const reviews = useQuery({
+    queryKey: ["classic-profile-review-count", accountId],
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const { count, error } = await supabase.from("reviews").select("id", { count: "exact", head: true })
+        .eq("user_id", accountId).abortSignal(signal);
+      if (error || count === null || !Number.isSafeInteger(count) || count < 0) throw new Error("Compteur non confirmé");
+      return count;
+    },
+  });
+  const displayName = profile.isSuccess && profile.data ? profile.data : "Utilisateur";
+  const reviewCount = reviews.isSuccess ? reviews.data : "—";
 
   const actionButtons = [
     { icon: Star, label: "Ajouter\nun avis", action: () => navigate("/add-review") },
@@ -72,7 +47,7 @@ const Profile = () => {
   ];
 
   const contributionItems = [
-    { label: "Avis", count: stats.reviews, icon: Star, path: "/my-reviews" },
+    { label: "Avis", count: reviewCount, icon: Star, path: "/my-reviews" },
     { label: "Commerces ajoutés", count: 0, icon: Store, path: "/added-businesses" },
   ];
 
@@ -115,10 +90,27 @@ const Profile = () => {
         <p className="text-sm text-muted-foreground mt-0.5">Montréal, QC, Canada</p>
         <div className="flex items-center gap-4 mt-1.5 text-xs text-muted-foreground">
           <span className="flex items-center gap-1"><User size={12} /> 0</span>
-          <span className="flex items-center gap-1"><Star size={12} /> {stats.reviews}</span>
-          <span className="flex items-center gap-1"><ImageIcon size={12} /> {stats.photos}</span>
+          <span className="flex items-center gap-1"><Star size={12} /> {reviewCount}</span>
+          <span className="flex items-center gap-1"><ImageIcon size={12} /> 0</span>
         </div>
       </div>
+
+      {profile.isError && (
+        <div className="space-y-1 px-4 pb-4">
+          <p role="alert" className="text-sm">Impossible de lire votre profil.</p>
+          <Button type="button" variant="outline" disabled={profile.isFetching} onClick={() => void profile.refetch()}>
+            Relire mon profil
+          </Button>
+        </div>
+      )}
+      {reviews.isError && (
+        <div className="space-y-1 px-4 pb-4">
+          <p role="alert" className="text-sm">Impossible de lire le nombre d’avis.</p>
+          <Button type="button" variant="outline" disabled={reviews.isFetching} onClick={() => void reviews.refetch()}>
+            Relire le nombre d’avis
+          </Button>
+        </div>
+      )}
 
       {/* Action buttons */}
       <div className="flex justify-around px-6 pb-4">
@@ -165,7 +157,7 @@ const Profile = () => {
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-muted rounded-xl p-4">
             <p className="text-xs text-muted-foreground">réactions totales</p>
-            <p className="text-2xl font-bold text-foreground mt-1">{stats.reviews}</p>
+            <p className="text-2xl font-bold text-foreground mt-1">{reviewCount}</p>
           </div>
           <div className="bg-muted rounded-xl p-4">
             <p className="text-xs text-muted-foreground">vues 90 derniers jours</p>
@@ -268,6 +260,48 @@ const Profile = () => {
       <BottomNav />
     </div>
   );
+}
+
+const Profile = () => {
+  const { user, loading, signOut } = useAuth();
+  const navigate = useNavigate();
+
+  if (loading) return (
+    <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
+      <div className="px-4 pt-8 space-y-4">
+        <div className="flex flex-col items-center gap-3">
+          <Skeleton className="w-20 h-20 rounded-full" />
+          <Skeleton className="h-6 w-40" />
+          <Skeleton className="h-4 w-32" />
+        </div>
+        <div className="flex justify-around">
+          {[1,2,3,4].map(i => <Skeleton key={i} className="w-16 h-16 rounded-xl" />)}
+        </div>
+      </div>
+      <BottomNav />
+    </div>
+  );
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
+        <div className="px-4 pt-12 text-center">
+          <div className="w-20 h-20 rounded-full bg-muted flex items-center justify-center mx-auto mb-4">
+            <User size={36} className="text-muted-foreground" />
+          </div>
+          <h1 className="font-heading text-xl font-bold text-foreground mb-2">Connectez-vous</h1>
+          <p className="text-sm text-muted-foreground mb-6">Accédez à vos avis, collections et plus</p>
+          <div className="flex flex-col gap-3 items-center">
+            <Button onClick={() => navigate("/auth")} className="rounded-full gap-2 w-56"><LogIn size={16} /> Se connecter (Client)</Button>
+            <Button onClick={() => navigate("/auth?role=merchant")} variant="outline" className="rounded-full gap-2 w-56"><Store size={16} /> Espace Professionnel</Button>
+          </div>
+        </div>
+        <BottomNav />
+      </div>
+    );
+  }
+
+  return <ProfileAccount key={user.id} accountId={user.id} signOut={signOut} />;
 };
 
 export default Profile;

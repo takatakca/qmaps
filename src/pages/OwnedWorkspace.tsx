@@ -786,6 +786,16 @@ function ManagedMarketplace({ user, placeId }: { user: QmapsUser; placeId: strin
   return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry />;
 }
 
+async function readBrowserAccount(): Promise<QmapsUser> {
+  const current = await ownedApi<QmapsUser>("me");
+  if (!current || typeof current.id !== "string" || !current.id ||
+      typeof current.handle !== "string" || !Array.isArray(current.roles) ||
+      current.roles.some(role => typeof role !== "string")) {
+    throw new Error("Impossible de vérifier la session.");
+  }
+  return current;
+}
+
 export default function OwnedWorkspace() {
   const cache = useQueryClient();
   const { pathname, search } = useLocation();
@@ -813,17 +823,29 @@ export default function OwnedWorkspace() {
     [error, setError] = useState("");
   const [claimDraftOwner, setClaimDraftOwner] = useState<string | null>(null);
   const [recoveryEntry, setRecoveryEntry] = useState<typeof loginEntryMode | null>(null);
+  const logoutInFlight = useRef(false);
   const holdingRecovery = recoveryEntry === loginEntryMode;
   // Back/Forward may deliberately switch the login entry and remount its form.
   useEffect(() => { setRecoveryEntry(null); }, [loginEntryMode]);
+  const setBrowserAccount = useCallback((current: QmapsUser) => {
+    cache.setQueryData(["qmaps-bookmark-account"], current.id);
+    setClaimDraftOwner(current.id);
+    setUser(current);
+  }, [cache]);
+  const clearBrowserAccount = (accountId: string) => {
+    cache.setQueryData(["qmaps-bookmark-account"], null);
+    cache.removeQueries({ queryKey: ["qmaps-public-bookmarks"] });
+    cache.removeQueries({ queryKey: ["qmaps-owned-places", accountId] });
+    cache.removeQueries({ queryKey: directoryPreferenceKey });
+    cache.removeQueries({ queryKey: directoryCandidateKey });
+    setClaimDraftOwner(null);
+    setUser(null);
+  };
   const refresh = useCallback(async () => {
     setReady(false);
     setError("");
     try {
-      const current = await ownedApi<QmapsUser>("me");
-      cache.setQueryData(["qmaps-bookmark-account"], current.id);
-      setClaimDraftOwner(current.id);
-      setUser(current);
+      setBrowserAccount(await readBrowserAccount());
     } catch (e) {
       setUser(null);
       if (e instanceof QmapsRequestError && e.status === 401) cache.setQueryData(["qmaps-bookmark-account"], null);
@@ -832,22 +854,39 @@ export default function OwnedWorkspace() {
     } finally {
       setReady(true);
     }
-  }, [cache]);
+  }, [cache, setBrowserAccount]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
   async function signOut() {
+    if (!user || !ready || logoutInFlight.current) return;
+    const signedInAccount = user.id;
+    logoutInFlight.current = true;
+    setReady(false);
+    setError("");
     try {
-      await ownedApi("accounts/logout", "POST");
-      cache.setQueryData(["qmaps-bookmark-account"], null);
-      cache.removeQueries({ queryKey: ["qmaps-public-bookmarks"] });
-      cache.removeQueries({ queryKey: directoryPreferenceKey });
-      cache.removeQueries({ queryKey: directoryCandidateKey });
-      setClaimDraftOwner(null);
-      setUser(null);
-      setError("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Déconnexion impossible");
+      // A 204 has no body. An unrelated success response is not a receipt.
+      const receipt = await ownedApi<unknown>("accounts/logout", "POST");
+      if (receipt !== undefined) throw new Error("Déconnexion non confirmée.");
+      clearBrowserAccount(signedInAccount);
+    } catch {
+      // The cookie may already be gone. Do not replay the POST or keep
+      // displaying the previous account while its session is uncertain.
+      clearBrowserAccount(signedInAccount);
+      try {
+        const current = await readBrowserAccount();
+        setBrowserAccount(current);
+        if (current.id === signedInAccount) {
+          setError("Déconnexion non confirmée. La session est encore active.");
+        }
+      } catch (e) {
+        if (!(e instanceof QmapsRequestError && e.status === 401 && e.message === "Connexion requise")) {
+          setError("Déconnexion non confirmée. Impossible de vérifier la session.");
+        }
+      }
+    } finally {
+      logoutInFlight.current = false;
+      setReady(true);
     }
   }
   return (
@@ -882,7 +921,7 @@ export default function OwnedWorkspace() {
                   </Link>
                 )}
                 {user && (
-                  <button onClick={() => void signOut()}>Se déconnecter</button>
+                  <button disabled={!ready} onClick={() => void signOut()}>Se déconnecter</button>
                 )}
               </nav>
             </>

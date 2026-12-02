@@ -37,6 +37,7 @@ type DecisionReceipt = {
 };
 
 const emptyClaimContact: ClaimContact = { contactName: "", email: "", message: "" };
+const countCharacters = (text: string) => Array.from(text).length;
 const sameClaimContact = (a: ClaimContact, b: ClaimContact) =>
   a.contactName === b.contactName.trim() && a.email === b.email.trim() && a.message === b.message.trim();
 
@@ -246,7 +247,8 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     const contactName = String(data.get("contactName") ?? "").trim();
     const email = String(data.get("email") ?? "").trim();
     const message = String(data.get("message") ?? "").trim();
-    if (!contactName || contactName.length > 120 || !email || email.length > 254 || message.length < 12 || message.length > 1000) {
+    const messageLength = countCharacters(message);
+    if (!contactName || countCharacters(contactName) > 120 || !email || countCharacters(email) > 254 || messageLength < 12 || messageLength > 1000) {
       patch({ error: "Vérifiez le nom, le courriel et le message (de 12 à 1 000 caractères)." });
       return;
     }
@@ -344,11 +346,12 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
           : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>}
         {showForm && <form className="space-y-3" aria-busy={locked} onSubmit={submit}>
           <p>Expliquez votre lien avec le commerce. L’accès n’est accordé qu’après vérification par QMAPS.</p>
-          <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" value={draft.contactName} onChange={event => updateContact("contactName", event.target.value)} autoComplete="name" required maxLength={120} disabled={locked} /></div>
-          <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" value={draft.email} onChange={event => updateContact("email", event.target.value)} autoComplete="email" required maxLength={254} disabled={locked} /></div>
+          {/* HTML maxlength counts UTF-16 units. The submit check enforces the API's character limits. */}
+          <div><Label htmlFor="claim-contact-name">Votre nom</Label><Input id="claim-contact-name" name="contactName" value={draft.contactName} onChange={event => updateContact("contactName", event.target.value)} autoComplete="name" required maxLength={2 * 120} disabled={locked} /></div>
+          <div><Label htmlFor="claim-email">Votre courriel de contact</Label><Input id="claim-email" name="email" type="email" value={draft.email} onChange={event => updateContact("email", event.target.value)} autoComplete="email" required maxLength={2 * 254} disabled={locked} /></div>
           <div>
             <Label htmlFor="claim-message">Votre lien avec le commerce</Label>
-            <Textarea id="claim-message" name="message" value={draft.message} onChange={event => updateContact("message", event.target.value)} required minLength={12} maxLength={1000} aria-describedby="claim-message-help" disabled={locked} />
+            <Textarea id="claim-message" name="message" value={draft.message} onChange={event => updateContact("message", event.target.value)} required minLength={12} maxLength={2 * 1000} aria-describedby="claim-message-help" disabled={locked} />
             <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
           </div>
           {error && <p role="alert">{error}</p>}

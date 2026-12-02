@@ -93,11 +93,13 @@ async function body(req, limit = 16384) {
     throw new ApiError(400, "Objet requis");
   return obj;
 }
-function field(data, name, maximum) {
+const codePointLength = (value) => Array.from(value).length;
+function field(data, name, maximum, measure = (value) => value.length) {
   const x = data[name];
-  if (typeof x !== "string" || !x.trim() || x.trim().length > maximum)
+  const clean = typeof x === "string" ? x.trim() : "";
+  if (!clean || measure(clean) > maximum)
     throw new ApiError(400, "Champ invalide: " + name);
-  return x.trim();
+  return clean;
 }
 function requireUser(id) {
   if (!id) throw new ApiError(401, "Connexion requise");
@@ -652,7 +654,7 @@ async function route(req, res) {
     }
     const { expected } = data;
     const descriptionOnly = expected !== undefined && !Object.hasOwn(data, "name");
-    const name = descriptionOnly ? null : field(data, "name", 512);
+    const name = descriptionOnly ? null : field(data, "name", 512, codePointLength);
     if (name !== null && /\p{Cc}/u.test(name)) throw new ApiError(400, "Profil du commerce invalide");
     let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
     if (expected !== undefined) {
@@ -672,7 +674,7 @@ async function route(req, res) {
     const keepDescription = expected !== undefined && data.description === expected.description;
     const description = keepDescription ? data.description :
       typeof data.description === "string" ? data.description.trim() : null;
-    if (!keepDescription && (description === null || description.length > 2000 || description.includes("\0"))) {
+    if (!keepDescription && (description === null || codePointLength(description) > 2000 || description.includes("\0"))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const values = descriptionOnly ? [profileRoute[1], description] : [profileRoute[1], name, description];

@@ -1,4 +1,5 @@
 import { act, type ComponentProps } from "react";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,9 +23,11 @@ vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fixture.user, loadin
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
-    from: (table: string) => ({ select: () => ({ eq: () => table === "profiles"
-      ? { maybeSingle: async () => ({ data: { display_name: "Profil de recette" }, error: null }) }
-      : Promise.resolve({ count: 0, error: null }) }) }),
+    from: (table: string) => ({ select: () => ({ eq: (_column: string, accountId: string) => ({
+      abortSignal: () => table === "profiles"
+        ? { maybeSingle: async () => ({ data: { id: accountId, display_name: "Profil de recette" }, error: null }) }
+        : Promise.resolve({ count: 0, error: null }),
+    }) }) }),
   },
 }));
 
@@ -33,6 +36,7 @@ const qrTitle = "Code QR vers l’accueil de QMAPS";
 const privateQuery = "?account=qa-private-id&handle=qa-private-handle";
 let host: HTMLDivElement;
 let root: Root;
+let queryClient: QueryClient;
 let previousPath: string;
 let clipboard: PropertyDescriptor | undefined;
 
@@ -48,10 +52,14 @@ beforeEach(() => {
   previousPath = location.pathname + location.search + location.hash;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => act(callback));
 });
 
 afterEach(() => {
   act(() => root.unmount());
+  queryClient.clear();
+  notifyManager.setNotifyFunction(callback => callback());
   host.remove();
   if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
   else Reflect.deleteProperty(navigator, "clipboard");
@@ -62,12 +70,14 @@ afterEach(() => {
 async function mount(path = "/qr-code" + privateQuery) {
   history.replaceState(null, "", path);
   await act(async () => root.render(
-    <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-      <Routes>
-        <Route path="/qr-code" element={<QRCode />} />
-        <Route path="/profile" element={<Profile />} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route path="/qr-code" element={<QRCode />} />
+          <Route path="/profile" element={<Profile />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   ));
 }
 
@@ -106,7 +116,7 @@ describe("public QMAPS sharing", () => {
 
   it("connects the Classic profile to the same public QR without forwarding profile query values", async () => {
     await mount("/profile" + privateQuery);
-    expect(host.querySelector("h1")).toHaveTextContent("Profil de recette");
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Profil de recette"));
     const share = link("Partager QMAPS");
     expect(share).toHaveAttribute("href", "/qr-code");
     await act(async () => share!.click());
