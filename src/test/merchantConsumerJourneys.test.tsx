@@ -28,6 +28,8 @@ let stored: BusinessContent[];
 let refuse: boolean;
 let failList: boolean;
 let failListAfterWrite: boolean;
+let patchOutcome: "lost" | "refused" | "not-applied" | null;
+let failExactRead: boolean;
 let activeBusiness: boolean;
 let replaceReceipt: ((row: BusinessContent) => unknown) | undefined;
 const button = (label: string) =>
@@ -47,6 +49,8 @@ beforeEach(() => {
   refuse = false;
   failList = false;
   failListAfterWrite = false;
+  patchOutcome = null;
+  failExactRead = false;
   activeBusiness = true;
   replaceReceipt = undefined;
   db.fetch
@@ -75,13 +79,18 @@ beforeEach(() => {
           && "eq." + row.business_id === url.searchParams.get("business_id")
           && "eq." + row.kind === url.searchParams.get("kind"));
         if (index < 0) return json({ code: "PGRST116", message: "No matching content" }, 406);
-        stored[index] = { ...stored[index], ...JSON.parse(String(init.body)) };
+        if (patchOutcome === "refused") return json({ code: "42501", message: "Denied" }, 403);
+        if (patchOutcome !== "not-applied") stored[index] = { ...stored[index], ...JSON.parse(String(init.body)) };
+        if (patchOutcome) return json({ message: "Service temporairement indisponible" }, 503);
         return json(stored[index]);
       }
+      if (failExactRead && url.searchParams.has("id")) return json({ message: "Service temporairement indisponible" }, 503);
       if (failList) return json({ message: "Service temporairement indisponible" }, 503);
       const rows = stored.filter(
         (r) =>
           "eq." + r.kind === url.searchParams.get("kind") &&
+          (!url.searchParams.has("id") || "eq." + r.id === url.searchParams.get("id")) &&
+          (!url.searchParams.has("business_id") || "eq." + r.business_id === url.searchParams.get("business_id")) &&
           (!url.searchParams.has("is_published") || (r.is_published && activeBusiness)),
       );
       return json(rows);
@@ -224,6 +233,62 @@ it("updates the exact existing shop button and confirms its new public destinati
   expect(params.get("id")).toBe("eq.bouton-de-recette");
   expect(params.get("kind")).toBe("eq.action");
   expect(params.get("select")).toBe("id,business_id,kind,title,body,link_url,is_published");
+});
+
+const updatedDestination = "https://example.ca/nouveau-menu";
+async function editExistingAction() {
+  stored.push({
+    id: "bouton-de-recette", business_id: "shop", kind: "action", title: "Voir le menu",
+    body: "", link_url: "https://example.ca/menu", is_published: true, created_at: "2026-11-21T00:00:00Z",
+  });
+  await render(<MerchantContentEditor kind="action" />);
+  await vi.waitFor(() => expect(button("Modifier")).toBeEnabled());
+  await click(button("Modifier")!);
+  await input(host.querySelector('input[type="url"]')!, updatedDestination);
+}
+const writes = () => db.fetch.mock.calls.filter(([, options]) => options.method !== "GET");
+const exactReads = () => db.fetch.mock.calls.filter(([raw, options]) => options.method === "GET" &&
+  new URL(raw).searchParams.has("id")).map(([raw]) => new URL(raw).searchParams);
+
+it("confirme un bouton déjà enregistré après perte du reçu PATCH sans rejouer l’écriture", async () => {
+  await editExistingAction();
+  patchOutcome = "lost";
+  await click(button("Enregistrer")!);
+  expect(stored[0].link_url).toBe(updatedDestination);
+  await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent("Publication enregistrée."));
+  expect(writes()).toHaveLength(1);
+  expect(exactReads()).toHaveLength(1);
+  expect(Object.fromEntries(exactReads()[0])).toEqual({
+    id: "eq.bouton-de-recette", business_id: "eq.shop", kind: "eq.action",
+    select: "id,business_id,kind,title,body,link_url,is_published",
+  });
+});
+
+it("garde le bouton et sa saisie verrouillés si la relecture du reçu échoue, puis relit sans réécrire", async () => {
+  await editExistingAction();
+  patchOutcome = "lost";
+  failExactRead = true;
+  await click(button("Enregistrer")!);
+  expect(host.querySelector('input[type="url"]')).toHaveValue(updatedDestination);
+  expect(button("Enregistrer")).toBeDisabled();
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(writes()).toHaveLength(1);
+  failExactRead = false;
+  await click(button("Relire le bouton")!);
+  await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent("Publication enregistrée."));
+  expect(writes()).toHaveLength(1);
+  expect(exactReads()).toHaveLength(2);
+});
+
+it.each(["not-applied", "refused"] as const)("ne confirme ni rejoue un bouton non enregistré (%s)", async outcome => {
+  await editExistingAction();
+  patchOutcome = outcome;
+  await click(button("Enregistrer")!);
+  expect(host.querySelector('input[type="url"]')).toHaveValue(updatedDestination);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(button("Enregistrer")).toBeEnabled();
+  expect(writes()).toHaveLength(1);
+  expect(exactReads()).toHaveLength(outcome === "refused" ? 0 : 1);
 });
 
 it.each(["action", "post"] as const)("keeps prepared %s content visibly private until the listing is active", async kind => {
