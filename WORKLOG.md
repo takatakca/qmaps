@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-stripe-subscription-pause-events | done, webhook simulé testé | relire l’état courant sur pause et reprise | garder le reçu existant sans appeler Stripe
+
 2026-12-02 | Codex | codex/qmaps-transfer-highlights | done, transfert et fiche testés | relire une décision et éditer les vrais points forts | pas de renvoi de décision ni d’écriture de recette en production
 
 2026-12-02 | Codex | codex/qmaps-claim-upgrade-evidence | done, file et même volume testés | exiger la file de revendications et les vraies lectures après migration | aucune session ou écriture de recette en production

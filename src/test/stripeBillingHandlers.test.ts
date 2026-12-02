@@ -969,6 +969,8 @@ describe("Stripe webhook acknowledgement", () => {
 
   it.each([
     ["customer.subscription.updated", subscription()],
+    ["customer.subscription.paused", subscription("paused")],
+    ["customer.subscription.resumed", subscription("active")],
     ["checkout.session.completed", checkoutSession],
   ] as const)("retries %s when Stripe cannot confirm the subscription state", async (type, object) => {
     const { deliver, rpc } = webhookFixture("retrieve");
@@ -984,6 +986,27 @@ describe("Stripe webhook acknowledgement", () => {
     expect((await deliver()).status).toBe(200);
     expect(rpc).toHaveBeenCalledWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
       p_subscription: expect.objectContaining({ status: "canceled", raw_stripe_status: "paused" }),
+    }));
+  });
+
+  it.each([
+    ["customer.subscription.paused", "paused", "paused", "canceled"],
+    ["customer.subscription.resumed", "active", "active", "active"],
+    ["customer.subscription.paused", "paused", "active", "active"],
+    ["customer.subscription.resumed", "active", "canceled", "canceled"],
+  ] as const)("records %s with snapshot %s and verified current state %s", async (type, snapshot, current, mapped) => {
+    const { deliver, retrieve, rpc } = webhookFixture();
+    retrieve.mockResolvedValueOnce(subscription(current));
+    const response = await deliver(type, subscription(snapshot), "evt_pause_transition_fixture");
+
+    expect(response.status).toBe(200);
+    expect(retrieve).toHaveBeenCalledExactlyOnceWith("sub_mock");
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_event_id: "evt_pause_transition_fixture", p_event_type: type,
+      p_business_id: businessId, p_user_id: userId,
+      p_subscription: expect.objectContaining({
+        provider_subscription_id: "sub_mock", status: mapped, raw_stripe_status: current,
+      }),
     }));
   });
 
