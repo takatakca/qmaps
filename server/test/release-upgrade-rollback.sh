@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+umask 077
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+if [[ $# -ne 2 ]]; then fail "Usage: $0 CANDIDATE_CHECKOUT BASELINE_CHECKOUT"; fi
+candidate=$(CDPATH= cd -- "$1" && pwd -P)
+baseline=$(CDPATH= cd -- "$2" && pwd -P)
+baseline_sha=${QMAPS_UPGRADE_BASELINE_SHA:-}
+candidate_sha=$(git -C "$candidate" rev-parse --verify HEAD)
+[[ $baseline_sha =~ ^[0-9a-f]{40}$ ]] || fail "Expected the full pinned baseline SHA from the workflow"
+[[ $(git -C "$baseline" rev-parse --verify HEAD) == "$baseline_sha" ]] || fail "Unexpected baseline checkout"
+[[ $candidate_sha =~ ^[0-9a-f]{40}$ && $candidate_sha != "$baseline_sha" ]] || fail "Expected a distinct candidate checkout"
+[[ $candidate != "$baseline/"* && $baseline != "$candidate/"* ]] || fail "Checkouts must not be nested"
+
+# This test must use the local Docker socket, not a configured remote context.
+unset DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+export DOCKER_HOST=unix:///var/run/docker.sock
+export SERVICE_PASSWORD_POSTGRES SERVICE_PASSWORD_GATEWAY
+SERVICE_PASSWORD_POSTGRES=$(openssl rand -hex 32)
+SERVICE_PASSWORD_GATEWAY=$(openssl rand -hex 32)
+qa_parent=$(CDPATH= cd -- "${TMPDIR:-/tmp}" && pwd -P)
+[[ "$qa_parent/" != "$candidate/"* && "$qa_parent/" != "$baseline/"* ]] ||
+  fail "Private fixture files must remain outside both Docker build contexts"
+qa=$(mktemp -d "$qa_parent/qmaps-release-upgrade.XXXXXXXX")
+project="qmaps-release-upgrade-$(openssl rand -hex 8)"
+old_image="$project-api:$baseline_sha"
+new_image="$project-api:$candidate_sha"
+compose_manifest="$baseline/compose.qmaps.yaml"
+export QMAPS_UPGRADE_DB_CONTEXT="$baseline" QMAPS_UPGRADE_API_CONTEXT="$baseline" QMAPS_UPGRADE_API_IMAGE="$old_image"
+export SOURCE_COMMIT="$baseline_sha"
+
+cat > "$qa/override.yaml" <<'YAML'
+services:
+  qmaps-db:
+    build:
+      context: ${QMAPS_UPGRADE_DB_CONTEXT:?required}
+    labels:
+      ca.qmaps.qa.disposable: authenticated-routing
+  qmaps-migrate:
+    build:
+      context: ${QMAPS_UPGRADE_API_CONTEXT:?required}
+  qmaps-api:
+    image: ${QMAPS_UPGRADE_API_IMAGE:?required}
+    build:
+      context: ${QMAPS_UPGRADE_API_CONTEXT:?required}
+    labels:
+      ca.qmaps.qa.disposable: authenticated-routing
+    ports:
+      - target: 3000
+        published: "0"
+        host_ip: 127.0.0.1
+YAML
+
+compose() {
+  docker compose --env-file /dev/null --project-name "$project" \
+    -f "$compose_manifest" -f "$qa/override.yaml" "$@"
+}
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if ! compose down --volumes --remove-orphans --rmi local --timeout 5 >"$qa/cleanup.log" 2>&1; then
+    printf '%s\n' "Could not remove the disposable Compose resources for $project" >&2
+    if [[ $status == 0 ]]; then status=1; fi
+  fi
+  docker image rm "$old_image" "$new_image" >/dev/null 2>&1 || true
+  rm -rf -- "$qa"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Docker and psql diagnostics are retained only in the private temp directory:
+# subprocess output can contain generated credentials or fixture values.
+run() {
+  local label=$1
+  shift
+  printf '\n%s\n' "$label"
+  if ! "$@" >"$qa/command.log" 2>&1; then fail "$label failed in the disposable stack"; fi
+}
+execute_sql() {
+  compose exec -T qmaps-db psql -XqAt -U postgres -d qmaps -v ON_ERROR_STOP=1 -c "$1" 2>"$qa/command.log"
+}
+volume_identity() {
+  docker container inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$1"
+}
+ledger() {
+  execute_sql "select filename || chr(9) || applied_at::text from qmaps_private.schema_migrations order by filename collate \"C\""
+}
+expected_migrations() {
+  local file
+  for file in "$1"/server/db/upgrades/[0-9][0-9][0-9]-*.sql; do
+    [[ -f $file ]] || fail "No migration files in checkout"
+    basename -- "$file"
+  done | LC_ALL=C sort
+}
+check_ledger() {
+  local checkout=$1 receipts=$2
+  [[ $(printf '%s\n' "$receipts" | cut -f 1) == "$(expected_migrations "$checkout")" ]] ||
+    fail "Migration ledger did not match the exact numbered checkout files"
+}
+check_database() {
+  local current_db
+  current_db=$(compose ps -q --no-trunc qmaps-db)
+  [[ $current_db == "$db_id" && $(volume_identity "$current_db") == "$db_volume" ]] ||
+    fail "The PostgreSQL container or volume changed during the rehearsal"
+}
+schema_marker() {
+  execute_sql "select exists (select 1 from information_schema.columns where table_schema='public' and table_name='business_claim_requests' and column_name='resolution_reason')"
+}
+check_api() {
+  local phase=$1 image_id=$2 api binding
+  api=$(compose ps -q --no-trunc qmaps-api)
+  [[ $api =~ ^[0-9a-f]{64}$ && $(docker container inspect --format '{{.Image}}' "$api") == "$image_id" ]] ||
+    fail "Unexpected API image in $phase"
+  binding=$(docker port "$api" 3000/tcp)
+  [[ $binding =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] || fail "The disposable API must only listen on loopback"
+  export QMAPS_TEST_ORIGIN="http://$binding"
+  [[ $phase != baseline ]] || [[ ! -e $qa/fixture.json ]] || fail "The baseline fixture was already created"
+  # These two scripts own their public-safe assertions and do not print tokens.
+  node "$candidate/server/test/live-release.mjs"
+  node "$candidate/server/test/release-upgrade-fixture.mjs" "$phase" "$qa/fixture.json"
+}
+
+run "Start the exact baseline checkout ($baseline_sha)" compose up --build --wait --wait-timeout 120 qmaps-api
+db_id=$(compose ps -q --no-trunc qmaps-db)
+[[ $db_id =~ ^[0-9a-f]{64}$ ]] || fail "Missing disposable PostgreSQL container"
+db_volume=$(volume_identity "$db_id")
+[[ $db_volume == "volume:${project}_qmaps-postgresql" ]] || fail "Expected a new project-scoped PostgreSQL volume"
+old_image_id=$(docker image inspect --format '{{.Id}}' "$old_image")
+before=$(ledger)
+check_ledger "$baseline" "$before"
+[[ $(schema_marker) == f ]] || fail "Baseline already has the candidate schema marker"
+check_api baseline "$old_image_id"
+
+compose_manifest="$candidate/compose.qmaps.yaml"
+export QMAPS_UPGRADE_API_CONTEXT="$candidate" QMAPS_UPGRADE_API_IMAGE="$new_image"
+export SOURCE_COMMIT="$candidate_sha"
+run "Build the candidate migrator and API ($candidate_sha)" compose build qmaps-migrate qmaps-api
+new_image_id=$(docker image inspect --format '{{.Id}}' "$new_image")
+[[ $new_image_id != "$old_image_id" ]] || fail "Candidate build overwrote or reused the baseline API image"
+
+run "Apply candidate migrations in place" compose run --rm --no-deps qmaps-migrate
+check_database
+after=$(ledger)
+check_ledger "$candidate" "$after"
+before_count=$(printf '%s\n' "$before" | wc -l)
+[[ $(printf '%s\n' "$after" | sed -n "1,${before_count}p") == "$before" ]] || fail "An applied migration receipt changed"
+[[ $before != "$after" && $(schema_marker) == t ]] || fail "The upgrade did not apply the expected schema changes"
+run "Confirm migration replay is a no-op" compose run --rm --no-deps qmaps-migrate
+check_database
+[[ $(ledger) == "$after" ]] || fail "Migration replay changed the applied ledger"
+
+run "Start only the candidate API" compose up --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 qmaps-api
+check_database
+check_api candidate "$new_image_id"
+
+compose_manifest="$baseline/compose.qmaps.yaml"
+export QMAPS_UPGRADE_API_CONTEXT="$baseline" QMAPS_UPGRADE_API_IMAGE="$old_image"
+export SOURCE_COMMIT="$baseline_sha"
+run "Roll back only the API to its retained baseline image" compose up --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 qmaps-api
+check_database
+[[ $(ledger) == "$after" && $(schema_marker) == t ]] || fail "API rollback must not downgrade PostgreSQL"
+check_api rollback "$old_image_id"
+printf '\n%s\n' 'QMAPS API upgrade, idempotent migration and image-only rollback passed on the same disposable PostgreSQL volume.'

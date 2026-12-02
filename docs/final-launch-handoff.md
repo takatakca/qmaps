@@ -82,7 +82,7 @@ See [`docs/admin/README.md`](./admin/README.md) for the index. Direct links:
 
 If a regression is detected, follow the [Coolify rollback procedure](DEPLOYMENT.md#retour-arrière). Restore only the affected web or API resource after checking schema compatibility. Database changes and a published directory batch require separate handling. Record the restored revision and results in issue #17.
 
-The independent PostgreSQL CI restores the real logical backup from its disposable stack into a separate database. It compares the approved ownership, public post and private directory preferences, checks that a second account cannot see those preferences, and rejects a readable archive missing publication data. This drill does not restore production, test a lost host or prove compatibility with a previous API image.
+The independent PostgreSQL CI has two separate drills. The backup drill restores the real logical backup into a separate disposable database, compares approved ownership, a public post and isolated directory preferences, and rejects a readable archive missing publication data. The `upgrade-rollback` job keeps one disposable PostgreSQL volume, runs the candidate migrations, and then verifies that the pinned previous API image still works on that migrated schema. Neither drill touches production, verifies its actual migration ledger or tests a lost host.
 
 ## 7. Post-launch on-call (first 72h)
 

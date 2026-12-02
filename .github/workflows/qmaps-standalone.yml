@@ -5,6 +5,29 @@ on:
   pull_request:
     branches: [main]
 jobs:
+  upgrade-rollback:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    env:
+      QMAPS_UPGRADE_BASELINE_SHA: 6d828b39d57c808a667efefcf80ab8945956c888
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.QMAPS_UPGRADE_BASELINE_SHA }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Upgrade and roll back the API on one disposable PostgreSQL volume
+        run: bash candidate/server/test/release-upgrade-rollback.sh candidate baseline
+
   standalone:
     runs-on: ubuntu-latest
     permissions:
