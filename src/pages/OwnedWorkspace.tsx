@@ -25,6 +25,7 @@ import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import OwnedLogin from "@/components/account/OwnedLogin";
+import { recordDirectoryVisit } from "@/lib/directoryVisit";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
@@ -225,6 +226,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
 }) {
   const cache = useQueryClient();
   const navigate = useNavigate();
+  const { key: routeKey } = useLocation();
   const [tab, setTab] = useState<MarketplaceTab>(initialTab);
   const [term, setTerm] = useState(""),
     [city, setCity] = useState(""),
@@ -243,6 +245,23 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const [bookmarkPending, setBookmarkPending] = useState(false);
   const bookmarkSubmission = useRef(false);
   const selectionRevision = useRef(0);
+  const catalogueVisit = useRef<{ id: string; request: AbortController } | null>(null);
+  const stopCatalogueVisit = useCallback(() => {
+    catalogueVisit.current?.request.abort();
+    catalogueVisit.current = null;
+  }, []);
+  useEffect(() => stopCatalogueVisit, [stopCatalogueVisit, routeKey, user.id]);
+  function visitCataloguePlace(place: QmapsPlace) {
+    if (tab !== "catalogue" || reviewEntry || exampleListingTitle(place)) return;
+    const id = nativePlaceId(place.id);
+    if (!id || id !== place.id || catalogueVisit.current?.id === id) return;
+    stopCatalogueVisit();
+    const request = new AbortController();
+    catalogueVisit.current = { id, request };
+    // The exact account rendered here is the only allowed scope even when
+    // another tab replaces the browser session before the PUT reaches QMAPS.
+    void recordDirectoryVisit(cache, id, user.id, request.signal);
+  }
   const list = useQuery<QmapsPlace[]>(tab === "merchant" ? merchantPlaceQuery(user.id) : {
     queryKey: ["qmaps-owned-places", user.id, tab, search] as const,
     queryFn: () => ownedApi<QmapsPlace[]>(
@@ -257,6 +276,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     queryFn: ({ signal }) => readPublishedPosts(selected!.id, signal),
   });
   const go = (next: typeof tab) => {
+    stopCatalogueVisit();
     // Leaving an exact management link must clear it before selecting another listing.
     if (managedEntry) {
       navigate(workspaceTabUrl[next]);
@@ -454,6 +474,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                 go("merchant");
                 return;
               }
+              stopCatalogueVisit();
               selectionRevision.current++;
               setSelected(null);
             }}
@@ -649,6 +670,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                       selectionRevision.current++;
                       setSelected(p);
                       setNote("");
+                      visitCataloguePlace(p);
                     }}
                   >
                     <span className="block font-semibold">{exampleTitle ?? p.name}</span>
