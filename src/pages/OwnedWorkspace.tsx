@@ -5,7 +5,7 @@ import {
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
-import { ClaimQueue, OwnedClaim } from "@/components/account/OwnedClaims";
+import { ClaimQueue, OwnedClaim, OwnedClaimStatusLink } from "@/components/account/OwnedClaims";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
@@ -200,11 +200,12 @@ const merchantPlaceQuery = (account: string) => ({
   retry: false as const,
 });
 
-function Marketplace({ user, initialPlace = null, initialTab = "catalogue", reviewEntry = false }: {
+function Marketplace({ user, initialPlace = null, initialTab = "catalogue", reviewEntry = false, followClaimFor }: {
   user: QmapsUser;
   initialPlace?: QmapsPlace | null;
   initialTab?: MarketplaceTab;
   reviewEntry?: boolean;
+  followClaimFor?: string;
 }) {
   const cache = useQueryClient();
   const [tab, setTab] = useState<MarketplaceTab>(initialTab);
@@ -452,6 +453,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             {selected.address ? " · " + selected.address : ""}
           </p>
           {selected.description && <p>{selected.description}</p>}
+          {followClaimFor === selected.id && !selectedExampleTitle &&
+            <OwnedClaimStatusLink userId={user.id} placeId={selected.id} />}
           {tab === "merchant" && !selectedExampleTitle &&
             <OwnedPublicListingLink place={selected.id} viewer={user.id} />}
           {waitlistQueueAvailable && !selectedExampleTitle &&
@@ -708,8 +711,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     </div>
   );
 }
-function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry, waitlistEntry }: {
+function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry, waitlistEntry, claimFollowup }: {
   user: QmapsUser; placeId: string; reviewEntry: boolean; claimEntry: boolean; photoEntry: boolean; waitlistEntry: boolean;
+  claimFollowup: boolean;
 }) {
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
@@ -761,7 +765,8 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
     </section>
   );
-  return <Marketplace user={user} initialPlace={place.data} reviewEntry={reviewEntry} />;
+  return <Marketplace user={user} initialPlace={place.data} reviewEntry={reviewEntry}
+    followClaimFor={claimFollowup && place.data?.id === placeId ? placeId : undefined} />;
 }
 
 function ManagedMarketplace({ user, placeId }: { user: QmapsUser; placeId: string }) {
@@ -791,6 +796,8 @@ export default function OwnedWorkspace() {
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const managementEntry = pathname === ownedAccountUrl && Boolean(placeId) &&
     params.getAll("fiche").length === 1 && wantsOwnedListingManagement(params);
+  const claimFollowup = pathname === ownedAccountUrl && params.getAll("fiche").length === 1 &&
+    !params.has("mode") && !params.has("onglet");
   const claimEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedClaim(params);
   const photoEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedPhoto(params);
   const waitlistEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedWaitlist(params);
@@ -942,7 +949,8 @@ export default function OwnedWorkspace() {
             {placeId
               ? managementEntry
                 ? <ManagedMarketplace key={user.id + ":" + placeId} user={user} placeId={placeId} />
-                : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry} claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry} />
+                : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
+                  claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry} claimFollowup={claimFollowup} />
               : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
           </>
         )}

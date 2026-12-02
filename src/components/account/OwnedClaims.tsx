@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
-import { ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
 type ClaimContact = { contactName: string; email: string; message: string };
@@ -50,6 +50,26 @@ function verifiedDecisionReceipt(receipt: unknown, id: string): receipt is Decis
       !("attributionConfirmed" in receipt) || typeof receipt.attributionConfirmed !== "boolean") return false;
   return (!receipt.attributionConfirmed || receipt.status === "approved") &&
     (!receipt.decidedByViewer || receipt.status === "approved" || receipt.status === "rejected");
+}
+
+export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; placeId: string }) {
+  const query = useQuery({
+    queryKey: ["qmaps-own-claim-entry", userId, placeId],
+    queryFn: async ({ signal }) => {
+      try {
+        const route = forAccount(`places/${encodeURIComponent(placeId)}/claim`, userId);
+        const result = await ownedApi<Partial<Status> | null>(route, "GET", undefined, signal);
+        return result?.status === "pending" || result?.status === "approved" || result?.status === "rejected";
+      } catch (error) {
+        if (missingRoute(error)) return false;
+        throw error;
+      }
+    },
+    retry: false,
+    gcTime: 0,
+  });
+  if (!query.isSuccess || query.fetchStatus !== "idle" || !query.data) return null;
+  return <Button asChild variant="outline"><Link to={ownedListingClaimUrl(placeId)}>Suivre ma demande de gestion</Link></Button>;
 }
 
 export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlace }) {

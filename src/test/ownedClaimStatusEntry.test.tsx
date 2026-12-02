@@ -1,0 +1,124 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
+
+const api = "/api/v1/browser/";
+const client = { id: "1c94d892-3bc2-5237-99a2-71502232c0cc", handle: "qa-client-a", roles: ["user"] };
+const observer = { id: "780b1e80-27f4-4922-8629-1ea7dd0324f3", handle: "qa-observer-b", roles: ["user"] };
+const place = { id: "1944a6d1-a00d-49b9-84b0-c480074e3f26", name: "Restaurant Pilote", city: "Montréal", claimable: false };
+const demo = { ...place, id: "a9bf0001-0000-4000-8000-000000000001", name: "Bistro de nuit" };
+const claim = (account: typeof client, listing = place) => `${api}places/${listing.id}/claim?account=${account.id}`;
+const destination = `/compte?fiche=${place.id}&mode=revendication`;
+const followLink = () => host.querySelector<HTMLAnchorElement>(`a[href="${destination}"]`);
+let host: HTMLDivElement;
+let root: Root;
+let cache: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => act(callback));
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  host.remove();
+  notifyManager.setNotifyFunction(callback => callback());
+  vi.unstubAllGlobals();
+});
+
+async function open(listing = place) {
+  await act(async () => root.render(<QueryClientProvider client={cache}>
+    <MemoryRouter initialEntries={[`/compte?fiche=${listing.id}`]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <OwnedWorkspace />
+    </MemoryRouter>
+  </QueryClientProvider>));
+  await vi.waitFor(() => expect(host).toHaveTextContent(listing.name));
+}
+
+function commonRead(url: string, listing = place) {
+  if (url === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+  if (url === api + `places/${listing.id}`) return Response.json(listing);
+  if (url === api + `places/${listing.id}/guest-settings`) return Response.json({ waitlist: false, reservations: false });
+  if (url === api + `places/${listing.id}/photos?offset=0`) return Response.json({ photos: [], next: null });
+  if (url.startsWith(api + "places?") || ["posts", "reviews"].some(section =>
+    url === api + `places/${listing.id}/${section}`)) return Response.json([]);
+  throw new Error("Unexpected read in claimant follow-up fixture");
+}
+
+describe("recovering a private claim link from the exact account listing", () => {
+  it("lets a displaced applicant reach the private result after the public claim link goes away", async () => {
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === claim(client)) return Response.json({ status: "rejected", reason: "superseded" });
+      return commonRead(url);
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(followLink()).toHaveTextContent("Suivre ma demande de gestion"));
+    await act(async () => followLink()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("La fiche a été attribuée à une autre personne."));
+    expect(host).not.toHaveTextContent("Envoyer la demande");
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    expect(request.mock.calls.filter(([url]) => url.endsWith("/claim?account=" + client.id))).toHaveLength(2);
+  });
+
+  it.each([
+    { response: { status: "none" }, http: 200 },
+    { response: { error: "Introuvable" }, http: 404 },
+    { response: { error: "Session modifiée", status: "approved" }, http: 409 },
+  ])("keeps the generic listing usable without an existing claim ($http)", async ({ response, http }) => {
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === claim(client)) return Response.json(response, { status: http });
+      return commonRead(url);
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith(claim(client), expect.objectContaining({ method: "GET" })));
+    expect(followLink()).toBeNull();
+    expect(host).toHaveTextContent("Retour aux fiches");
+  });
+
+  it("does not look up a claim for a known example", async () => {
+    const request = vi.fn(async (url: string) => url === api + "me" ? Response.json(client) : commonRead(url, demo));
+    vi.stubGlobal("fetch", request);
+    await open(demo);
+    expect(host).toHaveTextContent("Fiche d’exemple");
+    expect(host).not.toHaveTextContent("Suivre ma demande de gestion");
+    expect(request.mock.calls.some(([url]) => url.includes("/claim"))).toBe(false);
+  });
+
+  it("ignores a delayed old-account response after another viewer signs in", async () => {
+    let current = client;
+    let finishOldRead!: (response: Response) => void;
+    const stale = new Promise<Response>(resolve => { finishOldRead = resolve; });
+    let oldSignal: AbortSignal | undefined;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(current);
+      if (url === api + "accounts/logout") return new Response(null, { status: 204 });
+      if (url === api + "accounts/login") { current = observer; return Response.json({}); }
+      if (url === claim(client)) { oldSignal = options.signal ?? undefined; return stale; }
+      if (url === claim(observer)) return Response.json({ status: "none" });
+      return commonRead(url);
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(oldSignal).toBeDefined());
+    await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "Se déconnecter")!.click());
+    await vi.waitFor(() => expect(oldSignal?.aborted).toBe(true));
+    const credentials = host.querySelector<HTMLInputElement>("#q-handle")!;
+    await act(async () => credentials.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith(claim(observer), expect.objectContaining({ method: "GET" })));
+    await act(async () => finishOldRead(Response.json({ status: "pending" })));
+    expect(host).toHaveTextContent("Se déconnecter");
+    expect(host).toHaveTextContent(place.name);
+    expect(followLink()).toBeNull();
+  });
+});
