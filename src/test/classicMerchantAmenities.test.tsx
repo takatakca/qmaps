@@ -144,4 +144,35 @@ describe("Classic merchant amenities receipts", () => {
     expect(fake.saved).toHaveBeenCalledOnce();
     expect(fake.close).toHaveBeenCalledOnce();
   });
+
+  it("does not confirm an older write once a different read allows editing a new draft", async () => {
+    const changed: Snapshot = { attributes: { boolean: { [legacy]: false }, single: {}, multi: {} }, amenities: [] };
+    let reads = 0;
+    let writes = 0;
+    fake.fetch.mockImplementation(async (input: string, init: RequestInit) => {
+      assertSameListing(input);
+      if (init.method === "GET")
+        return Response.json([stored(++reads === 1 ? { attributes: emptyAttributes(), amenities: [] } : exact())]);
+      if (++writes === 1) return new Response(null, { status: 204 });
+      expect(JSON.parse(String(init.body))).toEqual(changed);
+      return Response.json(stored(changed));
+    });
+    await open();
+    await click("Yes", wheelRow());
+    await click("Save");
+    await click(readButton);
+    await click("No", wheelRow());
+    const oldVerify = button(readButton);
+    if (oldVerify && !oldVerify.disabled) await click(readButton);
+
+    expect(button("No", wheelRow())).toHaveClass("bg-foreground");
+    expect(button(readButton)).toBeUndefined();
+    expect(methods()).toEqual(["PATCH", "GET"]);
+    expect(fake.saved).not.toHaveBeenCalled();
+    expect(fake.close).not.toHaveBeenCalled();
+    await click("Save");
+    expect(methods()).toEqual(["PATCH", "GET", "PATCH"]);
+    expect(fake.saved).toHaveBeenCalledOnce();
+    expect(fake.close).toHaveBeenCalledOnce();
+  });
 });

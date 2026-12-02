@@ -151,7 +151,7 @@ function EditAmenitiesForm({ onClose, business, onSaved, isRefreshing = false, o
   }, [business.id, confirm, hasChanges, isRefreshing, mustRead, ownerId, state, unconfirmed]);
 
   const verify = async () => {
-    if (!unconfirmed || request.current || isRefreshing) return;
+    if (!unconfirmed || unconfirmed.check === "different" || request.current || isRefreshing) return;
     const active = new AbortController();
     request.current = active;
     setSaving(true);
@@ -223,9 +223,9 @@ function EditAmenitiesForm({ onClose, business, onSaved, isRefreshing = false, o
               {unconfirmed.check === "failed" && " Impossible de relire les commodités de cette fiche."}
               {unconfirmed.check === "different" && " Les valeurs relues sont différentes. Vous pouvez réessayer manuellement."}
             </p>
-            <Button type="button" variant="outline" disabled={controlsDisabled} onClick={() => void verify()}>
+            {unconfirmed.check !== "different" && <Button type="button" variant="outline" disabled={controlsDisabled} onClick={() => void verify()}>
               Vérifier les commodités enregistrées
-            </Button>
+            </Button>}
           </div>}
 
           {isRefreshing ? (
