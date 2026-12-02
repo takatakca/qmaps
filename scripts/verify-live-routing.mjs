@@ -7,12 +7,14 @@ const publicOrigins = [
 ];
 const origins = [...publicOrigins, "https://qmaps.takatak.ca"];
 const needsSession = (body) => body?.error === "Connexion requise";
+const healthCheck = {
+  path: "/api/v1/health",
+  status: 200,
+  matches: (body) => body?.service === "QMAPS" && body.database === "PostgreSQL",
+};
+const directApiHealth = "https://api.qmaps.ca/v1/health";
 const checks = [
-  {
-    path: "/api/v1/health",
-    status: 200,
-    matches: (body) => body?.service === "QMAPS" && body.database === "PostgreSQL",
-  },
+  healthCheck,
   {
     path: "/api/v1/browser/directory?limit=1",
     status: 200,
@@ -234,6 +236,10 @@ export async function runCli(args, request = fetch) {
   const before = sha === undefined ? [] : await readRelease("avant les contrôles");
   const routes = (await Promise.all([
     verifyLiveRouting(request),
+    // The independent native API can serve its image manifest before PostgreSQL
+    // is ready. Its readiness must be inside the same exact-SHA observation.
+    sha === undefined ? [] : verify(directApiHealth, healthCheck, request)
+      .then(error => [{ url: directApiHealth, error }]),
     pages ? verifyDirectoryPages(request) : [],
     claimPlace === undefined ? [] : verifyClaimRouting(claimPlace, request),
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],

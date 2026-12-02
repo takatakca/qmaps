@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-direct-api-readiness | done, échec direct et suite vérifiés | exiger la santé PostgreSQL directe avec le SHA exact | garder les lectures anonymes et le mode sans SHA
+
 2026-12-02 | Codex | codex/qmaps-claim-signup-confirmation | done, reçu sans session et reprise testés | indiquer comment reprendre la fiche dans l’onglet d’origine | conserver la redirection et ne pas soumettre de demande
 
 2026-12-02 | Codex | codex/qmaps-chromium-blank-page | done, simulateur et Chromium local vérifiés | rouvrir la recette CI si l’onglet initial manque | conserver les contrôles existants et les requêtes locales
