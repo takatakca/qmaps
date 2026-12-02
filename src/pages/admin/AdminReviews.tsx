@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useRef } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -32,11 +32,11 @@ const STATUS_OPTIONS = ["all", "visible", "hidden"] as const;
 const AUDIT_FIELDS = "id,admin_user_id,action,target_type,target_id";
 type ExamReceipt = { id: string; state: "pending" | "unconfirmed" | "confirmed" };
 const examKey = (actor: string, review: string) => `${actor}:${review}`;
+type ReviewRead = { scope: string; rows: Review[] | null };
 
 
 const AdminReviews = () => {
-  const [reviews, setReviews] = useState<Review[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [reviewRead, setReviewRead] = useState<ReviewRead | null>(null);
   const [statusFilter, setStatusFilter] = useState<(typeof STATUS_OPTIONS)[number]>("all");
   const [search, setSearch] = useState("");
   const [visibilityPending, setVisibilityPending] = useState<Record<string, boolean>>({});
@@ -52,18 +52,34 @@ const AdminReviews = () => {
     return () => { currentReviewer.current = undefined; };
   }, [user?.id]);
 
+  const scope = user?.id ? `${user.id}:${statusFilter}` : null;
+  const activeRead = useRef<{ scope: string; sequence: number } | null>(null);
+  useLayoutEffect(() => {
+    activeRead.current = scope ? { scope, sequence: 0 } : null;
+    return () => { activeRead.current = null; };
+  }, [scope]);
+
   const load = useCallback(async () => {
-    setLoading(true);
-    let q = supabase.from("reviews")
-      .select("id,rating,body,created_at,updated_at,business_id,user_id,moderation_status,hidden_reason")
-      .order("created_at", { ascending: false }).limit(150);
-    // Match the existing public review policy: `trusted` and `needs_review` are not hidden.
-    if (statusFilter === "visible") q = q.neq("moderation_status", "hidden");
-    if (statusFilter === "hidden") q = q.eq("moderation_status", "hidden");
-    const { data } = await q;
-    setReviews((data as Review[]) || []);
-    setLoading(false);
-  }, [statusFilter]);
+    const read = activeRead.current;
+    // A write that finishes after navigation must not reload the old filter.
+    if (!read || read.scope !== scope) return;
+    const sequence = ++read.sequence;
+    setReviewRead(null);
+    let rows: Review[] | null = null;
+    try {
+      let q = supabase.from("reviews")
+        .select("id,rating,body,created_at,updated_at,business_id,user_id,moderation_status,hidden_reason")
+        .order("created_at", { ascending: false }).limit(150);
+      // Match the existing public review policy: `trusted` and `needs_review` are not hidden.
+      if (statusFilter === "visible") q = q.neq("moderation_status", "hidden");
+      if (statusFilter === "hidden") q = q.eq("moderation_status", "hidden");
+      const { data, error } = await q;
+      if (!error && Array.isArray(data)) rows = data;
+    } catch { /* The same unavailable state covers thrown failures. */ }
+    if (activeRead.current === read && read.sequence === sequence) {
+      setReviewRead({ scope: read.scope, rows });
+    }
+  }, [scope, statusFilter]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -156,7 +172,8 @@ const AdminReviews = () => {
     else { toast({ title: "Avis supprimé" }); void load(); }
   };
 
-  const filtered = reviews.filter((r) => {
+  const currentRead = reviewRead?.scope === scope ? reviewRead : null;
+  const filtered = (currentRead?.rows ?? []).filter((r) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (r.body ?? "").toLowerCase().includes(q) || r.business_id.includes(q);
@@ -176,7 +193,11 @@ const AdminReviews = () => {
         <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Rechercher…" className="flex-1 min-w-[200px]" />
       </div>
 
-      {loading ? <p className="text-muted-foreground">Chargement...</p> :
+      {!currentRead ? <p role="status" className="text-muted-foreground">Chargement…</p> :
+        currentRead.rows === null ? <Card className="space-y-2 p-4">
+          <p role="alert">Impossible de lire les avis.</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Réessayer</Button>
+        </Card> :
         filtered.length === 0 ? <Card className="p-8 text-center"><p className="text-muted-foreground">Aucun avis.</p></Card> :
         <div className="space-y-3">
           {filtered.map(r => {
