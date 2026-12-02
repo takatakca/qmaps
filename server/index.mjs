@@ -370,7 +370,7 @@ async function route(req, res) {
     listingReport
   ) {
     requireUser(id);
-    if (moderation || closures) checkExpectedAccount(url.searchParams, id);
+    if (moderation || closures || listingReport) checkExpectedAccount(url.searchParams, id);
     const roles = await scoped(id, (db) =>
       db.query(
         "SELECT 1 FROM public.user_roles WHERE user_id=$1 AND role='admin'",

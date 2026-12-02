@@ -9,6 +9,7 @@ const api = "/api/v1/browser/";
 const webRelease = "/qmaps-release.json", apiRelease = "/api/v1/release";
 const webSha = "a".repeat(40), apiSha = "b".repeat(40);
 const owner = { id: "qa-owner", handle: "qa-owner", roles: ["admin"] };
+const listingQueue = "console/listing-reports?account=" + owner.id;
 const photoQueue = "console/photo-reports?account=" + owner.id;
 const closureQueue = "console/closures?account=" + owner.id;
 const photo = { id: "b962bb74-d5d0-4d10-bfe3-cc48d86c7782", name: "Commerce de recette", reports: 1 };
@@ -46,7 +47,7 @@ async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof
     if (url === api + "console") return consoleStatus === 200
       ? Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" })
       : Response.json({ error: consoleStatus === 401 ? "Connexion requise" : "Accès propriétaire requis" }, { status: consoleStatus });
-    if (url === api + "console/listing-reports") return Response.json([
+    if (url === api + listingQueue) return Response.json([
       { id: "qa-report", target_type: "business", target_id: "qa-place", details: "Signalement de recette", created_at: "2026-11-27" },
     ]);
     if (url === api + photoQueue) return Response.json(photos);
@@ -79,7 +80,7 @@ describe("owned console moderation navigation", () => {
     expect(section).toHaveTextContent("Masquer la fiche");
     expect(section).toHaveTextContent("Photos signalées");
     expect(host.querySelector('a[href="/admin"]')).toBeNull();
-    expect(reads()).toEqual(expect.arrayContaining([api + "console/listing-reports", api + photoQueue]));
+    expect(reads()).toEqual(expect.arrayContaining([api + listingQueue, api + photoQueue]));
     await vi.waitFor(() => expect(reads()).toContain(api + "console/claims?account=" + owner.id));
     expect(host).not.toHaveTextContent("Demandes de gestion des fiches");
   });
@@ -180,12 +181,12 @@ describe("owned console moderation navigation", () => {
     }
     const reads = await openConsole(owner.roles, 200, [], {
       sibling: <OtherReads />,
-      read: url => newReport && url === api + "console/listing-reports" ? Response.json([
+      read: url => newReport && url === api + listingQueue ? Response.json([
         { id: "new-report", target_type: "business", target_id: "new-place", details: "Nouveau signalement de recette", created_at: "2026-11-30" },
       ]) : undefined,
     });
     await vi.waitFor(() => expect(host).toHaveTextContent("Signalement de recette"));
-    const paths = ["console", "console/listing-reports", photoQueue, closureQueue, "console/claims?account=" + owner.id];
+    const paths = ["console", listingQueue, photoQueue, closureQueue, "console/claims?account=" + owner.id];
     await vi.waitFor(() => expect(reads()).toEqual(expect.arrayContaining(paths.map(path => api + path))));
     const refresh = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Actualiser");
     await vi.waitFor(() => expect(refresh()).toBeEnabled());
