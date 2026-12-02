@@ -9,7 +9,7 @@ Les trois modes peuvent être exécutés indépendamment avec Node 22 ou plus r�
 | Mode | Variables à fournir par le coffre | Preuve attendue |
 | --- | --- | --- |
 | Client | `QMAPS_QA_CLIENT_HANDLE`, `QMAPS_QA_CLIENT_PASSWORD`, `QMAPS_QA_OBSERVER_HANDLE`, `QMAPS_QA_OBSERVER_PASSWORD` | Deux identités distinctes, leurs lectures de préférences et de favoris, et le refus de la console pour chacune. Aucune fiche de test nécessaire. |
-| Commerçant | `QMAPS_QA_MERCHANT_HANDLE`, `QMAPS_QA_MERCHANT_PASSWORD`, `QMAPS_QA_PLACE_ID` | Fiche désignée détenue par le commerçant et console refusée. La fiche n’a pas besoin d’être publique. |
+| Commerçant | `QMAPS_QA_MERCHANT_HANDLE`, `QMAPS_QA_MERCHANT_PASSWORD`, `QMAPS_QA_PLACE_ID` | Fiche désignée détenue par le commerçant, profil exact lisible avec son compte, contexte de compte différent et console refusés. La fiche n’a pas besoin d’être publique. |
 | Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_PASSWORD` | Accès à la console QMAPS sans changer une fiche ni un rôle. |
 
 ```sh

@@ -366,6 +366,105 @@ describe("claiming a QMAPS listing", () => {
     expect(savedAttempts.size).toBe(2);
   });
 
+  it.each(["after uncertainty", "during the original POST"])(
+    "reopens the same attempt after checking private history without exposing it on another listing (%s)", async timing => {
+    const secondId = "a2000000-0000-4000-8000-000000000002";
+    const secondPath = api + "places/" + secondId;
+    const history = "/compte?onglet=revendications";
+    const posts: Array<typeof claimContact & { requestId: string }> = [];
+    let finish!: (response: Response) => void;
+    const firstReceipt = new Promise<Response>(resolve => { finish = resolve; });
+    const timeout = () => Response.json({ error: "Réponse hors délai" }, { status: 408 });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...viewer, claim_history_available: true });
+      if (url === placePath || url === secondPath) return Response.json({
+        id: url === placePath ? placeId : secondId,
+        name: url === placePath ? "Restaurant Pilote" : "Autre commerce de recette",
+        city: "Montréal", claimable: true,
+      });
+      if (url === claimPath && options.method === "GET") return Response.json({ status: "rejected" });
+      if (url === secondPath + "/claim" + account) return Response.json({ status: "rejected" });
+      if (url === api + "me/claims" + account) return Response.json({
+        items: [
+          { placeId, name: "Restaurant Pilote", status: "rejected", createdAt: "2026-12-02T12:43:12Z" },
+          { placeId: secondId, name: "Autre commerce de recette", status: "rejected", createdAt: "2026-12-02T15:21:47Z" },
+        ], nextAfter: null,
+      });
+      if (url === claimPath && options.method === "POST") {
+        const attempt = JSON.parse(String(options.body));
+        posts.push(attempt);
+        return posts.length === 1
+          ? timing === "during the original POST" ? firstReceipt : timeout()
+          : Response.json({ status: "rejected", requestId: attempt.requestId });
+      }
+      throw new Error("Unexpected claim history route");
+    });
+    vi.stubGlobal("fetch", request);
+    const link = (href: string) => host.querySelector<HTMLAnchorElement>(`a[href="${href}"]`);
+    const typed = () => Object.fromEntries(Object.keys(claimContact).map(name => [
+      name, host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!.value,
+    ]));
+    await open();
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    if (timing === "after uncertainty") await vi.waitFor(() => expect(button("Reprendre l’envoi précédent")).toBeEnabled());
+    else await vi.waitFor(() => expect(button("Envoi…")).toBeDisabled());
+
+    await act(async () => link(history)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Autre commerce de recette"));
+    await act(async () => link(`/compte?fiche=${secondId}&mode=revendication`)!.click());
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    expect(typed()).toEqual({ contactName: "", email: "", message: "" });
+    await act(async () => link(history)!.click());
+    await vi.waitFor(() => expect(link(claimPage)).toHaveTextContent("Suivre cette demande"));
+    await act(async () => link(claimPage)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande n’a pas été approuvée."));
+    expect(posts).toHaveLength(1);
+    if (timing === "during the original POST") {
+      expect(button("Envoi…")).toBeDisabled();
+      expect(typed()).toEqual(claimContact);
+      await act(async () => finish(timeout()));
+      await vi.waitFor(() => expect(button("Reprendre l’envoi précédent")).toBeEnabled());
+    }
+    expect({ resumed: button("Reprendre l’envoi précédent")?.textContent, typed: typed() }).toEqual({
+      resumed: "Reprendre l’envoi précédent", typed: claimContact,
+    });
+    await act(async () => button("Reprendre l’envoi précédent")!.click());
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    expect(posts[1]).toEqual(posts[0]);
+    expect(typed()).toEqual(claimContact);
+  });
+
+  it("drops the workspace draft and attempt when a different account signs in", async () => {
+    const secondViewer = { ...viewer, id: "8b4f1522-e183-4dd1-ac9a-02ea0956472b", handle: "qa-other-viewer" };
+    let current = viewer;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(current);
+      if (url === api + "accounts/logout") return new Response(null, { status: 204 });
+      if (url === api + "accounts/login") { current = secondViewer; return Response.json({}); }
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "POST") return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+      if (url === claimPath || url === placePath + "/claim?account=" + secondViewer.id) return Response.json({ status: "rejected" });
+      throw new Error("Unexpected claim route for changed viewer");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(button("Reprendre l’envoi précédent")).toBeEnabled());
+    await act(async () => button("Se déconnecter")!.click());
+    await vi.waitFor(() => expect(host.querySelector("#q-handle")).toBeInTheDocument());
+    const login = host.querySelector<HTMLInputElement>("#q-handle")!.form!;
+    await act(async () => login.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    expect(button("Reprendre l’envoi précédent")).toBeUndefined();
+    expect(host.querySelector<HTMLInputElement>("#claim-contact-name")?.value).toBe("");
+    expect(host.querySelector<HTMLInputElement>("#claim-email")?.value).toBe("");
+    expect(host.querySelector<HTMLTextAreaElement>("#claim-message")?.value).toBe("");
+    expect(request.mock.calls.filter(([url, options]) => url.includes("/claim?") && options.method === "POST"))
+      .toHaveLength(1);
+  });
+
   it("does not rotate the key when the generic rejection belongs to an older submission", async () => {
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const request = claimRequests((method, options) => {

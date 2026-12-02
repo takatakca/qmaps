@@ -5,7 +5,7 @@ import {
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
-import { ClaimQueue, OwnedClaim, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
+import { ClaimQueue, OwnedClaim, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
@@ -914,22 +914,26 @@ export default function OwnedWorkspace() {
           ) : (
             <p role="alert">Accès propriétaire requis.</p>
           )
-        ) : claimHistoryEntry ? (
-          <OwnClaimHistory key={user.id} viewer={user.id} available={user.claim_history_available === true} />
         ) : (
-          <PostFeedbackScope key={user.id}>
-            {user.claim_history_available === true && <Link className="inline-block underline" to={ownedClaimHistoryUrl}>
-              Mes demandes de gestion
-            </Link>}
-            {!claimEntry && !waitlistEntry && <PublicationTerms key={user.id} userId={user.id} />}
-            {placeId
-              ? managementEntry
-                ? <ManagedMarketplace key={user.id + ":" + placeId} user={user} placeId={placeId} />
-                : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
-                  claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}
-                  claimFollowup={claimFollowup} claimHistory={claimHistory} />
-              : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
-          </PostFeedbackScope>
+          <OwnedClaimDraftScope key={user.id}>
+            {claimHistoryEntry ? (
+              <OwnClaimHistory key={user.id} viewer={user.id} available={user.claim_history_available === true} />
+            ) : (
+              <PostFeedbackScope key={user.id}>
+                {user.claim_history_available === true && <Link className="inline-block underline" to={ownedClaimHistoryUrl}>
+                  Mes demandes de gestion
+                </Link>}
+                {!claimEntry && !waitlistEntry && <PublicationTerms key={user.id} userId={user.id} />}
+                {placeId
+                  ? managementEntry
+                    ? <ManagedMarketplace key={user.id + ":" + placeId} user={user} placeId={placeId} />
+                    : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
+                      claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}
+                      claimFollowup={claimFollowup} claimHistory={claimHistory} />
+                  : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
+              </PostFeedbackScope>
+            )}
+          </OwnedClaimDraftScope>
         )}
       </div>
     </main>

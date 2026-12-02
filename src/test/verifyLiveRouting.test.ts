@@ -59,7 +59,7 @@ describe("QMAPS live routing smoke", () => {
   describe("opt-in claim routes on the public domains", () => {
     const place = "b1230000-0000-4000-a000-000000000001";
 
-    it("checks three protected routes on each public domain without a session or mutation", async () => {
+    it("checks four protected routes on each public domain without a session or mutation", async () => {
       const request = vi.fn(async (_url: string, options: RequestInit) => {
         expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
         expect(new Headers(options.headers).has("Authorization")).toBe(false);
@@ -70,9 +70,10 @@ describe("QMAPS live routing smoke", () => {
         `${origin}/api/v1/browser/places/${place}/claim`,
         `${origin}/api/v1/browser/places/${place}/profile`,
         `${origin}/api/v1/browser/console/claims`,
+        `${origin}/api/v1/browser/me/claims`,
       ]);
       expect(await verifyClaimRouting(place, request)).toEqual(expected.map(url => ({ url, error: null })));
-      expect(request).toHaveBeenCalledTimes(6);
+      expect(request).toHaveBeenCalledTimes(8);
     });
 
     it("reports missing routes instead of treating them as successful guest protection", async () => {
@@ -81,7 +82,19 @@ describe("QMAPS live routing smoke", () => {
       const results = await verifyClaimRouting(place, request);
       expect(results.filter(row => row.error).map(row => row.error))
         .toEqual([expect.stringContaining("HTTP 404"), expect.stringContaining("HTTP 404")]);
-      expect(request).toHaveBeenCalledTimes(6);
+      expect(request).toHaveBeenCalledTimes(8);
+    });
+
+    it("fails closed if the claimant's own history is missing behind one domain despite a matching release", async () => {
+      const sha = "1234567890abcdef1234567890abcdef12345678";
+      const missing = "https://www.qmaps.ca/api/v1/browser/me/claims";
+      const request = vi.fn(async (url: string) => url.endsWith("/release")
+        ? Response.json({ service: "QMAPS", component: "api", sha }, { headers: { "Cache-Control": "no-store" } })
+        : url === missing ? Response.json({ error: "Introuvable" }, { status: 404 }) : apiResponse(url));
+      expect((await verifyApiRelease(sha, request)).every(result => !result.error)).toBe(true);
+      expect((await verifyClaimRouting(place, request)).filter(result => result.error)).toEqual([
+        { url: missing, error: expect.stringContaining("HTTP 404") },
+      ]);
     });
 
     it("rejects an invalid listing identifier before sending any request", async () => {

@@ -54,7 +54,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     must(scope === "full" || method === "GET" ||
       (method === "POST" && ["/accounts/login", "/accounts/logout"].includes(path)),
       "Une vérification en ligne ne peut pas modifier les données de recette.");
-    const label = `${origin} ${method} ${path}`;
+    const label = `${origin} ${method} ${path.split("?", 1)[0]}`;
     const headers = { Accept: "application/json" };
     if (method !== "GET") headers.Origin = origin;
     if (cookie) headers.Cookie = cookie;
@@ -123,6 +123,15 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       if (merchant) {
         must((await list(merchant, "/me/places")).some(item => item?.id === placeId),
           `${origin} — le commerçant de test ne possède pas la fiche configurée.`);
+        const scopedProfile = account => `/places/${placeId}/profile?` + new URLSearchParams({ account });
+        const profile = await get(merchant, scopedProfile(merchant.id));
+        must(profile?.id === placeId && typeof profile.name === "string" && profile.name.trim().length > 0 &&
+          (profile.description === null || typeof profile.description === "string"),
+          `${origin} — le profil exact de la fiche de recette n’a pas été confirmé.`);
+        const unrelated = "00000000-0000-4000-8000-000000000001";
+        const otherAccount = merchant.id === unrelated ? "00000000-0000-4000-8000-000000000002" : unrelated;
+        const refusal = await get(merchant, scopedProfile(otherAccount), 409);
+        must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
         await call(origin, "/console", 403, { cookie: merchant.cookie });
       }
       if (admin) {
@@ -148,7 +157,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         `${origin} — comptes différents du domaine principal.`);
       sessions.push(current);
       const result = scope === "admin" ? "accès administrateur à la console" :
-        scope === "merchant" ? "fiche du commerçant et console refusée" :
+        scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
         scope === "client" ? "deux comptes clients, préférences et favoris lisibles, console refusée, aucune écriture métier" :
         "sessions, fiche du commerçant et accès console";
       report(`OK ${origin} — ${result}.`);

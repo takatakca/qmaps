@@ -75,7 +75,7 @@ function requireListingId(placeId) {
 export async function verifyClaimRouting(placeId, request = fetch) {
   requireListingId(placeId);
   const place = "/api/v1/browser/places/" + placeId;
-  const paths = [place + "/claim", place + "/profile", "/api/v1/browser/console/claims"];
+  const paths = [place + "/claim", place + "/profile", "/api/v1/browser/console/claims", "/api/v1/browser/me/claims"];
   return Promise.all(publicOrigins.flatMap(origin => paths.map(async path => {
     const url = origin + path;
     return { url, error: await verify(url, { status: 401, matches: needsSession }, request) };
