@@ -1,3 +1,7 @@
+2026-12-02 | Codex | codex/qmaps-claim-history-session | done, file et reçu testés | distinguer une file admin Classic indisponible d’une file vide | relire la file sans réactiver les actions périmées ni renvoyer la décision
+
+2026-12-02 | Codex | codex/qmaps-claim-history-session | done, refus et comptes isolés testés | relire la session avant l’historique privé ou après un refus de revendication | garder le brouillon du bon compte et ne rejouer aucune demande
+
 2026-12-02 | Codex | codex/qmaps-exact-management-session-read | done, trois régressions testées | relire la session avant de rouvrir le lien de gestion ou de revendication | refuser une fiche hors du catalogue confirmé et ne rejouer aucune écriture
 
 2026-12-02 | Codex | codex/qmaps-verify-browser-signout | done, navigation et relecture testées | séparer le profil Classic par compte et distinguer une panne d’un zéro | confirmer les lectures sans accès à l’API de production

@@ -1004,7 +1004,8 @@ export default function OwnedWorkspace() {
         ) : (
           <>
             {claimHistoryEntry ? (
-              <OwnClaimHistory key={user.id} viewer={user.id} available={user.claim_history_available === true} />
+              <OwnClaimHistory key={user.id} viewer={user.id} available={user.claim_history_available === true}
+                onVerifySession={() => void refresh()} />
             ) : (
               <PostFeedbackScope key={user.id}>
                 {user.claim_history_available === true && <Link className="inline-block underline" to={ownedClaimHistoryUrl}>

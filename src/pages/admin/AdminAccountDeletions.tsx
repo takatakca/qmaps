@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import AdminLayout from "@/components/admin/AdminLayout";
@@ -53,6 +53,10 @@ const EVENT_LABEL: Record<DeletionEvent["event_type"], string> = {
 
 type HistoryRead = { attempt: number; events: DeletionEvent[] | null };
 type RequestCheck = { kind: "status" | "note"; readFailed?: true };
+type QueueRead =
+  | { account: string; status: "pending" }
+  | { account: string; status: "unavailable" }
+  | { account: string; status: "ready"; requests: DeletionRequest[] };
 
 function DeletionHistory({ requestId, open, onToggle }: { requestId: string; open: boolean; onToggle: () => void }) {
   const [attempt, setAttempt] = useState(0);
@@ -115,40 +119,47 @@ function DeletionHistory({ requestId, open, onToggle }: { requestId: string; ope
 
 const AdminAccountDeletions = () => {
   const { user } = useAuth();
-  const [requests, setRequests] = useState<DeletionRequest[]>([]);
-  const [loading, setLoading] = useState(true);
+  const account = user?.id;
+  const [queue, setQueue] = useState<QueueRead | null>(null);
+  const currentQueue = queue?.account === account ? queue : null;
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
   const [requestChecks, setRequestChecks] = useState<Record<string, RequestCheck>>({});
   const requestBusy = useRef(false);
-  const administrator = useRef(user?.id);
-  administrator.current = user?.id;
+  const queueRead = useRef<AbortController | null>(null);
+  const administrator = useRef(account);
+  administrator.current = account;
 
-  const fetchRequests = async () => {
-    setLoading(true);
-    const { data, error } = await supabase
-      .from("account_deletion_requests")
-      .select("*")
-      .order("requested_at", { ascending: false })
-      .limit(200);
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-      setLoading(false);
-      return;
+  const fetchRequests = useCallback(async () => {
+    if (!account) return;
+    queueRead.current?.abort();
+    const read = new AbortController();
+    queueRead.current = read;
+    setQueue({ account, status: "pending" });
+    try {
+      const { data, error } = await supabase.from("account_deletion_requests").select("*")
+        .order("requested_at", { ascending: false }).limit(200).abortSignal(read.signal);
+      if (error || !Array.isArray(data) || data.some(row => typeof row?.id !== "string" || !row.id ||
+        typeof row.user_id !== "string" || !row.user_id || !isValidDeletionStatus(row.status))) {
+        throw new Error("Deletion queue not confirmed");
+      }
+      if (!read.signal.aborted && administrator.current === account)
+        setQueue({ account, status: "ready", requests: data as DeletionRequest[] });
+    } catch {
+      if (!read.signal.aborted && administrator.current === account) setQueue({ account, status: "unavailable" });
+    } finally {
+      if (queueRead.current === read) queueRead.current = null;
     }
-    const reqs = (data || []) as DeletionRequest[];
-    setRequests(reqs);
-
-    setLoading(false);
-  };
+  }, [account]);
 
   useEffect(() => {
-    fetchRequests();
-  }, []);
+    void fetchRequests();
+    return () => queueRead.current?.abort();
+  }, [fetchRequests]);
 
   const updateStatus = async (req: DeletionRequest, newStatus: AccountDeletionStatus) => {
-    if (!user || requestBusy.current) return;
+    if (!user || requestBusy.current || queueRead.current) return;
     const actor = user.id;
     const scope = `${actor}:${req.id}`;
     if (requestChecks[scope]) return;
@@ -204,7 +215,7 @@ const AdminAccountDeletions = () => {
   };
 
   const verifyRequest = async (req: DeletionRequest) => {
-    if (!user || requestBusy.current) return;
+    if (!user || requestBusy.current || queueRead.current) return;
     const actor = user.id;
     const scope = `${actor}:${req.id}`;
     const check = requestChecks[scope];
@@ -218,8 +229,11 @@ const AdminAccountDeletions = () => {
           !isValidDeletionStatus(data.status) || !Number.isFinite(Date.parse(data.updated_at))))) {
         throw new Error("Exact deletion request not confirmed");
       }
-      setRequests(prev => data ? prev.map(item => item.id === req.id ? data as DeletionRequest : item)
-        : prev.filter(item => item.id !== req.id));
+      setQueue(prev => prev?.status === "ready" && prev.account === actor ? {
+        ...prev,
+        requests: data ? prev.requests.map(item => item.id === req.id ? data as DeletionRequest : item)
+          : prev.requests.filter(item => item.id !== req.id),
+      } : prev);
       setRequestChecks(prev => { const next = { ...prev }; delete next[scope]; return next; });
     } catch {
       if (administrator.current === actor) setRequestChecks(prev => ({ ...prev, [scope]: { ...check, readFailed: true } }));
@@ -230,7 +244,7 @@ const AdminAccountDeletions = () => {
   };
 
   const addNoteOnly = async (req: DeletionRequest) => {
-    if (!user || requestBusy.current) return;
+    if (!user || requestBusy.current || queueRead.current) return;
     const actor = user.id;
     const scope = `${actor}:${req.id}`;
     if (requestChecks[scope]) return;
@@ -288,15 +302,22 @@ const AdminAccountDeletions = () => {
           </p>
         </div>
 
-        {loading ? (
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <Loader2 className="animate-spin" size={16} /> Chargement…
+        {!currentQueue || currentQueue.status === "pending" ? (
+          <div role="status" className="flex items-center gap-2 text-muted-foreground">
+            <Loader2 className="animate-spin" size={16} /> Chargement des demandes…
           </div>
-        ) : requests.length === 0 ? (
+        ) : currentQueue.status === "unavailable" ? (
+          <div className="space-y-2">
+            <p role="alert" className="text-sm">Impossible de charger les demandes de suppression.</p>
+            <Button type="button" variant="outline" onClick={() => void fetchRequests()}>
+              Réessayer de charger les demandes
+            </Button>
+          </div>
+        ) : currentQueue.requests.length === 0 ? (
           <p className="text-sm text-muted-foreground">Aucune demande pour le moment.</p>
         ) : (
           <div className="space-y-3">
-            {requests.map((req) => {
+            {currentQueue.requests.map((req) => {
               const historyScope = `${user?.id}:${req.id}`;
               const requestCheck = requestChecks[historyScope];
               const draft = notes[historyScope] ?? "";

@@ -33,7 +33,9 @@ function page(value: Page, after: string | null): Page {
   return value;
 }
 
-export default function OwnClaimHistory({ viewer, available }: { viewer: string; available: boolean }) {
+export default function OwnClaimHistory({ viewer, available, onVerifySession }: {
+  viewer: string; available: boolean; onVerifySession: () => void;
+}) {
   const query = useInfiniteQuery<Page, Error, InfiniteData<Page, string | null>, readonly [string, string], string | null>({
     queryKey: ["qmaps-own-claim-history", viewer],
     initialPageParam: null,
@@ -49,6 +51,7 @@ export default function OwnClaimHistory({ viewer, available }: { viewer: string;
   });
   const code = query.error instanceof QmapsRequestError ? query.error.status : null;
   const denied = code === 401 || code === 403 || code === 409;
+  const needsSession = code === 401 || (code === 409 && query.error?.message === "Session modifiée");
   const unavailable = !available || code === 404;
   const items = denied || unavailable ? [] : query.data?.pages.flatMap(part => part.items) ?? [];
 
@@ -56,7 +59,12 @@ export default function OwnClaimHistory({ viewer, available }: { viewer: string;
     <h2 id="qmaps-my-claims" className="text-2xl font-bold">Mes demandes de gestion</h2>
     <Link to={ownedAccountUrl} className="underline">Retour à mon espace</Link>
     {unavailable ? <p role="alert">Le suivi des demandes n’est pas disponible sur cette version de QMAPS.</p>
-      : denied ? <p role="alert">Reconnectez-vous au compte qui a envoyé ces demandes.</p>
+      : denied ? <div className="space-y-2">
+        <p role="alert">Reconnectez-vous au compte qui a envoyé ces demandes.</p>
+        {needsSession && <Button type="button" variant="outline" onClick={onVerifySession}>
+          Vérifier ma connexion
+        </Button>}
+      </div>
       : query.isPending ? <p role="status">Chargement de vos demandes…</p>
       : <>
         {query.isError && <div className="space-y-2">
