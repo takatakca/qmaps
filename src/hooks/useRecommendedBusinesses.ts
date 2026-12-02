@@ -31,7 +31,9 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
   category?: string;
   limit?: number;
 } = {}) {
-  const account = useDirectoryAccount();
+  // A different tab can change the cookie while this tab's account is fresh.
+  const account = useDirectoryAccount({ revalidateOnFocus: true });
+  const accountConfirmed = account.isSuccess && !account.isFetching;
   const candidates = useQuery({
     queryKey: [...directoryCandidateKey, account.data, city || "", category || ""],
     queryFn: ({ signal }) => {
@@ -40,29 +42,32 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
       if (category) filters.set("category", category);
       return topPlaces(filters, 80, signal);
     },
-    enabled: account.isSuccess,
+    enabled: accountConfirmed,
+    refetchOnWindowFocus: false, // Wait for the identity check before reusing this query key.
     retry: false,
   });
   const preferences = useQuery({
     queryKey: [...directoryPreferenceKey, account.data],
     queryFn: ({ signal }) => readDirectoryPreferences(account.data ?? "", signal),
-    enabled: !!account.data,
+    enabled: accountConfirmed && !!account.data,
+    refetchOnWindowFocus: false,
     retry: false,
   });
   const bookmarks = useQuery({
     queryKey: ["qmaps-public-bookmarks", account.data],
     queryFn: () => ownedApi<QmapsPlace[]>("me/bookmarks?account=" + account.data),
-    enabled: !!account.data,
+    enabled: accountConfirmed && !!account.data,
+    refetchOnWindowFocus: false,
     retry: false,
     staleTime: 15000,
   });
 
   const requiresPreferences = !!account.data;
   const failed = account.isError || candidates.isError || (requiresPreferences && preferences.isError);
-  const loading = account.isPending || (account.isSuccess && candidates.isPending)
+  const loading = account.isPending || account.isFetching || (account.isSuccess && candidates.isPending)
     || (requiresPreferences && preferences.isPending)
     || (failed && (account.isFetching || candidates.isFetching || preferences.isFetching));
-  const ready = account.isSuccess && candidates.isSuccess && (!requiresPreferences || preferences.isSuccess);
+  const ready = accountConfirmed && candidates.isSuccess && (!requiresPreferences || preferences.isSuccess);
 
   // Do not interpret an unavailable private preference list as no dismissals.
   // Ordinary directory search and the other public listings are independent.

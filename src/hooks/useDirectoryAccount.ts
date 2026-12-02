@@ -11,6 +11,7 @@ export async function currentDirectoryAccount(signal?: AbortSignal) {
   }
 }
 
-export const useDirectoryAccount = () => useQuery({
+export const useDirectoryAccount = ({ revalidateOnFocus = false }: { revalidateOnFocus?: boolean } = {}) => useQuery({
   queryKey: directoryAccountKey, queryFn: ({ signal }) => currentDirectoryAccount(signal), retry: false, staleTime: 15000,
+  ...(revalidateOnFocus ? { refetchOnWindowFocus: "always" as const } : {}),
 });

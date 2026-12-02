@@ -1,4 +1,4 @@
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   cache.clear();
+  focusManager.setFocused(undefined);
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
@@ -158,6 +159,97 @@ describe("native directory recommendation recovery", () => {
     expect(host).toHaveTextContent(hidden.name); // This second test account has no dismissal.
     expect(request.mock.calls.filter(([url]) => url.includes("/directory-preferences")).map(([url]) => url)).toEqual([
       api + "/me/directory-preferences?account=qa-one", api + "/me/directory-preferences?account=qa-two",
+    ]);
+  });
+});
+
+function focusFixture() {
+  const nextListing = { ...visible, id: "account-b-listing", name: "Recommandation du compte B" };
+  const guestListing = { ...visible, id: "guest-listing", name: "Recommandation invitée de recette" };
+  let viewer: string | null = "qa-one";
+  let nextSession: Promise<Response> | undefined;
+  const requests: Array<{ path: string; account: string | null; method: string }> = [];
+  vi.stubGlobal("fetch", vi.fn(async (raw: string, init: RequestInit) => {
+    const url = new URL(raw, "https://qmaps.ca");
+    const account = url.searchParams.get("account");
+    const path = url.pathname.slice(api.length);
+    requests.push({ path, account, method: init?.method ?? "GET" });
+    switch (path) {
+      case "/me": {
+        const held = nextSession;
+        nextSession = undefined;
+        return held ?? (viewer ? Response.json({ id: viewer }) : Response.json({}, { status: 401 }));
+      }
+      case "/directory":
+        return Response.json({ items: account === "qa-one" ? [hidden, visible] : account === "qa-two" ? [nextListing] : [guestListing], next: null });
+      case "/me/directory-preferences":
+        return Response.json(account === "qa-one" ? [{ id: hidden.id, city: null, dismissed: true, category_ids: [] }] : []);
+      case "/me/bookmarks": return Response.json([]);
+      default: throw new Error("Requête de recette inattendue");
+    }
+  }));
+  return { nextListing, guestListing, requests, setViewer: (value: string | null) => { viewer = value; },
+    holdIdentity: () => {
+      let finish!: (value: Response) => void;
+      nextSession = new Promise(resolve => { finish = resolve; });
+      return finish;
+    },
+  };
+}
+
+async function browserRefocus() {
+  await act(async () => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+}
+
+describe("recommendations account verification on browser focus", () => {
+  it("rechecks a still-fresh session and does not show or refresh recommendations of the former account", async () => {
+    const fixture = focusFixture();
+    await mount();
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+    const before = fixture.requests.length;
+    fixture.setViewer("qa-two");
+    const finish = fixture.holdIdentity();
+    await browserRefocus();
+    await until(() => expect(fixture.requests.slice(before).some(item => item.path === "/me")).toBe(true));
+    await until(() => expect(host).not.toHaveTextContent(visible.name));
+    expect(host).toHaveTextContent("Chargement…");
+    expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]);
+
+    await act(async () => finish(Response.json({ id: "qa-two" })));
+    await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(fixture.requests.slice(before + 1).map(item => item.path).sort()).toEqual([
+      "/directory", "/me/bookmarks", "/me/directory-preferences",
+    ]);
+    expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+  });
+
+  it("does not treat a failed session recheck as a guest and resumes only guest reads after a real 401", async () => {
+    const fixture = focusFixture();
+    await mount();
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    const before = fixture.requests.length;
+    const finish = fixture.holdIdentity();
+    await browserRefocus();
+    await until(() => expect(fixture.requests.slice(before).some(item => item.path === "/me")).toBe(true));
+    await act(async () => finish(busy()));
+    await until(() => expect(retryButton()).toBeEnabled());
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(host).not.toHaveTextContent(fixture.guestListing.name);
+    expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]);
+
+    fixture.setViewer(null);
+    await act(async () => retryButton()!.click());
+    await until(() => expect(host).toHaveTextContent(fixture.guestListing.name));
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(fixture.requests.slice(before + 1)).toEqual([
+      { path: "/me", account: null, method: "GET" },
+      { path: "/directory", account: "", method: "GET" },
     ]);
   });
 });
