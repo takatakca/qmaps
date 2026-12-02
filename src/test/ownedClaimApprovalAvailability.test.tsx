@@ -13,6 +13,7 @@ const row = {
 };
 const queue = "/api/v1/browser/console/claims";
 const account = "?account=" + admin;
+const receipt = queue + "/" + row.id + account;
 const route = (decision: "approve" | "reject") => queue + "/" + row.id + "/" + decision + account;
 const notice = "Cette demande ne peut pas être approuvée pour le moment.";
 let host: HTMLDivElement;
@@ -61,6 +62,9 @@ describe("administrator claim approval availability", () => {
         remaining = false;
         return Response.json({ status: "rejected" });
       }
+      if (url === receipt && options.method === "GET" && !remaining) {
+        return Response.json({ id: row.id, status: "rejected", decidedByViewer: true, attributionConfirmed: false });
+      }
       throw new Error("Unexpected claim route");
     });
     vi.stubGlobal("fetch", request);
@@ -78,7 +82,7 @@ describe("administrator claim approval availability", () => {
     await act(async () => button("Confirmer le refus")!.click());
     await vi.waitFor(() => expect(host).toHaveTextContent("Demande refusée."));
     expect(request.mock.calls.map(([url, options]) => [options.method, url])).toEqual([
-      ["GET", queue + account], ["POST", route("reject")], ["GET", queue + account],
+      ["GET", queue + account], ["POST", route("reject")], ["GET", receipt], ["GET", queue + account],
     ]);
   });
 
