@@ -21,7 +21,7 @@ vi.mock("@/hooks/useMerchantSubscription", () => ({
     plan: fixtures.plan, status: fixtures.status, isFree: fixtures.plan === "free",
     loading: fixtures.subscriptionLoading, error: fixtures.subscriptionError, refresh: fixtures.refreshSubscription,
     subscription: {
-      business_id: "qa-business", provider: fixtures.provider, provider_subscription_id: "sub_qa",
+      business_id: "qa-business", user_id: "qa-owner", provider: fixtures.provider, provider_subscription_id: "sub_qa",
       provider_customer_id: fixtures.providerCustomerId, current_period_end: "2030-04-30T00:00:00Z", cancel_at_period_end: true,
     },
   }),

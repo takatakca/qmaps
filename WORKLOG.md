@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-billing-portal-owner-ui | done, transfert et relecture testés | garder les commandes Stripe pour le bon titulaire | ne pas confirmer un Checkout sans rapprochement ni appeler Stripe
+
 2026-12-02 | Codex | codex/qmaps-claim-reconnect-special-hours | done, connexion et date testées | reprendre la même revendication et éditer la bonne exception | ne pas renvoyer la demande ni modifier l’horaire hebdomadaire
 
 2026-12-02 | Codex | codex/qmaps-atomic-migration-receipts | done, reprise vérifiée en recette | rendre le schéma et son reçu atomiques | ne pas réécrire les SQL historiques ni migrer en production
