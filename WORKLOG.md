@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-claim-terminal-replay | done, reprises ambiguës et nouveaux envois testés | séparer la reprise d’une revendication refusée et le nouvel envoi | vérifier les références et conserver la saisie
+
 2026-12-02 | Codex | codex/qmaps-sponsored-draft-selection | done, brouillons par fiche testés | éviter le transfert de texte de ville et de budget | restaurer le brouillon non envoyé de chaque entreprise
 
 2026-12-02 | Codex | codex/qmaps-listing-report-recovery | done, relecture et refus testés | retrouver l’état de la file de modération après un reçu perdu | ne pas rejouer et garder le compte exact

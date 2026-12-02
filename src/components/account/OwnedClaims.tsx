@@ -37,6 +37,8 @@ type DecisionReceipt = {
 };
 
 const emptyClaimContact: ClaimContact = { contactName: "", email: "", message: "" };
+const sameClaimContact = (a: ClaimContact, b: ClaimContact) =>
+  a.contactName === b.contactName.trim() && a.email === b.email.trim() && a.message === b.message.trim();
 
 const forAccount = (path: string, userId: string) => path + "?" + new URLSearchParams({ account: userId });
 const missingRoute = (error: unknown) => error instanceof QmapsRequestError && error.status === 404;
@@ -162,7 +164,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
     gcTime: 0,
   });
   const submitting = useRef(false);
-  const submission = useRef<SubmissionAttempt | null>(null);
+  const [submission, setSubmission] = useState<SubmissionAttempt | null>(null);
   // Retained in memory for this account and listing if a read temporarily hides the form.
   const [draft, setDraft] = useState<ClaimContact>(emptyClaimContact);
   const [busy, setBusy] = useState(false);
@@ -172,6 +174,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   const showForm = !query.isError && eligibility === "eligible" && (status === "none" || status === "rejected");
   const canSubmit = showForm && !query.isFetching;
   const locked = busy || query.isFetching;
+  const resumingRejected = status === "rejected" && submission !== null && sameClaimContact(submission.contact, draft);
 
   function updateContact(field: keyof ClaimContact, value: string) {
     if (!submitting.current) setDraft(previous => ({ ...previous, [field]: value }));
@@ -190,12 +193,10 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
     }
     submitting.current = true;
     const contact = { contactName, email, message };
-    const previous = submission.current;
-    // Keep the same key for this exact draft until its receipt is verified.
-    // The browser can also retransmit the original request below the UI.
-    const requestId = previous?.contact.contactName === contactName && previous.contact.email === email &&
-        previous.contact.message === message ? previous.requestId : crypto.randomUUID();
-    submission.current = { requestId, contact };
+    // A generic rejected state is not the receipt of this exact submission.
+    const requestId = submission && sameClaimContact(submission.contact, contact)
+      ? submission.requestId : crypto.randomUUID();
+    setSubmission({ requestId, contact });
     setDraft(contact);
     setBusy(true);
     setError("");
@@ -210,8 +211,15 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
         // A server can answer a retransmission after the admin processed it.
         // Reread current status and eligibility rather than showing stale pending.
         await query.refetch();
+        if (result.status === "rejected") {
+          // The exact attempt is closed, so a later explicit action may use a
+          // new key. Keep the contact fields rather than silently clearing them.
+          setSubmission(null);
+          setError("Cette tentative n’a pas été approuvée. Votre saisie est conservée pour une nouvelle demande.");
+          return;
+        }
       } else throw new Error("La demande n’a pas pu être confirmée.");
-      submission.current = null;
+      setSubmission(null);
       setDraft(emptyClaimContact);
     } catch (failure) {
       const ambiguous = ambiguousResponse(failure);
@@ -223,11 +231,11 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
         // The service may have recorded the claim before losing its reply. Never replay the POST.
         const checked = await query.refetch();
         if (checked.isSuccess && (checked.data.status === "pending" || checked.data.status === "approved")) {
-          submission.current = null;
+          setSubmission(null);
           setDraft(emptyClaimContact);
         }
       } else {
-        submission.current = null;
+        setSubmission(null);
       }
     } finally {
       submitting.current = false;
@@ -275,7 +283,11 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
             <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
           </div>
           {error && <p role="alert">{error}</p>}
-          <Button disabled={locked}>{busy ? "Envoi…" : status === "rejected" ? "Soumettre une nouvelle demande" : "Envoyer la demande"}</Button>
+          {resumingRejected && <p className="text-sm text-muted-foreground">
+            Cette reprise utilise la référence du dernier envoi. La demande peut être envoyée si cet envoi n’a pas été reçu.
+          </p>}
+          <Button disabled={locked}>{busy ? "Envoi…" : resumingRejected ? "Reprendre l’envoi précédent"
+            : status === "rejected" ? "Soumettre une nouvelle demande" : "Envoyer la demande"}</Button>
         </form>}
       </>}
     <Link className="inline-block underline" to={ownedListingUrl(place.id)}>Retour à la fiche</Link>

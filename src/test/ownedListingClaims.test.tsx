@@ -316,6 +316,79 @@ describe("claiming a QMAPS listing", () => {
     expect(posts[1].requestId).not.toBe(posts[0].requestId);
   });
 
+  it("separates the retry of an ambiguous rejected submission from a new explicit claim", async () => {
+    const posts: Array<typeof claimContact & { requestId: string }> = [];
+    const savedAttempts = new Map<string, "rejected" | "pending">();
+    let latest = "none";
+    const request = claimRequests((method, options) => {
+      if (method === "GET") return Response.json({ status: latest });
+      const body = JSON.parse(String(options.body));
+      posts.push(body);
+      const previous = savedAttempts.get(body.requestId);
+      if (previous) return Response.json({ status: previous, requestId: body.requestId });
+      const outcome = posts.length === 1 ? "rejected" : "pending";
+      latest = outcome;
+      savedAttempts.set(body.requestId, outcome);
+      return posts.length === 1
+        ? Response.json({ error: "Réponse hors délai" }, { status: 408 })
+        : Response.json({ status: latest, requestId: body.requestId });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("L’envoi n’a pas été confirmé."));
+    expect(host).toHaveTextContent("Votre demande n’a pas été approuvée.");
+    expect(savedAttempts.size).toBe(1);
+    expect(posts).toEqual([keyedClaim]);
+
+    // Exercise the offered action even on the broken version to distinguish
+    // misleading copy from the actual loss of all three fields.
+    const offered = button("Reprendre l’envoi précédent") ?? button("Soumettre une nouvelle demande");
+    expect(offered).toBeEnabled();
+    const offeredLabel = offered!.textContent;
+    await act(async () => offered!.click());
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    expect(posts).toEqual([keyedClaim, keyedClaim]);
+    expect(posts[1].requestId).toBe(posts[0].requestId);
+    expect(savedAttempts.size).toBe(1);
+    const retained = Object.fromEntries(Object.keys(claimContact).map(name => [
+      name, host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!.value,
+    ]));
+    expect({ offeredLabel, retained }).toEqual({
+      offeredLabel: "Reprendre l’envoi précédent", retained: claimContact,
+    });
+
+    await act(async () => button("Soumettre une nouvelle demande")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(posts).toEqual([keyedClaim, keyedClaim, keyedClaim]);
+    expect(posts[2].requestId).not.toBe(posts[0].requestId);
+    expect(savedAttempts.size).toBe(2);
+  });
+
+  it("does not rotate the key when the generic rejection belongs to an older submission", async () => {
+    const posts: Array<typeof claimContact & { requestId: string }> = [];
+    const request = claimRequests((method, options) => {
+      if (method === "GET") return Response.json({ status: "rejected" });
+      const body = JSON.parse(String(options.body));
+      posts.push(body);
+      return posts.length === 1
+        ? Response.json({ error: "Réponse hors délai" }, { status: 408 })
+        : Response.json({ status: "pending", requestId: body.requestId });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(button("Reprendre l’envoi précédent")).toBeEnabled());
+    expect(posts).toEqual([keyedClaim]);
+    expect(button("Soumettre une nouvelle demande")).toBeUndefined();
+    await act(async () => button("Reprendre l’envoi précédent")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(posts).toEqual([keyedClaim, keyedClaim]);
+    expect(posts[1].requestId).toBe(posts[0].requestId);
+  });
+
   it.each(["pending", "approved", "rejected"])("ne confirme pas un reçu %s qui renvoie la clé d’une autre tentative", async status => {
     const request = claimRequests(method => method === "POST" ? Response.json({ status, requestId: otherRequestId })
       : Response.json({ status: "none" }));
