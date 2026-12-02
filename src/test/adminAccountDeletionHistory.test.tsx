@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminAccountDeletions from "@/pages/admin/AdminAccountDeletions";
 
 const admin = vi.hoisted(() => ({ id: "qa-admin-a" }));
-const api = vi.hoisted(() => ({ from: vi.fn(), update: vi.fn(), insert: vi.fn() }));
+const api = vi.hoisted(() => ({ from: vi.fn(), update: vi.fn(), insert: vi.fn(), toast: vi.fn() }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: admin.id } }) }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from } }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
+vi.mock("@/hooks/use-toast", () => ({ toast: api.toast }));
 
 const now = "2026-12-02T09:00:00+00:00";
-const first = { id: "60510000-0000-4000-8000-000000000001", user_id: "dossier-fictif-A", status: "processing", requested_at: now };
+const first = { id: "60510000-0000-4000-8000-000000000001", user_id: "dossier-fictif-A", status: "processing",
+  requested_at: now, updated_at: now, processed_by: null, processed_at: null, internal_note: null };
 const second = { ...first, id: "60510000-0000-4000-8000-000000000002", user_id: "dossier-fictif-B", status: "pending" };
 const past = { id: "60510000-0000-4000-8000-000000000003", request_id: first.id, actor_user_id: "qa-admin-fictif",
   event_type: "status_changed", created_at: now, note: "Prise en charge confirmée en recette", previous_status: "pending", new_status: "processing" };
@@ -22,6 +24,8 @@ let root: Root;
 let scopes: { ids: string[]; account: string; signal?: AbortSignal }[];
 let history: () => Promise<HistoryReply>;
 let requests: number;
+let refreshedRows: typeof first[];
+let exactReadIds: string[];
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -29,12 +33,23 @@ beforeEach(() => {
   admin.id = "qa-admin-a";
   scopes = [];
   requests = 0;
+  refreshedRows = [first, second];
+  exactReadIds = [];
   history = async () => ({ data: [], error: null });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   api.from.mockImplementation((table: string) => {
     if (table === "account_deletion_requests") return {
-      select: () => ({ order: () => ({ limit: async () => { requests++; return { data: [first, second], error: null }; } }) }),
+      select: () => ({
+        order: () => ({ limit: async () => { requests++; return { data: refreshedRows, error: null }; } }),
+        eq: (field: string, id: string) => {
+          expect(field).toBe("id");
+          return { maybeSingle: async () => {
+            exactReadIds.push(id);
+            return { data: refreshedRows.find(item => item.id === id) ?? null, error: null };
+          } };
+        },
+      }),
       update: api.update,
     };
     if (table !== "account_deletion_request_events") throw new Error("Unexpected table");
@@ -72,6 +87,24 @@ async function click(scope: Element | null, label: string | RegExp) {
   await act(async () => button!.click());
 }
 
+function statusReply(outcome: "exact" | "missing" | "other") {
+  const filters: Array<[string, string]> = [];
+  api.update.mockImplementation((patch: Record<string, unknown>) => {
+    const result = {
+      eq: (field: string, value: string) => { filters.push([field, value]); return result; },
+      select: () => result,
+      maybeSingle: async () => ({
+        data: outcome === "missing" ? null : { ...first, ...patch, id: outcome === "other" ? second.id : first.id },
+        error: null,
+      }),
+      // Old REST calls without a projection return no rows, even when there is no exception.
+      then: (resolve: (value: { data: null; error: null }) => void) => resolve({ data: null, error: null }),
+    };
+    return result;
+  });
+  return filters;
+}
+
 describe("Classic administrator account deletion history", () => {
   it("shows a failed history read without calling it empty and retries only the opened request", async () => {
     history = async () => ({ data: null, error: { message: "Service de recette indisponible" } });
@@ -100,7 +133,7 @@ describe("Classic administrator account deletion history", () => {
   });
 
   it("rereads the opened history after a confirmed change even when the list refresh resolves immediately", async () => {
-    api.update.mockReturnValue({ eq: async () => ({ error: null }) });
+    statusReply("exact");
     api.insert.mockImplementation(async () => {
       history = async () => ({ data: [past], error: null });
       return { error: null };
@@ -113,6 +146,46 @@ describe("Classic administrator account deletion history", () => {
     expect(scopes.map(scope => scope.ids)).toEqual([[first.id], [first.id]]);
     expect(api.update).toHaveBeenCalledOnce();
     expect(api.insert).toHaveBeenCalledOnce();
+  });
+
+  it.each(["missing", "other"] as const)("does not log or claim success for a %s status write receipt", async outcome => {
+    const filters = statusReply(outcome);
+    api.insert.mockResolvedValue({ error: null });
+    await open();
+    const note = row(first)!.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "Note de recette conservée");
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(row(first), "Complétée");
+    expect(api.insert).not.toHaveBeenCalled();
+    expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Mis à jour" }));
+    expect(row(first)?.querySelector('[role="alert"]')).toHaveTextContent("Le changement de statut n’a pas été confirmé.");
+    expect(row(first)?.querySelector("textarea")).toHaveValue("Note de recette conservée");
+    const blocked = [...(row(first)?.querySelectorAll("button") ?? [])].find(node => node.textContent === "Complétée");
+    expect(blocked).toBeDisabled();
+    expect(filters).toEqual([["id", first.id], ["status", first.status], ["updated_at", first.updated_at]]);
+
+    refreshedRows = [{ ...first, status: "rejected", updated_at: "2026-12-02T09:01:00+00:00" }, second];
+    await click(row(first), "Vérifier cette demande");
+    expect(row(first)?.querySelector('[role="alert"]')).toBeNull();
+    expect(row(first)?.querySelector("textarea")).toHaveValue("Note de recette conservée");
+    expect(exactReadIds).toEqual([first.id]);
+    expect(requests).toBe(1);
+    expect(api.update).toHaveBeenCalledOnce();
+    expect(api.insert).not.toHaveBeenCalled();
+  });
+
+  it("does not present a failed audit as confirmed after the exact status receipt", async () => {
+    statusReply("exact");
+    api.insert.mockResolvedValue({ error: { message: "Historique indisponible" } });
+    await open();
+    await click(row(first), "Complétée");
+    expect(api.update).toHaveBeenCalledOnce();
+    expect(api.insert).toHaveBeenCalledOnce();
+    expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Mis à jour" }));
+    expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Statut confirmé, historique non confirmé" }));
+    expect(requests).toBe(2);
   });
 
   it("discards an in-flight history after the administrator account changes", async () => {
