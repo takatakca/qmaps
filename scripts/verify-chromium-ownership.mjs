@@ -67,6 +67,7 @@ const usedSockets = new WeakSet();
 let applicantAttempts = 0;
 let applicantFreshSocket = null;
 let applicantUpstreamStatus = null;
+let applicantKeyEchoed = false;
 let lostApplicantReceipt;
 let applicantReadAfterTimeout = 0;
 let verifiedApplicantAfterTimeout = false;
@@ -155,14 +156,21 @@ const site = createServer(async (req, res) => {
       if (cookies.length) responseHeaders["set-cookie"] = cookies;
       if (!read) receipts.push({ path, method: req.method, status: upstream.status });
       // Examine only replies about the synthetic listing, never authentication bodies.
-      if (loseApprovalReceipt && path === applicantClaimPath && upstream.status === 200 &&
-          parseFixtureJson(output)?.status === "pending") {
-        if (applicantPost && !lostApplicantReceipt && headers.cookie &&
-            uuid.test(account ?? "") && url.search === `?account=${account}`) {
-          lostApplicantReceipt = { session: headers.cookie, query: url.search };
-          return refuse(res, 408);
+      if (loseApprovalReceipt && path === applicantClaimPath && upstream.status === 200) {
+        const claim = parseFixtureJson(output);
+        if (claim?.status === "pending") {
+          if (applicantPost && !lostApplicantReceipt && headers.cookie &&
+              uuid.test(account ?? "") && url.search === `?account=${account}`) {
+            const requestId = parseFixtureJson(body)?.requestId;
+            applicantKeyEchoed = typeof requestId === "string" && requestId.length === 36 &&
+              requestUuid.test(requestId) && claim.requestId === requestId;
+            if (applicantKeyEchoed) {
+              lostApplicantReceipt = { session: headers.cookie, query: url.search };
+              return refuse(res, 408);
+            }
+          }
+          if (applicantRead) verifiedApplicantAfterTimeout = true;
         }
-        if (applicantRead) verifiedApplicantAfterTimeout = true;
       }
       if (path === claimsPath && req.method === "GET" && uuid.test(account ?? "") &&
           url.search === `?account=${account}` && upstream.status === 200) {
@@ -304,7 +312,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
         verifiedApplicantAfterTimeout && await text(pendingMessage));
     } catch (error) {
       throw new Error(`${error.message} (posts=${applicantAttempts}, freshSocket=${applicantFreshSocket}, ` +
-        `upstreamStatus=${applicantUpstreamStatus}, injected408=${Boolean(lostApplicantReceipt)}, ` +
+        `upstreamStatus=${applicantUpstreamStatus}, exactKeyEcho=${applicantKeyEchoed}, injected408=${Boolean(lostApplicantReceipt)}, ` +
         `scopedReads=${applicantReadAfterTimeout}, pendingRead=${verifiedApplicantAfterTimeout})`, { cause: error });
     }
     assert.equal(applicantFreshSocket, true, "The injected 408 must be sent on a fresh Chromium connection");
@@ -425,7 +433,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     [{ path: postsPath, method: "POST", status: 201 }]);
   if (loseApprovalReceipt) assert.equal(postAttempts, 1, "Only one publication request may reach the synthetic API");
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
-  if (loseApprovalReceipt) console.log("Chromium claim submission recovery passed: account-scoped pending read after 408 without replay");
+  if (loseApprovalReceipt) console.log("Chromium claim submission recovery passed: exact request UUID and account-scoped pending read after 408 without replay");
   if (loseApprovalReceipt) console.log("Chromium recovery smoke passed: exact claim decision receipt, account-scoped queue refresh, no resubmission");
   if (loseApprovalReceipt) console.log("Chromium profile recovery passed: exact account-scoped read after lost save receipt without replay");
   console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");
