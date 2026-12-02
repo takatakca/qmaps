@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { webcrypto } from "node:crypto";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
@@ -14,7 +15,93 @@ type StripeRoute =
 const businessId = "10000000-0000-4000-8000-000000000001";
 const userId = "20000000-0000-4000-8000-000000000001";
 
-function loadHandler(route: StripeRoute, supabase: object, stripe: object, overrides: Record<string, string> = {}) {
+type MockCheckoutParams = {
+  line_items: { price: string; quantity: number }[];
+  metadata?: Record<string, string>;
+} & Record<string, unknown>;
+type MockCheckoutOptions = { idempotencyKey: string };
+const attemptDefaults = "30000000-0000-4000-8000-000000000001";
+const idem = expect.objectContaining({ idempotencyKey: expect.stringMatching(/^qmaps-checkout-v1:/) });
+
+function reservationFixture() {
+  const rows = new Map<string, Record<string, unknown>>();
+  let revision = 0;
+  const rpc = vi.fn(async (fn: string, p: Record<string, unknown>) => {
+    const business = String(p.p_business_id);
+    let row = rows.get(business);
+    if (fn === "qmaps_attach_checkout_session") {
+      const ok = Boolean(row && row.user_id === p.p_user_id && row.attempt_id === p.p_attempt_id &&
+        row.configuration_fingerprint === p.p_configuration_fingerprint &&
+        (!row.session_id || row.session_id === p.p_session_id));
+      if (ok && row) row.session_id = p.p_session_id;
+      return { data: ok, error: null };
+    }
+    if (fn !== "qmaps_claim_checkout_attempt") throw new Error("Unexpected Checkout RPC");
+    const canRotate = Boolean(row && p.p_retirement && row.attempt_id === p.p_previous_attempt_id &&
+      row.session_id === p.p_previous_session_id);
+    const different = row && (row.user_id !== p.p_user_id || row.configuration_fingerprint !== p.p_configuration_fingerprint);
+    if (row && different) {
+      if (!row.session_id) {
+        return { data: { outcome: row.user_id !== p.p_user_id ? "owner_changed" : "configuration_changed" }, error: null };
+      }
+      const expectedUser = (p.p_expected_subscription as { user_id?: string } | null)?.user_id;
+      if (!canRotate || (p.p_retirement !== "expired" &&
+        (p.p_retirement !== "reconciled_terminal" || row.user_id !== p.p_user_id || expectedUser !== p.p_user_id))) {
+        const result = { ...row, outcome: "foreign_known" } as Record<string, unknown>;
+        delete result.configuration_fingerprint;
+        return { data: result, error: null };
+      }
+    }
+    if (!row || canRotate) {
+      const expires = Math.floor(Date.now() / 1000) + 23 * 3_600;
+      row = {
+        outcome: "ready", attempt_id: attemptDefaults.slice(0, -1) + (++revision),
+        business_id: p.p_business_id, user_id: p.p_user_id, plan: p.p_plan, price_id: p.p_price_id,
+        return_origin: p.p_return_origin, customer_id: p.p_customer_id, expires_at: expires,
+        retry_before: expires - 35 * 60, session_id: null, contract_version: 1,
+        configuration_fingerprint: p.p_configuration_fingerprint,
+      };
+      rows.set(business, row);
+    }
+    const result = { ...row };
+    delete result.configuration_fingerprint;
+    return { data: result, error: null };
+  });
+  return { rpc, rows };
+}
+
+function providerSession(payload: MockCheckoutParams, result: { id: string; url: string }) {
+  return {
+    status: "open", ...payload, ...result,
+    line_items: { has_more: false, data: payload.line_items.map(i => ({ ...i, price: { id: i.price } })) },
+  };
+}
+function withCheckoutRetrieval(stripe: object) {
+  const checkout = (stripe as {
+    checkout?: { sessions: {
+      create: (payload: MockCheckoutParams, options: MockCheckoutOptions) => Promise<{ id: string; url: string }>;
+      retrieve?: (id: string) => Promise<unknown>;
+    } };
+  }).checkout;
+  const withPrices = "prices" in stripe ? stripe : { ...stripe, prices: {
+    retrieve: async (id: string) => ({ id, active: true, type: "recurring", recurring: { interval: "month" } }),
+  } };
+  if (!checkout?.sessions?.create || checkout.sessions.retrieve) return withPrices;
+  const sessions = new Map<string, ReturnType<typeof providerSession>>();
+  return { ...withPrices, checkout: { sessions: {
+    create: async (payload: MockCheckoutParams, options: MockCheckoutOptions) => {
+      const result = await checkout.sessions.create(payload, options);
+      if (result.id) sessions.set(result.id, providerSession(payload, result));
+      return result;
+    },
+    retrieve: async (id: string) => sessions.get(id),
+  } } };
+}
+
+function loadHandler(
+  route: StripeRoute, supabase: object, stripe: object, overrides: Record<string, string> = {},
+  checkoutAdmin = reservationFixture(),
+) {
   const source = readFileSync(join(process.cwd(), "supabase/functions", route, "index.ts"), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
@@ -22,6 +109,7 @@ function loadHandler(route: StripeRoute, supabase: object, stripe: object, overr
   const env = {
     STRIPE_SECRET_KEY: "local-test-key",
     STRIPE_WEBHOOK_SECRET: "local-test-signature-secret",
+    STRIPE_STARTER_PRICE_ID: "price_test_starter",
     STRIPE_PRO_PRICE_ID: "price_test_pro",
     SUPABASE_URL: "https://test.invalid",
     SUPABASE_ANON_KEY: "local-test-anon",
@@ -36,13 +124,19 @@ function loadHandler(route: StripeRoute, supabase: object, stripe: object, overr
       serve: (run: Handler) => { handler = run; },
     },
     Response,
+    Date,
+    TextEncoder,
+    crypto: webcrypto,
     console: { error: vi.fn(), warn: vi.fn() },
     require: (specifier: string) => {
       if (specifier.startsWith("https://esm.sh/@supabase/supabase-js@")) {
-        return { createClient: () => supabase };
+        return { createClient: (_url: string, key: string) =>
+          route === "create-merchant-checkout-session" && key === env.SUPABASE_SERVICE_ROLE_KEY ? checkoutAdmin : supabase };
       }
       if (specifier.startsWith("https://esm.sh/stripe@")) {
-        return class { constructor() { return stripe; } };
+        return class { constructor() {
+          return route === "create-merchant-checkout-session" ? withCheckoutRetrieval(stripe) : stripe;
+        } };
       }
       if (specifier === "../_shared/checkout-return-origin.ts") return { resolveCheckoutReturnOrigin };
       throw new Error("Unexpected dependency " + specifier);
@@ -58,7 +152,7 @@ describe("merchant Stripe sessions", () => {
     ["create-merchant-billing-portal-session", "portal"],
   ] as const)("authenticates with the pinned Supabase client in %s", async (route, sessionKind) => {
     const getUser = vi.fn().mockResolvedValue({ data: { user: { id: userId } }, error: null });
-    const checkout = vi.fn().mockResolvedValue({ url: "https://checkout.stripe.test/session" });
+    const checkout = vi.fn().mockResolvedValue({ id: "cs_test", url: "https://checkout.stripe.test/session" });
     const portal = vi.fn().mockResolvedValue({ url: "https://billing.stripe.test/session" });
     const supabase = {
       auth: { getUser },
@@ -215,7 +309,11 @@ describe.each([
       success_url: origin + "/merchant/billing?checkout=success",
       cancel_url: origin + "/merchant/billing/plans?checkout=cancel",
     } : { return_url: origin + "/merchant/billing" };
-    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(destinations));
+    if (route === "create-merchant-checkout-session") {
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(destinations), idem);
+    } else {
+      expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(destinations));
+    }
   });
 });
 
@@ -300,7 +398,7 @@ describe("Stripe Checkout with a previous subscription", () => {
     const { purchase, retrieve, checkout } = checkoutFixture(recordedStripeSubscription, status);
     expect((await purchase()).status).toBe(200);
     expect(retrieve).toHaveBeenCalledExactlyOnceWith("sub_existing");
-    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ customer: "cus_existing" }));
+    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ customer: "cus_existing" }), idem);
   });
 
   it("does not start Checkout when a recorded Stripe subscription cannot be verified", async () => {
@@ -336,14 +434,14 @@ describe("Stripe Checkout with a previous subscription", () => {
     });
     expect((await purchase()).status).toBe(200);
     expect(retrieve).not.toHaveBeenCalled();
-    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ customer: undefined }));
+    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ customer: undefined }), idem);
   });
 
   it("allows a first purchase with no subscription record", async () => {
     const { purchase, retrieve, checkout } = checkoutFixture(null);
     expect((await purchase()).status).toBe(200);
     expect(retrieve).not.toHaveBeenCalled();
-    expect(checkout).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ customer: undefined }));
+    expect(checkout).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ customer: undefined }), idem);
   });
 
   it("does not start Checkout with mismatched Stripe customer data", async () => {
@@ -351,6 +449,299 @@ describe("Stripe Checkout with a previous subscription", () => {
     retrieve.mockResolvedValue({ id: "sub_existing", status: "canceled", customer: "cus_other" });
     expect((await purchase()).status).toBe(500);
     expect(checkout).not.toHaveBeenCalled();
+  });
+});
+
+function checkoutRaceFixture() {
+  const admin = reservationFixture();
+  let owner = userId;
+  let lostResponse = false;
+  let priceValid = true;
+  let canReadProviderSession = true;
+  let billedSubscription: Record<string, unknown> | null = null;
+  const sessions = new Map<string, ReturnType<typeof providerSession>>();
+  const writes = new Map<string, { id: string; url: string; payload: string }>();
+  const create = vi.fn(async (params: MockCheckoutParams, options: MockCheckoutOptions) => {
+    const previous = writes.get(options.idempotencyKey);
+    if (previous) {
+      expect(previous.payload).toBe(JSON.stringify(params));
+      return previous;
+    }
+    const id = "cs_fixture_" + (writes.size + 1);
+    const result = { id, url: "https://checkout.test.invalid/" + id, payload: JSON.stringify(params) };
+    writes.set(options.idempotencyKey, result);
+    sessions.set(id, providerSession(params, result));
+    if (lostResponse) { lostResponse = false; throw new Error("Fixture transport timeout after write"); }
+    return result;
+  });
+  const retrieve = vi.fn(async (id: string) => {
+    const session = sessions.get(id);
+    if (!session || !canReadProviderSession) throw new Error("Unknown fixture session");
+    return session;
+  });
+  const provider = { checkout: { sessions: { create, retrieve } },
+    prices: { retrieve: vi.fn(async (id: string) => {
+      if (!priceValid) throw new Error("Fixture price does not exist");
+      return { id, active: true, type: "recurring", recurring: { interval: "month" } };
+    }) },
+    subscriptions: { retrieve: vi.fn(async () => billedSubscription) } };
+  const db = { auth: { getUser: async () => ({ data: { user: { id: owner } }, error: null }) },
+    from: (table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({
+      data: table === "businesses" ? { id: businessId, owner_user_id: owner } : billedSubscription && {
+        user_id: owner, provider: "stripe", provider_customer_id: billedSubscription.customer,
+        provider_subscription_id: billedSubscription.id,
+      }, error: null,
+    }) }) }) }) };
+  const worker = (env: Record<string, string> = {}) => {
+    const handler = loadHandler("create-merchant-checkout-session", db, provider, env, admin);
+    return (plan = "pro", origin = "https://qmaps.ca") => handler(new Request(origin + "/checkout", {
+      method: "POST", headers: { Origin: origin, Authorization: "Bearer synthetic", "Content-Type": "application/json" },
+      body: JSON.stringify({ business_id: businessId, plan }),
+    }));
+  };
+  return {
+    admin, worker, create, retrieve, sessions, writes,
+    loseNextResponse: () => { lostResponse = true; },
+    setPriceValid: (valid: boolean) => { priceValid = valid; },
+    setCanReadProviderSession: (readable: boolean) => { canReadProviderSession = readable; },
+    replaceOwner: () => { owner = "20000000-0000-4000-8000-000000000002"; },
+    recordTerminalSubscription: (id: string) => { billedSubscription = { id, customer: "cus_fixture", status: "canceled" }; },
+  };
+}
+
+describe("durable first Checkout attempt", () => {
+  it("gives parallel workers one idempotent result for the same plan", async () => {
+    const { worker, create, writes } = checkoutRaceFixture();
+    const [a, b] = await Promise.all([worker()(), worker()()]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect((await a.json()).id).toBe((await b.json()).id);
+    expect(writes.size).toBe(1);
+    const requestKeys = create.mock.calls.map(([, options]) => options.idempotencyKey);
+    expect(new Set(requestKeys).size).toBe(1);
+  });
+
+  it("blocks the other plan while the first generation is unresolved", async () => {
+    const { worker, writes } = checkoutRaceFixture();
+    const responses = await Promise.all([worker()("starter"), worker()("pro")]);
+    expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(await responses.find(r => r.status === 409)!.json()).toMatchObject({ error: "checkout_in_progress" });
+    expect(writes.size).toBe(1);
+  });
+
+  it("does not return the existing URL for a mismatched origin, plan price or provider context", async () => {
+    const { worker, create, sessions } = checkoutRaceFixture();
+    expect((await worker()()).status).toBe(200);
+    const nextOrigin = await worker()("pro", "https://www.qmaps.ca");
+    const nextTariff = await worker({ STRIPE_PRO_PRICE_ID: "price_changed_mock" })();
+    expect(nextOrigin.status).toBe(409);
+    expect(nextTariff.status).toBe(409);
+    const provider = sessions.get("cs_fixture_1")!;
+    provider.line_items.data[0].price.id = "price_wrong_even_with_matching_metadata";
+    const mismatchedSession = await worker()();
+    expect(mismatchedSession.status).toBe(409);
+    expect(await mismatchedSession.json()).not.toHaveProperty("url");
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers an ordinary lost response using exactly the same key, parameters and absolute expiry", async () => {
+    const { worker, loseNextResponse, create, writes } = checkoutRaceFixture();
+    loseNextResponse();
+    expect((await worker()()).status).toBe(500);
+    expect((await worker()()).status).toBe(200);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+    expect(writes.size).toBe(1);
+  });
+
+  it("stops POST at the recorded cutoff even if the previous result is still unknown", async () => {
+    const { worker, loseNextResponse, admin, create } = checkoutRaceFixture();
+    loseNextResponse();
+    expect((await worker()()).status).toBe(500);
+    const slot = admin.rows.get(businessId)!;
+    const retryAt = Number(slot.retry_before);
+    const expiresAt = Number(slot.expires_at);
+    expect(expiresAt - retryAt).toBe(35 * 60);
+    expect(create.mock.calls[0][0].expires_at).toBe(expiresAt);
+    const time = vi.spyOn(Date, "now").mockReturnValue(retryAt * 1000);
+    try {
+      expect((await worker()()).status).toBe(409);
+      time.mockReturnValue((expiresAt + 24 * 3600) * 1000);
+      expect((await worker()()).status).toBe(409);
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally { time.mockRestore(); }
+  });
+
+  it("can resume with the same fixed expiry immediately before the retry cutoff", async () => {
+    const { worker, loseNextResponse, admin, create, writes } = checkoutRaceFixture();
+    loseNextResponse();
+    expect((await worker()()).status).toBe(500);
+    const cutoff = Number(admin.rows.get(businessId)!.retry_before);
+    const time = vi.spyOn(Date, "now").mockReturnValue((cutoff - 1) * 1000);
+    try {
+      expect((await worker()()).status).toBe(200);
+      expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+      expect(writes.size).toBe(1);
+    } finally { time.mockRestore(); }
+  });
+
+  it("does not return an open URL with an altered expiry or one expiring now", async () => {
+    const { worker, sessions, create } = checkoutRaceFixture();
+    expect((await worker()()).status).toBe(200);
+    const session = sessions.get("cs_fixture_1")! as ReturnType<typeof providerSession> & { expires_at: number };
+    const expiry = session.expires_at;
+    for (const delta of [-1, 1]) {
+      session.expires_at = expiry + delta;
+      expect((await worker()()).status).toBe(409);
+    }
+    session.expires_at = expiry;
+    const time = vi.spyOn(Date, "now").mockReturnValue(expiry * 1000);
+    try {
+      const response = await worker()();
+      expect(response.status).toBe(409);
+      expect(await response.json()).not.toHaveProperty("url");
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally { time.mockRestore(); }
+  });
+
+  it("never reuses an expired provider URL and rotates a confirmed expired slot once", async () => {
+    const { worker, sessions, writes } = checkoutRaceFixture();
+    const first = await worker()();
+    expect(first.status).toBe(200);
+    sessions.get("cs_fixture_1")!.status = "expired";
+    const [a, b] = await Promise.all([worker()("starter"), worker()("starter")]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect((await a.json()).id).toBe("cs_fixture_2");
+    expect((await b.json()).id).toBe("cs_fixture_2");
+    expect(writes.size).toBe(2);
+  });
+
+  it("will not open again on complete until the exact resulting subscription is confirmed terminal", async () => {
+    const { worker, sessions, recordTerminalSubscription, writes } = checkoutRaceFixture();
+    expect((await worker()()).status).toBe(200);
+    const session = sessions.get("cs_fixture_1")!;
+    session.status = "complete";
+    (session as Record<string, unknown>).subscription = "sub_fixture";
+    expect((await worker()()).status).toBe(409);
+    recordTerminalSubscription("sub_other");
+    expect((await worker()()).status).toBe(409);
+    expect(writes.size).toBe(1);
+    recordTerminalSubscription("sub_fixture");
+    expect((await worker()()).status).toBe(200);
+    expect(writes.size).toBe(2);
+  });
+
+  it("fails closed for a different owner and a key changed after a lost response", async () => {
+    const { worker, loseNextResponse, replaceOwner, create, retrieve } = checkoutRaceFixture();
+    loseNextResponse();
+    expect((await worker()()).status).toBe(500);
+    expect((await worker({ STRIPE_SECRET_KEY: "different-fixture-key" })()).status).toBe(409);
+    replaceOwner();
+    expect((await worker()()).status).toBe(409);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it("never reuses a former-context Checkout or releases it on unknown provider status", async () => {
+    const { worker, sessions, create, writes, setCanReadProviderSession } = checkoutRaceFixture();
+    expect((await worker()()).status).toBe(200);
+    const rotateKey = worker({ STRIPE_SECRET_KEY: "new-fixture-key" });
+    const open = await rotateKey();
+    expect(open.status).toBe(409);
+    expect(await open.json()).not.toHaveProperty("url");
+    const old = sessions.get("cs_fixture_1")!;
+    old.status = "complete";
+    const completed = await rotateKey();
+    expect(completed.status).toBe(409);
+    expect(await completed.json()).not.toHaveProperty("url");
+
+    old.status = "expired";
+    setCanReadProviderSession(false);
+    expect((await rotateKey()).status).toBe(500); // Different account: old ID is not accessible.
+    expect(create).toHaveBeenCalledTimes(1);
+    setCanReadProviderSession(true);
+    const renewed = await rotateKey();
+    expect(renewed.status).toBe(200);
+    expect((await renewed.json()).id).toBe("cs_fixture_2");
+    expect(writes.size).toBe(2);
+  });
+
+  it("renews a known completed Checkout after same-account key rotation only when its exact subscription is terminal", async () => {
+    const { worker, sessions, recordTerminalSubscription, setCanReadProviderSession, create } = checkoutRaceFixture();
+    expect((await worker()()).status).toBe(200);
+    const old = sessions.get("cs_fixture_1")!;
+    old.status = "complete";
+    (old as Record<string, unknown>).subscription = "sub_fixture";
+    const rotateKey = worker({ STRIPE_SECRET_KEY: "new-fixture-key" });
+    recordTerminalSubscription("sub_other");
+    expect((await rotateKey()).status).toBe(409);
+    recordTerminalSubscription("sub_fixture");
+    setCanReadProviderSession(false);
+    expect((await rotateKey()).status).toBe(500);
+    expect(create).toHaveBeenCalledTimes(1);
+    setCanReadProviderSession(true);
+    const originalMetadata = old.metadata;
+    old.metadata = { business_id: "another-fixture-listing" };
+    expect((await rotateKey()).status).toBe(409);
+    expect(create).toHaveBeenCalledTimes(1);
+    old.metadata = originalMetadata;
+    const renewed = await rotateKey();
+    expect(renewed.status).toBe(200);
+    expect(await renewed.json()).toMatchObject({ id: "cs_fixture_2" });
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not renew a completed Checkout from a previous owner even with the matching terminal subscription", async () => {
+    const { worker, sessions, replaceOwner, recordTerminalSubscription, create } = checkoutRaceFixture();
+    expect((await worker()()).status).toBe(200);
+    const old = sessions.get("cs_fixture_1")!;
+    old.status = "complete";
+    (old as Record<string, unknown>).subscription = "sub_fixture";
+    replaceOwner();
+    recordTerminalSubscription("sub_fixture");
+    const response = await worker({ STRIPE_SECRET_KEY: "new-fixture-key" })();
+    expect(response.status).toBe(409);
+    expect(await response.json()).not.toHaveProperty("url");
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows the new owner to reserve after expiry without inheriting a former owner's session or customer", async () => {
+    const { worker, replaceOwner, sessions, create } = checkoutRaceFixture();
+    expect((await worker()()).status).toBe(200);
+    const old = sessions.get("cs_fixture_1")!;
+    (old as Record<string, unknown>).customer = "cus_former_fixture";
+    replaceOwner();
+    const blocked = await worker()();
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).not.toHaveProperty("url");
+    old.status = "expired";
+    const renewed = await worker()();
+    expect(renewed.status).toBe(200);
+    expect((await renewed.json()).id).toBe("cs_fixture_2");
+    expect(create.mock.calls[1][0]).toMatchObject({ customer: undefined,
+      metadata: { user_id: "20000000-0000-4000-8000-000000000002" },
+    });
+  });
+
+  it("does not reserve a bad configured price and permits a later verified price", async () => {
+    const { worker, admin, create, setPriceValid } = checkoutRaceFixture();
+    setPriceValid(false);
+    const invalid = await worker()();
+    expect(invalid.status).toBe(503);
+    expect(await invalid.json()).toMatchObject({ error: "price_unverified" });
+    expect(admin.rpc).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    setPriceValid(true);
+    expect((await worker({ STRIPE_PRO_PRICE_ID: "price_fixed_fixture" })()).status).toBe(200);
+    expect(create.mock.calls[0][0].line_items).toEqual([{ price: "price_fixed_fixture", quantity: 1 }]);
+  });
+
+  it("cannot POST when the reservation migration is unavailable", async () => {
+    const { worker, admin, create } = checkoutRaceFixture();
+    admin.rpc.mockRejectedValueOnce(new Error("Unknown local RPC"));
+    expect((await worker()()).status).toBe(500);
+    expect(create).not.toHaveBeenCalled();
   });
 });
 

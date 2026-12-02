@@ -63,6 +63,186 @@ end;
 $$;
 
 reset role;
+-- The reservation isn't a billing receipt or entitlement. Its private
+-- row provides a shared generation and is inaccessible to API account roles.
+do $$
+begin
+  if has_schema_privilege('anon', 'qmaps_billing_private', 'usage')
+    or has_schema_privilege('authenticated', 'qmaps_billing_private', 'usage')
+    or has_function_privilege('anon', 'public.qmaps_claim_checkout_attempt(uuid,uuid,text,text,text,text,jsonb,text,uuid,text,text)', 'execute')
+    or has_function_privilege('authenticated', 'public.qmaps_claim_checkout_attempt(uuid,uuid,text,text,text,text,jsonb,text,uuid,text,text)', 'execute')
+    or has_function_privilege('anon', 'public.qmaps_attach_checkout_session(uuid,uuid,uuid,text,text)', 'execute')
+    or has_function_privilege('authenticated', 'public.qmaps_attach_checkout_session(uuid,uuid,uuid,text,text)', 'execute') then
+    raise exception 'A browser role can access the private Checkout reservation';
+  end if;
+end;
+$$;
+set local role service_role;
+do $$
+declare
+  listing uuid := current_setting('qmaps.billing_test_listing_id')::uuid;
+  other_listing uuid := current_setting('qmaps.billing_test_second_listing_id')::uuid;
+  merchant uuid := current_setting('qmaps.billing_test_merchant_id')::uuid;
+  other_merchant uuid := current_setting('qmaps.billing_test_second_merchant_id')::uuid;
+  fixture_origin constant text := 'https://checkout-qa.test.invalid';
+  fingerprint constant text := repeat('a', 64);
+  first_attempt jsonb;
+  original_id uuid;
+  replacement jsonb;
+  other_attempt jsonb;
+  foreign_attempt jsonb;
+begin
+  begin
+    perform public.qmaps_claim_checkout_attempt(
+      listing, merchant, 'starter', 'price_starter_fixture', fixture_origin, null,
+      '{"provider_subscription_id":"sub_stale_fixture"}', fingerprint);
+    raise exception 'A stale subscription read reserved Checkout';
+  exception when serialization_failure then null;
+  end;
+  if exists (select 1 from qmaps_billing_private.checkout_attempts where business_id = listing) then
+    raise exception 'A stale subscription read left a phantom reservation';
+  end if;
+  first_attempt := public.qmaps_claim_checkout_attempt(
+    listing, merchant, 'starter', 'price_starter_fixture', fixture_origin, null, null, fingerprint);
+  original_id := (first_attempt->>'attempt_id')::uuid;
+  if first_attempt->>'outcome' is distinct from 'ready' or first_attempt ? 'configuration_fingerprint'
+    or (first_attempt->>'expires_at')::bigint - (first_attempt->>'retry_before')::bigint is distinct from 35 * 60
+    or public.qmaps_claim_checkout_attempt(
+      listing, merchant, 'pro', 'price_pro_fixture', fixture_origin, null, null, fingerprint) is distinct from first_attempt then
+    raise exception 'Checkout did not preserve one immutable attempt across plan choices';
+  end if;
+  other_attempt := public.qmaps_claim_checkout_attempt(
+    other_listing, other_merchant, 'pro', 'price_pro_fixture', fixture_origin, null, null, fingerprint);
+  if (other_attempt->>'attempt_id')::uuid = original_id or not public.qmaps_attach_checkout_session(
+    other_listing, other_merchant, (other_attempt->>'attempt_id')::uuid, 'cs_qa_transfer_before', fingerprint) then
+    raise exception 'Different merchants shared a Checkout attempt';
+  end if;
+  perform set_config('qmaps.billing_test_checkout_transfer_attempt', other_attempt->>'attempt_id', true);
+  if (public.qmaps_claim_checkout_attempt(
+    listing, other_merchant, 'starter', 'price_starter_fixture', fixture_origin, null, null, fingerprint)->>'outcome') is distinct from 'owner_changed'
+    or (public.qmaps_claim_checkout_attempt(
+    listing, merchant, 'starter', 'price_starter_fixture', fixture_origin, null, null, repeat('b', 64))->>'outcome') is distinct from 'configuration_changed' then
+    raise exception 'Checkout returned an attempt for another owner or provider configuration';
+  end if;
+  if not public.qmaps_attach_checkout_session(listing, merchant, original_id, 'cs_qa_first_fixture', fingerprint) then
+    raise exception 'Could not attach the first Checkout session';
+  end if;
+  if public.qmaps_attach_checkout_session(listing, merchant, original_id, 'cs_qa_wrong_fixture', fingerprint) then
+    raise exception 'An attached Checkout session was overwritten';
+  end if;
+  foreign_attempt := public.qmaps_claim_checkout_attempt(
+    listing, merchant, 'pro', 'price_pro_fixture', fixture_origin, null, null, repeat('b', 64));
+  if foreign_attempt->>'outcome' is distinct from 'foreign_known' or foreign_attempt ? 'configuration_fingerprint'
+    or foreign_attempt ? 'url' or (foreign_attempt->>'attempt_id')::uuid is distinct from original_id
+    or public.qmaps_attach_checkout_session(listing, merchant, original_id, 'cs_qa_first_fixture', repeat('b', 64)) then
+    raise exception 'Changed configuration reused or exposed Checkout state';
+  end if;
+  begin
+    perform public.qmaps_claim_checkout_attempt(
+      listing, merchant, 'pro', 'price_pro_fixture', fixture_origin, null, null, fingerprint,
+      original_id, 'cs_qa_first_fixture', fingerprint);
+    raise exception 'A rotation without a verified reason was allowed';
+  exception when invalid_parameter_value then null;
+  end;
+  replacement := public.qmaps_claim_checkout_attempt(
+    listing, merchant, 'pro', 'price_pro_fixture', fixture_origin, null, null, repeat('b', 64),
+    original_id, 'cs_qa_first_fixture', 'expired');
+  if (replacement->>'attempt_id')::uuid is not distinct from original_id
+    or replacement->>'plan' is distinct from 'pro' or replacement->>'session_id' is not null
+    or public.qmaps_claim_checkout_attempt(
+      listing, merchant, 'starter', 'price_starter_fixture', fixture_origin, null, null, repeat('b', 64),
+      original_id, 'cs_qa_first_fixture', 'expired') is distinct from replacement
+    or public.qmaps_attach_checkout_session(listing, merchant, original_id, 'cs_qa_first_fixture', fingerprint) then
+    raise exception 'Retirement changed another Checkout generation or reused a stale attachment';
+  end if;
+end;
+$$;
+reset role;
+
+insert into public.businesses(name, city, address, owner_user_id)
+  values ('Fiche de recette rotation Checkout', 'Laval', 'Adresse de recette C', :'merchant_id')
+  returning id as rotation_listing_id \gset
+select set_config('qmaps.billing_test_checkout_rotation_listing', :'rotation_listing_id', true);
+set local role service_role;
+do $$
+declare
+  listing uuid := current_setting('qmaps.billing_test_checkout_rotation_listing')::uuid;
+  merchant uuid := current_setting('qmaps.billing_test_merchant_id')::uuid;
+  origin constant text := 'https://checkout-qa.test.invalid';
+  new_fingerprint constant text := repeat('b', 64);
+  complete_id constant text := 'cs_qa_complete_fixture';
+  previous uuid;
+  result jsonb;
+  expected constant jsonb := jsonb_build_object('user_id', merchant, 'provider', 'stripe',
+    'provider_customer_id', 'cus_qa_rotation', 'provider_subscription_id', 'sub_qa_rotation');
+begin
+  result := public.qmaps_claim_checkout_attempt(
+    listing, merchant, 'starter', 'price_starter_fixture', origin, null, null, repeat('a', 64));
+  previous := (result->>'attempt_id')::uuid;
+  if not public.qmaps_attach_checkout_session(listing, merchant, previous, complete_id, repeat('a', 64)) then
+    raise exception 'Could not attach the completed Checkout fixture';
+  end if;
+  if not public.qmaps_apply_stripe_billing_event('evt_qa_checkout_rotation', 'checkout.session.completed',
+    listing, merchant, '{}', expected || '{"plan":"starter","status":"canceled","raw_stripe_status":"canceled"}') then
+    raise exception 'Could not record the terminal Stripe subscription fixture';
+  end if;
+  begin
+    perform public.qmaps_claim_checkout_attempt(listing, merchant, 'pro', 'price_pro_fixture', origin,
+      'cus_qa_rotation', expected || '{"provider_subscription_id":"sub_other"}', new_fingerprint,
+      previous, complete_id, 'reconciled_terminal');
+    raise exception 'A mismatched recorded subscription retired Checkout';
+  exception when serialization_failure then null;
+  end;
+  result := public.qmaps_claim_checkout_attempt(listing, merchant, 'pro', 'price_pro_fixture', origin,
+    'cus_qa_rotation', expected, new_fingerprint, previous, 'cs_qa_wrong_fixture', 'reconciled_terminal');
+  if result->>'outcome' is distinct from 'foreign_known' or (result->>'attempt_id')::uuid is distinct from previous then
+    raise exception 'The wrong completed Session ID retired Checkout';
+  end if;
+  result := public.qmaps_claim_checkout_attempt(listing, merchant, 'pro', 'price_pro_fixture', origin,
+    'cus_qa_rotation', expected, new_fingerprint, previous, complete_id, 'reconciled_terminal');
+  if result->>'outcome' is distinct from 'ready' or (result->>'attempt_id')::uuid is not distinct from previous
+    or result->>'session_id' is not null or result->>'customer_id' is distinct from 'cus_qa_rotation'
+    or public.qmaps_claim_checkout_attempt(listing, merchant, 'starter', 'price_starter_fixture', origin,
+      'cus_qa_rotation', expected, new_fingerprint, previous, complete_id, 'reconciled_terminal') is distinct from result
+    then raise exception 'The exact reconciled rollover failed or a stale generation replaced it';
+  end if;
+end;
+$$;
+reset role;
+
+-- A new owner may retire the old attempt only after the precise expired
+-- session has been verified by the trusted provider adapter.
+update public.businesses set owner_user_id = :'merchant_id' where id = :'second_listing_id';
+set local role service_role;
+do $$
+declare
+  listing uuid := current_setting('qmaps.billing_test_second_listing_id')::uuid;
+  previous_owner uuid := current_setting('qmaps.billing_test_second_merchant_id')::uuid;
+  new_owner uuid := current_setting('qmaps.billing_test_merchant_id')::uuid;
+  previous_attempt uuid := current_setting('qmaps.billing_test_checkout_transfer_attempt')::uuid;
+  fingerprint constant text := repeat('a', 64);
+  result jsonb;
+begin
+  result := public.qmaps_claim_checkout_attempt(
+    listing, new_owner, 'starter', 'price_starter_fixture', 'https://checkout-qa.test.invalid', null, null, fingerprint);
+  if result->>'outcome' is distinct from 'foreign_known' or (result->>'user_id')::uuid is distinct from previous_owner
+    or public.qmaps_attach_checkout_session(listing, previous_owner, previous_attempt, 'cs_qa_transfer_before', fingerprint) then
+    raise exception 'Checkout was reusable by the former owner after transfer';
+  end if;
+  result := public.qmaps_claim_checkout_attempt(
+    listing, new_owner, 'starter', 'price_starter_fixture', 'https://checkout-qa.test.invalid', null, null, fingerprint,
+    previous_attempt, 'cs_qa_transfer_before', 'expired');
+  if result->>'outcome' is distinct from 'ready' or (result->>'user_id')::uuid is distinct from new_owner
+    or (result->>'attempt_id')::uuid is not distinct from previous_attempt
+    or result->>'customer_id' is not null or result->>'session_id' is not null then
+    raise exception 'Verified expiry did not lead to a clean reservation for the new owner';
+  end if;
+end;
+$$;
+reset role;
+update public.businesses set owner_user_id = :'second_merchant_id' where id = :'second_listing_id';
+\echo QMAPS Checkout reservation preserves one attempt, private access and verified rollover
+
 set local role service_role;
 do $$
 declare
