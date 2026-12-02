@@ -45,4 +45,4 @@ Avec le SHA complet de l’image API à valider et l’UUID d’une fiche publiq
 node scripts/verify-live-routing.mjs --directory-pages --api-sha "$API_SHA" --claim-routes "$PLACE_UUID"
 ```
 
-Les six contrôles ajoutés sont des GET anonymes sur les deux domaines. Un `401` JSON confirme la présence de la route et son refus invité. Un `404` ou une réponse HTML ne ferme pas le bloc API. Même six `401` ne prouvent ni une revendication acceptée ni une modification de fiche ou de catégorie.
+Les huit contrôles sont des GET anonymes sur les deux domaines. Ils couvrent la revendication et le profil de la fiche désignée, la file de la console et l’historique privé `/me/claims`. Un `401` JSON confirme la présence de la route et son refus invité. Un `404` ou une réponse HTML bloque la validation, même si le SHA correspond. Ces contrôles ne prouvent ni une revendication acceptée ni une modification de fiche ou de catégorie.

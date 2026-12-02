@@ -173,7 +173,10 @@ describe("QMAPS authenticated release verification", () => {
     expect(opened.size).toBe(0);
   });
 
-  it.each(["merchant", "admin"] as const)("checks only %s and closes its sessions without data writes", async scope => {
+  it.each([
+    ["merchant", "nominal"], ["admin", "nominal"], ["merchant", "missing profile"],
+    ["merchant", "wrong profile ID"], ["merchant", "ignored expected account"],
+  ] as const)("verifies %s without data writes (%s)", async (scope, scenario) => {
     const key = `QMAPS_QA_${scope.toUpperCase()}`;
     const placeId = fixture().QMAPS_QA_PLACE_ID;
     const handle = `qa-${scope}`;
@@ -183,7 +186,8 @@ describe("QMAPS authenticated release verification", () => {
     const cookie = "__Host-qmaps_session=" + "a".repeat(43);
     const report = vi.fn();
     const request = vi.fn(async (url: string, options: RequestInit) => {
-      const path = new URL(url).pathname.replace(/^\/api\/v1\/browser/, "");
+      const target = new URL(url);
+      const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
       const currentCookie = (options.headers as Record<string, string>).Cookie;
       if (path === "/accounts/login" && options.method === "POST") {
         expect(JSON.parse(String(options.body)).handle).toBe(handle);
@@ -199,6 +203,15 @@ describe("QMAPS authenticated release verification", () => {
       if (path === "/me/places" && scope === "merchant") {
         return currentCookie ? Response.json([{ id: placeId }]) : Response.json({ error: "Connexion requise" }, { status: 401 });
       }
+      if (path === `/places/${placeId}/profile` && currentCookie === cookie && scope === "merchant") {
+        const requested = target.searchParams.get("account");
+        expect(requested).toMatch(/^[\da-f-]{36}$/);
+        expect([...target.searchParams.keys()]).toEqual(["account"]);
+        if (requested !== id && scenario !== "ignored expected account")
+          return Response.json({ error: "Session modifiée" }, { status: 409 });
+        if (scenario === "missing profile") return Response.json({ error: "Introuvable" }, { status: 404 });
+        return Response.json({ id: scenario === "wrong profile ID" ? id : placeId, name: "Fiche de recette", description: null });
+      }
       if (path === "/console") {
         if (!currentCookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
         return scope === "admin" ? Response.json({ api: "QMAPS" }) : new Response(null, { status: 403 });
@@ -208,9 +221,18 @@ describe("QMAPS authenticated release verification", () => {
       throw new Error("Unexpected request");
     });
 
-    await verifyAuthenticatedRouting(env, request, report, scope);
-    expect(report).toHaveBeenCalledTimes(3);
-    expect(request.mock.calls.filter(([url]) => url.endsWith("/accounts/logout"))).toHaveLength(3);
+    const verification = verifyAuthenticatedRouting(env, request, report, scope);
+    if (scenario === "nominal") {
+      await verification;
+      expect(report).toHaveBeenCalledTimes(3);
+      expect(request.mock.calls.filter(([url]) => url.includes("/profile?")).length).toBe(scope === "merchant" ? 6 : 0);
+    } else {
+      const failure = scenario === "missing profile" ? /HTTP 404, attendu 200/ : scenario === "wrong profile ID"
+        ? /profil exact/ : /HTTP 200, attendu 409/;
+      await expect(verification).rejects.toThrow(failure);
+      expect(report).not.toHaveBeenCalled();
+    }
+    expect(request.mock.calls.filter(([url]) => url.endsWith("/accounts/logout"))).toHaveLength(scenario === "nominal" ? 3 : 1);
     expect(request.mock.calls.every(([url]) => !url.includes("directory-preferences"))).toBe(true);
   });
 });
