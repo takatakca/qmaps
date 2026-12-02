@@ -457,11 +457,15 @@ function checkoutRaceFixture() {
   let owner = userId;
   let lostResponse = false;
   let priceValid = true;
+  let meteredPrice: string | undefined;
   let canReadProviderSession = true;
   let billedSubscription: Record<string, unknown> | null = null;
   const sessions = new Map<string, ReturnType<typeof providerSession>>();
   const writes = new Map<string, { id: string; url: string; payload: string }>();
   const create = vi.fn(async (params: MockCheckoutParams, options: MockCheckoutOptions) => {
+    if (params.line_items.some(item => item.price === meteredPrice && item.quantity !== undefined)) {
+      throw new Error("Stripe Checkout does not accept quantity for a metered Price");
+    }
     const previous = writes.get(options.idempotencyKey);
     if (previous) {
       expect(previous.payload).toBe(JSON.stringify(params));
@@ -482,7 +486,9 @@ function checkoutRaceFixture() {
   const provider = { checkout: { sessions: { create, retrieve } },
     prices: { retrieve: vi.fn(async (id: string) => {
       if (!priceValid) throw new Error("Fixture price does not exist");
-      return { id, active: true, type: "recurring", recurring: { interval: "month" } };
+      return { id, active: true, type: "recurring", recurring: {
+        interval: "month", usage_type: id === meteredPrice ? "metered" : "licensed",
+      } };
     }) },
     subscriptions: { retrieve: vi.fn(async () => billedSubscription) } };
   const db = { auth: { getUser: async () => ({ data: { user: { id: owner } }, error: null }) },
@@ -503,6 +509,7 @@ function checkoutRaceFixture() {
     admin, worker, create, retrieve, sessions, writes,
     loseNextResponse: () => { lostResponse = true; },
     setPriceValid: (valid: boolean) => { priceValid = valid; },
+    setMeteredPrice: (id: string) => { meteredPrice = id; },
     setCanReadProviderSession: (readable: boolean) => { canReadProviderSession = readable; },
     replaceOwner: () => { owner = "20000000-0000-4000-8000-000000000002"; },
     recordTerminalSubscription: (id: string) => { billedSubscription = { id, customer: "cus_fixture", status: "canceled" }; },
@@ -735,6 +742,23 @@ describe("durable first Checkout attempt", () => {
     setPriceValid(true);
     expect((await worker({ STRIPE_PRO_PRICE_ID: "price_fixed_fixture" })()).status).toBe(200);
     expect(create.mock.calls[0][0].line_items).toEqual([{ price: "price_fixed_fixture", quantity: 1 }]);
+  });
+
+  it("rejects a metered Price before reservation and opens Checkout after its replacement", async () => {
+    const { worker, admin, create, setMeteredPrice } = checkoutRaceFixture();
+    setMeteredPrice("price_test_pro");
+    const rejected = await worker()();
+    const beforeCorrection = { reservations: admin.rows.size, rpcCalls: admin.rpc.mock.calls.length,
+      createCalls: create.mock.calls.length };
+    const corrected = await worker({ STRIPE_PRO_PRICE_ID: "price_licensed_fixture" })();
+    expect({ rejected: rejected.status, ...beforeCorrection, corrected: corrected.status }).toEqual({
+      rejected: 503, reservations: 0, rpcCalls: 0, createCalls: 0, corrected: 200,
+    });
+    expect(await rejected.json()).toEqual({ error: "price_unverified",
+      message: "Le tarif Stripe choisi n’a pas pu être confirmé. Réessayez plus tard.",
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0].line_items).toEqual([{ price: "price_licensed_fixture", quantity: 1 }]);
   });
 
   it("cannot POST when the reservation migration is unavailable", async () => {

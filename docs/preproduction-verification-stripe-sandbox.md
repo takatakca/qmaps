@@ -29,7 +29,7 @@ S’il existe des doublons, bloquer cette mise à jour et préserver l’histori
 | --- | --- |
 | `STRIPE_SECRET_KEY` | Clé API du Sandbox QMAPS identifié. |
 | `STRIPE_WEBHOOK_SECRET` | Secret de signature de la destination Sandbox qui pointe vers cette fonction. |
-| `STRIPE_STARTER_PRICE_ID`, `STRIPE_PRO_PRICE_ID`, `STRIPE_PREMIUM_PRICE_ID` | Identifiants des tarifs récurrents actifs de ce Sandbox, associés à leurs plans respectifs. |
+| `STRIPE_STARTER_PRICE_ID`, `STRIPE_PRO_PRICE_ID`, `STRIPE_PREMIUM_PRICE_ID` | Identifiants des tarifs récurrents actifs de ce Sandbox, associés à leurs plans respectifs. Ne pas utiliser de tarif facturé à l’usage (`metered`). Checkout QMAPS utilise une quantité fixe de 1. |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | Variables fournies à l’exécution par le projet Supabase de préproduction. Les deux fonctions de session utilisent la clé anonyme avec le jeton du marchand. Checkout utilise la clé de service uniquement pour la réservation privée après authentification. Le webhook l’utilise pour enregistrer les reçus. |
 | `QMAPS_ALLOWED_RETURN_ORIGINS` | Origine HTTPS exacte de la préproduction, sans chemin. Si plusieurs origines autorisées sont nécessaires, les séparer par des virgules. Une origine navigateur non autorisée bloque l’ouverture de Checkout ou du portail, sans générer de retour vers la production. |
 
