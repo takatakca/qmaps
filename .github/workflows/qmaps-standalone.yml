@@ -62,6 +62,9 @@ jobs:
               labels:
                 ca.qmaps.qa.disposable: authenticated-routing
               volumes: ["./server/test:/opt/qmaps/server/test:ro"]
+            qmaps-migrate:
+              labels:
+                ca.qmaps.qa.disposable: authenticated-routing
             qmaps-api:
               labels:
                 ca.qmaps.qa.disposable: authenticated-routing
@@ -79,6 +82,7 @@ jobs:
             assert.equal(process.env.SOURCE_COMMIT, "1".repeat(40));
             assert.equal(process.env.QMAPS_BUILD_REVISION, "2".repeat(40));'
           node server/test/live-release.mjs
+          node server/test/release-inputs.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" "$(compose ps -aq --no-trunc qmaps-migrate)"
           compose run --rm --no-deps qmaps-migrate
           # Clone the initialized schema without requiring active API connections to close.
           compose exec -T qmaps-db sh -ec '
@@ -97,7 +101,7 @@ jobs:
             pg_restore -U postgres --exit-on-error -d qmaps_category_overlay_test "$archive"
             PGDATABASE=qmaps_category_overlay_test PGUSER=postgres sh /opt/qmaps/server/test/verified-restaurant-categories.sh'
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/directory-results.sql
-          node --test server/test/directory-result-filters.mjs server/test/directory-recommended-index.mjs server/test/release.mjs server/test/directory-credit.mjs
+          node --test server/test/directory-result-filters.mjs server/test/directory-recommended-index.mjs server/test/release.mjs server/test/release-inputs.test.mjs server/test/directory-credit.mjs
           QMAPS_TEST_RESULTS_FIXTURE=1 node server/test/live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
           node server/test/waitlist-owner-live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
           export QMAPS_TEST_CLAIMS_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
