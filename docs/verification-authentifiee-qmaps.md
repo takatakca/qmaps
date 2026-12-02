@@ -10,13 +10,15 @@ Les trois modes peuvent être exécutés indépendamment avec Node 22 ou plus r�
 | --- | --- | --- |
 | Client | `QMAPS_QA_CLIENT_HANDLE`, `QMAPS_QA_CLIENT_PASSWORD`, `QMAPS_QA_OBSERVER_HANDLE`, `QMAPS_QA_OBSERVER_PASSWORD` | Deux identités distinctes, leurs lectures de préférences et de favoris, et le refus de la console pour chacune. Aucune fiche de test nécessaire. |
 | Commerçant | `QMAPS_QA_MERCHANT_HANDLE`, `QMAPS_QA_MERCHANT_PASSWORD`, `QMAPS_QA_PLACE_ID` | Fiche désignée détenue par le commerçant, profil exact lisible avec son compte, contexte de compte différent et console refusés. La fiche n’a pas besoin d’être publique. |
-| Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_PASSWORD` | Accès à la console QMAPS sans changer une fiche ni un rôle. |
+| Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_PASSWORD` | Console QMAPS PostgreSQL/PostGIS et ses trois compteurs lisibles, sans changer une fiche ni un rôle. |
 
 ```sh
 node scripts/verify-authenticated-routing.mjs --live-qa --client-only
 node scripts/verify-authenticated-routing.mjs --live-qa --merchant-only
 node scripts/verify-authenticated-routing.mjs --live-qa --admin-only
 ```
+
+Un refus de console est confirmé uniquement par le `403` JSON de QMAPS. Une page `403` intermédiaire ne prouve pas que l’application refuse ce rôle.
 
 Le mode doit être explicite. `--live-qa` sans mode n’ouvre aucune session. Utiliser seulement les comptes de recette identifiés `qa-…` et autorisés. Ne jamais mettre mots de passe, jetons, cookies ou corps de réponse dans le suivi. Consigner les domaines, le SHA de l’API et le résultat. Une lecture réussie n’est pas une preuve d’écriture, d’inscription, de revendication, de modération ou de paiement.
 

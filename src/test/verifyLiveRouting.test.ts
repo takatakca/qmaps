@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { verifyApiRelease, verifyClaimRouting, verifyDirectoryPages, verifyLiveRouting, verifyPublicMedia } from "../../scripts/verify-live-routing.mjs";
+import { runCli, verifyApiRelease, verifyClaimRouting, verifyDirectoryPages, verifyLiveRouting, verifyPublicMedia } from "../../scripts/verify-live-routing.mjs";
 
 function apiResponse(url: string) {
   if (url.endsWith("/health")) return Response.json({ service: "QMAPS", database: "PostgreSQL" });
@@ -178,6 +178,51 @@ describe("QMAPS live routing smoke", () => {
       const request = vi.fn();
       await expect(verifyClaimRouting("restaurant", request)).rejects.toThrow("UUID");
       expect(request).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("stable release evidence across combined HTTP checks", () => {
+    const sha = "1234567890abcdef1234567890abcdef12345678";
+    const other = "a".repeat(40);
+    const place = "b1230000-0000-4000-a000-000000000001";
+    const manifest = (value: string) => Response.json({ service: "QMAPS", component: "api", sha: value },
+      { headers: { "Cache-Control": "no-store" } });
+
+    it("rejects a rollout which changes the exact SHA while protected routes are checked", async () => {
+      let observedProtectedRoute = false;
+      const request = vi.fn(async (url: string) => {
+        if (url.endsWith("/release")) {
+          return manifest(observedProtectedRoute && new URL(url).hostname === "www.qmaps.ca" ? other : sha);
+        }
+        if (url.endsWith("/me/claims")) observedProtectedRoute = true;
+        return apiResponse(url);
+      });
+      const results = await runCli(["--api-sha", sha, "--claim-routes", place], request);
+      expect(results.filter(result => result.error)).toEqual([{
+        url: "https://www.qmaps.ca/api/v1/release", phase: "après les contrôles",
+        error: expect.stringContaining(`SHA API reçu ${other}`),
+      }]);
+    });
+
+    it("reads the expected API revision on all four origins before and after, without changing anonymous checks", async () => {
+      const request = vi.fn(async (url: string) => url.endsWith("/release") ? manifest(sha) : apiResponse(url));
+      const results = await runCli(["--api-sha", sha, "--claim-routes", place], request);
+      const paths = request.mock.calls.map(([url]) => url);
+      expect(paths.slice(0, 4).every(path => path.endsWith("/release"))).toBe(true);
+      expect(paths.slice(4, -4).every(path => !path.endsWith("/release"))).toBe(true);
+      expect(paths.slice(-4)).toEqual(paths.slice(0, 4));
+      expect(paths).toHaveLength(28);
+      expect(results.filter(result => result.error)).toEqual([]);
+      expect(results.filter(result => result.phase === "avant les contrôles")).toHaveLength(4);
+      expect(results.filter(result => result.phase === "après les contrôles")).toHaveLength(4);
+    });
+
+    it("does not read a release manifest when no exact API SHA was requested", async () => {
+      const request = vi.fn(async (url: string) => apiResponse(url));
+      const results = await runCli([], request);
+      expect(results).toHaveLength(12);
+      expect(results.filter(result => result.error)).toEqual([]);
+      expect(request.mock.calls.every(([url]) => !url.endsWith("/release"))).toBe(true);
     });
   });
 

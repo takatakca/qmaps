@@ -19,7 +19,10 @@ const clientRoles = {
   "qa-observer": "451b0001-0000-4000-8000-000000000002",
 } as const;
 
-function clientRequests(failRead = false) {
+const consoleStats = { api: "QMAPS", database: "PostgreSQL / PostGIS", places: 1, accounts: 2, media: 0 };
+const consoleRefusal = () => Response.json({ error: "Accès propriétaire requis" }, { status: 403 });
+
+function clientRequests(failRead = false, consoleReply: (origin: string) => Response = consoleRefusal) {
   const opened = new Map<string, { origin: string; handle: keyof typeof clientRoles }>();
   const closed: string[] = [];
   const reads: string[] = [];
@@ -64,7 +67,7 @@ function clientRequests(failRead = false) {
     const id = clientRoles[current.handle];
     if (path === "/me") return Response.json({ id, handle: current.handle, roles: ["user"] });
     reads.push(`${target.origin} ${current.handle} ${path}`);
-    if (path === "/console") return Response.json({ error: "Accès propriétaire requis" }, { status: 403 });
+    if (path === "/console") return consoleReply(target.origin);
     if (path === "/me/directory-preferences" || path === "/me/bookmarks") {
       expect([...target.searchParams]).toEqual([["account", id]]);
       if (failRead) return Response.json({ error: "Lecture interrompue" }, { status: 503 });
@@ -174,8 +177,23 @@ describe("QMAPS authenticated release verification", () => {
   });
 
   it.each([
+    ["HTML 403", () => new Response("<html>fixture-private-error</html>", { status: 403, headers: { "content-type": "text/html" } }), /Réponse JSON requise/],
+    ["unrelated JSON 403", () => Response.json({ error: "fixture-private-error" }, { status: 403 }), /refus de la console/],
+  ] as const)("rejects a %s that is not a QMAPS console denial and closes all sessions", async (_name, otherReply, failure) => {
+    const { request, opened, closed } = clientRequests(false, origin =>
+      origin === clientOrigins[2] ? otherReply() : consoleRefusal());
+    const report = vi.fn();
+    await expect(verifyAuthenticatedRouting(clientFixture(), request, report, "client")).rejects.toThrow(failure);
+    expect(closed).toHaveLength(6);
+    expect(opened.size).toBe(0);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls.flat().join(" ")).not.toContain("fixture-private-error");
+  });
+
+  it.each([
     ["merchant", "nominal"], ["admin", "nominal"], ["merchant", "missing profile"],
-    ["merchant", "wrong profile ID"], ["merchant", "ignored expected account"],
+    ["merchant", "wrong profile ID"], ["merchant", "ignored expected account"], ["merchant", "empty denial"],
+    ["admin", "marker without counts"], ["admin", "invalid count"], ["admin", "wrong database"],
   ] as const)("verifies %s without data writes (%s)", async (scope, scenario) => {
     const key = `QMAPS_QA_${scope.toUpperCase()}`;
     const placeId = fixture().QMAPS_QA_PLACE_ID;
@@ -214,7 +232,11 @@ describe("QMAPS authenticated release verification", () => {
       }
       if (path === "/console") {
         if (!currentCookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
-        return scope === "admin" ? Response.json({ api: "QMAPS" }) : new Response(null, { status: 403 });
+        if (scope === "merchant") return scenario === "empty denial" ? new Response(null, { status: 403 }) : consoleRefusal();
+        if (scenario === "marker without counts") return Response.json({ api: "QMAPS" });
+        if (scenario === "invalid count") return Response.json({ ...consoleStats, media: Number.MAX_SAFE_INTEGER + 1 });
+        if (scenario === "wrong database") return Response.json({ ...consoleStats, database: "fixture-other-db" });
+        return Response.json(consoleStats);
       }
       if (path === "/me" && currentCookie === cookie)
         return Response.json({ id, handle, roles: scope === "admin" ? ["admin"] : ["user"] });
@@ -228,7 +250,8 @@ describe("QMAPS authenticated release verification", () => {
       expect(request.mock.calls.filter(([url]) => url.includes("/profile?")).length).toBe(scope === "merchant" ? 6 : 0);
     } else {
       const failure = scenario === "missing profile" ? /HTTP 404, attendu 200/ : scenario === "wrong profile ID"
-        ? /profil exact/ : /HTTP 200, attendu 409/;
+        ? /profil exact/ : scenario === "ignored expected account" ? /HTTP 200, attendu 409/ :
+          scenario === "empty denial" ? /Réponse JSON requise/ : /console QMAPS inattendue/;
       await expect(verification).rejects.toThrow(failure);
       expect(report).not.toHaveBeenCalled();
     }
