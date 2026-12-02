@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,41 @@ type DecisionReceipt = {
 const emptyClaimContact: ClaimContact = { contactName: "", email: "", message: "" };
 const sameClaimContact = (a: ClaimContact, b: ClaimContact) =>
   a.contactName === b.contactName.trim() && a.email === b.email.trim() && a.message === b.message.trim();
+
+type ClaimDraft = { draft: ClaimContact; submission: SubmissionAttempt | null; error: string; busy: boolean };
+const emptyClaimDraft: ClaimDraft = { draft: emptyClaimContact, submission: null, error: "", busy: false };
+type ClaimDrafts = {
+  records: Record<string, ClaimDraft>;
+  sending: Set<string>;
+  update: (key: string, patch: (previous: ClaimDraft) => ClaimDraft) => void;
+  forget: (key: string) => void;
+};
+const ClaimDraftContext = createContext<ClaimDrafts | null>(null);
+
+export function OwnedClaimDraftScope({ children }: { children: ReactNode }) {
+  // The verified account keys this workspace above its history/detail routes.
+  // Never store the claimant’s contact fields outside its live React mount.
+  const [records, setRecords] = useState<Record<string, ClaimDraft>>({});
+  const sending = useRef(new Set<string>());
+  const update = useCallback<ClaimDrafts["update"]>((key, patch) => {
+    setRecords(previous => ({ ...previous, [key]: patch(previous[key] ?? emptyClaimDraft) }));
+  }, []);
+  const forget = useCallback((key: string) => setRecords(previous => {
+    if (!(key in previous)) return previous;
+    const next = { ...previous };
+    delete next[key];
+    return next;
+  }), []);
+  return <ClaimDraftContext.Provider value={{ records, sending: sending.current, update, forget }}>
+    {children}
+  </ClaimDraftContext.Provider>;
+}
+
+function useClaimDrafts() {
+  const value = useContext(ClaimDraftContext);
+  if (!value) throw new Error("Claim draft scope required");
+  return value;
+}
 
 const forAccount = (path: string, userId: string) => path + "?" + new URLSearchParams({ account: userId });
 const missingRoute = (error: unknown) => error instanceof QmapsRequestError && error.status === 404;
@@ -163,12 +198,11 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
     retry: false,
     gcTime: 0,
   });
-  const submitting = useRef(false);
-  const [submission, setSubmission] = useState<SubmissionAttempt | null>(null);
-  // Retained in memory for this account and listing if a read temporarily hides the form.
-  const [draft, setDraft] = useState<ClaimContact>(emptyClaimContact);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { records, sending, update, forget } = useClaimDrafts();
+  const draftKey = userId + ":" + place.id;
+  const { draft, submission, busy, error } = records[draftKey] ?? emptyClaimDraft;
+  const patch = (changes: Partial<ClaimDraft>) =>
+    update(draftKey, previous => ({ ...previous, ...changes }));
   const status = query.data?.status;
   const eligibility = query.data?.eligibility;
   const showForm = !query.isError && eligibility === "eligible" && (status === "none" || status === "rejected");
@@ -176,30 +210,34 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   const locked = busy || query.isFetching;
   const resumingRejected = status === "rejected" && submission !== null && sameClaimContact(submission.contact, draft);
 
+  const verifiedClosed = query.isSuccess && !query.isFetching &&
+    (status === "pending" || status === "approved" ||
+      (query.data.reason === "superseded" && eligibility === "ineligible"));
+  useEffect(() => {
+    if (verifiedClosed && !busy && !sending.has(draftKey)) forget(draftKey);
+  }, [verifiedClosed, busy, sending, draftKey, forget]);
+
   function updateContact(field: keyof ClaimContact, value: string) {
-    if (!submitting.current) setDraft(previous => ({ ...previous, [field]: value }));
+    if (!sending.has(draftKey)) update(draftKey, previous => ({ ...previous, draft: { ...previous.draft, [field]: value } }));
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current || !canSubmit) return;
+    if (sending.has(draftKey) || !canSubmit) return;
     const data = new FormData(event.currentTarget);
     const contactName = String(data.get("contactName") ?? "").trim();
     const email = String(data.get("email") ?? "").trim();
     const message = String(data.get("message") ?? "").trim();
     if (!contactName || contactName.length > 120 || !email || email.length > 254 || message.length < 12 || message.length > 1000) {
-      setError("Vérifiez le nom, le courriel et le message (de 12 à 1 000 caractères).");
+      patch({ error: "Vérifiez le nom, le courriel et le message (de 12 à 1 000 caractères)." });
       return;
     }
-    submitting.current = true;
+    sending.add(draftKey);
     const contact = { contactName, email, message };
     // A generic rejected state is not the receipt of this exact submission.
     const requestId = submission && sameClaimContact(submission.contact, contact)
       ? submission.requestId : crypto.randomUUID();
-    setSubmission({ requestId, contact });
-    setDraft(contact);
-    setBusy(true);
-    setError("");
+    patch({ submission: { requestId, contact }, draft: contact, busy: true, error: "" });
     try {
       const result = await ownedApi<Status & { requestId?: unknown }>(path, "POST", { ...contact, requestId });
       const exact = result?.requestId === requestId;
@@ -214,32 +252,29 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
         if (result.status === "rejected") {
           // The exact attempt is closed, so a later explicit action may use a
           // new key. Keep the contact fields rather than silently clearing them.
-          setSubmission(null);
-          setError("Cette tentative n’a pas été approuvée. Votre saisie est conservée pour une nouvelle demande.");
+          patch({ submission: null, error: "Cette tentative n’a pas été approuvée. Votre saisie est conservée pour une nouvelle demande." });
           return;
         }
       } else throw new Error("La demande n’a pas pu être confirmée.");
-      setSubmission(null);
-      setDraft(emptyClaimContact);
+      patch({ submission: null, draft: emptyClaimContact, error: "" });
     } catch (failure) {
       const ambiguous = ambiguousResponse(failure);
       const refusal = failure instanceof QmapsRequestError ? failure : null;
-      setError(ambiguous || !refusal
+      patch({ error: ambiguous || !refusal
         ? "L’envoi n’a pas été confirmé. Vérifiez votre saisie avant de réessayer."
-        : refusal.message);
+        : refusal.message });
       if (ambiguous || refusal?.status === 409) {
         // The service may have recorded the claim before losing its reply. Never replay the POST.
         const checked = await query.refetch();
         if (checked.isSuccess && (checked.data.status === "pending" || checked.data.status === "approved")) {
-          setSubmission(null);
-          setDraft(emptyClaimContact);
+          patch({ submission: null, draft: emptyClaimContact, error: "" });
         }
       } else {
-        setSubmission(null);
+        patch({ submission: null });
       }
     } finally {
-      submitting.current = false;
-      setBusy(false);
+      sending.delete(draftKey);
+      patch({ busy: false });
     }
   }
 
