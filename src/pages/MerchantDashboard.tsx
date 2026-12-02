@@ -23,6 +23,7 @@ const PanelFallback = () => (
 );
 import type { Tables } from "@/integrations/supabase/types";
 import type { MerchantAddress } from "@/components/merchant/info/EditAddressModal";
+import type { MerchantWeeklyHours } from "@/components/merchant/info/EditHoursModal";
 import { useMerchantSubscription } from "@/hooks/useMerchantSubscription";
 import { planLabel } from "@/lib/billing";
 import { Badge } from "@/components/ui/badge";
@@ -140,9 +141,9 @@ const MerchantDashboard = () => {
     setSelectedBiz(owned);
   };
 
-  const applyConfirmedAddress = (address: MerchantAddress) => {
-    const update = (place: Tables<"businesses">) => place.id === address.id && place.owner_user_id === user?.id
-      ? { ...place, ...address } : place;
+  const applyConfirmedDetails = (details: MerchantAddress | MerchantWeeklyHours) => {
+    const update = (place: Tables<"businesses">) => place.id === details.id && place.owner_user_id === user?.id
+      ? { ...place, ...details } : place;
     setBusinesses(current => current.map(update));
     setSelectedBiz(current => current && update(current));
   };
@@ -282,7 +283,7 @@ const MerchantDashboard = () => {
               {selectedBiz && tab === "overview" && <MerchantOverview business={selectedBiz} reviews={reviewsForBusinessId === selectedBiz.id ? reviews : []} onRefresh={fetchBusinesses} />}
               {selectedBiz && tab === "performance" && <MerchantPerformance business={selectedBiz} />}
               {user && selectedBiz && tab === "edit" && <MerchantEditForm
-                key={`${user.id}:${selectedBiz.id}`} business={selectedBiz} onSaved={fetchBusinesses} onAddressSaved={applyConfirmedAddress}
+                key={`${user.id}:${selectedBiz.id}`} business={selectedBiz} onSaved={fetchBusinesses} onDetailsSaved={applyConfirmedDetails}
               />}
               {selectedBiz && tab === "reviews" && !reviewsLoading && reviewsForBusinessId === selectedBiz.id && reviewsError && (
                 <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
