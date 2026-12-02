@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-client-quote-retry | done, reprise et formulaire testés | écarter la réponse tardive de l’ancien compte et valider les bornes du devis | vérifier les deux parcours sans écriture en production
+
 2026-12-02 | Codex | codex/qmaps-exact-claim-and-upgrade | done, refus et édition en recette | refuser une fiche reçue hors du lien de revendication | vérifier l’écriture gardée et sa persistance sur le volume CI uniquement
 
 2026-12-02 | Codex | codex/qmaps-checkout-price-ambiguity | done, simulation seulement | refuser les identifiants Price ambigus avant réservation | le vrai Checkout et webhook restent à vérifier en préproduction isolée

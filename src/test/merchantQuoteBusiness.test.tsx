@@ -97,3 +97,52 @@ it("préserve le message et relance seulement le catalogue si la première lectu
   expect(fake.fetch).toHaveBeenCalledTimes(2);
   expect(fake.createQuote).not.toHaveBeenCalled();
 });
+
+async function enterPrice(bound: "min" | "max", price: string) {
+  const input = dialog().querySelectorAll<HTMLInputElement>('input[type="number"]')[bound === "min" ? 0 : 1];
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, price);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return input;
+}
+
+it.each([
+  ["200", "100", "Le prix minimum ne peut pas dépasser le prix maximum."],
+  ["-5", "100", "Entrez des montants positifs ou nuls."],
+  ["25", "-1", "Entrez des montants positifs ou nuls."],
+])("ne transmet pas la fourchette invalide %s–%s et garde le brouillon", async (min, max, error) => {
+  saveMerchantBusinessId(fake.owner.id, beta.id);
+  await open();
+  const minInput = await enterPrice("min", min);
+  const maxInput = await enterPrice("max", max);
+  await enterMessage("Devis de recette à ajuster.");
+  await act(async () => button("Envoyer le devis")?.click());
+
+  expect(fake.createQuote).not.toHaveBeenCalled();
+  expect(dialog().querySelector('[role="alert"]')).toHaveTextContent(error);
+  expect(minInput).toHaveValue(Number(min));
+  expect(maxInput).toHaveValue(Number(max));
+  expect(dialog().querySelector("textarea")).toHaveValue("Devis de recette à ajuster.");
+
+  await enterPrice("min", "80.50");
+  await enterPrice("max", "100");
+  await act(async () => button("Envoyer le devis")?.click());
+  expect(fake.createQuote).toHaveBeenCalledExactlyOnceWith({
+    project_request_id: project, business_id: beta.id, message: "Devis de recette à ajuster.",
+    quoted_price_min: 80.50, quoted_price_max: 100,
+  });
+});
+
+it.each([
+  ["min", "0", 0, null],
+  ["max", "135.25", null, 135.25],
+])("accepte une borne %s seule et conserve la valeur explicite", async (bound, text, min, max) => {
+  await open();
+  await enterPrice(bound as "min" | "max", text as string);
+  await act(async () => button("Envoyer le devis")?.click());
+  expect(fake.createQuote).toHaveBeenCalledExactlyOnceWith({
+    project_request_id: project, business_id: alpha.id, message: null,
+    quoted_price_min: min, quoted_price_max: max,
+  });
+});

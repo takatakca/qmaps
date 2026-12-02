@@ -65,8 +65,9 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
   const requiresPreferences = !!account.data;
   const checkingPreferences = requiresPreferences && (preferences.isPending || preferences.isFetching);
   const failed = account.isError || candidates.isError || (requiresPreferences && preferences.isError);
-  const loading = account.isPending || account.isFetching || (account.isSuccess && candidates.isPending)
-    || checkingPreferences || (failed && candidates.isFetching);
+  // A stale account's pending reads cannot hide a failed identity check.
+  const loading = account.isPending || account.isFetching || (accountConfirmed &&
+    (candidates.isPending || checkingPreferences || (failed && candidates.isFetching)));
   const ready = accountConfirmed && candidates.isSuccess && !checkingPreferences
     && (!requiresPreferences || preferences.isSuccess);
 
