@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Megaphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { merchantContentKey, publicContentUrl } from "@/lib/businessContent";
-import { saveMerchantBusinessId } from "@/lib/merchantSelection";
 
 type Props = { userId: string; businessId: string; active: boolean };
 
 export default function StorefrontActionCard({ userId, businessId, active }: Props) {
+  const navigate = useNavigate();
   const action = useQuery({
     queryKey: [...merchantContentKey(userId, businessId, "action"), "storefront"],
     queryFn: async () => {
@@ -60,10 +60,9 @@ export default function StorefrontActionCard({ userId, businessId, active }: Pro
         <p className="text-sm text-muted-foreground">Aucun bouton d’action n’est configuré pour cette fiche.</p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Button asChild variant="outline" size="sm">
-          <Link to="/merchant/cta" onClick={() => saveMerchantBusinessId(userId, businessId)}>
-            Gérer le bouton
-          </Link>
+        <Button type="button" variant="outline" size="sm"
+          onClick={() => navigate("/merchant/cta", { state: { merchantAction: { ownerId: userId, businessId } } })}>
+          Gérer le bouton
         </Button>
         {!action.isError && visible && (
           <Link to={`/business/${businessId}`} className="text-sm text-primary underline">

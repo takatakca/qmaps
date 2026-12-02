@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-storefront-action-target | done, cible marchande et accès direct testés | garder la fiche exacte depuis Gérer le bouton | refuser une cible disparue ou d’un autre compte
+
 2026-12-02 | Codex | codex/qmaps-closure-client-account | done, isolation et compatibilité testées | lier le formulaire de fermeture au compte client affiché | verrouiller sans rejouer après changement de session
 
 2026-12-02 | Codex | codex/qmaps-owner-profile-description | done, migration et reçus isolés testés | conserver la description héritée inchangée lors du renommage | garder le contrôle du propriétaire et du conflit de révision

@@ -269,10 +269,13 @@ function ContentForm({
   );
 }
 
-export default function MerchantContentEditor({ kind }: { kind: ContentKind }) {
+export type MerchantContentTarget = { ownerId?: unknown; businessId?: unknown };
+
+export default function MerchantContentEditor({ kind, target }: { kind: ContentKind; target?: MerchantContentTarget }) {
   return (
     <OwnedBusinessPanel
       title={kind === "action" ? "Bouton d’action" : "Publications du commerce"}
+      target={target}
     >
       {(businessId, userId, businessActive) => (
         <Editor businessId={businessId} userId={userId} kind={kind} businessActive={businessActive} />
