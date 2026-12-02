@@ -24,7 +24,16 @@ const MerchantEditForm = ({ business, onSaved, onDetailsSaved }: Props) => {
   const [phone, setPhone] = useState(business.phone || "");
   const [editingAddress, setEditingAddress] = useState(false);
   const [editingHours, setEditingHours] = useState(false);
-  const [price, setPrice] = useState(business.price_level || 1);
+  const [price, setPrice] = useState<number | null>(business.price_level ?? null);
+  const original = useRef({ name, description: desc, phone, price_level: price });
+  // Compare against the values this editor started with, not a later server
+  // snapshot. Empty input placeholders do not turn untouched nulls into data.
+  const changes: Partial<Pick<Tables<"businesses">, "name" | "description" | "phone" | "price_level">> = {};
+  if (name !== original.current.name) changes.name = name;
+  if (desc !== original.current.description) changes.description = desc;
+  if (phone !== original.current.phone) changes.phone = phone;
+  if (price !== original.current.price_level) changes.price_level = price;
+  const hasChanges = Object.keys(changes).length > 0;
   const active = useRef(false);
   useLayoutEffect(() => {
     active.current = true;
@@ -32,10 +41,11 @@ const MerchantEditForm = ({ business, onSaved, onDetailsSaved }: Props) => {
   }, []);
 
   const handleSave = async () => {
+    if (saving || !hasChanges) return;
     setSaving(true);
     const { error } = await supabase
       .from("businesses")
-      .update({ name, description: desc, phone, price_level: price })
+      .update(changes)
       .eq("id", business.id);
 
     // A response for the previous selection must not refresh the new editor.
@@ -82,6 +92,8 @@ const MerchantEditForm = ({ business, onSaved, onDetailsSaved }: Props) => {
           {[1, 2, 3, 4].map(p => (
             <button
               key={p}
+              type="button"
+              aria-pressed={price === p}
               onClick={() => setPrice(p)}
               className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
                 price === p ? "bg-primary text-primary-foreground border-primary" : "bg-card text-foreground border-border"
@@ -92,7 +104,7 @@ const MerchantEditForm = ({ business, onSaved, onDetailsSaved }: Props) => {
           ))}
         </div>
       </div>
-      <Button onClick={handleSave} className="w-full rounded-full gap-2" disabled={saving}>
+      <Button onClick={handleSave} className="w-full rounded-full gap-2" disabled={saving || !hasChanges}>
         <Save size={16} /> {saving ? "Sauvegarde..." : "Sauvegarder"}
       </Button>
     </div>

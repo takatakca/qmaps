@@ -87,10 +87,6 @@ async function changeName(text: string) {
   });
 }
 
-function patchFields({ name, description, phone, price_level }: typeof second) {
-  return { name, description, phone, price_level };
-}
-
 describe("editing the selected merchant listing", () => {
   it("loads the selected merchant's data and never saves fields of the previous merchant", async () => {
     await open();
@@ -101,10 +97,58 @@ describe("editing the selected merchant listing", () => {
     expect(host).not.toHaveTextContent(first.address);
     expect(host).toHaveTextContent(second.hours);
     expect(host).not.toHaveTextContent(first.hours);
-    await act(async () => save()!.click());
     expect(shown).toEqual([second.name, second.description, second.phone]);
-    expect(fixtures.patch).toHaveBeenCalledExactlyOnceWith("id", second.id, patchFields(second));
+    expect(save()).toBeDisabled();
+    expect(fixtures.patch).not.toHaveBeenCalled();
+    await changeName("Nouveau nom Bravo");
+    await act(async () => save()!.click());
+    expect(fixtures.patch).toHaveBeenCalledExactlyOnceWith("id", second.id, { name: "Nouveau nom Bravo" });
     expect(fixtures.read).toHaveBeenCalledWith("owner_user_id", "qa-merchant");
+  });
+
+  it("ne publie pas un niveau de prix inventé ni les champs non modifiés en changeant le téléphone", async () => {
+    const stored = { ...second, description: null, price_level: null };
+    fixtures.read.mockImplementation(async () => ({ data: [first, { ...stored }], error: null }));
+    fixtures.patch.mockImplementation(async (_column, _id, values) => {
+      Object.assign(stored, values);
+      return { data: { ...stored }, error: null };
+    });
+
+    await open();
+    await switchToSecond();
+    const phone = host.querySelectorAll<HTMLInputElement>("input")[1];
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(phone, "555-0209");
+      phone.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // Another ordinary editor renamed the listing after this form loaded.
+    stored.name = "Boulangerie Bravo · nouvelle enseigne";
+    await act(async () => save()!.click());
+
+    expect(stored).toMatchObject({ phone: "555-0209", name: "Boulangerie Bravo · nouvelle enseigne",
+      description: null, price_level: null });
+    expect(fixtures.patch).toHaveBeenCalledExactlyOnceWith("id", second.id, { phone: "555-0209" });
+    expect([1, 2, 3, 4].every(level => [...host.querySelectorAll("button")]
+      .find(button => button.textContent === "$".repeat(level))?.getAttribute("aria-pressed") === "false")).toBe(true);
+  });
+
+  it("enregistre un niveau de prix choisi explicitement sans remplacer des coordonnées nulles", async () => {
+    const stored = { ...second, description: null, phone: null, price_level: null };
+    fixtures.read.mockImplementation(async () => ({ data: [first, { ...stored }], error: null }));
+    fixtures.patch.mockImplementation(async (_column, _id, values) => {
+      Object.assign(stored, values);
+      return { data: { ...stored }, error: null };
+    });
+
+    await open();
+    await switchToSecond();
+    const level = [...host.querySelectorAll("button")].find(button => button.textContent === "$$")!;
+    await act(async () => level.click());
+    await act(async () => save()!.click());
+
+    expect(fixtures.patch).toHaveBeenCalledExactlyOnceWith("id", second.id, { price_level: 2 });
+    expect(stored).toMatchObject({ price_level: 2, description: null, phone: null });
+    expect(host.querySelector('button[aria-pressed="true"]')).toHaveTextContent("$$");
   });
 
   it.each([
@@ -152,7 +196,7 @@ describe("editing the selected merchant listing", () => {
     expect(nameField()).toHaveValue("Brouillon boutique Bravo");
 
     await act(async () => save()!.click());
-    expect(fixtures.patch).toHaveBeenLastCalledWith("id", second.id, patchFields({ ...second, name: "Brouillon boutique Bravo" }));
+    expect(fixtures.patch).toHaveBeenLastCalledWith("id", second.id, { name: "Brouillon boutique Bravo" });
     expect(stored.address).toBe(address);
   });
 
@@ -211,7 +255,7 @@ describe("editing the selected merchant listing", () => {
       expect(publicHost.querySelector("#business-hours")).toHaveTextContent(formatDayHours(newMonday));
       expect(publicHost.querySelector("#business-hours")).not.toHaveTextContent(formatDayHours(oldMonday));
       await act(async () => save()!.click());
-      expect(fixtures.patch).toHaveBeenLastCalledWith("id", second.id, patchFields({ ...second, name: "Brouillon du commerce Bravo" }));
+      expect(fixtures.patch).toHaveBeenLastCalledWith("id", second.id, { name: "Brouillon du commerce Bravo" });
     } finally {
       act(() => publicRoot.unmount());
       publicHost.remove();
@@ -234,8 +278,8 @@ describe("editing the selected merchant listing", () => {
     expect(nameField()).toHaveValue("Boulangerie Bravo agrandie");
     await act(async () => save()!.click());
     expect(fixtures.patch.mock.calls).toEqual([
-      ["id", first.id, patchFields({ ...first, name: "Atelier Alpha rénové" })],
-      ["id", second.id, patchFields({ ...second, name: "Boulangerie Bravo agrandie" })],
+      ["id", first.id, { name: "Atelier Alpha rénové" }],
+      ["id", second.id, { name: "Boulangerie Bravo agrandie" }],
     ]);
   });
 });

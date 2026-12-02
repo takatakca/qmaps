@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-classic-editor-closure-notes | done, champs et reçus testés | n’écrire que les champs modifiés et confirmer les notes exactes | vérifier sur les deux domaines sans données de test réelles
+
 2026-12-02 | Codex | codex/qmaps-upgrade-claim-transfer | done, parcours ajouté à la recette | suivre attribution et gestion jusque dans le retour arrière | uniquement sur le volume PostgreSQL isolé de CI
 
 2026-12-02 | Codex | codex/qmaps-public-description-waitlist | done, parcours client vérifiés | afficher le vrai texte marchand et séparer préparation et envoi en liste d’attente | vérifier les deux domaines sans écriture en production
