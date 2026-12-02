@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-claim-pending-attempt | done, reçus et contrôle média testés | préserver le brouillon avec un état générique et préparer la preuve photo liée à la release | distinguer CI et cible réelle
+
 2026-12-02 | Codex | codex/qmaps-admin-audit-pagination | done, pagination de lecture testée | éviter la coupure silencieuse du journal à 200 entrées | garder les filtres sans écrire ni changer les droits
 
 2026-12-02 | Codex | codex/qmaps-owner-reply-reconcile | done, réponse et consultation isolées | relire le bon avis et garder l’identité à l’ouverture de la fiche | vérifier le refus du mauvais compte en recette

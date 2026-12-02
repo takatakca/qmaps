@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { verifyApiRelease, verifyClaimRouting, verifyDirectoryPages, verifyLiveRouting } from "../../scripts/verify-live-routing.mjs";
+import { verifyApiRelease, verifyClaimRouting, verifyDirectoryPages, verifyLiveRouting, verifyPublicMedia } from "../../scripts/verify-live-routing.mjs";
 
 function apiResponse(url: string) {
   if (url.endsWith("/health")) return Response.json({ service: "QMAPS", database: "PostgreSQL" });
@@ -22,6 +22,83 @@ describe("QMAPS live routing smoke", () => {
     expect(request.mock.calls.filter(([url]) => url.startsWith("https://qmaps.ca/"))).toHaveLength(4);
     expect(request.mock.calls.filter(([url]) => url.startsWith("https://www.qmaps.ca/"))).toHaveLength(4);
     expect(request.mock.calls.filter(([url]) => url.startsWith("https://qmaps.takatak.ca/"))).toHaveLength(4);
+  });
+
+  describe("opt-in public media proof", () => {
+    const place = "b1230000-0000-4000-a000-000000000001";
+    const photo = "b1230000-0000-4000-a000-000000000002";
+    const mime = "image/png";
+    const png = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoXhMGAAM7AYaBFNgoAAAAAElFTkSuQmCC", "base64"));
+    const otherPng = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC", "base64"));
+    const ownerGallery = () => Response.json({ photos: [{ id: photo }], next: null });
+    const hostedPng = (bytes = png) => new Response(bytes, { headers: { "content-type": mime } });
+
+    it("checks only the associated public asset on both domains and redacts image identifiers and hashes", async () => {
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
+        const headers = new Headers(options.headers);
+        expect(headers.has("Authorization")).toBe(false);
+        expect(headers.has("Cookie")).toBe(false);
+        if (url.endsWith(`/places/${place}/photos`)) {
+          expect(headers.get("Accept")).toBe("application/json");
+          return ownerGallery();
+        }
+        expect(url).toMatch(new RegExp(`/photos/${photo}$`));
+        expect(headers.get("Accept")).toBe("image/png, image/jpeg");
+        return hostedPng();
+      });
+      const results = await verifyPublicMedia(place, photo, request);
+      expect(request).toHaveBeenCalledTimes(4);
+      expect(results).toEqual(["https://qmaps.ca", "https://www.qmaps.ca"].map(origin => ({
+        url: origin + "/api/v1/browser/photos/[référence-publique]", error: null,
+      })));
+      expect(JSON.stringify(results)).not.toContain(photo);
+    });
+
+    it.each(["unrelated", "missing", "html", "wrong bytes", "offline", "redirect", "oversized"] as const)(
+      "fails instead of attesting to a broken gallery or photo (%s)", async kind => {
+        const cancelled = vi.fn();
+        const request = vi.fn(async (address: string) => {
+          const url = new URL(address);
+          const bad = url.hostname === "www.qmaps.ca";
+          if (url.pathname.endsWith(`/places/${place}/photos`))
+            return bad && kind === "unrelated" ? Response.json({ photos: [{ id: place }], next: null }) : ownerGallery();
+          if (!bad) return hostedPng();
+          if (kind === "missing") return Response.json({ error: "Introuvable" }, { status: 404 });
+          if (kind === "html") return new Response("<html>QMAPS</html>", { headers: { "content-type": "text/html" } });
+          if (kind === "wrong bytes") return new Response("not an image", { headers: { "content-type": mime } });
+          if (kind === "offline") throw new Error("Sensitive transport details must not be logged");
+          if (kind === "redirect") return Response.redirect("https://qmaps.ca/not-a-photo");
+          if (kind === "oversized") return new Response(new ReadableStream({
+            start: stream => stream.enqueue(new Uint8Array(3 * 1024 * 1024 + 1)), cancel: cancelled,
+          }), { headers: { "content-type": mime } });
+          throw new Error("Photo must not be fetched without association");
+        });
+        const results = await verifyPublicMedia(place, photo, request);
+        expect(results[0].error).toBeNull();
+        const expected = { unrelated: "première page", missing: "404", html: "text/html", "wrong bytes": "format annoncé",
+          offline: "lecture de la photo a échoué", redirect: "302", oversized: "3 Mio" }[kind];
+        expect(results[1].error).toContain(expected);
+        expect(JSON.stringify(results)).not.toMatch(/Sensitive transport details|not an image|not-a-photo/);
+        expect(request).toHaveBeenCalledTimes(kind === "unrelated" ? 3 : 4);
+        if (kind === "oversized") expect(cancelled).toHaveBeenCalledOnce();
+      },
+    );
+
+    it("does not treat two different valid binary responses as proof of one photo", async () => {
+      const request = vi.fn(async (url: string) => url.endsWith(`/photos/${photo}`)
+        ? hostedPng(url.startsWith("https://www.") ? otherPng : png) : ownerGallery());
+      const results = await verifyPublicMedia(place, photo, request);
+      expect(results.map(result => result.error)).toEqual(Array(2).fill("Les deux domaines servent des photos différentes"));
+      expect(results.every(result => Object.keys(result).length === 2)).toBe(true);
+    });
+
+    it("rejects malformed media input before making a request", async () => {
+      const request = vi.fn();
+      await expect(verifyPublicMedia(place, "https://qmaps.ca/photos/something", request)).rejects.toThrow("Deux UUID");
+      await expect(verifyPublicMedia(place, photo + "\n", request)).rejects.toThrow("Deux UUID");
+      expect(request).not.toHaveBeenCalled();
+    });
   });
 
   it("reports a successful SPA fallback and a redirect without following either", async () => {

@@ -46,3 +46,13 @@ node scripts/verify-live-routing.mjs --directory-pages --api-sha "$API_SHA" --cl
 ```
 
 Les huit contrôles sont des GET anonymes sur les deux domaines. Ils couvrent la revendication et le profil de la fiche désignée, la file de la console et l’historique privé `/me/claims`. Un `401` JSON confirme la présence de la route et son refus invité. Un `404` ou une réponse HTML bloque la validation, même si le SHA correspond. Ces contrôles ne prouvent ni une revendication acceptée ni une modification de fiche ou de catégorie.
+
+### Lecture d’une photo publique après le déploiement de l’API
+
+Choisir une fiche et une photo **déjà publiques**, par exemple la photo de couverture visible sur la première page de sa galerie. Renseigner leurs UUID sans téléverser de photo de recette en production.
+
+```sh
+node scripts/verify-live-routing.mjs --api-sha "$API_SHA" --media-place "$PLACE_UUID" --media-photo "$PHOTO_UUID"
+```
+
+Le contrôle confirme que la même photo est annoncée par la galerie sur les deux domaines et que les deux réponses servent le même contenu PNG ou JPEG, limité à 3 Mio, sans suivre de redirection. Une galerie vide, un média absent, une page HTML ou des octets différents bloque la preuve. Aucun jeton, identifiant de média ou contenu d’image n’est imprimé par ce contrôle. Il vérifie un échantillon public sur la révision sélectionnée, pas la parité du stockage ni un téléversement.
