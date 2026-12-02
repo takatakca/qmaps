@@ -619,6 +619,68 @@ describe("claiming a QMAPS listing", () => {
     expect(host.querySelector('a[href*="annuaire=qmaps"]')).not.toBeNull();
   });
 
+  it.each([409, 408])("preserves an unconfirmed draft when another attempt from the same account is pending (%d)", async code => {
+    let status = "none";
+    const posts: Array<typeof claimContact & { requestId: string }> = [];
+    const request = claimRequests((method, options) => {
+      if (method === "GET") return Response.json({ status });
+      const body = JSON.parse(String(options.body));
+      posts.push(body);
+      if (posts.length === 1) {
+        // Simulate the other tab’s already-recorded submission, not this body.
+        status = "pending";
+        return Response.json({ error: code === 409 ? "La demande n’est plus disponible" : "Réponse hors délai" }, { status: code });
+      }
+      status = "pending";
+      return Response.json({ status, requestId: body.requestId });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(host.querySelector("form")).toBeNull();
+    expect(posts).toHaveLength(1);
+    const notice = code === 409 ? "Ce nouvel envoi n’a pas été enregistré." : "Ce nouvel envoi n’a pas pu être confirmé.";
+    const informed = host.textContent?.includes(notice);
+
+    status = "rejected";
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(host.querySelector("form")).toBeInTheDocument());
+    const retained = Object.fromEntries(Object.keys(claimContact).map(name => [
+      name, host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!.value,
+    ]));
+    expect({ informed, retained }).toEqual({ informed: true, retained: claimContact });
+    expect(posts).toHaveLength(1);
+    const send = button(code === 409 ? "Soumettre une nouvelle demande" : "Reprendre l’envoi précédent");
+    expect(send).toBeEnabled();
+    await act(async () => send!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(host).not.toHaveTextContent(notice);
+    expect(posts).toEqual([keyedClaim, keyedClaim]);
+    if (code === 409) expect(posts[1].requestId).not.toBe(posts[0].requestId);
+    else expect(posts[1].requestId).toBe(posts[0].requestId);
+  });
+
+  it("does not turn an account-change conflict into a listing refusal", async () => {
+    let sent = false;
+    const request = claimRequests(method => {
+      if (method === "POST") sent = true;
+      return sent ? Response.json({ error: "Session modifiée" }, { status: 409 })
+        : Response.json({ status: "none" });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
+    expect(host.querySelector("form")).toBeNull();
+    expect(host).not.toHaveTextContent("Ce nouvel envoi n’a pas été enregistré.");
+    expect(host).not.toHaveTextContent("Votre demande est en cours de vérification");
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method))
+      .toEqual(["GET", "POST", "GET"]);
+  });
+
   it("allows a rejected claimant to send a new pending request for a still-eligible place", async () => {
     const request = vi.fn(async (url: string, options: RequestInit) => {
       if (url === api + "me") return Response.json(viewer);

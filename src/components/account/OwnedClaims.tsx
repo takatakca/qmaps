@@ -40,8 +40,15 @@ const emptyClaimContact: ClaimContact = { contactName: "", email: "", message: "
 const sameClaimContact = (a: ClaimContact, b: ClaimContact) =>
   a.contactName === b.contactName.trim() && a.email === b.email.trim() && a.message === b.message.trim();
 
-type ClaimDraft = { draft: ClaimContact; submission: SubmissionAttempt | null; error: string; busy: boolean };
-const emptyClaimDraft: ClaimDraft = { draft: emptyClaimContact, submission: null, error: "", busy: false };
+type ClaimDraft = {
+  draft: ClaimContact;
+  submission: SubmissionAttempt | null;
+  outcome: "refused" | "unconfirmed" | null;
+  error: string;
+  busy: boolean;
+};
+const emptyClaimDraft: ClaimDraft = { draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false };
+const claimSubmissionConflict = "La demande n’est plus disponible";
 type ClaimDrafts = {
   records: Record<string, ClaimDraft>;
   sending: Set<string>;
@@ -200,7 +207,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   });
   const { records, sending, update, forget } = useClaimDrafts();
   const draftKey = userId + ":" + place.id;
-  const { draft, submission, busy, error } = records[draftKey] ?? emptyClaimDraft;
+  const { draft, submission, outcome, busy, error } = records[draftKey] ?? emptyClaimDraft;
   const patch = (changes: Partial<ClaimDraft>) =>
     update(draftKey, previous => ({ ...previous, ...changes }));
   const status = query.data?.status;
@@ -211,7 +218,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
   const resumingRejected = status === "rejected" && submission !== null && sameClaimContact(submission.contact, draft);
 
   const verifiedClosed = query.isSuccess && !query.isFetching &&
-    (status === "pending" || status === "approved" ||
+    ((status === "pending" && outcome === null) || status === "approved" ||
       (query.data.reason === "superseded" && eligibility === "ineligible"));
   useEffect(() => {
     if (verifiedClosed && !busy && !sending.has(draftKey)) forget(draftKey);
@@ -237,7 +244,7 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
     // A generic rejected state is not the receipt of this exact submission.
     const requestId = submission && sameClaimContact(submission.contact, contact)
       ? submission.requestId : crypto.randomUUID();
-    patch({ submission: { requestId, contact }, draft: contact, busy: true, error: "" });
+    patch({ submission: { requestId, contact }, draft: contact, outcome: null, busy: true, error: "" });
     try {
       const result = await ownedApi<Status & { requestId?: unknown }>(path, "POST", { ...contact, requestId });
       const exact = result?.requestId === requestId;
@@ -264,11 +271,11 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
         ? "L’envoi n’a pas été confirmé. Vérifiez votre saisie avant de réessayer."
         : refusal.message });
       if (ambiguous || refusal?.status === 409) {
-        // The service may have recorded the claim before losing its reply. Never replay the POST.
-        const checked = await query.refetch();
-        if (checked.isSuccess && (checked.data.status === "pending" || checked.data.status === "approved")) {
-          patch({ submission: null, draft: emptyClaimContact, error: "" });
-        }
+        // An account/listing-wide pending state can belong to a different tab’s
+        // request. Only the explicit claim refusal says this body was not saved.
+        const refused = refusal?.status === 409 && refusal.message === claimSubmissionConflict;
+        patch({ outcome: refused ? "refused" : "unconfirmed", ...(refused ? { submission: null } : {}) });
+        await query.refetch(); // Read only. An unconfirmed attempt keeps its key.
       } else {
         patch({ submission: null });
       }
@@ -296,6 +303,8 @@ export function OwnedClaim({ userId, place }: { userId: string; place: QmapsPlac
       </div>
       : status === "pending" ? <div className="space-y-2">
         <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>
+        {outcome && <p role="alert">{outcome === "refused" ?
+          "Ce nouvel envoi n’a pas été enregistré." : "Ce nouvel envoi n’a pas pu être confirmé."} Votre saisie est conservée.</p>}
         <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>Actualiser le statut</Button>
       </div>
       : <>

@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
 
 const publicOrigins = [
   "https://qmaps.ca",
@@ -22,21 +23,50 @@ const checks = [
   { path: "/api/v1/browser/me/directory-preferences", status: 401, matches: needsSession },
 ];
 
-async function readJson(url, status, request) {
+const responseType = response => response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+const guestGet = (url, request, accept) => request(url, {
+  method: "GET", credentials: "omit", redirect: "manual", signal: AbortSignal.timeout(8000),
+  headers: { Accept: accept, "Cache-Control": "no-cache" },
+});
+
+async function readBounded(response, limit) {
+  if (Number(response.headers.get("content-length")) > limit) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
   try {
-    const response = await request(url, {
-      method: "GET",
-      credentials: "omit",
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
-      headers: { Accept: "application/json", "Cache-Control": "no-cache" },
-    });
-    const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks, size);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function readJson(url, status, request, maxBytes) {
+  try {
+    const response = await guestGet(url, request, "application/json");
+    const type = responseType(response);
     if (response.status !== status || type !== "application/json") {
       await response.body?.cancel();
       return { error: `HTTP ${response.status}, ${type || "type absent"} (attendu HTTP ${status} JSON)` };
     }
-    return { body: await response.json(), cacheControl: response.headers.get("cache-control") };
+    const cacheControl = response.headers.get("cache-control");
+    if (maxBytes === undefined) return { body: await response.json(), cacheControl };
+    const bytes = await readBounded(response, maxBytes);
+    return bytes === null ? { error: "Le corps dépasse la taille attendue" } : { body: JSON.parse(bytes.toString("utf8")), cacheControl };
   } catch {
     return { error: "La requête ou la lecture du JSON a échoué" };
   }
@@ -80,6 +110,54 @@ export async function verifyClaimRouting(placeId, request = fetch) {
     const url = origin + path;
     return { url, error: await verify(url, { status: 401, matches: needsSession }, request) };
   })));
+}
+
+function requireMediaIds(placeId, photoId) {
+  if (![placeId, photoId].every(id => typeof id === "string" && id.length === 36 && idShape.test(id)))
+    throw new TypeError("Deux UUID complets sont requis pour la fiche et la photo publiques.");
+}
+
+const pngHeader = Buffer.from("89504e470d0a1a0a", "hex");
+const pngEnd = Buffer.from("0000000049454e44ae426082", "hex");
+function imageMatches(type, bytes) {
+  if (type === "image/png") return bytes.length >= 45 && bytes.subarray(0, 8).equals(pngHeader) &&
+    bytes.subarray(12, 16).toString("ascii") === "IHDR" && bytes.subarray(-12).equals(pngEnd);
+  return bytes.length >= 5 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 &&
+    bytes.at(-2) === 255 && bytes.at(-1) === 217;
+}
+
+// Opt-in read of one already public fixture. Keep bytes and fingerprints out
+// of diagnostics. An empty gallery, unrelated photo or HTML is not proof.
+export async function verifyPublicMedia(placeId, photoId, request = fetch) {
+  requireMediaIds(placeId, photoId);
+  const place = placeId.toLowerCase(), photo = photoId.toLowerCase();
+  const media = await Promise.all(publicOrigins.map(async origin => {
+    const base = origin + "/api/v1/browser";
+    const url = base + "/photos/[référence-publique]";
+    const gallery = await readJson(base + `/places/${place}/photos`, 200, request, 32 * 1024);
+    if (gallery.error) return { url, error: `Galerie — ${gallery.error}` };
+    const rows = gallery.body?.photos;
+    if (!Array.isArray(rows) || rows.length > 24 ||
+        !rows.some(row => typeof row?.id === "string" && row.id.toLowerCase() === photo))
+      return { url, error: "La photo de référence n’est pas sur la première page de la galerie publique" };
+
+    try {
+      const response = await guestGet(base + `/photos/${photo}`, request, "image/png, image/jpeg");
+      const type = responseType(response);
+      if (response.status !== 200 || !["image/png", "image/jpeg"].includes(type)) {
+        await response.body?.cancel();
+        return { url, error: `Photo — HTTP ${response.status}, ${type || "type absent"} (attendu HTTP 200 PNG ou JPEG)` };
+      }
+      const bytes = await readBounded(response, 3 * 1024 * 1024);
+      if (bytes === null) return { url, error: "La photo dépasse 3 Mio" };
+      if (!imageMatches(type, bytes)) return { url, error: "Le contenu de la photo ne correspond pas au format annoncé" };
+      return { url, error: null, identity: type + ":" + createHash("sha256").update(bytes).digest("hex") };
+    } catch {
+      return { url, error: "La requête ou la lecture de la photo a échoué" };
+    }
+  }));
+  const different = media.every(result => result.identity) && media[0].identity !== media[1].identity;
+  return media.map(({ url, error }) => ({ url, error: different ? "Les deux domaines servent des photos différentes" : error }));
 }
 
 // This stricter opt-in check never treats the legacy catalogue as evidence
@@ -131,21 +209,30 @@ async function runCli(args) {
   let pages = false;
   let sha;
   let claimPlace;
+  let mediaPlace, mediaPhoto;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--directory-pages" && !pages) pages = true;
     else if (args[i] === "--api-sha" && sha === undefined) sha = args[++i] ?? "";
     else if (args[i] === "--claim-routes" && claimPlace === undefined) claimPlace = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--claim-routes UUID]");
+    else if (args[i] === "--media-place" && mediaPlace === undefined) mediaPlace = args[++i] ?? "";
+    else if (args[i] === "--media-photo" && mediaPhoto === undefined) mediaPhoto = args[++i] ?? "";
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--claim-routes UUID] [--media-place UUID --media-photo UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
     throw new TypeError("Un SHA Git API complet de 40 caractères hexadécimaux minuscules est requis.");
   if (claimPlace !== undefined) requireListingId(claimPlace);
+  const media = mediaPlace !== undefined || mediaPhoto !== undefined;
+  if (media) {
+    if (sha === undefined) throw new TypeError("La vérification des médias exige --api-sha.");
+    requireMediaIds(mediaPlace, mediaPhoto);
+  }
   return (await Promise.all([
     verifyLiveRouting(),
     pages ? verifyDirectoryPages() : [],
     sha === undefined ? [] : verifyApiRelease(sha),
     claimPlace === undefined ? [] : verifyClaimRouting(claimPlace),
+    media ? verifyPublicMedia(mediaPlace, mediaPhoto) : [],
   ])).flat();
 }
 
