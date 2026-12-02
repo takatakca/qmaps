@@ -47,29 +47,31 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const cache = useQueryClient();
   useEffect(() => {
     const request = new AbortController();
+    const { signal } = request;
     setLoaded(null);
-    loadPublicPlace(id, request.signal)
-      .then(detail => { if (!request.signal.aborted) setLoaded({ id, result: detail }); })
+    const listing = loadPublicPlace(id, signal);
+    // Capture fresh identity when opening the listing, not after the detail
+    // arrives: another tab may replace the cookie while either read is pending.
+    const openingAccount = currentDirectoryAccount(signal).catch(() => null);
+    void listing
+      .then(detail => {
+        if (signal.aborted) return;
+        setLoaded({ id, result: detail });
+        if (detail.credentials !== "same-origin" || detail.place.id !== id || exampleListingTitle(detail.place)) return;
+        void openingAccount.then(async accountId => {
+          if (!accountId || signal.aborted) return;
+          // The API rejects this scope if the cookie no longer belongs to the
+          // opening account. Never recover with the replacement user's ID.
+          await ownedApi("me/directory-preferences/" + encodeURIComponent(id), "PUT", { action: "view", accountId }, signal);
+          if (!signal.aborted) await cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, accountId] });
+        }).catch(() => { /* History must not interrupt viewing a public listing. */ });
+      })
       .catch(error => {
-        if (!request.signal.aborted) setLoaded({ id, result: { missing: error instanceof QmapsRequestError && error.status === 404 } });
+        if (!signal.aborted) setLoaded({ id, result: { missing: error instanceof QmapsRequestError && error.status === 404 } });
       });
     return () => request.abort();
-  }, [id, attempt]);
+  }, [id, attempt, cache]);
   const result = loaded?.id === id ? loaded.result : null;
-  const viewedId = result && "place" in result && result.credentials === "same-origin"
-    && result.place.id === id && !exampleListingTitle(result.place) ? id : null;
-  useEffect(() => {
-    if (!viewedId) return;
-    const request = new AbortController();
-    const { signal } = request;
-    // Verify the current browser session instead of reusing a cached account from a card.
-    void currentDirectoryAccount(signal).then(async accountId => {
-      if (!accountId || signal.aborted) return;
-      await ownedApi("me/directory-preferences/" + encodeURIComponent(viewedId), "PUT", { action: "view", accountId }, signal);
-      if (!signal.aborted) await cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, accountId] });
-    }).catch(() => { /* History must not interrupt viewing a public listing. */ });
-    return () => request.abort();
-  }, [viewedId, cache]);
   if (!result) return <main className="mx-auto max-w-lg p-5" aria-busy="true">Chargement de la fiche…</main>;
   if ("missing" in result) {
     const unavailable = legacyUnavailable || !result.missing;

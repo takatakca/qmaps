@@ -10,6 +10,7 @@ const reviewPath = "/api/v1/browser/places/" + listing + "/reviews";
 const viewer = "qa-review";
 const observer = "qa-other-reviewer";
 const reviewFor = (account: string) => reviewPath + "?" + new URLSearchParams({ account });
+const replyFor = (id: string, account = viewer) => `${reviewPath}/${id}/reply?${new URLSearchParams({ account })}`;
 const unavailable = () => Response.json({ error: "Service indisponible" }, { status: 503 });
 const saved = { id: "2155ce85-5e7d-4df4-a0ea-61ff93cc77bd", rating: 5, body: "Très belle expérience", author: "Client de recette", owner_reply: null, mine: true };
 let root: Root;
@@ -229,8 +230,15 @@ describe("native listing review recovery", () => {
     await shown("La modification de l’avis n’a pas été confirmée.");
     expect(host).not.toHaveTextContent("Avis retiré");
     expect(host).not.toHaveTextContent("Réponse publiée");
-    expect(button("Réessayer la lecture des avis")).toBeEnabled();
-    expect(request.mock.calls.map(([, options]) => options.method)).toEqual(["GET", owner ? "PUT" : "DELETE"]);
+    if (owner) {
+      expect(button("Publier la réponse")).toBeEnabled();
+      expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+        [reviewFor(viewer), "GET"], [replyFor(saved.id), "PUT"], [reviewFor(viewer), "GET"],
+      ]);
+    } else {
+      expect(button("Réessayer la lecture des avis")).toBeEnabled();
+      expect(request.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "DELETE"]);
+    }
   });
 
   it("does not repeat a saved review if its follow-up read fails", async () => {
@@ -271,6 +279,80 @@ describe("native listing review recovery", () => {
     ]);
   });
 
+  it.each([false, true])("confirms the saved merchant reply without replay, even when its first read fails (%s)", async failRead => {
+    const reply = "Merci de votre visite";
+    let posted = false;
+    let blockedRead = failRead;
+    const request = vi.fn(async (_url: string, options: RequestInit) => {
+      if (options.method === "PUT") { posted = true; return unavailable(); }
+      return posted && blockedRead ? unavailable() : Response.json([{ ...saved, mine: false, owner_reply: posted ? reply : null }]);
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false, true);
+    await shown("Publier la réponse");
+    const form = host.querySelector("form")!;
+    form.querySelector("textarea")!.value = ` ${reply} `;
+    draft(form, ` ${reply} `);
+    await act(async () => { submit(form); });
+    if (failRead) {
+      await shown("Impossible de vérifier si votre réponse a été publiée.");
+      expect(button("Publier la réponse")).toBeDisabled();
+      expect(form.querySelector("textarea")).toHaveValue(` ${reply} `);
+      expect(host).not.toHaveTextContent("Réponse publiée");
+      await act(async () => { submit(form); });
+      expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1);
+      blockedRead = false;
+      await act(async () => button("Réessayer la lecture des avis")!.click());
+    }
+    await shown("Réponse publiée");
+    await shown("Réponse du commerce · " + reply);
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [reviewFor(viewer), "GET"], [replyFor(saved.id), "PUT"], [reviewFor(viewer), "GET"],
+      ...(failRead ? [[reviewFor(viewer), "GET"]] : []),
+    ]);
+  });
+
+  it("never confirms a merchant reply because the same text was published on a different review", async () => {
+    const reply = "Merci de votre visite";
+    const otherReview = { ...saved, id: "0338ccbf-ebaa-42de-8630-bbc39b4f9eba", mine: false, owner_reply: reply };
+    const request = vi.fn(async (_url: string, options: RequestInit) => options.method === "PUT"
+      ? unavailable() : Response.json([{ ...saved, mine: false }, otherReview]));
+    vi.stubGlobal("fetch", request);
+    await mount(false, true);
+    await shown("Publier la réponse");
+    const form = host.querySelector("form")!;
+    draft(form, reply);
+    await act(async () => { submit(form); });
+    await shown("La modification de l’avis n’a pas été confirmée.");
+    expect(host).not.toHaveTextContent("Réponse publiée");
+    expect(button("Publier la réponse")).toBeEnabled();
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [reviewFor(viewer), "GET"], [replyFor(saved.id), "PUT"], [reviewFor(viewer), "GET"],
+    ]);
+  });
+
+  it.each([
+    { status: 403, message: "Accès refusé" },
+    { status: 409, message: "Session modifiée" },
+  ])("honors a definitive $status without another call for that owner", async ({ status, message }) => {
+    const request = vi.fn(async (_url: string, options: RequestInit) => options.method === "PUT"
+      ? Response.json({ error: message }, { status }) : Response.json([{ ...saved, mine: false }]));
+    vi.stubGlobal("fetch", request);
+    await mount(false, true);
+    await shown("Publier la réponse");
+    const form = host.querySelector("form")!;
+    draft(form, "Merci de votre visite");
+    await act(async () => { submit(form); });
+    await shown(message);
+    expect(host).not.toHaveTextContent("Réponse publiée");
+    const action = button("Publier la réponse");
+    if (status === 409) expect(action).toBeDisabled();
+    else expect(action).toBeEnabled();
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [reviewFor(viewer), "GET"], [replyFor(saved.id), "PUT"],
+    ]);
+  });
+
   it("does not confirm a failed merchant reply or send it again automatically", async () => {
     const reply = "Merci de votre visite";
     let accepted = false;
@@ -289,7 +371,7 @@ describe("native listing review recovery", () => {
     const form = host.querySelector("form")!;
     draft(form, reply);
     await act(async () => { submit(form); });
-    await shown("Service indisponible");
+    await shown("La modification de l’avis n’a pas été confirmée.");
     expect(host).not.toHaveTextContent("Réponse publiée");
     expect(button("Publier la réponse")).toBeEnabled();
     expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1);
@@ -300,7 +382,7 @@ describe("native listing review recovery", () => {
     await shown("Réponse du commerce · " + reply);
     expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toEqual(
       Array.from({ length: 2 }, () => [
-        reviewPath + "/" + saved.id + "/reply",
+        replyFor(saved.id),
         expect.objectContaining({ body: JSON.stringify({ body: reply }) }),
       ]),
     );
