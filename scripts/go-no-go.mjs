@@ -57,6 +57,20 @@ function envForStep(name) {
   return env;
 }
 
+function testFailure(e, stdout, stderr) {
+  // Vitest may emit pages of warnings before its failed-suite headings. Only
+  // expose repository test paths and process metadata, never assertion values.
+  const logs = (stderr + "\n" + stdout).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+  const paths = [...new Set(Array.from(logs.matchAll(
+    /^[\t ]*FAIL[\t ]+(src\/test\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:test|spec)\.[cm]?[jt]sx?)(?=[\t >\r\n]|$)/gm,
+  ), match => match[1]))];
+  if (paths.length) return ("Vitest failed suites: " + paths.join(", ")).slice(0, 400);
+  if (/^SIG[A-Z0-9]+$/.test(e?.signal ?? "")) return `Vitest terminated by ${e.signal}. No failing suite identified.`;
+  if (Number.isInteger(e?.status)) return `Vitest exit code ${e.status}. No failing suite identified.`;
+  if (/^E[A-Z0-9]+$/.test(e?.code ?? "")) return `Vitest process error ${e.code}. No failing suite identified.`;
+  return "Vitest failed before identifying a suite.";
+}
+
 const results = [];
 const overallStart = Date.now();
 
@@ -76,7 +90,8 @@ for (const step of steps) {
     ok = false;
     const stderr = e && typeof e === "object" && "stderr" in e ? String(e.stderr ?? "") : "";
     const stdout = e && typeof e === "object" && "stdout" in e ? String(e.stdout ?? "") : "";
-    error = (stderr || stdout || (e && e.message) || String(e)).slice(0, 400);
+    error = step.name === "Tests" ? testFailure(e, stdout, stderr)
+      : (stderr || stdout || (e && e.message) || String(e)).slice(0, 400);
   }
   const duration_ms = Date.now() - start;
   results.push({ name: step.name, ok, duration_ms, command, ...(error ? { error } : {}) });

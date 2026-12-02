@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-go-no-go-diagnostics | done, tests rouges et verts reproduits | identifier la suite Vitest en échec dans Go/No-Go | garder le blocage et ne pas publier les sorties brutes
+
 2026-12-02 | Codex | codex/qmaps-stripe-terminal-snapshot | done, recette PostgreSQL et fonctions simulées | protéger un abonnement terminé d’un ancien instantané Stripe | garder le reçu et préserver la reprise de pause
 
 2026-12-02 | Codex | codex/qmaps-closure-admin-account | done, refus et reçu testés | lier la file de fermetures au compte administrateur | ne pas rejouer une décision après changement de session
