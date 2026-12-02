@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,24 +34,23 @@ function isPendingClaim(row: { id: string; business_id: string; user_id: string;
 }
 
 const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<ClaimBusinessModalProps, "open"> & {
-  viewer: ClaimViewer | null;
+  viewer: ClaimViewer;
 }) => {
-  const navigate = useNavigate();
   const { toast } = useToast();
 
   const [contactName, setContactName] = useState("");
-  const [email, setEmail] = useState(viewer?.email || "");
+  const [email, setEmail] = useState(viewer.email || "");
   const [phone, setPhone] = useState("");
   const [message, setMessage] = useState("");
   const [evidenceUrl, setEvidenceUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [readState, setReadState] = useState<ReadState>(viewer ? "checking" : "ready");
+  const [readState, setReadState] = useState<ReadState>("checking");
   const [attempt, setAttempt] = useState(0);
   const [submissionError, setSubmissionError] = useState("");
   const [mustVerify, setMustVerify] = useState(false);
   const inFlight = useRef(false);
   const mounted = useRef(false);
-  const viewerId = viewer?.id;
+  const viewerId = viewer.id;
 
   useEffect(() => {
     mounted.current = true;
@@ -60,7 +58,6 @@ const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<Cl
   }, []);
 
   useEffect(() => {
-    if (!viewerId) return;
     const request = new AbortController();
     void (async () => {
       try {
@@ -94,11 +91,6 @@ const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<Cl
 
   const handleSubmit = async () => {
     if (inFlight.current || readState !== "ready" || mustVerify) return;
-    if (!viewerId) {
-      onOpenChange(false);
-      navigate("/auth");
-      return;
-    }
     const result = canSubmitClaimRequest({
       contact_name: contactName,
       business_email: email,
@@ -201,7 +193,7 @@ const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<Cl
 
 const ClaimBusinessModal = ({ open, ...props }: ClaimBusinessModalProps) => {
   const { user } = useAuth();
-  return open ? <ClaimDialog key={JSON.stringify([props.businessId, user?.id])} viewer={user ?? null} {...props} /> : null;
+  return open && user?.id ? <ClaimDialog key={JSON.stringify([props.businessId, user.id])} viewer={user} {...props} /> : null;
 };
 
 export default ClaimBusinessModal;

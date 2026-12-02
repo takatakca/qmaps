@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { clientAuthDestination } from "@/lib/clientAuthDestination";
+import { classicClaimResumeDestination, clientAuthDestination } from "@/lib/clientAuthDestination";
 import { merchantAuthDestination } from "@/lib/merchantAuthDestination";
 import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
@@ -23,6 +23,7 @@ const Auth = () => {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const intent = searchParams.get("next");
+  const claimDestination = classicClaimResumeDestination(intent);
   const clientDestination = clientAuthDestination(intent);
   const isMerchantRoute = location.pathname.startsWith("/merchant") || searchParams.get("role") === "merchant";
 
@@ -86,9 +87,11 @@ const Auth = () => {
   };
 
   const handlePostLogin = async (u: AuthUser, targetRole: AuthRole) => {
-    if (targetRole === "client") {
+    if (claimDestination || targetRole === "client") {
+      // Signing in for a claim does not require opening a merchant workspace
+      // or creating a new merchant role before the listing is reviewed.
       toast({ title: "Bienvenue!", description: "Connexion réussie." });
-      navigate(clientDestination);
+      navigate(claimDestination ?? clientDestination);
       return;
     }
 
@@ -161,7 +164,7 @@ const Auth = () => {
         return;
       }
 
-      if (role === "merchant") {
+      if (role === "merchant" && !claimDestination) {
         await enableMerchant(confirmed);
         if (!mounted.current) return;
         await refreshRoles();
