@@ -47,13 +47,14 @@ const waitlistPath = `/compte?onglet=attente&fiche=${id}`;
 const api = "/api/v1/browser/";
 const claimsPath = api + "console/claims";
 const updatedName = `${name} — vérifiée`;
+const profilePath = `${api}places/${id}/profile`;
 const termsPath = api + "me/publication-terms";
 const postsPath = `${api}places/${id}/posts`;
 const settingsPath = `${api}places/${id}/guest-settings`;
 const postTitle = `Actualité de recette — ${id.slice(0, 8)}`;
 const postBody = "Première actualité publiée par le propriétaire de la fiche de recette.";
 const writeRoutes = new Set([
-  `POST ${api}accounts/login`, `POST ${api}accounts/logout`, `POST ${api}places/${id}/claim`, `PUT ${api}places/${id}/profile`,
+  `POST ${api}accounts/login`, `POST ${api}accounts/logout`, `POST ${api}places/${id}/claim`, `PUT ${profilePath}`,
   `PUT ${termsPath}`, `POST ${postsPath}`,
 ]);
 if (loseApprovalReceipt) writeRoutes.add(`PUT ${settingsPath}`);
@@ -65,6 +66,9 @@ let targetClaim;
 let approvalAttempts = 0;
 let lostApproval = false;
 let verifiedQueueAfterLoss = false;
+let profileAttempts = 0;
+let lostProfileReceipt;
+let verifiedProfileAfterLoss = false;
 let acceptedTerms = false;
 let publishedId = null;
 let postAttempts = 0;
@@ -100,6 +104,7 @@ const site = createServer(async (req, res) => {
       const claimId = req.method === "POST" ? approval.exec(path)?.[1] : undefined;
       const account = url.searchParams.get("account");
       const afterLostApproval = lostApproval;
+      const afterLostProfile = lostProfileReceipt;
       const afterLostPost = lostPostSession;
       const previousSettings = settingsReceipts.at(-1);
       if (claimId) {
@@ -109,6 +114,7 @@ const site = createServer(async (req, res) => {
       const headers = { origin: "https://qmaps.ca" }; // Local test adapter only, not a change to the production origin gate.
       for (const key of ["cookie", "content-type"]) if (req.headers[key]) headers[key] = req.headers[key];
       const body = read ? undefined : await collect(req, 128_000);
+      if (path === profilePath && req.method === "PUT") profileAttempts++;
       if (path === postsPath && req.method === "POST") postAttempts++;
       const setting = path === settingsPath && req.method === "PUT" ? parseFixtureJson(body) : undefined;
       if (path === settingsPath && req.method === "PUT") {
@@ -125,7 +131,7 @@ const site = createServer(async (req, res) => {
       const cookies = upstream.headers.getSetCookie();
       if (cookies.length) responseHeaders["set-cookie"] = cookies;
       if (!read) receipts.push({ path, method: req.method, status: upstream.status });
-      // Examine only the synthetic claims and publication replies, never authentication bodies.
+      // Examine only replies about the synthetic listing, never authentication bodies.
       if (path === claimsPath && req.method === "GET" && uuid.test(account ?? "") &&
           url.search === `?account=${account}` && upstream.status === 200) {
         const queue = parseFixtureJson(output);
@@ -139,6 +145,23 @@ const site = createServer(async (req, res) => {
       if (loseApprovalReceipt && claimId && upstream.status === 200 && parseFixtureJson(output)?.status === "approved") {
         lostApproval = true;
         return refuse(res, 503);
+      }
+      if (loseApprovalReceipt && path === profilePath && upstream.status === 200) {
+        const profile = parseFixtureJson(output);
+        if (req.method === "PUT" && !lostProfileReceipt && headers.cookie &&
+            uuid.test(account ?? "") && url.search === `?account=${account}`) {
+          const sent = parseFixtureJson(body);
+          if (sent?.name === updatedName && sent.expected?.name === name && typeof sent.description === "string" &&
+              profile?.id === id && profile.name === updatedName &&
+              (profile.description === null || typeof profile.description === "string") &&
+              (profile.description ?? "") === sent.description) {
+            lostProfileReceipt = { session: headers.cookie, query: url.search, description: profile.description };
+            return refuse(res, 503);
+          }
+        }
+        if (req.method === "GET" && afterLostProfile && headers.cookie === afterLostProfile.session &&
+            url.search === afterLostProfile.query && profile?.id === id && profile.name === updatedName &&
+            profile.description === afterLostProfile.description) verifiedProfileAfterLoss = true;
       }
       if (path === termsPath && req.method === "PUT" && upstream.status === 200) {
         const version = parseFixtureJson(body)?.version;
@@ -263,7 +286,14 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await waitFor("exact owned listing management destination", () => evaluate(`location.pathname + location.search === ${literal(managePath)}`));
   await type("#owned-profile-name", updatedName);
   await click(button("Enregistrer les modifications"), "save owned listing profile");
-  await waitFor("owned profile write receipt", () => text("Fiche enregistrée."));
+  if (loseApprovalReceipt) {
+    await waitFor("same-session profile read confirms the exact listing after the lost receipt", async () =>
+      verifiedProfileAfterLoss && await evaluate(`(${find("#owned-profile-name")}?.form)
+        ?.querySelector('[role="status"]')?.textContent === 'Fiche enregistrée.'
+        && ${find("#owned-profile-name")}?.value === ${literal(updatedName)}`));
+  } else {
+    await waitFor("owned profile write receipt", () => text("Fiche enregistrée."));
+  }
 
   await waitFor("the synthetic listing has no published posts", () => text("Aucune actualité publiée."));
   const termsButton = button("J’accepte les conditions de publication");
@@ -324,7 +354,8 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   assert.equal(receipts.filter(event => event.path === `${api}places/${id}/claim` && event.status === 200).length, 1);
   assert.equal(approvalAttempts, 1, "Only one approval request may reach the synthetic API");
   assert.equal(receipts.filter(event => approval.test(event.path) && event.status === 200).length, 1);
-  assert.equal(receipts.filter(event => event.path === `${api}places/${id}/profile` && event.status === 200).length, 1);
+  assert.equal(receipts.filter(event => event.path === profilePath && event.status === 200).length, 1);
+  if (loseApprovalReceipt) assert.equal(profileAttempts, 1, "Only one profile save may reach the synthetic API");
   assert.deepEqual(receipts.filter(event => event.path === termsPath),
     [{ path: termsPath, method: "PUT", status: 200 }]);
   assert.deepEqual(receipts.filter(event => event.path === postsPath),
@@ -332,6 +363,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   if (loseApprovalReceipt) assert.equal(postAttempts, 1, "Only one publication request may reach the synthetic API");
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
   if (loseApprovalReceipt) console.log("Chromium recovery smoke passed: lost approval receipt, account-scoped queue refresh, no resubmission");
+  if (loseApprovalReceipt) console.log("Chromium profile recovery passed: exact account-scoped read after lost save receipt without replay");
   console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");
   if (loseApprovalReceipt) console.log("Chromium post recovery passed: matched publication UUID after lost receipt");
   if (loseApprovalReceipt) console.log("Chromium waitlist intake passed: owner toggled intake, preserved reservations and verified the guest link");
