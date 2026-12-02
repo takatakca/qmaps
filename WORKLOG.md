@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-billing-portal-provider | done, refus et compatibilité testés | distinguer les forfaits manuels et références Stripe | aucun appel fournisseur en recette simulée
+
 2026-12-02 | Codex | codex/qmaps-classic-admin-role-retry | done, contrôle et reprise testés | garder le journal fermé si les rôles sont inconnus | relire le même compte sans changer ses droits
 
 2026-12-02 | Codex | codex/qmaps-dashboard-structured-hours | done, heures et historique testés | synchroniser le résumé des plages et garder 25 consultations visibles | préserver heures spéciales et comptes isolés

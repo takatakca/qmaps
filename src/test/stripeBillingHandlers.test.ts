@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { resolveCheckoutReturnOrigin } from "../../supabase/functions/_shared/checkout-return-origin";
+import { stripePortalCustomerId } from "../../supabase/functions/_shared/stripe-portal-customer";
 
 type Handler = (request: Request) => Promise<Response>;
 type StripeRoute =
@@ -139,6 +140,7 @@ function loadHandler(
         } };
       }
       if (specifier === "../_shared/checkout-return-origin.ts") return { resolveCheckoutReturnOrigin };
+      if (specifier === "../_shared/stripe-portal-customer.ts") return { stripePortalCustomerId };
       throw new Error("Unexpected dependency " + specifier);
     },
   }, { filename: route + "/index.ts" });
@@ -320,6 +322,39 @@ describe.each([
 const recordedStripeSubscription = {
   user_id: userId, provider: "stripe", provider_subscription_id: "sub_existing", provider_customer_id: "cus_existing",
 };
+
+describe("Stripe portal customer references", () => {
+  it.each([
+    { provider: "manual", customer: "manual-customer", status: 404 },
+    { provider: "manual", customer: "cus_fixture_for_manual_record", status: 404 },
+    { provider: null, customer: "manual-customer", status: 404 },
+    { provider: null, customer: "cus_legacy_fixture", status: 200 },
+    { provider: "stripe", customer: "cus_current_fixture", status: 200 },
+  ])("returns $status for provider $provider and customer $customer", async ({ provider, customer, status }) => {
+    const create = vi.fn().mockResolvedValue({ url: "https://billing.test.invalid/fixture" });
+    const handler = loadHandler("create-merchant-billing-portal-session", {
+      auth: { getUser: async () => ({ data: { user: { id: userId } }, error: null }) },
+      from: (table: string) => ({ select: (columns: string) => ({ eq: () => ({ maybeSingle: async () => ({
+        data: table === "businesses" ? { id: businessId, owner_user_id: userId } : {
+          user_id: userId, provider_customer_id: customer,
+          ...(columns.split(",").some(column => column.trim() === "provider") ? { provider } : {}),
+        },
+        error: null,
+      }) }) }) }),
+    }, { billingPortal: { sessions: { create } } });
+    const response = await handler(new Request("https://qmaps.ca/billing-portal", {
+      method: "POST", headers: { Authorization: "Bearer local", "Content-Type": "application/json" },
+      body: JSON.stringify({ business_id: businessId }),
+    }));
+    expect({ status: response.status, requests: create.mock.calls.length }).toEqual({
+      status, requests: status === 200 ? 1 : 0,
+    });
+    if (status === 404) expect(await response.json()).toMatchObject({ error: "no_customer" });
+    else expect(create).toHaveBeenCalledExactlyOnceWith({
+      customer, return_url: "https://qmaps.ca/merchant/billing",
+    });
+  });
+});
 
 describe.each([
   "create-merchant-checkout-session",

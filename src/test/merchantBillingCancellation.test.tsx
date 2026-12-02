@@ -8,6 +8,7 @@ import MerchantDashboard from "@/pages/MerchantDashboard";
 
 const fixtures = vi.hoisted(() => ({
   status: "canceled", plan: "pro", subscriptionLoading: false, subscriptionError: null as string | null,
+  provider: "stripe" as string | null, providerCustomerId: "cus_qa",
   user: { id: "qa-owner" }, toast: vi.fn(), invoke: vi.fn(), refreshSubscription: vi.fn(),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fixtures.user, loading: false }) }));
@@ -20,8 +21,8 @@ vi.mock("@/hooks/useMerchantSubscription", () => ({
     plan: fixtures.plan, status: fixtures.status, isFree: fixtures.plan === "free",
     loading: fixtures.subscriptionLoading, error: fixtures.subscriptionError, refresh: fixtures.refreshSubscription,
     subscription: {
-      business_id: "qa-business", provider: "stripe", provider_subscription_id: "sub_qa",
-      provider_customer_id: "cus_qa", current_period_end: "2030-04-30T00:00:00Z", cancel_at_period_end: true,
+      business_id: "qa-business", provider: fixtures.provider, provider_subscription_id: "sub_qa",
+      provider_customer_id: fixtures.providerCustomerId, current_period_end: "2030-04-30T00:00:00Z", cancel_at_period_end: true,
     },
   }),
 }));
@@ -66,6 +67,8 @@ describe("merchant subscription cancellation display", () => {
     fixtures.plan = "pro";
     fixtures.subscriptionLoading = false;
     fixtures.subscriptionError = null;
+    fixtures.provider = "stripe";
+    fixtures.providerCustomerId = "cus_qa";
     fixtures.refreshSubscription.mockReset();
     fixtures.user = { id: "qa-owner" };
     fixtures.invoke.mockReset();
@@ -188,6 +191,30 @@ describe("merchant subscription cancellation display", () => {
     expect(host).not.toHaveTextContent("Gérer l'abonnement");
     expect(host).not.toHaveTextContent("Gérer les méthodes de paiement");
     if (state === "free") expect(host).toHaveTextContent("Voir les plans");
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps a manually billed plan visible without offering a Stripe portal for its customer reference", async () => {
+    fixtures.provider = "manual";
+    fixtures.providerCustomerId = "manual-customer";
+    fixtures.status = "active";
+    await open("/merchant/billing");
+
+    expect(host).toHaveTextContent("Plan actuel");
+    expect(host).toHaveTextContent("ProActif");
+    expect(host).not.toHaveTextContent("Gérer l'abonnement");
+    expect(host).not.toHaveTextContent("Gérer les méthodes de paiement");
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps the portal for a historical Stripe customer reference without a recorded provider", async () => {
+    fixtures.provider = null;
+    fixtures.status = "trialing";
+    await open("/merchant/billing");
+
+    expect(host).toHaveTextContent("Essai en cours");
+    expect(host).toHaveTextContent("Gérer l'abonnement");
+    expect(host).toHaveTextContent("Gérer les méthodes de paiement");
     expect(fixtures.invoke).not.toHaveBeenCalled();
   });
 
