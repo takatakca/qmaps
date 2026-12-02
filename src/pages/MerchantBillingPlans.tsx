@@ -12,6 +12,7 @@ import { useMerchantSubscription } from "@/hooks/useMerchantSubscription";
 import { PLANS, type PlanDefinition, type PlanKey } from "@/lib/billing";
 import { useToast } from "@/hooks/use-toast";
 import { readBillingSessionReply } from "@/lib/merchantBillingSession";
+import { merchantLoginPath } from "@/lib/merchantAuthDestination";
 import Seo from "@/components/Seo";
 import type { Tables } from "@/integrations/supabase/types";
 
@@ -147,7 +148,7 @@ const MerchantBillingPlans = () => {
           title: "Connexion requise",
           description: "Veuillez vous reconnecter.",
           variant: "destructive",
-          action: <ToastAction altText="Se reconnecter" onClick={() => navigate("/auth?role=merchant")}>Se reconnecter</ToastAction>,
+          action: <ToastAction altText="Se reconnecter" onClick={() => navigate(merchantLoginPath("/merchant/billing/plans"))}>Se reconnecter</ToastAction>,
         });
       } else {
         toast({

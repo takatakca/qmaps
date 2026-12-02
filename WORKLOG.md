@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-checkout-reconnect-intent | done, destination et test de reprise ajoutés | revenir aux forfaits après un refus de Checkout | préserver la destination sans relancer Checkout
+
 2026-12-02 | Codex | codex/qmaps-claim-status-entry | done, suivi privé et tests ajoutés | retrouver la décision depuis une fiche déjà attribuée | lire la demande du compte courant sans nouvelle écriture
 
 2026-12-02 | Codex | codex/qmaps-mobile-claim-handoff | done, lien natif et tests ciblés ajoutés | ouvrir la revendication depuis une fiche native admissible | utiliser la fiche exacte et le navigateur externe sans transférer la session

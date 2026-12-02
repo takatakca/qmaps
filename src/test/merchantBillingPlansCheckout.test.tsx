@@ -1,7 +1,7 @@
 import { FunctionsHttpError } from "@supabase/supabase-js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSavedMerchantBusinessId } from "@/lib/merchantSelection";
 import MerchantBillingPlans from "@/pages/MerchantBillingPlans";
@@ -23,6 +23,11 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
+function ReconnectLocation() {
+  const { pathname, search } = useLocation();
+  return <output>{pathname + search}</output>;
+}
+
 let host: HTMLDivElement;
 let root: Root;
 async function openPlans() {
@@ -36,6 +41,7 @@ async function openPlans() {
         <Route path="/previous" element={<h1>Page précédente</h1>} />
         <Route path="/merchant/billing/plans" element={<MerchantBillingPlans />} />
         <Route path="/merchant/billing" element={<h1>Facturation du commerce</h1>} />
+        <Route path="/auth" element={<ReconnectLocation />} />
       </Routes>
     </MemoryRouter>);
   });
@@ -113,13 +119,20 @@ describe("merchant plans Checkout conflicts", () => {
     expect(fixtures.invoke).not.toHaveBeenCalled();
   });
 
-  it("offers merchant sign-in for a gateway 401 without an Edge Function error field", async () => {
+  it("offers merchant sign-in back to plans after a gateway 401 without replaying Checkout", async () => {
     const response = Response.json({ code: 401, message: "Invalid JWT" }, { status: 401 });
     fixtures.invoke.mockResolvedValue({ data: null, error: new FunctionsHttpError(response) });
     await openPlans();
     await chooseFirstAvailablePlan();
     expect(fixtures.toast).toHaveBeenCalledWith(expect.objectContaining({
       title: "Connexion requise", action: expect.objectContaining({ props: expect.objectContaining({ altText: "Se reconnecter" }) }),
+    }));
+    const reconnect = fixtures.toast.mock.calls[0][0].action;
+    await act(async () => reconnect.props.onClick());
+
+    expect(host.querySelector("output")?.textContent).toBe("/auth?role=merchant&next=merchant-plans");
+    expect(fixtures.invoke).toHaveBeenCalledExactlyOnceWith("create-merchant-checkout-session", expect.objectContaining({
+      body: { business_id: "qa-business", plan: "pro" },
     }));
   });
 
