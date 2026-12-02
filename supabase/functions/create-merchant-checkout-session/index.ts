@@ -34,6 +34,44 @@ function unverifiedSubscription() {
     "Impossible de confirmer votre abonnement Stripe. Aucun paiement n’a été lancé.");
 }
 
+type CheckoutAttempt = {
+  outcome: "ready" | "foreign_known" | "owner_changed" | "configuration_changed";
+  attempt_id: string;
+  business_id: string;
+  user_id: string;
+  plan: Plan;
+  price_id: string;
+  return_origin: string;
+  customer_id: string | null;
+  expires_at: number;
+  retry_before: number;
+  session_id: string | null;
+  contract_version: number;
+};
+
+function safeSessionContext(session: Stripe.Checkout.Session, attempt: CheckoutAttempt) {
+  return session.id === attempt.session_id && session.mode === "subscription" &&
+    session.expires_at === attempt.expires_at &&
+    session.success_url === `${attempt.return_origin}/merchant/billing?checkout=success` &&
+    session.cancel_url === `${attempt.return_origin}/merchant/billing/plans?checkout=cancel` &&
+    session.client_reference_id === attempt.business_id &&
+    session.metadata?.business_id === attempt.business_id &&
+    session.metadata?.user_id === attempt.user_id &&
+    session.metadata?.plan === attempt.plan &&
+    session.metadata?.qmaps_checkout_attempt_id === attempt.attempt_id &&
+    (!attempt.customer_id || (typeof session.customer === "string" ? session.customer : session.customer?.id) === attempt.customer_id);
+}
+
+function checkoutPending() {
+  return subscriptionConflict("checkout_pending",
+    "Une tentative de paiement doit être vérifiée avant de recommencer. Consultez la facturation puis contactez l’assistance QMAPS si le résultat reste inconnu.");
+}
+
+function differentCheckout(attempt: CheckoutAttempt) {
+  return subscriptionConflict("checkout_in_progress",
+    `Une tentative de paiement est déjà ouverte pour le forfait ${attempt.plan}. Reprenez ce forfait sur la même adresse, ou attendez l’expiration de la session.`);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -154,8 +192,14 @@ Deno.serve(async (req) => {
         "La facturation de cette fiche doit être vérifiée. Contactez l’assistance QMAPS.");
     }
 
-    const stripe = new Stripe(stripeKey, { apiVersion: "2024-06-20" });
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!serviceKey) throw new Error("Checkout reservation not configured");
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const stripe = new Stripe(stripeKey, { apiVersion: "2024-06-20", maxNetworkRetries: 0 });
     let customer: string | undefined;
+    let terminalSubscription: Stripe.Subscription | undefined;
 
     if (stripeRecord) {
       if (!subscriptionId) return unverifiedSubscription();
@@ -173,35 +217,128 @@ Deno.serve(async (req) => {
           "Un abonnement Stripe est déjà associé à cette entreprise. Gérez-le depuis la facturation.");
       }
       customer = currentCustomer;
+      terminalSubscription = current;
     }
 
-    const session = await stripe.checkout.sessions.create({
-      mode: "subscription",
-      line_items: [{ price: priceId, quantity: 1 }],
-      success_url: `${origin}/merchant/billing?checkout=success`,
-      cancel_url: `${origin}/merchant/billing/plans?checkout=cancel`,
-      customer,
-      client_reference_id: businessId,
-      metadata: {
-        business_id: businessId,
-        user_id: userId,
-        plan,
-      },
-      subscription_data: {
-        metadata: {
-          business_id: businessId,
-          user_id: userId,
-          plan,
-        },
-      },
-    });
+    // Validate a configured price before reserving. A bad price must not leave
+    // an indeterminate Checkout attempt blocking the listing after correction.
+    const price = await stripe.prices.retrieve(priceId).catch(() => null);
+    if (!price || price.id !== priceId || !price.active || price.type !== "recurring" || !price.recurring) {
+      return new Response(JSON.stringify({
+        error: "price_unverified",
+        message: "Le tarif Stripe choisi n’a pas pu être confirmé. Réessayez plus tard.",
+      }), { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+
+    // An idempotency key is account-scoped. A changed configured key must
+    // not replay a creation against a potentially different Stripe account.
+    const checkoutConfiguration = Array.from(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stripeKey))),
+      value => value.toString(16).padStart(2, "0"),
+    ).join("");
+
+    const claim = async (previous?: CheckoutAttempt, retirement?: "expired" | "reconciled_terminal") => {
+      const { data, error } = await admin.rpc("qmaps_claim_checkout_attempt", {
+        p_business_id: businessId, p_user_id: userId, p_plan: plan, p_price_id: priceId,
+        p_return_origin: origin, p_customer_id: customer ?? null,
+        p_expected_subscription: existingSub ?? null, p_configuration_fingerprint: checkoutConfiguration,
+        p_previous_attempt_id: previous?.attempt_id ?? null,
+        p_previous_session_id: previous?.session_id ?? null, p_retirement: retirement ?? null,
+      });
+      if (error || !data) throw new Error("Unable to reserve Checkout");
+      return data as CheckoutAttempt;
+    };
+    const attach = async (attempt: CheckoutAttempt, sessionId: string) => {
+      const { data, error } = await admin.rpc("qmaps_attach_checkout_session", {
+        p_business_id: businessId, p_user_id: userId,
+        p_attempt_id: attempt.attempt_id, p_session_id: sessionId,
+        p_configuration_fingerprint: checkoutConfiguration,
+      });
+      if (error || data !== true) throw new Error("Checkout reservation changed");
+    };
+    const verifyAttempt = (attempt: CheckoutAttempt) => (
+      (attempt.outcome === "ready" && attempt.user_id === userId) ||
+      (attempt.outcome === "foreign_known" && Boolean(attempt.session_id))
+    ) && attempt.business_id === businessId && VALID_PLANS.includes(attempt.plan) &&
+      typeof attempt.attempt_id === "string" && Boolean(attempt.attempt_id) && attempt.contract_version === 1 &&
+      Number.isSafeInteger(attempt.expires_at) && Number.isSafeInteger(attempt.retry_before) &&
+      attempt.retry_before === attempt.expires_at - 35 * 60;
+
+    let attempt = await claim();
+    if (!verifyAttempt(attempt)) return checkoutPending();
+
+    let session: Stripe.Checkout.Session | undefined;
+    if (attempt.session_id) {
+      session = await stripe.checkout.sessions.retrieve(attempt.session_id, { expand: ["line_items"] });
+      if (!safeSessionContext(session, attempt)) return checkoutPending();
+    }
+
+    const knownCompleteSubscriptionId = !session || session.status !== "complete" ? null
+      : typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+    const reconciledTerminal = attempt.user_id === userId && terminalSubscription && (
+      terminalSubscription.id === knownCompleteSubscriptionId ||
+      (attempt.outcome === "ready" && !session &&
+        terminalSubscription.metadata?.qmaps_checkout_attempt_id === attempt.attempt_id &&
+        terminalSubscription.metadata?.business_id === businessId && terminalSubscription.metadata?.user_id === userId)
+    );
+    // Never reuse the old session after a key or owner change. A different
+    // key may retire a completed session only for the same owner and after
+    // the exact recorded subscription has been verified terminal at Stripe.
+    if (attempt.outcome === "foreign_known" && session?.status !== "expired" && !reconciledTerminal) {
+      return checkoutPending();
+    }
+    if (session?.status === "expired" || reconciledTerminal) {
+      const old = attempt;
+      attempt = await claim(old, session?.status === "expired" ? "expired" : "reconciled_terminal");
+      if (!verifyAttempt(attempt) || attempt.outcome !== "ready" || attempt.attempt_id === old.attempt_id) {
+        return checkoutPending();
+      }
+      session = undefined;
+    }
+    if (attempt.plan !== plan || attempt.price_id !== priceId || attempt.return_origin !== origin ||
+        attempt.customer_id !== (customer ?? null)) return differentCheckout(attempt);
+
+    if (!session && !attempt.session_id) {
+      // Unknown response: retry the exact immutable operation, never a new
+      // generation. Do not POST past the recorded retry deadline.
+      if (Math.floor(Date.now() / 1000) >= attempt.retry_before) return checkoutPending();
+      const metadata = {
+        business_id: businessId, user_id: userId, plan: attempt.plan,
+        qmaps_checkout_attempt_id: attempt.attempt_id,
+      };
+      const created = await stripe.checkout.sessions.create({
+        mode: "subscription",
+        line_items: [{ price: attempt.price_id, quantity: 1 }],
+        success_url: `${attempt.return_origin}/merchant/billing?checkout=success`,
+        cancel_url: `${attempt.return_origin}/merchant/billing/plans?checkout=cancel`,
+        customer: attempt.customer_id ?? undefined,
+        client_reference_id: businessId,
+        expires_at: attempt.expires_at,
+        metadata,
+        subscription_data: { metadata },
+      }, { idempotencyKey: `qmaps-checkout-v1:${attempt.attempt_id}` });
+      if (!created.id) throw new Error("Missing Checkout session ID");
+      await attach(attempt, created.id);
+      attempt = { ...attempt, session_id: created.id };
+    }
+
+    // A repeated create can return its cached original response. Only a fresh
+    // read confirms the provider session is still open and for this exact price.
+    session ??= await stripe.checkout.sessions.retrieve(attempt.session_id!, { expand: ["line_items"] });
+    const item = session.line_items?.data?.[0];
+    if (!safeSessionContext(session, attempt) || session.status !== "open" ||
+        session.expires_at <= Math.floor(Date.now() / 1000) || !session.url?.startsWith("https://") ||
+        session.line_items?.has_more !== false || session.line_items?.data?.length !== 1 ||
+        item?.price?.id !== attempt.price_id || item.quantity !== 1) return checkoutPending();
+    await attach(attempt, session.id);
 
     return new Response(JSON.stringify({ url: session.url, id: session.id }), {
       status: 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
-  } catch (err) {
-    console.error("create-merchant-checkout-session error", err);
+  } catch {
+    // Provider errors may contain request bodies or private Checkout URLs.
+    console.error("create-merchant-checkout-session failed");
     return new Response(
       JSON.stringify({ error: "internal_error" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
