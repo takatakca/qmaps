@@ -52,6 +52,7 @@ const EVENT_LABEL: Record<DeletionEvent["event_type"], string> = {
 };
 
 type HistoryRead = { attempt: number; events: DeletionEvent[] | null };
+type RequestCheck = { kind: "status" | "note"; readFailed?: true };
 
 function DeletionHistory({ requestId, open, onToggle }: { requestId: string; open: boolean; onToggle: () => void }) {
   const [attempt, setAttempt] = useState(0);
@@ -119,8 +120,8 @@ const AdminAccountDeletions = () => {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
-  const [statusChecks, setStatusChecks] = useState<Record<string, "unconfirmed" | "read-failed">>({});
-  const statusBusy = useRef(false);
+  const [requestChecks, setRequestChecks] = useState<Record<string, RequestCheck>>({});
+  const requestBusy = useRef(false);
   const administrator = useRef(user?.id);
   administrator.current = user?.id;
 
@@ -147,15 +148,15 @@ const AdminAccountDeletions = () => {
   }, []);
 
   const updateStatus = async (req: DeletionRequest, newStatus: AccountDeletionStatus) => {
-    if (!user || statusBusy.current) return;
+    if (!user || requestBusy.current) return;
     const actor = user.id;
     const scope = `${actor}:${req.id}`;
-    if (statusChecks[scope]) return;
-    const readRequired = () => setStatusChecks(prev => ({ ...prev, [scope]: "unconfirmed" }));
+    if (requestChecks[scope]) return;
+    const readRequired = () => setRequestChecks(prev => ({ ...prev, [scope]: { kind: "status" } }));
     if (!Number.isFinite(Date.parse(req.updated_at))) { readRequired(); return; }
-    statusBusy.current = true;
+    requestBusy.current = true;
     setBusyId(req.id);
-    const note = notes[req.id]?.trim() || null;
+    const note = notes[scope]?.trim() || null;
     const processedAt = newStatus === "pending" ? null : new Date().toISOString();
     const patch: Partial<DeletionRequest> = {
       status: newStatus,
@@ -190,23 +191,25 @@ const AdminAccountDeletions = () => {
         audited = !auditError;
       } catch { /* The status receipt does not confirm the separate audit insert. */ }
       if (administrator.current !== actor) return;
-      setNotes(prev => ({ ...prev, [req.id]: "" }));
+      setNotes(prev => ({ ...prev, [scope]: "" }));
       toast({ title: audited ? "Mis à jour" : "Statut confirmé, historique non confirmé",
         description: `Statut : ${STATUS_LABELS_FR[newStatus]}`, ...(audited ? {} : { variant: "destructive" }) });
       void fetchRequests();
     } catch {
       if (administrator.current === actor) readRequired();
     } finally {
-      statusBusy.current = false;
+      requestBusy.current = false;
       setBusyId(null);
     }
   };
 
-  const verifyStatus = async (req: DeletionRequest) => {
-    if (!user || statusBusy.current) return;
+  const verifyRequest = async (req: DeletionRequest) => {
+    if (!user || requestBusy.current) return;
     const actor = user.id;
     const scope = `${actor}:${req.id}`;
-    statusBusy.current = true;
+    const check = requestChecks[scope];
+    if (!check) return;
+    requestBusy.current = true;
     setBusyId(req.id);
     try {
       const { data, error } = await supabase.from("account_deletion_requests").select("*").eq("id", req.id).maybeSingle();
@@ -217,44 +220,61 @@ const AdminAccountDeletions = () => {
       }
       setRequests(prev => data ? prev.map(item => item.id === req.id ? data as DeletionRequest : item)
         : prev.filter(item => item.id !== req.id));
-      setStatusChecks(prev => { const next = { ...prev }; delete next[scope]; return next; });
+      setRequestChecks(prev => { const next = { ...prev }; delete next[scope]; return next; });
     } catch {
-      if (administrator.current === actor) setStatusChecks(prev => ({ ...prev, [scope]: "read-failed" }));
+      if (administrator.current === actor) setRequestChecks(prev => ({ ...prev, [scope]: { ...check, readFailed: true } }));
     } finally {
-      statusBusy.current = false;
+      requestBusy.current = false;
       setBusyId(null);
     }
   };
 
   const addNoteOnly = async (req: DeletionRequest) => {
-    if (!user) return;
-    const note = notes[req.id]?.trim();
+    if (!user || requestBusy.current) return;
+    const actor = user.id;
+    const scope = `${actor}:${req.id}`;
+    if (requestChecks[scope]) return;
+    const note = notes[scope]?.trim();
     if (!note) {
       toast({ title: "Note vide", description: "Saisissez une note avant d'enregistrer.", variant: "destructive" });
       return;
     }
+    if (note === req.internal_note) return;
+    const readRequired = () => setRequestChecks(prev => ({ ...prev, [scope]: { kind: "note" } }));
+    if (!Number.isFinite(Date.parse(req.updated_at))) { readRequired(); return; }
+    requestBusy.current = true;
     setBusyId(req.id);
-    const { error } = await supabase
-      .from("account_deletion_requests")
-      .update({ internal_note: note })
-      .eq("id", req.id);
-    if (error) {
+    try {
+      const { data, error } = await supabase.from("account_deletion_requests").update({ internal_note: note })
+        .eq("id", req.id).eq("status", req.status).eq("updated_at", req.updated_at)
+        .select("id,status,internal_note").maybeSingle();
+      if (administrator.current !== actor) return;
+      if (error || data?.id !== req.id || data.status !== req.status || data.internal_note !== note) {
+        readRequired();
+        return;
+      }
+
+      const event = { request_id: req.id, actor_user_id: actor, event_type: "note_added",
+        previous_status: req.status, new_status: req.status, note };
+      let audited = false;
+      try {
+        const audit = await supabase.from("account_deletion_request_events").insert(event)
+          .select("request_id,actor_user_id,event_type,previous_status,new_status,note").maybeSingle();
+        audited = !audit.error && audit.data?.request_id === event.request_id && audit.data.actor_user_id === actor &&
+          audit.data.event_type === event.event_type && audit.data.previous_status === req.status &&
+          audit.data.new_status === req.status && audit.data.note === note;
+      } catch { /* A confirmed note does not confirm the separate history insert. */ }
+      if (administrator.current !== actor) return;
+      setNotes(prev => prev[scope]?.trim() === note ? { ...prev, [scope]: "" } : prev);
+      toast({ title: audited ? "Note ajoutée" : "Note confirmée, historique non confirmé",
+        ...(audited ? {} : { variant: "destructive" }) });
+      void fetchRequests();
+    } catch {
+      if (administrator.current === actor) readRequired();
+    } finally {
+      requestBusy.current = false;
       setBusyId(null);
-      toast({ title: "Échec", description: error.message, variant: "destructive" });
-      return;
     }
-    await supabase.from("account_deletion_request_events").insert({
-      request_id: req.id,
-      actor_user_id: user.id,
-      event_type: "note_added",
-      previous_status: req.status,
-      new_status: req.status,
-      note,
-    });
-    setNotes((prev) => ({ ...prev, [req.id]: "" }));
-    setBusyId(null);
-    toast({ title: "Note ajoutée" });
-    fetchRequests();
   };
 
   return (
@@ -278,7 +298,8 @@ const AdminAccountDeletions = () => {
           <div className="space-y-3">
             {requests.map((req) => {
               const historyScope = `${user?.id}:${req.id}`;
-              const statusCheck = statusChecks[historyScope];
+              const requestCheck = requestChecks[historyScope];
+              const draft = notes[historyScope] ?? "";
               return (
                 <div
                   key={req.id}
@@ -319,17 +340,18 @@ const AdminAccountDeletions = () => {
 
                   <div className="space-y-2">
                     <Textarea
-                      value={notes[req.id] ?? ""}
+                      value={draft}
                       onChange={(e) =>
-                        setNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                        setNotes((prev) => ({ ...prev, [historyScope]: e.target.value }))
                       }
                       placeholder="Note interne (optionnel)…"
                       rows={2}
                     />
-                    {statusCheck && <div className="space-y-2">
-                      <p role="alert" className="text-sm text-destructive">Le changement de statut n’a pas été confirmé.
-                        {statusCheck === "read-failed" && " Impossible de relire ce dossier."}</p>
-                      <Button size="sm" variant="outline" disabled={busyId === req.id} onClick={() => void verifyStatus(req)}>
+                    {requestCheck && <div className="space-y-2">
+                      <p role="alert" className="text-sm text-destructive">{requestCheck.kind === "note"
+                        ? "L’enregistrement de la note n’a pas été confirmé." : "Le changement de statut n’a pas été confirmé."}
+                        {requestCheck.readFailed && " Impossible de relire ce dossier."}</p>
+                      <Button size="sm" variant="outline" disabled={busyId === req.id} onClick={() => void verifyRequest(req)}>
                         Vérifier cette demande
                       </Button>
                     </div>}
@@ -337,7 +359,7 @@ const AdminAccountDeletions = () => {
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={busyId === req.id || !!statusCheck}
+                        disabled={busyId === req.id || !!requestCheck || draft.trim() === req.internal_note}
                         onClick={() => addNoteOnly(req)}
                       >
                         Ajouter note seulement
@@ -347,7 +369,7 @@ const AdminAccountDeletions = () => {
                           key={s}
                           size="sm"
                           variant={s === "rejected" ? "destructive" : s === "completed" ? "default" : "outline"}
-                          disabled={busyId === req.id || !!statusCheck}
+                          disabled={busyId === req.id || !!requestCheck}
                           onClick={() => updateStatus(req, s)}
                         >
                           {STATUS_LABELS_FR[s]}

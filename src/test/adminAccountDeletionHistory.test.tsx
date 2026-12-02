@@ -87,6 +87,17 @@ async function click(scope: Element | null, label: string | RegExp) {
   await act(async () => button!.click());
 }
 
+async function writeNote(request: typeof first, value: string) {
+  const field = row(request)!.querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return field;
+}
+
+const saveNote = "Ajouter note seulement";
+
 function statusReply(outcome: "exact" | "missing" | "other") {
   const filters: Array<[string, string]> = [];
   api.update.mockImplementation((patch: Record<string, unknown>) => {
@@ -186,6 +197,50 @@ describe("Classic administrator account deletion history", () => {
     expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Mis à jour" }));
     expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Statut confirmé, historique non confirmé" }));
     expect(requests).toBe(2);
+  });
+
+  it.each(["missing", "other"] as const)("retains a note and does not audit a %s note-only write receipt", async outcome => {
+    const filters = statusReply(outcome);
+    api.insert.mockResolvedValue({ error: null });
+    await open();
+    const draft = "Note seule de recette";
+    const field = await writeNote(first, draft);
+    await click(row(first), saveNote);
+    expect(api.insert).not.toHaveBeenCalled();
+    expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Note ajoutée" }));
+    expect(field).toHaveValue(draft);
+    expect(row(first)?.querySelector('[role="alert"]')).toHaveTextContent("L’enregistrement de la note n’a pas été confirmé.");
+    expect([...row(first)!.querySelectorAll("button")].find(button => button.textContent === saveNote)).toBeDisabled();
+    expect(filters).toEqual([["id", first.id], ["status", first.status], ["updated_at", first.updated_at]]);
+
+    refreshedRows = [{ ...first, internal_note: draft, updated_at: "2026-12-02T09:01:00+00:00" }, second];
+    await click(row(first), "Vérifier cette demande");
+    expect(row(first)?.querySelector('[role="alert"]')).toBeNull();
+    expect(row(first)).toHaveTextContent(draft);
+    expect(field).toHaveValue(draft);
+    expect([...row(first)!.querySelectorAll("button")].find(button => button.textContent === saveNote)).toBeDisabled();
+    expect(exactReadIds).toEqual([first.id]);
+    expect(requests).toBe(1);
+    expect(api.update).toHaveBeenCalledOnce();
+    expect(api.insert).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("confirms only the exact saved note and describes its separate audit (confirmed=%s)", async audited => {
+    const filters = statusReply("exact");
+    api.insert.mockImplementation(payload => ({ select: () => ({ maybeSingle: async () => ({
+      data: audited ? payload : null, error: null,
+    }) }) }));
+    await open();
+    const draft = "Précision de recette";
+    await writeNote(first, draft);
+    await click(row(first), saveNote);
+    expect(api.update).toHaveBeenCalledExactlyOnceWith({ internal_note: draft });
+    expect(filters).toEqual([["id", first.id], ["status", first.status], ["updated_at", first.updated_at]]);
+    expect(api.insert).toHaveBeenCalledExactlyOnceWith({ request_id: first.id, actor_user_id: admin.id,
+      event_type: "note_added", previous_status: first.status, new_status: first.status, note: draft });
+    expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: audited ? "Note ajoutée" : "Note confirmée, historique non confirmé" }));
+    if (!audited) expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Note ajoutée" }));
+    expect(row(first)?.querySelector("textarea")).toHaveValue("");
   });
 
   it("discards an in-flight history after the administrator account changes", async () => {
