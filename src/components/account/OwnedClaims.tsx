@@ -133,10 +133,12 @@ export function OwnedUnavailableClaimHistory({ userId, placeId, unavailable }: {
       const aborted = new Promise<null>(resolve => {
         controller.signal.addEventListener("abort", () => resolve(null), { once: true });
       });
-      const timeout = setTimeout(abort, 8_000);
+      let expired = false;
+      const timeout = setTimeout(() => { expired = true; abort(); }, 8_000);
       try {
         const route = forAccount(`places/${encodeURIComponent(placeId)}/claim`, userId);
         const result = await Promise.race([ownedApi<Partial<ClaimState> | null>(route, "GET", undefined, controller.signal), aborted]);
+        if (expired) throw new QmapsRequestError(408, "Délai de vérification dépassé");
         if (result?.status === "pending") return "Votre demande est en cours de vérification.";
         if (result?.status === "approved") return "Votre demande a été approuvée.";
         if (result?.status === "rejected") return result.reason === "superseded"
@@ -152,6 +154,11 @@ export function OwnedUnavailableClaimHistory({ userId, placeId, unavailable }: {
     gcTime: 0,
   });
   if (history.isPending || history.isFetching) return <p role="status">Vérification de votre demande…</p>;
+  if (history.isError && ambiguousResponse(history.error)) return <div className="space-y-3">
+    {unavailable}
+    <p role="status">Le suivi privé est temporairement indisponible.</p>
+    <Button type="button" variant="outline" onClick={() => void history.refetch()}>Réessayer le suivi</Button>
+  </div>;
   if (!history.isSuccess || !history.data) return unavailable;
   return <section className="space-y-2">
     <h2 className="text-xl font-semibold">Historique de votre demande de gestion</h2>
