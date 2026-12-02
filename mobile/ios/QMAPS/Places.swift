@@ -220,6 +220,9 @@ struct PlaceView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Button("Enregistrer dans mes favoris") { Task { await change("bookmark", method: "PUT") } }.disabled(working)
+                if let claimURL = detail?.claimManagementURL(selectedID: place.id) {
+                    Link("Demander la gestion sur qmaps.ca", destination: claimURL)
+                }
             }
             if let credit = detail?.attributes?.credit {
                 Section(credit.municipal ? "Fiche de source municipale" : "Fiche de base issue d’une source publique") {
