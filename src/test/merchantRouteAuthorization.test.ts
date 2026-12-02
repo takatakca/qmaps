@@ -8,7 +8,7 @@ describe("merchant route authorization", () => {
     const source = read("src/components/ProtectedMerchantRoute.tsx");
     expect(source).toContain("if (ownerError) throw ownerError");
     expect(source).toContain("if (roleError) throw roleError");
-    expect(source).toContain("await refreshRoles()");
+    expect(source).toContain("await refreshCurrentRoles.current(id)");
     expect(source).toContain("authorizedOwnerId !== user.id");
     expect(source).toContain("setRetryVersion((v) => v + 1)");
   });
