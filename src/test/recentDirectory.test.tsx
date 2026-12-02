@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import More from "@/pages/More";
 import RecentDirectory from "@/pages/RecentDirectory";
+import PublicOwnedListing from "@/components/business/PublicOwnedListing";
 import { recentDirectory, recentPlaceLimit } from "@/lib/recentDirectory";
 
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));
@@ -51,6 +52,8 @@ async function open(path = "/historique") {
         <Routes>
           <Route path="/more" element={<More />} />
           <Route path="/historique" element={<RecentDirectory />} />
+          <Route path="/business/:id" element={<PublicOwnedListing id={place(1)} />} />
+          <Route path="/search" element={<p>Résultats de recherche de recette</p>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -193,6 +196,49 @@ describe("historique réel des consultations", () => {
       path, options?.credentials, options?.cache,
     ])).toEqual([2, 1, missing].map(i => [placePath + place(i), "omit", "no-store"]));
     expect(request.mock.calls[1][1]?.credentials).toBe("same-origin");
+  });
+
+  it.each([200, 404] as const)("returns from a history listing to newly checked history after HTTP %s", async status => {
+    let account = accountA;
+    const name = "Fiche d’historique de recette";
+    const listingPath = prefix + "places/" + place(1);
+    const request = mockFetch((path, options) => {
+      if (path === prefix + "me") return userResponse(account);
+      if (path === preferencePath + "?account=" + accountA) return Response.json([row(1)]);
+      if (path === preferencePath + "?account=" + accountB) return Response.json([]);
+      if (path === placePath + place(1)) return detail(place(1), name);
+      if (path === listingPath) return status === 200 ? detail(place(1), name)
+        : Response.json({ error: "Fiche introuvable" }, { status });
+      if (path === listingPath + "/posts" || path === listingPath + "/reviews") return Response.json([]);
+      if (path === listingPath + "/photos?offset=0") return Response.json({ photos: [], next: null });
+      if (path === listingPath + "/guest-settings") return Response.json({ waitlist: false });
+      if (path === preferencePath + "/" + place(1) && options?.method === "PUT") {
+        expect(JSON.parse(String(options.body))).toEqual({ action: "view", accountId: accountA });
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("Unexpected history navigation request");
+    });
+    await open();
+    await waitForText(name);
+    const card = host.querySelector<HTMLAnchorElement>("li a")!;
+    const permalink = `/business/${place(1)}?annuaire=qmaps`;
+    expect(card).toHaveAttribute("href", permalink);
+    await act(async () => card.click());
+    const listingHeading = status === 200 ? name : "Commerce introuvable";
+    await waitForText(listingHeading);
+    expect(host.querySelector("h1")).toHaveTextContent(listingHeading);
+    expect(document.head.querySelector("link[rel=canonical]")).toHaveAttribute("href", "https://qmaps.ca" + permalink);
+
+    const back = [...host.querySelectorAll("a")].find(link => /^Retour à/.test(link.textContent ?? ""));
+    expect(back).toHaveAttribute("href", "/historique");
+    expect(back).toHaveTextContent("Retour à l’historique");
+    account = accountB;
+    await act(async () => back!.click());
+    await waitForText("Aucune consultation à afficher pour ce compte.");
+    expect(host).not.toHaveTextContent(name);
+    expect(request.mock.calls.filter(([path]) => path.startsWith(preferencePath + "?")).map(([path]) => path)).toEqual([
+      preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountB,
+    ]);
   });
 
   it("does not render another account’s history during a focus refresh or after switching", async () => {
