@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-checkout-owner-scope | done, réponses différées testées | annuler le suivi de l’ancien Checkout après changement de compte ou fiche | préserver la nouvelle tentative explicite sans lancer de paiement
+
 2026-12-02 | Codex | codex/qmaps-place-creation-receipt | done, reprise, compatibilité et fermeture testées | retrouver un reçu privé de création | ne pas rejouer une tentative ancienne ambiguë
 
 2026-12-02 | Codex | codex/qmaps-client-review-account | done, isolation des avis testée | associer lecture, édition et retrait d’un avis au compte affiché | préserver brouillon et avis lors d’un changement de session
