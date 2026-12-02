@@ -1,4 +1,5 @@
 import { businessWebsite } from "@/lib/businessWebsite";
+import { saveMerchantBusinessId } from "@/lib/merchantSelection";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, X, Search, Store, MapPin, User, Briefcase } from "lucide-react";
@@ -82,9 +83,11 @@ function BusinessSubmissionForm({ user }: { user: { id: string } }) {
     }
   };
 
-  const finishSubmission = () => {
+  const finishSubmission = (receipt: BusinessReceipt) => {
+    const ownListing = receipt.owner_user_id === user.id;
+    if (ownListing) saveMerchantBusinessId(user.id, receipt.id);
     toast({ title: "Commerce ajouté!", description: "L’ajout de la fiche est confirmé. Cela ne valide pas une revendication." });
-    navigate(relationship === "owner" ? "/merchant" : "/");
+    navigate(ownListing ? "/merchant" : "/");
   };
 
   const handleSubmit = async () => {
@@ -123,7 +126,7 @@ function BusinessSubmissionForm({ user }: { user: { id: string } }) {
       }).select(receiptColumns).abortSignal(signal);
       if (signal.aborted) return;
       if (error || !exactReceipt(data, expected)) throw new Error("Ajout non confirmé");
-      finishSubmission();
+      finishSubmission(expected);
     } catch {
       if (signal.aborted) return;
       setUnconfirmed(expected);
@@ -145,7 +148,7 @@ function BusinessSubmissionForm({ user }: { user: { id: string } }) {
         .eq("id", unconfirmed.id).limit(2).abortSignal(signal);
       if (signal.aborted) return;
       if (error || !Array.isArray(data)) throw new Error("Lecture non confirmée");
-      if (exactReceipt(data, unconfirmed)) finishSubmission();
+      if (exactReceipt(data, unconfirmed)) finishSubmission(unconfirmed);
       else if (data.length === 0) {
         setUnconfirmed(null);
         setNotice("Aucune fiche correspondante n’a été trouvée. Votre saisie est conservée.");

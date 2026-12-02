@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-client-merchant-context | done, deux parcours simulés | revérifier le bon compte et sélectionner la nouvelle fiche après reçu | conserver le statut non revendiqué et les lectures sans écriture
+
 2026-12-02 | Codex | codex/qmaps-api-image-input-receipt | done, reçu en recette Docker | comparer les fichiers de l’API et du migrateur au candidat Git | ne pas confondre empreinte de recette et image de production
 
 2026-12-02 | Codex | codex/qmaps-admin-readback-recovery | done, relectures et reçus testés | garder une décision ouverte et relire le dossier Classic exact | ni renvoi automatique ni modification des droits

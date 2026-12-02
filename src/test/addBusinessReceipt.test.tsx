@@ -3,6 +3,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AddBusiness from "@/pages/AddBusiness";
+import MerchantMore from "@/pages/MerchantMore";
+import { getSavedMerchantBusinessId, saveMerchantBusinessId } from "@/lib/merchantSelection";
 import { clientAuthDestination } from "@/lib/clientAuthDestination";
 
 const fake = vi.hoisted(() => ({
@@ -11,6 +13,7 @@ const fake = vi.hoisted(() => ({
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.user, loading: fake.authLoading }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fake.toast }) }));
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));
+vi.mock("@/components/MerchantBottomNav", () => ({ default: () => null }));
 vi.mock("@/integrations/supabase/client", async () => {
   const { createClient } = await import("@supabase/supabase-js");
   return { supabase: createClient("https://recette.invalid", "factice", {
@@ -33,6 +36,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  sessionStorage.clear();
   fake.user = { id: "client-a" };
   fake.authLoading = false;
   fake.toast.mockReset();
@@ -46,7 +50,12 @@ beforeEach(() => {
   gate = undefined;
   fake.fetch.mockReset().mockImplementation(async (source: string, options: RequestInit) => {
     const url = new URL(source);
+    if (url.pathname === "/rest/v1/profiles" && options.method === "GET") return Response.json([]);
     expect(url.pathname).toBe("/rest/v1/businesses");
+    if (url.searchParams.get("owner_user_id") === "eq.client-a" && options.method === "GET") {
+      return Response.json([{ id: "ancienne-fiche", name: "Commerce actuel", avg_rating: 0, reviews_count: 0,
+        address: "12 rue Premier", city: "Gatineau", owner_user_id: "client-a", is_claimed: true }]);
+    }
     if (options.method === "GET") {
       const id = url.searchParams.get("id")?.slice(3);
       return id ? Response.json(rows.filter(row => row.id === id)) : refuseNameSearch
@@ -64,6 +73,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -71,10 +81,12 @@ function SignIn() {
   const [params] = useSearchParams();
   return <p>Reprendre après connexion {clientAuthDestination(params.get("next"))}</p>;
 }
-async function render() {
+async function render(entry = "/add-business") {
   await act(async () => root.render(
-    <MemoryRouter initialEntries={["/add-business"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Routes>
+        <Route path="/merchant/more" element={<MerchantMore />} />
+        <Route path="/merchant/business-info" element={<p>Modifier un emplacement existant</p>} />
         <Route path="/add-business" element={<AddBusiness />} />
         <Route path="/auth" element={<SignIn />} />
         <Route path="/" element={<p>Accueil vérifié</p>} />
@@ -99,13 +111,16 @@ async function fill(label: string, value: string) {
     input!.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-async function draft(owner = false) {
-  await render();
+async function completeDraft(owner = false) {
   await press(owner ? "Je suis propriétaire ou gestionnaire" : "Je suis un client");
   await press("Commerce introuvable?");
   await fill("Nom du commerce *", details.name);
   await fill("Adresse *", details.address);
   await fill("Ville * (Québec)", details.city);
+}
+async function draft(owner = false) {
+  await render();
+  await completeDraft(owner);
 }
 
 describe("confirmation de la création de fiche classique", () => {
@@ -142,6 +157,7 @@ describe("confirmation de la création de fiche classique", () => {
   });
 
   it("attend un reçu unique pour l’ajout propriétaire, sans le présenter comme vérifié", async () => {
+    saveMerchantBusinessId("client-a", "ancienne-fiche");
     let finish!: () => void;
     gate = new Promise<void>(resolve => { finish = resolve; });
     await draft(true);
@@ -150,9 +166,41 @@ describe("confirmation de la création de fiche classique", () => {
     expect(submissions).toHaveLength(1);
     expect(submissions[0]).toMatchObject({ ...details, owner_user_id: "client-a", is_claimed: false });
     expect(submissions[0].id).toMatch(/^[a-f0-9-]{36}$/i);
+    expect(getSavedMerchantBusinessId("client-a")).toBe("ancienne-fiche");
     await act(async () => finish());
     expect(host).toHaveTextContent("Espace marchand vérifié");
+    expect(getSavedMerchantBusinessId("client-a")).toBe(submissions[0].id);
     expect(submissions).toHaveLength(1);
+  });
+
+  it("ouvre le formulaire de création depuis Ajouter des emplacements pour un marchand existant", async () => {
+    saveMerchantBusinessId("client-a", "ancienne-fiche");
+    await render("/merchant/more");
+    expect(host).toHaveTextContent("Commerce actuel");
+    await press("Ajouter des emplacements");
+    expect(host).toHaveTextContent("Quel est votre lien avec ce commerce?");
+    expect(host).not.toHaveTextContent("Modifier un emplacement existant");
+    expect(writes().every(method => method === "GET")).toBe(true);
+    await completeDraft(true);
+    await press("Ajouter le commerce");
+    expect(host).toHaveTextContent("Espace marchand vérifié");
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0]).toMatchObject({ ...details, owner_user_id: "client-a", is_claimed: false });
+    expect(getSavedMerchantBusinessId("client-a")).toBe(submissions[0].id);
+  });
+
+  it("garde l’ancien emplacement jusqu’à la relecture du reçu propriétaire exact", async () => {
+    saveMerchantBusinessId("client-a", "ancienne-fiche");
+    saveMerchantBusinessId("client-b", "autre-fiche");
+    response = () => new Response(null, { status: 204 });
+    save = true;
+    await draft(true);
+    await press("Ajouter le commerce");
+    expect(getSavedMerchantBusinessId("client-a")).toBe("ancienne-fiche");
+    await press("Vérifier l’ajout");
+    expect(getSavedMerchantBusinessId("client-a")).toBe(submissions[0].id);
+    expect(getSavedMerchantBusinessId("client-b")).toBe("autre-fiche");
+    expect(writes()).toEqual(["POST", "GET"]);
   });
 
   it("ne navigue pas et ne confirme pas un reçu tardif sous un autre compte", async () => {
@@ -166,6 +214,8 @@ describe("confirmation de la création de fiche classique", () => {
     await act(async () => finish());
     expect(host).not.toHaveTextContent("Espace marchand vérifié");
     expect(fake.toast).not.toHaveBeenCalled();
+    expect(getSavedMerchantBusinessId("client-a")).toBeNull();
+    expect(getSavedMerchantBusinessId("client-b")).toBeNull();
     expect(submissions).toHaveLength(1);
   });
 

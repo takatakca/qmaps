@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DirectoryBookmark from "@/components/business/DirectoryBookmark";
 
@@ -22,6 +22,8 @@ let saved: boolean;
 let reads: number;
 let write: (url: URL, method: string) => Response;
 let requests: { url: URL; method: string }[];
+let heldAccount: Promise<Response> | undefined;
+let heldBookmarks: Promise<Response> | undefined;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -30,6 +32,7 @@ beforeEach(() => {
   saved = false;
   reads = 0;
   requests = [];
+  heldAccount = heldBookmarks = undefined;
   write = () => new Response(null, { status: 204 });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -40,11 +43,13 @@ beforeEach(() => {
     const method = init.method ?? "GET";
     requests.push({ url, method });
     if (method === "GET" && url.pathname === "/api/v1/browser/me") {
+      if (heldAccount) return heldAccount;
       return Response.json({ id: account, handle: "recette", roles: ["user"] });
     }
     if (method === "GET" && url.pathname === "/api/v1/browser/me/bookmarks") {
       reads++;
       expect(url.searchParams.get("account")).toBe(account);
+      if (heldBookmarks) return heldBookmarks;
       return Response.json(saved ? [place] : []);
     }
     if (["PUT", "DELETE"].includes(method) && url.pathname === bookmarkPath) return write(url, method);
@@ -55,6 +60,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   cache.clear();
+  focusManager.setFocused(undefined);
   host.remove();
   notifyManager.setNotifyFunction(callback => callback());
   vi.unstubAllGlobals();
@@ -74,6 +80,43 @@ async function open() {
 const writes = () => requests.filter(({ method }) => method !== "GET");
 
 describe("reçus des favoris sur une carte publique", () => {
+  it.each([first, second])("neutralise le favori pendant le retour sur la page avant de relire le compte %s", async next => {
+    saved = true;
+    await open();
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    const before = requests.length;
+    account = next;
+    saved = false;
+    let finishAccount!: (response: Response) => void;
+    let finishBookmarks!: (response: Response) => void;
+    heldAccount = new Promise(resolve => { finishAccount = resolve; });
+    heldBookmarks = new Promise(resolve => { finishBookmarks = resolve; });
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-pressed", "false"));
+    expect(button()).toBeDisabled();
+    expect(button()).toHaveAttribute("aria-busy", "true");
+    expect(requests.slice(before).map(({ url, method }) => [url.pathname, method])).toEqual([["/api/v1/browser/me", "GET"]]);
+
+    await act(async () => finishAccount(Response.json({ id: next, handle: "recette", roles: ["user"] })));
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+    expect(button()).toBeDisabled();
+    expect(requests.at(-1)?.url.searchParams.get("account")).toBe(next);
+
+    await act(async () => finishBookmarks(Response.json([])));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    expect(button()).toHaveAttribute("aria-label", "Enregistrer");
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+    expect(writes()).toHaveLength(0);
+    expect(requests.slice(before).map(({ url }) => [url.pathname, url.searchParams.get("account")])).toEqual([
+      ["/api/v1/browser/me", null], ["/api/v1/browser/me/bookmarks", next],
+    ]);
+  });
+
   it("exige une relecture explicite après un faux succès JSON avant une autre écriture", async () => {
     write = () => {
       saved = true; // The response did not prove the simulated commit.
