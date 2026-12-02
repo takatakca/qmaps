@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-classic-amenities-receipt | done, trois régressions testées | conserver le brouillon des commodités après une réponse incertaine | relire la fiche du propriétaire et ne jamais rejouer la sauvegarde automatiquement
+
 2026-12-02 | Codex | codex/qmaps-claim-history-session | done, panne et retour testés en recette | faire vérifier les droits réels de lecture du profil par les routes de santé | constater la présence des seules colonnes requises avant une livraison API
 
 2026-12-02 | Codex | codex/qmaps-claim-history-session | done, file et reçu testés | distinguer une file admin Classic indisponible d’une file vide | relire la file sans réactiver les actions périmées ni renvoyer la décision

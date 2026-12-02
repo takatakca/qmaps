@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { toJson } from "@/lib/json";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
 import type { Tables } from "@/integrations/supabase/types";
 import { Loader2, X } from "lucide-react";
 import {
   BOOLEAN_GROUPS,
   CHOICE_GROUPS,
-  emptyAttributes,
   parseAttributes,
   sanitizeAttributes,
   toLegacyAmenities,
@@ -29,38 +29,60 @@ const cloneAttrs = (a: StructuredAttributes): StructuredAttributes => ({
   multi: Object.fromEntries(Object.entries(a.multi).map(([k, v]) => [k, [...v]])),
 });
 
-const EditAmenitiesModal = ({ open, onClose, business, onSaved, isRefreshing = false }: Props) => {
+const snapshot = (attrs: StructuredAttributes) => ({
+  attributes: toJson(attrs),
+  amenities: toLegacyAmenities(attrs),
+});
+const orderedJson = (value: unknown) => JSON.stringify(value, (_key, item) =>
+  item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
+    : item);
+type SaveAttempt = {
+  attrs: StructuredAttributes;
+  source: "manual" | "auto";
+  check: "required" | "failed" | "different";
+};
+type AmenitiesReceipt = Pick<Tables<"businesses">, "id" | "owner_user_id" | "attributes" | "amenities">;
+const exactAmenities = (row: AmenitiesReceipt, attrs: StructuredAttributes) => {
+  const expected = snapshot(attrs);
+  return orderedJson(row.attributes) === orderedJson(expected.attributes) &&
+    orderedJson(row.amenities) === orderedJson(expected.amenities);
+};
+const columns = "id,owner_user_id,attributes,amenities";
+
+function EditAmenitiesForm({ onClose, business, onSaved, isRefreshing = false, ownerId }: Props & { ownerId: string }) {
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
   const [autoSave, setAutoSave] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
-  const skipAutoSaveRef = useRef(true);
+  const [unconfirmed, setUnconfirmed] = useState<SaveAttempt | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => request.current?.abort(), []);
 
-  const initial = useMemo(
-    () => parseAttributes({ attributes: (business).attributes, amenities: business.amenities }),
-    [business.id]
+  const incoming = useMemo(
+    () => parseAttributes({ attributes: business.attributes, amenities: business.amenities }),
+    [business.attributes, business.amenities]
   );
-  const [state, setState] = useState<StructuredAttributes>(() => cloneAttrs(initial));
-  const [baseline, setBaseline] = useState<StructuredAttributes>(() => cloneAttrs(initial));
-
-  useEffect(() => {
-    if (!open) return;
-    const next = parseAttributes({
-      attributes: (business).attributes,
-      amenities: business.amenities,
-    });
-    setState(cloneAttrs(next));
-    setBaseline(cloneAttrs(next));
-    setSavedNotice(null);
-    skipAutoSaveRef.current = true;
-  }, [open, business.id, business.amenities, (business).attributes]);
+  const previousIncoming = useRef(incoming);
+  const [state, setState] = useState<StructuredAttributes>(() => cloneAttrs(incoming));
+  const [baseline, setBaseline] = useState<StructuredAttributes>(() => cloneAttrs(incoming));
 
   const hasChanges = useMemo(
-    () => JSON.stringify(state) !== JSON.stringify(baseline),
+    () => orderedJson(state) !== orderedJson(baseline),
     [state, baseline]
   );
+  useEffect(() => {
+    if (previousIncoming.current === incoming) return;
+    previousIncoming.current = incoming;
+    if (!hasChanges && !unconfirmed && !saving) {
+      setState(cloneAttrs(incoming));
+      setBaseline(cloneAttrs(incoming));
+    }
+  }, [incoming, hasChanges, unconfirmed, saving]);
 
   const controlsDisabled = saving || isRefreshing;
+  const mustRead = Boolean(unconfirmed && unconfirmed.check !== "different");
+  const optionsDisabled = controlsDisabled || mustRead;
 
   const setBoolean = (key: string, value: boolean) =>
     setState((prev) => ({ ...prev, boolean: { ...prev.boolean, [key]: value } }));
@@ -91,50 +113,80 @@ const EditAmenitiesModal = ({ open, onClose, business, onSaved, isRefreshing = f
       return { ...prev, multi: nextMulti };
     });
 
-  const handleSave = async (source: "manual" | "auto" = "manual") => {
-    const sanitized = sanitizeAttributes(state);
-    setSaving(true);
-    const { error } = await supabase
-      .from("businesses")
-      .update({
-        attributes: toJson(sanitized),
-        amenities: toLegacyAmenities(sanitized),
-      })
-      .eq("id", business.id);
-    setSaving(false);
+  const confirm = useCallback(async (attempt: SaveAttempt, signal: AbortSignal, reread = false) => {
+    setUnconfirmed(null);
+    setBaseline(cloneAttrs(attempt.attrs));
+    setState(cloneAttrs(attempt.attrs));
+    setSavedNotice(attempt.source === "auto" && !reread ? "Enregistré automatiquement" : "Commodités enregistrées");
+    toast({ title: "Commodités sauvegardées" });
+    try { await onSaved(); } catch { /* A summary refresh cannot invalidate the confirmed receipt. */ }
+    if (!signal.aborted && attempt.source === "manual") onClose();
+  }, [onClose, onSaved, toast]);
 
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-      return;
+  const handleSave = useCallback(async (source: "manual" | "auto") => {
+    if (request.current || isRefreshing || !hasChanges || mustRead || (source === "auto" && unconfirmed)) return;
+    const attempt: SaveAttempt = { attrs: sanitizeAttributes(state), source, check: "required" };
+    const active = new AbortController();
+    request.current = active;
+    setSaving(true);
+    setSavedNotice(null);
+    try {
+      const { data, error } = await supabase.from("businesses").update(snapshot(attempt.attrs))
+        .eq("id", business.id).eq("owner_user_id", ownerId).select(columns).abortSignal(active.signal).maybeSingle();
+      if (active.signal.aborted) return;
+      if (error || data?.id !== business.id || data.owner_user_id !== ownerId || !exactAmenities(data, attempt.attrs))
+        throw new Error("Unconfirmed amenities");
+      await confirm(attempt, active.signal);
+    } catch {
+      if (!active.signal.aborted) {
+        setAutoSave(false);
+        setUnconfirmed(attempt);
+      }
+    } finally {
+      if (!active.signal.aborted) {
+        request.current = null;
+        setSaving(false);
+      }
     }
-    setBaseline(cloneAttrs(sanitized));
-    setState(cloneAttrs(sanitized));
-    await onSaved();
-    setSavedNotice(source === "auto" ? "Enregistré automatiquement" : "Commodités enregistrées");
-    toast({ title: "Commodités sauvegardées", description: "La section Commodités a été actualisée." });
-    if (source === "manual") onClose();
+  }, [business.id, confirm, hasChanges, isRefreshing, mustRead, ownerId, state, unconfirmed]);
+
+  const verify = async () => {
+    if (!unconfirmed || request.current || isRefreshing) return;
+    const active = new AbortController();
+    request.current = active;
+    setSaving(true);
+    try {
+      const { data, error } = await supabase.from("businesses").select(columns)
+        .eq("id", business.id).eq("owner_user_id", ownerId).abortSignal(active.signal).maybeSingle();
+      if (active.signal.aborted) return;
+      if (error || data?.id !== business.id || data.owner_user_id !== ownerId ||
+        !("attributes" in data) || !("amenities" in data))
+        throw new Error("Unconfirmed amenities read");
+      if (exactAmenities(data, unconfirmed.attrs)) await confirm(unconfirmed, active.signal, true);
+      else setUnconfirmed({ ...unconfirmed, check: "different" });
+    } catch {
+      if (!active.signal.aborted) setUnconfirmed({ ...unconfirmed, check: "failed" });
+    } finally {
+      if (!active.signal.aborted) {
+        request.current = null;
+        setSaving(false);
+      }
+    }
   };
 
   useEffect(() => {
-    if (!open || !autoSave || isRefreshing || saving) return;
-    if (skipAutoSaveRef.current) {
-      skipAutoSaveRef.current = false;
-      return;
-    }
-    if (!hasChanges) return;
+    if (!autoSave || isRefreshing || saving || !hasChanges || unconfirmed) return;
     const timeout = setTimeout(() => {
-      handleSave("auto");
+      void handleSave("auto");
     }, 500);
     return () => clearTimeout(timeout);
-  }, [state, autoSave, hasChanges, isRefreshing, saving, open]);
-
-  if (!open) return null;
+  }, [autoSave, handleSave, hasChanges, isRefreshing, saving, unconfirmed]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80">
       <div className="fixed inset-x-0 top-1/2 z-50 mx-auto w-full max-w-md -translate-y-1/2 border bg-background p-6 shadow-lg sm:rounded-lg">
         <div className="absolute right-4 top-4">
-          <button type="button" onClick={onClose} className="rounded-sm opacity-70 transition-opacity hover:opacity-100">
+          <button type="button" onClick={onClose} disabled={saving} className="rounded-sm opacity-70 transition-opacity hover:opacity-100">
             <X className="h-4 w-4" />
             <span className="sr-only">Close</span>
           </button>
@@ -156,7 +208,7 @@ const EditAmenitiesModal = ({ open, onClose, business, onSaved, isRefreshing = f
               <button
                 type="button"
                 onClick={() => setAutoSave((prev) => !prev)}
-                disabled={controlsDisabled}
+                disabled={controlsDisabled || Boolean(unconfirmed)}
                 className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
                   autoSave ? "bg-primary text-primary-foreground" : "bg-card text-foreground border border-border"
                 } ${controlsDisabled ? "opacity-50" : ""}`}
@@ -166,6 +218,15 @@ const EditAmenitiesModal = ({ open, onClose, business, onSaved, isRefreshing = f
             </div>
             {savedNotice && <p className="mt-2 text-xs text-primary">{savedNotice}</p>}
           </div>
+          {unconfirmed && <div className="mb-4 space-y-2">
+            <p role="alert" className="text-sm">L’enregistrement des commodités n’a pas été confirmé. Votre saisie est conservée.
+              {unconfirmed.check === "failed" && " Impossible de relire les commodités de cette fiche."}
+              {unconfirmed.check === "different" && " Les valeurs relues sont différentes. Vous pouvez réessayer manuellement."}
+            </p>
+            <Button type="button" variant="outline" disabled={controlsDisabled} onClick={() => void verify()}>
+              Vérifier les commodités enregistrées
+            </Button>
+          </div>}
 
           {isRefreshing ? (
             <div className="flex min-h-[220px] flex-col items-center justify-center gap-3 rounded-lg border border-border bg-muted/20">
@@ -188,25 +249,25 @@ const EditAmenitiesModal = ({ open, onClose, business, onSaved, isRefreshing = f
                           <div className="flex gap-1.5 shrink-0">
                             <button
                               type="button"
-                              disabled={controlsDisabled}
+                              disabled={optionsDisabled}
                               onClick={() => setBoolean(opt.key, true)}
                               className={`text-xs px-3.5 py-1.5 rounded-full font-medium transition-colors ${
                                 isYes
                                   ? "bg-primary text-primary-foreground"
                                   : "bg-muted text-muted-foreground hover:bg-accent"
-                              } ${controlsDisabled ? "opacity-50" : ""}`}
+                              } ${optionsDisabled ? "opacity-50" : ""}`}
                             >
                               Yes
                             </button>
                             <button
                               type="button"
-                              disabled={controlsDisabled}
+                              disabled={optionsDisabled}
                               onClick={() => setBoolean(opt.key, false)}
                               className={`text-xs px-3.5 py-1.5 rounded-full font-medium transition-colors ${
                                 isNo
                                   ? "bg-foreground text-background"
                                   : "bg-transparent text-muted-foreground hover:bg-accent"
-                              } ${controlsDisabled ? "opacity-50" : ""}`}
+                              } ${optionsDisabled ? "opacity-50" : ""}`}
                             >
                               No
                             </button>
@@ -232,7 +293,7 @@ const EditAmenitiesModal = ({ open, onClose, business, onSaved, isRefreshing = f
                         <button
                           type="button"
                           key={opt.key}
-                          disabled={controlsDisabled}
+                          disabled={optionsDisabled}
                           onClick={() =>
                             group.kind === "single"
                               ? setSingle(group.id, opt.key)
@@ -242,7 +303,7 @@ const EditAmenitiesModal = ({ open, onClose, business, onSaved, isRefreshing = f
                             isActive
                               ? "bg-primary text-primary-foreground border-primary"
                               : "bg-card text-foreground border-border hover:border-primary/40"
-                          } ${controlsDisabled ? "opacity-50" : ""}`}
+                          } ${optionsDisabled ? "opacity-50" : ""}`}
                         >
                           {opt.label}
                         </button>
@@ -258,8 +319,8 @@ const EditAmenitiesModal = ({ open, onClose, business, onSaved, isRefreshing = f
           <div className="flex gap-3 justify-end pt-4 border-t border-border mt-4">
             <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
             <Button
-              onClick={() => handleSave("manual")}
-              disabled={controlsDisabled || !hasChanges}
+              onClick={() => void handleSave("manual")}
+              disabled={controlsDisabled || !hasChanges || mustRead}
               className="min-w-[120px]"
             >
               {saving ? <Loader2 size={14} className="animate-spin mr-2" /> : null}
@@ -270,6 +331,10 @@ const EditAmenitiesModal = ({ open, onClose, business, onSaved, isRefreshing = f
       </div>
     </div>
   );
-};
+}
 
-export default EditAmenitiesModal;
+export default function EditAmenitiesModal(props: Props) {
+  const { user } = useAuth();
+  if (!props.open || !user || props.business.owner_user_id !== user.id) return null;
+  return <EditAmenitiesForm key={`${user.id}:${props.business.id}`} {...props} ownerId={user.id} />;
+}
