@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -36,16 +36,25 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [awaitingRead, setAwaitingRead] = useState<ProfileFields | null>(null);
+  const [savedReceipt, setSavedReceipt] = useState<{ prior: OwnedProfile; verified: OwnedProfile } | null>(null);
   const saving = useRef(false);
-  const current = fields(profile);
+  // The mutation receipt and clearing the draft must paint together, even
+  // if the query observer has not yet delivered the updated profile prop.
+  const shown = savedReceipt?.prior === profile ? savedReceipt.verified : profile;
+  useEffect(() => {
+    if (savedReceipt && savedReceipt.prior !== profile) {
+      setSavedReceipt(current => current === savedReceipt ? null : current);
+    }
+  }, [profile, savedReceipt]);
+  const current = fields(shown);
   const { name, description } = draft ?? current;
   const changes = { name: name.trim(), description: description.trim() };
-  const conflict = draft !== null && (draft.baseline.name !== profile.name || draft.baseline.description !== profile.description);
+  const conflict = draft !== null && (draft.baseline.name !== shown.name || draft.baseline.description !== shown.description);
   const canSave = draft !== null && Boolean(changes.name) && !sameFields(changes, current) && !conflict
     && !busy && !refreshing && !failedRefresh && !awaitingRead;
 
   function edit(next: ProfileFields) {
-    setDraft(sameFields(next, current) ? null : { ...next, baseline: draft?.baseline ?? revision(profile) });
+    setDraft(sameFields(next, current) ? null : { ...next, baseline: draft?.baseline ?? revision(shown) });
     setStatus(null);
   }
 
@@ -63,6 +72,7 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
 
   async function saved(verified: OwnedProfile) {
     await confirm(verified);
+    setSavedReceipt({ prior: profile, verified });
     setDraft(null);
     setStatus({ ok: true, text: "Fiche enregistrée." });
   }

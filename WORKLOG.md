@@ -1,4 +1,4 @@
-2026-12-02 | Codex | codex/qmaps-claim-submission-timeout | done, relecture après délai et recette ajoutées | distinguer le délai dépassé d’un refus de revendication | relire l’état du même demandeur sans rejouer la soumission
+2026-12-02 | Codex | codex/qmaps-claim-submission-timeout | done, relecture après délai et recette ajoutées | distinguer le délai dépassé d’un refus de revendication | relire l’état du même demandeur sans rejouer la soumission et garder le profil confirmé en attendant le cache
 
 2026-12-02 | Codex | codex/qmaps-claim-decision-receipt | done, reçu administratif privé et recette ajoutés | vérifier le résultat exact d’une décision de revendication dont le reçu se perd | vérifier le même administrateur et la même fiche sans rejouer la décision
 
