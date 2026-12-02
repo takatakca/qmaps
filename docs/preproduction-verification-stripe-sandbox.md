@@ -50,6 +50,8 @@ Configurer la version d’API de la destination pour correspondre à celle utili
 
 Une destination déjà abonnée à `invoice.paid` peut aussi enregistrer ce reçu. Si Stripe livre `invoice.paid` et `invoice.payment_succeeded` pour la même facture, l’historique contient deux événements Stripe distincts, pas deux paiements. La rediffusion du même identifiant d’événement reste dédupliquée et ces événements de facture ne modifient pas l’abonnement.
 
+Si la destination reçoit `customer.subscription.paused` ou `customer.subscription.resumed`, le webhook conserve le type reçu et relit l’état actuel de l’abonnement. Une pause réversible ne confirme pas une résiliation. Ces événements concernent l’état de l’abonnement, pas la simple pause des encaissements.
+
 ## Exécuter la recette
 
 1. **Annulation Checkout.** Se connecter comme marchand de recette et ouvrir `/merchant/billing/plans` en préproduction. Choisir un plan et vérifier que Stripe affiche le Sandbox attendu ainsi que le tarif et la périodicité configurés. Quitter Checkout avec son lien de retour. Vérifier le retour sur l’origine de préproduction, à `/merchant/billing/plans?checkout=cancel`, et confirmer que le plan gratuit est inchangé.

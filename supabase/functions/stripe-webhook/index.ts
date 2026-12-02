@@ -200,6 +200,8 @@ Deno.serve(async (req) => {
       }
       case "customer.subscription.created":
       case "customer.subscription.updated":
+      case "customer.subscription.paused":
+      case "customer.subscription.resumed":
       case "customer.subscription.deleted": {
         const snapshot = event.data.object as Stripe.Subscription;
         businessId = snapshot.metadata?.business_id || null;
@@ -207,7 +209,7 @@ Deno.serve(async (req) => {
         plan = snapshot.metadata?.plan || null;
         if (businessId && userId && plan) {
           // Stripe can deliver an earlier active snapshot after cancellation.
-          // Deletion is terminal; creation and updates must use current state.
+          // Deletion is terminal; other lifecycle events must use current state.
           const sub = event.type === "customer.subscription.deleted"
             ? snapshot
             : await retrieveSubscription(snapshot.id);
