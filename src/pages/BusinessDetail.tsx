@@ -1,5 +1,6 @@
 import PublicOwnedListing from "@/components/business/PublicOwnedListing";
 import { businessWebsite } from "@/lib/businessWebsite";
+import { classicClaimSignIn, wantsClassicClaimResume } from "@/lib/clientAuthDestination";
 import { getCategoryImage } from "@/lib/categoryImages";
 import { fetchReviewsWithAuthors } from "@/lib/reviewsWithAuthors";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
@@ -65,7 +66,7 @@ const Listing = () => {
   const business = record && exampleTitle ? { ...record, name: exampleTitle } : record;
   const [reviews, setReviews] = useState<(Tables<"reviews"> & { profiles?: { display_name: string | null } })[]>([]);
   const [loading, setLoading] = useState(true);
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<Tab>(params.get("tab") === "reviews" ? "Avis" : "Menu");
   const [userName, setUserName] = useState<string | null>(null);
   const [claimOpen, setClaimOpen] = useState(false);
@@ -124,6 +125,20 @@ const Listing = () => {
     }
   }, [business?.id, business?.city]);
 
+  const exactClaimListing = Boolean(id && business?.id === id);
+  const canRequestClaim = Boolean(business && exactClaimListing && business.is_active
+    && !exampleTitle && !business.is_claimed && (!user || business.owner_user_id !== user.id));
+
+  useEffect(() => {
+    if (!user?.id || loading || loadError || !exactClaimListing || !wantsClassicClaimResume(params)) return;
+    // The return marker has no authority. Open only after the original listing
+    // was freshly loaded and remains eligible for the authenticated applicant.
+    if (canRequestClaim) setClaimOpen(true);
+    const remaining = new URLSearchParams(params);
+    remaining.delete("revendiquer");
+    setParams(remaining, { replace: true });
+  }, [user?.id, loading, loadError, exactClaimListing, params, setParams, canRequestClaim]);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-background max-w-lg mx-auto">
@@ -152,8 +167,11 @@ const Listing = () => {
     </main>;
   }
 
-  const canRequestClaim = !exampleTitle && !business.is_claimed && (!user || business.owner_user_id !== user.id);
-  const openClaim = () => setClaimOpen(true);
+  const openClaim = () => {
+    if (!canRequestClaim) return;
+    if (!user) navigate(classicClaimSignIn(business.id));
+    else setClaimOpen(true);
+  };
   const website = businessWebsite(business.website);
   const seoTitle = `${business.name}${business.city ? ` · ${business.city}` : ""} | QMaps`;
   const seoDescription = (business.description?.trim()

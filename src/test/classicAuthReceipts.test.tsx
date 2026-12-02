@@ -65,6 +65,7 @@ async function render(path = "/auth?next=my-reviews") {
         <Route path="/merchant/login" element={<MerchantAuth />} />
         <Route path="/merchant/register" element={<MerchantAuth />} />
         <Route path="/my-reviews" element={<p>Retour aux avis confirmé</p>} />
+        <Route path="/business/:id" element={<p>Retour à la fiche confirmé</p>} />
         <Route path="/merchant" element={<p>Espace commerçant</p>} />
         <Route path="/merchant/onboarding" element={<p>Configuration commerçant</p>} />
         <Route path="/merchant/menu" element={<p>Menu commerçant</p>} />
@@ -128,6 +129,21 @@ describe("connexion et inscription classiques", () => {
     expect(host).toHaveTextContent("Retour aux avis confirmé");
     expect(fake.signIn).toHaveBeenCalledExactlyOnceWith(email, testPassword);
     expect(fake.getUser).not.toHaveBeenCalled();
+    expect(fake.refreshRoles).not.toHaveBeenCalled();
+    expect(fake.from).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("returns to the exact claim listing after sign-in without assigning a role (%s)", async pro => {
+    const id = "de1b0001-0000-4000-8000-000000000001";
+    const next = new URLSearchParams({ next: "business-claim:" + id });
+    await render("/auth?" + next);
+    if (pro) await press("Professionnel");
+    await fill("email", email);
+    await fill("password", testPassword);
+    await press(pro ? "Connexion professionnelle" : "Se connecter");
+    expect(host).toHaveTextContent("Retour à la fiche confirmé");
+    expect(host.querySelector("output")).toHaveTextContent("/business/" + id + "?revendiquer=1");
+    expect(fake.signIn).toHaveBeenCalledExactlyOnceWith(email, testPassword);
     expect(fake.refreshRoles).not.toHaveBeenCalled();
     expect(fake.from).not.toHaveBeenCalled();
   });

@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-classic-claim-login-return | done, reprise et authentification testées | garder la fiche Classic pendant la connexion de revendication | ne pas recueillir la saisie avant connexion ni soumettre automatiquement
+
 2026-12-02 | Codex | codex/qmaps-client-read-shapes | done, réponses de lecture testées | refuser les favoris et préférences client incompatibles | accepter les listes vides et clore toutes les sessions
 
 2026-12-02 | Codex | codex/qmaps-sandbox-receipt-subscription | done, lecture de preuve testée | exiger l’abonnement du même événement Sandbox | ne pas confondre un forfait ancien avec le nouveau Checkout
