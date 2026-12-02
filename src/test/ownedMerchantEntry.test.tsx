@@ -1,10 +1,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
-import { ownedListingManageUrl, ownedListingReviewUrl, ownedMerchantUrl, ownedReviewUrl } from "@/lib/ownedRoutes";
+import { ownedAccountUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewUrl, ownedMerchantUrl, ownedReviewUrl } from "@/lib/ownedRoutes";
 
 vi.mock("@/components/account/OwnedLogin", () => ({
   default: ({ onReady }: { onReady: () => void }) => <button onClick={onReady}>Session de recette prête</button>,
@@ -63,9 +63,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function open(path: string) {
+function LocationWitness() {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  return <>
+    <output hidden data-workspace-location>{pathname + search}</output>
+    <button type="button" onClick={() => navigate(-1)}>Précédent du navigateur</button>
+  </>;
+}
+
+async function open(path: string, watchLocation = false) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter initialEntries={[path]}><OwnedWorkspace /></MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
+      {watchLocation && <LocationWitness />}
+      <OwnedWorkspace />
+    </MemoryRouter>
   </QueryClientProvider>));
 }
 
@@ -251,6 +263,66 @@ describe("entry to the owned merchant catalogue", () => {
     ]);
     await vi.waitFor(() => expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`))
       .toHaveTextContent("Voir la fiche publique"));
+  });
+
+  it("exits the exact management URL before opening another owned listing and keeps it available when the first grant is lost", async () => {
+    signedIn = true;
+    const secondary = { id: "a54c1742-3806-4e7c-87f5-e31707c803dc", name: "Deuxième commerce", city: "Laval" };
+    const secondaryProfile = `/api/v1/browser/places/${secondary.id}/profile?account=qa-owner`;
+    const normal = apiMock();
+    let managed = [ownedPlace, secondary];
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => path === ownedPlacesUrl
+      ? Response.json(managed) : path === secondaryProfile
+        ? Response.json({ id: secondary.id, name: secondary.name, description: null }) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    const address = () => host.querySelector("[data-workspace-location]")?.textContent;
+    const control = (label: string) => [...host.querySelectorAll<HTMLElement>("button,a")]
+      .find(item => item.textContent?.trim() === label);
+    await open(ownedListingManageUrl(placeId), true);
+    await vi.waitFor(() => expect(host.querySelector("h2")).toHaveTextContent(ownedPlace.name));
+    expect(address()).toBe(ownedListingManageUrl(placeId));
+
+    await act(async () => control("Retour aux fiches")!.click());
+    expect(address()).toBe(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("summary")).toHaveTextContent("Créer ma fiche"));
+    await act(async () => control("Précédent du navigateur")!.click());
+    await vi.waitFor(() => expect(host.querySelector("h2")).toHaveTextContent(ownedPlace.name));
+    expect(address()).toBe(ownedListingManageUrl(placeId));
+
+    await act(async () => control("Retour aux fiches")!.click());
+    const secondCard = () => [...host.querySelectorAll<HTMLElement>("button,a")]
+      .find(item => item.textContent?.startsWith(secondary.name));
+    await vi.waitFor(() => expect(secondCard()).toBeDefined());
+    await act(async () => secondCard()!.click());
+    await vi.waitFor(() => expect(host.querySelector("h2")).toHaveTextContent(secondary.name));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
+    expect(address()).toBe(ownedMerchantUrl);
+    expect(fetchOwned.mock.calls.some(([path]) => path === secondaryProfile)).toBe(true);
+
+    managed = [secondary];
+    await act(async () => { await cache.refetchQueries({ queryKey: ["qmaps-owned-places", "qa-owner", "merchant"], exact: true }); });
+    await settle();
+    expect(host.querySelector("h2")).toHaveTextContent(secondary.name);
+    expect(host).not.toHaveTextContent("Cette fiche ne fait pas partie");
+    expect(fetchOwned.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    ["Mon commerce", ownedMerchantUrl],
+    ["Découvrir", ownedAccountUrl],
+    ["Favoris", ownedFavoritesUrl],
+  ])("enters %s without carrying over the exact management listing", async (label, target) => {
+    signedIn = true;
+    vi.stubGlobal("fetch", apiMock([], [ownedPlace]));
+    await open(ownedListingManageUrl(placeId), true);
+    await vi.waitFor(() => expect(host.querySelector("h2")).toHaveTextContent(ownedPlace.name));
+    const navigation = host.querySelector('nav[aria-label="Espace QMAPS"]')!;
+    const control = [...navigation.querySelectorAll<HTMLElement>("button,a")].find(item => item.textContent === label)!;
+    await act(async () => control.click());
+    expect(host.querySelector("[data-workspace-location]")).toHaveTextContent(target);
+    expect(host.querySelector("[data-workspace-location]")?.textContent).toBe(target);
+    expect(host.querySelector('nav[aria-label="Espace QMAPS"] [aria-pressed="true"]')).toHaveTextContent(label);
+    expect(host.querySelector("h2")).toBeNull();
   });
 
   it.each([undefined, false, "true", 1, null])("hides the native queue if the exact listing capability is not boolean true (%s)", async capability => {

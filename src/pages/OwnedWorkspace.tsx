@@ -14,8 +14,8 @@ import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Bookmark, Building2, Database, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
-  ownedAccountUrl, ownedListingManageUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  ownedAccountUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
   wantsOwnedListingManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
@@ -135,9 +135,21 @@ function Console({ userId }: { userId: string }) {
 }
 
 type MarketplaceTab = "catalogue" | "saved" | "merchant";
+const workspaceTabUrl: Record<MarketplaceTab, string> = {
+  catalogue: ownedAccountUrl, saved: ownedFavoritesUrl, merchant: ownedMerchantUrl,
+};
 type PostDraft = { title: string; body: string };
 type PostAttempt = PostDraft & { requestId: string; savedDraft: string | null };
 type PublishedPost = PostDraft & { id: string };
+type PostFeedback = { text: string; failed: boolean };
+type FeedbackByListing = Record<string, PostFeedback | null>;
+const PostFeedbackContext = createContext<[FeedbackByListing, Dispatch<SetStateAction<FeedbackByListing>>] | null>(null);
+function PostFeedbackScope({ children }: { children: ReactNode }) {
+  // The route may exit the editor before its receipt arrives. Keep the receipt
+  // for the exact account/listing even after the mounted editor changes.
+  const feedback = useState<FeedbackByListing>({});
+  return <PostFeedbackContext.Provider value={feedback}>{children}</PostFeedbackContext.Provider>;
+}
 const postAttemptKey = (draftKey: string) => draftKey + ":envoi";
 const postListKey = (placeId?: string) => ["qmaps-owned-posts", placeId] as const;
 const postDraftKey = (account: string, place: string) =>
@@ -201,14 +213,16 @@ const merchantPlaceQuery = (account: string) => ({
   retry: false as const,
 });
 
-function Marketplace({ user, initialPlace = null, initialTab = "catalogue", reviewEntry = false, followClaimFor }: {
+function Marketplace({ user, initialPlace = null, initialTab = "catalogue", reviewEntry = false, followClaimFor, managedEntry = false }: {
   user: QmapsUser;
   initialPlace?: QmapsPlace | null;
   initialTab?: MarketplaceTab;
   reviewEntry?: boolean;
   followClaimFor?: string;
+  managedEntry?: boolean;
 }) {
   const cache = useQueryClient();
+  const navigate = useNavigate();
   const [tab, setTab] = useState<MarketplaceTab>(initialTab);
   const [term, setTerm] = useState(""),
     [city, setCity] = useState(""),
@@ -217,7 +231,10 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
   const [creationReceipt, setCreationReceipt] = useState<{ id: string | null } | null>(null);
-  const [postFeedback, setPostFeedback] = useState<{ key: string; text: string; failed: boolean } | null>(null);
+  const [feedbackByListing, setFeedbackByListing] = useContext(PostFeedbackContext)!;
+  function setPostFeedback(key: string, feedback: PostFeedback | null) {
+    setFeedbackByListing(previous => ({ ...previous, [key]: feedback }));
+  }
   const postSubmission = useRef(false);
   const [postAttempts, setPostAttempts] = useState<Record<string, PostAttempt | null>>({});
   const [postReview, setPostReview] = useState<{ requestId: string; mode: "checked" | "matching" | "resumed" } | null>(null);
@@ -239,6 +256,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     queryFn: ({ signal }) => readPublishedPosts(selected!.id, signal),
   });
   const go = (next: typeof tab) => {
+    // Leaving an exact management link must clear it before selecting another listing.
+    if (managedEntry) {
+      navigate(workspaceTabUrl[next]);
+      return;
+    }
     selectionRevision.current++;
     setTab(next);
     setSelected(null);
@@ -299,6 +321,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     ? list.data.find(place => place.id === selected.id) : undefined;
   const waitlistQueueAvailable = managedPlace?.waitlist_queue_available === true;
   const draftKey = tab === "merchant" && selected && !selectedExampleTitle ? postDraftKey(user.id, selected.id) : null;
+  const postFeedback = draftKey ? feedbackByListing[draftKey] : null;
   const storedDraft = draftKey ? readPostDraft(draftKey) : null;
   const postAttempt = draftKey
     ? (Object.prototype.hasOwnProperty.call(postAttempts, draftKey) ? postAttempts[draftKey] : readPostAttempt(draftKey)) : null;
@@ -331,7 +354,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     clearPostAttempt(key, attempt);
     removeExactDraft(key, attempt);
     if (formMatchesPost(form, attempt)) clearPostForm(form);
-    setPostFeedback({ key, text: "Actualité publiée", failed: false });
+    setPostFeedback(key, { text: "Actualité publiée", failed: false });
   }
 
   async function reviewPost(key: string, place: string, attempt: PostAttempt, form: HTMLFormElement) {
@@ -346,7 +369,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
       setPostReview({ requestId: attempt.requestId, mode: published.some(matches) ? "matching" : "checked" });
     } catch {
       setPostReview(null);
-      setPostFeedback({ key, text: "Impossible de vérifier les actualités. Votre saisie est conservée.", failed: true });
+      setPostFeedback(key, { text: "Impossible de vérifier les actualités. Votre saisie est conservée.", failed: true });
     }
   }
 
@@ -367,7 +390,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     const title = String(data.get("title") ?? "").trim();
     const body = String(data.get("body") ?? "").trim();
     if (!title || !body) {
-      setPostFeedback({ key, text: "Indiquez un titre et un texte avant de publier.", failed: true });
+      setPostFeedback(key, { text: "Indiquez un titre et un texte avant de publier.", failed: true });
       return;
     }
     const requestId = postAttempt?.title === title && postAttempt.body === body ? postAttempt.requestId : crypto.randomUUID();
@@ -375,7 +398,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     postSubmission.current = true;
     setBusy(true);
     setNote("");
-    setPostFeedback(null);
+    setPostFeedback(key, null);
     setPostReview(null);
     savePostAttempt(key, attempt);
     try {
@@ -387,8 +410,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
         if (!nativePlaceId(published?.id) || published.title !== title) throw new Error("Publication non confirmée");
       } catch (error) {
         const ambiguous = !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
-        setPostFeedback({
-          key, failed: true,
+        setPostFeedback(key, {
+          failed: true,
           text: ambiguous ? "La publication n’a pas pu être confirmée. Votre saisie est conservée." : error.message,
         });
         if (ambiguous) await reviewPost(key, place, attempt, form);
@@ -440,6 +463,10 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           <button
             className="inline-flex items-center gap-1 text-sm underline"
             onClick={() => {
+              if (managedEntry) {
+                go("merchant");
+                return;
+              }
               selectionRevision.current++;
               setSelected(null);
             }}
@@ -507,7 +534,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               }}
             >
               <h3 className="font-semibold">Nouvelle actualité</h3>
-              {postFeedback?.key === draftKey && <p role={postFeedback.failed ? "alert" : "status"}>{postFeedback.text}</p>}
+              {postFeedback && <p role={postFeedback.failed ? "alert" : "status"}>{postFeedback.text}</p>}
               {holdPublication && postAttempt && <div className="space-y-2 rounded border p-3">
                 <p>{mode === "matching"
                   ? "Une actualité identique est visible. Cela ne confirme pas cet envoi. Ne la republiez pas par erreur."
@@ -519,7 +546,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                     clearPostAttempt(draftKey, postAttempt);
                     removeExactDraft(draftKey, postAttempt);
                     if (formMatchesPost(form, postAttempt)) clearPostForm(form);
-                    setPostFeedback(null);
+                    setPostFeedback(draftKey, null);
                   } else if (mode === "checked") {
                     setPostReview({ requestId: postAttempt.requestId, mode: "resumed" });
                   } else void verifyPendingPost(draftKey, selected.id, postAttempt, form);
@@ -553,7 +580,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                   }
                   try {
                     sessionStorage.setItem(draftKey, JSON.stringify({ title, body, revision: crypto.randomUUID() }));
-                    setPostFeedback(null);
+                    setPostFeedback(draftKey, null);
                     setNote("Brouillon enregistré dans cet onglet.");
                   } catch { setNote("Impossible d’enregistrer le brouillon dans cet onglet. Votre saisie est conservée."); }
                 }}>Enregistrer le brouillon</Button>
@@ -562,7 +589,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                   try {
                     sessionStorage.removeItem(draftKey);
                     clearPostForm(event.currentTarget.form);
-                    setPostFeedback(null);
+                    setPostFeedback(draftKey, null);
                     setNote("Brouillon supprimé de cet onglet.");
                   } catch { setNote("Impossible de supprimer le brouillon de cet onglet."); }
                 }}>Effacer le brouillon</Button>}
@@ -789,7 +816,7 @@ function ManagedMarketplace({ user, placeId }: { user: QmapsUser; placeId: strin
     <p role="alert">Cette fiche ne fait pas partie des commerces que vous pouvez gérer.</p>
     <Link className="underline" to={ownedMerchantUrl}>Voir mes commerces</Link>
   </div>;
-  return <Marketplace user={user} initialTab="merchant" initialPlace={place} />;
+  return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry />;
 }
 
 export default function OwnedWorkspace() {
@@ -950,7 +977,7 @@ export default function OwnedWorkspace() {
             <p role="alert">Accès propriétaire requis.</p>
           )
         ) : (
-          <>
+          <PostFeedbackScope key={user.id}>
             {!claimEntry && !waitlistEntry && <PublicationTerms key={user.id} userId={user.id} />}
             {placeId
               ? managementEntry
@@ -959,7 +986,7 @@ export default function OwnedWorkspace() {
                   claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}
                   claimFollowup={claimFollowup} claimHistory={claimHistory} />
               : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
-          </>
+          </PostFeedbackScope>
         )}
       </div>
     </main>

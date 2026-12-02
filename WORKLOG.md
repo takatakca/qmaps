@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-managed-listing-navigation | done, navigation et reçu tardif testés | quitter le lien exact avant de changer de fiche gérée | conserver les reçus rattachés au compte et à la fiche
+
 2026-12-02 | Codex | codex/qmaps-billing-manage-link | done, destinations et régression testées | ouvrir la facturation depuis le tableau de bord marchand payant | préserver la destination du gratuit sans appeler Stripe
 
 2026-12-02 | Codex | codex/qmaps-gallery-publication-receipt | done, reçu et tests ajoutés | ne pas confirmer une photo sans reçu de publication | conserver le fichier et relire la galerie sans rejouer l’envoi
