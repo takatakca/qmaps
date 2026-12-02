@@ -31,6 +31,7 @@ let claimed: boolean;
 let readBusinesses: (owner: string) => Response | Promise<Response>;
 let readLogo: (id: string) => Response;
 let coverReply: (image: string) => Response | Promise<Response>;
+let specialtiesReply: (fields: Record<string, unknown>) => Response | Promise<Response>;
 let specialHoursReply: (fields: Record<string, unknown>) => Response;
 let host: HTMLDivElement;
 let root: Root;
@@ -44,6 +45,7 @@ beforeEach(() => {
   readBusinesses = () => Response.json([{ ...listing, is_claimed: claimed }]);
   readLogo = () => Response.json({ logo_url: logoUrl, profile_highlights: [] });
   coverReply = image => Response.json({ ...listing, image_url: image });
+  specialtiesReply = () => { throw new Error("Écriture de description inattendue"); };
   specialHoursReply = () => { throw new Error("Écriture d’heures inattendue"); };
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -57,7 +59,9 @@ beforeEach(() => {
     if (url.pathname === "/rest/v1/businesses" && options.method === "PATCH") {
       expect(url.searchParams.get("id")).toBe("eq." + listing.id);
       const fields = JSON.parse(String(options.body));
-      return Object.prototype.hasOwnProperty.call(fields, "special_hours") ? specialHoursReply(fields) : coverReply(fields.image_url);
+      if (Object.prototype.hasOwnProperty.call(fields, "special_hours")) return specialHoursReply(fields);
+      if (Object.prototype.hasOwnProperty.call(fields, "description")) return specialtiesReply(fields);
+      return coverReply(fields.image_url);
     }
     expect(options.method).toBe("GET");
     if (url.pathname === "/rest/v1/businesses") {
@@ -169,6 +173,65 @@ it("enregistre une fermeture datée depuis la Vitrine sans modifier les heures h
 
   await clickButton("Ajouter des heures spéciales");
   expect(document.querySelector('[role="dialog"]')).toHaveTextContent(holiday);
+});
+
+const originalSpecialties = "Pain et pâtisseries sur place.";
+const newSpecialties = "Pâtisseries sans gluten le samedi.";
+async function openSpecialties() {
+  const label = [...host.querySelectorAll("p")].find(item => item.textContent === "Spécialités")!;
+  await act(async () => label.parentElement!.querySelector("button")!.click());
+  const modal = document.querySelector('[role="dialog"]')!;
+  const draft = modal.querySelector("textarea")!;
+  expect(draft).toHaveValue(originalSpecialties);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(draft, newSpecialties);
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return { modal, draft, save: [...modal.querySelectorAll("button")].find(b => b.textContent?.trim() === "Sauvegarder")! };
+}
+
+it.each([
+  ["vide", () => new Response(null, { status: 204 })],
+  ["différent", () => Response.json({ id: listing.id, owner_user_id: fake.owner.id, description: originalSpecialties })],
+  ["pour un autre propriétaire", () => Response.json({ id: listing.id, owner_user_id: "autre-compte", description: newSpecialties })],
+] as const)("garde les spécialités saisies quand le reçu est %s", async (_kind, reply) => {
+  readBusinesses = () => Response.json([{ ...listing, description: originalSpecialties }]);
+  specialtiesReply = reply;
+  await show();
+  const { modal, draft, save } = await openSpecialties();
+  await act(async () => save.click());
+  expect(document.querySelector('[role="dialog"]')).toBe(modal);
+  expect(draft).toHaveValue(newSpecialties);
+  expect(modal.querySelector('[role="alert"]')).toHaveTextContent("Les spécialités n’ont pas été confirmées.");
+  expect(fake.toast).not.toHaveBeenCalledWith({ title: "Spécialités mises à jour!" });
+});
+
+it("confirme les spécialités exactes après une seule écriture limitée à la fiche du marchand", async () => {
+  let description = originalSpecialties;
+  readBusinesses = () => Response.json([{ ...listing, description }]);
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  specialtiesReply = async fields => {
+    expect(fields).toEqual({ description: newSpecialties });
+    await hold;
+    description = newSpecialties;
+    return Response.json({ id: listing.id, owner_user_id: fake.owner.id, description });
+  };
+  await show();
+  const { draft, save } = await openSpecialties();
+  await act(async () => { save.click(); save.click(); });
+  const writes = fake.fetch.mock.calls.filter(([, options]) => options.method === "PATCH");
+  expect(writes).toHaveLength(1);
+  const [url] = writes[0];
+  expect(Object.fromEntries(new URL(String(url)).searchParams)).toEqual({
+    id: `eq.${listing.id}`, owner_user_id: `eq.${fake.owner.id}`, select: "id,owner_user_id,description",
+  });
+  expect(draft).toBeDisabled();
+  expect(fake.toast).not.toHaveBeenCalledWith({ title: "Spécialités mises à jour!" });
+  await act(async () => release());
+  expect(fake.toast).toHaveBeenCalledWith({ title: "Spécialités mises à jour!" });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(host).toHaveTextContent(newSpecialties);
 });
 
 it("ouvre l’onglet marchand qui affiche réellement les avis", async () => {
