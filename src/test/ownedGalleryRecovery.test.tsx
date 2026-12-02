@@ -6,6 +6,7 @@ import OwnedGallery from "@/components/account/OwnedGallery";
 import ErrorBoundary from "@/components/ErrorBoundary";
 
 const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+const publishedPhoto = "87aa7cd1-24d5-4d0a-88d8-bfd0c4228fa0";
 const galleryPath = "/api/v1/browser/places/" + id + "/photos";
 const failure = () => Response.json({ error: "Service indisponible" }, { status: 503 });
 const photo = (id: string) => ({ id, merchant_photo: false, mine: false, cover: false });
@@ -37,6 +38,16 @@ async function mount(readOnly = true) {
   </QueryClientProvider>));
 }
 const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label);
+function selectTestPhoto(form: HTMLFormElement) {
+  const NativeFormData = globalThis.FormData;
+  vi.stubGlobal("FormData", class PhotoFormData extends NativeFormData {
+    constructor(element?: HTMLFormElement) {
+      super(element);
+      if (element === form) this.set("photo", new File(["photo de recette"], "test.png", { type: "image/png" }));
+    }
+  });
+  return () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+}
 async function until(assertion: () => void) {
   await vi.waitFor(async () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 4)); });
@@ -120,30 +131,68 @@ describe("QMAPS public and account gallery recovery", () => {
         started = true;
         return upload;
       }
-      return !started ? gallery([]) : readable ? gallery(["added"]) : failure();
+      return !started ? gallery([]) : readable ? gallery([publishedPhoto]) : failure();
     });
     vi.stubGlobal("fetch", request);
     await mount(false);
     await until(() => expect(host).toHaveTextContent("Aucune photo publiée."));
     const form = host.querySelector("form")!;
-    const NativeFormData = globalThis.FormData;
-    vi.stubGlobal("FormData", class PhotoFormData extends NativeFormData {
-      constructor(element?: HTMLFormElement) {
-        super(element);
-        if (element === form) this.set("photo", new File(["photo de recette"], "test.png", { type: "image/png" }));
-      }
-    });
-    const submit = () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    const reset = vi.spyOn(form, "reset");
+    const submit = selectTestPhoto(form);
     await act(async () => { submit(); submit(); });
     expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
-    await act(async () => done(Response.json({ id: "added" }, { status: 201 })));
+    await act(async () => done(Response.json({ id: publishedPhoto }, { status: 201 })));
     await until(() => expect(host).toHaveTextContent("Photo publiée"));
+    expect(reset).toHaveBeenCalledTimes(1);
     await until(() => expect(button("Réessayer la lecture des photos")).toBeEnabled());
     readable = true;
     await act(async () => button("Réessayer la lecture des photos")!.click());
-    await until(() => expect(urls()).toEqual(["/api/v1/photos/added"]));
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/" + publishedPhoto]));
     expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toEqual([
       [galleryPath, expect.objectContaining({ body: expect.any(File), credentials: "same-origin" })],
+    ]);
+  });
+
+  it.each([
+    ["HTTP 204", () => new Response(null, { status: 204 })],
+    ["identifiant illisible", () => Response.json({ id: "absent" }, { status: 201 })],
+    ["JSON illisible", () => new Response("{", { status: 201 })],
+    ["HTTP 408", () => new Response(null, { status: 408 })],
+    ["HTTP 503", failure],
+  ])("keeps an unconfirmed upload (%s) until a read-only check, never confirming by list alone", async (_case, receipt) => {
+    let reads = 0;
+    const request = vi.fn(async (_path: string, options: RequestInit) => {
+      if (options.method === "POST") return receipt();
+      reads++;
+      return reads === 1 ? gallery([]) : reads === 2 ? failure() : gallery([publishedPhoto]);
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(host).toHaveTextContent("Aucune photo publiée."));
+    const form = host.querySelector("form")!;
+    const reset = vi.spyOn(form, "reset");
+    const submit = selectTestPhoto(form);
+    await act(async () => submit());
+    expect(host).toHaveTextContent("La publication de la photo n’a pas été confirmée.");
+    expect(host).not.toHaveTextContent("Photo publiée");
+    expect(reset).not.toHaveBeenCalled();
+    expect(button("Publier la photo")).toBeDisabled();
+    const attempted = () => request.mock.calls.map(([path, options]) => [path, options.method]);
+    await act(async () => submit());
+    expect(attempted()).toEqual([[galleryPath + "?offset=0", "GET"], [galleryPath, "POST"]]);
+    await act(async () => button("Réessayer la lecture des photos")!.click());
+    await until(() => expect(host).toHaveTextContent("Impossible d’actualiser les photos."));
+    expect(button("Publier la photo")).toBeDisabled();
+    await act(async () => submit());
+    await act(async () => button("Réessayer la lecture des photos")!.click());
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/" + publishedPhoto]));
+    expect(button("Publier la photo")).toBeEnabled();
+    expect(host).toHaveTextContent("Vérifiez si votre photo figure déjà dans la galerie avant de la republier.");
+    expect(host).not.toHaveTextContent("Photo publiée");
+    expect(reset).not.toHaveBeenCalled();
+    expect(attempted()).toEqual([
+      [galleryPath + "?offset=0", "GET"], [galleryPath, "POST"],
+      [galleryPath + "?offset=0", "GET"], [galleryPath + "?offset=0", "GET"],
     ]);
   });
 });
