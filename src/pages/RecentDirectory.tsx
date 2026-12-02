@@ -7,7 +7,7 @@ import BottomNav from "@/components/BottomNav";
 import Seo from "@/components/Seo";
 import { Button } from "@/components/ui/button";
 import { directoryAccountKey } from "@/hooks/useDirectoryAccount";
-import { ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
 import { recentDirectory, recentPlaceLimit } from "@/lib/recentDirectory";
 
 export default function RecentDirectory() {
@@ -62,7 +62,8 @@ export default function RecentDirectory() {
                 <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
                   {history.data.places.map(place => (
                     <li key={place.id}>
-                      <Link to={ownedListingUrl(place.id)} className="block px-4 py-3 hover:bg-muted focus-visible:underline">
+                      <Link to={ownedListingUrl(place.id)} state={{ directoryPath: ownedRecentDirectoryUrl }}
+                        className="block px-4 py-3 hover:bg-muted focus-visible:underline">
                         <span className="block break-words font-semibold">{place.name}</span>
                         <span className="block text-sm text-muted-foreground">
                           {place.city}{place.address ? " · " + place.address : ""}

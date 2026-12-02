@@ -13,6 +13,7 @@ export const ownedAccountUrl = "/compte";
 export const ownedSignupUrl = ownedAccountUrl + "?mode=inscription";
 export const ownedMerchantUrl = ownedAccountUrl + "?onglet=" + merchantTab;
 export const ownedFavoritesUrl = ownedAccountUrl + "?onglet=" + favoritesTab;
+export const ownedRecentDirectoryUrl = "/historique";
 export const ownedClaimHistoryUrl = ownedAccountUrl + "?onglet=" + claimHistoryTab;
 export const ownedReviewUrl = ownedAccountUrl + "?onglet=" + reviewIntent;
 
@@ -83,7 +84,8 @@ export function ownedListingSearchState({ pathname, search }: { pathname: string
 }
 
 export function ownedListingReturnToSearch(state: unknown, city?: string) {
-  const hub = state && typeof state === "object" && "directoryPath" in state ? directoryHubPath(state.directoryPath) : null;
+  const origin = state && typeof state === "object" && "directoryPath" in state ? state.directoryPath : null;
+  const hub = origin === ownedRecentDirectoryUrl ? ownedRecentDirectoryUrl : directoryHubPath(origin);
   if (hub) return { pathname: hub, search: "" };
   const search = state && typeof state === "object" && "directorySearch" in state ? state.directorySearch : undefined;
   // Search state can set the query but cannot change the fixed local /search route.

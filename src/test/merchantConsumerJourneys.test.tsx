@@ -28,7 +28,8 @@ let stored: BusinessContent[];
 let refuse: boolean;
 let failList: boolean;
 let failListAfterWrite: boolean;
-let patchOutcome: "lost" | "refused" | "not-applied" | null;
+let patchOutcome: "lost" | "refused" | "not-applied" | "removed" | null;
+let postOutcome: "lost" | "not-applied" | null;
 let failExactRead: boolean;
 let activeBusiness: boolean;
 let replaceReceipt: ((row: BusinessContent) => unknown) | undefined;
@@ -49,7 +50,7 @@ beforeEach(() => {
   refuse = false;
   failList = false;
   failListAfterWrite = false;
-  patchOutcome = null;
+  patchOutcome = postOutcome = null;
   failExactRead = false;
   activeBusiness = true;
   replaceReceipt = undefined;
@@ -70,7 +71,8 @@ beforeEach(() => {
         if (refuse) return json({ code: "42501", message: "Denied" }, 403);
         const row = JSON.parse(String(init.body));
         const confirmed = { ...row, created_at: "2026-11-21T00:00:00Z" };
-        if (!replaceReceipt) stored.push(confirmed);
+        if (!replaceReceipt && postOutcome !== "not-applied") stored.push(confirmed);
+        if (postOutcome) return json({ message: "Service temporairement indisponible" }, 503);
         if (failListAfterWrite) failList = true;
         return json(replaceReceipt ? replaceReceipt(confirmed) : confirmed, 201);
       }
@@ -80,7 +82,8 @@ beforeEach(() => {
           && "eq." + row.kind === url.searchParams.get("kind"));
         if (index < 0) return json({ code: "PGRST116", message: "No matching content" }, 406);
         if (patchOutcome === "refused") return json({ code: "42501", message: "Denied" }, 403);
-        if (patchOutcome !== "not-applied") stored[index] = { ...stored[index], ...JSON.parse(String(init.body)) };
+        if (patchOutcome === "removed") stored.splice(index, 1);
+        else if (patchOutcome !== "not-applied") stored[index] = { ...stored[index], ...JSON.parse(String(init.body)) };
         if (patchOutcome) return json({ message: "Service temporairement indisponible" }, 503);
         return json(stored[index]);
       }
@@ -289,6 +292,84 @@ it.each(["not-applied", "refused"] as const)("ne confirme ni rejoue un bouton no
   expect(button("Enregistrer")).toBeEnabled();
   expect(writes()).toHaveLength(1);
   expect(exactReads()).toHaveLength(outcome === "refused" ? 0 : 1);
+});
+
+it("confirme une publication Connect déjà enregistrée après perte du reçu sans rejouer le POST", async () => {
+  await showForm("post");
+  postOutcome = "lost";
+  await click(button("Enregistrer")!);
+  expect(stored).toHaveLength(1);
+  await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent("Publication enregistrée."));
+  expect(writes()).toHaveLength(1);
+  expect(exactReads()).toHaveLength(1);
+  expect(Object.fromEntries(exactReads()[0])).toEqual({
+    id: `eq.${stored[0].id}`, business_id: "eq.shop", kind: "eq.post",
+    select: "id,business_id,kind,title,body,link_url,is_published",
+  });
+  await render(<BusinessContentFeed businessId="shop" />);
+  await vi.waitFor(() => expect(host.querySelectorAll("article")).toHaveLength(1));
+  expect(host.querySelector("article")).toHaveTextContent("Voir le menu");
+});
+
+it("garde le brouillon Connect en attente si la relecture échoue, puis vérifie sans renvoyer le POST", async () => {
+  await showForm("post");
+  postOutcome = "lost";
+  failExactRead = true;
+  await click(button("Enregistrer")!);
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de vérifier l’enregistrement de la publication.");
+  expect(host.querySelector('input[type="url"]')).toHaveValue("https://example.ca/menu");
+  expect(button("Enregistrer")).toBeDisabled();
+  expect(button("Annuler")).toBeDisabled();
+  expect(writes()).toHaveLength(1);
+  failExactRead = false;
+  await click(button("Relire la publication")!);
+  await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent("Publication enregistrée."));
+  expect(writes()).toHaveLength(1);
+  expect(exactReads()).toHaveLength(2);
+  expect(stored).toHaveLength(1);
+});
+
+it("permet de quitter la modification d’une publication devenue introuvable sans la réécrire", async () => {
+  stored.push({
+    id: "post-de-recette", business_id: "shop", kind: "post", title: "Menu précédent",
+    body: "", link_url: "https://example.ca/menu", is_published: true, created_at: "2026-11-21T00:00:00Z",
+  });
+  await render(<MerchantContentEditor kind="post" />);
+  await vi.waitFor(() => expect(button("Modifier")).toBeEnabled());
+  await click(button("Modifier")!);
+  await input(host.querySelector('input[type="url"]')!, updatedDestination);
+  patchOutcome = "removed";
+  await click(button("Enregistrer")!);
+  expect(button("Annuler")).toBeEnabled();
+  expect(button("Enregistrer")).toBeDisabled();
+  expect(host.querySelector('input[type="url"]')).toHaveValue(updatedDestination);
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Cette publication n’est plus accessible.");
+  await click(button("Annuler")!);
+  await vi.waitFor(() => {
+    expect(button("Créer une publication")).toBeEnabled();
+    expect(host.querySelector("article")).toBeNull();
+  });
+  expect(writes()).toHaveLength(1);
+  expect(exactReads()).toHaveLength(1);
+});
+
+it("ne rejoue pas un ajout Connect absent ou refusé et garde le même brouillon", async () => {
+  await showForm("post");
+  postOutcome = "not-applied";
+  await click(button("Enregistrer")!);
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Enregistrement non confirmé.");
+  expect(button("Enregistrer")).toBeEnabled();
+  expect(host.querySelector('input[type="url"]')).toHaveValue("https://example.ca/menu");
+  expect(exactReads()).toHaveLength(1);
+  expect(stored).toHaveLength(0);
+  const firstId = JSON.parse(String(writes()[0][1].body)).id;
+  refuse = true;
+  await click(button("Enregistrer")!);
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Enregistrement impossible.");
+  expect(exactReads()).toHaveLength(1);
+  expect(writes()).toHaveLength(2);
+  expect(JSON.parse(String(writes()[1][1].body)).id).toBe(firstId);
+  expect(stored).toHaveLength(0);
 });
 
 it.each(["action", "post"] as const)("keeps prepared %s content visibly private until the listing is active", async kind => {

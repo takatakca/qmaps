@@ -14,7 +14,7 @@ import { publicContentUrl } from "@/lib/businessContent";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
-import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
 import { publicListingDirections } from "@/lib/publicListingDirections";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
@@ -22,7 +22,8 @@ type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean }
 function DirectoryReturnLink({ state, city, className }: { state: unknown; city?: string; className: string }) {
   const to = ownedListingReturnToSearch(state, city);
   const [, section, , category] = to.pathname.split("/");
-  const label = section === "c" || (section === "city" && category) ? "Retour à la catégorie"
+  const label = to.pathname === ownedRecentDirectoryUrl ? "Retour à l’historique"
+    : section === "c" || (section === "city" && category) ? "Retour à la catégorie"
     : section === "city" ? "Retour à la ville" : "Retour à la recherche";
   return <Link className={className} to={to}>{label}</Link>;
 }

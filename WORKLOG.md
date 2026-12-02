@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-publication-history-return | done, 30 tests ciblés | relire la publication exacte et retourner à l’historique du compte actif | vérifier sur les deux domaines sans écriture de production
+
 2026-12-02 | Codex | codex/qmaps-claim-api-required-functions | done, refus et reprise testés | vérifier les fonctions du schéma et le reçu exact d’une revendication | aucune migration ou écriture de test en production
 
 2026-12-02 | Codex | codex/qmaps-stripe-subscription-pause-events | done, webhook simulé testé | relire l’état courant sur pause et reprise | garder le reçu existant sans appeler Stripe

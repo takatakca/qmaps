@@ -66,7 +66,10 @@ function Editor({ businessId, userId, kind, businessActive }: EditorProps) {
           kind={kind}
           businessActive={businessActive}
           canSave={content.isSuccess && !content.isFetching}
-          onCancel={() => setEditing(null)}
+          onCancel={(recheckList) => {
+            setEditing(null);
+            if (recheckList) void cache.invalidateQueries({ queryKey: key });
+          }}
           onSaved={(published) => {
             setEditing(null);
             setPage(0);
@@ -148,7 +151,7 @@ function ContentForm({
   kind: ContentKind;
   businessActive: boolean;
   canSave: boolean;
-  onCancel: () => void;
+  onCancel: (recheckList: boolean) => void;
   onSaved: (published: boolean) => void;
 }) {
   const [id] = useState(() => row?.id ?? crypto.randomUUID());
@@ -159,41 +162,54 @@ function ContentForm({
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const [error, setError] = useState("");
-  const [unverifiedAction, setUnverifiedAction] = useState<ContentValues | null>(null);
-  const verifyExistingAction = row !== null && kind === "action";
-  const readOnly = busy || unverifiedAction !== null;
+  const [unverifiedSave, setUnverifiedSave] = useState<ContentValues | null>(null);
+  const verifyAmbiguousSave = kind === "post" || row !== null;
+  const readOnly = busy || unverifiedSave !== null;
   function matches(receipt: ContentReceipt | null, values: ContentValues) {
     return receipt?.id === id && receipt.business_id === businessId && receipt.kind === kind
       && receipt.title === values.title && receipt.body === values.body
       && receipt.link_url === values.link_url && receipt.is_published === values.is_published;
   }
-  async function readActionResult(values: ContentValues) {
-    setUnverifiedAction(values);
+  async function readSaveResult(values: ContentValues) {
+    setUnverifiedSave(values);
     try {
       const { data, error } = await supabase.from("business_content")
         .select(receiptColumns).eq("id", id).eq("business_id", businessId).eq("kind", kind).maybeSingle();
+      if (!error && data === null && kind === "post") {
+        if (row) {
+          setError("Cette publication n’est plus accessible. Votre saisie est conservée.");
+        } else {
+          // Retain the draft and its ID. An explicit retry of this insert can
+          // still only create one row, even if the previous request finishes later.
+          setUnverifiedSave(null);
+          setError("Enregistrement non confirmé. Votre saisie est conservée.");
+        }
+        return;
+      }
       if (error || !data || data.id !== id || data.business_id !== businessId || data.kind !== kind
         || typeof data.title !== "string" || typeof data.body !== "string"
         || (data.link_url !== null && typeof data.link_url !== "string") || typeof data.is_published !== "boolean") {
-        throw new Error("Lecture du bouton non confirmée");
+        throw new Error("Lecture du contenu non confirmée");
       }
-      setUnverifiedAction(null);
+      setUnverifiedSave(null);
       if (matches(data, values)) onSaved(values.is_published);
       else setError("Enregistrement non confirmé. Votre saisie est conservée.");
     } catch {
-      setError("Impossible de vérifier l’enregistrement du bouton. Votre saisie est conservée.");
+      setError(kind === "post"
+        ? "Impossible de vérifier l’enregistrement de la publication. Votre saisie est conservée."
+        : "Impossible de vérifier l’enregistrement du bouton. Votre saisie est conservée.");
     }
   }
-  async function retryActionRead() {
-    if (!unverifiedAction || lock.current) return;
+  async function retrySaveRead() {
+    if (!unverifiedSave || lock.current) return;
     lock.current = true;
     setBusy(true);
-    try { await readActionResult(unverifiedAction); }
+    try { await readSaveResult(unverifiedSave); }
     finally { lock.current = false; setBusy(false); }
   }
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (!canSave || lock.current || unverifiedAction) return;
+    if (!canSave || lock.current || unverifiedSave) return;
     const link = publicContentUrl(url.trim());
     if (
       !title.trim() ||
@@ -220,8 +236,8 @@ function ContentForm({
       const result = await write.select(receiptColumns).single();
       let receipt = result.data;
       if (result.error) {
-        if (verifyExistingAction && ambiguousStatus(result.status)) {
-          await readActionResult(values);
+        if (verifyAmbiguousSave && ambiguousStatus(result.status)) {
+          await readSaveResult(values);
           return;
         }
         // A committed insert can lose its acknowledgement. Only accept the exact persisted draft.
@@ -239,13 +255,13 @@ function ContentForm({
         receipt = lookup.data;
       }
       if (!matches(receipt, values)) {
-        if (verifyExistingAction) await readActionResult(values);
+        if (verifyAmbiguousSave) await readSaveResult(values);
         else setError("Enregistrement non confirmé. Votre saisie est conservée.");
         return;
       }
       onSaved(published);
     } catch {
-      if (verifyExistingAction) await readActionResult(values);
+      if (verifyAmbiguousSave) await readSaveResult(values);
       else setError("Enregistrement impossible. Votre saisie est conservée.");
     } finally {
       lock.current = false;
@@ -298,14 +314,14 @@ function ContentForm({
         <Button disabled={readOnly || !canSave}>
           {busy ? "Enregistrement…" : "Enregistrer"}
         </Button>
-        {unverifiedAction && <Button type="button" variant="outline" disabled={busy} onClick={() => void retryActionRead()}>
-          Relire le bouton
+        {unverifiedSave && <Button type="button" variant="outline" disabled={busy} onClick={() => void retrySaveRead()}>
+          {kind === "post" ? "Relire la publication" : "Relire le bouton"}
         </Button>}
         <Button
           type="button"
           variant="outline"
-          disabled={busy}
-          onClick={onCancel}
+          disabled={busy || (kind === "post" && row === null && unverifiedSave !== null)}
+          onClick={() => onCancel(kind === "post" && row !== null && unverifiedSave !== null)}
         >
           Annuler
         </Button>
