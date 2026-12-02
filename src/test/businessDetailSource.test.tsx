@@ -200,18 +200,79 @@ describe("business detail catalogue routing", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["qmaps-directory-preferences", "account-direct"] });
   });
 
+  it.each(["A", "guest", "unavailable", "pending"] as const)(
+    "never records the same consultation in account B when the opening session is %s", async initial => {
+      let browserAccount = "A";
+      let finishDetail!: (response: Response) => void;
+      let finishIdentity!: (response: Response) => void;
+      const deferredDetail = new Promise<Response>(resolve => { finishDetail = resolve; });
+      const deferredIdentity = new Promise<Response>(resolve => { finishIdentity = resolve; });
+      const saved: Array<{ id: string; accountId: string }> = [];
+      const attempts: Array<{ id: string; accountId: string; viewer: string }> = [];
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        if (url === accountEndpoint) {
+          if (browserAccount === "B") return Response.json({ id: "B" });
+          if (initial === "guest") return guest();
+          if (initial === "unavailable") return Response.json({ error: "Indisponible" }, { status: 503 });
+          if (initial === "pending") return deferredIdentity;
+          return Response.json({ id: "A" });
+        }
+        if (url === endpoint(first)) return deferredDetail;
+        if (url === endpoint(second)) return place(second, "Fiche choisie par B");
+        if (options.method === "PUT" && [visitEndpoint(first), visitEndpoint(second)].includes(url)) {
+          const id = url.slice(url.lastIndexOf("/") + 1);
+          const body = JSON.parse(String(options.body));
+          expect(body).toEqual({ action: "view", accountId: expect.any(String) });
+          attempts.push({ id, accountId: body.accountId, viewer: browserAccount });
+          // Match the API guard: the authenticated browser account must equal the supplied scope.
+          if (body.accountId !== browserAccount) return Response.json({ error: "Session modifiée" }, { status: 409 });
+          saved.push({ id, accountId: body.accountId });
+          return new Response(null, { status: 204 });
+        }
+        if ([guestSettingsEndpoint(first), guestSettingsEndpoint(second)].includes(url)) return noWaitlist();
+        if ([postsEndpoint(first), postsEndpoint(second)].includes(url)) return Response.json([]);
+        throw new Error("Requête de fiche inattendue");
+      });
+      vi.stubGlobal("fetch", request);
+      const invalidate = vi.spyOn(cache, "invalidateQueries");
+      const navigate = await mount(ownedListingUrl(first));
+      expect(request).toHaveBeenCalledWith(endpoint(first), expect.objectContaining({ method: "GET" }));
+      expect(attempts).toEqual([]);
+
+      browserAccount = "B";
+      await act(async () => finishDetail(place(first, "Fiche ouverte avant le changement")));
+      expect(host.querySelector("h1")).toHaveTextContent("Fiche ouverte avant le changement");
+      if (initial === "pending") {
+        expect(attempts).toEqual([]); // The account read never blocks the public page.
+        await act(async () => finishIdentity(Response.json({ id: "A" })));
+      }
+      expect(saved).toEqual([]);
+      const refused = initial === "A" || initial === "pending" ? [{ id: first, accountId: "A", viewer: "B" }] : [];
+      expect(attempts).toEqual(refused);
+      expect(invalidate).not.toHaveBeenCalled();
+
+      await act(async () => navigate(ownedListingUrl(second)));
+      expect(host.querySelector("h1")).toHaveTextContent("Fiche choisie par B");
+      expect(attempts).toEqual([...refused, { id: second, accountId: "B", viewer: "B" }]);
+      expect(saved).toEqual([{ id: second, accountId: "B" }]);
+      expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: ["qmaps-directory-preferences", "B"] });
+    },
+  );
+
   it("does not record a failed detail when the directory card has a cached account", async () => {
     cache.setQueryData(directoryAccountKey, "account-stale");
-    const request = vi.fn(async (_url: string, options: RequestInit) => options.method === "PUT"
-      ? new Response(null, { status: 204 })
-      : Response.json({ error: "Introuvable" }, { status: 404 }));
+    const request = vi.fn(async (url: string, options: RequestInit) => options.method === "PUT"
+      ? new Response(null, { status: 204 }) : url === accountEndpoint ? Response.json({ id: "account-fresh" })
+        : Response.json({ error: "Introuvable" }, { status: 404 }));
     vi.stubGlobal("fetch", request);
     await mount("/search");
     const link = host.querySelector<HTMLAnchorElement>("h3 a");
     expect(link?.getAttribute("href")).toBe(ownedListingUrl(first));
     await act(async () => link!.click());
     expect(host.querySelector("h1")).toHaveTextContent("Commerce introuvable");
-    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[endpoint(first), "GET"]]);
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [endpoint(first), "GET"], [accountEndpoint, "GET"],
+    ]);
   });
 
   it("renders the guest fallback after session expiry without attempting to write a visit", async () => {
@@ -226,6 +287,7 @@ describe("business detail catalogue routing", () => {
     expect(host.querySelector("h1")).toHaveTextContent("Fiche publique de secours");
     expect(request.mock.calls.map(([url, options]) => [url, options.method, options.credentials])).toEqual([
       [endpoint(first), "GET", "same-origin"],
+      [accountEndpoint, "GET", "same-origin"],
       [endpoint(first), "GET", "omit"],
       [guestSettingsEndpoint(first), "GET", "omit"],
       [postsEndpoint(first), "GET", "omit"],
@@ -233,22 +295,26 @@ describe("business detail catalogue routing", () => {
   });
 
   it("does not fall back to a legacy row for a withdrawn owned listing", async () => {
-    const request = vi.fn(async () => Response.json({ error: "Introuvable" }, { status: 404 }));
+    const request = vi.fn(async (url: string, _options: RequestInit) =>
+      url === accountEndpoint ? guest() : Response.json({ error: "Introuvable" }, { status: 404 }));
     vi.stubGlobal("fetch", request);
     await mount(ownedListingUrl(first));
     expect(host.querySelector("h1")).toHaveTextContent("Commerce introuvable");
     expect(document.head.querySelector("meta[name='robots']")?.getAttribute("content")).toBe("noindex,follow");
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [endpoint(first), "GET"], [accountEndpoint, "GET"],
+    ]);
     expect(legacy.from).not.toHaveBeenCalled();
     expect(legacy.reviews).not.toHaveBeenCalled();
   });
 
   it("retries an unavailable owned detail with the same source only", async () => {
-    const request = vi.fn()
-      .mockResolvedValueOnce(Response.json({ error: "Indisponible" }, { status: 503 }))
-      .mockResolvedValueOnce(place(first, "Fiche QMAPS de retour"))
-      .mockImplementation(async (url: string) => url === accountEndpoint ? guest() :
-        url === guestSettingsEndpoint(first) ? noWaitlist() : Response.json([]));
+    let detailReads = 0;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === endpoint(first)) return detailReads++ === 0
+        ? Response.json({ error: "Indisponible" }, { status: 503 }) : place(first, "Fiche QMAPS de retour");
+      return url === accountEndpoint ? guest() : url === guestSettingsEndpoint(first) ? noWaitlist() : Response.json([]);
+    });
     vi.stubGlobal("fetch", request);
     await mount(ownedListingUrl(first));
     expect(host.querySelector("h1")).toHaveTextContent("Impossible de charger la fiche");
@@ -260,6 +326,7 @@ describe("business detail catalogue routing", () => {
     expect(request.mock.calls.filter(([url]) => url !== accountEndpoint).map(([url]) => url)).toEqual([
       endpoint(first), endpoint(first), guestSettingsEndpoint(first), postsEndpoint(first),
     ]);
+    expect(request.mock.calls.filter(([url]) => url === accountEndpoint).map(([, options]) => options.method)).toEqual(["GET", "GET"]);
     expect(legacy.from).not.toHaveBeenCalled();
   });
 
