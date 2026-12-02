@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-billing-manage-link | done, destinations et régression testées | ouvrir la facturation depuis le tableau de bord marchand payant | préserver la destination du gratuit sans appeler Stripe
+
 2026-12-02 | Codex | codex/qmaps-gallery-publication-receipt | done, reçu et tests ajoutés | ne pas confirmer une photo sans reçu de publication | conserver le fichier et relire la galerie sans rejouer l’envoi
 
 2026-12-02 | Codex | codex/qmaps-claim-approval-availability | done, recette HTTP PostgreSQL et contrôles web ajoutés | traiter les revendications dont la fiche n’est plus admissible | garder l’historique privé, bloquer l’approbation indisponible et préserver le refus explicite
