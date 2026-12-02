@@ -36,6 +36,7 @@ const Auth = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [upgradeHint, setUpgradeHint] = useState(false);
+  const [claimAwaitingConfirmation, setClaimAwaitingConfirmation] = useState<string | null>(null);
   const { signIn, signUp, refreshRoles } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -58,6 +59,7 @@ const Auth = () => {
 
   const switchMode = (newMode: AuthMode) => {
     resetForm(true);
+    setClaimAwaitingConfirmation(null);
     setMode(newMode);
   };
 
@@ -159,8 +161,12 @@ const Auth = () => {
       if (!confirmed) {
         if (!data.user || data.session) throw new Error("Inscription non confirmée");
         switchMode("login");
-        toast({ title: "Confirmez votre courriel",
-          description: "Si vous avez reçu un lien de confirmation, ouvrez-le pour activer votre compte QMAPS." });
+        if (claimDestination) {
+          setClaimAwaitingConfirmation(claimDestination);
+        } else {
+          toast({ title: "Confirmez votre courriel",
+            description: "Si vous avez reçu un lien de confirmation, ouvrez-le pour activer votre compte QMAPS." });
+        }
         return;
       }
 
@@ -312,6 +318,16 @@ const Auth = () => {
             <div className="my-4 flex items-center gap-3 text-xs text-muted-foreground">
               <div className="h-px flex-1 bg-border" /> ou par courriel <div className="h-px flex-1 bg-border" />
             </div>
+          </div>
+        )}
+
+        {mode === "login" && claimAwaitingConfirmation && claimAwaitingConfirmation === claimDestination && (
+          <div role="status" className="my-4 rounded-xl border border-primary/20 bg-primary/10 p-3 text-sm text-foreground">
+            <p className="font-semibold">Confirmez votre courriel</p>
+            <p className="mt-1">
+              Si vous avez reçu un lien de confirmation, ouvrez-le en gardant cet onglet ouvert.
+              Revenez ensuite ici et connectez-vous pour reprendre la revendication de cette fiche.
+            </p>
           </div>
         )}
 
