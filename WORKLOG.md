@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-merchant-service-selection | done, lectures et actions isolées | empêcher une réponse tardive d’afficher les réglages d’une autre fiche | garder les suppressions sous le même commerce
+
 2026-12-02 | Codex | codex/qmaps-hidden-claim-followup-retry | done, suivi et clic client testés | relire le dossier exact et enregistrer la vraie consultation | pas de renvoi de demande ni d’attribution à un autre compte
 
 2026-12-02 | Codex | codex/qmaps-stable-api-evidence | done, faux succès reproduits puis rejetés | encadrer les contrôles par le SHA exact et exiger le JSON attendu | aucun nouveau droit ou écritures de recette en production
