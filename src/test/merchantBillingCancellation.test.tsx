@@ -132,6 +132,63 @@ describe("merchant subscription cancellation display", () => {
     expect(portal).toBeEnabled();
   });
 
+  it("opens the confirmed portal from payment methods rather than the plan comparison", async () => {
+    fixtures.status = "active";
+    fixtures.invoke.mockResolvedValue({ data: { url: "#payment-methods-portal-fixture" }, error: null });
+    const originalUrl = window.location.pathname + window.location.search + window.location.hash;
+    try {
+      await open("/merchant/billing");
+      expect(fixtures.invoke).not.toHaveBeenCalled();
+      const methods = [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Gérer les méthodes de paiement");
+      expect(methods).toBeEnabled();
+      await act(async () => methods?.click());
+
+      expect(host.querySelector("h1")).toHaveTextContent(/^Facturation$/);
+      expect(window.location.hash).toBe("#payment-methods-portal-fixture");
+      expect(fixtures.invoke).toHaveBeenCalledExactlyOnceWith("create-merchant-billing-portal-session", {
+        body: { business_id: "qa-business" }, signal: expect.any(AbortSignal),
+      });
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it.each(["free", "loading", "failed"])("hides both portal actions for a %s subscription lookup", async state => {
+    fixtures.status = state === "free" ? "free" : "active";
+    fixtures.plan = state === "free" ? "free" : "pro";
+    fixtures.subscriptionLoading = state === "loading";
+    fixtures.subscriptionError = state === "failed" ? "Fixture subscription lookup failed" : null;
+    await open("/merchant/billing");
+
+    expect(host).not.toHaveTextContent("Gérer l'abonnement");
+    expect(host).not.toHaveTextContent("Gérer les méthodes de paiement");
+    if (state === "free") expect(host).toHaveTextContent("Voir les plans");
+    expect(fixtures.invoke).not.toHaveBeenCalled();
+  });
+
+  it("shares one in-flight portal request across clicks on both controls", async () => {
+    let finish!: (value: unknown) => void;
+    fixtures.status = "active";
+    fixtures.invoke.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await open("/merchant/billing");
+    const buttons = [...host.querySelectorAll("button")];
+    const methods = buttons.find(item => item.textContent?.trim() === "Gérer les méthodes de paiement");
+    const subscription = buttons.find(item => item.textContent?.trim() === "Gérer l'abonnement");
+    expect(methods).toBeEnabled();
+    expect(subscription).toBeEnabled();
+
+    await act(async () => { methods?.click(); subscription?.click(); methods?.click(); });
+    const stayedOnBilling = host.querySelector("h1")?.textContent;
+    const bothDisabled = methods?.disabled && subscription?.disabled;
+    await act(async () => { finish({ data: { error: "provider_not_configured" }, error: null }); });
+
+    expect(stayedOnBilling).toBe("Facturation");
+    expect(bothDisabled).toBe(true);
+    expect(fixtures.invoke).toHaveBeenCalledTimes(1);
+    expect(methods).toBeEnabled();
+    expect(subscription).toBeEnabled();
+  });
+
   it("does not start two portal requests before the loading state is rendered", async () => {
     let finish!: (value: unknown) => void;
     fixtures.invoke.mockReturnValue(new Promise(resolve => { finish = resolve; }));
