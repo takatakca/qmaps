@@ -45,7 +45,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
   const [history, setHistory] = useState<(string | null)[]>([null]);
   const [working, setWorking] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<QueueRequest[]>([]);
   const changing = useRef(false);
   const path = "places/" + encodeURIComponent(place) + "/waitlist/queue";
   const account = new URLSearchParams({ account: viewer });
@@ -70,14 +70,14 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     ? query.data.nextCursor : null;
 
   async function transition(row: QueueRequest, to: NextStatus) {
-    if (changing.current || blocked || !open || !query.isSuccess || !query.data?.requests.some(
+    if (changing.current || blocked || !open || !query.isSuccess || unconfirmed.some(item => item.id === row.id) ||
+      !query.data?.requests.some(
       current => current.id === row.id && current.status === row.status,
     ) || !actions[row.status].some(action => action.to === to)) return;
 
     changing.current = true;
     setWorking(true);
     setFeedback(null);
-    setUnconfirmedId(null);
     try {
       const receipt = await ownedApi<{ id: string; status: NextStatus }>(
         path + "/" + encodeURIComponent(row.id) + "?" + account, "PATCH", { from: row.status, to },
@@ -86,7 +86,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
       setFeedback({ text: "La demande a été mise à jour." });
     } catch (error) {
       if (!(error instanceof QmapsRequestError) || error.status === 408 || error.status === 409 || error.status >= 500)
-        setUnconfirmedId(row.id);
+        setUnconfirmed(items => [...items, row]);
       setFeedback({ failed: true, text: error instanceof QmapsRequestError && error.status === 409
         ? "La demande ou la session a changé. Vérifiez son état avant de réessayer."
         : "La mise à jour n’a pas pu être confirmée. Vérifiez l’état de la demande avant de réessayer." });
@@ -99,19 +99,19 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     }
   }
 
-  async function verifyStatus() {
-    if (changing.current || blocked || !open || !unconfirmedId) return;
+  async function verifyStatus(id: string) {
+    if (changing.current || blocked || !open || !unconfirmed.some(item => item.id === id)) return;
     changing.current = true;
     setWorking(true);
     try {
       const state = await ownedApi<{ id?: unknown; status?: unknown }>(
-        path + "/" + encodeURIComponent(unconfirmedId) + "?" + account, "GET",
+        path + "/" + encodeURIComponent(id) + "?" + account, "GET",
       );
-      if (state?.id !== unconfirmedId || !isStatus(state.status))
+      if (state?.id !== id || !isStatus(state.status))
         throw new Error("Unconfirmed waitlist status");
       // This read verifies the current state, not who made the decision.
       setFeedback({ text: "La demande est actuellement " + statusText[state.status] + "." });
-      setUnconfirmedId(null);
+      setUnconfirmed(items => items.filter(item => item.id !== id));
     } catch {
       // An old API, lost access, or malformed response cannot prove an outcome.
       setFeedback({ failed: true, text: "Impossible de vérifier l’état de cette demande. Aucun nouvel envoi n’a été effectué." });
@@ -138,9 +138,16 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     <div id={panel} hidden={!open} className="space-y-3" aria-busy={open && blocked}>
       {open && <>
         {feedback && <p role={feedback.failed ? "alert" : "status"}>{feedback.text}</p>}
-        {unconfirmedId && <Button type="button" variant="outline" disabled={blocked} onClick={() => void verifyStatus()}>
-          Vérifier l’état de la demande
-        </Button>}
+        {unconfirmed.length > 0 && <ul className="space-y-2" aria-label="Demandes à vérifier">
+          {unconfirmed.map(row => <li key={row.id} className="space-y-1">
+            <p className="text-sm">{row.guest_name} · <time dateTime={row.created_at}>{requestTime.format(new Date(row.created_at))}</time></p>
+            <Button type="button" variant="outline" disabled={blocked}
+              aria-label={unconfirmed.length > 1 ? "Vérifier l’état de la demande de " + row.guest_name : undefined}
+              onClick={() => void verifyStatus(row.id)}>
+              Vérifier l’état de la demande
+            </Button>
+          </li>)}
+        </ul>}
         {query.isPending || query.isFetching ? <p role="status">Chargement des demandes…</p>
           : query.isError ? <div className="space-y-2">
             <p role="alert">{unavailable ? "La file native n’est pas disponible pour cette fiche."
@@ -156,7 +163,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
                   <p>{row.party_size} {row.party_size === 1 ? "personne" : "personnes"} · {row.status === "pending" ? "En attente" : "Acceptée"}</p>
                   <p className="text-sm text-muted-foreground">Demande du <time dateTime={row.created_at}>{requestTime.format(new Date(row.created_at))}</time></p>
                   <div className="flex flex-wrap gap-2">
-                    {actions[row.status].map(action => <Button type="button" key={action.to} variant="outline" disabled={blocked}
+                    {actions[row.status].map(action => <Button type="button" key={action.to} variant="outline" disabled={blocked || unconfirmed.some(item => item.id === row.id)}
                       aria-label={action.label + " la demande de " + row.guest_name} onClick={() => void transition(row, action.to)}>
                       {action.label}
                     </Button>)}

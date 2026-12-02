@@ -165,6 +165,64 @@ describe("native merchant waitlist", () => {
     },
   );
 
+  it("garde la relecture de la demande sortie de la file après le traitement d’une autre", async () => {
+    const otherPath = `${path}/${otherRow.id}?account=${viewer}`;
+    api.mockResolvedValueOnce({ requests: [{ ...row, status: "accepted" }, otherRow], nextCursor: null })
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse perdue"))
+      .mockResolvedValueOnce({ requests: [otherRow], nextCursor: null })
+      .mockResolvedValueOnce({ id: otherRow.id, status: "accepted" })
+      .mockResolvedValueOnce({ requests: [{ ...otherRow, status: "accepted" }], nextCursor: null })
+      .mockResolvedValueOnce({ id, status: "completed" });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Terminer")).toBeEnabled());
+    await act(async () => button("Terminer").click());
+    await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+    expect(button("Vérifier l’état de la demande")).toBeEnabled();
+    await act(async () => button("Accepter").click());
+    await vi.waitFor(() => expect(button("Terminer")).toBeEnabled());
+    expect(host).toHaveTextContent("La demande a été mise à jour.");
+    expect(button("Vérifier l’état de la demande")).toBeEnabled();
+    await act(async () => button("Vérifier l’état de la demande").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("La demande est actuellement terminée."));
+    expect(api.mock.calls.map(([endpoint, method]) => [endpoint, method])).toEqual([
+      [getPath, "GET"], [patchPath, "PATCH"], [getPath, "GET"],
+      [otherPath, "PATCH"], [getPath, "GET"], [patchPath, "GET"],
+    ]);
+  });
+
+  it("relit indépendamment deux demandes incertaines sans les renvoyer", async () => {
+    const otherPath = `${path}/${otherRow.id}?account=${viewer}`;
+    const labelled = (name: string) => [...host.querySelectorAll("button")]
+      .find(node => node.getAttribute("aria-label") === name);
+    api.mockResolvedValueOnce({ requests: [{ ...row, status: "accepted" }, otherRow], nextCursor: null })
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse perdue"))
+      .mockResolvedValueOnce({ requests: [{ ...row, status: "accepted" }, otherRow], nextCursor: null })
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse perdue"))
+      .mockResolvedValueOnce({ requests: [], nextCursor: null })
+      .mockResolvedValueOnce({ id: otherRow.id, status: "declined" })
+      .mockResolvedValueOnce({ id, status: "completed" });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Terminer")).toBeEnabled());
+    await act(async () => button("Terminer").click());
+    await vi.waitFor(() => expect(button("Refuser")).toBeEnabled());
+    expect(button("Terminer")).toBeDisabled();
+    await act(async () => button("Refuser").click());
+    const verifyOther = () => labelled("Vérifier l’état de la demande de " + otherRow.guest_name);
+    await vi.waitFor(() => expect(verifyOther()).toBeEnabled());
+    expect(labelled("Vérifier l’état de la demande de " + row.guest_name)).toBeEnabled();
+    await act(async () => verifyOther()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("La demande est actuellement refusée."));
+    await act(async () => button("Vérifier l’état de la demande").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("La demande est actuellement terminée."));
+    expect(button("Vérifier l’état de la demande")).toBeUndefined();
+    expect(api.mock.calls.map(([endpoint, method]) => [endpoint, method])).toEqual([
+      [getPath, "GET"], [patchPath, "PATCH"], [getPath, "GET"],
+      [otherPath, "PATCH"], [getPath, "GET"], [otherPath, "GET"], [patchPath, "GET"],
+    ]);
+  });
+
   it("does not infer a terminal result from an older API or a different request", async () => {
     api.mockResolvedValueOnce({ requests: [row], nextCursor: null })
       .mockRejectedValueOnce(new QmapsRequestError(409, "État modifié"))
