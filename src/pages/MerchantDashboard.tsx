@@ -273,7 +273,9 @@ const MerchantDashboard = () => {
             <Suspense fallback={<PanelFallback />}>
               {selectedBiz && tab === "overview" && <MerchantOverview business={selectedBiz} reviews={reviewsForBusinessId === selectedBiz.id ? reviews : []} onRefresh={fetchBusinesses} />}
               {selectedBiz && tab === "performance" && <MerchantPerformance business={selectedBiz} />}
-              {selectedBiz && tab === "edit" && <MerchantEditForm business={selectedBiz} onSaved={fetchBusinesses} />}
+              {user && selectedBiz && tab === "edit" && <MerchantEditForm
+                key={`${user.id}:${selectedBiz.id}`} business={selectedBiz} onSaved={fetchBusinesses}
+              />}
               {selectedBiz && tab === "reviews" && !reviewsLoading && reviewsForBusinessId === selectedBiz.id && reviewsError && (
                 <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
                   <p className="text-sm text-destructive">Impossible de charger les avis : {reviewsError}</p>
