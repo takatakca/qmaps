@@ -240,6 +240,13 @@ check_schema_grant 'the receipt INSERT grant' \
 check_schema_grant 'the authenticated claim-history EXECUTE grant' \
   'revoke execute on function public.qmaps_own_place_claim_history(uuid) from authenticated' \
   'grant execute on function public.qmaps_own_place_claim_history(uuid) to authenticated'
+check_schema_grant 'the guarded profile EXECUTE grant' \
+  'revoke execute on function public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text) from authenticated' \
+  'grant execute on function public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text) to authenticated'
+check_schema_grant 'the claim submission receipt EXECUTE grant' \
+  'revoke execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) from authenticated' \
+  'grant execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) to authenticated'
+printf '%s\n' 'QMAPS readiness covers guarded profile and claim submission receipt on both aliases.'
 
 compose_manifest="$baseline/compose.qmaps.yaml"
 export QMAPS_UPGRADE_API_CONTEXT="$baseline" QMAPS_UPGRADE_API_IMAGE="$old_image"

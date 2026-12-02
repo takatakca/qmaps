@@ -176,19 +176,30 @@ async function route(req, res) {
       : undefined
     : req.headers.authorization;
   if (path === "/v1/health" && method === "GET") {
-    // Verify this image's receipt store and authenticated claim history, not
-    // only database connectivity. Report no schema or account details.
+    // A reachable database is not ready if ownership actions or their
+    // receipts are missing. Report no schema or account details.
     const { rows: [schema] } = await pool.query(`
       WITH dependencies AS (
         SELECT to_regclass('qmaps_private.accounts') AS accounts,
-               to_regclass('qmaps_private.place_creation_requests') AS receipt,
-               to_regprocedure('public.qmaps_own_place_claim_history(uuid)') AS claim_history
+               to_regclass('qmaps_private.place_creation_requests') AS receipt
       )
       SELECT coalesce(has_schema_privilege(to_regnamespace('qmaps_private'), 'USAGE')
         AND has_table_privilege(accounts, 'SELECT')
         AND has_table_privilege(receipt, 'SELECT')
         AND has_table_privilege(receipt, 'INSERT')
-        AND has_function_privilege('authenticated', claim_history, 'EXECUTE'), false) AS ready
+        AND NOT EXISTS (
+          SELECT 1 FROM (VALUES
+            ('public.qmaps_own_place_claim_history(uuid)'),
+            ('public.qmaps_place_claim_state(uuid)'),
+            ('public.qmaps_submit_place_claim(uuid,text,text,text)'),
+            ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
+            ('public.qmaps_pending_place_claims_with_availability()'),
+            ('public.qmaps_read_place_claim_decision(uuid)'),
+            ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
+            ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)')
+          ) AS required(signature)
+          WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+        ), false) AS ready
       FROM dependencies
     `);
     if (schema?.ready !== true) throw new ApiError(503, "Service temporairement indisponible");

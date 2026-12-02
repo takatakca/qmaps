@@ -118,9 +118,16 @@ assert.deepEqual(await state("0001", first), { status: "none" });
 assert.deepEqual((await post(claim("0001"), first, {
   ...primary, userId: second.user_id, placeId: fixture("0002"), status: "approved",
 })).data, { status: "pending" });
-assert.deepEqual((await post(claim("0001"), first, {
-  ...primary, message: "An idempotent retry must not replace the original details",
-}, { browser: true })).data, { status: "pending" });
+for (const browser of [false, true]) {
+  assert.deepEqual((await post(claim("0001"), first, {
+    contactName: "  " + primary.contactName, email: primary.email + "  ", message: "  " + primary.message + "  ",
+  }, { browser })).data, { status: "pending" });
+  for (const changed of [{ contactName: "Different claimant name" }, { email: "different@example.invalid" },
+    { message: "Different claim details must not be acknowledged" }]) {
+    assert.deepEqual((await post(claim("0001"), first, { ...primary, ...changed }, { browser, status: 409 })).data,
+      { error: "La demande n’est plus disponible" });
+  }
+}
 assert.deepEqual(await state("0001", first, { browser: true }), { status: "pending" });
 assert.deepEqual(await state("0001", second), { status: "none" });
 assert.deepEqual(await state("0002", first), { status: "none" });
@@ -138,6 +145,7 @@ assert.equal(firstRequest.contactName, primary.contactName);
 assert.equal(firstRequest.email, primary.email);
 assert.equal(firstRequest.message, primary.message);
 assert.ok(Number.isFinite(Date.parse(firstRequest.createdAt)));
+console.log("QMAPS legacy claim retries confirm only identical details; changed details conflict without mutation.");
 
 const pendingReceipt = { status: "pending", decidedByViewer: false, attributionConfirmed: false };
 await receipt(firstRequest.id, pendingReceipt, { bindAccount: false });
