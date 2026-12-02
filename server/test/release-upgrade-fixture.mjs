@@ -16,6 +16,7 @@ function requireCheck(condition, message) {
 }
 const accountHandle = (role, seed) => `qa-upgrade-${role}-${seed}`;
 const listingName = (index, seed) => `Commerce QMAPS de mise à niveau ${seed} ${index + 1}`;
+const editedListingName = seed => `${listingName(0, seed)} — gestion confirmée`;
 const city = "Laval";
 const message = (result, label, expected) => requireCheck(result?.error === expected, `${label}: unexpected JSON error`);
 
@@ -124,10 +125,21 @@ async function run(request, file) {
     }
     requireCheck(validFixture(fixture), "Invalid synthetic fixture identities");
     const [first, second] = fixture.listings;
-    for (const [index, listing] of fixture.listings.entries()) {
+    const editedName = editedListingName(fixture.seed);
+    async function readPublicListing(listing, name) {
       const { data: place } = await request(`/places/${listing}`, 200, "Guest listing identity");
-      requireCheck(place?.id === listing && place.name === listingName(index, fixture.seed) && place.city === city,
+      requireCheck(place?.id === listing && place.name === name && place.city === city && place.description === null,
         "Guest listing no longer matches the saved synthetic fixture");
+    }
+    async function readEditedOwnerList() {
+      const { data: rows } = await request(`/me/places?account=${client.id}`, 200, "Persisted merchant listing identities", client);
+      requireCheck(Array.isArray(rows) && rows.length === 2 &&
+        rows.some(row => row?.id === first && row.name === editedName && row.city === city) &&
+        rows.some(row => row?.id === second && row.name === listingName(1, fixture.seed) && row.city === city),
+        "Persisted merchant listing identities: wrong selection or name");
+    }
+    for (const [index, listing] of fixture.listings.entries()) {
+      await readPublicListing(listing, phase === "rollback" && index === 0 ? editedName : listingName(index, fixture.seed));
     }
     await read("client", [{ id: second, dismissed: false }, { id: first, dismissed: true }]);
     await read("observer", [{ id: first, dismissed: false }]);
@@ -153,6 +165,23 @@ async function run(request, file) {
       message((await request(profilePath(client), 409, "Changed profile account after upgrade", observer)).data,
         "Changed profile account after upgrade", "Session modifiée");
 
+      const expected = { name: profile.name, description: profile.description };
+      function checkEdit(value) {
+        requireCheck(value?.id === first && value.name === editedName && value.description === expected.description,
+          "Guarded profile edit after upgrade: wrong receipt or persisted fields");
+      }
+      const { data: saved } = await request(profilePath(client), 200, "Guarded profile edit after upgrade", {
+        ...client, method: "PUT", body: { ...expected, name: editedName, expected },
+      });
+      checkEdit(saved);
+      const staleLabel = "Stale profile revision after upgrade";
+      message((await request(profilePath(client), 409, staleLabel, {
+        ...client, method: "PUT", body: { ...expected, expected },
+      })).data, staleLabel, "La fiche a changé depuis sa lecture");
+      checkEdit((await request(profilePath(client), 200, "Persisted private profile after upgrade", client)).data);
+      await readPublicListing(first, editedName);
+      await readEditedOwnerList();
+
       message((await request("/me/claims", 401, "Guest claim history after upgrade")).data,
         "Guest claim history after upgrade", "Connexion requise");
       const { data: history } = await request(historyPath(observer), 200, "Own legacy claim history after upgrade", observer);
@@ -171,6 +200,7 @@ async function run(request, file) {
     } else {
       message((await request(profilePath(client), 404, "Legacy owner profile route", client)).data, "Legacy owner profile route", "Introuvable");
       message((await request(historyPath(observer), 404, "Legacy claim history route", observer)).data, "Legacy claim history route", "Introuvable");
+      if (phase === "rollback") await readEditedOwnerList();
     }
     if (seed) await file.writeFile(JSON.stringify(fixture) + "\n", "utf8");
   } finally {
@@ -201,6 +231,8 @@ try {
   }
   console.log(`QMAPS release ${phase}: exact listings, isolated consultations and dismissals, and claim route verified`);
   if (phase === "candidate") console.log("QMAPS upgraded volume: exact owner profile and isolated nonempty legacy claim history verified.");
+  if (phase === "candidate") console.log("QMAPS upgraded volume: guarded owner profile edit and stale revision verified.");
+  if (phase === "rollback") console.log("QMAPS guarded profile edit persists in the old API public listing and owner list after rollback.");
 } catch (error) {
   console.error("QMAPS isolated release fixture failed: " + (error instanceof FixtureError ? error.message : "unexpected local error"));
   process.exitCode = 1;

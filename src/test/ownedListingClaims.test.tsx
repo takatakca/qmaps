@@ -66,6 +66,36 @@ describe("claiming a QMAPS listing", () => {
     expect(host.querySelector('a[href="/auth"]')).toBeNull();
   });
 
+  it.each([
+    { id: claimId, name: "Autre fiche de recette" },
+    { id: placeId, name: " " },
+  ])("attend la fiche exacte et nommée sans lire un autre statut ($id)", async unrelated => {
+    let detailReads = 0;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({
+        ...(++detailReads === 1 ? unrelated : { id: placeId, name: "Restaurant Pilote" }),
+        city: "Montréal", claimable: true,
+      });
+      if (url === claimPath || url === api + "places/" + claimId + "/claim" + account)
+        return Response.json({ status: "none" });
+      throw new Error("Unexpected claim request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de vérifier la fiche à revendiquer."));
+    expect(host).not.toHaveTextContent("Autre fiche de recette");
+    expect(host.querySelector("#claim-email")).toBeNull();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", placePath]);
+    expect(button("Réessayer")).toBeEnabled();
+
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(host.querySelector("#claim-email")).not.toBeNull());
+    expect(host).toHaveTextContent("Gestion de la fiche · Restaurant Pilote");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", placePath, placePath, claimPath, placePath]);
+  });
+
   it("rechecks an expired session and returns from native login to the same pending claim", async () => {
     let signedIn = true;
     const nativeLogin = api + "accounts/login";

@@ -1,3 +1,5 @@
+2026-12-02 | Codex | codex/qmaps-exact-claim-and-upgrade | done, refus et édition en recette | refuser une fiche reçue hors du lien de revendication | vérifier l’écriture gardée et sa persistance sur le volume CI uniquement
+
 2026-12-02 | Codex | codex/qmaps-checkout-price-ambiguity | done, simulation seulement | refuser les identifiants Price ambigus avant réservation | le vrai Checkout et webhook restent à vérifier en préproduction isolée
 
 2026-12-02 | Codex | codex/qmaps-publication-history-return | done, 30 tests ciblés | relire la publication exacte et retourner à l’historique du compte actif | vérifier sur les deux domaines sans écriture de production

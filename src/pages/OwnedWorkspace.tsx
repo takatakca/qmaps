@@ -735,12 +735,21 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
     </section>;
   }
-  if (claimEntry) return exampleListingTitle(place.data) ? (
-    <section className="space-y-2">
-      <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
-      <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
-    </section>
-  ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={place.data} onVerifySession={onVerifySession} />;
+  if (claimEntry) {
+    const listing = place.data;
+    if (!listing || nativePlaceId(listing.id) !== placeId || typeof listing.name !== "string" || !listing.name.trim())
+      return <div className="space-y-2">
+        <p role="alert">Impossible de vérifier la fiche à revendiquer.</p>
+        <Button variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>{" "}
+        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+      </div>;
+    return exampleListingTitle(listing) ? (
+      <section className="space-y-2">
+        <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
+        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+      </section>
+    ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession} />;
+  }
   if (photoEntry) return (
     <section className="space-y-4" aria-labelledby="photo-entry-title">
       <h2 id="photo-entry-title" className="text-2xl font-bold">Ajouter une photo à cette fiche</h2>
