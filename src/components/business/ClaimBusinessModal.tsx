@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,6 +37,7 @@ const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<Cl
   viewer: ClaimViewer;
 }) => {
   const { toast } = useToast();
+  const fieldId = useId();
 
   const [contactName, setContactName] = useState("");
   const [email, setEmail] = useState(viewer.email || "");
@@ -156,24 +157,24 @@ const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<Cl
         ) : (
           <div className="space-y-3">
             <div>
-              <label className="text-xs text-muted-foreground">Votre nom *</label>
-              <Input value={contactName} disabled={submitting} maxLength={100} onChange={(e) => setContactName(e.target.value)} />
+              <label htmlFor={`${fieldId}-name`} className="text-xs text-muted-foreground">Votre nom *</label>
+              <Input id={`${fieldId}-name`} required value={contactName} disabled={submitting} maxLength={100} onChange={(e) => setContactName(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">Courriel professionnel *</label>
-              <Input type="email" value={email} disabled={submitting} maxLength={254} onChange={(e) => setEmail(e.target.value)} />
+              <label htmlFor={`${fieldId}-email`} className="text-xs text-muted-foreground">Courriel professionnel *</label>
+              <Input id={`${fieldId}-email`} type="email" required value={email} disabled={submitting} maxLength={254} onChange={(e) => setEmail(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">Téléphone</label>
-              <Input value={phone} disabled={submitting} maxLength={30} onChange={(e) => setPhone(e.target.value)} />
+              <label htmlFor={`${fieldId}-phone`} className="text-xs text-muted-foreground">Téléphone</label>
+              <Input id={`${fieldId}-phone`} value={phone} disabled={submitting} maxLength={30} onChange={(e) => setPhone(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">URL de preuve (facture, site officiel…)</label>
-              <Input value={evidenceUrl} disabled={submitting} maxLength={500} onChange={(e) => setEvidenceUrl(e.target.value)} placeholder="https://…" />
+              <label htmlFor={`${fieldId}-proof`} className="text-xs text-muted-foreground">URL de preuve (facture, site officiel…)</label>
+              <Input id={`${fieldId}-proof`} value={evidenceUrl} disabled={submitting} maxLength={500} onChange={(e) => setEvidenceUrl(e.target.value)} placeholder="https://…" />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">Message</label>
-              <Textarea value={message} disabled={submitting} rows={3} maxLength={500} onChange={(e) => setMessage(e.target.value)} placeholder="Expliquez votre lien avec le commerce…" />
+              <label htmlFor={`${fieldId}-message`} className="text-xs text-muted-foreground">Message</label>
+              <Textarea id={`${fieldId}-message`} value={message} disabled={submitting} rows={3} maxLength={500} onChange={(e) => setMessage(e.target.value)} placeholder="Expliquez votre lien avec le commerce…" />
             </div>
             {submissionError && <p role="alert" className="text-sm">{submissionError}</p>}
             {mustVerify && <Button type="button" variant="outline" onClick={verifyStatus}>Vérifier le statut</Button>}

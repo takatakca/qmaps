@@ -71,6 +71,22 @@ async function enter(value: string) {
   });
 }
 
+it("donne un nom accessible à chaque champ et identifie les deux champs requis", async () => {
+  await show();
+  await vi.waitFor(() => expect(nameInput()).not.toBeNull());
+  const fields = [...dialog().querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")];
+  expect(fields).toHaveLength(5);
+  const names = ["Votre nom *", "Courriel professionnel *", "Téléphone",
+    "URL de preuve (facture, site officiel…)", "Message"];
+  fields.forEach((field, index) => {
+    expect(field).toHaveAccessibleName(names[index]);
+    expect(field.labels).toHaveLength(1);
+    if (index < 2) expect(field).toBeRequired();
+    else expect(field).not.toBeRequired();
+  });
+  expect(requests("POST")).toHaveLength(0);
+});
+
 it("ne présente pas le formulaire tant que l’absence de demande n’a pas été vérifiée", async () => {
   read = () => Response.json({ message: "Service temporairement indisponible" }, { status: 503 });
   await show();
