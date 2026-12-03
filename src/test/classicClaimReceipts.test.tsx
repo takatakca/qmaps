@@ -100,6 +100,51 @@ it("ne présente pas le formulaire tant que l’absence de demande n’a pas ét
   expect(requests("POST")).toHaveLength(0);
 });
 
+it("relit la demande à l’envoi et ne double pas une demande déposée dans un autre onglet", async () => {
+  await show();
+  await enter("Responsable de recette");
+  expect(requests("GET")).toHaveLength(1);
+  read = () => Response.json([verified]);
+  await act(async () => button("Envoyer la demande")?.click());
+  expect(requests("POST")).toHaveLength(0);
+  expect(requests("GET")).toHaveLength(2);
+  expect(dialog()).toHaveTextContent("Votre demande de revendication est en cours de vérification.");
+  expect(fake.close).not.toHaveBeenCalled();
+});
+
+it("conserve la saisie sans envoyer si la relecture juste avant l’envoi échoue", async () => {
+  await show();
+  await enter("Responsable de recette");
+  read = () => Response.json({ message: "Lecture indisponible" }, { status: 503 });
+  await act(async () => button("Envoyer la demande")?.click());
+  expect(requests("POST")).toHaveLength(0);
+  expect(nameInput()).toHaveValue("Responsable de recette");
+  expect(dialog().querySelector('[role="alert"]')).toHaveTextContent("Aucun envoi n’a été tenté.");
+
+  read = () => Response.json([]);
+  await act(async () => button("Envoyer la demande")?.click());
+  expect(requests("GET")).toHaveLength(3);
+  expect(requests("POST")).toHaveLength(1);
+});
+
+it("annule la relecture de l’ancien compte avant tout envoi", async () => {
+  await show();
+  await enter("Responsable précédent");
+  let finish!: (response: Response) => void;
+  read = () => new Promise<Response>(resolve => { finish = resolve; });
+  await act(async () => button("Envoyer la demande")?.click());
+  const previousCheck = requests("GET")[1][1].signal;
+  expect(requests("POST")).toHaveLength(0);
+
+  fake.user = { id: "autre-pro-de-recette", email: "autre@example.test" };
+  read = () => Response.json([]);
+  await show();
+  await act(async () => finish(Response.json([])));
+  expect(previousCheck.aborted).toBe(true);
+  expect(nameInput()).toHaveValue("");
+  expect(requests("POST")).toHaveLength(0);
+});
+
 it("ne remplace pas une demande en attente confirmée par le formulaire", async () => {
   read = () => Response.json([verified]);
   await show();
@@ -162,7 +207,7 @@ it("relit le vrai statut après une réponse perdue sans renvoyer la demande", a
   read = () => Response.json([verified]);
   await act(async () => button("Vérifier le statut")?.click());
   await vi.waitFor(() => expect(dialog()).toHaveTextContent("Votre demande de revendication est en cours de vérification."));
-  expect(requests("GET")).toHaveLength(2);
+  expect(requests("GET")).toHaveLength(3);
   expect(requests("POST")).toHaveLength(1);
   expect(fake.close).not.toHaveBeenCalled();
   expect(fake.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Demande envoyée" }));

@@ -33,6 +33,21 @@ function isPendingClaim(row: { id: string; business_id: string; user_id: string;
     && row.business_id === place && row.user_id === viewer && row.status === "pending");
 }
 
+async function hasPendingClaim(businessId: string, viewerId: string, signal: AbortSignal) {
+  const { data, error } = await supabase.from("business_claim_requests")
+    .select(receiptFields)
+    .eq("business_id", businessId)
+    .eq("user_id", viewerId)
+    .eq("status", "pending")
+    .limit(1)
+    .abortSignal(signal)
+    .maybeSingle();
+  if (error || (data !== null && !isPendingClaim(data, businessId, viewerId))) {
+    throw new Error("Unconfirmed pending claim status");
+  }
+  return data !== null;
+}
+
 const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<ClaimBusinessModalProps, "open"> & {
   viewer: ClaimViewer;
 }) => {
@@ -51,32 +66,24 @@ const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<Cl
   const [mustVerify, setMustVerify] = useState(false);
   const inFlight = useRef(false);
   const mounted = useRef(false);
+  const submitCheck = useRef<AbortController | null>(null);
   const viewerId = viewer.id;
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      submitCheck.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
     const request = new AbortController();
     void (async () => {
       try {
-        const { data, error } = await supabase
-          .from("business_claim_requests")
-          .select(receiptFields)
-          .eq("business_id", businessId)
-          .eq("user_id", viewerId)
-          .eq("status", "pending")
-          .limit(1)
-          .abortSignal(request.signal)
-          .maybeSingle();
+        const pending = await hasPendingClaim(businessId, viewerId, request.signal);
         if (request.signal.aborted) return;
-        if (error || (data !== null && !isPendingClaim(data, businessId, viewerId))) {
-          setReadState("failed");
-          return;
-        }
-        setReadState(data === null ? "ready" : "pending");
+        setReadState(pending ? "pending" : "ready");
         setMustVerify(false);
       } catch {
         if (!request.signal.aborted) setReadState("failed");
@@ -107,7 +114,25 @@ const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<Cl
     inFlight.current = true;
     setSubmitting(true);
     setSubmissionError("");
+    const check = new AbortController();
+    submitCheck.current = check;
     try {
+      // A different tab may have submitted while this form was open. This
+      // read prevents stale-form sends, not simultaneous inserts at the server.
+      let pending: boolean;
+      try {
+        pending = await hasPendingClaim(businessId, viewerId, check.signal);
+      } catch {
+        if (mounted.current && !check.signal.aborted) {
+          setSubmissionError("Impossible de vérifier votre demande. Aucun envoi n’a été tenté. Votre saisie est conservée.");
+        }
+        return;
+      }
+      if (!mounted.current || check.signal.aborted) return;
+      if (pending) {
+        setReadState("pending");
+        return;
+      }
       const { data, error } = await supabase.from("business_claim_requests").insert({
         business_id: businessId,
         user_id: viewerId,
@@ -126,6 +151,7 @@ const ClaimDialog = ({ businessId, businessName, onOpenChange, viewer }: Omit<Cl
         setMustVerify(true);
       }
     } finally {
+      submitCheck.current = null;
       inFlight.current = false;
       if (mounted.current) setSubmitting(false);
     }
