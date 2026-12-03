@@ -1,3 +1,5 @@
+2026-12-03 | Codex | codex/qmaps-classic-claim-submit-check | correctif et régressions | relire la demande Classic au clic d’envoi pour éviter le doublon d’un onglet ancien | préserver le brouillon si la lecture échoue et ne rien envoyer lors d’un changement de compte
+
 2026-12-03 | Codex | codex/qmaps-classic-claim-labels | correctif et régression | associer les cinq libellés aux champs de revendication Classic et identifier les deux champs requis | vérifier la version servie sans envoyer de demande
 
 2026-12-02 | Codex | codex/qmaps-stripe-offline-signed-receipt | done, SDK et reçu testés hors ligne sous Deno 2.5.6 | tester le vrai vérificateur de signature Stripe et le reçu du webhook hors ligne | aucune livraison Sandbox ni paiement réel
