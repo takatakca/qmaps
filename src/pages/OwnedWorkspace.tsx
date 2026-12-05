@@ -68,7 +68,9 @@ function DashboardVersion({ userId, component }: { userId: string; component: "w
   </div>;
 }
 
-function Console({ userId }: { userId: string }) {
+function Console({ userId, onVerifySession }: {
+  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
+}) {
   const cache = useQueryClient();
   const adminQueries = { queryKey: ownedAdminQueryKey(userId), type: "active" as const };
   const refreshing = useIsFetching(adminQueries) > 0;
@@ -125,7 +127,7 @@ function Console({ userId }: { userId: string }) {
         <PhotoModeration key={userId} userId={userId} />
       </section>
       <ClosureQueue userId={userId} />
-      <ClaimQueue key={userId} userId={userId} />
+      <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession} />
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
         <DashboardVersion userId={userId} component="web" />
         <DashboardVersion userId={userId} component="api" />
@@ -797,8 +799,8 @@ function ManagedMarketplace({ user, placeId, onVerifySession }: { user: QmapsUse
   return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry />;
 }
 
-async function readBrowserAccount(): Promise<QmapsUser> {
-  const current = await ownedApi<QmapsUser>("me");
+async function readBrowserAccount(signal?: AbortSignal): Promise<QmapsUser> {
+  const current = await ownedApi<QmapsUser>("me", "GET", undefined, signal);
   if (!current || typeof current.id !== "string" || !current.id ||
       typeof current.handle !== "string" || !Array.isArray(current.roles) ||
       current.roles.some(role => typeof role !== "string")) {
@@ -869,6 +871,22 @@ export default function OwnedWorkspace() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  async function verifyConsoleSession(expectedAccount: string, signal: AbortSignal) {
+    // Unlike refreshing the workspace, this read leaves sibling console
+    // panels mounted so the same administrator keeps their local receipts.
+    try {
+      const current = await readBrowserAccount(signal);
+      if (signal.aborted || logoutInFlight.current) return false;
+      setBrowserAccount(current);
+      return current.id === expectedAccount && current.roles.includes("admin");
+    } catch (e) {
+      if (signal.aborted || logoutInFlight.current) return false;
+      if (!(e instanceof QmapsRequestError && e.status === 401)) throw e;
+      cache.setQueryData(["qmaps-bookmark-account"], null);
+      setUser(null);
+      return false;
+    }
+  }
   async function signOut() {
     if (!user || !ready || logoutInFlight.current) return;
     const signedInAccount = user.id;
@@ -997,7 +1015,7 @@ export default function OwnedWorkspace() {
           <OwnedClosure key={user.id} userId={user.id} />
         ) : consolePage ? (
           user.roles.includes("admin") ? (
-            <Console userId={user.id} />
+            <Console key={user.id} userId={user.id} onVerifySession={signal => verifyConsoleSession(user.id, signal)} />
           ) : (
             <p role="alert">Accès propriétaire requis.</p>
           )

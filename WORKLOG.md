@@ -1,3 +1,5 @@
+2026-12-05 | Codex | codex/qmaps-claim-console-session-read | done, 152 tests ciblés en recette | revérifier le compte avant de relire la file admin de revendications, sans perdre les autres panneaux du même compte | valider la CI puis distinguer recette simulée et production
+
 2026-12-05 | Codex | codex/qmaps-first-72h-guide | done, 16 contrôles de lancement et liens vérifiés | aligner la surveillance des 72 premières heures sur la production en lecture seule et la recette Stripe isolée | vérifier les liens et les consignes de garde sans intervention sur le site
 
 2026-12-05 | ChatGPT | main | read-only verification workflow authored, CI pending | Add manual GitHub-hosted external live API/proxy and QA-roles evidence gate; track P0 production receipts in issue #266 | CI then authorize Coolify API deployment and Stripe Sandbox provider verification
