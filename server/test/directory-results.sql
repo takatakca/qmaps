@@ -36,6 +36,15 @@ insert into public.business_categories(business_id,category_id)
 select 'f00d0000-0000-4000-8000-000000000001',id
 from public.categories where slug='contractors' and is_active;
 
+-- A classified trade need not appear in the business name or description.
+insert into public.business_categories(business_id,category_id)
+select b.id,c.id from public.businesses b cross join public.categories c
+where b.id in ('f00d0000-0000-4000-8000-000000000002','f00d0000-0000-4000-8000-000000000004')
+  and c.slug='plumbers' and c.is_active;
+insert into public.business_categories(business_id,category_id)
+select 'f00d0000-0000-4000-8000-000000000003',id
+from public.categories where slug='electricians' and is_active;
+
 insert into public.businesses(id,name,city,address,latitude,longitude,is_open,attributes)
 select ('f00d1000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
   'Suite fictive ' || n::text,'QMAPS QA Results Sparse','Fictif',null,null,false,

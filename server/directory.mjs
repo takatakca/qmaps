@@ -124,6 +124,13 @@ export async function directoryNearby(db, params) {
 }
 
 const missingDistance = "1e20::float8";
+// Directory imports classify these Québec trades by their English category slugs.
+// Resolve the active category at query time because its UUID belongs to this database.
+const tradeCategories = new Map([
+  ...["plomberie", "plombier", "plombiers", "plumbing", "plumber", "plumbers"].map(term => [term, "plumbers"]),
+  ...["electricite", "electricien", "electriciens", "electricienne", "electriciennes",
+    "electrician", "electricians"].map(term => [term, "electricians"]),
+]);
 const resultRanks = new Map([
   ["recommended", "CASE WHEN b.avg_rating = 0 THEN 0::float8 ELSE -(b.avg_rating::float8 * log(10 + greatest(0, b.reviews_count)::float8)) END"],
   ["rating", "-b.avg_rating::float8"],
@@ -205,6 +212,11 @@ export async function directoryResults(db, params, viewer) {
       "SELECT lower(unaccent($1::text)) AS name, lower(unaccent($2::text)) AS city",
       [search.name, search.city]);
     Object.assign(search, rows[0]);
+  }
+  const trade = !search.category && tradeCategories.get(search.name);
+  if (trade) {
+    const { rows } = await db.query("SELECT id FROM public.categories WHERE slug = $1 AND is_active", [trade]);
+    if (rows.length) search.matches = uniqueSorted([...search.matches, rows[0].id]);
   }
   const fingerprint = createHash("sha256").update(JSON.stringify([viewer, search])).digest("hex");
   const position = readResultsCursor(after, fingerprint);

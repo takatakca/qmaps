@@ -1,3 +1,5 @@
+2026-12-05 | Codex | codex/qmaps-live-receipts-dec05 → ticket #17 | correctif et vérification de production | 44 contrôles publics réussis sur l’API 1644bc35, fiche PUB Victoria ouverte depuis les résultats; recherche des entreprises classées en plomberie et électricité via les routes web et natives | confirmer la livraison du correctif par SHA et par recherche réelle; rôles connectés et Stripe Live à vérifier
+
 2026-12-05 | Codex | codex/qmaps-claim-console-session-read | done, 152 tests ciblés en recette | revérifier le compte avant de relire la file admin de revendications, sans perdre les autres panneaux du même compte | valider la CI puis distinguer recette simulée et production
 
 2026-12-05 | Codex | codex/qmaps-first-72h-guide | done, 16 contrôles de lancement et liens vérifiés | aligner la surveillance des 72 premières heures sur la production en lecture seule et la recette Stripe isolée | vérifier les liens et les consignes de garde sans intervention sur le site
