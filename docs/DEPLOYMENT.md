@@ -4,7 +4,7 @@
 - Workflow manuel **`QMAPS production read-only verification`** : prend le SHA **réellement déployé** de l'API et l'UUID d'une fiche publique connue. GitHub exécute les contrôles depuis son propre runner, pour différencier une erreur DNS du runtime de chat de la disponibilité réelle QMAPS. Aucun accès serveur n'est accordé.
 - Le contrôle exige état PostgreSQL JSON, 16 refus `401` sur les routes de revendication, deux pages d'annuaire et SHA API stable sur les quatre origines.
 - Option `client`, `merchant`, `admin` : recette authentifiée **en lecture métier uniquement** avec comptes `qa-` fournis via GitHub Secrets, sans afficher leurs identifiants. Le script ouvre/ferme les sessions, mais ne déclenche ni réclamation, ni décision, ni Stripe.
-- **Ne pas traiter cette vérification comme un déploiement**. Après exécution, consigner run, SHA et résultats dans [issue #266](https://github.com/takatakca/qmaps/issues/266). Le dernier contrôle réel documenté indiquait 404/503 et nécessite l'accès Coolify et Stripe autorisés.
+- **Ne pas traiter cette vérification comme un déploiement**. Après exécution, consigner le run, le SHA servi et les résultats dans le [suivi canonique #17](https://github.com/takatakca/qmaps/issues/17). Le #266 est fermé comme doublon. Séparer les refus anonymes vérifiés, les parcours connectés et la recette Stripe Sandbox isolée.
 
 
 
