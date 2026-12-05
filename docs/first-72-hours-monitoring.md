@@ -1,6 +1,8 @@
 # QMAPS — First 72 Hours Monitoring (Phase 16)
 
-Active monitoring plan for the launch window. Pair with
+> **Historical.** Archived pre-rebuild plan. Use the [active 72-hour runbook](admin/first-72-hours-monitoring.md). Do not submit test claims or run the historical Lovable steps below.
+
+Historical monitoring plan for the previous launch window. Pair with
 `docs/admin/first-72-hours-monitoring.md` (operational hour-by-hour
 schedule), `docs/post-deploy-smoke-test.md`, and
 `docs/launch-issue-template.md`.

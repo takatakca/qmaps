@@ -2,6 +2,8 @@
 
 # QMAPS — Production Verification Log
 
+> **Historical.** The rows below preserve the pre-rebuild launch worksheet. For current checks use the [active 72-hour runbook](admin/first-72-hours-monitoring.md) and record results in [issue #17](https://github.com/takatakca/qmaps/issues/17). The old rows do not authorize live payments or test writes.
+
 _Last reviewed: 2026-04-26_
 
 This log is filled in **by hand** during the production launch by the

@@ -2,6 +2,8 @@
 
 # QMAPS — Post-Launch Checklist
 
+> **Historical.** Archived pre-rebuild checklist. Use the [active 72-hour runbook](admin/first-72-hours-monitoring.md) for current releases. The historical production tests below are not instructions to create accounts, events or charges.
+
 _Last reviewed: 2026-04-25_
 
 This checklist drives the **first 72 hours** after publishing QMAPS to
