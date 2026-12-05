@@ -1,3 +1,5 @@
+2026-12-05 | ChatGPT | codex/qmaps-production-verification-resume-20261205 → ticket #17 | active, recette live | API 90e04de livrée et 44 contrôles réussis; Classic livré, connexion et isolation QA réelles, gestion propriétaire persistante; corriger la notification fermée qui bloque le menu | CI puis livrer et vérifier le correctif; terminer admin et Stripe après autorisation QA et reconnexion
+
 2026-12-05 | Codex | codex/qmaps-classic-clear-history | done, neuf contrôles ciblés réussis | remplacer la promesse d’effacement inopérante dans les paramètres Classic | conserver la route et vérifier les liens sans suppression ni changement de politique
 
 2026-12-05 | Codex | codex/qmaps-admin-claim-receipt-session | done, 156 tests ciblés en recette | garder le verrou de décision si le reçu est interrompu par un changement de session | valider la CI et relire seulement le reçu après confirmation du même administrateur
