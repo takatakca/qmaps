@@ -1,15 +1,26 @@
 import { readFileSync } from "node:fs";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import postcss from "postcss";
 import tailwindcss from "tailwindcss";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Toast, ToastAction, ToastProvider, ToastTitle, ToastViewport } from "@/components/ui/toast";
 
+let root: Root;
+let host: HTMLDivElement;
 let styles: HTMLStyleElement | undefined;
 
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+
 afterEach(() => {
-  cleanup();
+  act(() => root.unmount());
+  host.remove();
   styles?.remove();
+  vi.unstubAllGlobals();
 });
 
 it("keeps open toast actions interactive without letting a retained closed toast or viewport block navigation", async () => {
@@ -33,15 +44,17 @@ it("keeps open toast actions interactive without letting a retained closed toast
       <ToastViewport data-testid="toast-viewport" />
     </ToastProvider>
   );
-  const { rerender } = render(notification(true));
-  const toast = screen.getByTestId("toast");
-  const viewport = screen.getByTestId("toast-viewport");
+  await act(async () => root.render(notification(true)));
+  const toast = host.querySelector<HTMLElement>('[data-testid="toast"]')!;
+  const viewport = host.querySelector<HTMLElement>('[data-testid="toast-viewport"]')!;
   expect(toast).toHaveAttribute("data-state", "open");
   expect(getComputedStyle(toast).pointerEvents).toBe("auto");
-  fireEvent.click(screen.getByRole("button", { name: "Voir la fiche" }));
+  const action = toast.querySelector<HTMLButtonElement>("button")!;
+  expect(action).toHaveTextContent("Voir la fiche");
+  await act(async () => action.click());
   expect(onAction).toHaveBeenCalledOnce();
 
-  rerender(notification(false));
+  await act(async () => root.render(notification(false)));
   expect(toast).toBeInTheDocument();
   expect(toast).toHaveAttribute("data-state", "closed");
   expect(getComputedStyle(toast).pointerEvents).toBe("none");

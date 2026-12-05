@@ -1,4 +1,4 @@
-2026-12-05 | ChatGPT | codex/qmaps-production-verification-resume-20261205 → ticket #17 | active, recette live | API 90e04de livrée et 44 contrôles réussis; Classic livré, connexion et isolation QA réelles, gestion propriétaire persistante; corriger la notification fermée qui bloque le menu | CI puis livrer et vérifier le correctif; terminer admin et Stripe après autorisation QA et reconnexion
+2026-12-05 | ChatGPT | codex/qmaps-production-verification-resume-20261205 → PR #275 | PR #275; recette admin/Stripe bloquée par accès | API 90e04de livrée, 44 contrôles live; Classic livré, compte marchand, isolation et édition persistante vérifiés; correctif de notification en CI | livrer et vérifier le clic Menu; autorisation du rôle QA admin et reconnexion Stripe nécessaires pour achever #17
 
 2026-12-05 | Codex | codex/qmaps-classic-clear-history | done, neuf contrôles ciblés réussis | remplacer la promesse d’effacement inopérante dans les paramètres Classic | conserver la route et vérifier les liens sans suppression ni changement de politique
 
