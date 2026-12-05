@@ -54,6 +54,7 @@ function simulate(initial: Settings) {
   let reads = 0;
   let answer = () => Response.json(settings);
   let writeResult = () => new Response(null, { status: 204 });
+  let applyWrite = true;
   const writes: WaitlistUpdate[] = [];
   const requests = vi.fn(async (url: string, options: RequestInit) => {
     if (url === api + "me" && options.method === "GET") return Response.json({ id: currentViewer });
@@ -64,7 +65,7 @@ function simulate(initial: Settings) {
     if (url === writeSettings && options.method === "PUT") {
       const data = JSON.parse(String(options.body)) as WaitlistUpdate;
       writes.push(data);
-      settings = { reservations: data.waitlist_only ? settings.reservations : data.reservations, waitlist: data.waitlist };
+      if (applyWrite) settings = { reservations: data.waitlist_only ? settings.reservations : data.reservations, waitlist: data.waitlist };
       return writeResult();
     }
     throw new Error(`Unexpected settings request to ${url}`);
@@ -78,7 +79,7 @@ function simulate(initial: Settings) {
     useSession: (account: string) => { currentViewer = account; },
     updateElsewhere: (other: Settings) => { settings = other; },
     returnSettings: (reader: () => Response) => { answer = reader; },
-    returnWrite: (writer: () => Response) => { writeResult = writer; },
+    returnWrite: (writer: () => Response, commits = true) => { writeResult = writer; applyWrite = commits; },
   };
 }
 
@@ -138,6 +139,26 @@ describe("réglages de la liste d’attente du commerce", () => {
     expect(fake.writes).toEqual([{ reservations: true, waitlist: true, waitlist_only: true }]);
     expect(fake.methods().slice(-2)).toEqual([["PUT", writeSettings], ["GET", readSettings]]);
     expect(button(deactivate)).toBeEnabled();
+  });
+
+  it("ne confirme pas un PUT refusé pour changement de session même si un autre onglet ouvre la liste", async () => {
+    const fake = simulate({ reservations: true, waitlist: false });
+    fake.returnWrite(() => {
+      fake.useSession(otherViewer);
+      fake.updateElsewhere({ reservations: true, waitlist: true });
+      return Response.json({ error: "Session modifiée" }, { status: 409 });
+    }, false);
+    await mount();
+    await vi.waitFor(() => expect(button(activate)).toBeEnabled());
+    await click(activate);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le compte a changé. Ouvrez de nouveau la gestion de cette fiche."));
+    expect(host).not.toHaveTextContent(opened);
+    expect(host).toHaveTextContent(closed);
+    expect(fake.currentSettings()).toEqual({ reservations: true, waitlist: true });
+    expect(fake.writes).toEqual([{ reservations: true, waitlist: true, waitlist_only: true }]);
+    expect(fake.methods()).toEqual([
+      ["GET", readSettings], ["GET", readSettings], ["GET", api + "me"], ["PUT", writeSettings],
+    ]);
   });
 
   it.each([{ reservations: "false", waitlist: false }, { waitlist: false }])(
