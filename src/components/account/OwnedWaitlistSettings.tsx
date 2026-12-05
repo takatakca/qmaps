@@ -6,6 +6,7 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 const open = "La liste d’attente est ouverte.";
 const closed = "La liste d’attente est fermée.";
+const changedSession = "Le compte a changé. Ouvrez de nouveau la gestion de cette fiche.";
 
 export default function OwnedWaitlistSettings({ place, viewer }: { place: string; viewer: string }) {
   const cache = useQueryClient();
@@ -43,7 +44,7 @@ export default function OwnedWaitlistSettings({ place, viewer }: { place: string
       if (!fresh.isSuccess || signal.aborted) return;
       if (fresh.data.waitlist === waitlist) return;
       if (await currentDirectoryAccount(signal) !== viewer) {
-        if (!signal.aborted) setError("Le compte a changé. Ouvrez de nouveau la gestion de cette fiche.");
+        if (!signal.aborted) setError(changedSession);
         return;
       }
       if (signal.aborted) return;
@@ -54,6 +55,11 @@ export default function OwnedWaitlistSettings({ place, viewer }: { place: string
           reservations: fresh.data.reservations, waitlist, waitlist_only: true,
         });
       } catch (cause) {
+        if (cause instanceof QmapsRequestError && cause.status === 409 && cause.message === "Session modifiée") {
+          // This request was rejected. A public reread could show a change from another tab.
+          if (!signal.aborted) setError(changedSession);
+          return;
+        }
         refused = cause instanceof QmapsRequestError && [401, 403].includes(cause.status);
       }
       // The request can commit without returning a receipt. Never replay it automatically.

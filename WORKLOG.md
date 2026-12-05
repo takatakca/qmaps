@@ -1,3 +1,7 @@
+2026-12-05 | Codex | codex/qmaps-merchant-waitlist-session-receipt | done, droits comparés aux appels Edge | préciser les droits d’une clé restreinte avant la première réservation Checkout | appliquer uniquement dans le Sandbox de préproduction autorisé
+
+2026-12-05 | Codex | codex/qmaps-merchant-waitlist-session-receipt | done, 49 tests ciblés de recette | distinguer le refus de session du réglage marchand d’une réponse perdue | valider la CI, sans relecture après refus ni écriture de recette en production
+
 2026-12-05 | Codex | codex/qmaps-live-receipts-dec05 → ticket #17 | correctif et vérification de production | 44 contrôles publics réussis sur l’API 1644bc35, fiche PUB Victoria ouverte depuis les résultats; recherche des entreprises classées en plomberie et électricité via les routes web et natives | confirmer la livraison du correctif par SHA et par recherche réelle; rôles connectés et Stripe Live à vérifier
 
 2026-12-05 | Codex | codex/qmaps-claim-console-session-read | done, 152 tests ciblés en recette | revérifier le compte avant de relire la file admin de revendications, sans perdre les autres panneaux du même compte | valider la CI puis distinguer recette simulée et production
