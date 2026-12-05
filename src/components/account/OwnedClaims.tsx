@@ -28,7 +28,7 @@ type Claim = {
   approvalAvailable?: unknown;
 };
 type Decision = "approve" | "reject";
-type DecisionAttempt = Pick<Claim, "id" | "placeName"> & { decision: Decision; statusReported?: boolean };
+type DecisionAttempt = Pick<Claim, "id" | "placeName"> & { decision: Decision; statusReported?: boolean; sessionRequired?: boolean };
 type DecisionReceipt = {
   id: string;
   status: "pending" | "approved" | "rejected" | "superseded";
@@ -371,6 +371,8 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
 export function ClaimQueue({ userId, onVerifySession }: {
   userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
 }) {
+  const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
+  const receiptSession = unresolved.find(attempt => attempt.sessionRequired);
   const query = useQuery({
     queryKey: [...ownedAdminQueryKey(userId), "claims"],
     queryFn: async ({ signal }) => {
@@ -381,6 +383,8 @@ export function ClaimQueue({ userId, onVerifySession }: {
       }
       return rows;
     },
+    enabled: !receiptSession,
+    staleTime: 0,
     retry: false,
     gcTime: 0,
   });
@@ -390,27 +394,24 @@ export function ClaimQueue({ userId, onVerifySession }: {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
   const [verifyingSession, setVerifyingSession] = useState(false);
   const [sessionError, setSessionError] = useState(false);
   const deciding = useRef(false);
   const sessionRead = useRef<AbortController | null>(null);
   useEffect(() => () => sessionRead.current?.abort(), []);
-  const locked = busy || query.fetchStatus !== "idle";
+  const locked = busy || verifyingSession || query.fetchStatus !== "idle";
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
-  // Offer this recovery only before the queue has been read; do not interfere
-  // with the existing uncertainty lock once a decision might have been sent.
-  const verifySession = query.isLoadingError && needsSessionVerification(query.error);
+  const initialSessionError = query.isLoadingError && needsSessionVerification(query.error);
 
-  async function recoverInitialQueue() {
-    if (!verifySession || locked || sessionRead.current) return;
+  async function recoverSession(recover: (signal: AbortSignal) => Promise<unknown>) {
+    if (locked || sessionRead.current) return;
     const request = new AbortController();
     sessionRead.current = request;
     setVerifyingSession(true);
     setSessionError(false);
     try {
-      if (await onVerifySession(request.signal) && !request.signal.aborted) await query.refetch();
+      if (await onVerifySession(request.signal) && !request.signal.aborted) await recover(request.signal);
     } catch {
       if (!request.signal.aborted) setSessionError(true);
     } finally {
@@ -428,12 +429,13 @@ export function ClaimQueue({ userId, onVerifySession }: {
     setError("");
   }
 
-  async function readDecision(attempt: DecisionAttempt) {
+  async function readDecision(attempt: DecisionAttempt, signal?: AbortSignal) {
     let retry = false;
     let note = "";
+    let sessionRequired = false;
     try {
       const path = `console/claims/${encodeURIComponent(attempt.id)}`;
-      const receipt = await ownedApi<unknown>(forAccount(path, userId), "GET");
+      const receipt = await ownedApi<unknown>(forAccount(path, userId), "GET", undefined, signal);
       // A valid pending receipt may have been read before the first write finished.
       if (!verifiedDecisionReceipt(receipt, attempt.id) || receipt.status === "pending") retry = true;
       else if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
@@ -449,17 +451,20 @@ export function ClaimQueue({ userId, onVerifySession }: {
       }
       // The exact receipt may be temporarily unavailable after a lost POST.
       // A 404 and a still-pending queue cannot prove the first decision failed.
-      retry = ambiguousResponse(failure) || (missingRoute(failure) && !attempt.statusReported);
+      sessionRequired = needsSessionVerification(failure);
+      retry = sessionRequired || ambiguousResponse(failure) || (missingRoute(failure) && !attempt.statusReported);
     }
+    if (signal?.aborted) return;
     if (note) setReviewing(current => current === attempt.id ? null : current);
     setStatus(note);
     setError(note ? "" : unconfirmed);
     setUnresolved(previous => {
       const others = previous.filter(item => item.id !== attempt.id);
-      return retry ? [...others, attempt] : others;
+      return retry ? [...others, { ...attempt, sessionRequired }] : others;
     });
     // Refresh the list for triage, never use absence from it to infer a decision.
-    await query.refetch();
+    // Following session recovery, re-enabling the queue already triggers its read.
+    if (!sessionRequired && !attempt.sessionRequired) await query.refetch();
   }
 
   async function retryDecision(attempt: DecisionAttempt) {
@@ -502,6 +507,14 @@ export function ClaimQueue({ userId, onVerifySession }: {
     }
   }
 
+  if (receiptSession) return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
+    <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
+    <p role="alert">{unconfirmed} Vérifiez votre connexion avant de relire le reçu.</p>
+    {sessionError && <p role="alert">Impossible de vérifier la session.</p>}
+    <Button variant="outline" disabled={locked} onClick={() => void recoverSession(signal => readDecision(receiptSession, signal))}>
+      Vérifier ma connexion
+    </Button>
+  </section>;
   // The web can roll out before the claim routes. Keep the existing console usable.
   if (missingRoute(query.error)) return null;
   return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
@@ -515,8 +528,8 @@ export function ClaimQueue({ userId, onVerifySession }: {
     {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
       <p role="alert">{query.error.message}</p>
       {sessionError && <p role="alert">Impossible de vérifier la session.</p>}
-      {verifySession ? (
-        <Button variant="outline" disabled={locked || verifyingSession} onClick={() => void recoverInitialQueue()}>
+      {initialSessionError ? (
+        <Button variant="outline" disabled={locked} onClick={() => void recoverSession(() => query.refetch())}>
           Vérifier ma connexion
         </Button>
       ) : <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>}
