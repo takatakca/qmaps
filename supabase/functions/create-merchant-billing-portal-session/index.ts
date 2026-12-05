@@ -4,6 +4,7 @@ import Stripe from "https://esm.sh/stripe@16.12.0?target=deno";
 import { resolveCheckoutReturnOrigin } from "../_shared/checkout-return-origin.ts";
 import { stripePortalCustomerId } from "../_shared/stripe-portal-customer.ts";
 import { stripeKeyMode, stripeModeMismatch } from "../_shared/stripe-key-mode.ts";
+import { allowsSandboxBusiness, sandboxReturnOrigin, sandboxScopeFailure, stripeSandboxPolicy } from "../_shared/stripe-sandbox-scope.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -30,6 +31,13 @@ Deno.serve(async (req) => {
 
     const sandboxOnly = Deno.env.get("QMAPS_STRIPE_SANDBOX_ONLY") === "true";
     if (sandboxOnly && stripeKeyMode(stripeKey) !== "test") return stripeModeMismatch(corsHeaders);
+    const sandboxPolicy = stripeSandboxPolicy({
+      enabled: Deno.env.get("QMAPS_STRIPE_PRODUCTION_SANDBOX"),
+      scopes: Deno.env.get("QMAPS_STRIPE_PRODUCTION_SANDBOX_SCOPES"),
+      sandboxOnly, stripeKey,
+    });
+    if (sandboxPolicy.mode === "invalid") return sandboxScopeFailure(sandboxPolicy.error, corsHeaders);
+    const productionSandbox = sandboxPolicy.mode === "production";
 
     const authHeader = req.headers.get("Authorization");
     if (!authHeader?.startsWith("Bearer ")) {
@@ -74,10 +82,13 @@ Deno.serve(async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    if (productionSandbox && !allowsSandboxBusiness(sandboxPolicy, userId, businessId)) {
+      return sandboxScopeFailure("sandbox_scope_forbidden", corsHeaders);
+    }
 
     const { data: biz, error: bizErr } = await supabase
       .from("businesses")
-      .select("id, owner_user_id")
+      .select("id, owner_user_id, is_active")
       .eq("id", businessId)
       .maybeSingle();
     if (bizErr) throw new Error("Unable to verify business ownership");
@@ -87,8 +98,13 @@ Deno.serve(async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    if (productionSandbox && biz.is_active !== false) {
+      return sandboxScopeFailure("sandbox_scope_forbidden", corsHeaders);
+    }
 
-    const origin = resolveCheckoutReturnOrigin(
+    const origin = productionSandbox
+      ? sandboxReturnOrigin(sandboxPolicy, userId, businessId, req.headers.get("origin"))
+      : resolveCheckoutReturnOrigin(
       req.headers.get("origin"),
       Deno.env.get("QMAPS_ALLOWED_RETURN_ORIGINS"),
       sandboxOnly,
@@ -105,7 +121,7 @@ Deno.serve(async (req) => {
 
     const { data: sub, error: subscriptionError } = await supabase
       .from("merchant_subscriptions")
-      .select("user_id, provider, provider_customer_id")
+      .select("user_id, provider, provider_customer_id, provider_subscription_id")
       .eq("business_id", businessId)
       .maybeSingle();
     if (subscriptionError) throw new Error("Unable to load the merchant subscription");
@@ -133,10 +149,21 @@ Deno.serve(async (req) => {
     }
 
     const stripe = new Stripe(stripeKey, { apiVersion: "2024-06-20" });
+    if (productionSandbox) {
+      if (!sub.provider_subscription_id) return sandboxScopeFailure("sandbox_scope_forbidden", corsHeaders);
+      const current = await stripe.subscriptions.retrieve(sub.provider_subscription_id);
+      if (current.livemode !== false) return stripeModeMismatch(corsHeaders);
+      const subscriptionCustomer = typeof current.customer === "string" ? current.customer : current.customer.id;
+      if (current.id !== sub.provider_subscription_id || subscriptionCustomer !== customer ||
+          current.metadata?.user_id !== userId || current.metadata?.business_id !== businessId) {
+        return sandboxScopeFailure("sandbox_scope_forbidden", corsHeaders);
+      }
+    }
     const portal = await stripe.billingPortal.sessions.create({
       customer,
       return_url: `${origin}/merchant/billing`,
     });
+    if (productionSandbox && portal.livemode !== false) return stripeModeMismatch(corsHeaders);
 
     return new Response(JSON.stringify({ url: portal.url }), {
       status: 200,

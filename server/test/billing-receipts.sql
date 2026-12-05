@@ -559,4 +559,174 @@ begin
 end;
 $$;
 reset role;
+
+-- A production Sandbox lane uses a private owned fixture and a separate RPC.
+-- All fixtures, ownership changes and grants remain in this rollback-only test.
+insert into public.businesses(name, city, address, owner_user_id, is_active)
+  values ('Fiche privée de recette Stripe Sandbox', 'Laval', 'Adresse de recette Sandbox', :'merchant_id', false)
+  returning id as sandbox_listing_id \gset
+insert into public.businesses(name, city, address, owner_user_id, is_active)
+  values ('Fiche publique exclue de Stripe Sandbox', 'Laval', 'Adresse publique de recette', :'merchant_id', true)
+  returning id as sandbox_public_listing_id \gset
+select set_config('qmaps.billing_sandbox_listing_id', :'sandbox_listing_id', true);
+select set_config('qmaps.billing_sandbox_public_listing_id', :'sandbox_public_listing_id', true);
+
+do $$
+begin
+  if has_function_privilege('anon', 'public.qmaps_apply_stripe_sandbox_billing_event(text,text,uuid,uuid,jsonb,jsonb)', 'execute')
+    or has_function_privilege('authenticated', 'public.qmaps_apply_stripe_sandbox_billing_event(text,text,uuid,uuid,jsonb,jsonb)', 'execute')
+    or not has_function_privilege('service_role', 'public.qmaps_apply_stripe_sandbox_billing_event(text,text,uuid,uuid,jsonb,jsonb)', 'execute') then
+    raise exception 'Sandbox billing execution is not restricted to the service role';
+  end if;
+end;
+$$;
+set local role authenticated;
+select set_config('qmaps.user_id', :'admin_id', true);
+do $$
+begin
+  perform public.qmaps_apply_stripe_sandbox_billing_event(
+    'evt_sandbox_untrusted', 'invoice.paid', current_setting('qmaps.billing_sandbox_listing_id')::uuid,
+    current_setting('qmaps.billing_test_merchant_id')::uuid, '{}'
+  );
+  raise exception 'An authenticated admin called the Sandbox billing RPC';
+exception when insufficient_privilege then null;
+end;
+$$;
+reset role;
+set local role service_role;
+do $$
+declare
+  listing uuid := current_setting('qmaps.billing_sandbox_listing_id')::uuid;
+  merchant uuid := current_setting('qmaps.billing_test_merchant_id')::uuid;
+  snapshot jsonb := '{"plan":"pro","status":"active","provider_customer_id":"cus_private_sandbox_fixture",
+    "provider_subscription_id":"sub_private_sandbox_fixture","current_period_end":"2027-01-01T00:00:00Z",
+    "cancel_at_period_end":false}';
+begin
+  if not public.qmaps_apply_stripe_sandbox_billing_event(
+    'evt_sandbox_checkout', 'checkout.session.completed', listing, merchant, '{"sandbox":true}', snapshot
+  ) then
+    raise exception 'Private Sandbox Checkout did not record its receipt and subscription';
+  end if;
+  if public.qmaps_apply_stripe_sandbox_billing_event(
+    'evt_sandbox_checkout', 'customer.subscription.deleted', listing, merchant, '{}',
+    snapshot || '{"status":"canceled","raw_stripe_status":"canceled"}'
+  ) then
+    raise exception 'Private Sandbox duplicate was processed again';
+  end if;
+  if not exists (select 1 from public.merchant_subscriptions where business_id = listing
+    and user_id = merchant and plan = 'pro' and status = 'active' and provider = 'stripe'
+    and provider_customer_id = 'cus_private_sandbox_fixture'
+    and provider_subscription_id = 'sub_private_sandbox_fixture'
+    and current_period_end = '2027-01-01T00:00:00Z'::timestamptz and not cancel_at_period_end)
+    or (select count(*) from public.merchant_billing_events where provider = 'stripe'
+      and provider_event_id = 'evt_sandbox_checkout' and business_id = listing and user_id = merchant
+      and event_type = 'checkout.session.completed' and metadata = '{"sandbox":true}'::jsonb) <> 1 then
+    raise exception 'Sandbox duplicate changed the subscription or original receipt';
+  end if;
+  begin
+    perform public.qmaps_apply_stripe_sandbox_billing_event(
+      'evt_sandbox_invalid', 'customer.subscription.updated', listing, merchant, '{}', '{}');
+    raise exception 'Invalid Sandbox subscription did not fail';
+  exception when not_null_violation then null;
+  end;
+  if exists (select 1 from public.merchant_billing_events where provider_event_id = 'evt_sandbox_invalid') then
+    raise exception 'Failed Sandbox subscription left a success receipt';
+  end if;
+end;
+$$;
+reset role;
+select set_config('qmaps.billing_sandbox_saved_subscription',
+  (select to_jsonb(s)::text from public.merchant_subscriptions s where s.business_id = :'sandbox_listing_id'), true);
+
+set local role service_role;
+do $$
+declare
+  listing uuid := current_setting('qmaps.billing_sandbox_listing_id')::uuid;
+  public_listing uuid := current_setting('qmaps.billing_sandbox_public_listing_id')::uuid;
+  merchant uuid := current_setting('qmaps.billing_test_merchant_id')::uuid;
+  other_merchant uuid := current_setting('qmaps.billing_test_second_merchant_id')::uuid;
+  rejected record;
+begin
+  for rejected in select * from (values
+    ('public', public_listing, merchant),
+    ('missing', gen_random_uuid(), merchant),
+    ('wrong_owner', listing, other_merchant),
+    ('null_owner', listing, null::uuid)
+  ) as cases(label, business_id, user_id)
+  loop
+    begin
+      perform public.qmaps_apply_stripe_sandbox_billing_event(
+        'evt_sandbox_denied_' || rejected.label, 'invoice.paid', rejected.business_id, rejected.user_id, '{}');
+      raise exception 'Sandbox accepted the % fixture', rejected.label;
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
+end;
+$$;
+reset role;
+
+-- A callback can arrive after Edge read the owner. Neither the former owner
+-- nor the new owner may reuse a subscription whose billing owner differs.
+update public.businesses set owner_user_id = :'second_merchant_id' where id = :'sandbox_listing_id';
+set local role service_role;
+do $$
+declare
+  listing uuid := current_setting('qmaps.billing_sandbox_listing_id')::uuid;
+  previous_owner uuid := current_setting('qmaps.billing_test_merchant_id')::uuid;
+  new_owner uuid := current_setting('qmaps.billing_test_second_merchant_id')::uuid;
+  rejected record;
+begin
+  for rejected in select * from (values
+    ('evt_sandbox_denied_previous_owner', previous_owner),
+    ('evt_sandbox_denied_billing_owner', new_owner),
+    ('evt_sandbox_checkout', previous_owner)
+  ) as cases(event_id, user_id)
+  loop
+    begin
+      perform public.qmaps_apply_stripe_sandbox_billing_event(
+        rejected.event_id, 'customer.subscription.updated', listing, rejected.user_id, '{}',
+        '{"plan":"premium","status":"active","provider_subscription_id":"sub_wrong_sandbox_fixture"}');
+      raise exception 'Sandbox accepted a transferred fixture or its old receipt';
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
+end;
+$$;
+reset role;
+
+-- Publication also invalidates the lane before duplicate/receipt-only logic.
+update public.businesses set owner_user_id = :'merchant_id', is_active = true where id = :'sandbox_listing_id';
+set local role service_role;
+do $$
+declare event_id text;
+begin
+  foreach event_id in array array['evt_sandbox_denied_published', 'evt_sandbox_checkout']
+  loop
+    begin
+      perform public.qmaps_apply_stripe_sandbox_billing_event(
+        event_id, 'invoice.paid', current_setting('qmaps.billing_sandbox_listing_id')::uuid,
+        current_setting('qmaps.billing_test_merchant_id')::uuid, '{}');
+      raise exception 'Sandbox accepted the published fixture or its old receipt';
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
+end;
+$$;
+reset role;
+do $$
+begin
+  if exists (select 1 from public.merchant_billing_events
+    where provider_event_id like 'evt_sandbox_denied_%' or provider_event_id = 'evt_sandbox_untrusted')
+    or exists (select 1 from public.merchant_subscriptions
+      where business_id = current_setting('qmaps.billing_sandbox_public_listing_id')::uuid)
+    or (select count(*) from public.merchant_billing_events
+      where business_id = current_setting('qmaps.billing_sandbox_listing_id')::uuid) <> 1
+    or (select to_jsonb(s) from public.merchant_subscriptions s
+      where s.business_id = current_setting('qmaps.billing_sandbox_listing_id')::uuid)
+      is distinct from current_setting('qmaps.billing_sandbox_saved_subscription')::jsonb then
+    raise exception 'Rejected Sandbox scope changed receipts or the existing subscription';
+  end if;
+end;
+$$;
+\echo QMAPS production Sandbox requires a private current owner and preserves receipt atomicity and isolation
 rollback;
