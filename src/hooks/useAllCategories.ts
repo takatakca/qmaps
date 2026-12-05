@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { useEffect, useState } from "react";
+import { tradeCategorySlug } from "../../server/directory-trades.mjs";
 import { directoryPages } from "@/lib/ownedDirectory";
 
 export interface CategoryLite {
@@ -100,13 +101,14 @@ export const searchCategories = (
 ): CategoryWithParent[] => {
   const q = norm(query);
   if (!q) return [];
+  const tradeSlug = tradeCategorySlug(q);
   const byId = new Map(items.map((c) => [c.id, c]));
   const scored: { c: CategoryLite; score: number }[] = [];
   for (const c of items) {
     const name = norm(c.name);
     const slug = norm(c.slug);
     let score = 0;
-    if (name === q) score = 100;
+    if (name === q || slug === tradeSlug) score = 100;
     else if (name.startsWith(q)) score = 80;
     else if (name.includes(q)) score = 60;
     else if (slug.includes(q)) score = 40;
