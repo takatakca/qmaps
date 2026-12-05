@@ -617,11 +617,8 @@ begin
     and user_id = merchant and plan = 'pro' and status = 'active' and provider = 'stripe'
     and provider_customer_id = 'cus_private_sandbox_fixture'
     and provider_subscription_id = 'sub_private_sandbox_fixture'
-    and current_period_end = '2027-01-01T00:00:00Z'::timestamptz and not cancel_at_period_end)
-    or (select count(*) from public.merchant_billing_events where provider = 'stripe'
-      and provider_event_id = 'evt_sandbox_checkout' and business_id = listing and user_id = merchant
-      and event_type = 'checkout.session.completed' and metadata = '{"sandbox":true}'::jsonb) <> 1 then
-    raise exception 'Sandbox duplicate changed the subscription or original receipt';
+    and current_period_end = '2027-01-01T00:00:00Z'::timestamptz and not cancel_at_period_end) then
+    raise exception 'Sandbox duplicate changed the subscription';
   end if;
   begin
     perform public.qmaps_apply_stripe_sandbox_billing_event(
@@ -635,6 +632,19 @@ begin
 end;
 $$;
 reset role;
+-- The service may inspect receipt IDs for deduplication, not private receipt
+-- contents. Inspect the complete persisted receipt with the fixture operator.
+do $$
+begin
+  if (select count(*) from public.merchant_billing_events where provider = 'stripe'
+    and provider_event_id = 'evt_sandbox_checkout'
+    and business_id = current_setting('qmaps.billing_sandbox_listing_id')::uuid
+    and user_id = current_setting('qmaps.billing_test_merchant_id')::uuid
+    and event_type = 'checkout.session.completed' and metadata = '{"sandbox":true}'::jsonb) <> 1 then
+    raise exception 'Sandbox duplicate changed the original receipt';
+  end if;
+end;
+$$;
 select set_config('qmaps.billing_sandbox_saved_subscription',
   (select to_jsonb(s)::text from public.merchant_subscriptions s where s.business_id = :'sandbox_listing_id'), true);
 

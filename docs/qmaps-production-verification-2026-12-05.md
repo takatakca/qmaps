@@ -47,10 +47,11 @@ The two QA accounts remain for continued verification; their credentials and
 exact identity-guarded cleanup preview are private. The cleanup preview ends
 in ROLLBACK and has not run. Their test bookmark was removed.
 
-These results prove the listed live HTTP behaviors. The rendered account page
-could not be inspected because the connected browser timed out. Merchant
-claim/approval/manage, administrator success, and Classic billing journeys
-remain unverified in production.
+These results prove the listed live HTTP behaviors. The connected browser timed
+out, but a separate browser rendered the production account sign-in form with
+its identifier/password fields, sign-in action, registration, and recovery links.
+Authenticated browser journeys, merchant claim/approval/manage, administrator
+success, and Classic billing journeys remain unverified in production.
 
 ## Deployment readiness and access
 
@@ -92,8 +93,15 @@ CI dependency versions. TypeScript and lint passed (lint retained 28 warnings,
 zero errors). The focused Stripe and documentation suites passed 232 tests,
 including 192 handler cases, 28 scope-policy cases, and the unchanged return-origin
 tests. A separate review found no concrete defect. The pinned Deno runtime check
-could not finish locally because remote imports stalled; that check and actual
-PostgreSQL execution remain required CI gates before merging.
+could not finish locally because remote imports stalled, but it passed in
+GitHub Actions, including the offline signed Stripe receipt fixture. The first
+PR run also passed the merchant/guest database journeys and old-image rollback
+rehearsal. Its independent PostgreSQL job exposed a test-only permission error:
+the fixture read private receipt fields as the deliberately restricted service
+role. The receipt inspection now runs as the fixture operator, preserving the
+production grants and testing the real RPC as the service role. The corrected
+suite must pass on the final PR revision before merging. Current check results
+are attached to [PR #265](https://github.com/takatakca/qmaps/pull/265).
 
 ## Remaining acceptance steps
 
