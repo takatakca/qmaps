@@ -464,6 +464,75 @@ describe("édition dans Mon commerce", () => {
     expect(host.querySelector("#owned-profile-name")).toHaveValue("Nouvelle enseigne");
   });
 
+  it.each([
+    { code: 401, message: "Session expirée", identity: "guest then owner", committed: true },
+    { code: 409, message: "Session modifiée", identity: "unavailable then owner", committed: false },
+    { code: 409, message: "Session modifiée", identity: "other", committed: false },
+  ])("recovers a profile receipt when its read returns $code ($identity)", async ({ code, message, identity, committed }) => {
+    const initial = { id: place, name: "Marché", description: null };
+    const attempted = { ...initial, description: "Brouillon exact de recette." };
+    const onSave = vi.fn();
+    const other = "c1000000-0000-4000-8000-000000000003";
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse perdue"))
+      .mockRejectedValueOnce(new QmapsRequestError(code, message));
+    if (identity === "guest then owner") api.mockRejectedValueOnce(new QmapsRequestError(401, "Connexion requise"));
+    if (identity === "unavailable then owner") api.mockRejectedValueOnce(new QmapsRequestError(503, "Lecture indisponible"));
+    api.mockResolvedValueOnce({ id: identity === "other" ? other : viewer });
+    if (identity !== "other") api.mockResolvedValueOnce(committed ? attempted : initial);
+    const calls = () => api.mock.calls.map(([path, method]) => [path, method]);
+    const firstAttempt = [[endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"]];
+
+    await mount(onSave);
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, attempted.description));
+    await submitProfile();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifiez votre connexion avant de relire la fiche. Votre brouillon est conservé."));
+    expect(host.querySelector("form")).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(calls()).toEqual(firstAttempt);
+    await act(async () => client.refetchQueries({ queryKey: ["qmaps-owned-place-profile", viewer, place], exact: true }));
+    expect(calls()).toEqual(firstAttempt);
+
+    await profileButton("Vérifier ma connexion");
+    if (identity !== "other") {
+      await vi.waitFor(() => expect(host).toHaveTextContent(identity === "guest then owner"
+        ? "Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion."
+        : "Impossible de vérifier la session."));
+      expect(host.querySelector("form")).toBeNull();
+      expect(calls()).toEqual([...firstAttempt, ["me", "GET"]]);
+      await profileButton("Vérifier ma connexion");
+      await vi.waitFor(() => expect(host.querySelector("#owned-profile-description")).toHaveValue(attempted.description));
+      expect(calls()).toEqual([...firstAttempt, ["me", "GET"], ["me", "GET"], [endpoint, "GET"]]);
+      if (committed) {
+        expect(host).toHaveTextContent("Fiche enregistrée.");
+        expect(onSave).toHaveBeenCalledExactlyOnceWith(attempted);
+      } else {
+        expect(host).toHaveTextContent("Les modifications n’ont pas été confirmées. Votre brouillon est conservé.");
+        expect(onSave).not.toHaveBeenCalled();
+      }
+    } else {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Le compte a changé. Ouvrez de nouveau la gestion de cette fiche."));
+      expect(host.querySelector("form")).toBeNull();
+      expect([...host.querySelectorAll("button")].some(button => button.textContent === "Vérifier ma connexion")).toBe(false);
+      expect(onSave).not.toHaveBeenCalled();
+      expect(calls()).toEqual([...firstAttempt, ["me", "GET"]]);
+    }
+  });
+
+  it("does not offer session recovery for an ownership refusal reading a profile receipt", async () => {
+    const initial = { id: place, name: "Marché", description: null };
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse perdue"))
+      .mockRejectedValueOnce(new QmapsRequestError(403, "Accès refusé"));
+    await mount();
+    await act(async () => type("#owned-profile-name", HTMLInputElement.prototype, "Nouvelle enseigne"));
+    await submitProfile();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger le formulaire de modification."));
+    expect(host.querySelector("form")).toBeNull();
+    expect(host).not.toHaveTextContent("Vérifier ma connexion");
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+  });
+
   it("relit la même fiche après le conflit d’édition sans rejouer le PUT ou perdre le brouillon", async () => {
     const initial = { id: place, name: "Marché", description: null };
     const current = { id: place, name: "Marché rénové", description: "Description enregistrée ailleurs." };

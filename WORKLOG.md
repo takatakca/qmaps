@@ -1,3 +1,5 @@
+2026-12-05 | Codex | codex/qmaps-owner-profile-receipt-session | done, 166 tests ciblés en recette | conserver le brouillon du même propriétaire après un refus de lecture de reçu | valider la CI sans renvoyer le PUT ni exposer le brouillon à un autre compte
+
 2026-12-05 | Codex | codex/qmaps-classic-clear-history | done, neuf contrôles ciblés réussis | remplacer la promesse d’effacement inopérante dans les paramètres Classic | conserver la route et vérifier les liens sans suppression ni changement de politique
 
 2026-12-05 | Codex | codex/qmaps-admin-claim-receipt-session | done, 156 tests ciblés en recette | garder le verrou de décision si le reçu est interrompu par un changement de session | valider la CI et relire seulement le reçu après confirmation du même administrateur
