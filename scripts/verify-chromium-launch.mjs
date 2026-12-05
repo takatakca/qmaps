@@ -13,6 +13,12 @@ const place = {
   latitude: null, longitude: null, avg_rating: 4.5, reviews_count: 0, price_level: 2,
   status: "open", is_open: false, amenities: [], attributes: {}, photos: [], business_categories: [],
 };
+const tradeCity = "Orléans";
+const tradeCategory = {
+  id: "99a935b8-acbc-4641-84d3-e6cf539f70a1", name: "Plombiers", slug: "plumbers",
+  icon: null, parent_id: null, category_type: null, sort_order: 0,
+};
+const tradePlace = { ...place, id: "87996960-4f78-4557-ab56-b00caca47030", city: tradeCity, name: "Plomberie de recette Chromium" };
 const listing = `/business/${place.id}?annuaire=qmaps`;
 const searchReads = [];
 let listingReads = 0;
@@ -29,10 +35,12 @@ const site = createServer(async (req, res) => {
     if (!["GET", "HEAD"].includes(req.method)) return json(res, 405, { error: "Recette de lecture seulement" });
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
-    if (path === "/api/v1/browser/directory/categories") return json(res, 200, { items: [], next: null });
+    if (path === "/api/v1/browser/directory/categories") return json(res, 200, { items: [tradeCategory], next: null });
     if (path === "/api/v1/browser/directory/results") {
-      searchReads.push(new URLSearchParams(url.search));
-      return json(res, 200, { items: [place], next: null });
+      const params = new URLSearchParams(url.search);
+      searchReads.push(params);
+      const result = params.get("category") === tradeCategory.slug ? tradePlace : place;
+      return json(res, 200, { items: [result], next: null });
     }
     if (path === storefront) {
       if (req.method === "GET") listingReads++;
@@ -152,6 +160,43 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await waitFor("private profile stays gated for a guest", () => evaluate(`
     location.pathname === '/profile' && location.search === '' && location.hash === '' &&
     document.querySelector('h1')?.textContent.trim() === 'Connectez-vous'`));
+
+  // Use the real Chromium pointer, not HTMLElement.click(), so a paint layer
+  // covering the dropdown cannot give a false positive.
+  await cdp.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+  await cdp.call("Page.navigate", { url: `${origin}/` });
+  await waitFor("homepage search fields", () => evaluate(`location.pathname === '/' && Boolean(${input(cityField)})`));
+  await type(cityField, tradeCity);
+  await type(textField, "plomberie");
+  const suggestion = `[...(${input(textField)}?.form?.querySelectorAll('button') ?? [])]
+    .find(node => node.textContent.includes(${browserValue(tradeCategory.name)}))`;
+  await waitFor("visible homepage trade suggestion and completion of the entrance animation", () => evaluate(`(() => {
+    const button = ${suggestion};
+    const animated = button?.closest('.animate-fade-up');
+    return Boolean(button?.getClientRects().length) &&
+      (animated?.getAnimations().every(animation => animation.playState === 'finished') ?? true);
+  })()`));
+  const pointer = await evaluate(`(() => {
+    const target = ${suggestion};
+    target.scrollIntoView({ block: 'nearest' });
+    const box = target.getBoundingClientRect();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    return { x, y, reachable: target.contains(hit), covering: hit?.textContent.trim() };
+  })()`);
+  assert.equal(pointer.reachable, true, `Homepage trade suggestion pointer is intercepted by ${pointer.covering ?? 'no visible target'}`);
+  const { x, y } = pointer;
+  const beforeTrade = searchReads.length;
+  await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, x, y });
+  await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x, y });
+  await waitFor("pointer opens the exact category with the entered city", () => evaluate(`(() => {
+    const params = new URLSearchParams(location.search);
+    return location.pathname === '/search' && params.get('category') === ${browserValue(tradeCategory.slug)} &&
+      params.get('city') === ${browserValue(tradeCity)} && !params.get('q') &&
+      document.body.innerText.includes(${browserValue(tradePlace.name)});
+  })()`));
+  assert.ok(searchReads.slice(beforeTrade).some(params => params.get("category") === tradeCategory.slug &&
+    params.get("city") === tradeCity && !params.get("q")), "Trade click must read the directory for the suggested category and city");
   assert.equal(cdp.writes(), 0, "A guest browser must not attempt a write");
-  console.log("Chromium launch smoke passed: invalid search, corrected filters/map, exact public listing and return, canonical QR sharing and private profile");
+  console.log("Chromium launch smoke passed: invalid search, corrected filters/map, exact public listing and return, canonical QR sharing, private profile and clickable homepage trade suggestion");
 });

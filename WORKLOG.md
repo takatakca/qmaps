@@ -1,3 +1,5 @@
+2026-12-05 | Codex | codex/qmaps-autocomplete-category-stacking | done, Chromium rouge puis vert et 53 tests ciblés réussis | rendre le clic sur les suggestions du héros prioritaire sur les raccourcis de catégories | vérifier le clic normal après publication du web
+
 2026-12-05 | Codex | codex/qmaps-trade-search-suggestions → ticket #17 | 31 contrôles ciblés réussis | faire reconnaître les mêmes métiers par les suggestions du site et l’API de recherche | vérifier la recherche publique à Orléans après livraison
 
 2026-12-05 | Codex | codex/qmaps-merchant-waitlist-session-receipt | done, droits comparés aux appels Edge | préciser les droits d’une clé restreinte avant la première réservation Checkout | appliquer uniquement dans le Sandbox de préproduction autorisé

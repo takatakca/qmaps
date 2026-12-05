@@ -79,7 +79,8 @@ const HeroSection = ({ city, onCityChange }: { city: string; onCityChange: (valu
         </p>
       </div>
 
-      <div className="relative mt-5 max-w-2xl md:mt-8 animate-fade-up [animation-delay:120ms]">
+      {/* The animation isolates the search layer from the category shortcuts below. */}
+      <div className="relative z-10 mt-5 max-w-2xl md:mt-8 animate-fade-up [animation-delay:120ms]">
         <div className="relative rounded-lg border border-border bg-card p-2 text-card-foreground shadow-elevated">
           <SearchBar smart onCityChange={onCityChange} />
         </div>
