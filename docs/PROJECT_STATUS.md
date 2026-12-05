@@ -1,3 +1,10 @@
+## Point de situation effectif — 5 décembre 2026 (GitHub / production)
+- GitHub `main` avant ce relevé : `3201780f0aadca10db94e70b660129fbce42cdc9`. Le contrôle indépendant de réclamation a été étendu à `api.qmaps.ca` et aux trois domaines web, le workflow manuel de vérification externe est activé.
+- Scripts et workflow : `scripts/verify-live-routing.mjs`, `src/test/verifyLiveRouting.test.ts`, `.github/workflows/qmaps-production-readonly.yml`. Prise en charge CI des quatre catégories de tests (frontend, API PostgreSQL, parcours client/marchand, Stripe Edge) ; vérifier les runs du dernier commit.
+- La dernière preuve **réelle** conservée dans `docs/qmaps-production-verification-2026-12-05.md` établissait un décalage de SHA côté web/API, des routes claim/manage `404`, un Stripe `503 provider_not_configured`. Aucune nouvelle publication n'est démontrée par cette modification de source.
+- Bloqueur : accès authentifié au Coolify QMAPS Compose/API pour sauvegarde+migrations+publication; compte Stripe Sandbox QMAPS autorisé et Classic runtime pour vrais événements signés. Les appels directs depuis le runtime de chat ne résolvent pas le domaine; un contrôle externe via GitHub est prêt mais exige l'input du SHA **servi**.
+- **Suivi exact :** [issue #266](https://github.com/takatakca/qmaps/issues/266). Pas de fausses confirmations de paiement ni de revendications administrateur.
+
 # QMAPS — État du projet
 
 ## Livraison séquentielle — Codex, 2026-11-07 UTC

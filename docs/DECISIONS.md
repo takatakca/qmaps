@@ -1,3 +1,9 @@
+## Décisions d'exploitation — 5 décembre 2026
+- Ne jamais considérer la réussite CI ou une route de proxy en 401 comme preuve que la ressource API indépendante sert la bonne révision : vérifier le SHA de l'API directe, des trois proxys et les routes de revendication sur les quatre origines.
+- Rendre disponible un workflow `workflow_dispatch` externe **en lecture métier** pour vérifier la production avec des identifiants QA via secrets GitHub, sans déployer depuis ce workflow ni utiliser de carte réelle.
+- Une recette Stripe Sandbox **sur le site de production** n'autorise pas l'activation de paiements réels pour les commerçants. Exiger compte dédié, mode test, cible exacte, propriétaires et fiches privées, signature/reçu unique et replay idempotent, puis annulation et nettoyage.
+- Les accès à Coolify et Stripe n'étant pas disponibles dans la session, ne pas manipuler une autre ressource ou inventer un déploiement. Suivi P0 : [issue #266](https://github.com/takatakca/qmaps/issues/266).
+
 > **Note du 2026-11-26 — Taktak** : Domaine hérité de l'ancienne version Lovable — la production est qmaps.ca depuis le rebuild ; adresses officielles en @qmaps.ca.
 
 # QMAPS — Registre des décisions

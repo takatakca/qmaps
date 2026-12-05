@@ -5,6 +5,11 @@ implementation and isolated CI. The owner requested the current claim/manage
 API, logged-in production journeys, and an authentic Stripe Sandbox Checkout
 plus webhook through the production application.
 
+## Follow-up tracking — 5 December 2026
+[QMAPS production P0 issue #266](https://github.com/takatakca/qmaps/issues/266) now specifies the exact acceptance evidence for the independent API, authenticated QA roles and actual Stripe Sandbox provider/database/UI receipts.
+
+The manual `QMAPS production read-only verification` GitHub workflow is active and accepts the API SHA served in the real environment plus a verified public listing UUID. No such independent live workflow run was performed in this session. Do not call the site deployed or the Checkout accepted based on source CI alone.
+
 ## Additional source-only verification — 5 December 2026
 
 The read-only `--claim-routes UUID` gate now probes the direct API
