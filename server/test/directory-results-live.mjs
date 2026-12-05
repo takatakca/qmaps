@@ -38,6 +38,12 @@ export async function verifyDirectoryResults(request, owner, customer) {
   for (const [filters, order] of [
     ["q=cafe&category=contractors&price=2&rating=4.5", [1]],
     ["q=absent&match=" + exactCategory.id, [1]],
+    ["q=PLOMBERIE", [2]],
+    ["q=plumbing", [2]],
+    ["q=" + encodeURIComponent("Électricité"), [3]],
+    ["q=electrician", [3]],
+    ["q=plomberie&category=contractors", []],
+    ["q=plomberie&match=" + exactCategory.id, [2, 1]],
     ["q=absent&category=contractors&match=" + exactCategory.id, []],
     ["q=%25", []],
     ["price=2&price=3&rating=4.5", [2, 1]],
