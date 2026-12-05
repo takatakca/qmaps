@@ -1,133 +1,42 @@
-> **Note du 2026-11-26 — Taktak** : Domaine hérité de l'ancienne version Lovable — la production est qmaps.ca depuis le rebuild ; adresses officielles en @qmaps.ca.
+# QMAPS — Native App Store Readiness
 
-# QMAPS — App Store / Install Readiness (Phase 10B)
+_Last reviewed: 2026-12-05_
 
-This document tracks what is required to ship QMAPS as an installable mobile
-experience (PWA / TWA / iOS home-screen) and, eventually, to a public app
-store. It is **a checklist, not a guarantee** — submission still requires
-manual review by a human owner.
+The store candidates are the native Android and iOS applications. Android uses Kotlin, iOS uses SwiftUI, and both use the independent QMAPS API. The browser's Add to Home Screen flow is separate and does not count as a store build. The former Lovable/Bubblewrap instructions applied to the retired web-wrapper route.
 
-> Status: Foundation ready. No service worker is bundled (per Lovable preview
-> guidance). Install + Add-to-Home-Screen work today; full offline support
-> is intentionally deferred.
+## Native QA files
 
----
+The [native CI run on `2788fb0`](https://github.com/takatakca/qmaps/actions/runs/46789083029) passed on Android and iOS. Its mobile source tree and native workflow are identical to those in `7f3bd61`. Use these artifacts for the current native sources. For a candidate that changes those inputs, use a passing run for that candidate instead.
 
-## 1. PWA / Web Manifest
+| Artifact | What it is | What CI proved |
+|---|---|---|
+| [QMAPS-Android-test-APK](https://github.com/takatakca/qmaps/actions/runs/46789083029/artifacts/15561900468) | Debug-signed native APK | It installed, started and ran UI checks on an emulator |
+| [QMAPS-Android-release-bundle-unsigned](https://github.com/takatakca/qmaps/actions/runs/46789083029/artifacts/15561685772) | Unsigned Android App Bundle | The release configuration compiled |
+| [QMAPS-iOS-builds](https://github.com/takatakca/qmaps/actions/runs/46789083029/artifacts/15560631936) | Simulator app and unsigned iPhone app | Both built, and the app started on the simulator |
 
-- [x] `public/manifest.json` present
-- [x] `name` = "QMAPS — Commerces & avis Montréal"
-- [x] `short_name` = "QMAPS"
-- [x] `description` populated (FR)
-- [x] `start_url` = `/`
-- [x] `scope` = `/`
-- [x] `display` = `standalone`
-- [x] `orientation` = `portrait`
-- [x] `theme_color` = `#cf1f1f` (matches `<meta name="theme-color">`)
-- [x] `background_color` = `#fafafa`
-- [x] `lang` = `fr-CA`
-- [x] Icons: 192, 512, maskable, apple-touch
-- [ ] Replace SVG icon placeholders with branded PNG/WebP exports (designer)
-- [ ] Add `screenshots[]` to manifest once marketing screenshots exist
+These GitHub Actions artifacts expire on 2027-03-02. None proves installation on a physical device, a signed store candidate or a submission. The older [RC3](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.3) and [RC4](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.4) files are historical. See the [native source and build guide](https://github.com/takatakca/qmaps/tree/main/mobile).
 
-## 2. Android (PWA / TWA)
+## Android distribution
 
-- [x] HTTPS served (Lovable hosting)
-- [x] Web manifest linked from `index.html`
-- [x] Install criteria: name, short_name, icons, start_url, display
-- [ ] Lighthouse PWA score ≥ 90 (run on published URL before submission)
-- [ ] If shipping via Play Store: wrap with **Bubblewrap / TWA**
-  - [ ] Digital Asset Links (`/.well-known/assetlinks.json`)
-  - [ ] Signed APK / AAB
-  - [ ] Privacy Policy URL
-  - [ ] Data safety form (see §6)
+- [ ] Install the debug APK on a physical Android device and record the exact build, OS and results. Use the [mobile QA checklist](mobile-qa-checklist.md) for the applicable journeys.
+- [ ] Generate and verify the owner-signed AAB from the selected candidate using the [native workflow](https://github.com/takatakca/qmaps/blob/main/.github/workflows/qmaps-native.yml). The app owner's upload key belongs in the existing GitHub secrets. Do not include any secret values in the handoff.
+- [ ] Record the signed artifact's SHA, digest and signing certificate. The unsigned CI AAB and debug APK are not distribution packages.
+- [ ] For Google Play, verify the listing, screenshots, privacy URL, Data safety form and account deletion URL against the exact signed build.
+- [ ] For Amazon Appstore, verify the supported devices, package requirements and listing separately. Record each submission or approval only after the store returns evidence.
 
-## 3. iOS (Home-Screen install)
+## iOS distribution
 
-- [x] `apple-mobile-web-app-capable=yes`
-- [x] `apple-mobile-web-app-status-bar-style=black-translucent`
-- [x] `apple-mobile-web-app-title=QMAPS`
-- [x] `apple-touch-icon` linked
-- [x] Viewport `viewport-fit=cover` for safe-area
-- [ ] Provide PNG `apple-touch-icon` 180×180 (currently SVG placeholder)
-- [ ] Splash images per device (optional, deferred)
+- [ ] Select the owner's Apple team and provisioning profile for the native Xcode project once the account is active.
+- [ ] Sign and archive the selected candidate, then install it on an authorized physical iPhone and record the build, OS and results. The unsigned iPhone build and simulator app are not a signed IPA.
+- [ ] Complete the App Privacy details, EN/FR listing and screenshots. Record TestFlight and App Store outcomes separately.
 
-## 4. Screenshots needed (for store / marketing)
+## Store listing and account deletion
 
-Take on a real device or 390×844 viewport, in both FR locales:
+Use the public [privacy](https://qmaps.ca/privacy), [terms](https://qmaps.ca/terms), [cookies](https://qmaps.ca/cookies), [account deletion](https://qmaps.ca/account-deletion-policy) and [support policy](https://qmaps.ca/support-policy) pages. The [support page](https://qmaps.ca/support) is the public contact entry point. The official mailboxes are `support@qmaps.ca`, `privacy@qmaps.ca`, `abuse@qmaps.ca` and `business@qmaps.ca`. The [recorded receipt check](https://github.com/takatakca/qmaps/issues/41#issuecomment-7238904700) proves delivery to the mailboxes, not monitoring or response times.
 
-- [ ] Home `/`
-- [ ] Search `/search` with results
-- [ ] Business detail `/business/:id`
-- [ ] Reviews tab on a business
-- [ ] Projects directory `/projects`
-- [ ] Merchant home `/merchant/home` (logged in as merchant)
-- [ ] Merchant analytics `/merchant/analytics`
-- [ ] Sponsored placement on `/`
+- [ ] Capture EN and FR screenshots of the selected native builds. Do not substitute browser screenshots for native store screenshots.
+- [ ] Check permissions, data collection and retention declarations against the actual signed candidates and published policies. Flag discrepancies for the owner.
+- [ ] Verify the account deletion journey for each candidate and its documented fallback. Use isolated accounts for writes. The [deletion support workflow](account-deletion-support-workflow.md) covers operator handling.
+- [ ] Record owner approval in the [final owner sign-off](final-owner-signoff.md) before submitting either app.
 
-## 5. Privacy & legal
-
-- [x] Public Privacy Policy URL → `/privacy`
-- [x] Public Terms of Service URL → `/terms`
-- [x] Cookies & tracking disclosure → `/cookies`
-- [x] Account deletion policy → `/account-deletion-policy`
-- [x] Support policy → `/support-policy`
-- [x] Children's policy (13+ in Terms §1)
-- [x] Account deletion path (in-app **and** documented)
-- [x] All legal pages bilingual (EN default, FR available)
-
-## 6. Data deletion / user rights
-
-- [ ] In-app: "Delete my account" entry in `/settings`
-- [ ] Email or form-based fallback path
-- [ ] Document what is deleted vs. anonymized:
-  - [ ] `profiles`
-  - [ ] `reviews` (anonymize, do not delete; preserves business avg_rating)
-  - [ ] `bookmarks`, `collections`, `collection_items`
-  - [ ] `messages`, `conversations`
-  - [ ] `notifications`
-  - [ ] `recommendation_events`, `recommendation_feedback`
-  - [ ] `business_claims` for unowned businesses
-- [ ] Document retention window for moderation/audit data
-
-## 7. Contact / support
-
-- [x] Support page route `/support`
-- [ ] Public support email (e.g. `support@qmaps.app`)
-- [ ] Response-time SLA published
-- [ ] Abuse / DMCA contact
-
-## 8. Permissions used
-
-QMAPS does **not** require dangerous permissions today.
-
-| Permission | Used? | Where | Notes |
-|---|---|---|---|
-| Location | Optional | Home / Search nearby | Browser geolocation, opt-in |
-| Camera   | No | — | Future: review/photo capture |
-| Notifications | No | — | Future: merchant leads / messages |
-| Storage | Local only | Auth session | Supabase auth tokens |
-
-When new permissions are added, update this table **and** the privacy policy.
-
-## 9. Known limitations
-
-- **No service worker.** Per Lovable preview guidance, we do not register a
-  service worker. Result: no offline page caching, no background sync, no
-  push notifications. The app remains installable via the manifest.
-- **Icons are SVG placeholders.** Functional, but should be replaced with
-  branded PNG/WebP assets before formal store submission.
-- **Splash screens not provided per iOS device size.** Optional; iOS will
-  fall back to background_color + icon.
-
-## 10. Submission checklist (final pass)
-
-Before any store submission:
-
-1. Run `bun run build` and deploy to the published URL.
-2. Open Chrome DevTools → Lighthouse → PWA category on the published URL.
-3. Verify install prompt appears on Android Chrome.
-4. Verify "Add to Home Screen" works on iOS Safari.
-5. Walk the **mobile QA checklist** (`docs/mobile-qa-checklist.md`).
-6. Confirm privacy / terms / support URLs resolve.
-7. Confirm account deletion path works end-to-end.
+For web/PWA display and Add to Home Screen, use the [mobile browser production checklist](production-verification-mobile.md). Treat its result as web evidence, not native test or submission evidence.

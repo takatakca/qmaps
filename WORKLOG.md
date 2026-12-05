@@ -1,3 +1,5 @@
+2026-12-05 | Codex | codex/qmaps-native-release-guide | done, 16 contrôles de lancement et liens vérifiés | corriger le guide de mise en boutique qui renvoie à l’ancienne filière web | relier la recette native aux preuves existantes et séparer les gestes du titulaire
+
 2026-12-03 | Codex | codex/qmaps-classic-claim-submit-check | correctif et régressions | relire la demande Classic au clic d’envoi pour éviter le doublon d’un onglet ancien | préserver le brouillon si la lecture échoue et ne rien envoyer lors d’un changement de compte
 
 2026-12-03 | Codex | codex/qmaps-classic-claim-labels | correctif et régression | associer les cinq libellés aux champs de revendication Classic et identifier les deux champs requis | vérifier la version servie sans envoyer de demande
