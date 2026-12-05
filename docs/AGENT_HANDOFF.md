@@ -1,10 +1,32 @@
-## Vérification externe prête — 5 décembre 2026
+## Reprise de production — 5 décembre 2026, reçus API et Classic
+
+Suivi canonique : [issue #17](https://github.com/takatakca/qmaps/issues/17). Le #266 est fermé comme doublon. Coolify est accessible; les constats initiaux de routes API manquantes ne décrivent plus l’état vérifié.
+
+- **API publique :** release `90e04de5c65450e5f9e55c6f43a79d50001c76dc` vérifiée à 22:40 UTC après redéploiement autorisé, avec **44/44 nouveaux contrôles réussis** sur l’API directe et les trois origines web : SHA stable avant/après, santé PostgreSQL, pagination et 16 refus protégés `401` JSON pour claim/manage. La CI du SHA exact a réussi. Le reçu antérieur de 44 contrôles sur 3deb à 21:53 UTC reste conservé séparément. Le manifeste web canonique servait déjà 90e04 à 22:37 UTC.
+- **Parcours connectés :** parcours client Chrome/favoris réalisés entre 07:10 et 07:14 UTC sur le frontend `617757b8c40fef369918dd8ee2cb71385fafe5cc`; **18/18 contrôles authentifiés de prévol** réussis entre 22:07 et 22:08 UTC sur l’API 3deb, avec deux comptes ordinaires, connexion normale, refus admin `403`, garde intercompte `409`, lectures privées et révocation des sessions. Ce prévol n’a créé ni fiche, ni revendication, ni rôle. Ces reçus ne constituent pas une recette navigateur du dernier frontend 90e04.
+- **Client indépendant — nouveau passage Chrome :** connexion normale, historique de revendications vide, ouverture de l’espace personnel, Favoris vide, déconnexion puis rechargement montrant les champs de connexion. Aucun SHA web exact n’a été épinglé pendant ce passage : ne pas l’attribuer à 90e04. Aucun accord aux conditions juridiques ni opération métier supplémentaire.
+- **Sauvegarde API indépendante :** sauvegarde et restauration de contrôle réussies **après le déploiement antérieur 3deb**; 155 666 fiches publiques et 5 comptes restaurés, contrôle de confidentialité anonyme réussi. La tentative de sauvegarde avant ce déploiement 3deb est restée sans reçu de réussite. Aucun nouveau contrôle de sauvegarde n’est attribué au contrôle de routes 90e04.
+- **Classic facturation :** sauvegarde préalable restaurée et six migrations répétées avec succès en base temporaire, puis appliquées en production : registre **47 → 53**, anciennes entrées préservées, **9 fiches / 3 actives / 0 utilisateurs / 0 écritures de facturation** inchangées au recensement du déploiement. Les sept fichiers Edge correspondent à 3deb, identiques au sous-ensemble facturation de 90e04; le routeur existant est préservé et le conteneur redémarré est sain.
+- **QA Classic vérifiée :** à 22:49:03.491 UTC, deux comptes GoTrue synthétiques créés (`200`), identité prévue et connexion normale par mot de passe via la route publique vérifiées, tous deux nonadmin. Une fiche privée créée après contrôle SQL : lecture propriétaire 1, autre compte 0, anonyme 0; abonnements et événements de facturation 0, lectures de l’autre compte 0. Identifiants, mots de passe et sauvegarde de préparation restent privés; aucun test courriel.
+- **Parcours Classic sur 90e04 :** Chrome ouvre normalement les offres « Gratuit / Actuel », l’espace `/merchant` de la fiche QA et la facturation gratuite sans événement. Une modification de description est enregistrée puis retrouvée après rechargement et réouverture de « Modifier ». Le contrôle live frais de 23:05:23.483 UTC confirme la description initiale exacte et les coordonnées NULL sur la même fiche privée. Sessions normales vérifiées pour les deux comptes, tous deux nonadmin; rôle `merchant` présent pour le propriétaire seulement. Isolation propriétaire 1 / autre compte 0 / anonyme 0 et facturation vide reconfirmées.
+- **Défaut UI constaté :** une notification fermée intercepte le clic sur « Menu » du pied de page; la navigation clavier fonctionne. Correctif suivi dans la [PR #275](https://github.com/takatakca/qmaps/pull/275); sa vérification dans l’interface de production reste à faire.
+- **Reste actif :** terminer le parcours indépendant de revendication, approbation admin et gestion propriétaire, puis son nettoyage, avec un véritable compte administrateur QA autorisé. Aucun succès admin n’est encore enregistré. L’accès/configuration Stripe Sandbox reste nécessaire : à 22:32 UTC, Checkout, portail et webhook renvoient encore `503 provider_not_configured`. Aucun paiement Sandbox ni webhook fournisseur authentique n’est validé.
+
+Prochaine action : livrer puis vérifier le correctif du clic Menu, et reprendre les recettes indépendantes marchand/admin et Stripe encore ouvertes. L’attribution temporaire d’un rôle admin et l’accès au Sandbox doivent être traités explicitement; ne pas fabriquer une session ou assimiler le prévol à une approbation réussie. Détails et provenance dans [le reçu de production du 5 décembre](qmaps-production-verification-2026-12-05.md).
+
+## Historique — constats remplacés par les reçus ci-dessus
+
+Les notes suivantes conservent leurs observations et prochaines actions au moment de leur rédaction. Les mentions d’API ancienne/404 et d’accès Coolify indisponible sont **supersédées** par les déploiements vérifiés du 5 décembre; elles ne sont pas l’état actuel. L’accès fournisseur Stripe et sa recette restent ouverts.
+
+## Vérification externe prête — 5 décembre 2026 (historique)
+
 - Nouvelle GitHub Action `.github/workflows/qmaps-production-readonly.yml` (déclenchement manuel uniquement) : API SHA, vérification routes live, pagination, domaines, comptes QA facultatifs via secrets.
-- Dernière livraison de source avant cette action : `c8d536d891175d986ae3317b09f03328cc29d067`. Suivi P0 [issue #266](https://github.com/takatakca/qmaps/issues/266).
+- Dernière livraison de source avant cette action : `c8d536d891175d986ae3317b09f03328cc29d067`. Suivi initial [issue #266](https://github.com/takatakca/qmaps/issues/266), désormais fermé comme doublon du suivi canonique #17.
 - Aucune publication ou paiement effectué ici ; API 404 et Stripe 503 sur la dernière observation live. Accès au véritable Coolify et au Sandbox Stripe nécessaire.
 - **Prochaine action exacte :** confirmer la CI du SHA de cette action; via un runner avec egress exécuter la vérification publique avec SHA servi, puis déployer l'API dans le bon Compose après contrôle backup/migrations, relancer le workflow; terminer recettes authentifiées et Sandbox avec reçus fournisseurs.
 
-## P0 — Contrôle indépendant des routes de revendication (5 décembre 2026)
+## P0 — Contrôle indépendant des routes de revendication (5 décembre 2026, historique)
+
 - `scripts/verify-live-routing.mjs --claim-routes UUID` contrôle l'API PostgreSQL directe et les trois domaines QMAPS, pour différencier des routes proxifiées actives d'une image API périmée retournant 404.
 - Regression : `src/test/verifyLiveRouting.test.ts`. Aucune preuve de livraison production : Coolify et Stripe requièrent authentification/accès vérifié, dernier contrôle public documenté signale API ancienne et Stripe 503.
 - Base inspectée : `617757b8c40fef369918dd8ee2cb71385fafe5cc`. Le SHA du nouveau commit doit être lu depuis `main`.

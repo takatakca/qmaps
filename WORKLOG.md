@@ -1,5 +1,7 @@
 2026-12-05 | Codex | codex/qmaps-owner-profile-receipt-session | done, 166 tests ciblés en recette | conserver le brouillon du même propriétaire après un refus de lecture de reçu | valider la CI sans renvoyer le PUT ni exposer le brouillon à un autre compte
 
+2026-12-05 | ChatGPT | codex/qmaps-production-verification-resume-20261205 → PR #275 | PR #275; recette admin/Stripe bloquée par accès | API 90e04de livrée, 44 contrôles live; Classic livré, compte marchand, isolation et édition persistante vérifiés; correctif de notification en CI | livrer et vérifier le clic Menu; autorisation du rôle QA admin et reconnexion Stripe nécessaires pour achever #17
+
 2026-12-05 | Codex | codex/qmaps-classic-clear-history | done, neuf contrôles ciblés réussis | remplacer la promesse d’effacement inopérante dans les paramètres Classic | conserver la route et vérifier les liens sans suppression ni changement de politique
 
 2026-12-05 | Codex | codex/qmaps-admin-claim-receipt-session | done, 156 tests ciblés en recette | garder le verrou de décision si le reçu est interrompu par un changement de session | valider la CI et relire seulement le reçu après confirmation du même administrateur
