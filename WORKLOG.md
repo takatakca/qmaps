@@ -1,3 +1,5 @@
+2026-12-05 | Codex | codex/qmaps-classic-clear-history | done, neuf contrôles ciblés réussis | remplacer la promesse d’effacement inopérante dans les paramètres Classic | conserver la route et vérifier les liens sans suppression ni changement de politique
+
 2026-12-05 | Codex | codex/qmaps-admin-claim-receipt-session | done, 156 tests ciblés en recette | garder le verrou de décision si le reçu est interrompu par un changement de session | valider la CI et relire seulement le reçu après confirmation du même administrateur
 
 2026-12-05 | Codex | codex/qmaps-autocomplete-category-stacking | done, Chromium rouge puis vert et 53 tests ciblés réussis | rendre le clic sur les suggestions du héros prioritaire sur les raccourcis de catégories | vérifier le clic normal après publication du web
