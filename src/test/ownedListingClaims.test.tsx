@@ -1143,6 +1143,84 @@ describe("deciding a claim in the QMAPS console", () => {
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const retryDecision = "Relire la décision";
 
+  it.each([
+    { code: 401, message: "Session expirée", next: "admin" },
+    { code: 401, message: "Session expirée", next: "guest" },
+    { code: 409, message: "Session modifiée", next: "client" },
+    { code: 409, message: "Session modifiée", next: "other admin" },
+    { code: 503, message: "File temporairement indisponible", next: "admin" },
+  ])("recovers an initial $code claim queue read ($next) without sending a decision", async ({ code, message, next }) => {
+    const admin = { ...viewer, roles: ["admin"] };
+    const client = { ...viewer, id: placeId };
+    const otherAdmin = { ...client, roles: ["admin"] };
+    const otherAccount = "?account=" + otherAdmin.id;
+    const otherQueue = api + "console/claims" + otherAccount;
+    const otherName = "Autre commerce de recette";
+    const closurePath = api + "console/closures" + account;
+    let current: typeof viewer | null = admin;
+    let firstQueue = true;
+    const request = vi.fn(async (url: string, options?: RequestInit) => {
+      expect(options?.method ?? "GET").toBe("GET");
+      if (url === api + "me") return current ? Response.json(current)
+        : Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (url === api + "console") return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" });
+      if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
+      if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
+      if (url === closurePath || url === api + "console/closures" + otherAccount) return Response.json([{
+        id: otherRequestId, user_id: placeId, status: "processing", requested_at: pendingRow.createdAt,
+      }]);
+      if (["console/listing-reports", "console/photo-reports"]
+        .some(route => url === api + route + account || url === api + route + otherAccount)) return Response.json([]);
+      if (url === otherQueue) return Response.json([{ ...pendingRow, placeName: otherName }]);
+      if (url === queuePath) {
+        if (!firstQueue) return Response.json([pendingRow]);
+        firstQueue = false;
+        return Response.json({ error: message }, { status: code });
+      }
+      throw new Error("Unexpected console claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/console");
+    const retry = code === 503 ? "Réessayer" : "Vérifier ma connexion";
+    await vi.waitFor(() => expect(button(retry)).toBeEnabled());
+    expect(button("Examiner la demande")).toBeUndefined();
+    expect(host).toHaveTextContent(message);
+    const closureInput = () => host.querySelector<HTMLInputElement>('[aria-label="Numéro de demande vérifié"]');
+    await vi.waitFor(() => expect(closureInput()).toBeInTheDocument());
+    const originalInput = closureInput()!;
+    await act(async () => {
+      originalInput.closest("details")!.open = true;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(originalInput, "demande de recette");
+      originalInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(originalInput).toHaveValue("demande de recette");
+    const offset = request.mock.calls.length;
+    if (next !== "admin") current = next === "guest" ? null : next === "client" ? client : otherAdmin;
+    await act(async () => button(retry)!.click());
+    if (next === "admin") {
+      await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
+      expect(host).toHaveTextContent(pendingRow.placeName);
+      expect(closureInput()).toBe(originalInput);
+      expect(closureInput()).toHaveValue("demande de recette");
+    } else if (next === "other admin") {
+      await vi.waitFor(() => expect(host).toHaveTextContent(otherName));
+      await vi.waitFor(() => expect(closureInput()).toHaveValue(""));
+      expect(closureInput()).not.toBe(originalInput);
+    } else {
+      await vi.waitFor(() => expect(host).toHaveTextContent(next === "guest" ? "Identifiant" : "Accès propriétaire requis."));
+      expect(host).not.toHaveTextContent("Demandes de gestion des fiches");
+      expect(closureInput()).toBeNull();
+    }
+    const retried = request.mock.calls.slice(offset).map(([url]) => url);
+    if (next === "other admin") {
+      expect(retried.filter(url => url === api + "me" || url.includes("/console/claims")))
+        .toEqual([api + "me", otherQueue]);
+    } else {
+      expect(retried).toEqual(code === 503 ? [queuePath] : next === "admin" ? [api + "me", queuePath] : [api + "me"]);
+    }
+    expect(request.mock.calls.every(([, options]) => (options?.method ?? "GET") === "GET")).toBe(true);
+  });
+
   async function openApproval(replies: {
     queue: () => Response | Promise<Response>;
     post: () => Response | Promise<Response>;
@@ -1172,6 +1250,24 @@ describe("deciding a claim in the QMAPS console", () => {
     return () => request.mock.calls.flatMap(([url, options]) =>
       url === queuePath || url === detailPath || options?.method === "POST" ? [[options?.method, url]] : []);
   }
+
+  it("does not replace an unresolved decision with the initial session recovery", async () => {
+    let attempted = false;
+    const requests = await openApproval({
+      queue: () => attempted ? Response.json({ error: "Session modifiée" }, { status: 409 }) : Response.json([pendingRow]),
+      post: () => {
+        attempted = true;
+        return Response.json({ error: "Réponse indisponible" }, { status: 503 });
+      },
+      detail: () => Response.json({ error: "Réponse indisponible" }, { status: 503 }),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Session modifiée"));
+    expect(button("Vérifier ma connexion")).toBeUndefined();
+    expect(button(retryDecision)).toBeEnabled();
+    expect(button(confirmLabel)).toBeUndefined();
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
+  });
 
   it.each([
     { decision: "approve" as const, flag: "decidedByViewer", value: false },

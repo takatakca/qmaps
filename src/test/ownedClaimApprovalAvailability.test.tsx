@@ -46,7 +46,9 @@ function checkbox() {
 
 async function examine() {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><ClaimQueue userId={admin} /></MemoryRouter>
+    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <ClaimQueue userId={admin} onVerifySession={async () => false} />
+    </MemoryRouter>
   </QueryClientProvider>));
   await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
   await act(async () => button("Examiner la demande")!.click());

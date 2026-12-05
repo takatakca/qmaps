@@ -368,7 +368,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   </section>;
 }
 
-export function ClaimQueue({ userId }: { userId: string }) {
+export function ClaimQueue({ userId, onVerifySession }: {
+  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
+}) {
   const query = useQuery({
     queryKey: [...ownedAdminQueryKey(userId), "claims"],
     queryFn: async ({ signal }) => {
@@ -389,10 +391,33 @@ export function ClaimQueue({ userId }: { userId: string }) {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
+  const [verifyingSession, setVerifyingSession] = useState(false);
+  const [sessionError, setSessionError] = useState(false);
   const deciding = useRef(false);
+  const sessionRead = useRef<AbortController | null>(null);
+  useEffect(() => () => sessionRead.current?.abort(), []);
   const locked = busy || query.fetchStatus !== "idle";
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
+  // Offer this recovery only before the queue has been read; do not interfere
+  // with the existing uncertainty lock once a decision might have been sent.
+  const verifySession = query.isLoadingError && needsSessionVerification(query.error);
+
+  async function recoverInitialQueue() {
+    if (!verifySession || locked || sessionRead.current) return;
+    const request = new AbortController();
+    sessionRead.current = request;
+    setVerifyingSession(true);
+    setSessionError(false);
+    try {
+      if (await onVerifySession(request.signal) && !request.signal.aborted) await query.refetch();
+    } catch {
+      if (!request.signal.aborted) setSessionError(true);
+    } finally {
+      sessionRead.current = null;
+      if (!request.signal.aborted) setVerifyingSession(false);
+    }
+  }
 
   function examine(id: string) {
     if (locked || query.isError || isUnresolved(id)) return;
@@ -489,7 +514,12 @@ export function ClaimQueue({ userId }: { userId: string }) {
     </div>)}
     {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
       <p role="alert">{query.error.message}</p>
-      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>
+      {sessionError && <p role="alert">Impossible de vérifier la session.</p>}
+      {verifySession ? (
+        <Button variant="outline" disabled={locked || verifyingSession} onClick={() => void recoverInitialQueue()}>
+          Vérifier ma connexion
+        </Button>
+      ) : <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>}
     </div> : query.data.length === 0 ? <p>Aucune demande en attente.</p> : <ul className="space-y-2">
       {query.data.map(claim => {
         const approvalAvailable = allowsApproval(claim);
