@@ -1,3 +1,5 @@
+2026-12-05 | ChatGPT | codex/qmaps-live-verification-20261205 → PR #265 | PR #265; production bloquée par authentification Coolify/Stripe | préparer Stripe Sandbox limité à une fiche privée; inscription, connexion, isolation et favori persistant vérifiés par HTTP en production puis favori et sessions retirés; corriger le rôle de lecture du reçu dans le test SQL sans élargir les droits | passer la CI, fusionner, livrer l’API actuelle, terminer les parcours navigateur/marchand/admin et le vrai webhook; preuves dans docs/qmaps-production-verification-2026-12-05.md
+
 2026-12-05 | Codex | codex/qmaps-native-release-guide | done, 16 contrôles de lancement et liens vérifiés | corriger le guide de mise en boutique qui renvoie à l’ancienne filière web | relier la recette native aux preuves existantes et séparer les gestes du titulaire
 
 2026-12-03 | Codex | codex/qmaps-classic-claim-submit-check | correctif et régressions | relire la demande Classic au clic d’envoi pour éviter le doublon d’un onglet ancien | préserver le brouillon si la lecture échoue et ne rien envoyer lors d’un changement de compte

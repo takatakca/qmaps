@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { resolveCheckoutReturnOrigin } from "../../supabase/functions/_shared/checkout-return-origin";
 import { stripePortalCustomerId } from "../../supabase/functions/_shared/stripe-portal-customer";
 import { stripeKeyMode, stripeModeMismatch } from "../../supabase/functions/_shared/stripe-key-mode";
+import * as stripeSandboxScope from "../../supabase/functions/_shared/stripe-sandbox-scope";
 
 type Handler = (request: Request) => Promise<Response>;
 type StripeRoute =
@@ -143,6 +144,7 @@ function loadHandler(
       if (specifier === "../_shared/checkout-return-origin.ts") return { resolveCheckoutReturnOrigin };
       if (specifier === "../_shared/stripe-portal-customer.ts") return { stripePortalCustomerId };
       if (specifier === "../_shared/stripe-key-mode.ts") return { stripeKeyMode, stripeModeMismatch };
+      if (specifier === "../_shared/stripe-sandbox-scope.ts") return stripeSandboxScope;
       throw new Error("Unexpected dependency " + specifier);
     },
   }, { filename: route + "/index.ts" });
@@ -1472,5 +1474,299 @@ describe("local Checkout to webhook handoff", () => {
       ["qmaps_apply_stripe_billing_event", receipt], ["qmaps_apply_stripe_billing_event", receipt],
     ]);
     expect([...stored.values()]).toEqual([receipt]);
+  });
+});
+
+const productionSandboxEnv = {
+  QMAPS_STRIPE_PRODUCTION_SANDBOX: "true",
+  QMAPS_STRIPE_PRODUCTION_SANDBOX_SCOPES: JSON.stringify([
+    { user_id: userId, business_id: businessId, origin: "https://qmaps.ca" },
+  ]),
+  QMAPS_STRIPE_SANDBOX_ONLY: "true",
+  STRIPE_SECRET_KEY: "rk_test_production_scope_fixture",
+};
+
+function productionSandboxSessionFixture(
+  route: "create-merchant-checkout-session" | "create-merchant-billing-portal-session",
+  options: { user?: string; owner?: string; active?: boolean; env?: Record<string, string> } = {},
+) {
+  const getUser = vi.fn().mockResolvedValue({ data: { user: { id: options.user ?? userId } }, error: null });
+  const stored = { user_id: userId, provider: "stripe", provider_customer_id: "cus_mock", provider_subscription_id: "sub_mock" };
+  const from = vi.fn((table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({
+    data: table === "businesses"
+      ? { id: businessId, owner_user_id: options.owner ?? userId, name: "Private Sandbox fixture", is_active: options.active ?? false }
+      : route === "create-merchant-billing-portal-session" ? stored : null,
+    error: null,
+  }) }) }) }));
+  const admin = reservationFixture();
+  let provider: Record<string, unknown> | undefined;
+  const create = vi.fn(async (payload: MockCheckoutParams) => {
+    provider = {
+      ...providerSession(payload, { id: "cs_test_scoped_fixture", url: "https://checkout.stripe.test/scoped" }),
+      livemode: false,
+      line_items: { has_more: false, data: payload.line_items.map(item => ({
+        quantity: item.quantity, price: { id: item.price, livemode: false },
+      })) },
+    };
+    return provider;
+  });
+  const retrieveSession = vi.fn(async () => provider);
+  const retrievePrice = vi.fn(async (id: string) => ({
+    id, livemode: false, active: true, type: "recurring", recurring: { interval: "month", usage_type: "licensed" },
+  }));
+  const retrieveSubscription = vi.fn().mockResolvedValue({ ...subscription(), livemode: false });
+  const portal = vi.fn().mockResolvedValue({ url: "https://billing.stripe.test/scoped", livemode: false });
+  const handler = loadHandler(route, { auth: { getUser }, from }, {
+    checkout: { sessions: { create, retrieve: retrieveSession } },
+    prices: { retrieve: retrievePrice }, subscriptions: { retrieve: retrieveSubscription },
+    billingPortal: { sessions: { create: portal } },
+  }, { ...productionSandboxEnv, ...options.env }, admin);
+  const send = (body: Record<string, unknown> = {}, origin: string | null = "https://qmaps.ca") => handler(new Request("https://qmaps.ca/functions/" + route, {
+    method: "POST", headers: {
+      Authorization: "Bearer local-scoped-fixture", "Content-Type": "application/json",
+      ...(origin === null ? {} : { Origin: origin }),
+    },
+    body: JSON.stringify({ business_id: businessId, plan: "pro", ...body }),
+  }));
+  return { send, from, getUser, admin, create, portal, retrievePrice, retrieveSession, retrieveSubscription };
+}
+
+describe.each([
+  "create-merchant-checkout-session", "create-merchant-billing-portal-session",
+] as const)("production Sandbox scope in %s", route => {
+  it("allows the exact private merchant/listing/origin tuple using only test objects", async () => {
+    const fixture = productionSandboxSessionFixture(route);
+    expect((await fixture.send()).status).toBe(200);
+    expect(route === "create-merchant-checkout-session" ? fixture.create : fixture.portal).toHaveBeenCalledOnce();
+    if (route === "create-merchant-checkout-session") {
+      expect(fixture.create).toHaveBeenCalledWith(expect.objectContaining({
+        success_url: "https://qmaps.ca/merchant/billing?checkout=success",
+        metadata: expect.objectContaining({ business_id: businessId, user_id: userId, qmaps_test_scope: "production-sandbox-v1" }),
+      }), idem);
+    } else {
+      expect(fixture.retrieveSubscription).toHaveBeenCalledExactlyOnceWith("sub_mock");
+      expect(fixture.portal).toHaveBeenCalledExactlyOnceWith({ customer: "cus_mock", return_url: "https://qmaps.ca/merchant/billing" });
+    }
+  });
+
+  it.each(["merchant", "listing"])("refuses another %s before any database or provider work", async changed => {
+    const otherId = "90000000-0000-4000-8000-000000000001";
+    const fixture = productionSandboxSessionFixture(route, changed === "merchant" ? { user: otherId } : {});
+    const reply = await fixture.send(changed === "listing" ? { business_id: otherId } : {});
+    expect(reply.status).toBe(403);
+    expect(await reply.json()).toEqual({ error: "sandbox_scope_forbidden" });
+    expect(fixture.from).not.toHaveBeenCalled();
+    expect(fixture.admin.rpc).not.toHaveBeenCalled();
+    expect(fixture.retrievePrice).not.toHaveBeenCalled();
+    expect(fixture.retrieveSubscription).not.toHaveBeenCalled();
+    expect(fixture.create).not.toHaveBeenCalled();
+    expect(fixture.portal).not.toHaveBeenCalled();
+  });
+
+  it.each([{ active: true }, { owner: "90000000-0000-4000-8000-000000000001" }])(
+    "refuses a public or transferred fixture before creating any provider session %#", async options => {
+      const fixture = productionSandboxSessionFixture(route, options);
+      expect((await fixture.send()).status).toBe(403);
+      expect(fixture.admin.rpc).not.toHaveBeenCalled();
+      expect(fixture.retrievePrice).not.toHaveBeenCalled();
+      expect(fixture.retrieveSubscription).not.toHaveBeenCalled();
+      expect(fixture.create).not.toHaveBeenCalled();
+      expect(fixture.portal).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([null, "https://www.qmaps.ca", "https://sandbox.qmaps.ca", "https://qmaps.ca.attacker.invalid"])(
+    "does not use a fallback or borrow another origin (%s)", async origin => {
+      const fixture = productionSandboxSessionFixture(route);
+      const reply = await fixture.send({}, origin);
+      expect(reply.status).toBe(400);
+      expect(await reply.json()).toEqual(expect.objectContaining({ error: "return_origin_not_allowed" }));
+      expect(fixture.admin.rpc).not.toHaveBeenCalled();
+      expect(fixture.retrievePrice).not.toHaveBeenCalled();
+      expect(fixture.retrieveSubscription).not.toHaveBeenCalled();
+      expect(fixture.create).not.toHaveBeenCalled();
+      expect(fixture.portal).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { QMAPS_STRIPE_SANDBOX_ONLY: "false" },
+    { QMAPS_STRIPE_PRODUCTION_SANDBOX: "false" },
+    { QMAPS_STRIPE_PRODUCTION_SANDBOX_SCOPES: "[]" },
+    { STRIPE_SECRET_KEY: "sk_live_local_fixture" },
+  ])("fails closed before authentication for unsafe configuration %#", async env => {
+    const fixture = productionSandboxSessionFixture(route, { env });
+    expect((await fixture.send()).status).toBe(503);
+    expect(fixture.getUser).not.toHaveBeenCalled();
+    expect(fixture.from).not.toHaveBeenCalled();
+    expect(fixture.admin.rpc).not.toHaveBeenCalled();
+    expect(fixture.create).not.toHaveBeenCalled();
+    expect(fixture.portal).not.toHaveBeenCalled();
+  });
+});
+
+describe("production Sandbox provider verification", () => {
+  it("does not reserve Checkout for a price that is not confirmed test mode", async () => {
+    const fixture = productionSandboxSessionFixture("create-merchant-checkout-session");
+    fixture.retrievePrice.mockResolvedValueOnce({
+      id: "price_test_pro", livemode: true, active: true, type: "recurring", recurring: { interval: "month", usage_type: "licensed" },
+    });
+    const reply = await fixture.send();
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toEqual({ error: "provider_mode_mismatch" });
+    expect(fixture.admin.rpc).not.toHaveBeenCalled();
+    expect(fixture.create).not.toHaveBeenCalled();
+  });
+
+  it("retains an uncertain reservation without attaching a non-test created Checkout", async () => {
+    const fixture = productionSandboxSessionFixture("create-merchant-checkout-session");
+    fixture.create.mockResolvedValueOnce({ id: "cs_wrong_mode", livemode: true });
+    const reply = await fixture.send();
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toEqual({ error: "provider_mode_mismatch" });
+    expect(fixture.admin.rpc.mock.calls.map(([name]) => name)).toEqual(["qmaps_claim_checkout_attempt"]);
+  });
+
+  it("does not return a Checkout whose fresh provider read changes mode", async () => {
+    const fixture = productionSandboxSessionFixture("create-merchant-checkout-session");
+    fixture.retrieveSession.mockResolvedValueOnce({ id: "cs_test_scoped_fixture", livemode: true });
+    const reply = await fixture.send();
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toEqual({ error: "provider_mode_mismatch" });
+  });
+
+  it.each([
+    { livemode: true },
+    { metadata: { ...subscription().metadata, business_id: "other" } },
+    { metadata: { ...subscription().metadata, user_id: "other" } },
+    { customer: "cus_other" },
+    { id: "sub_other" },
+  ])("refuses a portal whose current subscription does not match the test fixture %#", async change => {
+    const fixture = productionSandboxSessionFixture("create-merchant-billing-portal-session");
+    fixture.retrieveSubscription.mockResolvedValueOnce({ ...subscription(), livemode: false, ...change });
+    expect([403, 503]).toContain((await fixture.send()).status);
+    expect(fixture.portal).not.toHaveBeenCalled();
+  });
+});
+
+describe("production Sandbox webhook scope", () => {
+  const testSubscription = () => ({ ...subscription(), livemode: false });
+  const testCheckout = () => ({ ...checkoutSession, livemode: false });
+  const scopedWebhook = (failure?: "transaction") => {
+    const fixture = webhookFixture(failure, true, productionSandboxEnv);
+    fixture.retrieve.mockResolvedValue(testSubscription());
+    return fixture;
+  };
+
+  it("passes first delivery and replay through the atomic ownership guard, never the fast receipt lookup", async () => {
+    const fixture = scopedWebhook();
+    fixture.rpc.mockResolvedValueOnce({ data: true, error: null }).mockResolvedValueOnce({ data: false, error: null });
+    const first = await fixture.deliver("checkout.session.completed", testCheckout(), "evt_scoped", false);
+    const replay = await fixture.deliver("checkout.session.completed", testCheckout(), "evt_scoped", false);
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ received: true });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ received: true, duplicate: true });
+    expect(fixture.lookup).not.toHaveBeenCalled();
+    expect(fixture.retrieve).toHaveBeenCalledTimes(2);
+    expect(fixture.rpc.mock.calls).toEqual(Array.from({ length: 2 }, () => [
+      "qmaps_apply_stripe_sandbox_billing_event", expect.objectContaining({
+        p_business_id: businessId, p_user_id: userId, p_event_id: "evt_scoped",
+        p_metadata: expect.objectContaining({ qmaps_test_scope: "production-sandbox-v1" }),
+        p_subscription: expect.objectContaining({ status: "active", provider_subscription_id: "sub_mock" }),
+      }),
+    ]));
+  });
+
+  it.each([
+    "checkout.session.completed", "customer.subscription.created", "customer.subscription.updated",
+    "customer.subscription.deleted", "customer.subscription.paused", "customer.subscription.resumed",
+    "invoice.paid", "invoice.payment_succeeded", "invoice.payment_failed",
+  ])("rejects an out-of-scope %s even when an old receipt exists", async type => {
+    const fixture = scopedWebhook();
+    const metadata = { business_id: "90000000-0000-4000-8000-000000000001", user_id: userId, plan: "pro" };
+    const object = type.startsWith("invoice.")
+      ? { livemode: false, parent: { type: "subscription_details", subscription_details: { metadata } } }
+      : { ...testSubscription(), metadata };
+    const reply = await fixture.deliver(type, object, "evt_foreign", false);
+    expect(reply.status).toBe(403);
+    expect(await reply.json()).toEqual({ error: "sandbox_scope_forbidden" });
+    expect(fixture.lookup).not.toHaveBeenCalled();
+    expect(fixture.retrieve).not.toHaveBeenCalled();
+    expect(fixture.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { business_id: businessId, plan: "pro" },
+    { user_id: userId, plan: "pro" },
+    { business_id: businessId, user_id: "90000000-0000-4000-8000-000000000001", plan: "pro" },
+  ])("rejects an absent or different target before any receipt access %#", async metadata => {
+    const fixture = scopedWebhook();
+    expect((await fixture.deliver("checkout.session.completed", { livemode: false, metadata }, "evt_missing", false)).status).toBe(403);
+    expect(fixture.lookup).not.toHaveBeenCalled();
+    expect(fixture.retrieve).not.toHaveBeenCalled();
+    expect(fixture.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([true, undefined])("refuses signed events without confirmed test mode (%s)", async livemode => {
+    const fixture = scopedWebhook();
+    expect((await fixture.deliver("checkout.session.completed", testCheckout(), "evt_wrong_mode", livemode)).status).toBe(503);
+    expect(fixture.lookup).not.toHaveBeenCalled();
+    expect(fixture.retrieve).not.toHaveBeenCalled();
+    expect(fixture.rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects a live object inside a signed test event before any receipt or provider access", async () => {
+    const fixture = scopedWebhook();
+    const reply = await fixture.deliver("customer.subscription.updated", { ...testSubscription(), livemode: true }, "evt_object_mode", false);
+    expect(reply.status).toBe(503);
+    expect(fixture.lookup).not.toHaveBeenCalled();
+    expect(fixture.retrieve).not.toHaveBeenCalled();
+    expect(fixture.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([true, undefined])("rejects a fetched subscription without confirmed test mode (%s)", async livemode => {
+    const fixture = scopedWebhook();
+    fixture.retrieve.mockResolvedValueOnce({ ...subscription(), livemode });
+    const reply = await fixture.deliver("checkout.session.completed", testCheckout(), "evt_provider_mode", false);
+    expect(reply.status).toBe(503);
+    expect(await reply.json()).toEqual({ error: "provider_mode_mismatch" });
+    expect(fixture.lookup).not.toHaveBeenCalled();
+    expect(fixture.rpc).not.toHaveBeenCalled();
+  });
+
+  it("does not write when the fetched subscription belongs to a different merchant", async () => {
+    const fixture = scopedWebhook();
+    fixture.retrieve.mockResolvedValueOnce({ ...testSubscription(), metadata: { ...subscription().metadata, user_id: "other" } });
+    expect((await fixture.deliver("checkout.session.completed", testCheckout(), "evt_provider_owner", false)).status).toBe(500);
+    expect(fixture.rpc).not.toHaveBeenCalled();
+  });
+
+  it("does not acknowledge a duplicate if the atomic guard now rejects the fixture", async () => {
+    const fixture = scopedWebhook("transaction");
+    expect((await fixture.deliver("checkout.session.completed", testCheckout(), "evt_transferred", false)).status).toBe(500);
+    expect(fixture.lookup).not.toHaveBeenCalled();
+    expect(fixture.rpc).toHaveBeenCalledWith("qmaps_apply_stripe_sandbox_billing_event", expect.anything());
+  });
+
+  it("routes allowed invoice receipts through the same guard without changing entitlement", async () => {
+    const fixture = scopedWebhook();
+    const reply = await fixture.deliver("invoice.payment_succeeded", {
+      livemode: false, subscription_details: { metadata: subscription().metadata },
+      amount_due: 4900, amount_paid: 4900, currency: "cad",
+    }, "evt_scoped_invoice", false);
+    expect(reply.status).toBe(200);
+    expect(fixture.retrieve).not.toHaveBeenCalled();
+    expect(fixture.rpc).toHaveBeenCalledWith("qmaps_apply_stripe_sandbox_billing_event", expect.objectContaining({
+      p_business_id: businessId, p_user_id: userId, p_subscription: null,
+    }));
+  });
+
+  it("ignores unrelated event types without looking at receipts", async () => {
+    const fixture = scopedWebhook();
+    expect((await fixture.deliver("customer.created", { livemode: false }, "evt_unrelated", false)).status).toBe(200);
+    expect(fixture.lookup).not.toHaveBeenCalled();
+    expect(fixture.retrieve).not.toHaveBeenCalled();
+    expect(fixture.rpc).not.toHaveBeenCalled();
   });
 });

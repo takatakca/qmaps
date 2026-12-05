@@ -1,6 +1,16 @@
 # QMAPS — Production verification: Stripe
 
-_Last reviewed: 2026-04-26_
+## Current verification scope — 2026-12-05
+
+The owner's current issue #17 request is **Stripe Sandbox through the production
+application**. Follow [the scoped production Sandbox procedure](production-sandbox-verification.md)
+for this work. It uses dedicated private QA records and test payments.
+
+The checklist below is the historical April 2026 real-money procedure. It is
+retained for reference and does not authorize a real-card transaction for the
+current Sandbox verification.
+
+## Historical Live-mode checklist — 2026-04-26
 
 Step-by-step checklist for verifying Stripe in **Live** mode against the
 production QMAPS deployment. Pair with sections **2. Stripe checkout +

@@ -4,6 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import Stripe from "https://esm.sh/stripe@16.12.0?target=deno";
 import { resolveCheckoutReturnOrigin } from "../_shared/checkout-return-origin.ts";
 import { stripeKeyMode, stripeModeMismatch } from "../_shared/stripe-key-mode.ts";
+import { allowsSandboxBusiness, sandboxReturnOrigin, sandboxScopeFailure, stripeSandboxPolicy } from "../_shared/stripe-sandbox-scope.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -98,6 +99,13 @@ Deno.serve(async (req) => {
 
     const sandboxOnly = Deno.env.get("QMAPS_STRIPE_SANDBOX_ONLY") === "true";
     if (sandboxOnly && stripeKeyMode(stripeKey) !== "test") return stripeModeMismatch(corsHeaders);
+    const sandboxPolicy = stripeSandboxPolicy({
+      enabled: Deno.env.get("QMAPS_STRIPE_PRODUCTION_SANDBOX"),
+      scopes: Deno.env.get("QMAPS_STRIPE_PRODUCTION_SANDBOX_SCOPES"),
+      sandboxOnly, stripeKey,
+    });
+    if (sandboxPolicy.mode === "invalid") return sandboxScopeFailure(sandboxPolicy.error, corsHeaders);
+    const productionSandbox = sandboxPolicy.mode === "production";
 
     const authHeader = req.headers.get("Authorization");
     if (!authHeader?.startsWith("Bearer ")) {
@@ -144,11 +152,14 @@ Deno.serve(async (req) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    if (productionSandbox && !allowsSandboxBusiness(sandboxPolicy, userId, businessId)) {
+      return sandboxScopeFailure("sandbox_scope_forbidden", corsHeaders);
+    }
 
     // Verify ownership
     const { data: biz, error: bizErr } = await supabase
       .from("businesses")
-      .select("id, owner_user_id, name")
+      .select("id, owner_user_id, name, is_active")
       .eq("id", businessId)
       .maybeSingle();
     if (bizErr) throw new Error("Unable to verify business ownership");
@@ -158,8 +169,13 @@ Deno.serve(async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    if (productionSandbox && biz.is_active !== false) {
+      return sandboxScopeFailure("sandbox_scope_forbidden", corsHeaders);
+    }
 
-    const origin = resolveCheckoutReturnOrigin(
+    const origin = productionSandbox
+      ? sandboxReturnOrigin(sandboxPolicy, userId, businessId, req.headers.get("origin"))
+      : resolveCheckoutReturnOrigin(
       req.headers.get("origin"),
       Deno.env.get("QMAPS_ALLOWED_RETURN_ORIGINS"),
       sandboxOnly,
@@ -218,6 +234,10 @@ Deno.serve(async (req) => {
       const current = await stripe.subscriptions.retrieve(subscriptionId).catch(() => {
         throw new Error("Unable to verify the existing Stripe subscription");
       });
+      if (productionSandbox && current.livemode !== false) return stripeModeMismatch(corsHeaders);
+      if (productionSandbox && (current.metadata?.user_id !== userId || current.metadata?.business_id !== businessId)) {
+        return sandboxScopeFailure("sandbox_scope_forbidden", corsHeaders);
+      }
       const currentCustomer = typeof current.customer === "string" ? current.customer : current.customer.id;
       if (current.id !== subscriptionId || !currentCustomer || (storedCustomer && currentCustomer !== storedCustomer)) {
         throw new Error("Stripe subscription does not match the billing record");
@@ -238,6 +258,7 @@ Deno.serve(async (req) => {
     // Validate a configured price before reserving. A bad price must not leave
     // an indeterminate Checkout attempt blocking the listing after correction.
     const price = await stripe.prices.retrieve(priceId).catch(() => null);
+    if (productionSandbox && price && price.livemode !== false) return stripeModeMismatch(corsHeaders);
     // QMAPS always sends quantity 1, which Checkout does not accept for a
     // metered Price.
     if (!price || price.id !== priceId || !price.active || price.type !== "recurring" ||
@@ -283,6 +304,7 @@ Deno.serve(async (req) => {
     let session: Stripe.Checkout.Session | undefined;
     if (attempt.session_id) {
       session = await stripe.checkout.sessions.retrieve(attempt.session_id, { expand: ["line_items"] });
+      if (productionSandbox && session.livemode !== false) return stripeModeMismatch(corsHeaders);
       if (!safeSessionContext(session, attempt)) return checkoutPending();
     }
 
@@ -318,6 +340,7 @@ Deno.serve(async (req) => {
       const metadata = {
         business_id: businessId, user_id: userId, plan: attempt.plan,
         qmaps_checkout_attempt_id: attempt.attempt_id,
+        ...(productionSandbox ? { qmaps_test_scope: "production-sandbox-v1" } : {}),
       };
       const created = await stripe.checkout.sessions.create({
         mode: "subscription",
@@ -330,6 +353,7 @@ Deno.serve(async (req) => {
         metadata,
         subscription_data: { metadata },
       }, { idempotencyKey: `qmaps-checkout-v1:${attempt.attempt_id}` });
+      if (productionSandbox && created.livemode !== false) return stripeModeMismatch(corsHeaders);
       if (!created.id) throw new Error("Missing Checkout session ID");
       await attach(attempt, created.id);
       attempt = { ...attempt, session_id: created.id };
@@ -339,6 +363,9 @@ Deno.serve(async (req) => {
     // read confirms the provider session is still open and for this exact price.
     session ??= await stripe.checkout.sessions.retrieve(attempt.session_id!, { expand: ["line_items"] });
     const item = session.line_items?.data?.[0];
+    if (productionSandbox && (session.livemode !== false || (item?.price && item.price.livemode !== false))) {
+      return stripeModeMismatch(corsHeaders);
+    }
     if (!safeSessionContext(session, attempt) || session.status !== "open" ||
         session.expires_at <= Math.floor(Date.now() / 1000) || !session.url?.startsWith("https://") ||
         session.line_items?.has_more !== false || session.line_items?.data?.length !== 1 ||
