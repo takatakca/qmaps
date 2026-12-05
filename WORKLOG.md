@@ -1,3 +1,5 @@
+2026-12-05 | Codex | codex/qmaps-merchant-post-retry-session | done, 193 tests ciblés en recette | préserver la référence d’une actualité si son renvoi est refusé pour la session | valider la CI et vérifier le reçu après confirmation du même compte, sans renvoi automatique
+
 2026-12-05 | Codex | codex/qmaps-owner-profile-receipt-session | done, 166 tests ciblés en recette | conserver le brouillon du même propriétaire après un refus de lecture de reçu | valider la CI sans renvoyer le PUT ni exposer le brouillon à un autre compte
 
 2026-12-05 | ChatGPT | codex/qmaps-production-receipts-20261205 → issue #17; PR #275 fusionnée | blocked: autorisation admin QA et connexion Stripe | API 90e04de livrée, 44 contrôles live; parcours client et marchand Classic, isolation, édition persistante et correctif Menu 1758 vérifiés; sessions QA fermées, reçus conservés | autoriser le rôle admin temporaire et connecter le Sandbox pour terminer revendication/approbation/gestion et Checkout/webhook authentiques, puis nettoyer les seules données QA

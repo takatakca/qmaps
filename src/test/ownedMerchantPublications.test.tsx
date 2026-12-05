@@ -42,10 +42,11 @@ afterEach(() => {
 });
 
 async function open(publish: (draft: Submission) => Response | Promise<Response>, account = owner, selected = place,
-  readPosts: (id: string) => Response | Promise<Response> = () => Response.json([])) {
+  readPosts: (id: string) => Response | Promise<Response> = () => Response.json([]),
+  readAccount: () => Response | Promise<Response> = () => Response.json(account)) {
   const send = vi.fn(publish);
   const request = vi.fn(async (url: string, options: RequestInit) => {
-    if (url === api + "me") return Response.json(account);
+    if (url === api + "me") return readAccount();
     if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === api + "me/places?account=" + account.id) return Response.json([place, otherPlace]);
     if (url.endsWith("/guest-settings")) return Response.json({ waitlist: false });
@@ -65,7 +66,7 @@ async function open(publish: (draft: Submission) => Response | Promise<Response>
   await vi.waitFor(() => expect(host).toHaveTextContent("Nouvelle actualité"));
   const title = host.querySelector<HTMLInputElement>("#post-title")!;
   const body = host.querySelector<HTMLTextAreaElement>("#post-body")!;
-  const form = title.form!;
+  const form = title?.form ?? button("Vérifier ma connexion")!.form!;
   const submit = () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   return { send, title, body, form, submit, request };
 }
@@ -312,6 +313,131 @@ describe("publishing from the native merchant workspace", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
     expect(editor.send.mock.calls).toEqual([[fullDraft], [editor.send.mock.calls[0][0]]]);
   });
+
+  it.each([[401, "Session requise"], [409, "Session modifiée"]] as const)(
+    "conserve la référence du premier envoi quand la reprise manuelle reçoit %i",
+    async (status, error) => {
+      let sends = 0;
+      const read = vi.fn((_id: string) => Response.json([]));
+      const editor = await open(() => ++sends === 1
+        ? Response.json({ error: "Réponse temporairement indisponible" }, { status: 503 })
+        : Response.json({ error }, { status }), owner, place, read);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith(place.id));
+      editor.title.value = draft.title;
+      editor.body.value = draft.body;
+      await act(async () => { editor.submit(); });
+      await vi.waitFor(() => expect(button("Reprendre le brouillon")).toBeEnabled());
+      await click("Reprendre le brouillon");
+      await act(async () => { editor.submit(); });
+
+      expect(editor.send.mock.calls).toEqual([[fullDraft], [editor.send.mock.calls[0][0]]]);
+      expect(read.mock.calls).toEqual([[place.id], [place.id]]);
+      expect(host).not.toHaveTextContent("Actualité publiée");
+      expect(button("Vérifier ma connexion")).toBeEnabled();
+      expect(button("Publier")).not.toBeDefined();
+      await act(async () => { editor.submit(); });
+      expect(editor.send).toHaveBeenCalledTimes(2);
+
+      restart();
+      const other = await open(accepted, otherOwner, place, read);
+      expect(button("Vérifier ma connexion")).not.toBeDefined();
+      expect(other.title.value).toBe("");
+      expect(other.send).not.toHaveBeenCalled();
+      restart();
+
+      let receiptVisible = false;
+      const { requestId } = editor.send.mock.calls[0][0];
+      const receipt = vi.fn((_id: string) => Response.json(receiptVisible ? [{ id: requestId, ...draft }] : []));
+      const recovered = await open(accepted, owner, place, receipt);
+      await vi.waitFor(() => expect(receipt).toHaveBeenCalledExactlyOnceWith(place.id));
+      expect(button("Vérifier ma connexion")).toBeEnabled();
+      expect(host.querySelector("#post-title")).toBeNull();
+      receiptVisible = true;
+      const before = recovered.request.mock.calls.length;
+      await click("Vérifier ma connexion");
+      await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
+      expect(recovered.request.mock.calls.slice(before).map(([url]) => url)).toEqual([
+        api + "me", api + "places/" + place.id + "/posts",
+      ]);
+      expect(host.querySelector<HTMLInputElement>("#post-title")!.value).toBe("");
+      expect(recovered.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("n’autorise une nouvelle reprise de la même référence qu’après le même compte et une relecture valide", async () => {
+    let sends = 0;
+    let session = () => Response.json(owner);
+    let postRead = () => Response.json([]);
+    const editor = await open(({ requestId, title }) => {
+      if (++sends === 1) return Response.json({ error: "Indisponible" }, { status: 503 });
+      if (sends === 2) return Response.json({ error: "Session modifiée" }, { status: 409 });
+      return Response.json({ id: requestId, title }, { status: 201 });
+    }, owner, place, () => postRead(), () => session());
+    editor.title.value = "Autre brouillon enregistré";
+    editor.body.value = "Conserver aussi mon autre texte enregistré.";
+    await click("Enregistrer le brouillon");
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await act(async () => { editor.submit(); });
+    await click("Reprendre le brouillon");
+    await act(async () => { editor.submit(); });
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+
+    let before = editor.request.mock.calls.length;
+    session = () => Response.json(otherOwner);
+    await click("Vérifier ma connexion");
+    expect(host).toHaveTextContent("Le compte a changé");
+    expect(host.querySelector("#post-title")).toBeNull();
+    session = () => Response.json({ error: "Indisponible" }, { status: 503 });
+    await click("Vérifier ma connexion");
+    expect(host).toHaveTextContent("Connexion non confirmée");
+    expect(editor.request.mock.calls.slice(before).map(([url]) => url)).toEqual([api + "me", api + "me"]);
+    expect(editor.send).toHaveBeenCalledTimes(2);
+
+    session = () => Response.json(owner);
+    postRead = () => Response.json({ error: "Indisponible" }, { status: 503 });
+    await click("Vérifier ma connexion");
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    expect(button("Reprendre le brouillon")).not.toBeDefined();
+    expect(editor.send).toHaveBeenCalledTimes(2);
+
+    const postsPath = api + "places/" + place.id + "/posts";
+    before = editor.request.mock.calls.length;
+    postRead = () => Response.json([]);
+    await click("Vérifier ma connexion");
+    expect(editor.request.mock.calls.slice(before).map(([url]) => url)).toEqual([api + "me", postsPath]);
+    expect(button("Publier")).toBeDisabled();
+    expect(host.querySelector<HTMLInputElement>("#post-title")!.value).toBe(draft.title);
+    expect(host.querySelector<HTMLTextAreaElement>("#post-body")!.value).toBe(draft.body);
+    await click("Reprendre le brouillon");
+    expect(editor.send).toHaveBeenCalledTimes(2);
+    await act(async () => { editor.submit(); });
+    expect(editor.send.mock.calls).toEqual([[fullDraft], [editor.send.mock.calls[0][0]], [editor.send.mock.calls[0][0]]]);
+    expect(host).toHaveTextContent("Actualité publiée");
+  });
+
+  it.each([[401, "Session requise"], [409, "Session modifiée"], [409, "Référence déjà utilisée pour une autre publication"]] as const)(
+    "laisse les refus définitifs hors du verrou de reprise de session (%i %s)",
+    async (status, error) => {
+      let sends = 0;
+      const conflict = error.startsWith("Référence");
+      const editor = await open(() => conflict && ++sends === 1
+        ? Response.json({ error: "Indisponible" }, { status: 503 })
+        : Response.json({ error }, { status }));
+      editor.title.value = draft.title;
+      editor.body.value = draft.body;
+      await act(async () => { editor.submit(); });
+      if (conflict) {
+        await click("Reprendre le brouillon");
+        await act(async () => { editor.submit(); });
+      }
+      expect(host).toHaveTextContent(error);
+      expect(button("Vérifier ma connexion")).not.toBeDefined();
+      expect(button("Publier")).toBeEnabled();
+      expect(editor.title.value).toBe(draft.title);
+      expect(editor.send).toHaveBeenCalledTimes(conflict ? 2 : 1);
+    },
+  );
 
   it("conserve l’incertitude et sa saisie seulement sur la même fiche et le même compte après rechargement", async () => {
     let readBlocked = false;
