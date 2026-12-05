@@ -1225,9 +1225,10 @@ describe("deciding a claim in the QMAPS console", () => {
     queue: () => Response | Promise<Response>;
     post: () => Response | Promise<Response>;
     detail?: () => Response | Promise<Response>;
+    identity?: () => Response;
   }, decision: "approve" | "reject" = "approve") {
     const request = vi.fn(async (url: string, options?: RequestInit) => {
-      if (url === api + "me") return Response.json({ ...viewer, roles: ["admin"] });
+      if (url === api + "me") return replies.identity?.() ?? Response.json({ ...viewer, roles: ["admin"] });
       if (url === api + "console") return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" });
       if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
       if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
@@ -1267,6 +1268,89 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(button(retryDecision)).toBeEnabled();
     expect(button(confirmLabel)).toBeUndefined();
     expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
+  });
+
+  it.each([
+    { code: 401, message: "Session expirée", sameAdmin: true, identityOutage: true },
+    { code: 409, message: "Session modifiée", sameAdmin: true, identityOutage: false },
+    { code: 409, message: "Session modifiée", sameAdmin: false, identityOutage: false },
+  ])("holds the uncertain decision when its receipt returns $code (same admin: $sameAdmin)", async ({ code, message, sameAdmin, identityOutage }) => {
+    const admin = { ...viewer, roles: ["admin"] };
+    const other = { ...viewer, id: placeId };
+    let identities = 0;
+    let receiptReads = 0;
+    let pending = true;
+    const requests = await openApproval({
+      identity: () => {
+        identities++;
+        if (identities === 2 && identityOutage) return Response.json({ error: "Lecture indisponible" }, { status: 503 });
+        return Response.json(identities === 1 || sameAdmin ? admin : other);
+      },
+      queue: () => Response.json(pending ? [pendingRow] : []),
+      post: () => Response.json({ error: "Réponse perdue" }, { status: 503 }),
+      detail: () => {
+        if (++receiptReads === 1) return Response.json({ error: message }, { status: code });
+        // Even after the right account returns, a stale pending receipt is not a refusal.
+        if (code === 401 && receiptReads === 2) {
+          return Response.json({ ...approvedDetail, status: "pending", decidedByViewer: false, attributionConfirmed: false });
+        }
+        pending = false;
+        return Response.json(approvedDetail);
+      },
+    });
+    await act(async () => button(confirmLabel)!.click());
+    const recovery = () => button("Vérifier ma connexion");
+    await vi.waitFor(() => expect(recovery()).toBeEnabled());
+    const lost = [["GET", queuePath], ["POST", approvePath], ["GET", detailPath]];
+    expect(host).toHaveTextContent(unconfirmed);
+    expect(button(confirmLabel)).toBeUndefined();
+    expect(button("Examiner la demande")).toBeUndefined();
+    expect(host).not.toHaveTextContent(pendingRow.placeName);
+    expect(requests()).toEqual(lost);
+    expect(identities).toBe(1);
+    await act(async () => cache.refetchQueries({ queryKey: ["qmaps-admin", viewer.id, "claims"], type: "active" }));
+    expect(requests()).toEqual(lost);
+
+    if (identityOutage) {
+      await act(async () => recovery()!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier la session."));
+      expect(recovery()).toBeEnabled();
+      expect(button("Examiner la demande")).toBeUndefined();
+      expect(requests()).toEqual(lost);
+    }
+    await act(async () => recovery()!.click());
+    expect(identities).toBe(identityOutage ? 3 : 2);
+    if (!sameAdmin) {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Accès propriétaire requis."));
+      expect(host).not.toHaveTextContent("Demandes de gestion des fiches");
+      expect(requests()).toEqual(lost);
+      return;
+    }
+    const recovered = [...lost, ["GET", detailPath], ["GET", queuePath]];
+    if (code === 401) {
+      await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+      expect(button(confirmLabel)).toBeUndefined();
+      expect(button("Examiner la demande")).toBeDisabled();
+      expect(requests()).toEqual(recovered);
+      await act(async () => button(retryDecision)!.click());
+      recovered.push(["GET", detailPath], ["GET", queuePath]);
+    }
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+    expect(requests()).toEqual(recovered);
+  });
+
+  it("does not treat a non-session 409 on the receipt as a change of administrator", async () => {
+    const requests = await openApproval({
+      queue: () => Response.json([pendingRow]),
+      post: () => Response.json({ error: "Réponse perdue" }, { status: 503 }),
+      detail: () => Response.json({ error: "La demande n’est plus disponible" }, { status: 409 }),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(requests()).toEqual([
+      ["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath],
+    ]));
+    expect(host).toHaveTextContent(unconfirmed);
+    expect(button("Vérifier ma connexion")).toBeUndefined();
   });
 
   it.each([
