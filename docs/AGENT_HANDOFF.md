@@ -1,3 +1,9 @@
+## Vérification externe prête — 5 décembre 2026
+- Nouvelle GitHub Action `.github/workflows/qmaps-production-readonly.yml` (déclenchement manuel uniquement) : API SHA, vérification routes live, pagination, domaines, comptes QA facultatifs via secrets.
+- Dernière livraison de source avant cette action : `c8d536d891175d986ae3317b09f03328cc29d067`. Suivi P0 [issue #266](https://github.com/takatakca/qmaps/issues/266).
+- Aucune publication ou paiement effectué ici ; API 404 et Stripe 503 sur la dernière observation live. Accès au véritable Coolify et au Sandbox Stripe nécessaire.
+- **Prochaine action exacte :** confirmer la CI du SHA de cette action; via un runner avec egress exécuter la vérification publique avec SHA servi, puis déployer l'API dans le bon Compose après contrôle backup/migrations, relancer le workflow; terminer recettes authentifiées et Sandbox avec reçus fournisseurs.
+
 ## P0 — Contrôle indépendant des routes de revendication (5 décembre 2026)
 - `scripts/verify-live-routing.mjs --claim-routes UUID` contrôle l'API PostgreSQL directe et les trois domaines QMAPS, pour différencier des routes proxifiées actives d'une image API périmée retournant 404.
 - Regression : `src/test/verifyLiveRouting.test.ts`. Aucune preuve de livraison production : Coolify et Stripe requièrent authentification/accès vérifié, dernier contrôle public documenté signale API ancienne et Stripe 503.

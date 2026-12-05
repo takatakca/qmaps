@@ -1,3 +1,8 @@
+## Action P0 du 5 décembre 2026
+- [ ] [Issue #266](https://github.com/takatakca/qmaps/issues/266) — livrer la version API courante puis vérifier les routes GET 401 au lieu de 404 et les vrais reçus Stripe Sandbox.
+- [x] Code : contrôle de revendication direct et via proxies; nouvelle Action GitHub de vérification publique/authentifiée en lecture seule, déclenchement manuel sans secrets de prod obligatoires.
+- [ ] Preuve externe et accès : Coolify QMAPS et compte Stripe Sandbox doivent autoriser le déploiement et les paiements de test; rien n'est déclaré LIVE avant contrôle.
+
 ## P0 — Contrôle indépendant des routes de revendication (5 décembre 2026)
 - `scripts/verify-live-routing.mjs --claim-routes UUID` contrôle l'API PostgreSQL directe et les trois domaines QMAPS, pour différencier des routes proxifiées actives d'une image API périmée retournant 404.
 - Regression : `src/test/verifyLiveRouting.test.ts`. Aucune preuve de livraison production : Coolify et Stripe requièrent authentification/accès vérifié, dernier contrôle public documenté signale API ancienne et Stripe 503.

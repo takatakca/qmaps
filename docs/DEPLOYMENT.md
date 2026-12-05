@@ -1,5 +1,13 @@
 # QMAPS — Déploiement
 
+## Evidence externe via GitHub Actions — 5 décembre 2026
+- Workflow manuel **`QMAPS production read-only verification`** : prend le SHA **réellement déployé** de l'API et l'UUID d'une fiche publique connue. GitHub exécute les contrôles depuis son propre runner, pour différencier une erreur DNS du runtime de chat de la disponibilité réelle QMAPS. Aucun accès serveur n'est accordé.
+- Le contrôle exige état PostgreSQL JSON, 16 refus `401` sur les routes de revendication, deux pages d'annuaire et SHA API stable sur les quatre origines.
+- Option `client`, `merchant`, `admin` : recette authentifiée **en lecture métier uniquement** avec comptes `qa-` fournis via GitHub Secrets, sans afficher leurs identifiants. Le script ouvre/ferme les sessions, mais ne déclenche ni réclamation, ni décision, ni Stripe.
+- **Ne pas traiter cette vérification comme un déploiement**. Après exécution, consigner run, SHA et résultats dans [issue #266](https://github.com/takatakca/qmaps/issues/266). Le dernier contrôle réel documenté indiquait 404/503 et nécessite l'accès Coolify et Stripe autorisés.
+
+
+
 ## Procédure actuelle — Coolify
 
 Le site web et l’API PostgreSQL sont deux ressources distinctes. Utiliser l’hébergement QMAPS existant et le [suivi de lancement #17](https://github.com/takatakca/qmaps/issues/17) pour la dernière preuve de production. Une CI réussie, le manifeste du site et une réponse de santé API ne prouvent pas la même chose.
