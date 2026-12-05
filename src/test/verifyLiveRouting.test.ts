@@ -133,24 +133,29 @@ describe("QMAPS live routing smoke", () => {
     expect(results.filter(result => result.error)).toHaveLength(2);
   });
 
-  describe("opt-in claim routes on the public domains", () => {
+  describe("opt-in claim routes on public domains and the direct API", () => {
     const place = "b1230000-0000-4000-a000-000000000001";
 
-    it("checks four protected routes on each public domain without a session or mutation", async () => {
+    it("checks four protected routes on every QMAPS origin without a session or mutation", async () => {
       const request = vi.fn(async (_url: string, options: RequestInit) => {
         expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
         expect(new Headers(options.headers).has("Authorization")).toBe(false);
         expect(new Headers(options.headers).has("Cookie")).toBe(false);
         return Response.json({ error: "Connexion requise" }, { status: 401 });
       });
-      const expected = ["https://qmaps.ca", "https://www.qmaps.ca"].flatMap(origin => [
+      const expected = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"].flatMap(origin => [
         `${origin}/api/v1/browser/places/${place}/claim`,
         `${origin}/api/v1/browser/places/${place}/profile`,
         `${origin}/api/v1/browser/console/claims`,
         `${origin}/api/v1/browser/me/claims`,
+      ]).concat([
+        `https://api.qmaps.ca/v1/places/${place}/claim`,
+        `https://api.qmaps.ca/v1/places/${place}/profile`,
+        "https://api.qmaps.ca/v1/console/claims",
+        "https://api.qmaps.ca/v1/me/claims",
       ]);
       expect(await verifyClaimRouting(place, request)).toEqual(expected.map(url => ({ url, error: null })));
-      expect(request).toHaveBeenCalledTimes(8);
+      expect(request).toHaveBeenCalledTimes(16);
     });
 
     it("reports missing routes instead of treating them as successful guest protection", async () => {
@@ -158,8 +163,8 @@ describe("QMAPS live routing smoke", () => {
         ? Response.json({ error: "Introuvable" }, { status: 404 }) : apiResponse(url));
       const results = await verifyClaimRouting(place, request);
       expect(results.filter(row => row.error).map(row => row.error))
-        .toEqual([expect.stringContaining("HTTP 404"), expect.stringContaining("HTTP 404")]);
-      expect(request).toHaveBeenCalledTimes(8);
+        .toEqual(Array(4).fill(expect.stringContaining("HTTP 404")));
+      expect(request).toHaveBeenCalledTimes(16);
     });
 
     it("fails closed if the claimant's own history is missing behind one domain despite a matching release", async () => {
@@ -172,6 +177,21 @@ describe("QMAPS live routing smoke", () => {
       expect((await verifyClaimRouting(place, request)).filter(result => result.error)).toEqual([
         { url: missing, error: expect.stringContaining("HTTP 404") },
       ]);
+    });
+
+    it("fails when the direct API still serves an old image without claim/manage routes", async () => {
+      const request = vi.fn(async (url: string) => url.startsWith("https://api.qmaps.ca/v1/")
+        ? Response.json({ error: "Introuvable" }, { status: 404 })
+        : apiResponse(url));
+      const results = await verifyClaimRouting(place, request);
+      expect(results).toHaveLength(16);
+      expect(results.filter(row => row.error).map(row => row.url)).toEqual([
+        `https://api.qmaps.ca/v1/places/${place}/claim`,
+        `https://api.qmaps.ca/v1/places/${place}/profile`,
+        "https://api.qmaps.ca/v1/console/claims",
+        "https://api.qmaps.ca/v1/me/claims",
+      ]);
+      expect(results.slice(0, 12).every(row => row.error === null)).toBe(true);
     });
 
     it("rejects an invalid listing identifier before sending any request", async () => {
@@ -211,7 +231,7 @@ describe("QMAPS live routing smoke", () => {
       expect(paths.slice(0, 4).every(path => path.endsWith("/release"))).toBe(true);
       expect(paths.slice(4, -4).every(path => !path.endsWith("/release"))).toBe(true);
       expect(paths.slice(-4)).toEqual(paths.slice(0, 4));
-      expect(paths).toHaveLength(29);
+      expect(paths).toHaveLength(37);
       expect(results.filter(result => result.error)).toEqual([]);
       expect(results.filter(result => result.phase === "avant les contrôles")).toHaveLength(4);
       expect(results.filter(result => result.phase === "après les contrôles")).toHaveLength(4);

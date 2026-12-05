@@ -5,6 +5,22 @@ implementation and isolated CI. The owner requested the current claim/manage
 API, logged-in production journeys, and an authentic Stripe Sandbox Checkout
 plus webhook through the production application.
 
+## Additional source-only verification — 5 December 2026
+
+The read-only `--claim-routes UUID` gate now probes the direct API
+`https://api.qmaps.ca/v1/` and the browser APIs behind all three QMAPS
+website domains. A protected 401 from a proxy cannot hide a 404 on the direct
+API. The regression test recreates that old direct API condition.
+
+```sh
+node scripts/verify-live-routing.mjs --api-sha "$QMAPS_APPROVED_API_SHA" --claim-routes "$QMAPS_PUBLIC_LISTING_ID" --directory-pages
+```
+
+No authenticated request or mutation occurs. The expected full SHA must match
+on all four origins before and after. **Source validation is not deployment.**
+Last documented production claim routes returned 404 and billing returned 503.
+The current session lacks access to the Coolify runtime and Stripe account.
+
 ## Live observations
 
 At 06:41 UTC (01:41 Montréal/New York), the repository's read-only routing check

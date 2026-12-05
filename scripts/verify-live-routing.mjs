@@ -106,10 +106,19 @@ function requireListingId(placeId) {
 // A protected route is not an authenticated claim, edit, or moderation receipt.
 export async function verifyClaimRouting(placeId, request = fetch) {
   requireListingId(placeId);
-  const place = "/api/v1/browser/places/" + placeId;
-  const paths = [place + "/claim", place + "/profile", "/api/v1/browser/console/claims", "/api/v1/browser/me/claims"];
-  return Promise.all(publicOrigins.flatMap(origin => paths.map(async path => {
-    const url = origin + path;
+  // All checks are anonymous, read-only and must be protected by QMAPS itself.
+  // Verify the independently deployed API as well as the public proxies.
+  // A successful proxy check must not hide an outdated API returning 404.
+  const targets = origins.map(origin => ({ origin, prefix: "/api/v1/browser" }))
+    .concat({ origin: "https://api.qmaps.ca", prefix: "/v1" });
+  const protectedPaths = [
+    "/places/" + placeId + "/claim",
+    "/places/" + placeId + "/profile",
+    "/console/claims",
+    "/me/claims",
+  ];
+  return Promise.all(targets.flatMap(({ origin, prefix }) => protectedPaths.map(async path => {
+    const url = origin + prefix + path;
     return { url, error: await verify(url, { status: 401, matches: needsSession }, request) };
   })));
 }

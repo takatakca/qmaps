@@ -1,3 +1,9 @@
+## P0 — Contrôle indépendant des routes de revendication (5 décembre 2026)
+- `scripts/verify-live-routing.mjs --claim-routes UUID` contrôle l'API PostgreSQL directe et les trois domaines QMAPS, pour différencier des routes proxifiées actives d'une image API périmée retournant 404.
+- Regression : `src/test/verifyLiveRouting.test.ts`. Aucune preuve de livraison production : Coolify et Stripe requièrent authentification/accès vérifié, dernier contrôle public documenté signale API ancienne et Stripe 503.
+- Base inspectée : `617757b8c40fef369918dd8ee2cb71385fafe5cc`. Le SHA du nouveau commit doit être lu depuis `main`.
+- Prochaine action : vérifier CI, déployer l'API QMAPS autorisée après sauvegarde et état des migrations, lancer les contrôles SHA + 16 routes, puis recettes authentifiées et vrai webhook Stripe Sandbox.
+
 > **Note du 2026-11-26 — Taktak** : Domaine hérité de l'ancienne version Lovable — la production est qmaps.ca depuis le rebuild ; adresses officielles en @qmaps.ca.
 
 # QMAPS — File de tâches priorisée
