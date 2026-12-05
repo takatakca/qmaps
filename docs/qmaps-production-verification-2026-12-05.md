@@ -3,7 +3,8 @@
 Signed: ChatGPT. This record separates actual production observations from
 implementation and isolated CI. The owner requested the current claim/manage
 API, logged-in production journeys, and an authentic Stripe Sandbox Checkout
-plus webhook through the production application.
+plus webhook through the production application at the time of these
+observations. Follow the current acceptance scope below for any new checks.
 
 ## Latest production receipts — web, API and Classic checkpoints
 
@@ -39,7 +40,7 @@ After those manifest receipts, the coordinating agent reloaded the real merchant
 
 The original description was then restored with a save confirmation. A fresh navigation to `/merchant?tab=edit` read the exact baseline value. Final normal browser logout returned the login form; revisiting the protected merchant destination remained at sign-in. These UI and hosting facts were observed and reported by the coordinating agent; their exact later timestamps and screenshot attachment references were not supplied to this record.
 
-The two Classic probe sessions had already returned `204` for local-scope logout at **23:09:34.743 UTC**, with `session_retained=false`. The independent client browser logout is also verified. **All QA sessions opened by this verification are now closed.** Two Classic accounts and one private fixture remain for the pending Sandbox sequence; the two independent QA accounts from the earlier run also remain. This is session cleanup, not deletion of the retained QA state.
+The two Classic probe sessions had already returned `204` for local-scope logout at **23:09:34.743 UTC**, with `session_retained=false`. The independent client browser logout is also verified. **All QA sessions opened by this verification are now closed.** At that checkpoint, two Classic accounts and one private fixture were retained for the Sandbox sequence then planned. The two independent QA accounts from the earlier run also remained. This is session cleanup, not deletion of the retained QA state. Those production fixtures are not part of the staging recipe below.
 
 These Classic owner and footer receipts do not complete the independent API claim/administrator-approval/owner-management workflow, which still requires an authorized QA administrator. Stripe provider configuration and authentic Sandbox Checkout/webhook delivery also remain outstanding.
 
@@ -156,10 +157,10 @@ or database migration was performed without that access.
 ## Stripe implementation and initial validation
 
 The default isolated Sandbox policy rejects production return origins. The
-scoped production mode is documented in
-[production-sandbox-verification.md](production-sandbox-verification.md).
-It requires a test key and exact QA merchant/listing/origin tuples. Checkout
-and portal verify private ownership, while the webhook uses a transactional
+[earlier scoped production design](production-sandbox-verification.md) is
+retained as implementation history, not a procedure for the current checks.
+That mode was designed to require a test key and exact QA merchant/listing/origin
+tuples. Checkout and portal verify private ownership, while the webhook uses a transactional
 service-only wrapper that rechecks ownership and private state for first
 delivery and replay. Default billing behavior remains unchanged when the mode
 is absent.
@@ -188,8 +189,9 @@ the exact 90e04 workflow receipts are linked above.
 
 The public claim/manage API is deployed and its routes verified. PR #275 is deployed and its actual footer interaction is verified. The full logged-in-role and Stripe Sandbox acceptance items remain open.
 
-1. Obtain or explicitly authorize the dedicated QA administrator needed for the prepared claim/approval/owner-management sequence. Verify a real password-authenticated admin session, exact fixture submission and approval, persisted owner editing, isolation, and removal of only the temporary fixture/role. The latest independent census has no administrator; the 18-check preflight deliberately made no privilege change.
-2. Authenticate to the actual QMAPS Stripe Sandbox and supply its coherent test configuration to the existing Classic runtime. Use the exact Classic user/business tuple already created and verified; recheck ownership and private state before enabling scoped Sandbox flags. Complete canonical Checkout and correlate authentic signed delivery, unique receipt, subscription/UI state, replay and cancellation. The independent `/compte` identities are not Classic Auth identities.
-3. Remove the exact retained QA state and scoped configuration after recording the relevant provider/database/UI receipts. All sessions used so far are closed; retained accounts and the private fixture are recorded above.
+1. **Production, read-only business verification.** Use the [read-only role checks](verification-authentifiee-qmaps.md#vérifier-un-rôle-en-production-en-lecture-seule) with existing authorized QA accounts only. If a required role is unavailable, record it as blocked rather than granting a role or creating an account. The recorded independent census had no administrator, and the 18-check preflight made no privilege change.
+2. **Disposable QA.** Exercise claim submission, administrator approval, owner editing, persistence and isolation on the [disposable stack](verification-authentifiee-qmaps.md#vérifier-les-parcours-avec-écritures-sur-une-pile-jetable). Create and clean up test accounts, listings and roles there, not in production. The earlier Classic owner checks are separate from the independent `/compte` and `/console` journeys.
+3. **Stripe Sandbox on isolated staging only.** Follow the [staging procedure](preproduction-verification-stripe-sandbox.md) for the test Checkout, authentic signed delivery, single receipt, matching subscription and UI state, duplicate delivery and portal cancellation. Use the staging Classic runtime and its own authorized QA listing. Do not reuse the production Classic accounts, listing or runtime, or enable scoped Sandbox flags in production. Do not make a real payment. If the staging environment or named Sandbox is not confirmed, record the check as blocked.
+4. Record read-only production, isolated QA and Sandbox evidence separately in [issue #17](https://github.com/takatakca/qmaps/issues/17). Clean up only the isolated fixtures as described in their guides. Existing production QA state and configuration are outside these acceptance steps.
 
-The live objective remains open until the administrator and authentic provider observations are recorded.
+The acceptance items remain open until the administrator and authentic provider observations are recorded in their respective environments.
