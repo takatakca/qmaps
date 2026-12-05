@@ -144,7 +144,7 @@ const workspaceTabUrl: Record<MarketplaceTab, string> = {
   catalogue: ownedAccountUrl, saved: ownedFavoritesUrl, merchant: ownedMerchantUrl,
 };
 type PostDraft = { title: string; body: string };
-type PostAttempt = PostDraft & { requestId: string; savedDraft: string | null };
+type PostAttempt = PostDraft & { requestId: string; savedDraft: string | null; sessionRequired?: true };
 type PublishedPost = PostDraft & { id: string };
 type PostFeedback = { text: string; failed: boolean };
 type FeedbackByListing = Record<string, PostFeedback | null>;
@@ -178,7 +178,8 @@ function readPostAttempt(draftKey: string): PostAttempt | null {
     const value = JSON.parse(stored);
     if (nativePlaceId(value?.requestId) && typeof value.title === "string" && value.title.length <= 100 &&
         typeof value.body === "string" && value.body.length <= 2000 &&
-        (value.savedDraft === null || typeof value.savedDraft === "string")) return value;
+        (value.savedDraft === null || typeof value.savedDraft === "string") &&
+        (value.sessionRequired === undefined || value.sessionRequired === true)) return value;
   } catch { /* An inaccessible local receipt does not confirm a publication. */ }
   return null;
 }
@@ -242,8 +243,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     setFeedbackByListing(previous => ({ ...previous, [key]: feedback }));
   }
   const postSubmission = useRef(false);
+  const postSessionCheck = useRef<AbortController | null>(null);
   const [postAttempts, setPostAttempts] = useState<Record<string, PostAttempt | null>>({});
-  const [postReview, setPostReview] = useState<{ requestId: string; mode: "checked" | "matching" | "resumed" } | null>(null);
+  const [postReview, setPostReview] = useState<{
+    requestId: string; mode: "checked" | "matching" | "resumed"; restoredSession?: true;
+  } | null>(null);
   const [bookmarkPending, setBookmarkPending] = useState(false);
   const bookmarkSubmission = useRef(false);
   const selectionRevision = useRef(0);
@@ -252,7 +256,10 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     catalogueVisit.current?.request.abort();
     catalogueVisit.current = null;
   }, []);
-  useEffect(() => stopCatalogueVisit, [stopCatalogueVisit, routeKey, user.id]);
+  useEffect(() => () => {
+    stopCatalogueVisit();
+    postSessionCheck.current?.abort();
+  }, [stopCatalogueVisit, routeKey, user.id]);
   function visitCataloguePlace(place: QmapsPlace) {
     if (tab !== "catalogue" || reviewEntry || exampleListingTitle(place)) return;
     const id = nativePlaceId(place.id);
@@ -334,8 +341,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const storedDraft = draftKey ? readPostDraft(draftKey) : null;
   const postAttempt = draftKey
     ? (Object.prototype.hasOwnProperty.call(postAttempts, draftKey) ? postAttempts[draftKey] : readPostAttempt(draftKey)) : null;
-  const mode = postAttempt && postReview?.requestId === postAttempt.requestId ? postReview.mode : null;
-  const holdPublication = Boolean(postAttempt && mode !== "resumed");
+  const requiresPostSession = postAttempt?.sessionRequired === true;
+  const matchingReview = postReview?.requestId === postAttempt?.requestId ? postReview : null;
+  const mode = requiresPostSession ? null : matchingReview?.mode;
+  const holdPublication = Boolean(postAttempt && (requiresPostSession || mode !== "resumed"));
+  const editorDraft = matchingReview?.restoredSession ? postAttempt : storedDraft?.text ?? postAttempt;
 
   function savePostAttempt(key: string, attempt: PostAttempt) {
     setPostAttempts(previous => ({ ...previous, [key]: attempt }));
@@ -375,7 +385,12 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
       });
       const matches = (row: PublishedPost) => row.title === attempt.title && row.body === attempt.body;
       if (published.some(row => row.id === attempt.requestId && matches(row))) return confirmPost(key, attempt, form);
-      setPostReview({ requestId: attempt.requestId, mode: published.some(matches) ? "matching" : "checked" });
+      const mode = published.some(matches) ? "matching" : "checked";
+      if (attempt.sessionRequired) {
+        savePostAttempt(key, { ...attempt, sessionRequired: undefined });
+        setPostFeedback(key, null);
+        setPostReview({ requestId: attempt.requestId, mode, restoredSession: true });
+      } else setPostReview({ requestId: attempt.requestId, mode });
     } catch {
       setPostReview(null);
       setPostFeedback(key, { text: "Impossible de vérifier les actualités. Votre saisie est conservée.", failed: true });
@@ -386,8 +401,25 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     if (postSubmission.current) return;
     postSubmission.current = true;
     setBusy(true);
-    try { await reviewPost(key, place, attempt, form); }
-    finally {
+    try {
+      if (attempt.sessionRequired) {
+        const request = new AbortController();
+        postSessionCheck.current = request;
+        const revision = selectionRevision.current;
+        const current = await readBrowserAccount(request.signal).catch(() => null);
+        if (request.signal.aborted || selectionRevision.current !== revision) return;
+        if (current?.id !== user.id) {
+          setPostFeedback(key, {
+            failed: true,
+            text: current ? "Le compte a changé. Reconnectez-vous au compte d’origine pour vérifier cet envoi."
+              : "Connexion non confirmée. Reconnectez-vous au compte d’origine pour vérifier cet envoi.",
+          });
+          return;
+        }
+      }
+      await reviewPost(key, place, attempt, form);
+    } finally {
+      postSessionCheck.current = null;
       postSubmission.current = false;
       setBusy(false);
     }
@@ -402,7 +434,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
       setPostFeedback(key, { text: "Indiquez un titre et un texte avant de publier.", failed: true });
       return;
     }
-    const requestId = postAttempt?.title === title && postAttempt.body === body ? postAttempt.requestId : crypto.randomUUID();
+    const continuing = postAttempt?.title === title && postAttempt.body === body ? postAttempt : null;
+    const requestId = continuing?.requestId ?? crypto.randomUUID();
     const attempt = { requestId, title, body, savedDraft: readPostDraft(key)?.stored ?? null };
     postSubmission.current = true;
     setBusy(true);
@@ -424,7 +457,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           text: ambiguous ? "La publication n’a pas pu être confirmée. Votre saisie est conservée." : error.message,
         });
         if (ambiguous) await reviewPost(key, place, attempt, form);
-        else clearPostAttempt(key, attempt);
+        else if (continuing && (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"))) {
+          // This refusal only settles the retry, not the initial unknown write.
+          // Keep its reference on the original account/listing until a read can reconcile it.
+          savePostAttempt(key, { ...attempt, sessionRequired: true });
+        } else clearPostAttempt(key, attempt);
         return;
       }
       confirmPost(key, attempt, form);
@@ -546,7 +583,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               <h3 className="font-semibold">Nouvelle actualité</h3>
               {postFeedback && <p role={postFeedback.failed ? "alert" : "status"}>{postFeedback.text}</p>}
               {holdPublication && postAttempt && <div className="space-y-2 rounded border p-3">
-                <p>{mode === "matching"
+                <p>{requiresPostSession ? "L’envoi initial n’est pas confirmé. Vérifiez le même compte avant de consulter son reçu."
+                  : mode === "matching"
                   ? "Une actualité identique est visible. Cela ne confirme pas cet envoi. Ne la republiez pas par erreur."
                   : "L’envoi n’est pas confirmé. Consultez les actualités avant de reprendre ce brouillon."}</p>
                 <Button type="button" variant="outline" disabled={busy} onClick={event => {
@@ -558,52 +596,54 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                     if (formMatchesPost(form, postAttempt)) clearPostForm(form);
                     setPostFeedback(draftKey, null);
                   } else if (mode === "checked") {
-                    setPostReview({ requestId: postAttempt.requestId, mode: "resumed" });
+                    setPostReview({ requestId: postAttempt.requestId, mode: "resumed", restoredSession: matchingReview?.restoredSession });
                   } else void verifyPendingPost(draftKey, selected.id, postAttempt, form);
-                }}>{mode === "matching" ? "Préparer une autre actualité"
+                }}>{requiresPostSession ? "Vérifier ma connexion" : mode === "matching" ? "Préparer une autre actualité"
                   : mode === "checked" ? "Reprendre le brouillon" : "Vérifier les actualités"}</Button>
               </div>}
-              <p className="text-sm text-muted-foreground">Un brouillon reste dans cet onglet. Il n’est ni publié ni synchronisé.</p>
-              <Label htmlFor="post-title">Titre</Label>
-              <Input id="post-title" name="title" maxLength={100} required disabled={busy} defaultValue={storedDraft?.text.title ?? postAttempt?.title} />
-              <Label htmlFor="post-body">Texte</Label>
-              <textarea
-                id="post-body"
-                name="body"
-                className="w-full rounded-md border p-2"
-                rows={3}
-                maxLength={2000}
-                disabled={busy}
-                required
-                defaultValue={storedDraft?.text.body ?? postAttempt?.body}
-              />
-              <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={busy || holdPublication}>Publier</Button>
-                <Button type="button" variant="outline" disabled={busy} onClick={event => {
-                  if (postSubmission.current || !event.currentTarget.form) return;
-                  const data = new FormData(event.currentTarget.form);
-                  const title = String(data.get("title") ?? "");
-                  const body = String(data.get("body") ?? "");
-                  if ((!title.trim() && !body.trim()) || title.length > 100 || body.length > 2000) {
-                    setNote("Ajoutez un titre ou du texte de longueur valide avant d’enregistrer le brouillon.");
-                    return;
-                  }
-                  try {
-                    sessionStorage.setItem(draftKey, JSON.stringify({ title, body, revision: crypto.randomUUID() }));
-                    setPostFeedback(draftKey, null);
-                    setNote("Brouillon enregistré dans cet onglet.");
-                  } catch { setNote("Impossible d’enregistrer le brouillon dans cet onglet. Votre saisie est conservée."); }
-                }}>Enregistrer le brouillon</Button>
-                {storedDraft && <Button type="button" variant="ghost" disabled={busy} onClick={event => {
-                  if (postSubmission.current || !event.currentTarget.form) return;
-                  try {
-                    sessionStorage.removeItem(draftKey);
-                    clearPostForm(event.currentTarget.form);
-                    setPostFeedback(draftKey, null);
-                    setNote("Brouillon supprimé de cet onglet.");
-                  } catch { setNote("Impossible de supprimer le brouillon de cet onglet."); }
-                }}>Effacer le brouillon</Button>}
-              </div>
+              {!requiresPostSession && <>
+                <p className="text-sm text-muted-foreground">Un brouillon reste dans cet onglet. Il n’est ni publié ni synchronisé.</p>
+                <Label htmlFor="post-title">Titre</Label>
+                <Input id="post-title" name="title" maxLength={100} required disabled={busy} defaultValue={editorDraft?.title} />
+                <Label htmlFor="post-body">Texte</Label>
+                <textarea
+                  id="post-body"
+                  name="body"
+                  className="w-full rounded-md border p-2"
+                  rows={3}
+                  maxLength={2000}
+                  disabled={busy}
+                  required
+                  defaultValue={editorDraft?.body}
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" disabled={busy || holdPublication}>Publier</Button>
+                  <Button type="button" variant="outline" disabled={busy} onClick={event => {
+                    if (postSubmission.current || !event.currentTarget.form) return;
+                    const data = new FormData(event.currentTarget.form);
+                    const title = String(data.get("title") ?? "");
+                    const body = String(data.get("body") ?? "");
+                    if ((!title.trim() && !body.trim()) || title.length > 100 || body.length > 2000) {
+                      setNote("Ajoutez un titre ou du texte de longueur valide avant d’enregistrer le brouillon.");
+                      return;
+                    }
+                    try {
+                      sessionStorage.setItem(draftKey, JSON.stringify({ title, body, revision: crypto.randomUUID() }));
+                      setPostFeedback(draftKey, null);
+                      setNote("Brouillon enregistré dans cet onglet.");
+                    } catch { setNote("Impossible d’enregistrer le brouillon dans cet onglet. Votre saisie est conservée."); }
+                  }}>Enregistrer le brouillon</Button>
+                  {storedDraft && <Button type="button" variant="ghost" disabled={busy} onClick={event => {
+                    if (postSubmission.current || !event.currentTarget.form) return;
+                    try {
+                      sessionStorage.removeItem(draftKey);
+                      clearPostForm(event.currentTarget.form);
+                      setPostFeedback(draftKey, null);
+                      setNote("Brouillon supprimé de cet onglet.");
+                    } catch { setNote("Impossible de supprimer le brouillon de cet onglet."); }
+                  }}>Effacer le brouillon</Button>}
+                </div>
+              </>}
             </form>
           )}
           {tab === "merchant" && <h3 className="font-semibold">Actualités publiées</h3>}
