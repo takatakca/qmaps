@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 export type OwnedProfile = { id: string; name: string; description: string | null };
@@ -18,6 +19,8 @@ const countCharacters = (text: string) => Array.from(text).length;
 const uncertainReceipt = "Les modifications n’ont pas été confirmées. Votre brouillon est conservé.";
 const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
   && error.message === "La fiche a changé depuis sa lecture";
+const profileSessionRejected = (error: unknown): error is QmapsRequestError => error instanceof QmapsRequestError &&
+  (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
 
 function verifiedProfile(value: unknown, place: string): OwnedProfile | null {
   if (!value || typeof value !== "object" || !("id" in value) || value.id !== place
@@ -26,11 +29,13 @@ function verifiedProfile(value: unknown, place: string): OwnedProfile | null {
   return { id: value.id, name: value.name, description: typeof value.description === "string" ? value.description : null };
 }
 
-function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confirm }: {
+function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionRejected, reload, save, confirm }: {
   profile: OwnedProfile;
+  viewer: string;
   refreshing: boolean;
   failedRefresh: boolean;
-  reload: () => Promise<OwnedProfile | null>;
+  sessionRejected: boolean;
+  reload: (sessionVerified?: boolean) => Promise<OwnedProfile | null>;
   save: (profile: ProfileChanges, expected: ProfileRevision) => Promise<OwnedProfile | null>;
   confirm: (profile: OwnedProfile) => Promise<void>;
 }) {
@@ -39,6 +44,10 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
   const [busy, setBusy] = useState(false);
   const [awaitingRead, setAwaitingRead] = useState<ProfileRevision | null>(null);
   const [savedReceipt, setSavedReceipt] = useState<{ prior: OwnedProfile; verified: OwnedProfile } | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [accountChanged, setAccountChanged] = useState(false);
+  const sessionRead = useRef<AbortController | null>(null);
+  useEffect(() => () => sessionRead.current?.abort(), []);
   const saving = useRef(false);
   // The mutation receipt and clearing the draft must paint together, even
   // if the query observer has not yet delivered the updated profile prop.
@@ -67,7 +76,8 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
   const descriptionLimitExceeded = description !== current.description && countCharacters(changes.description) > 2000;
   const conflict = draft !== null && (draft.baseline.name !== shown.name || draft.baseline.description !== shown.description);
   const canSave = draft !== null && Boolean(intended.name) && !sameFields(intended, shown) && !conflict
-    && !nameLimitExceeded && !descriptionLimitExceeded && !busy && !refreshing && !failedRefresh && !awaitingRead;
+    && !nameLimitExceeded && !descriptionLimitExceeded && !busy && !refreshing && !failedRefresh && !awaitingRead
+    && !sessionRejected && !accountChanged;
 
   function edit(next: ProfileFields) {
     setDraft(sameFields(next, current) ? null : { ...next, baseline: draft?.baseline ?? revision(shown) });
@@ -93,9 +103,9 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
     setStatus({ ok: true, text: "Fiche enregistrée." });
   }
 
-  async function reconcile(submitted: ProfileRevision) {
-    const actual = await reload();
-    if (!actual) return;
+  async function reconcile(submitted: ProfileRevision, verifiedSession?: AbortSignal) {
+    const actual = await reload(Boolean(verifiedSession));
+    if (!actual || verifiedSession?.aborted) return;
     setAwaitingRead(null);
     if (sameFields(actual, submitted)) await saved(actual);
     else setStatus({ ok: false, text: uncertainReceipt });
@@ -127,6 +137,45 @@ function ProfileEditor({ profile, refreshing, failedRefresh, reload, save, confi
       else await reload();
     });
   }
+
+  function verifySession() {
+    if (saving.current || !sessionRejected || accountChanged) return;
+    const controller = new AbortController();
+    sessionRead.current = controller;
+    void run(async () => {
+      setSessionNotice(null);
+      try {
+        const current = await currentDirectoryAccount(controller.signal);
+        if (controller.signal.aborted) return;
+        if (current === null) {
+          setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion.");
+          return;
+        }
+        if (typeof current !== "string" || !current) throw new Error("Session non confirmée");
+        if (current !== viewer) {
+          setDraft(null);
+          setAwaitingRead(null);
+          setSavedReceipt(null);
+          setStatus(null);
+          setAccountChanged(true);
+          return;
+        }
+        if (awaitingRead) await reconcile(awaitingRead, controller.signal);
+        else await reload(true);
+      } catch {
+        if (!controller.signal.aborted) setSessionNotice("Impossible de vérifier la session.");
+      } finally {
+        sessionRead.current = null;
+      }
+    });
+  }
+
+  if (accountChanged) return <p role="alert">Le compte a changé. Ouvrez de nouveau la gestion de cette fiche.</p>;
+  if (sessionRejected) return <section className="space-y-2" aria-label="Modifier ma fiche">
+    <p role="alert">Vérifiez votre connexion avant de relire la fiche.{draft && " Votre brouillon est conservé."}</p>
+    {sessionNotice && <p role="alert">{sessionNotice}</p>}
+    <Button type="button" variant="outline" disabled={busy || refreshing} onClick={verifySession}>Vérifier ma connexion</Button>
+  </section>;
   return (
     <form className="space-y-3 rounded-xl border p-4" onSubmit={submit}>
       <h3 className="font-semibold">Modifier ma fiche</h3>
@@ -167,26 +216,38 @@ export default function OwnedPlaceProfile({ place, viewer, onSave }: {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/profile?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-profile", viewer, place] as const;
+  const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
-      const profile = verifiedProfile(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
-      if (!profile) throw new Error("Profil non confirmé.");
-      return profile;
+      // A background refetch cannot bypass the same-account session check.
+      if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
+      try {
+        const profile = verifiedProfile(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+        if (!profile) throw new Error("Profil non confirmé.");
+        return profile;
+      } catch (error) {
+        if (!signal.aborted && profileSessionRejected(error) && cache.getQueryData(queryKey)) {
+          blockedRead.current = { endpoint, error };
+        }
+        throw error;
+      }
     },
     retry: false,
     gcTime: 0,
   });
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
+  const sessionRejected = profileSessionRejected(result.error);
   if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement de la fiche à modifier…</p>;
-  if (!result.data || denied) return <div className="space-y-2">
+  if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
     <p role="alert">Impossible de charger le formulaire de modification.</p>
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching}
       onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
-  return <ProfileEditor key={`${viewer}:${place}`} profile={result.data} refreshing={result.isFetching}
-    failedRefresh={result.isError} reload={async () => {
+  return <ProfileEditor key={`${viewer}:${place}`} profile={result.data} viewer={viewer} refreshing={result.isFetching}
+    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
+      if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
       const fresh = await result.refetch();
       return fresh.isSuccess ? fresh.data : null;
     }} save={async (changes, expected) => {
