@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Settings from "@/pages/Settings";
+import ClearHistory from "@/pages/settings/ClearHistory";
 import PrivacySettings from "@/pages/settings/PrivacySettings";
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -49,6 +50,7 @@ async function mount(path = "/settings") {
       <MemoryRouter initialEntries={[path]} future={{ v7_relativeSplatPath: true, v7_startTransition: true }}>
         <Routes>
           <Route path="/settings" element={<Settings />} />
+          <Route path="/settings/clear-history" element={<ClearHistory />} />
           <Route path="/settings/privacy" element={<PrivacySettings />} />
           {privacyRoutes.map(([, target, heading]) => <Route key={target} path={target} element={<h1>{heading}</h1>} />)}
         </Routes>
@@ -66,6 +68,13 @@ async function click(el: HTMLElement | undefined | null) {
 }
 
 describe("Classic privacy settings links", () => {
+  it("opens the legacy search history route without labelling it an erasure action", async () => {
+    await mount();
+    await click(item("Historique de recherche"));
+    expect(host.querySelector("h1")).toHaveTextContent("Historique de recherche");
+    expect(host).toHaveTextContent("Aucun effacement n’est proposé depuis cette page.");
+  });
+
   it("does not offer a contact preference that silently resets when reopened from the signed-in settings", async () => {
     await mount();
     await click(item(title));

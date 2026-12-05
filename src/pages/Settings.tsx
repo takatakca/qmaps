@@ -11,7 +11,7 @@ const settingsItems = [
   { label: "Notifications email", path: "/settings/email-notifications" },
   { label: "Mes emplacements", path: "/settings/my-locations" },
   { label: "Services de localisation", path: "/settings/location-services" },
-  { label: "Effacer l'historique", path: "/settings/clear-history" },
+  { label: "Historique de recherche", path: "/settings/clear-history" },
   { label: "Unités de distance", path: "/settings/distance-units" },
   { label: "Paramètres de confidentialité", path: "/settings/privacy" },
   { label: "Paramètres de sécurité", path: "" },
