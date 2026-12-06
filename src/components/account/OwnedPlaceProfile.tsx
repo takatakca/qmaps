@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import OwnedSubscriptionStatus from "@/components/account/OwnedSubscriptionStatus";
 
 export type OwnedProfile = { id: string; name: string; description: string | null };
 type ProfileFields = { name: string; description: string };
@@ -208,10 +209,11 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
   );
 }
 
-export default function OwnedPlaceProfile({ place, viewer, onSave }: {
+export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscription = false }: {
   place: string;
   viewer: string;
   onSave?: (profile: OwnedProfile) => void;
+  showSubscription?: boolean;
 }) {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/profile?${new URLSearchParams({ account: viewer })}`;
@@ -245,7 +247,8 @@ export default function OwnedPlaceProfile({ place, viewer, onSave }: {
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching}
       onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
-  return <ProfileEditor key={`${viewer}:${place}`} profile={result.data} viewer={viewer} refreshing={result.isFetching}
+  return <>
+    <ProfileEditor key={`${viewer}:${place}`} profile={result.data} viewer={viewer} refreshing={result.isFetching}
     failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
       if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
       const fresh = await result.refetch();
@@ -268,5 +271,8 @@ export default function OwnedPlaceProfile({ place, viewer, onSave }: {
       await cache.cancelQueries({ queryKey, exact: true });
       cache.setQueryData(queryKey, updated);
       onSave?.(updated);
-    }} />;
+    }} />
+    {showSubscription && !sessionRejected && result.isSuccess &&
+      <OwnedSubscriptionStatus key={`${viewer}:${place}`} viewer={viewer} place={place} />}
+  </>;
 }
