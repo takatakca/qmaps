@@ -54,10 +54,15 @@ jobs:
       - name: Verify independent API, proxy routes, pagination and stable SHA
         shell: bash
         env:
+          QA_SCOPE: ${{ inputs.qa_scope }}
           EXPECTED_API_SHA: ${{ inputs.api_sha }}
           PUBLIC_LISTING_ID: ${{ inputs.public_listing_id }}
         run: |
-          node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --claim-routes "$PUBLIC_LISTING_ID" --directory-pages
+          args=(--api-sha "$EXPECTED_API_SHA" --claim-routes "$PUBLIC_LISTING_ID" --directory-pages)
+          if [[ "$QA_SCOPE" == public ]]; then
+            args+=(--subscription-route "$PUBLIC_LISTING_ID")
+          fi
+          node scripts/verify-live-routing.mjs "${args[@]}"
       - name: Verify dedicated client QA identities (no business writes)
         if: inputs.qa_scope == 'client'
         env:

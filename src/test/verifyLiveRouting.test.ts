@@ -133,6 +133,46 @@ describe("QMAPS live routing smoke", () => {
     expect(results.filter(result => result.error)).toHaveLength(2);
   });
 
+  describe("subscription route on the direct API and browser aliases", () => {
+    const place = "b1230000-0000-4000-a000-000000000001";
+    const sha = "1234567890abcdef1234567890abcdef12345678";
+    const args = ["--api-sha", sha, "--subscription-route", place];
+    const path = `/places/${place}/billing/subscription`;
+    const urls = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"]
+      .map(origin => origin + "/api/v1/browser" + path).concat("https://api.qmaps.ca/v1" + path);
+    const denied = (cache = "private, no-store", error = "Connexion requise") =>
+      Response.json({ error }, { status: 401, headers: { "Cache-Control": cache } });
+    it.each(["ready", "old direct API", "cached refusal", "unrelated JSON", "wrong 401 shape"])("checks all origins between matching release manifests (%s)", async scenario => {
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        if (url.endsWith("/release")) return Response.json({ service: "QMAPS", component: "api", sha }, { headers: { "Cache-Control": "no-store" } });
+        if (!url.endsWith(path)) return apiResponse(url);
+        expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
+        const headers = new Headers(options.headers);
+        expect(headers.has("authorization") || headers.has("cookie")).toBe(false);
+        if (url === urls[3]) {
+          if (scenario === "old direct API") return Response.json({ error: "Introuvable" }, { status: 404 });
+          if (scenario === "cached refusal") return denied("public, max-age=60");
+          if (scenario === "unrelated JSON") return denied("private, no-store", "Autre service");
+          if (scenario === "wrong 401 shape") return Response.json({ error: "Connexion requise", subscription: {} }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
+        }
+        return denied();
+      });
+      const results = await runCli(args, request);
+      expect(results.filter(row => row.url.endsWith(path)).map(row => row.url)).toEqual(urls);
+      expect(results.filter(row => row.error).map(row => row.url)).toEqual(scenario === "ready" ? [] : [urls[3]]);
+      const calls = request.mock.calls.map(([url]) => url);
+      expect(calls.slice(0, 4).every(url => url.endsWith("/release"))).toBe(true);
+      expect(calls.slice(-4)).toEqual(calls.slice(0, 4));
+    });
+
+    it("validates the release and listing before reading any route", async () => {
+      const request = vi.fn();
+      await expect(runCli(["--subscription-route", place], request)).rejects.toThrow("--api-sha");
+      await expect(runCli(["--api-sha", sha, "--subscription-route", "not-a-uuid"], request)).rejects.toThrow("UUID");
+      expect(request).not.toHaveBeenCalled();
+    });
+  });
+
   describe("opt-in claim routes on public domains and the direct API", () => {
     const place = "b1230000-0000-4000-a000-000000000001";
 

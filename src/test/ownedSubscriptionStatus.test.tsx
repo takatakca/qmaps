@@ -78,6 +78,21 @@ describe("abonnement propriétaire QMAPS", () => {
     expect(host.querySelector("button")).toBeNull();
   });
 
+  it("can reread the owner's subscription after an unavailable route is deployed", async () => {
+    api.mockRejectedValueOnce(new QmapsRequestError(404, "Introuvable"))
+      .mockResolvedValueOnce({ placeId: place, subscription: null });
+    await mount();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Statut d’abonnement indisponible"));
+    expect(host).not.toHaveTextContent("Aucun abonnement enregistré");
+    const retry = host.querySelector("button");
+    expect(retry).toHaveTextContent("Réessayer");
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucun abonnement enregistré pour cette fiche."));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint(ownerA), "GET"], [endpoint(ownerA), "GET"],
+    ]);
+  });
+
   it("refuses wrong place IDs and unexpected provider identifiers", async () => {
     api.mockResolvedValueOnce({ placeId: ownerA, subscription: null });
     await mount();

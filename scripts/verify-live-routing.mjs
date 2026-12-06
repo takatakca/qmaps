@@ -6,6 +6,7 @@ const publicOrigins = [
   "https://www.qmaps.ca",
 ];
 const origins = [...publicOrigins, "https://qmaps.takatak.ca"];
+const privateApiBases = origins.map(origin => origin + "/api/v1/browser").concat("https://api.qmaps.ca/v1");
 const needsSession = (body) => body?.error === "Connexion requise";
 const healthCheck = {
   path: "/api/v1/health",
@@ -99,7 +100,7 @@ const pageMatches = (body) => Array.isArray(body?.items) && body.items.length > 
 
 function requireListingId(placeId) {
   if (typeof placeId !== "string" || !idShape.test(placeId))
-    throw new TypeError("Un UUID complet de fiche publique est requis pour vérifier les revendications.");
+    throw new TypeError("Un UUID complet de fiche publique est requis pour vérifier la route.");
 }
 
 // Only proves that the deployed QMAPS browser routes exist and refuse guests.
@@ -109,18 +110,29 @@ export async function verifyClaimRouting(placeId, request = fetch) {
   // All checks are anonymous, read-only and must be protected by QMAPS itself.
   // Verify the independently deployed API as well as the public proxies.
   // A successful proxy check must not hide an outdated API returning 404.
-  const targets = origins.map(origin => ({ origin, prefix: "/api/v1/browser" }))
-    .concat({ origin: "https://api.qmaps.ca", prefix: "/v1" });
   const protectedPaths = [
     "/places/" + placeId + "/claim",
     "/places/" + placeId + "/profile",
     "/console/claims",
     "/me/claims",
   ];
-  return Promise.all(targets.flatMap(({ origin, prefix }) => protectedPaths.map(async path => {
-    const url = origin + prefix + path;
+  return Promise.all(privateApiBases.flatMap(base => protectedPaths.map(async path => {
+    const url = base + path;
     return { url, error: await verify(url, { status: 401, matches: needsSession }, request) };
   })));
+}
+
+async function verifySubscriptionRoute(placeId, request) {
+  return Promise.all(privateApiBases.map(async base => {
+    const url = `${base}/places/${placeId}/billing/subscription`;
+    const { body, error, cacheControl } = await readJson(url, 401, request, 1024);
+    if (error) return { url, error };
+    if (!needsSession(body) || Object.keys(body).length !== 1)
+      return { url, error: "Le refus JSON QMAPS attendu est absent ou contient des champs supplémentaires" };
+    const directives = (cacheControl ?? "").toLowerCase().split(",").map(value => value.trim());
+    const privateResponse = directives.includes("private") && directives.includes("no-store") && !directives.includes("public");
+    return { url, error: privateResponse ? null : "Le refus doit être privé et interdit de mise en cache" };
+  }));
 }
 
 function requireMediaIds(placeId, photoId) {
@@ -219,20 +231,25 @@ export async function verifyApiRelease(expectedSha, request = fetch) {
 export async function runCli(args, request = fetch) {
   let pages = false;
   let sha;
-  let claimPlace;
+  let claimPlace, subscriptionPlace;
   let mediaPlace, mediaPhoto;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--directory-pages" && !pages) pages = true;
     else if (args[i] === "--api-sha" && sha === undefined) sha = args[++i] ?? "";
     else if (args[i] === "--claim-routes" && claimPlace === undefined) claimPlace = args[++i] ?? "";
+    else if (args[i] === "--subscription-route" && subscriptionPlace === undefined) subscriptionPlace = args[++i] ?? "";
     else if (args[i] === "--media-place" && mediaPlace === undefined) mediaPlace = args[++i] ?? "";
     else if (args[i] === "--media-photo" && mediaPhoto === undefined) mediaPhoto = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--claim-routes UUID] [--media-place UUID --media-photo UUID]");
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--claim-routes UUID] [--subscription-route UUID] [--media-place UUID --media-photo UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
     throw new TypeError("Un SHA Git API complet de 40 caractères hexadécimaux minuscules est requis.");
   if (claimPlace !== undefined) requireListingId(claimPlace);
+  if (subscriptionPlace !== undefined) {
+    if (sha === undefined) throw new TypeError("La vérification de la route d’abonnement exige --api-sha.");
+    requireListingId(subscriptionPlace);
+  }
   const media = mediaPlace !== undefined || mediaPhoto !== undefined;
   if (media) {
     if (sha === undefined) throw new TypeError("La vérification des médias exige --api-sha.");
@@ -251,6 +268,7 @@ export async function runCli(args, request = fetch) {
       .then(error => [{ url: directApiHealth, error }]),
     pages ? verifyDirectoryPages(request) : [],
     claimPlace === undefined ? [] : verifyClaimRouting(claimPlace, request),
+    subscriptionPlace === undefined ? [] : verifySubscriptionRoute(subscriptionPlace, request),
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
   ])).flat();
   const after = sha === undefined ? [] : await readRelease("après les contrôles");
