@@ -1,10 +1,17 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import SearchFiltersSheet from "@/components/search/SearchFiltersSheet";
 import type { CategoryLite } from "@/hooks/useAllCategories";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-afterEach(cleanup);
+let root: ReturnType<typeof createRoot>;
+let host: HTMLDivElement;
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
 
 const categories: CategoryLite[] = [
   { id: "p", slug: "plumbers", name: "Plombiers", icon: null, parent_id: null, category_type: null },
@@ -13,14 +20,30 @@ const categories: CategoryLite[] = [
 
 function openFilters() {
   const onCategoryChange = vi.fn();
-  render(<SearchFiltersSheet
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() => root.render(<SearchFiltersSheet
     open onOpenChange={vi.fn()} categories={categories} selectedCategory=""
     selectedPrice={[]} minRating={null} services={[]} onToggleService={vi.fn()}
     openNow={false} radiusKm={null} hasPosition={false} onCategoryChange={onCategoryChange}
     onTogglePrice={vi.fn()} onMinRatingChange={vi.fn()} onOpenNowChange={vi.fn()}
     onRadiusChange={vi.fn()} onClearFilters={vi.fn()}
-  />);
+  />));
   return onCategoryChange;
+}
+
+function enterQuery(value: string) {
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder="Rechercher une catégorie…"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function categoryButton(name: string) {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+    .find(button => button.textContent?.trim() === name);
 }
 
 describe("directory category filter", () => {
@@ -30,18 +53,19 @@ describe("directory category filter", () => {
     [" ÉLECTRICITÉ ", "Électriciens", "electricians"],
   ])("selects the listed trade for %s", (query, name, slug) => {
     const select = openFilters();
-    fireEvent.change(screen.getByPlaceholderText("Rechercher une catégorie…"), { target: { value: query } });
-    fireEvent.click(screen.getByRole("button", { name }));
+    enterQuery(query);
+    const button = categoryButton(name);
+    expect(button).toBeDefined();
+    act(() => button!.click());
     expect(select).toHaveBeenCalledWith(slug);
   });
 
   it("shows no match for a business name and restores the catalogue when cleared", () => {
     openFilters();
-    const search = screen.getByPlaceholderText("Rechercher une catégorie…");
-    fireEvent.change(search, { target: { value: "Plomberie Jacco" } });
-    expect(screen.getByText("Aucune catégorie.")).toBeVisible();
-    fireEvent.change(search, { target: { value: "  " } });
-    expect(screen.getByRole("button", { name: "Plombiers" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Électriciens" })).toBeVisible();
+    enterQuery("Plomberie Jacco");
+    expect(document.querySelector('[role="dialog"]')).toHaveTextContent("Aucune catégorie.");
+    enterQuery("  ");
+    expect(categoryButton("Plombiers")).toBeVisible();
+    expect(categoryButton("Électriciens")).toBeVisible();
   });
 });
