@@ -26,6 +26,8 @@ Dans le workflow manuel de production, sélectionner `approved-claim` pour la pr
 
 Le mode client accepte les listes vides et vérifie le format des préférences et favoris retournés. Il n’ajoute ni ne modifie de données pour remplir les listes.
 
+Après livraison séparée de l’API indépendante et de sa migration, `GET /v1/places/{fiche}/billing/subscription` et son alias navigateur `/api/v1/browser/places/{fiche}/billing/subscription` répondront pour le propriétaire actuel. La réponse contient la fiche, le plan, le statut et la période du seul abonnement lié à ce compte. Une fiche sans abonnement retourne `subscription: null`. Un abonnement rattaché à un ancien propriétaire retourne `409` « Facturation à vérifier pour cette fiche », sans exposer ses données. La publication du web ne livre pas cette route. Ce contrat de lecture ne compare ni ne migre les abonnements Classic et ne prouve ni un paiement ni la livraison d’un événement Stripe.
+
 Un refus de console est confirmé uniquement par le `403` JSON de QMAPS. Une page `403` intermédiaire ne prouve pas que l’application refuse ce rôle.
 
 Le mode doit être explicite. `--live-qa` sans mode n’ouvre aucune session. Utiliser seulement les comptes de recette identifiés `qa-…` et autorisés. Ne jamais mettre mots de passe, jetons, cookies ou corps de réponse dans le suivi. Consigner les domaines, le SHA de l’API et le résultat. Une lecture réussie n’est pas une preuve d’écriture, d’inscription, de revendication, de modération ou de paiement.
