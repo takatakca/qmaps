@@ -7,81 +7,100 @@ const unique = <T,>(items: T[]) => Array.from(new Set(items));
 
 type ConversationIdRow = { conversation_id: string };
 type ConversationParticipantRow = { conversation_id: string; user_id: string };
+type ConversationListState = {
+  accountId: string;
+  status: "loading" | "failed" | "ready";
+  conversations: ConversationSummary[];
+};
 
 export const useConversations = () => {
-  const { user } = useAuth();
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { user, loading: authLoading } = useAuth();
+  const accountId = authLoading ? null : user?.id ?? null;
+  const activeAccountId = useRef(accountId);
+  activeAccountId.current = accountId;
+  const request = useRef<AbortController | null>(null);
+  const [result, setResult] = useState<ConversationListState | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!user) {
-      setConversations([]);
-      setLoading(false);
-      return;
+    // An old callback must not interrupt a read belonging to the new account.
+    if (!accountId || activeAccountId.current !== accountId) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const signal = controller.signal;
+    const current = () => !signal.aborted && request.current === controller && activeAccountId.current === accountId;
+    setResult({ accountId, status: "loading", conversations: [] });
+
+    try {
+      const { data: participantRows, error: membershipError } = await supabase
+        .from("conversation_participants")
+        .select("conversation_id")
+        .eq("user_id", accountId)
+        .abortSignal(signal);
+      if (!current()) return;
+      if (membershipError || !Array.isArray(participantRows)) throw new Error("Conversations non confirmées");
+
+      const conversationIds = unique(participantRows.map(row => row.conversation_id));
+      if (!conversationIds.length) {
+        setResult({ accountId, status: "ready", conversations: [] });
+        return;
+      }
+
+      const [conversations, participants, messages] = await Promise.all([
+        supabase.from("conversations").select("*").in("id", conversationIds).order("updated_at", { ascending: false }).abortSignal(signal),
+        supabase.from("conversation_participants").select("conversation_id, user_id").in("conversation_id", conversationIds).abortSignal(signal),
+        supabase.from("messages").select("*").in("conversation_id", conversationIds).order("created_at", { ascending: false }).abortSignal(signal),
+      ]);
+      if (!current()) return;
+      if (conversations.error || !Array.isArray(conversations.data) ||
+          participants.error || !Array.isArray(participants.data) ||
+          messages.error || !Array.isArray(messages.data)) throw new Error("Conversations non confirmées");
+
+      const participantUserIds = unique(participants.data.map(row => row.user_id));
+      const { data: profilesData, error: profilesError } = participantUserIds.length
+        ? await supabase.from("profiles").select("id, display_name, avatar_url").in("id", participantUserIds).abortSignal(signal)
+        : { data: [], error: null };
+      if (!current()) return;
+      if (profilesError || !Array.isArray(profilesData)) throw new Error("Conversations non confirmées");
+
+      const profilesMap = new Map<string, ProfileSummary>();
+      for (const profile of profilesData) profilesMap.set(profile.id, profile);
+
+      const messagesByConversation = new Map<string, MessageRecord[]>();
+      for (const message of messages.data) {
+        const list = messagesByConversation.get(message.conversation_id) || [];
+        list.push(message);
+        messagesByConversation.set(message.conversation_id, list);
+      }
+
+      const participantsByConversation = new Map<string, ProfileSummary[]>();
+      for (const participant of participants.data) {
+        const list = participantsByConversation.get(participant.conversation_id) || [];
+        const profile = profilesMap.get(participant.user_id) || { id: participant.user_id, display_name: "Utilisateur" };
+        list.push(profile);
+        participantsByConversation.set(participant.conversation_id, list);
+      }
+
+      const next = conversations.data.map(conversation => {
+        const messages = messagesByConversation.get(conversation.id) || [];
+        const participants = (participantsByConversation.get(conversation.id) || []).filter(profile => profile.id !== accountId);
+        const unreadCount = messages.filter(message => !message.is_read && message.sender_id !== accountId).length;
+
+        return {
+          id: conversation.id,
+          created_at: conversation.created_at,
+          updated_at: conversation.updated_at,
+          last_message: messages[0]?.body || null,
+          last_message_at: messages[0]?.created_at || null,
+          unread_count: unreadCount,
+          participants,
+        } satisfies ConversationSummary;
+      });
+      setResult({ accountId, status: "ready", conversations: next });
+    } catch {
+      if (current()) setResult({ accountId, status: "failed", conversations: [] });
     }
-
-    setLoading(true);
-
-    const { data: participantRows } = await supabase
-      .from("conversation_participants")
-      .select("conversation_id")
-      .eq("user_id", user.id);
-
-    const conversationIds = (((participantRows || []) as unknown) as ConversationIdRow[]).map((row) => row.conversation_id);
-    if (!conversationIds.length) {
-      setConversations([]);
-      setLoading(false);
-      return;
-    }
-
-    const [{ data: conversationsData }, { data: participantsData }, { data: messagesData }] = await Promise.all([
-      supabase.from("conversations").select("*").in("id", conversationIds).order("updated_at", { ascending: false }),
-      supabase.from("conversation_participants").select("conversation_id, user_id").in("conversation_id", conversationIds),
-      supabase.from("messages").select("*").in("conversation_id", conversationIds).order("created_at", { ascending: false }),
-    ]);
-
-    const participantUserIds = unique((((participantsData || []) as unknown) as ConversationParticipantRow[]).map((row) => row.user_id));
-    const { data: profilesData } = participantUserIds.length
-      ? await supabase.from("profiles").select("id, display_name, avatar_url").in("id", participantUserIds)
-      : { data: [] };
-
-    const profilesMap = new Map<string, ProfileSummary>();
-    for (const profile of (profilesData || []) as ProfileSummary[]) profilesMap.set(profile.id, profile);
-
-    const messagesByConversation = new Map<string, MessageRecord[]>();
-    for (const message of ((messagesData || []) as unknown) as MessageRecord[]) {
-      const list = messagesByConversation.get(message.conversation_id) || [];
-      list.push(message);
-      messagesByConversation.set(message.conversation_id, list);
-    }
-
-    const participantsByConversation = new Map<string, ProfileSummary[]>();
-    for (const participant of (((participantsData || []) as unknown) as ConversationParticipantRow[])) {
-      const list = participantsByConversation.get(participant.conversation_id) || [];
-      const profile = profilesMap.get(participant.user_id) || { id: participant.user_id, display_name: "Utilisateur" };
-      list.push(profile);
-      participantsByConversation.set(participant.conversation_id, list);
-    }
-
-    const next = ((conversationsData || [])).map((conversation) => {
-      const messages = messagesByConversation.get(conversation.id) || [];
-      const participants = (participantsByConversation.get(conversation.id) || []).filter((profile) => profile.id !== user.id);
-      const unreadCount = messages.filter((message) => !message.is_read && message.sender_id !== user.id).length;
-
-      return {
-        id: conversation.id,
-        created_at: conversation.created_at,
-        updated_at: conversation.updated_at,
-        last_message: messages[0]?.body || null,
-        last_message_at: messages[0]?.created_at || null,
-        unread_count: unreadCount,
-        participants,
-      } satisfies ConversationSummary;
-    });
-
-    setConversations(next);
-    setLoading(false);
-  }, [user]);
+  }, [accountId]);
 
   const createConversation = useCallback(async (participantId: string) => {
     if (!user) throw new Error("not-authenticated");
@@ -127,9 +146,18 @@ export const useConversations = () => {
 
   useEffect(() => {
     void refresh();
+    return () => request.current?.abort();
   }, [refresh]);
 
-  return { conversations, loading, refresh, createConversation };
+  // Hide the previous identity's data during render, before effect cleanup.
+  const current = accountId && result?.accountId === accountId ? result : null;
+  return {
+    conversations: current?.status === "ready" ? current.conversations : [],
+    loading: authLoading || Boolean(accountId && (!current || current.status === "loading")),
+    error: current?.status === "failed",
+    refresh,
+    createConversation,
+  };
 };
 
 const messageFields = "id,conversation_id,sender_id,body,is_read,created_at";
