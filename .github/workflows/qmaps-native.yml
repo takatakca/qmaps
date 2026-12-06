@@ -76,7 +76,7 @@ jobs:
           trap 'rm -f "$QMAPS_UPLOAD_STORE_FILE"' EXIT
           echo "$UPLOAD_STORE_B64" | base64 -d > "$QMAPS_UPLOAD_STORE_FILE"
           ./gradlew --no-daemon bundleRelease
-          jarsigner -verify app/build/outputs/bundle/release/app-release.aab | grep -q 'jar verified'
+          java ../tools/VerifyStoreBundle.java app/build/outputs/bundle/release/app-release.aab
           cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/QMAPS-production.aab"
       - name: Keep the owner-signed production bundle
         uses: actions/upload-artifact@v4
