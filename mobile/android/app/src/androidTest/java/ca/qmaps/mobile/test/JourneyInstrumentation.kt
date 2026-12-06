@@ -179,33 +179,52 @@ class JourneyInstrumentation : Instrumentation() {
         error("Écran non chargé : $name$suffix")
     }
 
+    private fun awaitCaptureFrame(root: View, name: String) {
+        val rendered = CountDownLatch(1)
+        onUi {
+            check(root.isAttachedToWindow && root.isShown) { "Fenêtre QMAPS masquée : $name" }
+            if (android.os.Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated) {
+                root.viewTreeObserver.registerFrameCommitCallback { rendered.countDown() }
+            } else {
+                root.postOnAnimation { root.postOnAnimation { rendered.countDown() } }
+            }
+            root.invalidate()
+        }
+        check(rendered.await(15, TimeUnit.SECONDS)) { "Aucune nouvelle image de la fenêtre QMAPS : $name" }
+    }
+
     private fun capture(activity: Activity, name: String) {
         val window = activity.window
         val root = window.decorView
-        val shot = onUi { Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888) }
-        val ready = CountDownLatch(1)
-        var result = PixelCopy.ERROR_UNKNOWN
         val handler = Handler(Looper.getMainLooper())
-        try {
-            // Read the QMAPS window after its new layout reaches the compositor.
-            // Device launcher dialogs and notifications belong to other windows.
-            onUi {
-                root.postOnAnimation {
-                    root.postOnAnimation {
-                        PixelCopy.request(window, shot, { outcome ->
-                            result = outcome
-                            ready.countDown()
-                        }, handler)
-                    }
+        for (attempt in 1..2) {
+            awaitCaptureFrame(root, name)
+            val shot = onUi { Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888) }
+            val ready = CountDownLatch(1)
+            var result = PixelCopy.ERROR_UNKNOWN
+            try {
+                onUi {
+                    PixelCopy.request(window, shot, { outcome ->
+                        result = outcome
+                        ready.countDown()
+                    }, handler)
                 }
+                check(ready.await(15, TimeUnit.SECONDS)) { "PixelCopy sans réponse : $name (essai $attempt)" }
+                if (result == PixelCopy.SUCCESS) {
+                    File(targetContext.cacheDir, "qmaps-$name.png").outputStream().use {
+                        check(shot.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    return
+                }
+                val retryable = result == PixelCopy.ERROR_SOURCE_NO_DATA || result == PixelCopy.ERROR_TIMEOUT ||
+                    result == PixelCopy.ERROR_UNKNOWN
+                check(attempt == 1 && retryable) { "Capture de la fenêtre QMAPS impossible : $name ($result, essai $attempt)" }
+                android.util.Log.i("QmapsJourney", "Nouvelle capture de $name après PixelCopy $result")
+            } finally {
+                // A timed-out copy may still hold its destination bitmap.
+                if (ready.count == 0L) shot.recycle()
             }
-            check(ready.await(15, TimeUnit.SECONDS) && result == PixelCopy.SUCCESS) {
-                "Capture de la fenêtre QMAPS impossible : $name ($result)"
-            }
-            File(targetContext.cacheDir, "qmaps-$name.png").outputStream().use {
-                check(shot.compress(Bitmap.CompressFormat.PNG, 100, it))
-            }
-        } finally { shot.recycle() }
+        }
     }
 
     private fun View.findText(label: String): TextView? {
