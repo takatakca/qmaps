@@ -3,19 +3,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Search as SearchIcon } from "lucide-react";
-import { normalizeSearchText, searchPriceLevels, searchRatingThresholds, serviceFilters } from "@/lib/searchFilters";
-
-interface CategoryOption {
-  id: string;
-  slug: string;
-  name: string;
-  icon: string | null;
-}
+import { searchCategories, type CategoryLite } from "@/hooks/useAllCategories";
+import { searchPriceLevels, searchRatingThresholds, serviceFilters } from "@/lib/searchFilters";
 
 interface SearchFiltersSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  categories: CategoryOption[];
+  categories: CategoryLite[];
   selectedCategory: string;
   selectedPrice: number[];
   minRating: number | null;
@@ -55,13 +49,10 @@ const SearchFiltersSheet = ({
 }: SearchFiltersSheetProps) => {
   const [catQuery, setCatQuery] = useState("");
 
-  const filteredCategories = useMemo(() => {
-    const q = normalizeSearchText(catQuery);
-    if (!q) return categories.slice(0, 40);
-    return categories
-      .filter((c) => normalizeSearchText(c.name).includes(q) || normalizeSearchText(c.slug).includes(q))
-      .slice(0, 60);
-  }, [catQuery, categories]);
+  const filteredCategories = useMemo(
+    () => catQuery.trim() ? searchCategories(categories, catQuery, 60) : categories.slice(0, 40),
+    [categories, catQuery],
+  );
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -95,6 +86,7 @@ const SearchFiltersSheet = ({
               <Input
                 value={catQuery}
                 onChange={(e) => setCatQuery(e.target.value)}
+                aria-label="Rechercher une catégorie"
                 placeholder="Rechercher une catégorie…"
                 className="pl-8 h-9 rounded-full text-sm"
               />
@@ -103,6 +95,7 @@ const SearchFiltersSheet = ({
               {filteredCategories.map((cat) => (
                 <button
                   key={cat.id}
+                  aria-pressed={selectedCategory === cat.slug}
                   onClick={() => onCategoryChange(selectedCategory === cat.slug ? "" : cat.slug)}
                   className={`rounded-full border px-3 py-2 text-xs font-medium transition-colors ${
                     selectedCategory === cat.slug
