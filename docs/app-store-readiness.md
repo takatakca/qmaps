@@ -8,6 +8,8 @@ The store candidates are the native Android and iOS applications. Android uses K
 
 The [native CI run on `2788fb0`](https://github.com/takatakca/qmaps/actions/runs/46789083029) passed on Android and iOS. Its mobile source tree and native workflow are identical to those in `7f3bd61`. Use these artifacts for the current native sources. For a candidate that changes those inputs, use a passing run for that candidate instead.
 
+PR [#281](https://github.com/takatakca/qmaps/pull/281) adds a pinned-certificate verifier for the signed AAB. The post-merge native run [#49](https://github.com/takatakca/qmaps/actions/runs/47589806698) is the current main build; its signed-package step must complete and produce both the signed AAB and signed APK before either is treated as a store candidate. The Amazon rejection was specifically for a debug-signed APK.
+
 | Artifact | What it is | What CI proved |
 |---|---|---|
 | [QMAPS-Android-test-APK](https://github.com/takatakca/qmaps/actions/runs/46789083029/artifacts/15561900468) | Debug-signed native APK | It installed, started and ran UI checks on an emulator |
@@ -23,7 +25,9 @@ These GitHub Actions artifacts expire on 2027-03-02. None proves installation on
 - [ ] Run `java mobile/tools/VerifyStoreBundle.java path/to/release.aab` with JDK 17 or newer before uploading an Android bundle to Google Play or Amazon Fire OS. The verifier checks the base module and the signature of each payload against the QMAPS upload certificate. If the upload key is officially rotated, update the pinned certificate and the signed reference used in CI together.
 - [ ] Record the signed artifact's SHA, digest and signing certificate. The unsigned CI AAB and debug APK are not distribution packages.
 - [ ] For Google Play, verify the listing, screenshots, privacy URL, Data safety form and account deletion URL against the exact signed build.
-- [ ] For Amazon Appstore, verify the supported devices, package requirements and listing separately. Record each submission or approval only after the store returns evidence.
+- [ ] **Amazon Appstore — APK signé obligatoire.** Le refus reçu le 26 novembre pour la version 1.0.0 indique que l'APK soumis était signé en mode debug. Utiliser le fichier `app-release.apk` signé avec le certificat de téléversement QMAPS, jamais `app-debug.apk`. Le workflow vérifie l'empreinte via [`verify-store-apk.sh`](../mobile/tools/verify-store-apk.sh) et conserve le paquet signé.
+- [ ] **Google Play — AAB signé.** Utiliser le AAB vérifié par `VerifyStoreBundle.java`; ne pas téléverser l'AAB non signé de CI.
+- [ ] Pour chaque boutique, vérifier séparément les appareils pris en charge, les métadonnées et la fiche. Consigner chaque soumission ou approbation uniquement après réception de la preuve officielle.
 
 ## iOS distribution
 
