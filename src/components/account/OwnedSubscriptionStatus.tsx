@@ -19,7 +19,7 @@ const isPeriod = (value: unknown): value is string | null =>
 function verifiedSubscription(value: unknown, place: string): Subscription | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Reçu d’abonnement invalide.");
   const receipt = value as Record<string, unknown>;
-  if (receipt.placeId !== place || !Object.hasOwn(receipt, "subscription"))
+  if (receipt.placeId !== place || !Object.prototype.hasOwnProperty.call(receipt, "subscription"))
     throw new Error("Reçu d’abonnement de cette fiche non confirmé.");
   if (receipt.subscription === null) return null;
   const raw = receipt.subscription;
