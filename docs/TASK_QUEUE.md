@@ -1,3 +1,20 @@
+## Point de relève le plus récent — 5 décembre 2026 (heure de Montréal)
+
+> Ce point de relève remplace l'en-tête « État courant … après PR #281 » conservé plus bas comme historique. Le code fusionné n'est pas automatiquement une preuve de version servie.
+
+- **Source GitHub :** `main` = `38873742df88a331a960649c96f9742ef307f516` ([PR #289](https://github.com/takatakca/qmaps/pull/289)), avec CI, PostgreSQL/API et parcours client/marchand **réussis sur ce SHA** : [CI](https://github.com/takatakca/qmaps/actions/runs/47593935683), [API](https://github.com/takatakca/qmaps/actions/runs/47593935708), [parcours](https://github.com/takatakca/qmaps/actions/runs/47593935701).
+- **API propriétaire :** la PR #289 ajoute la lecture du plan, du statut et de la période d'abonnement par le propriétaire dans PostgreSQL indépendant, sans identifiants Stripe. Cette fonctionnalité est **vérifiée en recette isolée uniquement**; aucune bascule de la facturation Classic ni de Stripe Sandbox n'est démontrée par cette CI.
+- **Production :** dernier reçu identifié dans [issue #17](https://github.com/takatakca/qmaps/issues/17) : web livré après #285, API indépendante `90e04de5c65450e5f9e55c6f43a79d50001c76dc`. Ne pas attribuer le SHA `38873742` à l'API ou au Web sans nouveau manifeste live vérifié. [Déploiement SSH](https://github.com/takatakca/qmaps/actions/runs/47594219101) **skipped**.
+- **Android :** [PR #285](https://github.com/takatakca/qmaps/pull/285) signée/fusionnée au dépôt; [PR #286](https://github.com/takatakca/qmaps/pull/286) corrigée/fusionnée. [Run natif #56](https://github.com/takatakca/qmaps/actions/runs/47592208170) vert sur la branche de correction. [Run natif main #57](https://github.com/takatakca/qmaps/actions/runs/47592818262) : vérificateur et parcours émulateur réussis, mais échec attendu de la signature propriétaire par absence de clé GitHub. Aucun nouveau paquet signé validé. [Checklist](app-store-readiness.md).
+- **PR restantes :** la #287 a été fermée comme doublon documentaire de #285/#286. La [#288](https://github.com/takatakca/qmaps/pull/288) contient la matrice Yelp/QMAPS de 15 écrans, mais avait des conflits avec `main`; la reprise porte cette matrice sur une branche fraîche pour validation avant fusion.
+- **P0, zéro Supabase réel :** les écrans Classic conservent des appels Supabase Auth, PostgREST, Storage et Functions. Le backend Node/PostgreSQL indépendant ne les remplace pas tous. Priorité : migrer un parcours marchand complet avec vérifications de session, propriété et isolation, puis le suivant; garder la pile Classic et les sauvegardes jusqu'à preuve de parité.
+- **P0, paiements :** aucune recette QMAPS Stripe Sandbox Checkout / webhook signé / portail / annulation acceptée; les dernières observations de facturation indiquaient `503 provider_not_configured`. Aucun paiement live ni résiliation effectué.
+- **Contrôles avant publication :** comptes QA autorisés pour la lecture seule en production; écritures et rejouages sur une pile isolée; confirmation des clés via coffre; signature et appareil réel pour les boutiques; responsable de garde et approbation finale du titulaire.
+
+Signé ChatGPT — reprise du dossier QMAPS; aucun secret ni mutation métier inclus.
+
+---
+
 ## État courant vérifié — 5 décembre 2026 (après PR #281)
 
 Source de vérité : [issue #17](https://github.com/takatakca/qmaps/issues/17), [reçu de production #280](https://github.com/takatakca/qmaps/issues/17#issuecomment-7448559236), [PR #281](https://github.com/takatakca/qmaps/pull/281) et [run natif post-fusion #49](https://github.com/takatakca/qmaps/actions/runs/47589806698). Les anciens points #266 sont historiques et remplacés par le suivi #17.
