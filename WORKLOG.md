@@ -1,3 +1,5 @@
+2026-12-05 | Taktak | taktak/qmaps-production-reprise-20261205 → issue #17 | blocked: connexion Coolify, session QA et réauthentification Stripe | PR #293 fusionnée en 47ab9a46 et Web vérifié sur trois domaines; contrôle LIVE 44/48, quatre 404 abonnement sur API 90e04de; reçus et plan de déploiement 021 consignés | accéder aux comptes existants, sauvegarder/restaurer avant déploiement API, puis vérifier routes et lectures propriétaire LIVE sans achat ni envoi externe
+
 2026-12-05 | Codex | codex/qmaps-billing-rollout-check → ticket #17 | 81 tests ciblés réussis | détecter la route d’abonnement manquante sur les quatre hôtes et permettre la relecture par le commerçant | revérifier la route après livraison de l’API et de sa migration 021
 
 2026-12-05 | ChatGPT | codex/qmaps-owned-subscription-view-20261205 → PR #291 | PR #291, CI en cours | afficher l'abonnement en lecture seule depuis l'API indépendante, uniquement sur la fiche du propriétaire, sans requête Stripe; tests de session, propriété et confidentialité écrits | vérifier le SHA et les trois suites, fusionner seulement si vert, puis contrôler séparément la version API réellement servie
