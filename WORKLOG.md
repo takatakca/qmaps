@@ -1,3 +1,5 @@
+2026-12-05 | Codex | codex/qmaps-approved-claim-readonly → ticket #17 | 68 contrôles ciblés réussis | relire les décisions déjà approuvées côté administrateur et commerçant | valider le reçu privé de production avec le compte habilité et sa référence existante
+
 2026-12-05 | Codex | codex/qmaps-verify-store-bundle → PR #281 | PR #281 | vérifier le format AAB et le certificat QMAPS avant diffusion Android | contrôler la CI puis signer le candidat courant avec la clé du titulaire
 
 2026-12-05 | Codex | codex/qmaps-directory-filter-trades → ticket #17 | défaut reproduit en production, 35 tests ciblés réussis | partager les synonymes de métiers entre les filtres et la recherche publique | vérifier après livraison le parcours de sélection à Orléans

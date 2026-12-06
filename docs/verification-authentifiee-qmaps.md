@@ -4,19 +4,25 @@ Le contrôle public `node scripts/verify-live-routing.mjs` ne connecte aucun com
 
 ## Vérifier un rôle en production, en lecture seule
 
-Les trois modes peuvent être exécutés indépendamment avec Node 22 ou plus récent. Ils ouvrent et ferment les sessions des comptes dédiés. Aucune fiche, préférence, publication, décision de modération ou donnée d’abonnement n’est écrite.
+Les cinq modes peuvent être exécutés indépendamment avec Node 22 ou plus récent. Ils ouvrent et ferment les sessions des comptes dédiés. Aucune fiche, préférence, publication, décision de modération ou donnée d’abonnement n’est écrite.
 
 | Mode | Variables à fournir par le coffre | Preuve attendue |
 | --- | --- | --- |
 | Client | `QMAPS_QA_CLIENT_HANDLE`, `QMAPS_QA_CLIENT_PASSWORD`, `QMAPS_QA_OBSERVER_HANDLE`, `QMAPS_QA_OBSERVER_PASSWORD` | Deux identités distinctes, leurs lectures de préférences et de favoris, et le refus de la console pour chacune. Aucune fiche de test nécessaire. |
 | Commerçant | `QMAPS_QA_MERCHANT_HANDLE`, `QMAPS_QA_MERCHANT_PASSWORD`, `QMAPS_QA_PLACE_ID` | Fiche désignée détenue par le commerçant, profil exact lisible avec son compte, contexte de compte différent et console refusés. La fiche n’a pas besoin d’être publique. |
+| Revendication approuvée | Mêmes variables que pour le commerçant. Choisir une fiche ayant déjà une revendication approuvée pour ce compte sur l’API indépendante. | Les trois domaines renvoient la décision enregistrée, le droit de gestion actuel et le profil exact de la fiche. |
 | Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_PASSWORD` | Console QMAPS PostgreSQL/PostGIS, ses trois compteurs et la file de revendications lisibles pour le compte exact. Une file vide est valide. Aucune décision, fiche ou modification de rôle. |
+| Reçu administrateur | Variables du mode Admin et `QMAPS_QA_APPROVED_CLAIM_ID` fourni par le coffre. | Le reçu privé identifie exactement la demande déjà approuvée par cet administrateur et confirme que son attribution est toujours valide. |
 
 ```sh
 node scripts/verify-authenticated-routing.mjs --live-qa --client-only
 node scripts/verify-authenticated-routing.mjs --live-qa --merchant-only
+node scripts/verify-authenticated-routing.mjs --live-qa --approved-claim-only
 node scripts/verify-authenticated-routing.mjs --live-qa --admin-only
+node scripts/verify-authenticated-routing.mjs --live-qa --admin-approval-only
 ```
+
+Dans le workflow manuel de production, sélectionner `approved-claim` pour la preuve côté commerçant ou `admin-approval` pour le reçu de l’administrateur qui a pris la décision. Le workflow contrôle la révision de l’API avant et après les lectures authentifiées. Une fiche attribuée directement ne suffit pas. Si aucun couple compte/fiche autorisé ne possède déjà cet historique, consigner le contrôle comme bloqué. Le reçu atteste l’état enregistré au moment de la lecture. Le parcours de soumission et de décision se rejoue sur la pile jetable.
 
 Le mode client accepte les listes vides et vérifie le format des préférences et favoris retournés. Il n’ajoute ni ne modifie de données pour remplir les listes.
 
