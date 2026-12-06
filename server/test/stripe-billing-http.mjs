@@ -29,7 +29,7 @@ if (!internal) {
       "exec", "-i", "--workdir", "/app",
       "-e", `QMAPS_TEST_DISPOSABLE_API_ID=${apiContainer}`,
       apiContainer, "node", "--input-type=module", "-", "--inside-disposable",
-    ], readFileSync(import.meta.url, "utf8"));
+    ], readFileSync(new URL(import.meta.url), "utf8"));
   } finally {
     faultSql('ALTER TABLE public.merchant_subscriptions DROP CONSTRAINT :"constraint_name";');
   }
