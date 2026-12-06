@@ -51,6 +51,7 @@ function periodDate(value: string) {
 function errorMessage(error: unknown) {
   if (error instanceof QmapsRequestError) {
     if (error.status === 401) return "Connectez-vous de nouveau pour consulter l’abonnement.";
+    if (error.status === 404) return "Statut d’abonnement indisponible pour cette fiche.";
     if (error.status === 409) return error.message === "Facturation à vérifier pour cette fiche"
       ? error.message
       : "La session a changé. Ouvrez de nouveau votre commerce.";
@@ -74,7 +75,7 @@ export default function OwnedSubscriptionStatus({ place, viewer }: { place: stri
   });
   const error = result.error;
   const retryable = !(error instanceof QmapsRequestError) ||
-    error.status === 408 || error.status === 429 || error.status >= 500;
+    error.status === 404 || error.status === 408 || error.status === 429 || error.status >= 500;
 
   return <section aria-label="Abonnement QMAPS" className="space-y-3 rounded-xl border p-4">
     <h3 className="font-semibold">Abonnement de ce commerce</h3>

@@ -2,6 +2,14 @@
 
 Le contrôle public `node scripts/verify-live-routing.mjs` ne connecte aucun compte. Les contrôles de rôle ci-dessous ouvrent des sessions de comptes autorisés et vérifient les lectures sans écrire de données de recette en production. Les écritures de vérification sont exercées séparément sur une pile jetable.
 
+Le mode `public` du workflow de production vérifie également que l’API directe et les trois sites refusent l’accès anonyme au statut d’abonnement avec le JSON QMAPS attendu et les directives de cache `private, no-store`. Pour rejouer ce contrôle sans ouvrir de session, utiliser une fiche publique existante et la révision effectivement déployée.
+
+```sh
+node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --claim-routes "$PUBLIC_LISTING_ID" --directory-pages --subscription-route "$PUBLIC_LISTING_ID"
+```
+
+Un `404` sur cette route signale que la disponibilité attendue reste à confirmer. Le reçu privé du propriétaire se vérifie séparément.
+
 ## Vérifier un rôle en production, en lecture seule
 
 Les cinq modes peuvent être exécutés indépendamment avec Node 22 ou plus récent. Ils ouvrent et ferment les sessions des comptes dédiés. Aucune fiche, préférence, publication, décision de modération ou donnée d’abonnement n’est écrite.
