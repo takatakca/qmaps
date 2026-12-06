@@ -20,6 +20,7 @@ These GitHub Actions artifacts expire on 2027-03-02. None proves installation on
 
 - [ ] Install the debug APK on a physical Android device and record the exact build, OS and results. Use the [mobile QA checklist](mobile-qa-checklist.md) for the applicable journeys.
 - [ ] Generate and verify the owner-signed AAB from the selected candidate using the [native workflow](https://github.com/takatakca/qmaps/blob/main/.github/workflows/qmaps-native.yml). The app owner's upload key belongs in the existing GitHub secrets. Do not include any secret values in the handoff.
+- [ ] Run `java mobile/tools/VerifyStoreBundle.java path/to/release.aab` with JDK 17 or newer before uploading an Android bundle to Google Play or Amazon Fire OS. The verifier checks the base module and the signature of each payload against the QMAPS upload certificate. If the upload key is officially rotated, update the pinned certificate and the signed reference used in CI together.
 - [ ] Record the signed artifact's SHA, digest and signing certificate. The unsigned CI AAB and debug APK are not distribution packages.
 - [ ] For Google Play, verify the listing, screenshots, privacy URL, Data safety form and account deletion URL against the exact signed build.
 - [ ] For Amazon Appstore, verify the supported devices, package requirements and listing separately. Record each submission or approval only after the store returns evidence.
