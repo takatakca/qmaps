@@ -1,6 +1,5 @@
-2026-12-06 | Codex | codex/android-catalogue-reset-diagnostics → PR #292 | PR #292 | distinguer le catalogue réinitialisé des résultats précédents dans la recette Android | valider le parcours sur émulateur
-
 2026-12-05 | ChatGPT | codex/qmaps-yelp-parity-handoff-20261205 → PR #290 | PR #290; documentation livrée, CI en cours | matrice Yelp/QMAPS de 15 écrans reprise sur main #289, checklist Android et bloqueurs zéro Supabase actualisés | vérifier CI du head exact, fusionner si verte puis clore #288 en doublon; aucune écriture ni paiement de production
+2026-12-06 | Codex | codex/android-catalogue-reset-diagnostics → PR #292 | PR #292, émulateur Android réussi | vérifier le nouveau catalogue après effacement de la ville et journaliser la reprise | vérifier les quatre suites puis contrôler la signature sur main
 2026-12-06 | Codex | codex/qmaps-native-billing-read | 20 lectures HTTP + suite SQL en recette locale | lire le plan et le statut d’abonnement dans l’API indépendante sans identifiants fournisseur | contrôler la CI; migration et déploiement API séparés du web; aucune bascule Classic ou Stripe
 
 2026-12-06 | Codex | codex/qmaps-android-search-readiness | done, contrôles statiques et Kotlin isolé réussis | attendre les commandes du catalogue Android avant un seul clic de recherche | garder les critères existants et vérifier la recette sur l’émulateur CI sans signature
