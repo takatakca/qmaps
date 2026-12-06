@@ -1,0 +1,132 @@
+QMAPS LIVE read-only routing receipt — Taktak
+Source: 47ab9a46ac3d843bcc7fda288c24b08ab639fc64
+API expected: 90e04de5c65450e5f9e55c6f43a79d50001c76dc
+Started UTC: 2026-12-06T03:11:06.630449+00:00
+Ended UTC: 2026-12-06T03:11:15.202138+00:00
+Command: node scripts/verify-live-routing.mjs --api-sha 90e04de5c65450e5f9e55c6f43a79d50001c76dc --claim-routes 0000126e-ecb9-4abd-8667-c7261fd03fa7 --subscription-route 0000126e-ecb9-4abd-8667-c7261fd03fa7 --directory-pages
+
+OK https://qmaps.ca/api/v1/release (avant les contrôles)
+OK https://www.qmaps.ca/api/v1/release (avant les contrôles)
+OK https://qmaps.takatak.ca/api/v1/release (avant les contrôles)
+OK https://api.qmaps.ca/v1/release (avant les contrôles)
+OK https://qmaps.ca/api/v1/health
+OK https://qmaps.ca/api/v1/browser/directory?limit=1
+OK https://qmaps.ca/api/v1/browser/me
+OK https://qmaps.ca/api/v1/browser/me/directory-preferences
+OK https://www.qmaps.ca/api/v1/health
+OK https://www.qmaps.ca/api/v1/browser/directory?limit=1
+OK https://www.qmaps.ca/api/v1/browser/me
+OK https://www.qmaps.ca/api/v1/browser/me/directory-preferences
+OK https://qmaps.takatak.ca/api/v1/health
+OK https://qmaps.takatak.ca/api/v1/browser/directory?limit=1
+OK https://qmaps.takatak.ca/api/v1/browser/me
+OK https://qmaps.takatak.ca/api/v1/browser/me/directory-preferences
+OK https://api.qmaps.ca/v1/health
+OK https://qmaps.ca/api/v1/browser/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12
+OK https://qmaps.ca/api/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12
+OK https://www.qmaps.ca/api/v1/browser/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12
+OK https://www.qmaps.ca/api/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12
+OK https://qmaps.takatak.ca/api/v1/browser/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12
+OK https://qmaps.takatak.ca/api/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12
+OK https://api.qmaps.ca/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12
+OK https://qmaps.ca/api/v1/browser/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/claim
+OK https://qmaps.ca/api/v1/browser/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/profile
+OK https://qmaps.ca/api/v1/browser/console/claims
+OK https://qmaps.ca/api/v1/browser/me/claims
+OK https://www.qmaps.ca/api/v1/browser/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/claim
+OK https://www.qmaps.ca/api/v1/browser/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/profile
+OK https://www.qmaps.ca/api/v1/browser/console/claims
+OK https://www.qmaps.ca/api/v1/browser/me/claims
+OK https://qmaps.takatak.ca/api/v1/browser/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/claim
+OK https://qmaps.takatak.ca/api/v1/browser/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/profile
+OK https://qmaps.takatak.ca/api/v1/browser/console/claims
+OK https://qmaps.takatak.ca/api/v1/browser/me/claims
+OK https://api.qmaps.ca/v1/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/claim
+OK https://api.qmaps.ca/v1/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/profile
+OK https://api.qmaps.ca/v1/console/claims
+OK https://api.qmaps.ca/v1/me/claims
+ÉCHEC https://qmaps.ca/api/v1/browser/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/billing/subscription — HTTP 404, application/json (attendu HTTP 401 JSON)
+ÉCHEC https://www.qmaps.ca/api/v1/browser/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/billing/subscription — HTTP 404, application/json (attendu HTTP 401 JSON)
+ÉCHEC https://qmaps.takatak.ca/api/v1/browser/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/billing/subscription — HTTP 404, application/json (attendu HTTP 401 JSON)
+ÉCHEC https://api.qmaps.ca/v1/places/0000126e-ecb9-4abd-8667-c7261fd03fa7/billing/subscription — HTTP 404, application/json (attendu HTTP 401 JSON)
+OK https://qmaps.ca/api/v1/release (après les contrôles)
+OK https://www.qmaps.ca/api/v1/release (après les contrôles)
+OK https://qmaps.takatak.ca/api/v1/release (après les contrôles)
+OK https://api.qmaps.ca/v1/release (après les contrôles)
+
+Exit code: 1
+
+Post-merge Web/API and anonymous billing configuration reads
+{
+  "started_utc": "2026-12-06T03:12:40.327762+00:00",
+  "checks": [
+    {
+      "url": "https://qmaps.ca/qmaps-release.json",
+      "status": 200,
+      "cache_control": "no-cache",
+      "content_type": "application/json",
+      "body": {
+        "sha": "47ab9a46ac3d843bcc7fda288c24b08ab639fc64"
+      }
+    },
+    {
+      "url": "https://www.qmaps.ca/qmaps-release.json",
+      "status": 200,
+      "cache_control": "no-cache",
+      "content_type": "application/json",
+      "body": {
+        "sha": "47ab9a46ac3d843bcc7fda288c24b08ab639fc64"
+      }
+    },
+    {
+      "url": "https://qmaps.takatak.ca/qmaps-release.json",
+      "status": 200,
+      "cache_control": "no-cache",
+      "content_type": "application/json",
+      "body": {
+        "sha": "47ab9a46ac3d843bcc7fda288c24b08ab639fc64"
+      }
+    },
+    {
+      "url": "https://api.qmaps.ca/v1/release",
+      "status": 200,
+      "cache_control": "no-store",
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "service": "QMAPS",
+        "component": "api",
+        "sha": "90e04de5c65450e5f9e55c6f43a79d50001c76dc"
+      }
+    },
+    {
+      "url": "https://qmaps.ca/qmaps-api/functions/v1/create-merchant-checkout-session",
+      "status": 503,
+      "cache_control": null,
+      "content_type": "application/json",
+      "body": {
+        "error": "provider_not_configured",
+        "message": "Stripe n'est pas encore configuré."
+      }
+    },
+    {
+      "url": "https://qmaps.ca/qmaps-api/functions/v1/create-merchant-billing-portal-session",
+      "status": 503,
+      "cache_control": null,
+      "content_type": "application/json",
+      "body": {
+        "error": "provider_not_configured",
+        "message": "Stripe n'est pas encore configuré."
+      }
+    },
+    {
+      "url": "https://qmaps.ca/qmaps-api/functions/v1/stripe-webhook",
+      "status": 503,
+      "cache_control": null,
+      "content_type": "application/json",
+      "body": {
+        "error": "provider_not_configured"
+      }
+    }
+  ],
+  "ended_utc": "2026-12-06T03:12:46.247074+00:00"
+}
