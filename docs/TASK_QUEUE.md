@@ -1,15 +1,52 @@
-## Action P0 du 5 décembre 2026
-- [ ] [Issue #266](https://github.com/takatakca/qmaps/issues/266) — livrer la version API courante puis vérifier les routes GET 401 au lieu de 404 et les vrais reçus Stripe Sandbox.
-- [x] Code : contrôle de revendication direct et via proxies; nouvelle Action GitHub de vérification publique/authentifiée en lecture seule, déclenchement manuel sans secrets de prod obligatoires.
-- [ ] Preuve externe et accès : Coolify QMAPS et compte Stripe Sandbox doivent autoriser le déploiement et les paiements de test; rien n'est déclaré LIVE avant contrôle.
+## État courant vérifié — 5 décembre 2026 (après PR #281)
 
-## P0 — Contrôle indépendant des routes de revendication (5 décembre 2026)
-- `scripts/verify-live-routing.mjs --claim-routes UUID` contrôle l'API PostgreSQL directe et les trois domaines QMAPS, pour différencier des routes proxifiées actives d'une image API périmée retournant 404.
-- Regression : `src/test/verifyLiveRouting.test.ts`. Aucune preuve de livraison production : Coolify et Stripe requièrent authentification/accès vérifié, dernier contrôle public documenté signale API ancienne et Stripe 503.
-- Base inspectée : `617757b8c40fef369918dd8ee2cb71385fafe5cc`. Le SHA du nouveau commit doit être lu depuis `main`.
-- Prochaine action : vérifier CI, déployer l'API QMAPS autorisée après sauvegarde et état des migrations, lancer les contrôles SHA + 16 routes, puis recettes authentifiées et vrai webhook Stripe Sandbox.
+Source de vérité : [issue #17](https://github.com/takatakca/qmaps/issues/17), [reçu de production #280](https://github.com/takatakca/qmaps/issues/17#issuecomment-7448559236), [PR #281](https://github.com/takatakca/qmaps/pull/281) et [run natif post-fusion #49](https://github.com/takatakca/qmaps/actions/runs/47589806698). Les anciens points #266 sont historiques et remplacés par le suivi #17.
 
-> **Note du 2026-11-26 — Taktak** : Domaine hérité de l'ancienne version Lovable — la production est qmaps.ca depuis le rebuild ; adresses officielles en @qmaps.ca.
+### Versions et contrôles
+- **GitHub main :** `5072b88a9025ad088ca257f31d1422bd273b8613`, commit de fusion #281 signé et vérifié. PR #281 ajoute le vérificateur du certificat AAB.
+- **Web en production :** les manifestes de `qmaps.ca`, `www.qmaps.ca` et `qmaps.takatak.ca` ont servi `a94bff8c2fba2b3408797a52de0c80f91b1e0a36` à 19 h 34 (Montréal). C'est le SHA Web; il diffère de main parce que #281 ne change que le pipeline natif et la documentation.
+- **API Node/PostgreSQL indépendante :** `90e04de5c65450e5f9e55c6f43a79d50001c76dc`; le contrôle en lecture seule #280 a réussi 44/44 sur les origines directes et proxifiées.
+- **Coolify :** déploiement API `qin1uk8bknpz3pqyeu0slwdw` documenté Finished en 64 s. Le reçu #280 confirme la révision Web servie, mais ne donne pas un nouvel identifiant Coolify Web distinct.
+- **CI après fusion #281 :** run natif #49 déclenché. Le run #49 est terminé avec succès, mais le step de signature a été ignoré parce que la clé de téléversement du propriétaire n'est pas configurée dans GitHub Actions. Les artefacts sont uniquement APK debug, AAB non signé et builds iOS simulateur/iPhone non signé. Aucun paquet signé n'existe.
+- **PR et reçus :** [#283](https://github.com/takatakca/qmaps/pull/283) est fusionnée; elle ajoute les modes de lecture seule `approved-claim` et `admin-approval`, mais la vérification authentifiée réelle attend encore le compte QA et la référence autorisée. [#285](https://github.com/takatakca/qmaps/pull/285) porte le paquet Android signé. Les PR #282 et #284 sont fermées comme supersédées.
+- **Gouvernance :** `main` n'est pas protégée et aucun ruleset n'impose les contrôles CI.
+
+### Exigence propriétaire — zéro Supabase : NON ATTEINTE
+L'ordre #17 exige explicitement **aucune dépendance Supabase : ni base, ni auth, ni stockage, ni Edge Functions**. Le Node API/PostgreSQL est indépendant pour une partie des routes, mais l'application entière n'a pas été migrée :
+- `ops/self-host/README.md` décrit encore une pile Coolify basée sur le modèle Supabase avec PostgreSQL, GoTrue, PostgREST, Storage, moteur de fonctions et Studio.
+- Le navigateur utilise encore le SDK Supabase : `supabase.auth` (ex. `src/hooks/useAuth.tsx`), `supabase.from` (ex. `src/hooks/useCollections.ts`, `src/hooks/useConversations.ts`), `supabase.storage` (ex. `src/components/media/BusinessMediaUploader.tsx`) et `supabase.functions.invoke` (ex. `src/pages/MerchantBilling.tsx`).
+- Les fonctions de paiement et d'intégration restent sous `supabase/functions/`. Le Node API autonome ne remplace donc pas encore toutes les dépendances client, marchand et administrateur.
+- Conclusion : QMAPS n'a pas de projet Supabase SaaS visible dans l'organisation connectée, mais la pile Supabase auto-hébergée et le SDK restent dans le chemin d'exécution. Ne pas déclarer « zéro Supabase » ni retirer la pile avant migration et tests de remplacement.
+
+### Parcours client, commerçant et paiement
+- **Client public :** annuaire, recherche, catégories, filtres et ouverture de fiches vérifiés en lecture seule. Les parcours authentifiés et les fonctions historiques du SDK restent partiels.
+- **Commerçant :** certaines lectures et éditions QA Classic ont été prouvées. L'approbation administrateur et le cycle complet d'une fiche revendiquée sur le Node API indépendant ne sont pas acceptés.
+- **Stripe :** Checkout, portail et webhook renvoient encore `503 provider_not_configured`. Ces handlers sont toujours des Edge Functions Supabase. Il faut les porter vers l'API QMAPS autonome, puis effectuer une recette Sandbox isolée avec événement signé, reçu, rejeu, portail, annulation et isolation. Aucun paiement réel.
+
+### Applications et boutiques
+- **Android :** #281 vérifie le certificat du AAB signé de référence et rejette les entrées non signées. Le rejet Amazon du 26 novembre était causé par un APK debug. Le run #49 a terminé sans artefact signé parce que la clé du propriétaire manque dans GitHub Actions. La PR #285 fait échouer explicitement un run de release sans cette clé et ajoute l'APK release signé pour Amazon.
+- **Google Play :** dossier interne/brouillon; tableau 6/12, production inactive, formulaire de confidentialité non soumis. La rétention des termes de recherche dans les journaux proxy/CDN reste à vérifier.
+- **Amazon :** soumission précédente non publiée; nouvelle version signée requise.
+- **iOS :** build simulateur et build iPhone non signé; aucun IPA signé/TestFlight ou test sur iPhone physique prouvé.
+
+### Supabase SaaS et facture
+- L'organisation connectée est au forfait Pro et contient cinq projets actifs : FESTI ICE, TAKATAK User Official Dashboard V1, TAKATAK STAGING, takatak-foodhub et ALKAO. Aucun projet QMAPS n'est visible.
+- La facture CUTWYR-00021 de **71,42 $** a été payée le 7 novembre 2026; elle couvre le forfait Pro, l'usage et les taxes des cinq projets listés, sans poste QMAPS. Aucun autre courriel de facturation Supabase après le 7 novembre n'a été trouvé.
+- L'ancien projet QMAPS cloud n'est pas accessible dans cette organisation. Aucune résiliation distincte n'est prouvée. Ne suspendre aucun des cinq projets actifs.
+
+### Priorités
+1. **P0 — Zéro Supabase réel :** inventorier et remplacer Auth, requêtes PostgREST, Storage et Edge Functions par l'API QMAPS et un stockage maîtrisé; supprimer le SDK du navigateur et retirer la pile Supabase auto-hébergée seulement après migration vérifiée.
+2. **P0 — Propriétaire/admin :** confirmer les rôles et lectures avec les comptes QA existants autorisés; aucune écriture métier en production. Revendication, approbation, édition et nettoyage sur pile jetable.
+3. **P0 — Paiement :** porter Stripe vers l'API autonome et valider tout le cycle dans un Sandbox isolé. Les trois réponses 503 bloquent la facturation marchande.
+4. **P1 — Android :** obtenir le AAB Play et l'APK Amazon signés, vérifier empreintes/digests, installer sur appareil physique, puis soumettre séparément.
+5. **P1 — iOS :** obtenir l'équipe Apple et le profil, signer l'IPA, tester sur appareil, puis TestFlight/App Store.
+6. **P1 — Confidentialité :** vérifier la rétention des paramètres de recherche dans les logs avant la déclaration Play.
+7. **P1 — Gouvernance :** protéger `main` et exiger les trois contrôles GitHub avant fusion.
+8. **P1 — Clôture :** sign-off propriétaire, support et surveillance des 72 premières heures.
+
+Aucun secret n'est consigné ici. Aucun paiement, migration destructive ou changement de production n'a été exécuté pendant cette reprise.
+
+---
 
 # QMAPS — File de tâches priorisée
 
