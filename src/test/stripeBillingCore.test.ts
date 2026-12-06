@@ -1,0 +1,166 @@
+import { webcrypto } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { createStripeBillingHandlers } from "../../supabase/functions/_shared/stripe-billing-core.mjs";
+
+const userId = "20000000-0000-4000-8000-000000000001";
+const businessId = "10000000-0000-4000-8000-000000000001";
+const attemptId = "30000000-0000-4000-8000-000000000001";
+const origin = "https://billing-fixture.test.invalid";
+const clock = 1_800_000_000_000;
+
+function fixture(overrides: Record<string, string> = {}) {
+  const env = { STRIPE_SECRET_KEY: "rk_test_local_fixture", STRIPE_WEBHOOK_SECRET: "local-signature-fixture",
+    STRIPE_PRO_PRICE_ID: "price_pro_fixture", QMAPS_ALLOWED_RETURN_ORIGINS: origin,
+    QMAPS_STRIPE_SANDBOX_ONLY: "true", ...overrides };
+  const actor = { userId };
+  const authenticate = vi.fn(async () => actor);
+  const expires = clock / 1000 + 23 * 3600;
+  const store = {
+    readBusiness: vi.fn(async () => ({ id: businessId, owner_user_id: userId, is_active: false })),
+    readSubscription: vi.fn(async () => null),
+    assertCheckoutReady: vi.fn(),
+    claimCheckoutAttempt: vi.fn(async () => ({ outcome: "ready", attempt_id: attemptId,
+      business_id: businessId, user_id: userId, plan: "pro", price_id: "price_pro_fixture",
+      return_origin: origin, customer_id: null, expires_at: expires, retry_before: expires - 35 * 60,
+      session_id: null, contract_version: 1 })),
+    attachCheckoutSession: vi.fn(async () => true),
+    findStripeReceipt: vi.fn(async () => false),
+    applyStripeEvent: vi.fn(async () => true),
+  };
+  const session: Record<string, unknown> = {};
+  const provider = {
+    prices: { retrieve: vi.fn(async (id: string) => ({ id, active: true, type: "recurring", livemode: false,
+      recurring: { usage_type: "licensed" } })) },
+    checkout: { sessions: {
+      create: vi.fn(async (params: Record<string, unknown>) => {
+        Object.assign(session, params, { id: "cs_local_fixture", status: "open", livemode: false,
+          url: "https://checkout.test.invalid/local", line_items: { has_more: false,
+            data: [{ quantity: 1, price: { id: "price_pro_fixture", livemode: false } }] } });
+        return session;
+      }),
+      retrieve: vi.fn(async () => session),
+    } },
+    billingPortal: { sessions: { create: vi.fn(async () => ({ url: "https://billing.test.invalid/local" })) } },
+    subscriptions: { retrieve: vi.fn() },
+    webhooks: { constructEventAsync: vi.fn() },
+  };
+  const createStripe = vi.fn(() => provider);
+  const handlers = createStripeBillingHandlers({ getEnv: (key: keyof typeof env) => env[key],
+    createStripe, authenticate, store, now: () => clock, crypto: webcrypto,
+    logger: { error: vi.fn(), warn: vi.fn() } });
+  const request = (extra: Record<string, unknown> = {}) => new Request(origin + "/checkout", {
+    method: "POST", headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ business_id: businessId, plan: "pro", ...extra }),
+  });
+  return { handlers, actor, authenticate, store, provider, createStripe, request };
+}
+
+describe("shared Stripe core with an independent identity callback", () => {
+  it("uses the confirmed actor, never a user identity supplied in the request body", async () => {
+    const f = fixture();
+    const req = f.request({ user_id: "forged-request-identity" });
+    const response = await f.handlers.checkout(req);
+    expect(response.status).toBe(200);
+    expect(f.authenticate).toHaveBeenCalledExactlyOnceWith(req);
+    expect(f.store.readBusiness).toHaveBeenCalledExactlyOnceWith(f.actor, businessId);
+    expect(f.store.readSubscription).toHaveBeenCalledExactlyOnceWith(f.actor, businessId);
+    expect(f.store.claimCheckoutAttempt).toHaveBeenCalledWith(expect.objectContaining({
+      p_user_id: userId, p_business_id: businessId, p_expected_subscription: null,
+    }));
+    expect(f.provider.checkout.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ user_id: userId, business_id: businessId }),
+      subscription_data: { metadata: expect.objectContaining({ user_id: userId }) },
+    }), { idempotencyKey: `qmaps-checkout-v1:${attemptId}` });
+    expect(f.createStripe).toHaveBeenCalledWith("rk_test_local_fixture", { apiVersion: "2024-06-20", maxNetworkRetries: 0 });
+  });
+
+  it.each(["checkout", "portal", "webhook"] as const)("keeps %s unavailable before any identity/store/provider access without configuration", async operation => {
+    const f = fixture({ STRIPE_SECRET_KEY: "" });
+    const response = await f.handlers[operation](f.request());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: "provider_not_configured" });
+    expect(f.authenticate).not.toHaveBeenCalled();
+    expect(f.createStripe).not.toHaveBeenCalled();
+    for (const method of Object.values(f.store)) expect(method).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [401, "unauthorized"], [409, "session_changed"], [503, "auth_unavailable"],
+  ])("preserves QMAPS authentication refusal %s without provider work", async (status, code) => {
+    const f = fixture();
+    f.authenticate.mockRejectedValueOnce(Object.assign(new Error("private adapter detail"), { status }));
+    const response = await f.handlers.checkout(f.request());
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ error: code });
+    expect(f.store.readBusiness).not.toHaveBeenCalled();
+    expect(f.createStripe).not.toHaveBeenCalled();
+  });
+
+  it("does not infer an identity when the callback returns an empty result", async () => {
+    const f = fixture();
+    f.authenticate.mockResolvedValueOnce(null);
+    const response = await f.handlers.portal(f.request());
+    expect(response.status).toBe(401);
+    expect(f.store.readBusiness).not.toHaveBeenCalled();
+    expect(f.createStripe).not.toHaveBeenCalled();
+  });
+
+  it("cannot create Checkout when the persistent reservation fails", async () => {
+    const f = fixture();
+    f.store.claimCheckoutAttempt.mockRejectedValueOnce(new Error("synthetic database outage"));
+    expect((await f.handlers.checkout(f.request())).status).toBe(500);
+    expect(f.provider.checkout.sessions.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("shared webhook boundary", () => {
+  function deliver(f: ReturnType<typeof fixture>, object: Record<string, unknown>, type = "customer.subscription.deleted") {
+    f.provider.webhooks.constructEventAsync.mockResolvedValueOnce({ id: "evt_local_fixture", livemode: false, type, data: { object } });
+    return f.handlers.webhook(new Request(origin + "/webhook", {
+      method: "POST", headers: { "stripe-signature": "synthetic-signature" }, body: "{ \"exact\": true }",
+    }));
+  }
+  const subscription = { id: "sub_local_fixture", customer: "cus_local_fixture", status: "canceled",
+    metadata: { user_id: userId, business_id: businessId, plan: "pro", private_detail: "must-not-be-persisted" } };
+
+  it("passes exact bytes to verification before receipt access and never invokes account authentication", async () => {
+    const f = fixture();
+    const response = await deliver(f, subscription);
+    expect(response.status).toBe(200);
+    expect(f.provider.webhooks.constructEventAsync).toHaveBeenCalledExactlyOnceWith(
+      "{ \"exact\": true }", "synthetic-signature", "local-signature-fixture");
+    expect(f.authenticate).not.toHaveBeenCalled();
+    expect(f.provider.webhooks.constructEventAsync.mock.invocationCallOrder[0])
+      .toBeLessThan(f.store.findStripeReceipt.mock.invocationCallOrder[0]);
+    expect(f.store.applyStripeEvent).toHaveBeenCalledWith(expect.objectContaining({
+      p_metadata: { plan: "pro", raw_type: "customer.subscription.deleted" },
+      p_subscription: expect.objectContaining({ status: "canceled", raw_stripe_status: "canceled" }),
+    }), { productionSandbox: false });
+  });
+
+  it("rejects failed signature verification before any persistent read or write", async () => {
+    const f = fixture();
+    f.provider.webhooks.constructEventAsync.mockRejectedValueOnce(new Error("synthetic signature rejection"));
+    const response = await deliver(f, subscription);
+    expect(response.status).toBe(400);
+    expect(f.authenticate).not.toHaveBeenCalled();
+    for (const method of Object.values(f.store)) expect(method).not.toHaveBeenCalled();
+    expect(f.provider.subscriptions.retrieve).not.toHaveBeenCalled();
+  });
+
+  it("does not acknowledge a database failure or a non-boolean persistence result", async () => {
+    const f = fixture();
+    f.store.applyStripeEvent.mockRejectedValueOnce(new Error("synthetic SQL failure"));
+    expect((await deliver(f, subscription)).status).toBe(500);
+    f.store.applyStripeEvent.mockResolvedValueOnce(undefined);
+    expect((await deliver(f, subscription)).status).toBe(500);
+  });
+
+  it("acknowledges a SQL-detected duplicate without changing the receipt contract", async () => {
+    const f = fixture();
+    f.store.applyStripeEvent.mockResolvedValueOnce(false);
+    const response = await deliver(f, subscription);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ received: true, duplicate: true });
+  });
+});

@@ -2,6 +2,8 @@
 
 Signé **ChatGPT — coordination Taktak**. L’[issue #17](https://github.com/takatakca/qmaps/issues/17) reste le suivi canonique; le #266 est fermé comme doublon. Cette file remplace les priorités et états courants plus anciens conservés sous les titres historiques ci-dessous. Les dépendances de connexion, code, signature ou paiement du propriétaire restent en attente; elles ne valent pas acceptation du projet à 100 %.
 
+**Complément de 19:02–19:04 UTC :** PR #295/#296 fusionnées, web `d94b357da028c876725425004eafaa0005781d34` servi sur les trois domaines, API toujours `90e04de`. La présence de claim/profile est reconfirmée par huit `401` anonymes à 18:52 UTC. Le correctif de liste des conversations est publié; seules ses entrées anonymes ont été vérifiées dans le navigateur, sa course entre comptes est couverte en tests isolés. La tranche [Stripe Node/PostgreSQL](stripe-independent-api.md), avec migration 022, est une préparation backend séparée : livraison API, migration des écrans Classic et recette fournisseur restent ouvertes.
+
 | Priorité | État au 6 décembre | Étape et critère de clôture |
 | --- | --- | --- |
 | P0 | Web et santé vérifiés; API partiellement en retard | Trois manifestes web `200` sur `f0ccc86698b19fd2c3ff80b899ca141cb05ce2e3`; API directe `90e04de5c65450e5f9e55c6f43a79d50001c76dc` et quatre santés `200`. La nouvelle lecture `/places/{id}/billing/subscription` reste en `404` sur les quatre origines à 18:27 UTC. Livraison API `021` en attente; application de la migration `021` non vérifiée aujourd’hui. Contrôler le registre SQL, achever la livraison, puis constater la bonne route et la lecture autorisée. |

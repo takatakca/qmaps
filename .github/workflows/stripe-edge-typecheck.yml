@@ -10,6 +10,7 @@ on:
       - "supabase/functions/_shared/stripe-portal-customer.ts"
       - "supabase/functions/_shared/stripe-key-mode.ts"
       - "supabase/functions/_shared/stripe-sandbox-scope.ts"
+      - "supabase/functions/_shared/stripe-billing-*.mjs"
       - "supabase/config.toml"
       - ".github/workflows/stripe-edge-typecheck.yml"
   push:
@@ -22,6 +23,7 @@ on:
       - "supabase/functions/_shared/stripe-portal-customer.ts"
       - "supabase/functions/_shared/stripe-key-mode.ts"
       - "supabase/functions/_shared/stripe-sandbox-scope.ts"
+      - "supabase/functions/_shared/stripe-billing-*.mjs"
       - "supabase/config.toml"
       - ".github/workflows/stripe-edge-typecheck.yml"
 

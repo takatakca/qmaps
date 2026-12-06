@@ -110,6 +110,14 @@ Sur le SHA exact `f0ccc866`, les workflows [CI](https://github.com/takatakca/qma
 
 Le [run natif 47655387613](https://github.com/takatakca/qmaps/actions/runs/47655387613) a échoué uniquement à l’étape de signature Android de production : la clé de téléversement n’est pas configurée. La compilation, les vérificateurs et le vrai parcours émulateur ont réussi; iOS a réussi sa compilation. Ces résultats CI ne prouvent ni un nouveau paquet de distribution signé, ni une installation sur appareil physique, ni une soumission en boutique. Aucun correctif n’a été ajouté pour contourner la garde de signature.
 
+## Publication complémentaire — correctif de la liste des conversations
+
+Les [PR #295](https://github.com/takatakca/qmaps/pull/295) (reçus) et [#296](https://github.com/takatakca/qmaps/pull/296) (isolation de la liste des conversations) ont été fusionnées après les trois suites CI réussies sur leurs heads exacts. La seconde corrige une réponse tardive de l’ancien compte, reproduite en recette locale, et distingue une lecture indisponible d’une boîte vide. Ses 26 tests ciblés et ses reçus CI ne sont pas présentés comme une reproduction en production.
+
+De **19:02:19 à 19:02:31 UTC**, les trois manifestes web servent `d94b357da028c876725425004eafaa0005781d34`; le manifeste API sert toujours `90e04de`. Le module canonique est `/assets/index-Czq4zQvb.js`, empreinte SHA-256 `85efb3329c8a0ce1adb0c2ada46e751bc6fee1f12a5463509985b615ac5c68de`.
+
+À **19:04 UTC**, un vrai rechargement de la fiche publique puis l’ouverture de `/messages` dans le navigateur cloud ont chargé ce même module. La page Messages s’affiche pour l’invité; `/messages/new` demande de se connecter avant de rechercher un destinataire, et le lien de retour fonctionne. Aucun compte connecté ni message n’a été utilisé dans ce passage. La course entre comptes n’est donc pas déclarée vérifiée en production. Le backend n’a pas été publié par cette fusion web.
+
 ## Étapes encore ouvertes
 
 1. Retrouver un accès opérateur existant à la ressource API, relire son registre réel, vérifier une sauvegarde par restauration, puis livrer la révision approuvée incluant la migration 021. Exécuter ensuite le gate de 48 assertions et les lectures privées d’abonnement appropriées.

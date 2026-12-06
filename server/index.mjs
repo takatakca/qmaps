@@ -16,6 +16,8 @@ import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimRequestId, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
+import { allowedBrowserOrigin } from "./browser-origin.mjs";
+import { createStripeBillingRouter } from "./stripe-billing-http.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
   account,
@@ -31,6 +33,7 @@ const pool = new pg.Pool({
   statement_timeout: 8000,
 });
 pool.on("error", () => console.error("QMAPS database connection closed"));
+const stripeBilling = createStripeBillingRouter({ pool });
 const release = { service: "QMAPS", component: "api", sha: readReleaseSha() };
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const placeRoute = new RegExp(
@@ -172,14 +175,6 @@ async function route(req, res) {
         "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=" +
         age,
     );
-  if (
-    browser &&
-    !["GET", "HEAD"].includes(method) &&
-    req.headers.origin !== "https://qmaps.ca" &&
-    req.headers.origin !== "https://www.qmaps.ca" &&
-    req.headers.origin !== "https://qmaps.takatak.ca"
-  )
-    throw new ApiError(403, "Origine non autorisée");
   const cookie = (req.headers.cookie || "")
     .split(";")
     .map((v) => v.trim())
@@ -190,9 +185,12 @@ async function route(req, res) {
       ? "Bearer " + cookie
       : undefined
     : req.headers.authorization;
+  if (await stripeBilling(req, res, { url, path, browser, authorization })) return;
+  if (browser && !["GET", "HEAD"].includes(method) && !allowedBrowserOrigin(req.headers.origin))
+    throw new ApiError(403, "Origine non autorisée");
   if (path === "/v1/health" && method === "GET") {
     // A reachable database is not ready if ownership operations, receipts
-    // or the merchant subscription read are missing. Do not expose schema details.
+    // or the private billing operations are missing. Do not expose schema details.
     const { rows: [schema] } = await pool.query(`
       WITH dependencies AS (
         SELECT to_regclass('qmaps_private.accounts') AS accounts,
@@ -224,6 +222,17 @@ async function route(req, res) {
             ('public.qmaps_read_owned_place_subscription(uuid)')
           ) AS required(signature)
           WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM (VALUES
+            ('qmaps_private.billing_read_business(uuid,uuid)'),
+            ('qmaps_private.billing_read_subscription(uuid,uuid)'),
+            ('qmaps_private.billing_claim_checkout(uuid,uuid,text,text,text,text,jsonb,text,uuid,text,text)'),
+            ('qmaps_private.billing_attach_checkout(uuid,uuid,uuid,text,text)'),
+            ('qmaps_private.billing_stripe_receipt_exists(text)'),
+            ('qmaps_private.billing_apply_stripe_event(text,text,uuid,uuid,jsonb,jsonb,boolean)')
+          ) AS required(signature)
+          WHERE has_function_privilege(to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
         ), false) AS ready
       FROM dependencies
     `);

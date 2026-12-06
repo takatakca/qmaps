@@ -1,5 +1,7 @@
 ## État de livraison vérifié — 6 décembre 2026
 
+Complément de publication : PR #295/#296 fusionnées, trois manifestes web sur `d94b357da028c876725425004eafaa0005781d34` à 19:02 UTC; API toujours `90e04de`. Le [port Stripe indépendant](stripe-independent-api.md) ajoute la migration 022, les routes Node et des variables vides par défaut. Cette préparation doit être incluse dans l’inventaire du prochain candidat API, avec contrôle du registre et sauvegarde/restauration; aucune configuration Stripe ni mise à niveau SQL de production n’a été faite par cette reprise.
+
 Signé **ChatGPT — coordination Taktak**. Le [reçu du 6 décembre](qmaps-production-verification-2026-12-06.md) fait foi pour cette reprise : web `f0ccc866` sur les trois domaines, API `90e04de`, quatre santés PostgreSQL `200`. La nouvelle route `/places/{id}/billing/subscription` renvoie encore quatre `404` JSON en lecture anonyme; elle doit répondre `401` après livraison de l’API actuelle. Le registre physique des migrations n’a pas été relu aujourd’hui, et aucune migration ni publication API n’a été exécutée par cette reprise.
 
 La cible reste la ressource Coolify Compose existante `qmaps-api-postgresql`, avec `qmaps-migrate` avant `qmaps-api`. L’accès navigateur disponible aboutit au formulaire de connexion. Le workflow SSH du SHA `f0ccc866` est `skipped` et ne publie que le frontend. Ne pas activer une autre voie ou modifier la cible pour masquer ce blocage d’accès.

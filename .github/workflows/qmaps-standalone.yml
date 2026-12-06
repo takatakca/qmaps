@@ -101,7 +101,7 @@ jobs:
             pg_restore -U postgres --exit-on-error -d qmaps_category_overlay_test "$archive"
             PGDATABASE=qmaps_category_overlay_test PGUSER=postgres sh /opt/qmaps/server/test/verified-restaurant-categories.sh'
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/directory-results.sql
-          node --test server/test/directory-result-filters.mjs server/test/directory-recommended-index.mjs server/test/release.mjs server/test/release-inputs.test.mjs server/test/directory-credit.mjs
+          node --test server/test/directory-result-filters.mjs server/test/directory-recommended-index.mjs server/test/release.mjs server/test/release-inputs.test.mjs server/test/directory-credit.mjs server/test/browser-origin.test.mjs server/test/stripe-billing-pg.test.mjs
           QMAPS_TEST_RESULTS_FIXTURE=1 node server/test/live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
           node server/test/waitlist-owner-live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
           export QMAPS_TEST_CLAIMS_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
@@ -114,6 +114,7 @@ jobs:
           QMAPS_TEST_PHOTO_ADMIN_TOKEN="$QMAPS_TEST_CLAIMS_ADMIN_TOKEN" node server/test/photo-moderation-live.mjs
           unset QMAPS_TEST_CLAIMS_ADMIN_TOKEN QMAPS_TEST_CLAIMS_OTHER_ADMIN_TOKEN claims_admin_token_hash claims_other_admin_token_hash
           node server/test/authenticated-routing-live.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)"
+          node server/test/stripe-billing-http.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)"
           (
             set -eo pipefail
             api_container=$(compose ps -q --no-trunc qmaps-api)
@@ -127,6 +128,7 @@ jobs:
           )
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/closure.sql
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/billing-receipts.sql
+          compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/node-stripe-billing.sql
           archive=$(compose exec -T qmaps-db sh /opt/qmaps/server/db/backup.sh)
           compose exec -T qmaps-db sh /opt/qmaps/server/db/verify-backup.sh "$archive"
           node server/test/backup-restore-roundtrip.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" "$archive"

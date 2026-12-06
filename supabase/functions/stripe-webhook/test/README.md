@@ -1,9 +1,10 @@
 # Local Stripe webhook receipt check
 
 This fixture runs the deployed webhook handler with its pinned Stripe SDK. It
-signs a synthetic Checkout event, changes one byte to check rejection before
-storage, and verifies that a valid delivery and replay leave exactly one
-receipt. It uses no project, account, or real credentials. The subscription
+signs a synthetic Checkout event, changes one byte, prepends a UTF-8 BOM, and
+substitutes an invalid UTF-8 sequence to check rejection before storage. A valid
+delivery and replay must leave exactly one receipt. It uses no project,
+account, or real credentials. The subscription
 response and receipt store are local doubles, so this is not a Stripe Sandbox
 delivery.
 

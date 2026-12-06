@@ -8,6 +8,8 @@ import { resolveCheckoutReturnOrigin } from "../../supabase/functions/_shared/ch
 import { stripePortalCustomerId } from "../../supabase/functions/_shared/stripe-portal-customer";
 import { stripeKeyMode, stripeModeMismatch } from "../../supabase/functions/_shared/stripe-key-mode";
 import * as stripeSandboxScope from "../../supabase/functions/_shared/stripe-sandbox-scope";
+import { createStripeBillingHandlers } from "../../supabase/functions/_shared/stripe-billing-core.mjs";
+import { createSupabaseStripeBillingDependencies } from "../../supabase/functions/_shared/stripe-billing-supabase.mjs";
 
 type Handler = (request: Request) => Promise<Response>;
 type StripeRoute =
@@ -145,6 +147,12 @@ function loadHandler(
       if (specifier === "../_shared/stripe-portal-customer.ts") return { stripePortalCustomerId };
       if (specifier === "../_shared/stripe-key-mode.ts") return { stripeKeyMode, stripeModeMismatch };
       if (specifier === "../_shared/stripe-sandbox-scope.ts") return stripeSandboxScope;
+      if (specifier === "../_shared/stripe-billing-core.mjs") return {
+        createStripeBillingHandlers: (dependencies: Parameters<typeof createStripeBillingHandlers>[0]) =>
+          createStripeBillingHandlers({ ...dependencies, crypto: webcrypto,
+            logger: { error: vi.fn(), warn: vi.fn() } }),
+      };
+      if (specifier === "../_shared/stripe-billing-supabase.mjs") return { createSupabaseStripeBillingDependencies };
       throw new Error("Unexpected dependency " + specifier);
     },
   }, { filename: route + "/index.ts" });

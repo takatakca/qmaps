@@ -11,6 +11,7 @@ const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 // Match the actual COPY destinations in server/Dockerfile and Dockerfile.db.
 export function copiedPaths(path) {
   if (/^server\/(?:[^/]+\.mjs|package[^/]*\.json)$/.test(path)) return [["api", "/app/" + path.slice(7)]];
+  if (/^supabase\/functions\/_shared\/stripe-billing-(?:core|policy)\.mjs$/.test(path)) return [["api", "/" + path]];
   if (/^(?:supabase\/migrations|ops\/self-host|server\/db)\//.test(path)) {
     const targets = [["migrator", "/opt/qmaps/" + path]];
     if (path === "server/db/90-qmaps.sh") targets.push(["migrator", "/docker-entrypoint-initdb.d/90-qmaps.sh"]);
@@ -26,7 +27,7 @@ export function gitPayload(revision, root = process.cwd()) {
   });
   if (git(["rev-parse", "--verify", "HEAD"], "utf8").trim() !== revision)
     throw new Error("The candidate revision does not match the checkout");
-  const tree = git(["ls-tree", "-rz", "--full-tree", revision, "--", "server", "supabase/migrations", "ops/self-host"], "utf8");
+  const tree = git(["ls-tree", "-rz", "--full-tree", revision, "--", "server", "supabase/migrations", "supabase/functions/_shared", "ops/self-host"], "utf8");
   const groups = { api: new Map(), migrator: new Map() };
   for (const row of tree.split("\0").filter(Boolean)) {
     const tab = row.indexOf("\t");
@@ -66,7 +67,10 @@ const hashFiles = `xargs -0 sh -ec 'for path do
   { test -f "$path" && ! test -L "$path"; } || exit 81
   sha256sum "$path"
 done' sh`;
-const apiFiles = `test -d /app; find /app -maxdepth 1 \\( -name '*.mjs' -o -name 'package*.json' \\) -print0 | ${hashFiles}`;
+const apiFiles = `{ test -d /app && test -d /supabase/functions/_shared || exit 82
+find /app -maxdepth 1 \\( -name '*.mjs' -o -name 'package*.json' \\) -print0
+find /supabase/functions/_shared -maxdepth 1 ! -type d -print0
+} | ${hashFiles}`;
 const migratorFiles = `{ for path in /opt/qmaps/supabase/migrations /opt/qmaps/ops/self-host /opt/qmaps/server/db; do
   test -d "$path" || exit 82
   find "$path" ! -type d -print0
