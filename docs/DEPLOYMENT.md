@@ -1,3 +1,13 @@
+## Addendum — état après PR #280, 5 décembre 2026 à 19:34 (Montréal)
+
+Le tableau ci-dessous décrit le checkpoint antérieur de la journée. Après la fusion de [PR #280](https://github.com/takatakca/qmaps/pull/280), le reçu [#17 / #7448559236](https://github.com/takatakca/qmaps/issues/17#issuecomment-7448559236) confirme les manifestes Web `qmaps.ca`, `www.qmaps.ca` et `qmaps.takatak.ca` au SHA `a94bff8c2fba2b3408797a52de0c80f91b1e0a36`. Le parcours publié des filtres Plombiers/Électriciens à Orléans a été vérifié sans session ni écriture.
+
+L'API indépendante reste au SHA `90e04de5c65450e5f9e55c6f43a79d50001c76dc`. Le contrôle en lecture seule a réussi 44/44 sur les quatre origines; la PR #280 ne change pas l'API. Le déploiement Coolify API documenté reste `qin1uk8bknpz3pqyeu0slwdw` (Finished, 64 s). Le reçu #280 ne fournit pas d'identifiant Coolify distinct pour le dernier déploiement Web; le manifeste public constitue la preuve de révision servie.
+
+Les trois endpoints de facturation (Checkout, portail, webhook) répondent toujours `503 provider_not_configured`. Les parcours admin indépendants, l'acceptation Stripe Sandbox et la distribution publique des applications natives restent non acceptés. Voir [la file de tâches courante](TASK_QUEUE.md) et l'issue [#17](https://github.com/takatakca/qmaps/issues/17).
+
+---
+
 # QMAPS — Déploiement
 
 ## État réellement vérifié — 5 décembre 2026
