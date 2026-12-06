@@ -1,3 +1,4 @@
+2026-12-05 | ChatGPT | codex/qmaps-amazon-signed-apk-20261205-v2 | active | reprendre le correctif APK Amazon sur la nouvelle base main après fusion #283; maintenir la preuve zéro Supabase et les reçus natifs à jour | reposer le workflow de signature et les notes sur main 5072b, ouvrir une PR propre et valider la CI
 2026-12-05 | Codex | codex/qmaps-approved-claim-readonly → ticket #17 | 68 contrôles ciblés réussis | relire les décisions déjà approuvées côté administrateur et commerçant | valider le reçu privé de production avec le compte habilité et sa référence existante
 
 2026-12-05 | Codex | codex/qmaps-verify-store-bundle → PR #281 | PR #281 | vérifier le format AAB et le certificat QMAPS avant diffusion Android | contrôler la CI puis signer le candidat courant avec la clé du titulaire
