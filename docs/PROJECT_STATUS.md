@@ -2,7 +2,15 @@
 
 Signé **ChatGPT — coordination Taktak**. Suivi canonique : [issue #17](https://github.com/takatakca/qmaps/issues/17). L’[issue #266](https://github.com/takatakca/qmaps/issues/266) est fermée comme doublon. Ce point remplace les états courants plus anciens conservés ci-dessous; il ne déclare pas le projet terminé à 100 %.
 
-### Observations LIVE du 6 décembre
+### Complément de publication — 19:02–19:04 UTC
+
+Les PR [#295](https://github.com/takatakca/qmaps/pull/295) et [#296](https://github.com/takatakca/qmaps/pull/296) sont fusionnées après les trois suites CI de leurs heads exacts. Les trois manifestes web servent désormais `d94b357da028c876725425004eafaa0005781d34`; l’API relue reste `90e04de`. Le module `/assets/index-Czq4zQvb.js` est retrouvé dans l’index et dans un vrai rechargement navigateur. Fiche publique, page Messages, obligation de connexion avant recherche d’un destinataire et lien de retour sont vérifiés anonymement. Le correctif de réponse tardive entre comptes est reproduit et vérifié en tests isolés; aucun nouveau parcours de messagerie connecté LIVE n’est déclaré.
+
+À 18:52 UTC, huit GET anonymes uniques ont aussi confirmé les routes originales claim/profile : `401` JSON `Connexion requise` sur l’API et les trois proxys. La nouvelle lecture d’abonnement reste distincte des anciennes routes rétablies. Voir le [reçu détaillé](qmaps-production-verification-2026-12-06.md).
+
+La préparation du [backend Stripe indépendant](stripe-independent-api.md) ajoute le port Node/PostgreSQL et la migration 022 au code. Elle ne configure pas le fournisseur, ne bascule pas les écrans Classic et ne constitue pas un déploiement API ni une recette Sandbox. Les preuves ci-dessous restent attribuées à leur heure et à leur révision.
+
+### Observations LIVE initiales du 6 décembre
 
 | Composant | Résultat effectivement observé |
 | --- | --- |

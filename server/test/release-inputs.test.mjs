@@ -8,6 +8,11 @@ const wanted = new Map([["/app/index.mjs", a], ["/app/package.json", b]]);
 test("maps only Docker COPY inputs and includes the copied initialization script twice", () => {
   assert.deepEqual(copiedPaths("server/index.mjs"), [["api", "/app/index.mjs"]]);
   assert.deepEqual(copiedPaths("server/package-lock.json"), [["api", "/app/package-lock.json"]]);
+  for (const name of ["core", "policy"]) {
+    const path = `supabase/functions/_shared/stripe-billing-${name}.mjs`;
+    assert.deepEqual(copiedPaths(path), [["api", "/" + path]]);
+  }
+  assert.deepEqual(copiedPaths("supabase/functions/_shared/stripe-billing-supabase.mjs"), []);
   assert.deepEqual(copiedPaths("server/db/90-qmaps.sh"), [
     ["migrator", "/opt/qmaps/server/db/90-qmaps.sh"], ["migrator", "/docker-entrypoint-initdb.d/90-qmaps.sh"],
   ]);

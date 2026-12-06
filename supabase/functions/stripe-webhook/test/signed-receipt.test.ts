@@ -13,6 +13,7 @@ Deno.test("the pinned Stripe SDK verifies the exact Checkout payload before any 
   const metadata = { business_id: "local-listing", user_id: "local-merchant", plan: "pro" };
   const payload = JSON.stringify({
     id: eventId, object: "event", type: "checkout.session.completed", livemode: false,
+    encoding_fixture: "\uFFFD",
     data: { object: { id: "cs_qmaps_signed_fixture", mode: "subscription",
       client_reference_id: metadata.business_id, subscription: subscriptionId, metadata } },
   });
@@ -21,7 +22,7 @@ Deno.test("the pinned Stripe SDK verifies the exact Checkout payload before any 
     { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const digest = await crypto.subtle.sign("HMAC", hmac, bytes.encode(`${timestamp}.${payload}`));
   const signature = `t=${timestamp},v1=${Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("")}`;
-  const deliver = (body: string) => new Request(origin + "/functions/v1/stripe-webhook", {
+  const deliver = (body: BodyInit) => new Request(origin + "/functions/v1/stripe-webhook", {
     method: "POST", headers: { "Stripe-Signature": signature }, body,
   });
   const syntheticEnv: Record<string, string> = {
@@ -60,6 +61,24 @@ Deno.test("the pinned Stripe SDK verifies the exact Checkout payload before any 
     check(rejected.status === 400 && await rejected.text() === "Invalid signature", "Changed payload was not rejected");
     check(receiptFixture.clientCreations === 0 && receiptFixture.lookups === 0 &&
       receiptFixture.receipts.length === 0 && lookupsAtStripe === 0, "Changed payload reached a read or write");
+
+    const encoded = bytes.encode(payload);
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...encoded]);
+    const withBom = await handler(deliver(bom));
+    check(withBom.status === 400 && await withBom.text() === "Invalid signature",
+      "A BOM added to a payload signed without a BOM was accepted");
+
+    // Replacing the encoded replacement character by an invalid byte would
+    // produce the same text under Request.text(), but different signed bytes.
+    const replacementAt = encoded.findIndex((byte, i) => byte === 0xef && encoded[i + 1] === 0xbf && encoded[i + 2] === 0xbd);
+    check(replacementAt >= 0, "The UTF-8 fixture has no replacement character");
+    const invalidUtf8 = new Uint8Array([...encoded.slice(0, replacementAt), 0xff, ...encoded.slice(replacementAt + 3)]);
+    const malformed = await handler(deliver(invalidUtf8));
+    check(malformed.status === 400 && await malformed.text() === "Invalid signature",
+      "Invalid UTF-8 was authenticated after lossy decoding");
+    check(receiptFixture.clientCreations === 0 && receiptFixture.lookups === 0 &&
+      receiptFixture.receipts.length === 0 && lookupsAtStripe === 0,
+    "BOM or invalid UTF-8 reached persistent storage or provider transport");
 
     const valid = await handler(deliver(payload));
     check(valid.status === 200 && (await valid.json()).received === true, "Signed Checkout was not acknowledged");

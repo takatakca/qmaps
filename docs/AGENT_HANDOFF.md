@@ -1,6 +1,8 @@
-## Reprise en cours — 6 décembre 2026
+## Reprise vérifiée — 6 décembre 2026
 
 Signé **ChatGPT — coordination Taktak**. Le [reçu du 6 décembre](qmaps-production-verification-2026-12-06.md) complète les observations historiques ci-dessous.
+
+**Complément :** PR #295 et #296 fusionnées et web `d94b357da028c876725425004eafaa0005781d34` servi sur les trois domaines à 19:02 UTC; API toujours `90e04de`. Le module courant a été chargé dans le navigateur à 19:04 UTC et les entrées anonymes de messagerie vérifiées. La correction de course entre comptes reste prouvée en tests, sans nouvelle session navigateur connectée. Huit GET à 18:52 UTC confirment les routes claim/profile en `401` JSON. Le [port Stripe Node/PostgreSQL](stripe-independent-api.md) et sa migration 022 préparent une livraison ultérieure; ils n’activent aucun fournisseur ni bascule Classic. Les listes suivantes conservent les heures des contrôles initiaux.
 
 - **Web réellement servi :** `f0ccc86698b19fd2c3ff80b899ca141cb05ce2e3` sur les trois domaines. L’API reste sur `90e04de5c65450e5f9e55c6f43a79d50001c76dc`; quatre santés PostgreSQL `200`.
 - **Écart actuel :** quatre lectures ciblées de la nouvelle route d’abonnement renvoient `404` à 18:27 UTC. L’API incluant 021 reste à livrer; le registre physique des migrations n’a pas été relu aujourd’hui. Le gate de 44 assertions du 5 décembre n’est pas réattribué au 6 décembre.
