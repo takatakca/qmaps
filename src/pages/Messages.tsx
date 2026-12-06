@@ -3,12 +3,13 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, PenSquare, MessageCircle } from "lucide-react";
 import { BusinessInbox } from "@/components/business/BusinessMailbox";
 import BottomNav from "@/components/BottomNav";
+import { Button } from "@/components/ui/button";
 import { useConversations } from "@/hooks/useConversations";
 import { formatRelativeTime, initialsFromName } from "@/lib/social";
 
 const Messages = () => {
   const navigate = useNavigate();
-  const { conversations, loading } = useConversations();
+  const { conversations, loading, error, refresh } = useConversations();
 
   useEffect(() => {
     const handleRefresh = () => window.dispatchEvent(new Event("focus"));
@@ -28,6 +29,11 @@ const Messages = () => {
 
       {loading ? (
         <p className="py-20 text-center text-sm text-muted-foreground">Chargement...</p>
+      ) : error ? (
+        <div className="px-4 py-12 space-y-3 text-center">
+          <p role="alert">Impossible de charger les conversations.</p>
+          <Button type="button" variant="outline" onClick={() => void refresh()}>Relire les conversations</Button>
+        </div>
       ) : conversations.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-32">
           <MessageCircle size={48} className="text-muted-foreground mb-4" />

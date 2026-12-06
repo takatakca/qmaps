@@ -28,6 +28,8 @@ Le delta serveur comprend `021-owner-billing-subscription-read.sql` et la route 
 
 Le gate historique de 44 assertions du 5 décembre n’a pas été rejoué et n’est pas présenté comme un nouveau résultat de 48 assertions. Le défaut supplémentaire a été vérifié par les quatre sondes ciblées ci-dessus.
 
+Un contrôle ciblé supplémentaire de **18:52:00 à 18:52:08 UTC** confirme les deux routes originales : `GET /places/{id}/claim` et `GET /places/{id}/profile` répondent toutes deux `401` JSON exact `{"error":"Connexion requise"}` sur l’API directe et chacun des trois proxys. Ces **huit GET anonymes réussis**, sans redirection ni mutation, prouvent leur présence actuelle. Ils ne prouvent pas une revendication envoyée ni une modification propriétaire autorisée.
+
 ## Client indépendant — authentification et lectures
 
 De **18:33:45.903 à 18:35:42.126 UTC**, le mode existant `--live-qa --client-only` a utilisé les deux comptes QA indépendants sur les trois domaines web.
