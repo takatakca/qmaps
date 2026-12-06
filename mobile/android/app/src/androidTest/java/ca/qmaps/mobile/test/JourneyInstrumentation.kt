@@ -62,10 +62,24 @@ class JourneyInstrumentation : Instrumentation() {
                     }
                     ready
                 }
-                fun searchCity(value: String) = onUi {
-                    val field = checkNotNull(sceneRoot().findViewWithTag<EditText>("qmaps-city-search"))
-                    field.setText(value)
-                    check(checkNotNull(sceneRoot().findText("Rechercher")).performClick())
+                fun searchCity(value: String) = awaitScreen("Commande de recherche du catalogue", diagnostics = {
+                    onUi { catalogueDiagnostics(sceneRoot(), startupRetry.attempted) }
+                }) {
+                    val root = sceneRoot()
+                    if (activity.isFinishing || activity.isDestroyed || !root.isAttachedToWindow || !root.isShown) {
+                        return@awaitScreen false
+                    }
+                    val field = root.findViewWithTag<EditText>("qmaps-city-search")
+                        ?.takeIf { it.isShown && it.isEnabled } ?: return@awaitScreen false
+                    val button = root.findText("Rechercher")
+                        ?.takeIf { it.isEnabled && it.isClickable } ?: return@awaitScreen false
+                    if (field.text.toString() != value) field.setText(value)
+                    if (!field.isAttachedToWindow || !field.isShown || !field.isEnabled ||
+                        !button.isAttachedToWindow || !button.isShown || !button.isEnabled || !button.isClickable) {
+                        return@awaitScreen false
+                    }
+                    check(button.performClick()) { "La commande de recherche n’a pas exécuté le clic." }
+                    true
                 }
                 searchCity("Qmaps-ville-inexistante-zz")
                 awaitScreen("Aucun commerce dans cette ville") {
@@ -101,7 +115,7 @@ class JourneyInstrumentation : Instrumentation() {
                 awaitScreen("Ouverture d’une fiche depuis le catalogue") {
                     readyCatalogueCard()?.performClick() == true
                 }
-                awaitScreen("Fiche chargée") {
+                awaitScreen("Fiche chargée", diagnostics = { onUi { detailDiagnostics(sceneRoot()) } }) {
                     sceneRoot().findText("Enregistrer dans mes favoris") != null &&
                         sceneRoot().findText("Chargement…") == null
                 }
@@ -132,11 +146,18 @@ class JourneyInstrumentation : Instrumentation() {
     private fun catalogueDiagnostics(root: View, attempted: Boolean): String =
         "attached=${root.isAttachedToWindow}, shown=${root.isShown}, focused=${root.hasWindowFocus()}, " +
             "catalogue=${root.findViewWithTag<EditText>("qmaps-city-search") != null}, " +
+            "searchReady=${root.findText("Rechercher")?.let { it.isEnabled && it.isClickable } == true}, " +
             "cardFound=${root.findViewById<View>(R.id.catalogue_place) != null}, " +
             "cardShown=${root.findViewById<View>(R.id.catalogue_place)?.isShown == true}, " +
             "loading=${root.findText("Chargement…") != null}, retry=${root.findText("Réessayer") != null}, " +
             "restart=${root.findText("Relancer la recherche") != null}, " +
             "empty=${root.findText("Aucun commerce.") != null}, retryAttempted=$attempted"
+
+    private fun detailDiagnostics(root: View): String =
+        "attached=${root.isAttachedToWindow}, shown=${root.isShown}, detail=${root.findText("Fiche du commerce") != null}, " +
+            "favorite=${root.findText("Enregistrer dans mes favoris") != null}, loading=${root.findText("Chargement…") != null}, " +
+            "notFound=${root.findText("Introuvable") != null || root.findText("Fiche introuvable") != null}, " +
+            "unavailable=${listOf("Connexion impossible", "Service indisponible", "Requête impossible").any { root.findText(it) != null }}"
 
     private fun awaitScreen(name: String, diagnostics: (() -> String)? = null, ready: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 45000
