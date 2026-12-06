@@ -119,10 +119,21 @@ describe("QMAPS authenticated release verification", () => {
     expect(() => readQaFixture(env, "merchant")).toThrow("QMAPS_QA_PLACE_ID");
   });
 
+  it("requires an exact approved-claim reference before opening an administrator session", async () => {
+    const request = vi.fn();
+    for (const value of [undefined, "not-a-uuid"]) {
+      await expect(verifyAuthenticatedRouting({ ...fixture(), QMAPS_QA_APPROVED_CLAIM_ID: value }, request, vi.fn(), "admin-approval"))
+        .rejects.toThrow("QMAPS_QA_APPROVED_CLAIM_ID");
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("requires a single explicit live role and cannot select the write-capable full scope from the CLI", () => {
     expect(readLiveQaScope(["--live-qa", "--client-only"])).toBe("client");
     expect(readLiveQaScope(["--live-qa", "--merchant-only"])).toBe("merchant");
     expect(readLiveQaScope(["--live-qa", "--admin-only"])).toBe("admin");
+    expect(readLiveQaScope(["--live-qa", "--admin-approval-only"])).toBe("admin-approval");
+    expect(readLiveQaScope(["--live-qa", "--approved-claim-only"])).toBe("approved-claim");
     for (const args of [[], ["--live-qa"], ["--client-only"], ["--live-qa", "--full"],
       ["--client-only", "--live-qa"], ["--live-qa", "--client-only", "--admin-only"]]) {
       expect(() => readLiveQaScope(args)).toThrow();
@@ -223,16 +234,23 @@ describe("QMAPS authenticated release verification", () => {
   });
 
   it.each([
-    ["merchant", "nominal"], ["admin", "nominal"], ["merchant", "missing profile"],
+    ["merchant", "nominal"], ["merchant", "approved claim"], ["merchant", "pending claim"],
+    ["merchant", "former owner"], ["merchant", "missing management flag"], ["admin", "nominal"], ["merchant", "missing profile"],
     ["merchant", "wrong profile ID"], ["merchant", "ignored expected account"], ["merchant", "empty denial"],
     ["admin", "marker without counts"], ["admin", "invalid count"], ["admin", "wrong database"],
+    ["admin", "exact approval receipt"], ["admin", "wrong receipt ID"], ["admin", "rejected receipt"],
+    ["admin", "different reviewer"], ["admin", "ownership transferred"], ["admin", "extra private field"], ["admin", "missing receipt"],
     ["admin", "missing claim queue"], ["admin", "invalid claim queue"],
   ] as const)("verifies %s without data writes (%s)", async (scope, scenario) => {
     const key = `QMAPS_QA_${scope.toUpperCase()}`;
     const placeId = fixture().QMAPS_QA_PLACE_ID;
+    const claimId = "aaaf1000-0000-4000-8000-000000000001";
+    const checkAdminReceipt = ["exact approval receipt", "wrong receipt ID", "rejected receipt", "different reviewer",
+      "ownership transferred", "extra private field", "missing receipt"].includes(scenario);
     const handle = `qa-${scope}`;
     const env = { [`${key}_HANDLE`]: handle, [`${key}_PASSWORD`]: "un-mot-de-passe-fictif",
-      ...(scope === "merchant" ? { QMAPS_QA_PLACE_ID: placeId } : {}) };
+      ...(scope === "merchant" ? { QMAPS_QA_PLACE_ID: placeId } : {}),
+      ...(checkAdminReceipt ? { QMAPS_QA_APPROVED_CLAIM_ID: claimId } : {}) };
     const id = "451b0001-0000-4000-8000-000000000001";
     const cookie = "__Host-qmaps_session=" + "a".repeat(43);
     const report = vi.fn();
@@ -263,6 +281,12 @@ describe("QMAPS authenticated release verification", () => {
         if (scenario === "missing profile") return Response.json({ error: "Introuvable" }, { status: 404 });
         return Response.json({ id: scenario === "wrong profile ID" ? id : placeId, name: "Fiche de recette", description: null });
       }
+      if (path === `/places/${placeId}/claim` && currentCookie === cookie) {
+        expect([...target.searchParams]).toEqual([["account", id]]);
+        if (scenario === "missing management flag") return Response.json({ status: "approved" });
+        return Response.json({ status: scenario === "pending claim" ? "pending" : "approved",
+          managementAvailable: scenario !== "former owner" });
+      }
       if (path === "/console") {
         if (!currentCookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
         if (scope === "merchant") return scenario === "empty denial" ? new Response(null, { status: 403 }) : consoleRefusal();
@@ -270,6 +294,14 @@ describe("QMAPS authenticated release verification", () => {
         if (scenario === "invalid count") return Response.json({ ...consoleStats, media: Number.MAX_SAFE_INTEGER + 1 });
         if (scenario === "wrong database") return Response.json({ ...consoleStats, database: "fixture-other-db" });
         return Response.json(consoleStats);
+      }
+      if (path === `/console/claims/${claimId}` && currentCookie === cookie && scope === "admin") {
+        expect([...target.searchParams]).toEqual([["account", id]]);
+        if (scenario === "missing receipt") return Response.json({ error: "Introuvable" }, { status: 404 });
+        return Response.json({ id: scenario === "wrong receipt ID" ? id : claimId,
+          status: scenario === "rejected receipt" ? "rejected" : "approved",
+          decidedByViewer: scenario !== "different reviewer", attributionConfirmed: scenario !== "ownership transferred",
+          ...(scenario === "extra private field" ? { contactName: "fixture-private-row" } : {}) });
       }
       if (path === "/console/claims" && currentCookie === cookie && scope === "admin") {
         expect([...target.searchParams]).toEqual([["account", id]]);
@@ -284,22 +316,30 @@ describe("QMAPS authenticated release verification", () => {
       throw new Error("Unexpected request");
     });
 
-    const verification = verifyAuthenticatedRouting(env, request, report, scope);
-    if (scenario === "nominal") {
+    const claimCheck = ["approved claim", "pending claim", "former owner", "missing management flag"].includes(scenario);
+    const mode = checkAdminReceipt ? "admin-approval" : claimCheck ? "approved-claim" : scope;
+    const verification = verifyAuthenticatedRouting(env, request, report, mode);
+    const success = ["nominal", "approved claim", "exact approval receipt"].includes(scenario);
+    if (success) {
       await verification;
       expect(report).toHaveBeenCalledTimes(3);
       expect(request.mock.calls.filter(([url]) => url.includes("/profile?")).length).toBe(scope === "merchant" ? 6 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes("/console/claims?")).length).toBe(scope === "admin" ? 3 : 0);
+      expect(request.mock.calls.filter(([url]) => url.includes("/claim?"))).toHaveLength(claimCheck ? 3 : 0);
+      expect(request.mock.calls.filter(([url]) => url.includes(`/console/claims/${claimId}?`))).toHaveLength(checkAdminReceipt ? 3 : 0);
+      if (checkAdminReceipt) expect(report.mock.calls.flat().join(" ")).toContain("approbation de cet administrateur");
+      if (claimCheck) expect(report.mock.calls.flat().join(" ")).toContain("revendication approuvée");
       if (scope === "admin") expect(report.mock.calls.flat().join(" ")).not.toContain("Fiche de recette");
     } else {
-      const failure = scenario === "missing profile" ? /HTTP 404, attendu 200/ : scenario === "wrong profile ID"
+      const failure = checkAdminReceipt ? (scenario === "missing receipt" ? /console\/claims\/\{id\} — HTTP 404/ : /reçu exact/) : claimCheck ? /revendication approuvée/ : scenario === "missing profile" ? /HTTP 404, attendu 200/ : scenario === "wrong profile ID"
         ? /profil exact/ : scenario === "ignored expected account" ? /HTTP 200, attendu 409/ :
           scenario === "empty denial" ? /Réponse JSON requise/ : scenario === "missing claim queue"
             ? /HTTP 404, attendu 200/ : scenario === "invalid claim queue" ? /liste inattendue \(\/console\/claims\)/ : /console QMAPS inattendue/;
       await expect(verification).rejects.toThrow(failure);
       expect(report).not.toHaveBeenCalled();
     }
-    expect(request.mock.calls.filter(([url]) => url.endsWith("/accounts/logout"))).toHaveLength(scenario === "nominal" ? 3 : 1);
+    expect(report.mock.calls.flat().join(" ")).not.toContain(claimId);
+    expect(request.mock.calls.filter(([url]) => url.endsWith("/accounts/logout"))).toHaveLength(success ? 3 : 1);
     expect(request.mock.calls.every(([url]) => !url.includes("directory-preferences"))).toBe(true);
   });
 });

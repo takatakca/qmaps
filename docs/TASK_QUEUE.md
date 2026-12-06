@@ -1,3 +1,25 @@
+## État courant — après PR #281 et #283, 5 décembre 2026, 20:00 EST
+
+Source de vérité : issue [#17](https://github.com/takatakca/qmaps/issues/17), reçus #7448747507 et #7448781444.
+
+- **Main** : `5072b88a9025ad088ca257f31d1422bd273b8613`; Web `5072b88a9025ad088ca257f31d1422bd273b8613`; API indépendante `90e04de5c65450e5f9e55c6f43a79d50001c76dc`. Deux réseaux ont réussi les 44 contrôles publics et les routes privées anonymes renvoient 401 JSON.
+- **#283 fusionnée** : lectures `approved-claim` et `admin-approval` en lecture seule, 68 tests ciblés et trois workflows réussis. La preuve positive en production reste bloquée faute de compte QA autorisé et de référence existante déjà approuvée; ne rien créer pour la fabriquer.
+- **Android/iOS run #49, tentative 2** : compilation, vérificateur, Android émulateur et iOS simulateur réussis. L’AAB code 4 demeure non signé car le secret de téléversement n’est pas configuré dans le runner GitHub. L’archive de demande de signature et son AAB ont été vérifiés; la signature doit être réalisée par le service QMAPS `qmaps-signing` existant, puis le résultat final doit repasser le vérificateur avant boutique.
+- **Google Play** : distribution interne seulement; dernier état documenté 6/12, production inactive. **Amazon** : soumission 45154611 à corriger; aucun accusé de réception d’un bundle signé. **Apple** : pas d’IPA signé ni de reçu TestFlight/App Store.
+- **Stripe** : aucun compte QMAPS Sandbox n’est exposé dans la connexion actuelle; seul un compte live d’un autre projet est disponible. Ne pas l’utiliser. Aucun paiement ni test Checkout QMAPS effectué; endpoints toujours 503 `provider_not_configured`.
+
+### Actions restantes, sans doublons
+
+- [ ] Produire l’AAB signé de la compilation 4 via le service `qmaps-signing` existant; vérifier signature de tous les fichiers, SHA-256 final et certificat avant tout dépôt.
+- [ ] Installer l’APK de test sur un appareil Android physique et consigner le modèle, l’OS et le parcours; l’émulateur ne remplace pas cette preuve.
+- [ ] Obtenir la signature Apple/provisioning du propriétaire, produire un IPA, l’installer sur un iPhone autorisé et consigner TestFlight/App Store séparément.
+- [ ] Terminer les tâches Play restantes et obtenir un reçu explicite avant toute publication publique; corriger Amazon séparément et attendre son reçu.
+- [ ] Exécuter les deux modes #283 seulement si les secrets QA existants et le reçu de revendication approuvée sont disponibles; sinon conserver le blocage sans créer de compte/demande.
+- [ ] Obtenir l’accès explicite au compte QMAPS Sandbox pour la recette Checkout/webhook isolée; ne jamais utiliser un compte live partagé.
+- [ ] Garder Supabase de transition, les sauvegardes et tous les abonnements/projets non QMAPS intacts jusqu’à validation documentée du remplacement complet.
+
+---
+
 ## État courant vérifié — 5 décembre 2026, 19:40 EST
 
 Source de vérité opérationnelle : [issue #17](https://github.com/takatakca/qmaps/issues/17), en particulier le [reçu de production #280](https://github.com/takatakca/qmaps/issues/17#issuecomment-7448559236). Les anciens points #266 sont historiques; #266 est fermé comme doublon.

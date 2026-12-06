@@ -1,4 +1,9 @@
-2026-12-05 | ChatGPT | codex/qmaps-production-state-20261205 → PR #282 | PR #282, CI pending | recouper les SHA web/API après la PR #280, les parcours clients/commerçants, les boutiques et la facture Supabase; actualiser TASK_QUEUE et DEPLOYMENT sans toucher à la production | valider la CI et fusionner seulement si les contrôles passent
+2026-12-05 | Codex | codex/qmaps-approved-claim-readonly → PR #283 | merged 5072b88; 68 tests ciblés et trois workflows verts | ajouter les lectures en lecture seule des reçus d’approbation côté commerçant et administrateur | exécuter ces deux modes uniquement avec les identifiants QA et le reçu existants autorisés; preuve positive en production encore bloquée
+
+2026-12-05 | Codex | codex/qmaps-verify-store-bundle → PR #281 | merged f8960b59; run natif #49 tentative 2 réussi; AAB non signé | vérifier le certificat QMAPS et chaque contenu du bundle; Android et iOS compilés et lancés en émulateur/simulateur | signer la compilation 4 avec le service qmaps-signing existant, vérifier le bundle final et conserver son empreinte avant toute soumission
+
+2026-12-05 | ChatGPT | codex/qmaps-production-state-20261205 → PR #282 | rebased onto main 5072b88; CI pending post-rebase | actualiser les preuves de production et les blocages de lancement après les PR #281 et #283, dont le build natif et Stripe Sandbox indisponible | valider la CI post-rebase et fusionner seulement si tous les contrôles passent
+
 2026-12-05 | Codex | codex/qmaps-directory-filter-trades → ticket #17 | défaut reproduit en production, 35 tests ciblés réussis | partager les synonymes de métiers entre les filtres et la recherche publique | vérifier après livraison le parcours de sélection à Orléans
 
 2026-12-05 | Codex | codex/qmaps-current-scope-after-277 | done, reçus Menu et contrôles documentaires vérifiés | réserver les écritures de recette à la pile jetable et Stripe Sandbox à la préproduction isolée | conserver les preuves #277 et signaler les contrôles bloqués sans intervention sur la production
@@ -909,3 +914,4 @@ Format: `YYYY-MM-DD | agent | branch → PR | status | what | next step`
 - 2026-10-08 | claude (owner setup) | default branch | done | Added the work log rule, this log and the stop reminder | every agent follows AGENTS.md › Work log rule
 
 2026-11-21 | Codex — ChatGPT Work | ticket 17 · avis et réponses | Comptes, console, favoris et publications de l’API indépendante vérifiés en production. Ajout des avis et réponses des propriétaires au nouvel espace, avec test de la séparation des identités, des modifications et du retrait. La modération et les boutiques restent suivies dans le ticket de lancement.
+
