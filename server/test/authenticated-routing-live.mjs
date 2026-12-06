@@ -4,6 +4,7 @@ import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-r
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
 import { verifyDirectoryPreferencesVisibility } from "./directory-preferences-visibility-live.mjs";
 import { verifyLegacyProfileDescription } from "./legacy-profile-description-live.mjs";
+import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
 assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
@@ -35,10 +36,17 @@ try {
     fixture[`QMAPS_QA_${role}_HANDLE`] = handle;
     fixture[`QMAPS_QA_${role}_PASSWORD`] = password;
   }
+  // Keep OBSERVER a separate customer fixture for the existing QA journey.
+  created.BILLING_OWNER = await setup("/v1/accounts/register", {
+    method: "POST", status: 201, body: { handle: "qa-bill-b-" + suffix, password: randomBytes(24).toString("base64url") },
+  });
+  const otherBillingOwner = created.BILLING_OWNER;
   const token = created.MERCHANT.token;
-  const { version } = await setup("/v1/me/publication-terms", { token });
-  const terms = await setup("/v1/me/publication-terms", { method: "PUT", token, body: { version } });
-  assert.equal(terms.accepted, true);
+  for (const merchant of [created.MERCHANT, otherBillingOwner]) {
+    const { version } = await setup("/v1/me/publication-terms", { token: merchant.token });
+    const terms = await setup("/v1/me/publication-terms", { method: "PUT", token: merchant.token, body: { version } });
+    assert.equal(terms.accepted, true);
+  }
   const place = await setup("/v1/places", {
     method: "POST", token, status: 201,
     body: { name: "Fiche QMAPS de recette", city: "Montréal", address: "Adresse de recette" },
@@ -50,6 +58,35 @@ try {
     method: "POST", token, status: 201,
     body: { name: "Fiche héritée de recette", city: "Montréal", address: "Adresse héritée de recette" },
   });
+  const otherPlace = await setup("/v1/places", {
+    method: "POST", token: otherBillingOwner.token, status: 201,
+    body: { name: "Autre fiche de facturation de recette", city: "Montréal", address: "Autre adresse de recette" },
+  });
+  const transferredPlace = await setup("/v1/places", {
+    method: "POST", token, status: 201,
+    body: { name: "Fiche transférée de recette", city: "Montréal", address: "Adresse de recette" },
+  });
+  docker([
+    "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+    "-v", `first_place=${place.id}`, "-v", `first_owner=${created.MERCHANT.user_id}`,
+    "-v", `second_place=${otherPlace.id}`, "-v", `second_owner=${otherBillingOwner.user_id}`,
+    "-v", `transferred_place=${transferredPlace.id}`, "-f", "-",
+  ], `DO $billing_grants$
+      BEGIN
+        IF NOT has_function_privilege('authenticated', 'public.qmaps_read_owned_place_subscription(uuid)', 'EXECUTE')
+          OR has_function_privilege('anon', 'public.qmaps_read_owned_place_subscription(uuid)', 'EXECUTE')
+          OR has_any_column_privilege('authenticated', 'public.merchant_subscriptions', 'SELECT') THEN
+          RAISE EXCEPTION 'Native billing subscription read has incorrect privileges';
+        END IF;
+      END
+      $billing_grants$;
+      INSERT INTO public.merchant_subscriptions (business_id,user_id,plan,status,provider,provider_customer_id,
+        provider_subscription_id,current_period_start,current_period_end,cancel_at_period_end) VALUES
+      (:'first_place',:'first_owner','pro','active','stripe','cus_fixture_a','sub_fixture_a','2026-11-01T00:00:00Z','2026-12-01T00:00:00Z',true),
+      (:'second_place',:'second_owner','starter','incomplete','stripe','cus_fixture_b','sub_fixture_b',null,null,false),
+      (:'transferred_place',:'second_owner','premium','active','stripe','cus_fixture_b','sub_fixture_old',null,null,false);`);
+  await verifyBillingSubscriptionReads({ localApi, owner: created.MERCHANT, otherOwner: otherBillingOwner,
+    nonOwner: created.CLIENT, first: place, second: otherPlace, empty: legacyPlace, transferred: transferredPlace });
   await verifyLegacyProfileDescription({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
     seedDescription: description => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",

@@ -41,6 +41,7 @@ const placeRoute = new RegExp(
 );
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
+const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
 const ownWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/(" + uuid + ")$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
 const consoleClaimRoute = new RegExp(
@@ -641,6 +642,25 @@ async function route(req, res) {
         )
       ).rows,
     );
+  }
+  const ownerSubscription = ownerSubscriptionRoute.exec(path);
+  if (ownerSubscription && method === "GET") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    const result = await scoped(viewer, (db) => db.query(
+      "SELECT * FROM public.qmaps_read_owned_place_subscription($1)", [ownerSubscription[1]],
+    ), { readOnly: true });
+    const row = first(result);
+    if (row.requires_review) throw new ApiError(409, "Facturation à vérifier pour cette fiche");
+    const subscription = row.plan === null ? null : {
+      plan: row.plan,
+      status: row.status,
+      currentPeriodStart: row.current_period_start,
+      currentPeriodEnd: row.current_period_end,
+      cancelAtPeriodEnd: row.cancel_at_period_end,
+    };
+    return reply(res, 200, { placeId: row.place_id, subscription });
   }
   const profileRoute = new RegExp("^/v1/places/(" + uuid + ")/profile$", "i").exec(path);
   if (profileRoute && (method === "GET" || method === "PUT")) {
