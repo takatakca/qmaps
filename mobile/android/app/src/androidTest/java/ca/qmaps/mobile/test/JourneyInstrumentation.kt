@@ -45,41 +45,50 @@ class JourneyInstrumentation : Instrumentation() {
             val activity = startActivitySync(launch)
             try {
                 fun sceneRoot() = activity.window.decorView
+                // A submitted field can already be blank on the previous (filtered) screen.
+                // Wait for the catalogue created by Rechercher before accepting any cards.
+                fun catalogueCard(retry: CatalogueStartupRetry, submittedField: EditText? = null): View? {
+                    if (activity.isFinishing || activity.isDestroyed) return null
+                    val root = sceneRoot()
+                    if (!root.isAttachedToWindow || !root.isShown || submittedField?.isAttachedToWindow == true) return null
+                    val field = root.findViewWithTag<EditText>("qmaps-city-search") ?: return null
+                    if (!field.isShown || field.text.isNotEmpty() || root.findText("Rechercher") == null) return null
+                    if (root.findText("Chargement…") != null) return null
+                    root.findViewById<View>(R.id.catalogue_place)?.takeIf { it.isShown }?.let { return it }
+                    val button = root.findText("Réessayer")?.takeIf { it.isEnabled && it.isClickable }
+                    if (button != null && retry.clickOnce(catalogue = true, loading = false, click = button::performClick)) {
+                        android.util.Log.i("QmapsJourney", "Réessayer exécuté sur le catalogue sans filtre")
+                    }
+                    return null
+                }
                 val startupRetry = CatalogueStartupRetry()
                 awaitScreen("Catalogue chargé", diagnostics = {
                     onUi { catalogueDiagnostics(sceneRoot(), startupRetry.attempted) }
-                }) {
-                    val root = sceneRoot()
-                    val loading = root.findText("Chargement…") != null
-                    // A passing run still needs the originally required visible card.
-                    val ready = root.findViewById<View>(R.id.catalogue_place)?.isShown == true && !loading
-                    if (!ready) {
-                        val onCatalogue = root.isAttachedToWindow && root.isShown &&
-                            root.findViewWithTag<EditText>("qmaps-city-search")?.isShown == true &&
-                            root.findText("Rechercher") != null
-                        val retry = root.findText("Réessayer")?.takeIf { it.isEnabled && it.isClickable }
-                        startupRetry.clickOnce(onCatalogue, loading, retry?.let { { it.performClick() } })
+                }) { catalogueCard(startupRetry) != null }
+
+                fun searchCity(value: String): EditText {
+                    lateinit var submittedField: EditText
+                    awaitScreen("Commande de recherche du catalogue", diagnostics = {
+                        onUi { catalogueDiagnostics(sceneRoot(), startupRetry.attempted) }
+                    }) {
+                        val root = sceneRoot()
+                        if (activity.isFinishing || activity.isDestroyed || !root.isAttachedToWindow || !root.isShown) {
+                            return@awaitScreen false
+                        }
+                        val field = root.findViewWithTag<EditText>("qmaps-city-search")
+                            ?.takeIf { it.isShown && it.isEnabled } ?: return@awaitScreen false
+                        val button = root.findText("Rechercher")
+                            ?.takeIf { it.isEnabled && it.isClickable } ?: return@awaitScreen false
+                        if (field.text.toString() != value) field.setText(value)
+                        if (!field.isAttachedToWindow || !field.isShown || !field.isEnabled ||
+                            !button.isAttachedToWindow || !button.isShown || !button.isEnabled || !button.isClickable) {
+                            return@awaitScreen false
+                        }
+                        check(button.performClick()) { "La commande de recherche n’a pas exécuté le clic." }
+                        submittedField = field
+                        true
                     }
-                    ready
-                }
-                fun searchCity(value: String) = awaitScreen("Commande de recherche du catalogue", diagnostics = {
-                    onUi { catalogueDiagnostics(sceneRoot(), startupRetry.attempted) }
-                }) {
-                    val root = sceneRoot()
-                    if (activity.isFinishing || activity.isDestroyed || !root.isAttachedToWindow || !root.isShown) {
-                        return@awaitScreen false
-                    }
-                    val field = root.findViewWithTag<EditText>("qmaps-city-search")
-                        ?.takeIf { it.isShown && it.isEnabled } ?: return@awaitScreen false
-                    val button = root.findText("Rechercher")
-                        ?.takeIf { it.isEnabled && it.isClickable } ?: return@awaitScreen false
-                    if (field.text.toString() != value) field.setText(value)
-                    if (!field.isAttachedToWindow || !field.isShown || !field.isEnabled ||
-                        !button.isAttachedToWindow || !button.isShown || !button.isEnabled || !button.isClickable) {
-                        return@awaitScreen false
-                    }
-                    check(button.performClick()) { "La commande de recherche n’a pas exécuté le clic." }
-                    true
+                    return submittedField
                 }
                 searchCity("Qmaps-ville-inexistante-zz")
                 awaitScreen("Aucun commerce dans cette ville") {
@@ -98,22 +107,19 @@ class JourneyInstrumentation : Instrumentation() {
                         city.equals("Montreal", ignoreCase = true)
                     } && sceneRoot().findText("Chargement…") == null
                 }
-                searchCity("")
-                // PixelCopy may span several frames. Recheck the actual catalogue
-                // in the same UI tick that opens its first card.
-                fun readyCatalogueCard(): View? {
-                    if (activity.isFinishing || activity.isDestroyed) return null
-                    val frame = sceneRoot()
-                    if (!frame.isAttachedToWindow || !frame.isShown) return null
-                    val city = frame.findViewWithTag<EditText>("qmaps-city-search")
-                    if (city?.text?.isEmpty() != true || frame.findText("Rechercher") == null ||
-                        frame.findText("Chargement…") != null) return null
-                    return frame.findViewById<View>(R.id.catalogue_place)?.takeIf { it.isShown }
+                val submittedField = searchCity("")
+                val resetRetry = CatalogueStartupRetry()
+                fun resetDiagnostics() = onUi {
+                    catalogueDiagnostics(sceneRoot(), resetRetry.attempted) +
+                        ", submittedFieldAttached=${submittedField.isAttachedToWindow}"
                 }
-                awaitScreen("Retour au catalogue avec recherche réinitialisée") { readyCatalogueCard() != null }
+                awaitScreen("Retour au catalogue avec recherche réinitialisée", ::resetDiagnostics) {
+                    catalogueCard(resetRetry, submittedField) != null
+                }
                 capture(activity, "accueil")
-                awaitScreen("Ouverture d’une fiche depuis le catalogue") {
-                    readyCatalogueCard()?.performClick() == true
+                // PixelCopy may span several frames. Recheck the card on the UI thread before opening it.
+                awaitScreen("Ouverture d’une fiche depuis le catalogue", ::resetDiagnostics) {
+                    catalogueCard(resetRetry, submittedField)?.performClick() == true
                 }
                 awaitScreen("Fiche chargée", diagnostics = { onUi { detailDiagnostics(sceneRoot()) } }) {
                     sceneRoot().findText("Enregistrer dans mes favoris") != null &&
@@ -146,6 +152,7 @@ class JourneyInstrumentation : Instrumentation() {
     private fun catalogueDiagnostics(root: View, attempted: Boolean): String =
         "attached=${root.isAttachedToWindow}, shown=${root.isShown}, focused=${root.hasWindowFocus()}, " +
             "catalogue=${root.findViewWithTag<EditText>("qmaps-city-search") != null}, " +
+            "cityEmpty=${root.findViewWithTag<EditText>("qmaps-city-search")?.text?.isEmpty()}, " +
             "searchReady=${root.findText("Rechercher")?.let { it.isEnabled && it.isClickable } == true}, " +
             "cardFound=${root.findViewById<View>(R.id.catalogue_place) != null}, " +
             "cardShown=${root.findViewById<View>(R.id.catalogue_place)?.isShown == true}, " +
@@ -172,33 +179,52 @@ class JourneyInstrumentation : Instrumentation() {
         error("Écran non chargé : $name$suffix")
     }
 
+    private fun awaitCaptureFrame(root: View, name: String) {
+        val rendered = CountDownLatch(1)
+        onUi {
+            check(root.isAttachedToWindow && root.isShown) { "Fenêtre QMAPS masquée : $name" }
+            if (android.os.Build.VERSION.SDK_INT >= 29 && root.isHardwareAccelerated) {
+                root.viewTreeObserver.registerFrameCommitCallback { rendered.countDown() }
+            } else {
+                root.postOnAnimation { root.postOnAnimation { rendered.countDown() } }
+            }
+            root.invalidate()
+        }
+        check(rendered.await(15, TimeUnit.SECONDS)) { "Aucune nouvelle image de la fenêtre QMAPS : $name" }
+    }
+
     private fun capture(activity: Activity, name: String) {
         val window = activity.window
         val root = window.decorView
-        val shot = onUi { Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888) }
-        val ready = CountDownLatch(1)
-        var result = PixelCopy.ERROR_UNKNOWN
         val handler = Handler(Looper.getMainLooper())
-        try {
-            // Read the QMAPS window after its new layout reaches the compositor.
-            // Device launcher dialogs and notifications belong to other windows.
-            onUi {
-                root.postOnAnimation {
-                    root.postOnAnimation {
-                        PixelCopy.request(window, shot, { outcome ->
-                            result = outcome
-                            ready.countDown()
-                        }, handler)
-                    }
+        for (attempt in 1..2) {
+            awaitCaptureFrame(root, name)
+            val shot = onUi { Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888) }
+            val ready = CountDownLatch(1)
+            var result = PixelCopy.ERROR_UNKNOWN
+            try {
+                onUi {
+                    PixelCopy.request(window, shot, { outcome ->
+                        result = outcome
+                        ready.countDown()
+                    }, handler)
                 }
+                check(ready.await(15, TimeUnit.SECONDS)) { "PixelCopy sans réponse : $name (essai $attempt)" }
+                if (result == PixelCopy.SUCCESS) {
+                    File(targetContext.cacheDir, "qmaps-$name.png").outputStream().use {
+                        check(shot.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    return
+                }
+                val retryable = result == PixelCopy.ERROR_SOURCE_NO_DATA || result == PixelCopy.ERROR_TIMEOUT ||
+                    result == PixelCopy.ERROR_UNKNOWN
+                check(attempt == 1 && retryable) { "Capture de la fenêtre QMAPS impossible : $name ($result, essai $attempt)" }
+                android.util.Log.i("QmapsJourney", "Nouvelle capture de $name après PixelCopy $result")
+            } finally {
+                // A timed-out copy may still hold its destination bitmap.
+                if (ready.count == 0L) shot.recycle()
             }
-            check(ready.await(15, TimeUnit.SECONDS) && result == PixelCopy.SUCCESS) {
-                "Capture de la fenêtre QMAPS impossible : $name ($result)"
-            }
-            File(targetContext.cacheDir, "qmaps-$name.png").outputStream().use {
-                check(shot.compress(Bitmap.CompressFormat.PNG, 100, it))
-            }
-        } finally { shot.recycle() }
+        }
     }
 
     private fun View.findText(label: String): TextView? {
