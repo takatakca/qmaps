@@ -24,7 +24,7 @@ L'ordre #17 exige explicitement **aucune dépendance Supabase : ni base, ni auth
 - **Stripe :** Checkout, portail et webhook renvoient encore `503 provider_not_configured`. Ces handlers sont toujours des Edge Functions Supabase. Il faut les porter vers l'API QMAPS autonome, puis effectuer une recette Sandbox isolée avec événement signé, reçu, rejeu, portail, annulation et isolation. Aucun paiement réel.
 
 ### Applications et boutiques
-- **Android :** #281 vérifie le certificat du AAB signé de référence et rejette les entrées non signées. Le rejet Amazon du 26 novembre était causé par un APK debug. Le run #49 a terminé sans artefact signé parce que la clé du propriétaire manque dans GitHub Actions. La PR #285 fait échouer explicitement un run de release sans cette clé et ajoute l'APK release signé pour Amazon.
+- **Android :** #281 vérifie le certificat du AAB signé de référence et rejette les entrées non signées. Le rejet Amazon du 26 novembre était causé par un APK debug. Le run #49 a terminé sans artefact signé parce que la clé du propriétaire manque dans GitHub Actions. La PR #285 est ouverte; elle fait échouer explicitement un run de release sans cette clé et ajoute l'APK release signé pour Amazon.
 - **Google Play :** dossier interne/brouillon; tableau 6/12, production inactive, formulaire de confidentialité non soumis. La rétention des termes de recherche dans les journaux proxy/CDN reste à vérifier.
 - **Amazon :** soumission précédente non publiée; nouvelle version signée requise.
 - **iOS :** build simulateur et build iPhone non signé; aucun IPA signé/TestFlight ou test sur iPhone physique prouvé.
