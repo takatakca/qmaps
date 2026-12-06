@@ -1,4 +1,14 @@
-## Addendum — état après PR #281, 5 décembre 2026
+## État de livraison vérifié — 6 décembre 2026
+
+Signé **ChatGPT — coordination Taktak**. Le [reçu du 6 décembre](qmaps-production-verification-2026-12-06.md) fait foi pour cette reprise : web `f0ccc866` sur les trois domaines, API `90e04de`, quatre santés PostgreSQL `200`. La nouvelle route `/places/{id}/billing/subscription` renvoie encore quatre `404` JSON en lecture anonyme; elle doit répondre `401` après livraison de l’API actuelle. Le registre physique des migrations n’a pas été relu aujourd’hui, et aucune migration ni publication API n’a été exécutée par cette reprise.
+
+La cible reste la ressource Coolify Compose existante `qmaps-api-postgresql`, avec `qmaps-migrate` avant `qmaps-api`. L’accès navigateur disponible aboutit au formulaire de connexion. Le workflow SSH du SHA `f0ccc866` est `skipped` et ne publie que le frontend. Ne pas activer une autre voie ou modifier la cible pour masquer ce blocage d’accès.
+
+Après rétablissement de l’accès opérateur : lire le registre réel, conserver l’image précédente, vérifier une sauvegarde par restauration sur une base distincte, puis livrer la révision approuvée incluant 021. Le gate actuel ajoute la route d’abonnement et attend 48 assertions. Les anciens reçus de 44 assertions restent datés du 5 décembre.
+
+Les deux QA indépendants existants ont passé les lectures client et l’historique de revendications; les huit sessions de cette reprise sont révoquées. Les trois endpoints Stripe restent `503 provider_not_configured` à 18:36 UTC. Aucun paiement, événement fournisseur ou retrait de la pile Classic n’est démontré. Les sections ci-dessous sont historiques et ne remplacent pas ce point de situation.
+
+## Historique — état après PR #281, 5 décembre 2026
 
 La branche `main` est maintenant au commit signé `5072b88a9025ad088ca257f31d1422bd273b8613` après la fusion de [PR #281](https://github.com/takatakca/qmaps/pull/281). Cette PR ajoute un vérificateur du certificat AAB et des contrôles contre les bundles modifiés. Elle ne modifie pas le Web ni l'API : le reçu public #280 conserve le SHA Web `a94bff8c2fba2b3408797a52de0c80f91b1e0a36`, et l'API Node/PostgreSQL reste au SHA `90e04de5c65450e5f9e55c6f43a79d50001c76dc`, avec 44/44 contrôles en lecture seule.
 

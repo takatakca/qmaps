@@ -1,4 +1,29 @@
-## Point de relève le plus récent — 5 décembre 2026 (heure de Montréal)
+## File active — 6 décembre 2026 (résultats LIVE et étapes restantes)
+
+Signé **ChatGPT — coordination Taktak**. L’[issue #17](https://github.com/takatakca/qmaps/issues/17) reste le suivi canonique; le #266 est fermé comme doublon. Cette file remplace les priorités et états courants plus anciens conservés sous les titres historiques ci-dessous. Les dépendances de connexion, code, signature ou paiement du propriétaire restent en attente; elles ne valent pas acceptation du projet à 100 %.
+
+| Priorité | État au 6 décembre | Étape et critère de clôture |
+| --- | --- | --- |
+| P0 | Web et santé vérifiés; API partiellement en retard | Trois manifestes web `200` sur `f0ccc86698b19fd2c3ff80b899ca141cb05ce2e3`; API directe `90e04de5c65450e5f9e55c6f43a79d50001c76dc` et quatre santés `200`. La nouvelle lecture `/places/{id}/billing/subscription` reste en `404` sur les quatre origines à 18:27 UTC. Livraison API `021` en attente; application de la migration `021` non vérifiée aujourd’hui. Contrôler le registre SQL, achever la livraison, puis constater la bonne route et la lecture autorisée. |
+| P0 | Livraison API en attente d’accès | Le navigateur cloud arrive au formulaire Coolify; le navigateur local connecté n’est pas accessible. Aucun déploiement ni migration effectué par cette reprise; le registre physique PostgreSQL n’a pas été relu aujourd’hui. Reprendre sur la ressource API existante avec sauvegarde/restauration et reçus; un déploiement web ne livre pas ce backend. |
+| P0 | Lectures client HTTP réussies | Deux comptes existants sur trois origines : six connexions, identité et lectures favoris/préférences, refus console `403`; six logouts `204`, six cookies ensuite refusés `401`. Aucun changement métier. Conserver ce reçu distinct des parcours administrateur/propriétaire encore non acceptés. |
+| P0 | Lectures des revendications vérifiées; gestion propriétaire non acceptée | Second passage canonique entre 18:39:44 et 18:39:52 UTC : les mêmes deux comptes obtiennent chacun `/me/claims` et `/me/places` en `200` avec listes vides; le mauvais contexte de compte est refusé en `409`. Deux logouts `204`, puis deux cookies refusés `401`; API `90e04` stable avant/après. Aucun couple propriétaire/fiche indépendant existant dans ces comptes, donc aucune lecture propriétaire positive démontrée. |
+| P0 | Isolation Classic vérifiée par HTTP | À 18:42:35–18:43:30 UTC (13:42–13:43 Toronto), deux comptes QA existants non administrateurs, dont seul le propriétaire est marchand : fiche privée conforme à sa référence, propriétaire `1` ligne, tiers `0`, anonyme `0`; abonnements et événements `0` pour les deux comptes. Dix-sept requêtes (13 GET, 4 POST login/logout), quinze `200`, deux `204`. Cette lecture n’accepte ni interface connectée, ni Stripe, ni cycle de revendication. |
+| P0 | Navigation publique vérifiée dans sa portée | Suggestion de métier, filtre de catégorie, retrait de ville, fiche publique et entrée de revendication avec référence conservée. La carte montre explicitement son état vide; pas de preuve de marqueurs géocodés, de revendication envoyée ni de parcours connecté dans ce navigateur. |
+| P0 | Stripe non configuré | À 18:36 UTC, Checkout, portail et webhook répondent chacun `503 provider_not_configured`. Accès/configuration et cycle fournisseur authentique restent ouverts : événement signé, reçu durable, état d’abonnement, rejeu, portail et annulation. Aucun paiement ni événement simulé ne ferme cette étape. |
+| P0 | Zéro Supabase non atteint | Achever la migration des parcours encore dépendants de Classic Auth/PostgREST/Storage/Functions vers l’API autonome, puis prouver leur parité avant retrait de l’ancienne pile. Les lectures client et la CI ne remplacent pas cette migration. |
+| P1 | Android construit et exécuté; signature bloquée | Le run natif [47655387613](https://github.com/takatakca/qmaps/actions/runs/47655387613) réussit build, vérificateur et émulateur; l’étape de signature échoue faute de clé du titulaire. Conserver ce garde-fou, obtenir ensuite les paquets signés et les reçus de boutique. Aucun nouveau paquet prêt pour production n’est déclaré. |
+| P1 | iOS CI réussie; distribution non prouvée | Le job iOS du même run réussit. Signature IPA, appareil physique, TestFlight/App Store et autres boutiques restent distincts et non acceptés. |
+
+Les deux passages de l’API indépendante totalisent huit sessions ouvertes et révoquées, sans mutation métier. Les deux sessions Classic ont reçu un logout local `204`, puis leurs jetons ont été supprimés; aucune invalidation instantanée des JWT d’accès n’est affirmée. Aucun nouveau compte, changement de rôle, mutation métier, appel fournisseur ni changement de configuration par ces lectures.
+
+Les PR [#292](https://github.com/takatakca/qmaps/pull/292), [#293](https://github.com/takatakca/qmaps/pull/293) et [#294](https://github.com/takatakca/qmaps/pull/294) sont fusionnées; zéro PR ouverte au début de cette reprise. Les suites CI, API/PostgreSQL et parcours marchand/visiteur sont vertes sur `f0ccc866`, indépendamment du blocage de signature native. Aucun changement de rôle, résiliation ou action réservée au propriétaire n’est effectué.
+
+Reçus : `dec06/auth-client/client-readonly-receipts.json`, `dec06/auth-client/claim-history-readonly-receipts.json`, `dec06/classic-readonly/classic-readonly-receipts.json`, `dec06/public-browser-receipts.json` et fichiers `dec06/public-audit/`. Le module navigateur `/assets/index-CMUFgQq2.js` correspond à l’index canonique; son association au SHA web repose sur les manifestes HTTP séparés avant/après, pas sur un SHA supposé lu au moment de chaque clic. Les quatre `404` actuels concernent l’abonnement : l’ancien constat claim/manage est historique et remplacé par le [reçu du 5 décembre](qmaps-production-verification-2026-12-05.md).
+
+---
+
+## Historique — point de relève du 5 décembre 2026 (heure de Montréal)
 
 > Ce point de relève remplace l'en-tête « État courant … après PR #281 » conservé plus bas comme historique. Le code fusionné n'est pas automatiquement une preuve de version servie.
 
@@ -15,7 +40,7 @@ Signé ChatGPT — reprise du dossier QMAPS; aucun secret ni mutation métier in
 
 ---
 
-## État courant vérifié — 5 décembre 2026 (après PR #281)
+## Historique — état du 5 décembre 2026 après PR #281
 
 Source de vérité : [issue #17](https://github.com/takatakca/qmaps/issues/17), [reçu de production #280](https://github.com/takatakca/qmaps/issues/17#issuecomment-7448559236), [PR #281](https://github.com/takatakca/qmaps/pull/281) et [run natif post-fusion #49](https://github.com/takatakca/qmaps/actions/runs/47589806698). Les anciens points #266 sont historiques et remplacés par le suivi #17.
 

@@ -1,4 +1,16 @@
-## Reprise de production — 5 décembre 2026, reçus web, API et Classic
+## Reprise en cours — 6 décembre 2026
+
+Signé **ChatGPT — coordination Taktak**. Le [reçu du 6 décembre](qmaps-production-verification-2026-12-06.md) complète les observations historiques ci-dessous.
+
+- **Web réellement servi :** `f0ccc86698b19fd2c3ff80b899ca141cb05ce2e3` sur les trois domaines. L’API reste sur `90e04de5c65450e5f9e55c6f43a79d50001c76dc`; quatre santés PostgreSQL `200`.
+- **Écart actuel :** quatre lectures ciblées de la nouvelle route d’abonnement renvoient `404` à 18:27 UTC. L’API incluant 021 reste à livrer; le registre physique des migrations n’a pas été relu aujourd’hui. Le gate de 44 assertions du 5 décembre n’est pas réattribué au 6 décembre.
+- **Client indépendant LIVE :** les deux QA existants passent les lectures de préférences/favoris et le refus de console sur les trois domaines. Une passe canonique confirme aussi les historiques et fiches détenues vides, ainsi que le refus du contexte d’un autre compte. Huit sessions ouvertes et révoquées; aucune donnée métier écrite.
+- **Classic LIVE :** à 18:42–18:43 UTC, deux comptes QA existants passent connexion et identité normales. La fiche privée est lisible uniquement par son propriétaire; autre compte et anonyme n’obtiennent aucune ligne. Abonnements et événements restent vides. Deux déconnexions locales `204`, sans prétendre invalider instantanément les JWT d’accès; aucun jeton conservé ni changement métier.
+- **Navigateur public :** suggestion métier, filtre de catégorie, effacement de ville, fiche publique et entrée de revendication vérifiés. Le compte est requis avant toute demande; aucune revendication envoyée.
+- **Dépendances propriétaire mises de côté :** Coolify ouvre son formulaire de connexion; le navigateur connecté n’est pas disponible dans ce fil. Stripe reste à `503 provider_not_configured`. La CI native échoue seulement sur la clé de signature Android absente; compilation et parcours émulateur réussis, build iOS réussi.
+- **Portée :** aucun compte, rôle, fiche, paiement ou réglage de production créé ou modifié. Zéro Supabase, cycle administrateur, paiement authentique et boutiques restent non acceptés. Le projet n’est pas déclaré terminé à 100 %.
+
+## Historique — reprise du 5 décembre 2026, reçus web, API et Classic
 
 Suivi canonique : [issue #17](https://github.com/takatakca/qmaps/issues/17). Le #266 est fermé comme doublon. Coolify est accessible; les constats initiaux de routes API manquantes ne décrivent plus l’état vérifié.
 

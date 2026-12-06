@@ -1,11 +1,42 @@
-## Point de situation effectif — 5 décembre 2026 (GitHub / production)
+## Point vérifié — 6 décembre 2026 (production et limites de recette)
+
+Signé **ChatGPT — coordination Taktak**. Suivi canonique : [issue #17](https://github.com/takatakca/qmaps/issues/17). L’[issue #266](https://github.com/takatakca/qmaps/issues/266) est fermée comme doublon. Ce point remplace les états courants plus anciens conservés ci-dessous; il ne déclare pas le projet terminé à 100 %.
+
+### Observations LIVE du 6 décembre
+
+| Composant | Résultat effectivement observé |
+| --- | --- |
+| Web | À 18:25 UTC, les manifestes de `qmaps.ca`, `www.qmaps.ca` et `qmaps.takatak.ca` répondent `200` JSON avec `f0ccc86698b19fd2c3ff80b899ca141cb05ce2e3`. |
+| API indépendante | Le manifeste direct répond `200` avec `90e04de5c65450e5f9e55c6f43a79d50001c76dc`; les quatre routes de santé, directe et proxifiées, répondent `200` PostgreSQL. |
+| Lecture d’abonnement propriétaire | À 18:27 UTC, `/places/{id}/billing/subscription` renvoie encore `404` sur l’API et les trois proxys, au lieu du refus anonyme `401` attendu. Livraison API `021` en attente; application de la migration `021` non vérifiée aujourd’hui. |
+| Client authentifié par HTTP | Deux comptes QA existants, trois origines : six connexions normales, identité et lectures privées favoris/préférences réussies; six refus de console `403`, six déconnexions `204`, puis les six cookies expirés refusés en `401`. Aucun compte, rôle ou objet métier créé ou modifié. |
+| Historique de revendications par HTTP | Second passage, sur l’origine canonique entre 18:39:44 et 18:39:52 UTC, avec les mêmes deux comptes : `/me/claims` et `/me/places` répondent `200` avec listes vides pour chacun; un mauvais contexte de compte est refusé en `409`. Les deux sessions sont fermées (`204`) et leurs cookies refusés (`401`); API `90e04` stable avant/après. Aucun couple propriétaire/fiche indépendant existant n’a été trouvé dans ces comptes; la lecture propriétaire positive reste non démontrée. |
+| Classic, lectures HTTP distinctes | De 18:42:35 à 18:43:30 UTC (13:42–13:43 Toronto), deux comptes QA existants non administrateurs sont authentifiés; seul le propriétaire porte le rôle marchand. La fiche privée correspond exactement à son état de référence : propriétaire `1` ligne, tiers `0`, anonyme `0`. Abonnements et événements de facturation : `0` pour chacun des deux comptes. Les 17 requêtes (13 GET, 4 POST login/logout) donnent quinze `200` et deux `204`. Aucun nouveau compte, changement de rôle, mutation métier, appel fournisseur ni changement de configuration. |
+| Navigation publique dans le navigateur | Suggestion « Plombiers » à Orléans cliquée, catégorie « Électriciens » sélectionnée, ville retirée sans perdre la catégorie, fiche ouverte et entrée de revendication conservant sa référence. L’état vide de la carte est vérifié; aucun marqueur géocodé ni envoi de revendication n’est validé par ce passage. |
+| Stripe | À 18:36 UTC, les trois lectures anonymes de Checkout, portail et webhook renvoient `503 provider_not_configured`. Aucun paiement ni événement fournisseur n’est produit par ces lectures. |
+
+Les deux passages de l’API indépendante totalisent huit sessions ouvertes et révoquées, sans mutation métier. Les deux sessions Classic, distinctes, ont reçu un logout local `204`, puis leurs jetons ont été supprimés; aucune invalidation instantanée des JWT d’accès n’est affirmée. La lecture Classic ne valide ni l’interface connectée, ni Stripe, ni un cycle de revendication.
+
+Le module `/assets/index-CMUFgQq2.js` lu dans le navigateur correspond au module de l’index canonique. Les manifestes HTTP séparés, avant et après les sessions client, associent le web à `f0ccc866`; aucun SHA n’a été relevé dans le navigateur au moment exact de chaque clic. La preuve connectée du 6 décembre ci-dessus est HTTP; elle ne constitue pas un nouveau parcours navigateur connecté.
+
+Reçus de cette reprise : `dec06/public-audit/manifest-health-receipts.json`, `dec06/public-audit/subscription-route-receipts.json`, `dec06/auth-client/client-readonly-receipts.json`, `dec06/auth-client/claim-history-readonly-receipts.json`, `dec06/classic-readonly/classic-readonly-receipts.json`, `dec06/public-browser-receipts.json` et `dec06/public-audit/stripe-and-web-index-receipts.json`. L’ancien constat de `404` sur claim/manage est remplacé par le [reçu daté du 5 décembre](qmaps-production-verification-2026-12-05.md); les quatre `404` frais ci-dessus concernent la nouvelle lecture d’abonnement. Le contrôle complet de 44 routes n’a pas été rejoué pour ce point.
+
+### Source, applications natives et accès
+
+- Les PR [#292](https://github.com/takatakca/qmaps/pull/292), [#293](https://github.com/takatakca/qmaps/pull/293) et [#294](https://github.com/takatakca/qmaps/pull/294) sont fusionnées; aucune PR n’était ouverte au début de cette reprise. Les trois suites CI, PostgreSQL/API et parcours marchand/visiteur réussissent sur `f0ccc866`.
+- Le [run natif 47655387613](https://github.com/takatakca/qmaps/actions/runs/47655387613) a réussi le build Android, le vérificateur de paquet et le parcours émulateur. Son échec est l’étape de signature, qui refuse l’absence de clé de téléversement du titulaire. Le job iOS réussit; cela ne prouve ni un IPA signé, ni TestFlight, ni une publication en boutique. Il s’agit de reçus CI, distincts de la production.
+- Le navigateur local connecté n’est pas accessible dans cette conversation. Le navigateur cloud atteint le formulaire de connexion Coolify. Aucune session d’hébergement utilisable : aucun déploiement API ni migration exécutés par cette reprise. Le registre physique PostgreSQL n’a pas été relu aujourd’hui; l’application de la migration `021` reste non vérifiée. Cette dépendance du propriétaire est mise de côté conformément à l’ordre du 6 décembre.
+- L’approbation administrateur, la gestion propriétaire complète, le cycle Stripe authentique, la cible zéro Supabase et les boutiques restent **non acceptés**. Aucun changement de rôle, paiement, résiliation ou action réservée au propriétaire n’est effectué. Les lectures client ne suffisent pas à valider ces objectifs.
+
+### Historique — premier relevé du 5 décembre 2026, remplacé ci-dessus
+
 - GitHub `main` avant ce relevé : `3201780f0aadca10db94e70b660129fbce42cdc9`. Le contrôle indépendant de réclamation a été étendu à `api.qmaps.ca` et aux trois domaines web, le workflow manuel de vérification externe est activé.
 - Scripts et workflow : `scripts/verify-live-routing.mjs`, `src/test/verifyLiveRouting.test.ts`, `.github/workflows/qmaps-production-readonly.yml`. Prise en charge CI des quatre catégories de tests (frontend, API PostgreSQL, parcours client/marchand, Stripe Edge) ; vérifier les runs du dernier commit.
-- La dernière preuve **réelle** conservée dans `docs/qmaps-production-verification-2026-12-05.md` établissait un décalage de SHA côté web/API, des routes claim/manage `404`, un Stripe `503 provider_not_configured`. Aucune nouvelle publication n'est démontrée par cette modification de source.
+- À ce premier point historique, les preuves établissaient un décalage de SHA côté web/API, des routes claim/manage `404` et un Stripe `503 provider_not_configured`. Les reçus ultérieurs conservés dans `docs/qmaps-production-verification-2026-12-05.md` remplacent le constat claim/manage; ne pas le présenter comme l’état du 6 décembre.
 - Bloqueur : accès authentifié au Coolify QMAPS Compose/API pour sauvegarde+migrations+publication; compte Stripe Sandbox QMAPS autorisé et Classic runtime pour vrais événements signés. Les appels directs depuis le runtime de chat ne résolvent pas le domaine; un contrôle externe via GitHub est prêt mais exige l'input du SHA **servi**.
-- **Suivi exact :** [issue #266](https://github.com/takatakca/qmaps/issues/266). Pas de fausses confirmations de paiement ni de revendications administrateur.
+- **Suivi de ce relevé historique :** [issue #266](https://github.com/takatakca/qmaps/issues/266), depuis fermée comme doublon de l’[issue #17](https://github.com/takatakca/qmaps/issues/17). Pas de fausses confirmations de paiement ni de revendications administrateur.
 
-# QMAPS — État du projet
+# QMAPS — Historique des états du projet
 
 ## Livraison séquentielle — Codex, 2026-11-07 UTC
 
