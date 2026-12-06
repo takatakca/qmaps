@@ -1,3 +1,5 @@
+2026-12-05 | Codex — ChatGPT Work | codex/qmaps-yelp-parity-20261205 → issue #8 | ticket rouvert; matrice des 15 écrans et dépendances hybrides documentée | comparer les panneaux Yelp for Business aux routes QMAPS et distinguer les preuves Classic des essais PostgreSQL/API indépendants | migrer le portail existant par étapes et créer une recette Chromium QMAPS-only; aucune observation live Yelp revendiquée
+
 2026-12-05 | ChatGPT | codex/qmaps-amazon-signed-apk-20261205-v2 → PR #285 | PR #285, CI pending | corriger le rejet Amazon lié à l'APK debug, vérifier le run natif #49 et documenter l'écart zéro Supabase | valider la CI native; après fusion, fournir la clé de téléversement via le coffre GitHub, obtenir les paquets signés et poursuivre la migration Auth/Storage/Edge vers l'API QMAPS
 2026-12-05 | Codex | codex/qmaps-approved-claim-readonly → ticket #17 | 68 contrôles ciblés réussis | relire les décisions déjà approuvées côté administrateur et commerçant | valider le reçu privé de production avec le compte habilité et sa référence existante
 
