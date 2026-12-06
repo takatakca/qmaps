@@ -1,3 +1,5 @@
+2026-12-06 | Codex | codex/qmaps-android-search-readiness | done, contrôles statiques et Kotlin isolé réussis | attendre les commandes du catalogue Android avant un seul clic de recherche | garder les critères existants et vérifier la recette sur l’émulateur CI sans signature
+
 2026-12-05 | ChatGPT | codex/qmaps-amazon-signed-apk-20261205-v2 → PR #285 | PR #285, CI pending | corriger le rejet Amazon lié à l'APK debug, vérifier le run natif #49 et documenter l'écart zéro Supabase | valider la CI native; après fusion, fournir la clé de téléversement via le coffre GitHub, obtenir les paquets signés et poursuivre la migration Auth/Storage/Edge vers l'API QMAPS
 2026-12-05 | Codex | codex/qmaps-approved-claim-readonly → ticket #17 | 68 contrôles ciblés réussis | relire les décisions déjà approuvées côté administrateur et commerçant | valider le reçu privé de production avec le compte habilité et sa référence existante
 
