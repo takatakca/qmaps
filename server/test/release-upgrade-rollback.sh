@@ -266,6 +266,10 @@ check_schema_grant 'the claim submission receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) from authenticated' \
   'grant execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) to authenticated'
 printf '%s\n' 'QMAPS readiness covers guarded profile and claim submission receipt on both aliases.'
+check_schema_grant 'the owner subscription read EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_place_subscription(uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_place_subscription(uuid) to authenticated'
+printf '%s\n' 'Both health aliases require the authenticated owner subscription read.'
 
 # The owned catalogue and profile issue SELECT as authenticated. Complete
 # column-level grants are sufficient; a missing profile column is not.

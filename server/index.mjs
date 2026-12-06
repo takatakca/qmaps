@@ -191,8 +191,8 @@ async function route(req, res) {
       : undefined
     : req.headers.authorization;
   if (path === "/v1/health" && method === "GET") {
-    // A reachable database is not ready if ownership actions or their
-    // receipts are missing. Report no schema or account details.
+    // A reachable database is not ready if ownership operations, receipts
+    // or the merchant subscription read are missing. Do not expose schema details.
     const { rows: [schema] } = await pool.query(`
       WITH dependencies AS (
         SELECT to_regclass('qmaps_private.accounts') AS accounts,
@@ -220,7 +220,8 @@ async function route(req, res) {
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
             ('public.qmaps_edit_owned_place_profile(uuid,text,text)'),
             ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)'),
-            ('public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text)')
+            ('public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text)'),
+            ('public.qmaps_read_owned_place_subscription(uuid)')
           ) AS required(signature)
           WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
         ), false) AS ready
