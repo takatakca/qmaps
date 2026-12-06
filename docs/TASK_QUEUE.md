@@ -7,7 +7,8 @@ Source de vérité : [issue #17](https://github.com/takatakca/qmaps/issues/17), 
 - **Web en production :** les manifestes de `qmaps.ca`, `www.qmaps.ca` et `qmaps.takatak.ca` ont servi `a94bff8c2fba2b3408797a52de0c80f91b1e0a36` à 19 h 34 (Montréal). C'est le SHA Web; il diffère de main parce que #281 ne change que le pipeline natif et la documentation.
 - **API Node/PostgreSQL indépendante :** `90e04de5c65450e5f9e55c6f43a79d50001c76dc`; le contrôle en lecture seule #280 a réussi 44/44 sur les origines directes et proxifiées.
 - **Coolify :** déploiement API `qin1uk8bknpz3pqyeu0slwdw` documenté Finished en 64 s. Le reçu #280 confirme la révision Web servie, mais ne donne pas un nouvel identifiant Coolify Web distinct.
-- **CI après fusion #281 :** run natif #49 déclenché. Au dernier relevé, les artefacts visibles sont APK debug, AAB non signé et builds iOS simulateur/iPhone non signé; la signature de production est encore en attente. Aucun paquet signé ne doit être présumé avant la fin du run.
+- **CI après fusion #281 :** run natif #49 déclenché. Le run #49 est terminé avec succès, mais le step de signature a été ignoré parce que la clé de téléversement du propriétaire n'est pas configurée dans GitHub Actions. Les artefacts sont uniquement APK debug, AAB non signé et builds iOS simulateur/iPhone non signé. Aucun paquet signé n'existe.
+- **PR ouvertes :** [#283](https://github.com/takatakca/qmaps/pull/283) ajoute une vérification authentifiée en lecture seule des reçus de revendication déjà approuvée; [#284](https://github.com/takatakca/qmaps/pull/284) produit l'APK Amazon signé et verrouille le pipeline. La PR documentaire #282 est supersédée et sera fermée.
 - **Gouvernance :** `main` n'est pas protégée et aucun ruleset n'impose les contrôles CI.
 
 ### Exigence propriétaire — zéro Supabase : NON ATTEINTE
@@ -23,7 +24,7 @@ L'ordre #17 exige explicitement **aucune dépendance Supabase : ni base, ni auth
 - **Stripe :** Checkout, portail et webhook renvoient encore `503 provider_not_configured`. Ces handlers sont toujours des Edge Functions Supabase. Il faut les porter vers l'API QMAPS autonome, puis effectuer une recette Sandbox isolée avec événement signé, reçu, rejeu, portail, annulation et isolation. Aucun paiement réel.
 
 ### Applications et boutiques
-- **Android :** #281 vérifie le certificat du AAB signé de référence et rejette les entrées non signées. Le rejet Amazon du 26 novembre était causé par un APK debug. Le pipeline doit produire un APK release signé pour Amazon et un AAB signé pour Play; aucun artefact signé n'est confirmé tant que le run #49 n'a pas terminé.
+- **Android :** #281 vérifie le certificat du AAB signé de référence et rejette les entrées non signées. Le rejet Amazon du 26 novembre était causé par un APK debug. Le run #49 a terminé sans artefact signé parce que la clé du propriétaire manque dans GitHub Actions. La PR #284 fait échouer explicitement un run de release sans cette clé et ajoute l'APK release signé pour Amazon.
 - **Google Play :** dossier interne/brouillon; tableau 6/12, production inactive, formulaire de confidentialité non soumis. La rétention des termes de recherche dans les journaux proxy/CDN reste à vérifier.
 - **Amazon :** soumission précédente non publiée; nouvelle version signée requise.
 - **iOS :** build simulateur et build iPhone non signé; aucun IPA signé/TestFlight ou test sur iPhone physique prouvé.
