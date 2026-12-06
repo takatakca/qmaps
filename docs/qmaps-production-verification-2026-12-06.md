@@ -118,11 +118,29 @@ De **19:02:19 à 19:02:31 UTC**, les trois manifestes web servent `d94b357da028c
 
 À **19:04 UTC**, un vrai rechargement de la fiche publique puis l’ouverture de `/messages` dans le navigateur cloud ont chargé ce même module. La page Messages s’affiche pour l’invité; `/messages/new` demande de se connecter avant de rechercher un destinataire, et le lien de retour fonctionne. Aucun compte connecté ni message n’a été utilisé dans ce passage. La course entre comptes n’est donc pas déclarée vérifiée en production. Le backend n’a pas été publié par cette fusion web.
 
+## Port Stripe Node intégré — preuves de recette isolée
+
+La [PR #297](https://github.com/takatakca/qmaps/pull/297) est fusionnée en `107485a1c57d08526eb2fdeda6958a30d523e11d`. Avant fusion, les quatre workflows étaient réussis sur son head exact `d4c582c543dff93edd04cd33ea806e1b046f45cf` : [CI](https://github.com/takatakca/qmaps/actions/runs/47691173708), [PostgreSQL/API](https://github.com/takatakca/qmaps/actions/runs/47691173748), [marchand/visiteur](https://github.com/takatakca/qmaps/actions/runs/47691173651) et [Stripe Edge](https://github.com/takatakca/qmaps/actions/runs/47691173645).
+
+De **19:29:39 à 19:29:46 UTC**, les trois manifestes web ont répondu `200` sur `107485a1c57d08526eb2fdeda6958a30d523e11d`. L’API directe, relue dans ce même lot, sert toujours `90e04de5c65450e5f9e55c6f43a79d50001c76dc`. L’index et le module `/assets/index-Czq4zQvb.js` sont inchangés, avec l’empreinte SHA-256 déjà consignée. Ce reçu de sept GET anonymes, dont deux lectures canoniques espacées avant/après propagation, établit la publication web; **le port Node et 021/022 ne sont pas livrés par cette publication**.
+
+Le backend Node utilise maintenant le même cœur de facturation que les entrées Edge, avec une identité QMAPS vérifiée et six fonctions PostgreSQL privées de la migration additive `022-node-stripe-billing.sql`. Le contrat, les variables serveur et les limites de bascule sont décrits dans [Stripe — API indépendante](stripe-independent-api.md). Aucun rôle de service, droit de contournement RLS ou accès direct aux tables de facturation n’est ajouté au gateway.
+
+Dans la pile **jetable**, le test HTTP a réellement réussi à **19:25:09 UTC** : sessions QMAPS, séparation cookie/Bearer, contrôles de compte/propriété/origine, premières créations Checkout concurrentes, signatures, rejet de BOM/UTF-8 altéré, transaction annulée puis rejouée, déduplication, lecture propriétaire et quatre sessions révoquées. Le test SQL a réussi à **19:25:30 UTC**; le scénario de mise à niveau puis retour à l’ancienne image sur le même volume à **19:25:07 UTC**. Le contrôle Deno a aussi vérifié les imports Edge exacts et le reçu signé hors réseau.
+
+Le transport fournisseur de ces tests est **simulé**. Le SDK et la cryptographie sont réels; aucun Checkout Stripe authentique, paiement, événement émis par Stripe ou déploiement de l’API publique ne découle de ces résultats. Deux défauts des nouveaux lanceurs ont été corrigés après CI : lecture d’une URL de fichier Node et lecture SQL STABLE combinée à une mutation dans une même expression. Les reçus des deux candidats échoués sont conservés séparément du candidat final vert.
+
+## Pages publiques de confidentialité et de fermeture
+
+De **19:25:53 à 19:26:08 UTC**, le navigateur anonyme a chargé `/privacy` en anglais, puis en français après sélection de FR. Le nom du responsable Pierre Lévesque et le contact public sont affichés. Le lien vers `/account-deletion-policy` fonctionne; cette page distingue la fermeture d’un compte QMAPS de celle d’un compte Classic. Son lien QMAPS ouvre `/compte/fermeture`, qui exige la connexion par identifiant; le lien de retour à la politique fonctionne aussi.
+
+Le DOM de l’entrée de fermeture charge `/assets/index-Czq4zQvb.js`. Aucun identifiant n’a été saisi, aucun formulaire n’a été envoyé et aucune fermeture n’a été demandée. Cette observation établit la navigation et les textes rendus, sans certifier la conformité juridique ni le traitement effectif d’une suppression.
+
 ## Étapes encore ouvertes
 
-1. Retrouver un accès opérateur existant à la ressource API, relire son registre réel, vérifier une sauvegarde par restauration, puis livrer la révision approuvée incluant la migration 021. Exécuter ensuite le gate de 48 assertions et les lectures privées d’abonnement appropriées.
+1. Retrouver un accès opérateur existant à la ressource API, relire son registre réel, vérifier une sauvegarde par restauration, puis livrer la révision approuvée en inventoriant les migrations 021 et 022. Exécuter ensuite le gate de 48 assertions, les lectures privées d’abonnement appropriées et les contrôles de présence des nouvelles routes de facturation. Ne pas activer Stripe en production pour réaliser la recette Sandbox.
 2. Vérifier les lectures propriétaire/administrateur avec des comptes et attributions indépendants préexistants autorisés. Les deux QA ordinaires disponibles n’ont aucune fiche attribuée. Les écritures de revendication, décision et nettoyage restent sur la pile jetable selon le protocole courant.
-3. Terminer la migration des chemins Classic Auth, données, stockage et fonctions vers l’API QMAPS, avec comparaison d’intégrité et bascule vérifiée. Ne retirer aucun service avant cette preuve.
+3. Terminer la migration des chemins Classic Auth, données, stockage et fonctions vers l’API QMAPS, avec comparaison d’intégrité et bascule vérifiée. Le port backend Stripe #297 ne migre pas les écrans marchands ni leurs URL de retour : cette intégration reste du travail applicatif ouvert. Ne retirer aucun service avant preuve de parité.
 4. Configurer la préproduction Stripe autorisée et obtenir les vrais reçus Checkout, webhook signé, abonnement, rediffusion, portail et annulation. Les trois `503` ne constituent pas une acceptation du paiement.
 5. Fournir les éléments de signature autorisés, vérifier les vrais fichiers installables sur appareil, puis compléter séparément les soumissions Play, Amazon et Apple. Aucun achat ou abonnement effectué.
 
