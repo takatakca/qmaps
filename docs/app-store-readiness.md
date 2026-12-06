@@ -8,7 +8,7 @@ The store candidates are the native Android and iOS applications. Android uses K
 
 The [native CI run on `2788fb0`](https://github.com/takatakca/qmaps/actions/runs/46789083029) passed on Android and iOS. Its mobile source tree and native workflow are identical to those in `7f3bd61`. Use these artifacts for the current native sources. For a candidate that changes those inputs, use a passing run for that candidate instead.
 
-PR [#281](https://github.com/takatakca/qmaps/pull/281) adds a pinned-certificate verifier for the signed AAB. The post-merge native run [#49](https://github.com/takatakca/qmaps/actions/runs/47589806698) completed green but skipped signing because the owner upload key is not configured in GitHub Actions. Its artifacts are still only a debug APK, an unsigned AAB and unsigned iOS builds. No signed candidate exists. PR [#285](https://github.com/takatakca/qmaps/pull/284) makes the key mandatory for a main release run and adds signed APK output for Amazon. The Amazon rejection was specifically for a debug-signed APK.
+PR [#281](https://github.com/takatakca/qmaps/pull/281) added certificate verification for Android bundles. PR [#285](https://github.com/takatakca/qmaps/pull/285) added a separate Amazon release APK and made owner signing mandatory; PR [#286](https://github.com/takatakca/qmaps/pull/286) stabilized the Android search instrumentation. On [native CI run #56](https://github.com/takatakca/qmaps/actions/runs/47592208170), Android and iOS checks passed on the PR candidate. On [main native run #57](https://github.com/takatakca/qmaps/actions/runs/47592818262), the Android emulator and certificate checks passed but the production signing step failed because the QMAPS owner upload key is not configured in GitHub Actions. The iOS simulator job passed. Consequently there is **no owner-signed Android AAB/APK from this run**, and no new app-store submission or approval is demonstrated. The failed Amazon submission of November 26 used a debug-signed APK.
 
 | Artifact | What it is | What CI proved |
 |---|---|---|
@@ -17,6 +17,10 @@ PR [#281](https://github.com/takatakca/qmaps/pull/281) adds a pinned-certificate
 | [QMAPS-iOS-builds](https://github.com/takatakca/qmaps/actions/runs/46789083029/artifacts/15560631936) | Simulator app and unsigned iPhone app | Both built, and the app started on the simulator |
 
 These GitHub Actions artifacts expire on 2027-03-02. None proves installation on a physical device, a signed store candidate or a submission. The older [RC3](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.3) and [RC4](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.4) files are historical. See the [native source and build guide](https://github.com/takatakca/qmaps/tree/main/mobile).
+
+## Current blocking gate — Android distribution
+
+The production workflow expects four GitHub Actions secrets: `QMAPS_UPLOAD_STORE_B64`, `QMAPS_UPLOAD_STORE_PASSWORD`, `QMAPS_UPLOAD_KEY_ALIAS`, and `QMAPS_UPLOAD_KEY_PASSWORD`. The signing material must come from the verified QMAPS owner signing service or its authorized vault, and must match the certificate pinned in `mobile/tools/VerifyStoreBundle.java` and `mobile/tools/verify-store-apk.sh`. Do not generate a replacement upload identity or commit credentials merely to make CI green. The signed APK is for Amazon; the signed AAB is for Google Play. A passing emulator or unsigned build is not a store release.
 
 ## Android distribution
 
