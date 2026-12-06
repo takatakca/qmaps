@@ -1,3 +1,15 @@
+## Addendum — état après PR #281, 5 décembre 2026
+
+La branche `main` est maintenant au commit signé `5072b88a9025ad088ca257f31d1422bd273b8613` après la fusion de [PR #281](https://github.com/takatakca/qmaps/pull/281). Cette PR ajoute un vérificateur du certificat AAB et des contrôles contre les bundles modifiés. Elle ne modifie pas le Web ni l'API : le reçu public #280 conserve le SHA Web `a94bff8c2fba2b3408797a52de0c80f91b1e0a36`, et l'API Node/PostgreSQL reste au SHA `90e04de5c65450e5f9e55c6f43a79d50001c76dc`, avec 44/44 contrôles en lecture seule.
+
+Le run natif post-fusion [#49](https://github.com/takatakca/qmaps/actions/runs/47589806698) est terminé vert, mais son étape de signature a été ignorée : la clé de téléversement du propriétaire n'est pas configurée dans GitHub Actions. Les seuls artefacts sont l'APK debug et l'AAB non signé. La soumission Amazon du 26 novembre avait été refusée parce que l'APK était signé avec le certificat debug. La PR [#285](https://github.com/takatakca/qmaps/pull/285) rend la clé obligatoire sur main et produit un APK release signé pour Amazon et un AAB signé pour Play. La PR [#283](https://github.com/takatakca/qmaps/pull/283) a aussi ajouté des modes de relecture authentifiée en lecture seule des reçus de revendication approuvée; ils attendent toujours un compte QA et une référence autorisés pour leur exécution en production. Voir [la checklist native](app-store-readiness.md).
+
+**Important — architecture.** Le Node API/PostgreSQL est indépendant pour une partie des routes, mais l'exigence propriétaire « zéro Supabase » n'est pas satisfaite. La documentation de la pile Coolify conserve GoTrue, PostgREST, Storage, Functions et Studio, et le frontend appelle encore le SDK Supabase pour Auth, les tables, les fichiers et les fonctions. Le reçu de déploiement de la journée consigne aussi `Classic — Edge` actif/sain et des comptes de test via GoTrue. Le statut exact de Storage/Studio doit être inventorié avant retrait. Les handlers Stripe sont toujours dans `supabase/functions/` et répondent `503 provider_not_configured`. Migrer ces chemins vers l'API et le stockage QMAPS avant de retirer la pile. Le projet SaaS QMAPS n'apparaît pas dans l'organisation Supabase connectée; cette absence ne prouve pas que la pile auto-hébergée a été retirée.
+
+Voir [la file de tâches actuelle](TASK_QUEUE.md) et l'issue [#17](https://github.com/takatakca/qmaps/issues/17). Aucun paiement ni changement de production n'a été exécuté par cette reprise.
+
+---
+
 # QMAPS — Déploiement
 
 ## État réellement vérifié — 5 décembre 2026

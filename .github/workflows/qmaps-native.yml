@@ -37,6 +37,13 @@ jobs:
               exit 1
             fi
           done
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -print | grep -q .
+          if bash mobile/tools/verify-store-apk.sh mobile/android/app/build/outputs/apk/debug/app-debug.apk; then
+            echo "::error::Store verifier accepted a debug-signed APK"
+            exit 1
+          fi
           mkdir "$RUNNER_TEMP/qmaps-entry"
           echo "unsigned" > "$RUNNER_TEMP/qmaps-entry/extra.txt"
           jar --update --file "$reference" -C "$RUNNER_TEMP/qmaps-entry" extra.txt
@@ -84,7 +91,7 @@ jobs:
           name: QMAPS-Android-capture
           path: QMAPS-Android-*.png
           if-no-files-found: error
-      - name: Sign the production Android bundle when owner signing is available
+      - name: Sign the production Android bundle and Amazon APK
         if: github.event_name != 'pull_request'
         working-directory: mobile/android
         env:
@@ -93,22 +100,29 @@ jobs:
           QMAPS_UPLOAD_KEY_ALIAS: ${{ secrets.QMAPS_UPLOAD_KEY_ALIAS }}
           QMAPS_UPLOAD_KEY_PASSWORD: ${{ secrets.QMAPS_UPLOAD_KEY_PASSWORD }}
         run: |
-          if [ -z "$UPLOAD_STORE_B64" ]; then echo 'Owner upload key has not been configured.'; exit 0; fi
+          if [ -z "$UPLOAD_STORE_B64" ]; then
+            echo "::error::QMAPS upload key is not configured; refusing to report a production-ready Android build."
+            exit 1
+          fi
           set -eu
           umask 077
           export QMAPS_UPLOAD_STORE_FILE="$RUNNER_TEMP/qmaps-upload.jks"
           trap 'rm -f "$QMAPS_UPLOAD_STORE_FILE"' EXIT
           echo "$UPLOAD_STORE_B64" | base64 -d > "$QMAPS_UPLOAD_STORE_FILE"
-          ./gradlew --no-daemon bundleRelease
+          ./gradlew --no-daemon assembleRelease bundleRelease
           java ../tools/VerifyStoreBundle.java app/build/outputs/bundle/release/app-release.aab
+          bash ../tools/verify-store-apk.sh app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/QMAPS-production.aab"
-      - name: Keep the owner-signed production bundle
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/QMAPS-production.apk"
+      - name: Keep the owner-signed production packages
         uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
           name: QMAPS-Android-production-signed
-          path: ${{ runner.temp }}/QMAPS-production.aab
-          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/QMAPS-production.aab
+            ${{ runner.temp }}/QMAPS-production.apk
+          if-no-files-found: error
   ios:
     runs-on: macos-15
     timeout-minutes: 30
