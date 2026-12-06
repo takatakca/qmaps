@@ -542,6 +542,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              showSubscription={managedPlace?.id === selected.id}
               onSave={profile => {
                 setSelected(current => current?.id === profile.id
                   ? { ...current, name: profile.name, description: profile.description ?? undefined }
