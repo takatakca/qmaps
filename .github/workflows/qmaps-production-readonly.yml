@@ -20,7 +20,9 @@ on:
           - public
           - client
           - merchant
+          - approved-claim
           - admin
+          - admin-approval
 
 permissions:
   contents: read
@@ -65,15 +67,23 @@ jobs:
           QMAPS_QA_OBSERVER_PASSWORD: ${{ secrets.QMAPS_QA_OBSERVER_PASSWORD }}
         run: node scripts/verify-authenticated-routing.mjs --live-qa --client-only
       - name: Verify dedicated merchant QA identity (read-only)
-        if: inputs.qa_scope == 'merchant'
+        if: inputs.qa_scope == 'merchant' || inputs.qa_scope == 'approved-claim'
         env:
+          QA_SCOPE: ${{ inputs.qa_scope }}
           QMAPS_QA_MERCHANT_HANDLE: ${{ secrets.QMAPS_QA_MERCHANT_HANDLE }}
           QMAPS_QA_MERCHANT_PASSWORD: ${{ secrets.QMAPS_QA_MERCHANT_PASSWORD }}
           QMAPS_QA_PLACE_ID: ${{ secrets.QMAPS_QA_PLACE_ID }}
-        run: node scripts/verify-authenticated-routing.mjs --live-qa --merchant-only
+        run: node scripts/verify-authenticated-routing.mjs --live-qa "--${QA_SCOPE}-only"
       - name: Verify dedicated admin QA identity (read-only)
-        if: inputs.qa_scope == 'admin'
+        if: inputs.qa_scope == 'admin' || inputs.qa_scope == 'admin-approval'
         env:
+          QA_SCOPE: ${{ inputs.qa_scope }}
+          QMAPS_QA_APPROVED_CLAIM_ID: ${{ secrets.QMAPS_QA_APPROVED_CLAIM_ID }}
           QMAPS_QA_ADMIN_HANDLE: ${{ secrets.QMAPS_QA_ADMIN_HANDLE }}
           QMAPS_QA_ADMIN_PASSWORD: ${{ secrets.QMAPS_QA_ADMIN_PASSWORD }}
-        run: node scripts/verify-authenticated-routing.mjs --live-qa --admin-only
+        run: node scripts/verify-authenticated-routing.mjs --live-qa "--${QA_SCOPE}-only"
+      - name: Recheck the independent API revision after reading the approved claim
+        if: inputs.qa_scope == 'approved-claim' || inputs.qa_scope == 'admin-approval'
+        env:
+          EXPECTED_API_SHA: ${{ inputs.api_sha }}
+        run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"

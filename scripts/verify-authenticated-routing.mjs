@@ -5,7 +5,9 @@ const scopes = {
   full: ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"],
   client: ["CLIENT", "OBSERVER"],
   merchant: ["MERCHANT"],
+  "approved-claim": ["MERCHANT"],
   admin: ["ADMIN"],
+  "admin-approval": ["ADMIN"],
 };
 const preferences = "/me/directory-preferences";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -27,8 +29,8 @@ function must(condition, message) {
 export function readLiveQaScope(args) {
   const flag = args[1];
   must(args.length === 2 && args[0] === "--live-qa" &&
-    ["--client-only", "--merchant-only", "--admin-only"].includes(flag),
-    "En production, choisir --live-qa avec --client-only, --merchant-only ou --admin-only. Le parcours avec écritures est réservé à la CI isolée.");
+    ["--client-only", "--merchant-only", "--admin-only", "--approved-claim-only", "--admin-approval-only"].includes(flag),
+    "En production, choisir --live-qa avec --client-only, --merchant-only, --approved-claim-only, --admin-only ou --admin-approval-only. Le parcours avec écritures est réservé à la CI isolée.");
   return flag.slice(2, -5);
 }
 
@@ -51,11 +53,16 @@ export function readQaFixture(env, scope = "full") {
     must(uuid.test(env.QMAPS_QA_PLACE_ID ?? ""), "QMAPS_QA_PLACE_ID doit désigner la fiche du commerçant de test.");
     placeId = env.QMAPS_QA_PLACE_ID.toLowerCase();
   }
-  return { accounts, placeId };
+  let approvedClaimId;
+  if (scope === "admin-approval") {
+    must(isUuid(env.QMAPS_QA_APPROVED_CLAIM_ID), "QMAPS_QA_APPROVED_CLAIM_ID doit désigner une revendication déjà approuvée.");
+    approvedClaimId = env.QMAPS_QA_APPROVED_CLAIM_ID.toLowerCase();
+  }
+  return { accounts, placeId, approvedClaimId };
 }
 
 export async function verifyAuthenticatedRouting(env, request = fetch, report = console.log, scope = "full") {
-  const { accounts, placeId } = readQaFixture(env, scope);
+  const { accounts, placeId, approvedClaimId } = readQaFixture(env, scope);
   must(scope !== "full" || request !== fetch, "Le parcours complet exige un transport de recette isolé.");
   const roles = Object.keys(accounts);
   const opened = [];
@@ -64,7 +71,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     must(scope === "full" || method === "GET" ||
       (method === "POST" && ["/accounts/login", "/accounts/logout"].includes(path)),
       "Une vérification en ligne ne peut pas modifier les données de recette.");
-    const label = `${origin} ${method} ${path.split("?", 1)[0]}`;
+    const safePath = path.split("?", 1)[0].replace(/^\/console\/claims\/[^/]+$/, "/console/claims/{id}");
+    const label = `${origin} ${method} ${safePath}`;
     const headers = { Accept: "application/json" };
     if (method !== "GET") headers.Origin = origin;
     if (cookie) headers.Cookie = cookie;
@@ -125,7 +133,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
 
   let completed = false;
   try {
-    const anonymousPath = scope === "admin" ? "/console" : scope === "merchant" ? "/me/places" : preferences;
+    const anonymousPath = roles.length === 1 ? (roles[0] === "ADMIN" ? "/console" : "/me/places") : preferences;
     const sessions = [];
     for (const origin of origins) {
       const anon = await json(await call(origin, anonymousPath, 401));
@@ -147,6 +155,12 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         const otherAccount = merchant.id === unrelated ? "00000000-0000-4000-8000-000000000002" : unrelated;
         const refusal = await get(merchant, scopedProfile(otherAccount), 409);
         must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
+        if (scope === "approved-claim") {
+          const query = new URLSearchParams({ account: merchant.id });
+          const claim = await get(merchant, `/places/${placeId}/claim?` + query);
+          must(claim?.status === "approved" && claim.managementAvailable === true,
+            `${origin} — revendication approuvée et droit de gestion actuel non confirmés.`);
+        }
         await verifyConsoleRefusal(merchant);
       }
       if (admin) {
@@ -154,7 +168,14 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
           [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
           `${origin} — console QMAPS inattendue.`);
-        await list(admin, "/console/claims?" + new URLSearchParams({ account: admin.id }), isClaimQueueRow);
+        const query = new URLSearchParams({ account: admin.id });
+        await list(admin, "/console/claims?" + query, isClaimQueueRow);
+        if (approvedClaimId) {
+          const receipt = await get(admin, `/console/claims/${approvedClaimId}?` + query);
+          must(receipt?.id === approvedClaimId && receipt.status === "approved" &&
+            receipt.decidedByViewer === true && receipt.attributionConfirmed === true && Object.keys(receipt).length === 4,
+            `${origin} — reçu exact, décision de cet administrateur et attribution actuelle non confirmés.`);
+        }
       }
       if (scope === "client") {
         for (const session of [client, current.OBSERVER]) {
@@ -174,7 +195,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       must(!canonical || roles.every(role => current[role].id === canonical[role].id),
         `${origin} — comptes différents du domaine principal.`);
       sessions.push(current);
-      const result = scope === "admin" ? "console et file de revendications lisibles, aucune décision envoyée" :
+      const result = scope === "admin-approval" ? "reçu exact relu, approbation de cet administrateur et attribution actuelle confirmées" :
+        scope === "admin" ? "console et file de revendications lisibles, aucune décision envoyée" :
+        scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
         scope === "client" ? "deux comptes clients, préférences et favoris lisibles, console refusée, aucune écriture métier" :
         "sessions, fiche du commerçant et accès console";
