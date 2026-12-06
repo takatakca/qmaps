@@ -1,5 +1,9 @@
 ## Point vérifié — 6 décembre 2026 (production et limites de recette)
 
+**Dernière publication contrôlée, 19:29:39–19:29:46 UTC :** les trois manifestes web servent `107485a1c57d08526eb2fdeda6958a30d523e11d`; l’API sert toujours `90e04de5c65450e5f9e55c6f43a79d50001c76dc`. Le module web reste `/assets/index-Czq4zQvb.js`. Ce nouveau SHA web n’est pas une livraison du backend.
+
+**Backend Stripe intégré :** [PR #297](https://github.com/takatakca/qmaps/pull/297), fusion `107485a1c57d08526eb2fdeda6958a30d523e11d`, après quatre CI réussies sur `d4c582c5`. La recette HTTP, les permissions/reçus SQL, la mise à niveau/retour arrière et les imports/signatures Deno ont réellement passé en environnement jetable avec transport fournisseur simulé. Le service API public, l’application réelle de 021/022 et le cycle Stripe authentique restent des vérifications distinctes non réalisées. Les écrans et retours de facturation Classic restent à migrer; le code du backend ne clôture pas la cible zéro Supabase. [Reçu détaillé](qmaps-production-verification-2026-12-06.md).
+
 Signé **ChatGPT — coordination Taktak**. Suivi canonique : [issue #17](https://github.com/takatakca/qmaps/issues/17). L’[issue #266](https://github.com/takatakca/qmaps/issues/266) est fermée comme doublon. Ce point remplace les états courants plus anciens conservés ci-dessous; il ne déclare pas le projet terminé à 100 %.
 
 ### Complément de publication — 19:02–19:04 UTC

@@ -18,6 +18,8 @@ Le SDK Stripe Node reste fixé à `16.12.0`, avec le contrat API `2024-06-20` d�
 
 Les opérations utilisateur acceptent le contexte `?account={id}` de l’API existante et refusent un contexte différent de la session. Elles prennent la fiche dans le chemin, refusent une identité ou une autre référence dans le corps et vérifient le propriétaire avant toute opération fournisseur. Les réponses sont privées et non mises en cache. Une méthode autre que POST est refusée, avec `Allow: POST`.
 
+Les URL de retour du cœur partagé restent celles de Classic : `/merchant/billing?checkout=success`, `/merchant/billing/plans?checkout=cancel` et `/merchant/billing` pour le portail. Les écrans Classic appellent encore leurs fonctions Edge. Avant d’activer un parcours navigateur indépendant, migrer ensemble son consommateur authentifié et ses retours; une réponse Node correcte ne prouve pas ce parcours complet. Les identités des deux systèmes ne doivent pas être supposées interchangeables.
+
 Le corps utilisateur est limité à 32 Kio et le webhook à 256 Kio. Les octets du webhook sont transmis sans analyse ni réécriture JSON avant la vérification cryptographique. La signature précède l’accès au reçu. Cette contrainte suit la [documentation Stripe sur les signatures](https://docs.stripe.com/events/manage-webhook-endpoints#signature-errors); les reprises gardent les paramètres associés à la [clé d’idempotence](https://docs.stripe.com/api/idempotent_requests).
 
 ## Permissions et migration 022
@@ -52,3 +54,9 @@ Le workflow PostgreSQL/API vérifie les droits SQL avec les vrais rôles et exé
 Les vérifications portent sur l’identité et la propriété, les origines, le corps signé exact, la répétition d’un Checkout, l’échec atomique après insertion d’un reçu, son nouvel essai, la déduplication, la projection propriétaire, le portail et la révocation des sessions. Le test de faute SQL ajoute puis retire sa contrainte uniquement après identification des conteneurs jetables. Les tests Edge conservent leurs cas de compatibilité et leur vérification de signature hors réseau.
 
 Ces preuves isolées ne remplacent pas un Checkout réel dans le Sandbox confirmé, une livraison signée par Stripe, le rapprochement du reçu persistant, le rejeu fournisseur, le portail et l’annulation. L’acceptation de ces étapes doit rester datée et séparée des résultats CI.
+
+### Reçu du 6 décembre 2026
+
+La [PR #297](https://github.com/takatakca/qmaps/pull/297), head `d4c582c543dff93edd04cd33ea806e1b046f45cf`, a passé les quatre workflows avant fusion : [CI](https://github.com/takatakca/qmaps/actions/runs/47691173708), [PostgreSQL/API](https://github.com/takatakca/qmaps/actions/runs/47691173748), [parcours marchand/visiteur](https://github.com/takatakca/qmaps/actions/runs/47691173651) et [Edge Deno](https://github.com/takatakca/qmaps/actions/runs/47691173645). Le test HTTP, le test SQL et la mise à niveau/retour arrière ont été exécutés sur PostgreSQL jetable; les signatures ont été vérifiées avec le vrai SDK Stripe et un transport fournisseur simulé. Détails et portée dans le [rapport du 6 décembre](qmaps-production-verification-2026-12-06.md#port-stripe-node-intégré--preuves-de-recette-isolée).
+
+Cette validation inclut la migration 022 sur la pile CI. Son application dans la base de production n’a pas été vérifiée et n’est pas déduite du résultat CI ou du manifeste web.

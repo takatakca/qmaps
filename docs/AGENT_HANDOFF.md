@@ -1,5 +1,9 @@
 ## Reprise vérifiée — 6 décembre 2026
 
+**Dernier manifeste relu :** web `107485a1c57d08526eb2fdeda6958a30d523e11d` sur les trois domaines à 19:29 UTC; API `90e04de5c65450e5f9e55c6f43a79d50001c76dc` inchangée. La publication web #297 conserve le module déjà testé et ne livre ni le port Node ni les migrations 021/022.
+
+**Reprise après #297 :** le port Stripe Node/PostgreSQL est fusionné en `107485a1c57d08526eb2fdeda6958a30d523e11d`, avec quatre CI vertes sur `d4c582c5`, dont vrai HTTP/SQL et upgrade/rollback sur pile jetable. Inclure 022 dans l’inventaire du prochain déploiement API, en plus de 021, après lecture du registre et sauvegarde restaurée. La navigation des pages confidentialité/suppression et l’entrée protégée de fermeture ont aussi été vérifiées anonymement à 19:25–19:26 UTC. Aucune fermeture ni recette fournisseur n’a été faite. Les écrans/retours Classic et leur parité restent ouverts; suivre le [rapport signé](qmaps-production-verification-2026-12-06.md).
+
 Signé **ChatGPT — coordination Taktak**. Le [reçu du 6 décembre](qmaps-production-verification-2026-12-06.md) complète les observations historiques ci-dessous.
 
 **Complément :** PR #295 et #296 fusionnées et web `d94b357da028c876725425004eafaa0005781d34` servi sur les trois domaines à 19:02 UTC; API toujours `90e04de`. Le module courant a été chargé dans le navigateur à 19:04 UTC et les entrées anonymes de messagerie vérifiées. La correction de course entre comptes reste prouvée en tests, sans nouvelle session navigateur connectée. Huit GET à 18:52 UTC confirment les routes claim/profile en `401` JSON. Le [port Stripe Node/PostgreSQL](stripe-independent-api.md) et sa migration 022 préparent une livraison ultérieure; ils n’activent aucun fournisseur ni bascule Classic. Les listes suivantes conservent les heures des contrôles initiaux.
