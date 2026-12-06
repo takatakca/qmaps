@@ -1,3 +1,4 @@
+2026-12-05 | ChatGPT | codex/qmaps-owned-subscription-view-20261205 | active | afficher le reçu minimal d'abonnement de l'API indépendante dans Mon commerce sans SDK Supabase, sans changement de plan ni paiement | créer composant et tests d'isolation, intégrer seulement après propriété vérifiée, valider CI
 2026-12-05 | ChatGPT | codex/qmaps-yelp-parity-handoff-20261205 → PR #290 | PR #290; documentation livrée, CI en cours | matrice Yelp/QMAPS de 15 écrans reprise sur main #289, checklist Android et bloqueurs zéro Supabase actualisés | vérifier CI du head exact, fusionner si verte puis clore #288 en doublon; aucune écriture ni paiement de production
 2026-12-06 | Codex | codex/qmaps-native-billing-read | 20 lectures HTTP + suite SQL en recette locale | lire le plan et le statut d’abonnement dans l’API indépendante sans identifiants fournisseur | contrôler la CI; migration et déploiement API séparés du web; aucune bascule Classic ou Stripe
 
