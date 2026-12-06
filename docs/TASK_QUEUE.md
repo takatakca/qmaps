@@ -1,3 +1,42 @@
+## État courant vérifié — 5 décembre 2026, 19:40 EST
+
+Source de vérité opérationnelle : [issue #17](https://github.com/takatakca/qmaps/issues/17), en particulier le [reçu de production #280](https://github.com/takatakca/qmaps/issues/17#issuecomment-7448559236). Les anciens points #266 sont historiques; #266 est fermé comme doublon.
+
+### Production et dépôt
+- **GitHub main :** `a94bff8c2fba2b3408797a52de0c80f91b1e0a36`, commit signé et vérifié. PR [#280](https://github.com/takatakca/qmaps/pull/280) fusionnée.
+- **Web :** les manifestes de `qmaps.ca`, `www.qmaps.ca` et `qmaps.takatak.ca` ont servi ce SHA à 19:34 (Montréal). Le filtre reconnaît Plombiers/Électriciens; le parcours Orléans et l'ouverture d'une fiche sont consignés dans le reçu #280.
+- **API indépendante :** SHA `90e04de5c65450e5f9e55c6f43a79d50001c76dc`, distinct du SHA Web. Le contrôle en lecture seule a réussi **44/44** avant/après les vérifications, sur l'API directe et les proxys. La PR #280 est une correction Web; aucun nouveau déploiement API n'est requis par son diff.
+- **CI du main courant :** CI, PostgreSQL/API indépendant et parcours base client/commerçant réussis : [CI](https://github.com/takatakca/qmaps/actions/runs/47588238735), [API/PostgreSQL](https://github.com/takatakca/qmaps/actions/runs/47588238753), [parcours](https://github.com/takatakca/qmaps/actions/runs/47588238657).
+- **GitHub :** aucune PR ouverte; issue #17 est le seul ticket ouvert observé. La branche `main` n'est pas protégée et aucun ruleset n'est configuré; les contrôles verts ne sont donc pas imposés comme conditions de fusion.
+
+### Client, commerçant et paiements
+- **Client public :** recherche, annuaire, filtres de métiers, pagination et ouverture des fiches sont vérifiés en lecture seule. Les parcours authentifiés restent partiels; ne pas assimiler les tests isolés à une validation complète de production.
+- **Commerçant :** les essais Classic antérieurs confirment certaines lectures et la persistance d'une édition QA. L'approbation administrateur et la gestion complète d'une fiche revendiquée sur l'API indépendante ne sont pas acceptées.
+- **Paiements QMAPS :** Checkout marchand, portail et webhook répondent encore `503 provider_not_configured`. Aucun Checkout Sandbox authentique, événement signé, reçu persistant, rejeu ou annulation n'est prouvé. La recette doit rester dans un environnement de préproduction isolé.
+
+### Applications natives et boutiques
+- Le run natif [#46789083029](https://github.com/takatakca/qmaps/actions/runs/46789083029) a compilé Android et iOS et démarré les applications en émulateur/simulateur. Ses artefacts comprennent un APK de test, un AAB **non signé**, une app iOS simulateur et une app iPhone **non signée**.
+- Google Play : distribution interne seulement selon les reçus antérieurs; production inactive, fiche publique Canada non trouvée et configuration de console incomplète. Ne pas déclarer une publication publique.
+- Amazon : la soumission 45154611 est encore associée à l'ancien APK de test/version 1; aucune acceptation du bundle de production n'est consignée.
+- Apple : aucune fiche canadienne trouvée; aucun IPA signé/TestFlight prouvé. Il faut une signature de distribution et un essai sur appareil physique pour chaque plateforme.
+
+### Supabase et facturation
+- L'organisation Supabase connectée est au forfait Pro et expose cinq projets actifs : FESTI ICE, TAKATAK User Official Dashboard V1, TAKATAK STAGING, takatak-foodhub et ALKAO. Aucun projet QMAPS n'est présent dans cette organisation.
+- La facture CUTWYR-00021 de **71,42 $** a été payée le 7 novembre 2026. Elle couvre le forfait Pro, l'usage et les taxes des cinq projets listés; aucun projet QMAPS n'y apparaît. La recherche Gmail n'a trouvé aucun autre courriel de facturation Supabase après le 7 novembre. Ne pas suspendre ni supprimer l'un des cinq projets pour tenter de régler QMAPS.
+- L'ancien identifiant de projet QMAPS n'est pas accessible dans l'organisation connectée; aucune résiliation QMAPS distincte n'est prouvée.
+
+### File de travail
+1. **P0 — Rôles :** terminer les lectures authentifiées avec les comptes QA existants et autorisés; aucun nouveau compte ni écriture de test en production. Réserver revendication, approbation, modifications et nettoyage à la pile jetable.
+2. **P0 — Stripe :** obtenir l'accès au Stripe Sandbox QMAPS et à la préproduction isolée; configurer/valider Checkout, webhook signé, reçu, portail, rejeu et annulation. Tant que les trois endpoints restent à 503, la facturation marchande n'est pas prête.
+3. **P1 — Android/iOS :** produire un AAB signé par le titulaire et un IPA signé, vérifier certificats/digests, installer sur appareils physiques, puis soumettre séparément aux boutiques.
+4. **P1 — Confidentialité :** vérifier la rétention des termes de recherche dans les journaux CDN/proxy/PostgreSQL avant de déclarer leur traitement éphémère dans Google Play.
+5. **P1 — Gouvernance GitHub :** protéger `main` avec PR requise et contrôles CI requis (CI, PostgreSQL/API, parcours client/commerçant).
+6. **P1 — Lancement :** compléter le [sign-off propriétaire](final-owner-signoff.md), les contrôles support et le plan de surveillance des 72 premières heures.
+
+Aucune écriture métier, transaction ou migration destructive n'a été exécutée pendant cette vérification. Aucun secret n'est consigné ici.
+
+---
+
 ## Action P0 du 5 décembre 2026
 - [ ] [Issue #266](https://github.com/takatakca/qmaps/issues/266) — livrer la version API courante puis vérifier les routes GET 401 au lieu de 404 et les vrais reçus Stripe Sandbox.
 - [x] Code : contrôle de revendication direct et via proxies; nouvelle Action GitHub de vérification publique/authentifiée en lecture seule, déclenchement manuel sans secrets de prod obligatoires.
