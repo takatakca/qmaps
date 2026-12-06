@@ -1,3 +1,4 @@
+2026-12-05 | ChatGPT | codex/qmaps-yelp-parity-handoff-20261205 | active | reprendre la matrice de parité Yelp de la PR #288 sans écraser main; corriger la relève Android/Stripe et éviter les fausses déclarations de production | valider les 15 écrans et les SHA, lancer CI puis fusionner la PR documentaire si verte
 2026-12-06 | Codex | codex/qmaps-native-billing-read | 20 lectures HTTP + suite SQL en recette locale | lire le plan et le statut d’abonnement dans l’API indépendante sans identifiants fournisseur | contrôler la CI; migration et déploiement API séparés du web; aucune bascule Classic ou Stripe
 
 2026-12-06 | Codex | codex/qmaps-android-search-readiness | done, contrôles statiques et Kotlin isolé réussis | attendre les commandes du catalogue Android avant un seul clic de recherche | garder les critères existants et vérifier la recette sur l’émulateur CI sans signature
