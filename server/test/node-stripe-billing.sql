@@ -77,25 +77,39 @@ begin
     'https://node-fixture.invalid',null,null,repeat('a',64));
   attempt := (initial->>'attempt_id')::uuid;
   if initial->>'outcome' is distinct from 'ready' or initial ? 'configuration_fingerprint'
-    or (initial->>'expires_at')::bigint-(initial->>'retry_before')::bigint <> 35*60
-    or qmaps_private.billing_claim_checkout(place,actor,'starter','price_other_fixture',
-      'https://node-fixture.invalid',null,null,repeat('a',64)) is distinct from initial then
+    or (initial->>'expires_at')::bigint-(initial->>'retry_before')::bigint <> 35*60 then
     raise exception 'The Node adapter lost the immutable Checkout generation';
   end if;
+  -- Give every mutation its own statement. STABLE readers use the calling
+  -- statement's snapshot, and boolean expressions do not define effect order.
+  if qmaps_private.billing_claim_checkout(place,actor,'starter','price_other_fixture',
+    'https://node-fixture.invalid',null,null,repeat('a',64)) is distinct from initial then
+    raise exception 'The Node adapter replaced the reserved Checkout generation';
+  end if;
   if qmaps_private.billing_claim_checkout(place,other_actor,'pro','price_node_fixture',
-    'https://node-fixture.invalid',null,null,repeat('a',64))->>'outcome' is distinct from 'owner_changed'
-    or not qmaps_private.billing_attach_checkout(place,actor,attempt,'cs_node_fixture',repeat('a',64))
-    or qmaps_private.billing_attach_checkout(place,other_actor,attempt,'cs_node_fixture',repeat('a',64))
-    or qmaps_private.billing_attach_checkout(place,actor,attempt,'cs_other_fixture',repeat('a',64)) then
-    raise exception 'The Node adapter attached a foreign owner or a replacement session';
+    'https://node-fixture.invalid',null,null,repeat('a',64))->>'outcome' is distinct from 'owner_changed' then
+    raise exception 'The Node adapter reserved Checkout for a foreign owner';
+  end if;
+  if qmaps_private.billing_attach_checkout(place,actor,attempt,'cs_node_fixture',repeat('a',64)) is distinct from true then
+    raise exception 'The Node adapter failed to attach the owned Checkout session';
+  end if;
+  if qmaps_private.billing_attach_checkout(place,other_actor,attempt,'cs_node_fixture',repeat('a',64)) is distinct from false then
+    raise exception 'The Node adapter attached a foreign owner';
+  end if;
+  if qmaps_private.billing_attach_checkout(place,actor,attempt,'cs_other_fixture',repeat('a',64)) is distinct from false then
+    raise exception 'The Node adapter attached a replacement session';
   end if;
 
-  if not qmaps_private.billing_apply_stripe_event('evt_node_checkout','checkout.session.completed',
-    place,actor,'{"plan":"pro","raw_type":"checkout.session.completed"}',snapshot,false)
-    or not qmaps_private.billing_stripe_receipt_exists('evt_node_checkout')
-    or qmaps_private.billing_apply_stripe_event('evt_node_checkout','customer.subscription.deleted',
-      place,actor,'{}',snapshot || '{"status":"canceled","raw_stripe_status":"canceled"}',false) then
-    raise exception 'The Node receipt transaction or deduplication failed';
+  if qmaps_private.billing_apply_stripe_event('evt_node_checkout','checkout.session.completed',
+    place,actor,'{"plan":"pro","raw_type":"checkout.session.completed"}',snapshot,false) is distinct from true then
+    raise exception 'The Node receipt transaction failed';
+  end if;
+  if qmaps_private.billing_stripe_receipt_exists('evt_node_checkout') is distinct from true then
+    raise exception 'The Node receipt was not visible after its transaction';
+  end if;
+  if qmaps_private.billing_apply_stripe_event('evt_node_checkout','customer.subscription.deleted',
+    place,actor,'{}',snapshot || '{"status":"canceled","raw_stripe_status":"canceled"}',false) is distinct from false then
+    raise exception 'The Node receipt deduplication failed';
   end if;
   if qmaps_private.billing_read_subscription(actor,place) is distinct from jsonb_build_object(
     'user_id',actor,'provider','stripe','provider_customer_id','cus_node_fixture','provider_subscription_id','sub_node_fixture')
@@ -108,16 +122,20 @@ begin
     raise exception 'An invalid subscription became a successful Node receipt';
   exception when not_null_violation then null;
   end;
-  if qmaps_private.billing_stripe_receipt_exists('evt_node_retry') then
+  if qmaps_private.billing_stripe_receipt_exists('evt_node_retry') is distinct from false then
     raise exception 'Failed subscription write left a Node success receipt';
   end if;
-  if not qmaps_private.billing_apply_stripe_event('evt_node_retry','customer.subscription.updated',
-    place,actor,'{}',snapshot || '{"status":"canceled","raw_stripe_status":"canceled"}',false)
-    or not qmaps_private.billing_apply_stripe_event('evt_node_delayed','customer.subscription.updated',
-      place,actor,'{}',snapshot,false)
-    or not qmaps_private.billing_apply_stripe_event('evt_node_invoice','invoice.paid',
-      place,actor,'{"plan":"pro","amount_paid":4900,"currency":"cad"}',null,false) then
-    raise exception 'Valid Node retry, delayed event or receipt-only invoice was lost';
+  if qmaps_private.billing_apply_stripe_event('evt_node_retry','customer.subscription.updated',
+    place,actor,'{}',snapshot || '{"status":"canceled","raw_stripe_status":"canceled"}',false) is distinct from true then
+    raise exception 'A valid Node retry was lost';
+  end if;
+  if qmaps_private.billing_apply_stripe_event('evt_node_delayed','customer.subscription.updated',
+    place,actor,'{}',snapshot,false) is distinct from true then
+    raise exception 'A delayed Node event was lost';
+  end if;
+  if qmaps_private.billing_apply_stripe_event('evt_node_invoice','invoice.paid',
+    place,actor,'{"plan":"pro","amount_paid":4900,"currency":"cad"}',null,false) is distinct from true then
+    raise exception 'A receipt-only Node invoice was lost';
   end if;
   begin
     perform qmaps_private.billing_apply_stripe_event('evt_node_unspecified','invoice.paid',place,actor,'{}',null,null);
@@ -149,10 +167,12 @@ declare
   place uuid := current_setting('qmaps.node_billing_sandbox')::uuid;
   snapshot jsonb := '{"plan":"pro","status":"active","provider_customer_id":"cus_node_sandbox","provider_subscription_id":"sub_node_sandbox"}';
 begin
-  if not qmaps_private.billing_apply_stripe_event('evt_node_sandbox','checkout.session.completed',
-    place,actor,'{"qmaps_test_scope":"production-sandbox-v1"}',snapshot,true)
-    or qmaps_private.billing_apply_stripe_event('evt_node_sandbox','invoice.paid',place,actor,'{}',null,true) then
-    raise exception 'The Node Sandbox wrapper lost its atomic receipt contract';
+  if qmaps_private.billing_apply_stripe_event('evt_node_sandbox','checkout.session.completed',
+    place,actor,'{"qmaps_test_scope":"production-sandbox-v1"}',snapshot,true) is distinct from true then
+    raise exception 'The Node Sandbox wrapper lost its atomic receipt';
+  end if;
+  if qmaps_private.billing_apply_stripe_event('evt_node_sandbox','invoice.paid',place,actor,'{}',null,true) is distinct from false then
+    raise exception 'The Node Sandbox wrapper lost its receipt deduplication';
   end if;
 end;
 $$;
