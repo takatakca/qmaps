@@ -8,7 +8,7 @@ The store candidates are the native Android and iOS applications. Android uses K
 
 The [native CI run on `2788fb0`](https://github.com/takatakca/qmaps/actions/runs/46789083029) passed on Android and iOS. Its mobile source tree and native workflow are identical to those in `7f3bd61`. Use these artifacts for the current native sources. For a candidate that changes those inputs, use a passing run for that candidate instead.
 
-PR [#281](https://github.com/takatakca/qmaps/pull/281) adds a pinned-certificate verifier for the signed AAB. The post-merge native run [#49](https://github.com/takatakca/qmaps/actions/runs/47589806698) is the current main build; its signed-package step must complete and produce both the signed AAB and signed APK before either is treated as a store candidate. The Amazon rejection was specifically for a debug-signed APK.
+PR [#281](https://github.com/takatakca/qmaps/pull/281) adds a pinned-certificate verifier for the signed AAB. The post-merge native run [#49](https://github.com/takatakca/qmaps/actions/runs/47589806698) completed green but skipped signing because the owner upload key is not configured in GitHub Actions. Its artifacts are still only a debug APK, an unsigned AAB and unsigned iOS builds. No signed candidate exists. PR [#284](https://github.com/takatakca/qmaps/pull/284) makes the key mandatory for a main release run and adds signed APK output for Amazon. The Amazon rejection was specifically for a debug-signed APK.
 
 | Artifact | What it is | What CI proved |
 |---|---|---|
