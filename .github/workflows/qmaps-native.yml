@@ -20,6 +20,30 @@ jobs:
       - name: Build APK and bundle
         working-directory: mobile/android
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest bundleRelease
+      - name: Check the store verifier with the signed reference and unsigned output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          reference="$RUNNER_TEMP/QMAPS-Android-production-build-3.aab"
+          gh release download mobile-1.0.0-rc.3 --pattern "$(basename "$reference")" --dir "$RUNNER_TEMP"
+          echo "dbea26e4b89fd1ea98364bf7a0ef8bd9a17bd1c6aa6fd5ae41641c2ee19e47a9  $reference" | sha256sum --check
+          verifier=mobile/tools/VerifyStoreBundle.java
+          java "$verifier" "$reference"
+          for invalid in mobile/android/app/build/outputs/{apk/debug/app-debug.apk,bundle/release/app-release.aab}; do
+            test -s "$invalid"
+            if java "$verifier" "$invalid"; then
+              echo "::error::Store verifier accepted $invalid"
+              exit 1
+            fi
+          done
+          mkdir "$RUNNER_TEMP/qmaps-entry"
+          echo "unsigned" > "$RUNNER_TEMP/qmaps-entry/extra.txt"
+          jar --update --file "$reference" -C "$RUNNER_TEMP/qmaps-entry" extra.txt
+          if java "$verifier" "$reference"; then
+            echo "::error::Store verifier accepted an unsigned extra entry"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: QMAPS-Android-test-APK
