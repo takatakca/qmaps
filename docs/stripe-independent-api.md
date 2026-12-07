@@ -1,6 +1,6 @@
 # Stripe — API QMAPS indépendante
 
-Suivi : [issue #17](https://github.com/takatakca/qmaps/issues/17). Cette tranche porte le backend Checkout, portail et webhook vers Node/PostgreSQL. Elle ne bascule pas les écrans de facturation Classic, ne configure aucun compte Stripe et ne constitue pas une recette fournisseur en production. La recette authentique reste celle de la [préproduction isolée](preproduction-verification-stripe-sandbox.md).
+Suivi : [issue #17](https://github.com/takatakca/qmaps/issues/17). Le backend Checkout, portail et webhook fonctionne avec Node/PostgreSQL. Le parcours de facturation dans l’espace QMAPS indépendant utilise ce backend et ses propres retours. Les écrans Classic conservent leurs fonctions Edge et leurs identités. Ce raccordement ne configure aucun compte Stripe et ne constitue pas une recette fournisseur ni une preuve de livraison. La [recette Node isolée](#recette-fournisseur-node-isolée) ci-dessous distingue ces étapes des contrôles locaux.
 
 ## Une seule logique de paiement
 
@@ -18,7 +18,23 @@ Le SDK Stripe Node reste fixé à `16.12.0`, avec le contrat API `2024-06-20` d�
 
 Les opérations utilisateur acceptent le contexte `?account={id}` de l’API existante et refusent un contexte différent de la session. Elles prennent la fiche dans le chemin, refusent une identité ou une autre référence dans le corps et vérifient le propriétaire avant toute opération fournisseur. Les réponses sont privées et non mises en cache. Une méthode autre que POST est refusée, avec `Allow: POST`.
 
-Les URL de retour du cœur partagé restent celles de Classic : `/merchant/billing?checkout=success`, `/merchant/billing/plans?checkout=cancel` et `/merchant/billing` pour le portail. Les écrans Classic appellent encore leurs fonctions Edge. Avant d’activer un parcours navigateur indépendant, migrer ensemble son consommateur authentifié et ses retours; une réponse Node correcte ne prouve pas ce parcours complet. Les identités des deux systèmes ne doivent pas être supposées interchangeables.
+### Consommateur indépendant et retours
+
+Après vérification du catalogue privé et du profil propriétaire, le panneau de facturation apparaît dans `/compte?onglet=commerces&fiche={id}&mode=gestion`. Il relit la projection de 021 avant de proposer une commande. Checkout et le portail ne démarrent qu’après un clic explicite, avec la fiche dans le chemin et `?account={id}`. Le client vérifie la session QMAPS avant et après la réponse, ignore toute réponse tardive après changement de compte, de fiche ou déconnexion, puis ne navigue que vers l’hôte Stripe correspondant à l’opération.
+
+Le serveur choisit le contrat de retour; le navigateur ne fournit aucune URL. Les deux adaptateurs restent distincts :
+
+| Opération | Node, contrat `qmaps-account-v1` | Edge, contrat Classic conservé |
+| --- | --- | --- |
+| Checkout réussi | `/compte?onglet=commerces&fiche={id}&mode=gestion&facturation=success` | `/merchant/billing?checkout=success` |
+| Checkout quitté | Même fiche, `facturation=cancel` | `/merchant/billing/plans?checkout=cancel` |
+| Portail | Même fiche, `facturation=portal` | `/merchant/billing` |
+
+Toutes ces routes utilisent l’origine validée côté serveur. Un paramètre de retour ne confirme aucun paiement ni changement d’abonnement : seule la projection privée relue dans PostgreSQL est affichée, avec une commande de rafraîchissement. Un autre compte revenant sur cette URL doit d’abord passer la vérification de propriété existante.
+
+Le contrat Node entre dans l’empreinte persistante de configuration Checkout. L’empreinte historique Classic est conservée. Une tentative ancienne sans réponse confirmée ne peut pas être rejouée sous la même clé Stripe avec de nouveaux retours. Une session connue de l’ancien contrat ne peut être inspectée que pour prouver son expiration ou rapprocher son abonnement terminal selon les gardes existantes; son URL n’est jamais remise au parcours indépendant.
+
+Les composants de ce nouveau parcours et leur graphe d’imports n’utilisent ni le SDK ni l’authentification Supabase. Cela ne retire pas les dépendances Classic présentes ailleurs dans l’application et ne migre aucune identité, fiche ou donnée de paiement entre les deux systèmes.
 
 Le corps utilisateur est limité à 32 Kio et le webhook à 256 Kio. Les octets du webhook sont transmis sans analyse ni réécriture JSON avant la vérification cryptographique. La signature précède l’accès au reçu. Cette contrainte suit la [documentation Stripe sur les signatures](https://docs.stripe.com/events/manage-webhook-endpoints#signature-errors); les reprises gardent les paramètres associés à la [clé d’idempotence](https://docs.stripe.com/api/idempotent_requests).
 
@@ -54,6 +70,23 @@ Le workflow PostgreSQL/API vérifie les droits SQL avec les vrais rôles et exé
 Les vérifications portent sur l’identité et la propriété, les origines, le corps signé exact, la répétition d’un Checkout, l’échec atomique après insertion d’un reçu, son nouvel essai, la déduplication, la projection propriétaire, le portail et la révocation des sessions. Le test de faute SQL ajoute puis retire sa contrainte uniquement après identification des conteneurs jetables. Les tests Edge conservent leurs cas de compatibilité et leur vérification de signature hors réseau.
 
 Ces preuves isolées ne remplacent pas un Checkout réel dans le Sandbox confirmé, une livraison signée par Stripe, le rapprochement du reçu persistant, le rejeu fournisseur, le portail et l’annulation. L’acceptation de ces étapes doit rester datée et séparée des résultats CI.
+
+Les tests du consommateur exercent les vrais appels `fetch` de l’adaptateur navigateur avec des réponses isolées : contexte compte/fiche, refus privés, lecture tardive, POST tardif malgré une annulation ignorée, déconnexion, double clic et refus des destinations externes. Les tests du cœur conservent les retours Classic et vérifient l’origine, le propriétaire et les transitions d’une réservation vers le contrat Node. Le test HTTP/PostgreSQL attend désormais les retours Node exacts. Leur réussite locale ou en CI ne prouve aucune disponibilité en production.
+
+## Recette fournisseur Node isolée
+
+Cette recette utilise une installation QMAPS indépendante et son PostgreSQL, avec les migrations 021/022 attestées. Le [guide historique](preproduction-verification-stripe-sandbox.md) décrit le profil Classic/Supabase; ne pas appliquer ses commandes Edge à l’API Node. Son [contrôle SQL de reçu](preproduction-verification-stripe-sandbox.md#vérifier-le-reçu-sandbox) demeure utilisable sur les tables communes, uniquement dans la base isolée confirmée.
+
+Avant d’exécuter la recette, identifier une origine HTTPS isolée autorisée, le Sandbox QMAPS exact, ses trois prix, son portail et sa destination `POST /v1/billing/stripe/webhook` sur la même API. La destination consomme les événements et la version Stripe déjà décrits dans le guide historique. Utiliser deux comptes QMAPS indépendants de recette et leurs fiches autorisées dans cette installation. Un compte Classic n’est pas un substitut. Conserver les réglages Stripe de production inchangés.
+
+1. **Versions et lecture.** Attester le SHA web, le SHA API et le registre SQL de l’installation isolée. Se connecter avec le premier compte et ouvrir sa fiche depuis « Mon commerce ». Vérifier la lecture privée de l’abonnement; une erreur ne doit pas être affichée comme un forfait gratuit.
+2. **Checkout quitté.** Choisir un forfait et contrôler le Sandbox, le montant et la périodicité sur Stripe. Quitter avec le lien de retour. Vérifier l’origine isolée, le contrat Node et la même fiche. Relire le statut; le retour `cancel` n’expire pas une session Stripe et ne constitue pas une annulation d’abonnement.
+3. **Checkout réussi.** Reprendre le même forfait sur la même origine puis terminer avec un moyen de paiement de test, lorsque cette opération Sandbox est autorisée. Vérifier le retour Node. Attendre la livraison Stripe issue de ce Checkout, son résultat HTTP et le reçu PostgreSQL lié au même événement, compte, fiche et abonnement. Un 2xx, une URL de succès ou un ancien abonnement du même forfait ne suffisent pas.
+4. **Rejeu et concurrence.** Rediffuser ce même événement depuis le Sandbox : un seul reçu doit rester enregistré et l’abonnement doit rester cohérent. Avant le premier paiement, deux demandes simultanées du même forfait doivent désigner une seule session fournisseur; aucun second forfait ne doit ouvrir une session parallèle pendant une tentative ouverte ou inconnue.
+5. **Portail et fin d’abonnement.** Après la confirmation du statut privé, ouvrir la gestion Stripe et vérifier le même abonnement. Tester l’annulation Sandbox autorisée, son webhook et la relecture de `cancelAtPeriodEnd` ou du statut terminal. Le portail doit retourner sur la même fiche indépendante. Un nouvel essai Checkout n’est permis par le backend qu’après rapprochement terminal conforme.
+6. **Isolation et sortie.** Avec le second compte, vérifier le refus d’accès à la première fiche, à son statut et à ses commandes. Changer de compte pendant une réponse en cours ne doit ouvrir aucune ancienne session Stripe. Déconnecter les sessions et contrôler le refus de leur réutilisation. Consigner les preuves expurgées sans cookies, clés, URL privées Stripe ni identifiants fournisseur publics.
+
+Si la cible, ses accès ou l’autorisation d’une opération Sandbox manquent, cette étape reste non vérifiée. Une configuration ou un fournisseur simulé ne remplace pas ces reçus.
 
 ### Reçu du 6 décembre 2026
 

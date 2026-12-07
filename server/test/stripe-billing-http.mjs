@@ -128,8 +128,9 @@ if (!internal) {
           assert.equal(parameters.mode, "subscription");
           assert.equal(parameters.line_items.length, 1);
           assert.equal(parameters.line_items[0].quantity, 1);
-          assert.equal(parameters.success_url, allowedOrigin + "/merchant/billing?checkout=success");
-          assert.equal(parameters.cancel_url, allowedOrigin + "/merchant/billing/plans?checkout=cancel");
+          const account = allowedOrigin + "/compte?onglet=commerces&fiche=" + parameters.client_reference_id + "&mode=gestion";
+          assert.equal(parameters.success_url, account + "&facturation=success");
+          assert.equal(parameters.cancel_url, account + "&facturation=cancel");
           assert.deepEqual(parameters.subscription_data.metadata, parameters.metadata);
           const prior = sessionByIdempotencyKey.get(requestOptions.idempotencyKey);
           if (prior) return { id: prior, livemode: false };
@@ -156,7 +157,9 @@ if (!internal) {
       billingPortal: { sessions: { create: async parameters => {
         calls.push("portal-create");
         assert.ok([...subscriptions.values()].some(subscription => subscription.customer === parameters.customer));
-        assert.equal(parameters.return_url, allowedOrigin + "/merchant/billing");
+        const subscription = [...subscriptions.values()].find(row => row.customer === parameters.customer);
+        assert.equal(parameters.return_url, allowedOrigin + "/compte?onglet=commerces&fiche=" +
+          subscription.metadata.business_id + "&mode=gestion&facturation=portal");
         return { url: `https://billing.stripe.invalid/${parameters.customer}`, livemode: false };
       } } },
     };

@@ -19,7 +19,7 @@ function fixture(overrides: Record<string, string> = {}) {
     readBusiness: vi.fn(async () => ({ id: businessId, owner_user_id: userId, is_active: false })),
     readSubscription: vi.fn(async () => null),
     assertCheckoutReady: vi.fn(),
-    claimCheckoutAttempt: vi.fn(async () => ({ outcome: "ready", attempt_id: attemptId,
+    claimCheckoutAttempt: vi.fn(async (_input: Record<string, unknown>): Promise<Record<string, unknown>> => ({ outcome: "ready", attempt_id: attemptId,
       business_id: businessId, user_id: userId, plan: "pro", price_id: "price_pro_fixture",
       return_origin: origin, customer_id: null, expires_at: expires, retry_before: expires - 35 * 60,
       session_id: null, contract_version: 1 })),
@@ -38,22 +38,118 @@ function fixture(overrides: Record<string, string> = {}) {
             data: [{ quantity: 1, price: { id: "price_pro_fixture", livemode: false } }] } });
         return session;
       }),
-      retrieve: vi.fn(async () => session),
+      retrieve: vi.fn(async (_id: string) => session),
     } },
     billingPortal: { sessions: { create: vi.fn(async () => ({ url: "https://billing.test.invalid/local" })) } },
     subscriptions: { retrieve: vi.fn() },
     webhooks: { constructEventAsync: vi.fn() },
   };
   const createStripe = vi.fn(() => provider);
-  const handlers = createStripeBillingHandlers({ getEnv: (key: keyof typeof env) => env[key],
+  const handlersFor = (returnJourney = "classic") => createStripeBillingHandlers({ getEnv: (key: keyof typeof env) => env[key],
     createStripe, authenticate, store, now: () => clock, crypto: webcrypto,
-    logger: { error: vi.fn(), warn: vi.fn() } });
+    returnJourney, logger: { error: vi.fn(), warn: vi.fn() } });
+  const handlers = handlersFor();
   const request = (extra: Record<string, unknown> = {}) => new Request(origin + "/checkout", {
     method: "POST", headers: { Origin: origin, "Content-Type": "application/json" },
     body: JSON.stringify({ business_id: businessId, plan: "pro", ...extra }),
   });
-  return { handlers, actor, authenticate, store, provider, createStripe, request };
+  return { handlers, handlersFor, actor, authenticate, store, provider, createStripe, request };
 }
+
+describe("explicit independent billing returns", () => {
+  const accountReturn = origin + "/compte?onglet=commerces&fiche=" + businessId + "&mode=gestion";
+
+  it("keeps Classic returns and scopes the Node return contract in the persistent reservation fingerprint", async () => {
+    const classic = fixture();
+    expect((await classic.handlers.checkout(classic.request())).status).toBe(200);
+    expect(classic.provider.checkout.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
+      success_url: origin + "/merchant/billing?checkout=success",
+      cancel_url: origin + "/merchant/billing/plans?checkout=cancel",
+    }), expect.anything());
+    const node = fixture();
+    expect((await node.handlersFor("qmaps-account-v1").checkout(node.request({ return_url: "https://untrusted.invalid/" }))).status).toBe(200);
+    expect(node.provider.checkout.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
+      success_url: accountReturn + "&facturation=success",
+      cancel_url: accountReturn + "&facturation=cancel",
+    }), expect.anything());
+    expect(node.store.claimCheckoutAttempt.mock.calls[0][0].p_configuration_fingerprint)
+      .not.toBe(classic.store.claimCheckoutAttempt.mock.calls[0][0].p_configuration_fingerprint);
+  });
+
+  it("returns the Node portal to the same independently owned listing", async () => {
+    const f = fixture();
+    f.store.readSubscription.mockResolvedValueOnce({ user_id: userId, provider: "stripe", provider_customer_id: "cus_fixture" });
+    expect((await f.handlersFor("qmaps-account-v1").portal(f.request())).status).toBe(200);
+    expect(f.provider.billingPortal.sessions.create).toHaveBeenCalledExactlyOnceWith({
+      customer: "cus_fixture", return_url: accountReturn + "&facturation=portal",
+    });
+  });
+
+  it("does not replay an unknown Classic attempt with different Node return parameters", async () => {
+    const f = fixture();
+    f.store.claimCheckoutAttempt.mockResolvedValueOnce({ outcome: "configuration_changed" });
+    const response = await f.handlersFor("qmaps-account-v1").checkout(f.request());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "checkout_pending" });
+    expect(f.provider.checkout.sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("keeps the confirmed owner boundary for Node without mapping a Classic identity", async () => {
+    const f = fixture();
+    f.store.readBusiness.mockResolvedValueOnce({ id: businessId, owner_user_id: "another-account", is_active: false });
+    expect((await f.handlersFor("qmaps-account-v1").checkout(f.request())).status).toBe(403);
+    expect(f.createStripe).not.toHaveBeenCalled();
+    expect(f.store.claimCheckoutAttempt).not.toHaveBeenCalled();
+  });
+
+  it("keeps the return-origin allowlist for the Node destination", async () => {
+    const f = fixture();
+    const request = f.request(); request.headers.set("origin", "https://untrusted.invalid");
+    expect((await f.handlersFor("qmaps-account-v1").checkout(request)).status).toBe(400);
+    expect(f.createStripe).not.toHaveBeenCalled();
+    expect(f.store.claimCheckoutAttempt).not.toHaveBeenCalled();
+  });
+
+  it.each(["open", "expired"])("never hands off a known Classic %s session from the independent journey", async status => {
+    const f = fixture();
+    expect((await f.handlers.checkout(f.request())).status).toBe(200);
+    const old = await f.store.claimCheckoutAttempt.mock.results[0].value;
+    const session = await f.provider.checkout.sessions.retrieve("cs_local_fixture");
+    session.status = status;
+    f.store.claimCheckoutAttempt.mockResolvedValueOnce({ ...old, outcome: "foreign_known", session_id: "cs_local_fixture" });
+    const freshId = "30000000-0000-4000-8000-000000000002";
+    f.store.claimCheckoutAttempt.mockResolvedValueOnce({ ...old, attempt_id: freshId });
+    f.provider.checkout.sessions.create.mockClear();
+    const response = await f.handlersFor("qmaps-account-v1").checkout(f.request());
+    if (status === "open") {
+      expect(response.status).toBe(409);
+      expect(f.provider.checkout.sessions.create).not.toHaveBeenCalled();
+      expect(f.store.claimCheckoutAttempt).toHaveBeenCalledTimes(2);
+    } else {
+      expect(response.status).toBe(200);
+      expect(f.store.claimCheckoutAttempt).toHaveBeenLastCalledWith(expect.objectContaining({
+        p_previous_attempt_id: attemptId, p_previous_session_id: "cs_local_fixture", p_retirement: "expired",
+      }));
+      expect(f.provider.checkout.sessions.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        success_url: accountReturn + "&facturation=success",
+        cancel_url: accountReturn + "&facturation=cancel",
+      }), { idempotencyKey: "qmaps-checkout-v1:" + freshId });
+    }
+  });
+
+  it("cannot retire an expired session whose recorded return contract is unrecognized", async () => {
+    const f = fixture();
+    expect((await f.handlers.checkout(f.request())).status).toBe(200);
+    const old = await f.store.claimCheckoutAttempt.mock.results[0].value;
+    const session = await f.provider.checkout.sessions.retrieve("cs_local_fixture");
+    session.status = "expired"; session.success_url = "https://untrusted.invalid/";
+    f.store.claimCheckoutAttempt.mockResolvedValueOnce({ ...old, outcome: "foreign_known", session_id: "cs_local_fixture" });
+    f.provider.checkout.sessions.create.mockClear();
+    expect((await f.handlersFor("qmaps-account-v1").checkout(f.request())).status).toBe(409);
+    expect(f.provider.checkout.sessions.create).not.toHaveBeenCalled();
+    expect(f.store.claimCheckoutAttempt).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("shared Stripe core with an independent identity callback", () => {
   it("uses the confirmed actor, never a user identity supplied in the request body", async () => {

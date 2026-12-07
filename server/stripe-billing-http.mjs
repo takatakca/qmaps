@@ -97,6 +97,7 @@ export function createStripeBillingRouter({
         payload = Buffer.from(JSON.stringify({ ...input, business_id: place[1].toLowerCase() }));
       }
       const handlers = createStripeBillingHandlers({ getEnv, createStripe, authenticate, store,
+        returnJourney: "qmaps-account-v1",
         logger: {
           error: () => console.error("QMAPS Stripe operation failed"),
           warn: () => console.warn("QMAPS Stripe event ignored"),

@@ -1,0 +1,94 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import OwnedSubscriptionStatus, { type OwnedSubscription } from "@/components/account/OwnedSubscriptionStatus";
+import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedListingManageUrl } from "@/lib/ownedRoutes";
+import { billingSessionRejected, openStripeBilling, ownedBillingEndpoint, ownedBillingError,
+  ownedBillingReturn, verifiedStripeSessionUrl, type OwnedBillingOperation, type OwnedBillingPlan } from "@/lib/ownedBilling";
+
+function BillingControls({ place, viewer, subscription, refresh }: {
+  place: string; viewer: string; subscription: OwnedSubscription | null; refresh: () => void;
+}) {
+  const [plan, setPlan] = useState<OwnedBillingPlan>("starter");
+  const [state, setState] = useState<{ place: string; viewer: string; busy: boolean; error?: string; blocked?: boolean } | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    setPlan("starter");
+    return () => { pending.current?.abort(); pending.current = null; };
+  }, [place, viewer]);
+  const currentState = state?.place === place && state.viewer === viewer ? state : null;
+  const busy = currentState?.busy === true;
+  const blocked = currentState?.blocked === true;
+  const canCheckout = !subscription || subscription.plan === "free" ||
+    ["canceled", "incomplete_expired"].includes(subscription.status);
+
+  async function launch(operation: OwnedBillingOperation) {
+    if (pending.current || blocked) return;
+    const request = new AbortController();
+    pending.current = request;
+    const isCurrent = () => pending.current === request && !request.signal.aborted;
+    let handedOff = false;
+    setState({ place, viewer, busy: true });
+    try {
+      const before = await currentDirectoryAccount(request.signal);
+      if (!isCurrent()) return;
+      if (before !== viewer) throw new QmapsRequestError(409, "session_changed");
+      const receipt = await ownedApi<unknown>(ownedBillingEndpoint(place, viewer, operation), "POST",
+        operation === "checkout" ? { plan } : {}, request.signal);
+      if (!isCurrent()) return;
+      const url = verifiedStripeSessionUrl(receipt, operation);
+      // A same-origin cookie may have changed while Stripe was responding.
+      // Never hand the previous account's private session URL to the next one.
+      const after = await currentDirectoryAccount(request.signal);
+      if (!isCurrent()) return;
+      if (after !== viewer) throw new QmapsRequestError(409, "session_changed");
+      openStripeBilling(url);
+      handedOff = true;
+    } catch (error) {
+      if (isCurrent()) setState({ place, viewer, busy: false,
+        error: ownedBillingError(error), blocked: billingSessionRejected(error) });
+    } finally {
+      if (isCurrent() && !handedOff) {
+        pending.current = null;
+        setState(value => value?.place === place && value.viewer === viewer ? { ...value, busy: false } : value);
+      }
+    }
+  }
+
+  return <div className="space-y-3 border-t pt-3" aria-busy={busy}>
+    <p className="text-sm text-muted-foreground">Le forfait et le montant sont à vérifier dans Stripe avant toute confirmation.</p>
+    {currentState?.error && <p role="alert">{currentState.error}</p>}
+    {busy && <p role="status">Vérification de la session de facturation…</p>}
+    {blocked ? <a className="underline" href={ownedListingManageUrl(place)}>Rouvrir ce commerce</a> : <>
+      {canCheckout && <div className="flex flex-wrap items-end gap-3">
+        <label className="space-y-1 text-sm"><span className="block font-medium">Forfait Stripe</span>
+          <select className="rounded-md border bg-background px-3 py-2" value={plan} disabled={busy}
+            onChange={event => setPlan(event.target.value as OwnedBillingPlan)}>
+            <option value="starter">Starter</option><option value="pro">Pro</option><option value="premium">Premium</option>
+          </select>
+        </label>
+        <Button type="button" disabled={busy} onClick={() => void launch("checkout")}>Continuer vers Stripe</Button>
+      </div>}
+      {subscription && <Button type="button" variant="outline" disabled={busy} onClick={() => void launch("portal")}>
+        Gérer l’abonnement dans Stripe
+      </Button>}
+    </>}
+    <Button type="button" variant="outline" disabled={busy} onClick={refresh}>Actualiser le statut</Button>
+  </div>;
+}
+
+/** Uses only the independent QMAPS session, listing ownership and billing API. */
+export default function OwnedBilling({ place, viewer }: { place: string; viewer: string }) {
+  const { pathname, search } = useLocation();
+  const returned = ownedBillingReturn(pathname, search, place);
+  return <div className="space-y-3">
+    {returned && <p role="status">Vous êtes de retour à la facturation de ce commerce.
+      {" "}Ce retour ne confirme ni paiement ni modification. Consultez le statut enregistré et actualisez-le au besoin.</p>}
+    <OwnedSubscriptionStatus place={place} viewer={viewer}>
+      {(subscription, refresh) => <BillingControls key={`${viewer}:${place}`} place={place} viewer={viewer}
+        subscription={subscription} refresh={refresh} />}
+    </OwnedSubscriptionStatus>
+  </div>;
+}

@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
-type Subscription = {
+export type OwnedSubscription = {
   plan: string;
   status: string;
   currentPeriodStart: string | null;
@@ -16,7 +17,7 @@ const allowedFields = new Set([
 const isPeriod = (value: unknown): value is string | null =>
   value === null || (typeof value === "string" && Number.isFinite(Date.parse(value)));
 
-function verifiedSubscription(value: unknown, place: string): Subscription | null {
+function verifiedSubscription(value: unknown, place: string): OwnedSubscription | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Reçu d’abonnement invalide.");
   const receipt = value as Record<string, unknown>;
   if (receipt.placeId !== place || !Object.prototype.hasOwnProperty.call(receipt, "subscription"))
@@ -59,8 +60,12 @@ function errorMessage(error: unknown) {
   return "Impossible de vérifier l’abonnement de ce commerce.";
 }
 
-/** Read-only billing state from QMAPS PostgreSQL; never initiates Checkout or a portal session. */
-export default function OwnedSubscriptionStatus({ place, viewer }: { place: string; viewer: string }) {
+/** Read-only state. Optional controls mount only after a successful, current owner-scoped read. */
+export default function OwnedSubscriptionStatus({ place, viewer, children }: {
+  place: string;
+  viewer: string;
+  children?: (subscription: OwnedSubscription | null, refresh: () => void) => ReactNode;
+}) {
   const result = useQuery({
     queryKey: ["qmaps-owned-subscription", viewer, place] as const,
     queryFn: async ({ signal }) => {
@@ -102,5 +107,6 @@ export default function OwnedSubscriptionStatus({ place, viewer }: { place: stri
           Annulation à la fin de la période indiquée dans le dossier.
         </p>}
       </dl>}
+    {result.isSuccess && !result.isFetching && children?.(result.data, () => { void result.refetch(); })}
   </section>;
 }
