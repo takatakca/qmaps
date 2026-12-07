@@ -61,13 +61,17 @@ describe("explicit independent billing returns", () => {
 
   it("keeps Classic returns and scopes the Node return contract in the persistent reservation fingerprint", async () => {
     const classic = fixture();
-    expect((await classic.handlers.checkout(classic.request())).status).toBe(200);
+    const classicReply = await classic.handlers.checkout(classic.request());
+    expect(classicReply.status).toBe(200);
+    expect(await classicReply.json()).not.toHaveProperty("billingJourney");
     expect(classic.provider.checkout.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
       success_url: origin + "/merchant/billing?checkout=success",
       cancel_url: origin + "/merchant/billing/plans?checkout=cancel",
     }), expect.anything());
     const node = fixture();
-    expect((await node.handlersFor("qmaps-account-v1").checkout(node.request({ return_url: "https://untrusted.invalid/" }))).status).toBe(200);
+    const nodeReply = await node.handlersFor("qmaps-account-v1").checkout(node.request({ return_url: "https://untrusted.invalid/" }));
+    expect(nodeReply.status).toBe(200);
+    expect(await nodeReply.json()).toMatchObject({ billingJourney: "qmaps-account-v1" });
     expect(node.provider.checkout.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
       success_url: accountReturn + "&facturation=success",
       cancel_url: accountReturn + "&facturation=cancel",
@@ -79,7 +83,9 @@ describe("explicit independent billing returns", () => {
   it("returns the Node portal to the same independently owned listing", async () => {
     const f = fixture();
     f.store.readSubscription.mockResolvedValueOnce({ user_id: userId, provider: "stripe", provider_customer_id: "cus_fixture" });
-    expect((await f.handlersFor("qmaps-account-v1").portal(f.request())).status).toBe(200);
+    const response = await f.handlersFor("qmaps-account-v1").portal(f.request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ billingJourney: "qmaps-account-v1" });
     expect(f.provider.billingPortal.sessions.create).toHaveBeenCalledExactlyOnceWith({
       customer: "cus_fixture", return_url: accountReturn + "&facturation=portal",
     });

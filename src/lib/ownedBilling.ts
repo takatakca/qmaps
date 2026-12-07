@@ -1,6 +1,7 @@
 import { QmapsRequestError } from "@/lib/ownedApi";
 import { ownedAccountUrl, wantsOwnedListingManagement } from "@/lib/ownedRoutes";
 
+export const OWNED_BILLING_JOURNEY = "qmaps-account-v1" as const;
 export type OwnedBillingPlan = "starter" | "pro" | "premium";
 export type OwnedBillingOperation = "checkout" | "portal";
 
@@ -20,7 +21,8 @@ export function ownedBillingReturn(pathname: string, search: string, place: stri
 }
 
 export function verifiedStripeSessionUrl(receipt: unknown, operation: OwnedBillingOperation): string {
-  if (!receipt || typeof receipt !== "object" || !("url" in receipt) || typeof receipt.url !== "string")
+  if (!receipt || typeof receipt !== "object" || !("url" in receipt) || typeof receipt.url !== "string" ||
+      !("billingJourney" in receipt) || receipt.billingJourney !== OWNED_BILLING_JOURNEY)
     throw new Error("Session de facturation non confirmée.");
   const url = new URL(receipt.url);
   const expectedHost = operation === "checkout" ? "checkout.stripe.com" : "billing.stripe.com";

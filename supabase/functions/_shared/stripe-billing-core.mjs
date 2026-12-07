@@ -339,7 +339,9 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
               item?.price?.id !== attempt.price_id || item.quantity !== 1)
               return checkoutPending();
           await attach(attempt, session.id);
-          return new Response(JSON.stringify({ url: session.url, id: session.id }), {
+          return new Response(JSON.stringify({ url: session.url, id: session.id,
+              ...(returnJourney === "classic" ? {} : { billingJourney: returnJourney }),
+          }), {
               status: 200,
               headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
@@ -450,7 +452,9 @@ function portalHandler({ getEnv, createStripe, authenticate, store, now, logger,
           });
           if (productionSandbox && portal.livemode !== false)
               return stripeModeMismatch(corsHeaders);
-          return new Response(JSON.stringify({ url: portal.url }), {
+          return new Response(JSON.stringify({ url: portal.url,
+              ...(returnJourney === "classic" ? {} : { billingJourney: returnJourney }),
+          }), {
               status: 200,
               headers: { ...corsHeaders, "Content-Type": "application/json" },
           });

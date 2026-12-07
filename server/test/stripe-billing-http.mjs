@@ -216,7 +216,9 @@ if (!internal) {
     status = 200, origin = allowedOrigin, ...extra } = {}) {
     return call(localBilling, billingPath(actor, operation, browser, account), {
       token: browser ? undefined : member?.token, cookie: browser ? member?.cookie : undefined,
-      body: ["GET", "HEAD"].includes(extra.method) ? undefined : body ?? (operation === "checkout" ? { plan: actor.plan } : {}),
+      body: ["GET", "HEAD"].includes(extra.method) ? undefined : body ?? {
+        ...(operation === "checkout" ? { plan: actor.plan } : {}), billingJourney: "qmaps-account-v1",
+      },
       headers: { Origin: origin }, status, ...extra,
     });
   }
@@ -233,6 +235,7 @@ if (!internal) {
       method: "GET", token: actor.token,
     });
     assert.equal(json.placeId, actor.placeId);
+    assert.equal(json.billingJourney, "qmaps-account-v1");
     if (expectedPlan === null) assert.equal(json.subscription, null);
     else assert.equal(json.subscription.plan, expectedPlan);
   }
@@ -291,6 +294,10 @@ if (!internal) {
         await withoutProvider(() => billing(owner, operation, { browser, member: other, account: other.userId, status: 403 }));
         await withoutProvider(() => billing(owner, operation, { browser,
           body: { ...(operation === "checkout" ? { plan: owner.plan } : {}), business_id: other.placeId, user_id: other.userId }, status: 400 }));
+        for (const billingJourney of ["classic", null]) {
+          await withoutProvider(() => billing(owner, operation, { browser,
+            body: { ...(operation === "checkout" ? { plan: owner.plan } : {}), billingJourney }, status: 400 }));
+        }
       }
     }
     for (const operation of ["checkout", "portal"]) {
@@ -324,6 +331,7 @@ if (!internal) {
         billing(actor, "checkout", { browser }),
       ]);
       assert.deepEqual(concurrent.json, checkout.json, "Concurrent first Checkouts must return the same session");
+      assert.equal(checkout.json.billingJourney, "qmaps-account-v1");
       // Both requests may POST with the same provider idempotency key. Count
       // unique sessions, not invocations of the injected provider method.
       assert.equal(checkoutSessions.size, sessionsBefore + 1, "Concurrent first Checkouts created different provider sessions");
@@ -336,6 +344,9 @@ if (!internal) {
       const repeated = await billing(actor, "checkout", { browser });
       assert.deepEqual(repeated.json, checkout.json);
       assert.equal(calls.filter(call => call === "checkout-create").length, creations, "A repeated click created another Checkout");
+      const legacyClient = await billing(actor, "checkout", { browser, body: { plan: actor.plan } });
+      assert.deepEqual(legacyClient.json, checkout.json, "An existing API client must keep the same Node session");
+      assert.equal(calls.filter(call => call === "checkout-create").length, creations);
       const raw = eventFor(actor, checkout.json.id);
       if (index === 0) {
         assert.equal((await webhook(raw, { signed: null, status: 400 })).text, "Missing signature");
@@ -376,7 +387,8 @@ if (!internal) {
       await ownSubscription(actor, actor.plan);
       assert.deepEqual((await webhook(raw)).json, { received: true, duplicate: true });
       await ownSubscription(actor, actor.plan);
-      const portal = await billing(actor, "portal", { browser });
+      const portal = await billing(actor, "portal", { browser, ...(index === 0 ? { body: {} } : {}) });
+      assert.equal(portal.json.billingJourney, "qmaps-account-v1");
       assert.equal(portal.json.url, `https://billing.stripe.invalid/${actor.customer}`);
       assert.equal((await billing(actor, "checkout", { browser, status: 409 })).json.error, "subscription_exists");
     }

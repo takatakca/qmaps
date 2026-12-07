@@ -22,6 +22,10 @@ Les opérations utilisateur acceptent le contexte `?account={id}` de l’API exi
 
 Après vérification du catalogue privé et du profil propriétaire, le panneau de facturation apparaît dans `/compte?onglet=commerces&fiche={id}&mode=gestion`. Il relit la projection de 021 avant de proposer une commande. Checkout et le portail ne démarrent qu’après un clic explicite, avec la fiche dans le chemin et `?account={id}`. Le client vérifie la session QMAPS avant et après la réponse, ignore toute réponse tardive après changement de compte, de fiche ou déconnexion, puis ne navigue que vers l’hôte Stripe correspondant à l’opération.
 
+Le web et l’API peuvent être publiés séparément. La lecture privée d’abonnement annonce `billingJourney: "qmaps-account-v1"` seulement dans le code serveur qui applique ces retours. Sans cette valeur exacte, le panneau conserve le statut lisible et masque Checkout/portail. Ce contrat ne dépend d’aucune variable d’environnement et ne signifie pas que Stripe est configuré.
+
+Le nouveau consommateur envoie aussi `billingJourney: "qmaps-account-v1"` dans chaque POST. L’API actuelle le valide puis le retire avant le cœur; elle l’accepte de manière facultative pour préserver les clients API existants, mais refuse toute valeur différente. Une ancienne API dont le JSON est limité à `plan` ou `{}` refuse ce marqueur avant toute création fournisseur : aucun repli automatique sans marqueur n’est effectué. Le client vérifie enfin le même contrat dans la réponse Checkout/portail avant navigation, ce qui protège aussi contre une réponse de réplique incompatible.
+
 Le serveur choisit le contrat de retour; le navigateur ne fournit aucune URL. Les deux adaptateurs restent distincts :
 
 | Opération | Node, contrat `qmaps-account-v1` | Edge, contrat Classic conservé |

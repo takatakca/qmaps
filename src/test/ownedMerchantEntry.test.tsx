@@ -338,7 +338,7 @@ describe("entry to the owned merchant catalogue", () => {
     const normal = apiMock([], owns ? [ownedPlace] : []);
     const billingRead = "/api/v1/browser/places/" + placeId + "/billing/subscription?account=qa-owner";
     const fetchOwned = vi.fn(async (input: string, options?: RequestInit) => input === billingRead
-      ? Response.json({ placeId, subscription: null }) : normal(input, options));
+      ? Response.json({ placeId, subscription: null, billingJourney: "qmaps-account-v1" }) : normal(input, options));
     vi.stubGlobal("fetch", fetchOwned);
     await open(ownedListingManageUrl(placeId) + "&facturation=success");
     if (owns) {

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { OWNED_BILLING_JOURNEY } from "@/lib/ownedBilling";
 
 export type OwnedSubscription = {
   plan: string;
@@ -67,11 +68,15 @@ export default function OwnedSubscriptionStatus({ place, viewer, children }: {
   children?: (subscription: OwnedSubscription | null, refresh: () => void) => ReactNode;
 }) {
   const result = useQuery({
-    queryKey: ["qmaps-owned-subscription", viewer, place] as const,
+    queryKey: ["qmaps-owned-subscription", viewer, place, "journey-v1"] as const,
     queryFn: async ({ signal }) => {
       const endpoint = "places/" + encodeURIComponent(place) +
         "/billing/subscription?" + new URLSearchParams({ account: viewer });
-      return verifiedSubscription(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+      const receipt = await ownedApi<unknown>(endpoint, "GET", undefined, signal);
+      const subscription = verifiedSubscription(receipt, place);
+      const billingJourney = receipt && typeof receipt === "object" && "billingJourney" in receipt &&
+        receipt.billingJourney === OWNED_BILLING_JOURNEY ? OWNED_BILLING_JOURNEY : null;
+      return { subscription, billingJourney };
     },
     retry: false,
     staleTime: 0,
@@ -79,6 +84,7 @@ export default function OwnedSubscriptionStatus({ place, viewer, children }: {
     refetchOnMount: "always",
   });
   const error = result.error;
+  const subscription = result.data?.subscription;
   const retryable = !(error instanceof QmapsRequestError) ||
     error.status === 404 || error.status === 408 || error.status === 429 || error.status >= 500;
 
@@ -91,22 +97,27 @@ export default function OwnedSubscriptionStatus({ place, viewer, children }: {
           Réessayer de vérifier
         </Button>}
       </div> :
-      result.data === null ? <p>Aucun abonnement enregistré pour cette fiche.</p> :
+      subscription === null ? <p>Aucun abonnement enregistré pour cette fiche.</p> :
       <dl className="grid gap-2 text-sm sm:grid-cols-2">
-        <div><dt className="font-medium">Forfait</dt><dd>{result.data.plan}</dd></div>
-        <div><dt className="font-medium">Statut enregistré</dt><dd>{result.data.status}</dd></div>
-        {result.data.currentPeriodStart && <div>
+        <div><dt className="font-medium">Forfait</dt><dd>{subscription.plan}</dd></div>
+        <div><dt className="font-medium">Statut enregistré</dt><dd>{subscription.status}</dd></div>
+        {subscription.currentPeriodStart && <div>
           <dt className="font-medium">Début de période</dt>
-          <dd>{periodDate(result.data.currentPeriodStart)}</dd>
+          <dd>{periodDate(subscription.currentPeriodStart)}</dd>
         </div>}
-        {result.data.currentPeriodEnd && <div>
+        {subscription.currentPeriodEnd && <div>
           <dt className="font-medium">Fin de période</dt>
-          <dd>{periodDate(result.data.currentPeriodEnd)}</dd>
+          <dd>{periodDate(subscription.currentPeriodEnd)}</dd>
         </div>}
-        {result.data.cancelAtPeriodEnd && <p className="sm:col-span-2">
+        {subscription.cancelAtPeriodEnd && <p className="sm:col-span-2">
           Annulation à la fin de la période indiquée dans le dossier.
         </p>}
       </dl>}
-    {result.isSuccess && !result.isFetching && children?.(result.data, () => { void result.refetch(); })}
+    {result.isSuccess && !result.isFetching && children && (result.data.billingJourney === OWNED_BILLING_JOURNEY
+      ? children(result.data.subscription, () => { void result.refetch(); })
+      : <div className="space-y-2 border-t pt-3">
+        <p role="status">La gestion de la facturation Stripe n’est pas disponible pour le moment.</p>
+        <Button type="button" variant="outline" onClick={() => void result.refetch()}>Actualiser le statut</Button>
+      </div>)}
   </section>;
 }

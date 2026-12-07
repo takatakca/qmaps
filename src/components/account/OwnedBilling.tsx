@@ -5,7 +5,7 @@ import OwnedSubscriptionStatus, { type OwnedSubscription } from "@/components/ac
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedListingManageUrl } from "@/lib/ownedRoutes";
-import { billingSessionRejected, openStripeBilling, ownedBillingEndpoint, ownedBillingError,
+import { OWNED_BILLING_JOURNEY, billingSessionRejected, openStripeBilling, ownedBillingEndpoint, ownedBillingError,
   ownedBillingReturn, verifiedStripeSessionUrl, type OwnedBillingOperation, type OwnedBillingPlan } from "@/lib/ownedBilling";
 
 function BillingControls({ place, viewer, subscription, refresh }: {
@@ -36,7 +36,7 @@ function BillingControls({ place, viewer, subscription, refresh }: {
       if (!isCurrent()) return;
       if (before !== viewer) throw new QmapsRequestError(409, "session_changed");
       const receipt = await ownedApi<unknown>(ownedBillingEndpoint(place, viewer, operation), "POST",
-        operation === "checkout" ? { plan } : {}, request.signal);
+        { ...(operation === "checkout" ? { plan } : {}), billingJourney: OWNED_BILLING_JOURNEY }, request.signal);
       if (!isCurrent()) return;
       const url = verifiedStripeSessionUrl(receipt, operation);
       // A same-origin cookie may have changed while Stripe was responding.

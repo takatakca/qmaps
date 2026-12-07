@@ -6,6 +6,8 @@ import { createStripeBillingHandlers } from "../supabase/functions/_shared/strip
 
 const placeRoute = /^\/v1\/places\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\/billing\/(checkout|portal)$/i;
 const webhookPath = "/v1/billing/stripe/webhook";
+// A code-level contract shared by the private capability read and Stripe routes.
+export const QMAPS_BILLING_JOURNEY = "qmaps-account-v1";
 const cookieName = "__Host-qmaps_session=";
 
 async function bytes(req, limit) {
@@ -90,14 +92,20 @@ export function createStripeBillingRouter({
         let input;
         try { input = JSON.parse(payload.toString("utf8")); }
         catch { throw new ApiError(400, "JSON invalide"); }
-        const fields = operation === "checkout" ? ["plan"] : [];
+        const fields = operation === "checkout" ? ["plan", "billingJourney"] : ["billingJourney"];
         if (!input || typeof input !== "object" || Array.isArray(input) ||
             Object.keys(input).some(key => !fields.includes(key)))
           throw new ApiError(400, "Facturation invalide");
-        payload = Buffer.from(JSON.stringify({ ...input, business_id: place[1].toLowerCase() }));
+        if (Object.prototype.hasOwnProperty.call(input, "billingJourney") &&
+            input.billingJourney !== QMAPS_BILLING_JOURNEY)
+          throw new ApiError(400, "Contrat de facturation non pris en charge");
+        // New browser clients send this marker so an older strict router refuses
+        // before provider work. Keep it out of the shared business input.
+        const businessInput = operation === "checkout" ? { plan: input.plan } : {};
+        payload = Buffer.from(JSON.stringify({ ...businessInput, business_id: place[1].toLowerCase() }));
       }
       const handlers = createStripeBillingHandlers({ getEnv, createStripe, authenticate, store,
-        returnJourney: "qmaps-account-v1",
+        returnJourney: QMAPS_BILLING_JOURNEY,
         logger: {
           error: () => console.error("QMAPS Stripe operation failed"),
           warn: () => console.warn("QMAPS Stripe event ignored"),

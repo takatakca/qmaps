@@ -21,6 +21,7 @@ const ownerB = "b1000000-0000-4000-8000-000000000002";
 const checkout = "https://checkout.stripe.com/c/pay/cs_test_local#local_fragment";
 const portal = "https://billing.stripe.com/p/session/local_fixture";
 const apiPrefix = "/api/v1/browser/";
+const billingJourney = "qmaps-account-v1";
 const subscription = { plan: "pro", status: "active", currentPeriodStart: null, currentPeriodEnd: null, cancelAtPeriodEnd: false };
 const redirect = vi.mocked(openStripeBilling);
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
@@ -51,8 +52,8 @@ async function ready() { await vi.waitFor(() => expect(button("Continuer vers St
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   identity = ownerA;
-  read = vi.fn(async (id: string) => Response.json({ placeId: id, subscription: null }));
-  post = vi.fn(async () => Response.json({ url: checkout }));
+  read = vi.fn(async (id: string) => Response.json({ placeId: id, subscription: null, billingJourney }));
+  post = vi.fn(async () => Response.json({ url: checkout, billingJourney }));
   account = vi.fn(async () => identity ? Response.json({ id: identity, handle: "fixture", roles: ["user"] })
     : Response.json({ error: "Session expirée" }, { status: 401 }));
   fetchOwned = vi.fn(async (input: string, options?: RequestInit) => {
@@ -91,16 +92,63 @@ describe("independent owner billing journey", () => {
     expect(post).toHaveBeenCalledExactlyOnceWith(
       `${apiPrefix}places/${placeA}/billing/checkout?account=${ownerA}`,
       expect.objectContaining({ method: "POST", credentials: "same-origin", cache: "no-store",
-        body: JSON.stringify({ plan: "pro" }), signal: expect.any(AbortSignal) }),
+        body: JSON.stringify({ plan: "pro", billingJourney }), signal: expect.any(AbortSignal) }),
     );
     expect(account).toHaveBeenCalledTimes(2);
     expect(redirect).toHaveBeenCalledExactlyOnceWith(checkout);
     expect(host.textContent).not.toContain("cs_test_local");
   });
 
+  it.each([undefined, null, "classic", "qmaps-account-v2", true])("keeps the recorded subscription readable without an exact server billing capability (%s)", async capability => {
+    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription, billingJourney: capability }));
+    await mount(ownerA, placeA, ownedListingManageUrl(placeA) + "&facturation=success");
+    await vi.waitFor(() => expect(host).toHaveTextContent("active"));
+    expect(host).toHaveTextContent("pro");
+    expect(button("Continuer vers Stripe")).toBeUndefined();
+    expect(button("Gérer l’abonnement dans Stripe")).toBeUndefined();
+    expect(button("Actualiser le statut")).toBeEnabled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("enables billing only after a fresh read confirms the new API contract", async () => {
+    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription: null }));
+    await mount();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucun abonnement enregistré"));
+    expect(button("Continuer vers Stripe")).toBeUndefined();
+    await click("Actualiser le statut");
+    await ready();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("makes an older strict API refuse before provider work and never retries without the marker", async () => {
+    let providerSessions = 0;
+    post.mockImplementationOnce(async (_input: string, options: RequestInit) => {
+      const body = JSON.parse(options.body as string);
+      // The deployed 8e6 router accepts only plan for Checkout.
+      if (Object.keys(body).some(key => key !== "plan"))
+        return Response.json({ error: "Facturation invalide" }, { status: 400 });
+      providerSessions++;
+      return Response.json({ url: checkout });
+    });
+    await mount(); await ready(); await click("Continuer vers Stripe");
+    expect(providerSessions).toBe(0);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ plan: "starter", billingJourney });
+    expect(redirect).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
+  });
+
+  it.each([undefined, "classic", "qmaps-account-v2"])("refuses a Checkout reply from an unconfirmed return contract (%s)", async capability => {
+    post.mockResolvedValueOnce(Response.json({ url: checkout, billingJourney: capability }));
+    await mount(); await ready(); await click("Continuer vers Stripe");
+    expect(redirect).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it("offers portal management for an existing subscription without starting another Checkout", async () => {
-    read.mockResolvedValue(Response.json({ placeId: placeA, subscription }));
-    post.mockResolvedValueOnce(Response.json({ url: portal }));
+    read.mockResolvedValue(Response.json({ placeId: placeA, subscription, billingJourney }));
+    post.mockResolvedValueOnce(Response.json({ url: portal, billingJourney }));
     await mount();
     await vi.waitFor(() => expect(button("Gérer l’abonnement dans Stripe")).toBeEnabled());
     expect(button("Continuer vers Stripe")).toBeUndefined();
@@ -108,7 +156,7 @@ describe("independent owner billing journey", () => {
     await click("Gérer l’abonnement dans Stripe");
     expect(post).toHaveBeenCalledExactlyOnceWith(
       `${apiPrefix}places/${placeA}/billing/portal?account=${ownerA}`,
-      expect.objectContaining({ body: "{}", credentials: "same-origin" }),
+      expect.objectContaining({ body: JSON.stringify({ billingJourney }), credentials: "same-origin" }),
     );
     expect(redirect).toHaveBeenCalledExactlyOnceWith(portal);
   });
@@ -144,7 +192,7 @@ describe("independent owner billing journey", () => {
     const response = deferred<Response>(); post.mockReturnValueOnce(response.promise);
     await mount(); await ready(); await click("Continuer vers Stripe");
     identity = next;
-    await act(async () => response.resolve(Response.json({ url: checkout })));
+    await act(async () => response.resolve(Response.json({ url: checkout, billingJourney })));
     expect(redirect).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toHaveTextContent("connexion a changé");
     expect(post).toHaveBeenCalledTimes(1);
@@ -161,7 +209,7 @@ describe("independent owner billing journey", () => {
       await ready();
     }
     expect(signal.aborted).toBe(true);
-    await act(async () => response.resolve(Response.json({ url: checkout })));
+    await act(async () => response.resolve(Response.json({ url: checkout, billingJourney })));
     expect(redirect).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(post).toHaveBeenCalledTimes(1);
@@ -199,7 +247,7 @@ describe("independent owner billing journey", () => {
 
   it("rereads the actual subscription after return without replaying a payment operation", async () => {
     await mount(ownerA, placeA, ownedListingManageUrl(placeA) + "&facturation=cancel"); await ready();
-    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription }));
+    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription, billingJourney }));
     await click("Actualiser le statut");
     await vi.waitFor(() => expect(host).toHaveTextContent("active"));
     expect(post).not.toHaveBeenCalled();
@@ -207,7 +255,7 @@ describe("independent owner billing journey", () => {
   });
 
   it("refuses an untrusted response URL without displaying it or navigating", async () => {
-    post.mockResolvedValueOnce(Response.json({ url: "https://checkout.stripe.com.attacker.invalid/private" }));
+    post.mockResolvedValueOnce(Response.json({ url: "https://checkout.stripe.com.attacker.invalid/private", billingJourney }));
     await mount(); await ready(); await click("Continuer vers Stripe");
     expect(redirect).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
@@ -229,10 +277,10 @@ describe("return and provider navigation boundaries", () => {
     "https://user@checkout.stripe.com/c/pay/local", "https://checkout.stripe.com:8443/c/pay/local",
     "https://checkout.stripe.com/redirect", "javascript:alert(1)", "//checkout.stripe.com/c/pay/local",
   ])("refuses an unsafe Checkout destination %#", url => {
-    expect(() => verifiedStripeSessionUrl({ url }, "checkout")).toThrow();
+    expect(() => verifiedStripeSessionUrl({ url, billingJourney }, "checkout")).toThrow();
   });
   it("cannot substitute a Checkout response for a portal destination", () => {
-    expect(() => verifiedStripeSessionUrl({ url: checkout }, "portal")).toThrow();
-    expect(verifiedStripeSessionUrl({ url: portal }, "portal")).toBe(portal);
+    expect(() => verifiedStripeSessionUrl({ url: checkout, billingJourney }, "portal")).toThrow();
+    expect(verifiedStripeSessionUrl({ url: portal, billingJourney }, "portal")).toBe(portal);
   });
 });
