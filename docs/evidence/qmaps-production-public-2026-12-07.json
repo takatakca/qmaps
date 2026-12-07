@@ -1,0 +1,1499 @@
+{
+  "schemaVersion": 1,
+  "project": "takatakca/qmaps",
+  "date": "2026-12-07",
+  "timezone": "America/Toronto",
+  "method": {
+    "transport": "Firecrawl scrape",
+    "maxAge": 0,
+    "authentication": "anonymous",
+    "businessMutations": 0,
+    "providerTransactions": 0,
+    "headerVerification": "Response Cache-Control/Allow headers not available from this transport; full 48-assertion CLI gate was not executed."
+  },
+  "codeRevision": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396",
+  "initialReleaseAndHealth": {
+    "observedBeforeUtc": "2026-12-07T18:56:25Z",
+    "receipts": [
+      {
+        "url": "https://api.qmaps.ca/v1/release",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "component": "api",
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251dd-0712-71b8-9fc9-9b6944c1d8ac",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://api.qmaps.ca/v1/health",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "database": "PostgreSQL",
+          "version": 1
+        },
+        "scrapeId": "01a251dd-0799-7339-a80f-80af99b21892",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://qmaps.ca/qmaps-release.json",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251dd-06bc-705b-8cb1-7931be681759",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://www.qmaps.ca/qmaps-release.json",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251dd-435a-749a-8815-06f24ac2085a",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://qmaps.takatak.ca/qmaps-release.json",
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251dd-4356-74db-a1be-7bcc775ae2fc",
+        "requestMaxAge": 0
+      }
+    ]
+  },
+  "protectedRoutes": {
+    "started": "2026-12-07 18:57:12 UTC",
+    "finished": "2026-12-07 18:57:21 UTC",
+    "syntheticUuid": "00000000-0000-4000-8000-000000000000",
+    "expectation": "401 application/json exact {error: Connexion requise}",
+    "passed": 20,
+    "receipts": [
+      {
+        "url": "https://qmaps.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/claim",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251dd-ffff-7488-a4dd-65e1813d9a61",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://qmaps.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/profile",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251dd-ff7f-7559-bbca-dca70d89f782",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://qmaps.ca/api/v1/browser/console/claims",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251dd-ffc6-710a-95a5-0c16acfb2ee0",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://qmaps.ca/api/v1/browser/me/claims",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251dd-ffca-7538-b45b-72858971e323",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://qmaps.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/billing/subscription",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251dd-ff80-72dc-831b-7760928ee524",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://www.qmaps.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/claim",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-0744-7002-9652-3158d1dbb4dc",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://www.qmaps.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/profile",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-0725-73fc-8b28-f4c58b7030e5",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://www.qmaps.ca/api/v1/browser/console/claims",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-06a4-710e-a310-fe3b2768d736",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://www.qmaps.ca/api/v1/browser/me/claims",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-073f-7214-ac06-7c09d88bb727",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://www.qmaps.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/billing/subscription",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-069d-7197-92f6-3055a872ea73",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://qmaps.takatak.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/claim",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-0e64-747a-9024-61f1ef116123",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://qmaps.takatak.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/profile",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-0e85-7283-97c6-0d5b710b693e",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://qmaps.takatak.ca/api/v1/browser/console/claims",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-0edd-7481-93c9-e406a7345579",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://qmaps.takatak.ca/api/v1/browser/me/claims",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-0e7b-770d-9324-af6214d70264",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://qmaps.takatak.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/billing/subscription",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-0eaf-707e-a55a-e8985591c24e",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://api.qmaps.ca/v1/places/00000000-0000-4000-8000-000000000000/claim",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-18c4-773a-b33a-df4a8c7b6001",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://api.qmaps.ca/v1/places/00000000-0000-4000-8000-000000000000/profile",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-1893-75e6-abf5-07a01d763631",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://api.qmaps.ca/v1/console/claims",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-1888-77bb-97f6-6178f89d8baa",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://api.qmaps.ca/v1/me/claims",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-1877-779f-87c9-b40bc54d0634",
+        "requestMaxAge": 0,
+        "pass": true
+      },
+      {
+        "url": "https://api.qmaps.ca/v1/places/00000000-0000-4000-8000-000000000000/billing/subscription",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-186b-77ed-a3a8-499b1fbaa4ca",
+        "requestMaxAge": 0,
+        "pass": true
+      }
+    ]
+  },
+  "publicBasics": {
+    "started": "2026-12-07 18:58:18 UTC",
+    "finished": "2026-12-07 18:58:30 UTC",
+    "receipts": [
+      {
+        "kind": "release",
+        "url": "https://qmaps.ca/api/v1/release",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "component": "api",
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251de-fff8-738b-bae6-f26e4eb6a1bf",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "health",
+        "url": "https://qmaps.ca/api/v1/health",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "database": "PostgreSQL",
+          "version": 1
+        },
+        "scrapeId": "01a251de-ffbd-7713-b7a2-71749250eddc",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "directory",
+        "url": "https://qmaps.ca/api/v1/browser/directory?limit=1",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "items_count": 1,
+          "next": "0000126e-ecb9-4abd-8667-c7261fd03fa7"
+        },
+        "scrapeId": "01a251de-ffba-7318-9aa8-ca5b1abdfc54",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "guest-auth",
+        "url": "https://qmaps.ca/api/v1/browser/me",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-ffed-7259-b9d5-23157307396b",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "guest-auth",
+        "url": "https://qmaps.ca/api/v1/browser/me/directory-preferences",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251de-ffbb-73d2-ba32-62ec504f1084",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "release",
+        "url": "https://www.qmaps.ca/api/v1/release",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "component": "api",
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251df-0853-76a9-950e-12263a8c5236",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "health",
+        "url": "https://www.qmaps.ca/api/v1/health",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "database": "PostgreSQL",
+          "version": 1
+        },
+        "scrapeId": "01a251df-087e-749d-9dc4-a3e13873630c",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "directory",
+        "url": "https://www.qmaps.ca/api/v1/browser/directory?limit=1",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "items_count": 1,
+          "next": "0000126e-ecb9-4abd-8667-c7261fd03fa7"
+        },
+        "scrapeId": "01a251df-0900-735f-a50c-8f664f32d713",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "guest-auth",
+        "url": "https://www.qmaps.ca/api/v1/browser/me",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251df-0878-773f-a5dd-f130fc02de7c",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "guest-auth",
+        "url": "https://www.qmaps.ca/api/v1/browser/me/directory-preferences",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251df-086f-7035-a101-bf57d270b16d",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "release",
+        "url": "https://qmaps.takatak.ca/api/v1/release",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "component": "api",
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251df-2726-7170-8d93-33471c1ce99f",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "health",
+        "url": "https://qmaps.takatak.ca/api/v1/health",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "database": "PostgreSQL",
+          "version": 1
+        },
+        "scrapeId": "01a251df-2788-760a-817f-dcb224f8f599",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "directory",
+        "url": "https://qmaps.takatak.ca/api/v1/browser/directory?limit=1",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "items_count": 1,
+          "next": "0000126e-ecb9-4abd-8667-c7261fd03fa7"
+        },
+        "scrapeId": "01a251df-2744-7689-abbc-76240a671b91",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "guest-auth",
+        "url": "https://qmaps.takatak.ca/api/v1/browser/me",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251df-2748-7669-b075-28c660796a47",
+        "requestMaxAge": 0
+      },
+      {
+        "kind": "guest-auth",
+        "url": "https://qmaps.takatak.ca/api/v1/browser/me/directory-preferences",
+        "status": 401,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Connexion requise"
+        },
+        "scrapeId": "01a251df-2723-746a-bef6-87b22a84469f",
+        "requestMaxAge": 0
+      }
+    ]
+  },
+  "nodeStripeRoutePresence": {
+    "started": "2026-12-07 18:58:47 UTC",
+    "finished": "2026-12-07 18:58:49 UTC",
+    "expectation": "GET rejected 405; no POST or provider call",
+    "receipts": [
+      {
+        "url": "https://api.qmaps.ca/v1/places/00000000-0000-4000-8000-000000000000/billing/checkout",
+        "status": 405,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Méthode non autorisée"
+        },
+        "scrapeId": "01a251df-7043-7668-a341-2e79c6d2cebc",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://api.qmaps.ca/v1/places/00000000-0000-4000-8000-000000000000/billing/portal",
+        "status": 405,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Méthode non autorisée"
+        },
+        "scrapeId": "01a251df-7017-7485-98e5-93bb38496a6b",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://api.qmaps.ca/v1/billing/stripe/webhook",
+        "status": 405,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Méthode non autorisée"
+        },
+        "scrapeId": "01a251df-703c-727f-a988-216be109e955",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://qmaps.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/billing/checkout",
+        "status": 405,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Méthode non autorisée"
+        },
+        "scrapeId": "01a251df-7041-77e9-91af-e45a7aeded1b",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://qmaps.ca/api/v1/browser/places/00000000-0000-4000-8000-000000000000/billing/portal",
+        "status": 405,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "error": "Méthode non autorisée"
+        },
+        "scrapeId": "01a251df-703e-7449-807c-efa1a0f265b0",
+        "requestMaxAge": 0
+      }
+    ]
+  },
+  "directoryPagination": {
+    "finished": "2026-12-07 18:59:22 UTC",
+    "paths": [
+      {
+        "path": "https://qmaps.ca/api/v1/browser/directory/results",
+        "pass": true,
+        "pages": [
+          {
+            "url": "https://qmaps.ca/api/v1/browser/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "0000126e-ecb9-4abd-8667-c7261fd03fa7",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00027146-452f-49da-9058-712099c2741c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000432d9-95cf-40d7-9729-7dfe374ebbc8",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0006286d-6d24-4b27-b575-430e5d112209",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00081b2d-4a32-45ee-907b-5eb3c49abe7f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0009ee48-11aa-4417-90a0-3ae6ceda5779",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000d9371-54f3-44d7-930e-d731a742e061",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0010e908-1b36-4baa-a366-91f05a805567",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001369ee-1fdc-41c0-97b1-f2b272fd1d80",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0013f6ba-8392-4212-9c9b-a0c74f91e10b",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00185d8e-c866-41f0-8584-dda2d637e992",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00197560-933e-4755-8fec-79eb2c6445b8",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd"
+            },
+            "scrapeId": "01a251df-f0a3-759c-b264-7a7a4583a0d6",
+            "requestMaxAge": 0
+          },
+          {
+            "url": "https://qmaps.ca/api/v1/browser/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12&after=WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "001990a4-9458-4413-a394-55b7b6944030",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001a37c6-d3f5-4503-8698-3b081ca23ae9",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001aeecf-8faf-41fc-aabb-e4bf20dae01c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bad68-b3ee-4f58-8457-4bc6f0b4039f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bdd6a-bf00-42d1-b9cf-3dc62ede16e2",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cc0da-7176-4470-8f7a-fb6b3f604636",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cfa2f-344a-4c92-8242-8c422464883e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001d3b2c-0dd6-4094-8117-a334a0d801ab",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e29f3-862d-4442-a2e2-ee96bc0ae40f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e8768-d101-41ef-847e-9ca75647f332",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00209eef-2dc3-4e30-a4f7-4857c360c17e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0021dcc4-105c-4d52-bd25-9e08c7e71746",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMjFkY2M0LTEwNWMtNGQ1Mi1iZDI1LTllMDhjN2U3MTc0NiJd"
+            },
+            "scrapeId": "01a251df-f522-72ac-a2ae-234b88f71958",
+            "requestMaxAge": 0
+          }
+        ]
+      },
+      {
+        "path": "https://qmaps.ca/api/v1/directory/results",
+        "pass": true,
+        "pages": [
+          {
+            "url": "https://qmaps.ca/api/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "0000126e-ecb9-4abd-8667-c7261fd03fa7",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00027146-452f-49da-9058-712099c2741c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000432d9-95cf-40d7-9729-7dfe374ebbc8",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0006286d-6d24-4b27-b575-430e5d112209",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00081b2d-4a32-45ee-907b-5eb3c49abe7f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0009ee48-11aa-4417-90a0-3ae6ceda5779",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000d9371-54f3-44d7-930e-d731a742e061",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0010e908-1b36-4baa-a366-91f05a805567",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001369ee-1fdc-41c0-97b1-f2b272fd1d80",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0013f6ba-8392-4212-9c9b-a0c74f91e10b",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00185d8e-c866-41f0-8584-dda2d637e992",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00197560-933e-4755-8fec-79eb2c6445b8",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd"
+            },
+            "scrapeId": "01a251df-efd6-74e9-b97e-172e55fabc5e",
+            "requestMaxAge": 0
+          },
+          {
+            "url": "https://qmaps.ca/api/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12&after=WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "001990a4-9458-4413-a394-55b7b6944030",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001a37c6-d3f5-4503-8698-3b081ca23ae9",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001aeecf-8faf-41fc-aabb-e4bf20dae01c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bad68-b3ee-4f58-8457-4bc6f0b4039f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bdd6a-bf00-42d1-b9cf-3dc62ede16e2",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cc0da-7176-4470-8f7a-fb6b3f604636",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cfa2f-344a-4c92-8242-8c422464883e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001d3b2c-0dd6-4094-8117-a334a0d801ab",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e29f3-862d-4442-a2e2-ee96bc0ae40f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e8768-d101-41ef-847e-9ca75647f332",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00209eef-2dc3-4e30-a4f7-4857c360c17e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0021dcc4-105c-4d52-bd25-9e08c7e71746",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMjFkY2M0LTEwNWMtNGQ1Mi1iZDI1LTllMDhjN2U3MTc0NiJd"
+            },
+            "scrapeId": "01a251df-f508-75f1-90fb-198d0e6a22a9",
+            "requestMaxAge": 0
+          }
+        ]
+      },
+      {
+        "path": "https://www.qmaps.ca/api/v1/browser/directory/results",
+        "pass": true,
+        "pages": [
+          {
+            "url": "https://www.qmaps.ca/api/v1/browser/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "0000126e-ecb9-4abd-8667-c7261fd03fa7",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00027146-452f-49da-9058-712099c2741c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000432d9-95cf-40d7-9729-7dfe374ebbc8",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0006286d-6d24-4b27-b575-430e5d112209",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00081b2d-4a32-45ee-907b-5eb3c49abe7f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0009ee48-11aa-4417-90a0-3ae6ceda5779",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000d9371-54f3-44d7-930e-d731a742e061",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0010e908-1b36-4baa-a366-91f05a805567",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001369ee-1fdc-41c0-97b1-f2b272fd1d80",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0013f6ba-8392-4212-9c9b-a0c74f91e10b",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00185d8e-c866-41f0-8584-dda2d637e992",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00197560-933e-4755-8fec-79eb2c6445b8",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd"
+            },
+            "scrapeId": "01a251df-f03b-767e-80dd-91c041995426",
+            "requestMaxAge": 0
+          },
+          {
+            "url": "https://www.qmaps.ca/api/v1/browser/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12&after=WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "001990a4-9458-4413-a394-55b7b6944030",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001a37c6-d3f5-4503-8698-3b081ca23ae9",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001aeecf-8faf-41fc-aabb-e4bf20dae01c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bad68-b3ee-4f58-8457-4bc6f0b4039f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bdd6a-bf00-42d1-b9cf-3dc62ede16e2",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cc0da-7176-4470-8f7a-fb6b3f604636",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cfa2f-344a-4c92-8242-8c422464883e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001d3b2c-0dd6-4094-8117-a334a0d801ab",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e29f3-862d-4442-a2e2-ee96bc0ae40f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e8768-d101-41ef-847e-9ca75647f332",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00209eef-2dc3-4e30-a4f7-4857c360c17e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0021dcc4-105c-4d52-bd25-9e08c7e71746",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMjFkY2M0LTEwNWMtNGQ1Mi1iZDI1LTllMDhjN2U3MTc0NiJd"
+            },
+            "scrapeId": "01a251df-f593-7276-be18-4412019b1aeb",
+            "requestMaxAge": 0
+          }
+        ]
+      },
+      {
+        "path": "https://www.qmaps.ca/api/v1/directory/results",
+        "pass": true,
+        "pages": [
+          {
+            "url": "https://www.qmaps.ca/api/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "0000126e-ecb9-4abd-8667-c7261fd03fa7",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00027146-452f-49da-9058-712099c2741c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000432d9-95cf-40d7-9729-7dfe374ebbc8",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0006286d-6d24-4b27-b575-430e5d112209",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00081b2d-4a32-45ee-907b-5eb3c49abe7f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0009ee48-11aa-4417-90a0-3ae6ceda5779",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000d9371-54f3-44d7-930e-d731a742e061",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0010e908-1b36-4baa-a366-91f05a805567",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001369ee-1fdc-41c0-97b1-f2b272fd1d80",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0013f6ba-8392-4212-9c9b-a0c74f91e10b",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00185d8e-c866-41f0-8584-dda2d637e992",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00197560-933e-4755-8fec-79eb2c6445b8",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd"
+            },
+            "scrapeId": "01a251df-f03c-740e-9f11-8a66c102b1eb",
+            "requestMaxAge": 0
+          },
+          {
+            "url": "https://www.qmaps.ca/api/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12&after=WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "001990a4-9458-4413-a394-55b7b6944030",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001a37c6-d3f5-4503-8698-3b081ca23ae9",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001aeecf-8faf-41fc-aabb-e4bf20dae01c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bad68-b3ee-4f58-8457-4bc6f0b4039f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bdd6a-bf00-42d1-b9cf-3dc62ede16e2",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cc0da-7176-4470-8f7a-fb6b3f604636",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cfa2f-344a-4c92-8242-8c422464883e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001d3b2c-0dd6-4094-8117-a334a0d801ab",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e29f3-862d-4442-a2e2-ee96bc0ae40f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e8768-d101-41ef-847e-9ca75647f332",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00209eef-2dc3-4e30-a4f7-4857c360c17e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0021dcc4-105c-4d52-bd25-9e08c7e71746",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMjFkY2M0LTEwNWMtNGQ1Mi1iZDI1LTllMDhjN2U3MTc0NiJd"
+            },
+            "scrapeId": "01a251df-f594-728e-86e8-af92c8d394ee",
+            "requestMaxAge": 0
+          }
+        ]
+      },
+      {
+        "path": "https://qmaps.takatak.ca/api/v1/browser/directory/results",
+        "pass": true,
+        "pages": [
+          {
+            "url": "https://qmaps.takatak.ca/api/v1/browser/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "0000126e-ecb9-4abd-8667-c7261fd03fa7",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00027146-452f-49da-9058-712099c2741c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000432d9-95cf-40d7-9729-7dfe374ebbc8",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0006286d-6d24-4b27-b575-430e5d112209",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00081b2d-4a32-45ee-907b-5eb3c49abe7f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0009ee48-11aa-4417-90a0-3ae6ceda5779",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000d9371-54f3-44d7-930e-d731a742e061",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0010e908-1b36-4baa-a366-91f05a805567",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001369ee-1fdc-41c0-97b1-f2b272fd1d80",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0013f6ba-8392-4212-9c9b-a0c74f91e10b",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00185d8e-c866-41f0-8584-dda2d637e992",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00197560-933e-4755-8fec-79eb2c6445b8",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd"
+            },
+            "scrapeId": "01a251df-efd4-7679-bbd8-602c70dacf3f",
+            "requestMaxAge": 0
+          },
+          {
+            "url": "https://qmaps.takatak.ca/api/v1/browser/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12&after=WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "001990a4-9458-4413-a394-55b7b6944030",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001a37c6-d3f5-4503-8698-3b081ca23ae9",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001aeecf-8faf-41fc-aabb-e4bf20dae01c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bad68-b3ee-4f58-8457-4bc6f0b4039f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bdd6a-bf00-42d1-b9cf-3dc62ede16e2",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cc0da-7176-4470-8f7a-fb6b3f604636",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cfa2f-344a-4c92-8242-8c422464883e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001d3b2c-0dd6-4094-8117-a334a0d801ab",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e29f3-862d-4442-a2e2-ee96bc0ae40f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e8768-d101-41ef-847e-9ca75647f332",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00209eef-2dc3-4e30-a4f7-4857c360c17e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0021dcc4-105c-4d52-bd25-9e08c7e71746",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMjFkY2M0LTEwNWMtNGQ1Mi1iZDI1LTllMDhjN2U3MTc0NiJd"
+            },
+            "scrapeId": "01a251df-f527-755a-b271-9347f252fa4a",
+            "requestMaxAge": 0
+          }
+        ]
+      },
+      {
+        "path": "https://qmaps.takatak.ca/api/v1/directory/results",
+        "pass": true,
+        "pages": [
+          {
+            "url": "https://qmaps.takatak.ca/api/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "0000126e-ecb9-4abd-8667-c7261fd03fa7",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00027146-452f-49da-9058-712099c2741c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000432d9-95cf-40d7-9729-7dfe374ebbc8",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0006286d-6d24-4b27-b575-430e5d112209",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00081b2d-4a32-45ee-907b-5eb3c49abe7f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0009ee48-11aa-4417-90a0-3ae6ceda5779",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000d9371-54f3-44d7-930e-d731a742e061",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0010e908-1b36-4baa-a366-91f05a805567",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001369ee-1fdc-41c0-97b1-f2b272fd1d80",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0013f6ba-8392-4212-9c9b-a0c74f91e10b",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00185d8e-c866-41f0-8584-dda2d637e992",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00197560-933e-4755-8fec-79eb2c6445b8",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd"
+            },
+            "scrapeId": "01a251df-f03d-7340-91b1-c73f1e57a10b",
+            "requestMaxAge": 0
+          },
+          {
+            "url": "https://qmaps.takatak.ca/api/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12&after=WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "001990a4-9458-4413-a394-55b7b6944030",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001a37c6-d3f5-4503-8698-3b081ca23ae9",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001aeecf-8faf-41fc-aabb-e4bf20dae01c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bad68-b3ee-4f58-8457-4bc6f0b4039f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bdd6a-bf00-42d1-b9cf-3dc62ede16e2",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cc0da-7176-4470-8f7a-fb6b3f604636",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cfa2f-344a-4c92-8242-8c422464883e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001d3b2c-0dd6-4094-8117-a334a0d801ab",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e29f3-862d-4442-a2e2-ee96bc0ae40f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e8768-d101-41ef-847e-9ca75647f332",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00209eef-2dc3-4e30-a4f7-4857c360c17e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0021dcc4-105c-4d52-bd25-9e08c7e71746",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMjFkY2M0LTEwNWMtNGQ1Mi1iZDI1LTllMDhjN2U3MTc0NiJd"
+            },
+            "scrapeId": "01a251df-f544-7441-b0ae-5fd5335bc32a",
+            "requestMaxAge": 0
+          }
+        ]
+      },
+      {
+        "path": "https://api.qmaps.ca/v1/directory/results",
+        "pass": true,
+        "pages": [
+          {
+            "url": "https://api.qmaps.ca/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "0000126e-ecb9-4abd-8667-c7261fd03fa7",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00027146-452f-49da-9058-712099c2741c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000432d9-95cf-40d7-9729-7dfe374ebbc8",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0006286d-6d24-4b27-b575-430e5d112209",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00081b2d-4a32-45ee-907b-5eb3c49abe7f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0009ee48-11aa-4417-90a0-3ae6ceda5779",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "000d9371-54f3-44d7-930e-d731a742e061",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0010e908-1b36-4baa-a366-91f05a805567",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001369ee-1fdc-41c0-97b1-f2b272fd1d80",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0013f6ba-8392-4212-9c9b-a0c74f91e10b",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00185d8e-c866-41f0-8584-dda2d637e992",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00197560-933e-4755-8fec-79eb2c6445b8",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd"
+            },
+            "scrapeId": "01a251df-f03c-7293-9d7e-da6babebe601",
+            "requestMaxAge": 0
+          },
+          {
+            "url": "https://api.qmaps.ca/v1/directory/results?city=Montr%C3%A9al&sort=recommended&limit=12&after=WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMTk3NTYwLTkzM2UtNDc1NS04ZmVjLTc5ZWIyYzY0NDViOCJd",
+            "status": 200,
+            "contentType": "application/json; charset=utf-8",
+            "body": {
+              "items": [
+                {
+                  "id": "001990a4-9458-4413-a394-55b7b6944030",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001a37c6-d3f5-4503-8698-3b081ca23ae9",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001aeecf-8faf-41fc-aabb-e4bf20dae01c",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bad68-b3ee-4f58-8457-4bc6f0b4039f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001bdd6a-bf00-42d1-b9cf-3dc62ede16e2",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cc0da-7176-4470-8f7a-fb6b3f604636",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001cfa2f-344a-4c92-8242-8c422464883e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001d3b2c-0dd6-4094-8117-a334a0d801ab",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e29f3-862d-4442-a2e2-ee96bc0ae40f",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "001e8768-d101-41ef-847e-9ca75647f332",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "00209eef-2dc3-4e30-a4f7-4857c360c17e",
+                  "city": "Montréal"
+                },
+                {
+                  "id": "0021dcc4-105c-4d52-bd25-9e08c7e71746",
+                  "city": "Montréal"
+                }
+              ],
+              "next": "WzEsImFhYmJkZGJmNDJmN2U1ZTVlNjFhYjUzM2NmZDlkZTZmNGU3NTBiZmIyODg2OTQyMGUxNDY2OTU4MTAzNDEwYzMiLDAsIjAwMjFkY2M0LTEwNWMtNGQ1Mi1iZDI1LTllMDhjN2U3MTc0NiJd"
+            },
+            "scrapeId": "01a251df-f529-7047-9c82-28bc922d96e7",
+            "requestMaxAge": 0
+          }
+        ]
+      }
+    ]
+  },
+  "releaseAfter": {
+    "started": "2026-12-07 19:01:04 UTC",
+    "finished": "2026-12-07 19:01:06 UTC",
+    "receipts": [
+      {
+        "url": "https://qmaps.ca/api/v1/release",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "component": "api",
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251e1-88df-715c-a0cd-a6be2de1f3b0",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://www.qmaps.ca/api/v1/release",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "component": "api",
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251e1-8908-712d-b773-fc61df438833",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://qmaps.takatak.ca/api/v1/release",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "component": "api",
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251e1-88e2-77bd-a3d3-76d3ee393b48",
+        "requestMaxAge": 0
+      },
+      {
+        "url": "https://api.qmaps.ca/v1/release",
+        "status": 200,
+        "contentType": "application/json; charset=utf-8",
+        "body": {
+          "service": "QMAPS",
+          "component": "api",
+          "sha": "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
+        },
+        "scrapeId": "01a251e1-8917-7028-8f6f-8f8e782b071b",
+        "requestMaxAge": 0
+      }
+    ]
+  },
+  "limitations": [
+    "No operator session established; no deployment or SQL application performed by this turn.",
+    "Physical migration ledger, backup/restore and actual deployment chronology not inspected.",
+    "No authenticated owner or administrator reads executed in this observation.",
+    "No real Stripe Checkout, signed provider event, durable Stripe receipt or subscription transition.",
+    "No zero-Supabase acceptance, signed native acceptance or store distribution acceptance."
+  ],
+  "notes": {
+    "github": "https://github.com/takatakca/qmaps/issues/17#issuecomment-7492880187",
+    "drive": "https://docs.google.com/document/d/13oYdHkyD5SGCQ_M0JkZ1xBV6ZNQFxZhSZR5vADbC1r0"
+  },
+  "signature": "Taktak @ ChatGPT"
+}
