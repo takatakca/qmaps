@@ -4,6 +4,7 @@ import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-r
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
 import { verifyDirectoryPreferencesVisibility } from "./directory-preferences-visibility-live.mjs";
 import { verifyLegacyProfileDescription } from "./legacy-profile-description-live.mjs";
+import { verifyOwnedPlaceContact } from "./owned-place-contact-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
@@ -93,6 +94,14 @@ try {
       "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `value=${description ?? ""}`,
       "-v", `has_value=${description !== null}`, "-f", "-",
     ], `UPDATE public.businesses SET description=CASE WHEN :'has_value'::boolean THEN :'value' ELSE NULL END
+        WHERE id=:'fixture_id'::uuid;`),
+  });
+  await verifyOwnedPlaceContact({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    seedContact: (phone, website) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`,
+      "-v", `phone=${phone}`, "-v", `website=${website}`, "-f", "-",
+    ], `UPDATE public.businesses SET phone=:'phone', website=:'website'
         WHERE id=:'fixture_id'::uuid;`),
   });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);

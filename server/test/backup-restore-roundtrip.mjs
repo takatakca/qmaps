@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
+
+// The registry must list exactly the numbered upgrades shipped with this
+// revision, in filename order — computed here so CI fails when they diverge.
+const upgradeFiles = readdirSync(new URL("../db/upgrades/", import.meta.url))
+  .filter(name => /^[0-9]{3}-[a-z0-9.-]+\.sql$/.test(name)).sort();
+const upgradeFingerprint = createHash("md5").update(upgradeFiles.join("\n")).digest("hex");
+assert.ok(upgradeFiles.length > 0, "Les migrations numérotées du dépôt sont introuvables.");
 
 const [apiContainer, dbContainer, archive, ...extra] = process.argv.slice(2);
 assert.ok(extra.length === 0 && /^\/var\/backups\/qmaps\/qmaps-\d{8}T\d{6}Z-\d+\.dump$/.test(archive ?? ""),
@@ -36,7 +43,9 @@ function restore(copy, name) {
 }
 
 function complete(result) {
-  return result.publicPosts === 1 && result.clientRows === 1 && result.visitedAndRemoved === 1 &&
+  return result.migrationRows === upgradeFiles.length &&
+    result.migrationFingerprint === upgradeFingerprint &&
+    result.publicPosts === 1 && result.clientRows === 1 && result.visitedAndRemoved === 1 &&
     result.observerRows === 0 && result.privateAccountsProtected === true &&
     [result.ownershipFingerprint, result.postFingerprint, result.preferenceFingerprint]
       .every(value => typeof value === "string" && /^[a-f0-9]{32}$/.test(value));

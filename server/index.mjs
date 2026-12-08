@@ -17,6 +17,7 @@ import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimRequestId, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
+import { normalizeBusinessWebsite } from "./contact.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
@@ -721,6 +722,61 @@ async function route(req, res) {
       return reply(res, 200, first(result));
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      throw error;
+    }
+  }
+  // Section « contact » de la fiche du propriétaire. Contrat distinct du
+  // profil nom/description (conservé tel quel pour les anciens clients) :
+  // écriture de section complète avec version attendue et reçu exact.
+  const contactRoute = new RegExp("^/v1/places/(" + uuid + ")/contact$", "i").exec(path);
+  if (contactRoute && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    if (method === "GET") {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT id,phone,website FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+        [contactRoute[1], viewer],
+      ));
+      return reply(res, 200, first(result));
+    }
+    const data = await body(req, 8192);
+    const invalidContact = () => { throw new ApiError(400, "Coordonnées du commerce invalides"); };
+    if (Object.keys(data).some((key) => !["phone", "website", "expected"].includes(key)) ||
+        !Object.hasOwn(data, "phone") || !Object.hasOwn(data, "website")) invalidContact();
+    const { expected } = data;
+    if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
+        !Object.hasOwn(expected, "phone") || !Object.hasOwn(expected, "website") ||
+        Object.keys(expected).some((key) => !["phone", "website"].includes(key)) ||
+        ![expected.phone, expected.website].every((value) =>
+          value === null || (typeof value === "string" && !value.includes("\0")))) {
+      throw new ApiError(400, "Version de la fiche invalide");
+    }
+    // The guarded function preserves a verbatim legacy value the client
+    // resubmits unchanged (including NULL or text outside current limits).
+    const keepPhone = data.phone === expected.phone;
+    let phone = data.phone;
+    if (!keepPhone) {
+      if (phone !== null && typeof phone !== "string") invalidContact();
+      phone = typeof phone === "string" ? phone.trim() : null;
+      if (phone === "") phone = null;
+      if (phone !== null && (codePointLength(phone) > 40 || /\p{Cc}/u.test(phone))) invalidContact();
+    }
+    const keepWebsite = data.website === expected.website;
+    let website = data.website;
+    if (!keepWebsite) {
+      if (website !== null && typeof website !== "string") invalidContact();
+      website = typeof website === "string" ? normalizeBusinessWebsite(website) : null;
+      if (typeof data.website === "string" && data.website.trim() && website === null) invalidContact();
+    }
+    try {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT * FROM public.qmaps_edit_owned_place_contact_guarded($1,$2,$3,$4,$5)",
+        [contactRoute[1], phone, website, expected.phone, expected.website],
+      ));
+      return reply(res, 200, first(result));
+    } catch (error) {
+      if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      if (error?.code === "23514") invalidContact();
       throw error;
     }
   }

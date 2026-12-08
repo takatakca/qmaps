@@ -132,6 +132,7 @@ jobs:
           archive=$(compose exec -T qmaps-db sh /opt/qmaps/server/db/backup.sh)
           compose exec -T qmaps-db sh /opt/qmaps/server/db/verify-backup.sh "$archive"
           node server/test/backup-restore-roundtrip.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" "$archive"
+          node scripts/audit-migrations-registry.mjs --container "$(compose ps -q --no-trunc qmaps-db)"
           compose exec -T qmaps-signing qmaps-upload-key init
           compose exec -T qmaps-signing qmaps-upload-key init
           compose exec -T qmaps-signing sh -ec '

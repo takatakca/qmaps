@@ -50,9 +50,18 @@ FROM public.qmaps_directory_preferences WHERE business_id=:'preference_place'::u
 \gset
 RESET ROLE;
 
+-- The migrations registry must survive a dump/restore verbatim: same rows,
+-- same order, no silent loss. Filenames only — applied_at is compared by count.
+SELECT count(*) AS migration_rows,
+  coalesce(md5(string_agg(m.filename, E'\n' ORDER BY m.filename)), '') AS migration_fingerprint
+FROM qmaps_private.schema_migrations m
+\gset
+
 -- Emit only structural results and fingerprints of synthetic fixtures. Do not
 -- export account fields, session tokens, password hashes or archive contents.
 SELECT json_build_object(
+  'migrationRows', :'migration_rows'::int,
+  'migrationFingerprint', :'migration_fingerprint',
   'ownershipFingerprint', :'ownership_fingerprint',
   'publicPosts', :'public_posts'::int,
   'postFingerprint', :'post_fingerprint',
