@@ -37,9 +37,12 @@ async function authenticatedActor(authenticate, request) {
 }
 
 export function createStripeBillingHandlers({ getEnv, createStripe, authenticate, store,
-  now = () => Date.now(), logger = console, crypto = globalThis.crypto,
+  now = () => Date.now(), logger = console, crypto = globalThis.crypto, returnJourney = "classic",
 }) {
-  const dependencies = { getEnv, createStripe, authenticate, store, now, logger, crypto };
+  // This is an adapter decision, never a URL, body field or environment override
+  // supplied by the caller. Edge keeps its original Classic return contract.
+  if (!["classic", "qmaps-account-v1"].includes(returnJourney)) throw new Error("Unknown billing return journey");
+  const dependencies = { getEnv, createStripe, authenticate, store, now, logger, crypto, returnJourney };
   return {
     checkout: checkoutHandler(dependencies),
     portal: portalHandler(dependencies),
@@ -47,7 +50,19 @@ export function createStripeBillingHandlers({ getEnv, createStripe, authenticate
   };
 }
 
-function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logger, crypto }) {
+function returnUrls(origin, businessId, journey) {
+  if (journey === "qmaps-account-v1") {
+    const account = `${origin}/compte?${new URLSearchParams({
+      onglet: "commerces", fiche: businessId, mode: "gestion",
+    })}`;
+    return { success: account + "&facturation=success", cancel: account + "&facturation=cancel",
+      portal: account + "&facturation=portal" };
+  }
+  return { success: `${origin}/merchant/billing?checkout=success`,
+    cancel: `${origin}/merchant/billing/plans?checkout=cancel`, portal: `${origin}/merchant/billing` };
+}
+
+function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logger, crypto, returnJourney }) {
   // Phase 7B — Create Stripe Checkout Session for merchant subscriptions.
   // Returns a checkout URL for the requested plan, scoped to a business owned by the caller.
   const corsHeaders = {
@@ -78,10 +93,17 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
       }), { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
   function safeSessionContext(session, attempt) {
+      // A prior contract may only be inspected to prove expiration/terminal
+      // reconciliation. It is never returned to this journey or replayed with
+      // new parameters under its old idempotency key.
+      const journeys = attempt.outcome === "foreign_known" ? ["classic", "qmaps-account-v1"] : [returnJourney];
+      const sameReturns = journeys.some(journey => {
+          const urls = returnUrls(attempt.return_origin, attempt.business_id, journey);
+          return session.success_url === urls.success && session.cancel_url === urls.cancel;
+      });
       return session.id === attempt.session_id && session.mode === "subscription" &&
           session.expires_at === attempt.expires_at &&
-          session.success_url === `${attempt.return_origin}/merchant/billing?checkout=success` &&
-          session.cancel_url === `${attempt.return_origin}/merchant/billing/plans?checkout=cancel` &&
+          sameReturns &&
           session.client_reference_id === attempt.business_id &&
           session.metadata?.business_id === attempt.business_id &&
           session.metadata?.user_id === attempt.user_id &&
@@ -210,7 +232,11 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
               return unverifiedPrice();
           // An idempotency key is account-scoped. A changed configured key must
           // not replay a creation against a potentially different Stripe account.
-          const checkoutConfiguration = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stripeKey))), value => value.toString(16).padStart(2, "0")).join("");
+          // Preserve existing Classic fingerprints. Node's fixed return contract
+          // is a separate configuration, so old unknown attempts fail closed
+          // instead of retrying a key with different Checkout parameters.
+          const configuration = returnJourney === "classic" ? stripeKey : JSON.stringify([stripeKey, returnJourney]);
+          const checkoutConfiguration = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(configuration))), value => value.toString(16).padStart(2, "0")).join("");
           const claim = async (previous, retirement) => {
               const data = await store.claimCheckoutAttempt({
                   p_business_id: businessId, p_user_id: userId, p_plan: plan, p_price_id: priceId,
@@ -281,11 +307,12 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
                   qmaps_checkout_attempt_id: attempt.attempt_id,
                   ...(productionSandbox ? { qmaps_test_scope: "production-sandbox-v1" } : {}),
               };
+              const returns = returnUrls(attempt.return_origin, attempt.business_id, returnJourney);
               const created = await stripe.checkout.sessions.create({
                   mode: "subscription",
                   line_items: [{ price: attempt.price_id, quantity: 1 }],
-                  success_url: `${attempt.return_origin}/merchant/billing?checkout=success`,
-                  cancel_url: `${attempt.return_origin}/merchant/billing/plans?checkout=cancel`,
+                  success_url: returns.success,
+                  cancel_url: returns.cancel,
                   customer: attempt.customer_id ?? undefined,
                   client_reference_id: businessId,
                   expires_at: attempt.expires_at,
@@ -312,7 +339,9 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
               item?.price?.id !== attempt.price_id || item.quantity !== 1)
               return checkoutPending();
           await attach(attempt, session.id);
-          return new Response(JSON.stringify({ url: session.url, id: session.id }), {
+          return new Response(JSON.stringify({ url: session.url, id: session.id,
+              ...(returnJourney === "classic" ? {} : { billingJourney: returnJourney }),
+          }), {
               status: 200,
               headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
@@ -328,7 +357,7 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
 
 }
 
-function portalHandler({ getEnv, createStripe, authenticate, store, now, logger, crypto }) {
+function portalHandler({ getEnv, createStripe, authenticate, store, now, logger, crypto, returnJourney }) {
   // Phase 7B — Create Stripe Customer Portal session for merchants.
   const corsHeaders = {
       "Access-Control-Allow-Origin": "*",
@@ -419,11 +448,13 @@ function portalHandler({ getEnv, createStripe, authenticate, store, now, logger,
           }
           const portal = await stripe.billingPortal.sessions.create({
               customer,
-              return_url: `${origin}/merchant/billing`,
+              return_url: returnUrls(origin, businessId, returnJourney).portal,
           });
           if (productionSandbox && portal.livemode !== false)
               return stripeModeMismatch(corsHeaders);
-          return new Response(JSON.stringify({ url: portal.url }), {
+          return new Response(JSON.stringify({ url: portal.url,
+              ...(returnJourney === "classic" ? {} : { billingJourney: returnJourney }),
+          }), {
               status: 200,
               headers: { ...corsHeaders, "Content-Type": "application/json" },
           });

@@ -21,16 +21,16 @@ export async function verifyBillingSubscriptionReads({ localApi, owner, otherOwn
     }
 
     assert.deepEqual(await read(first.id, { member: owner }), {
-      placeId: first.id,
+      placeId: first.id, billingJourney: "qmaps-account-v1",
       subscription: { plan: "pro", status: "active", cancelAtPeriodEnd: true,
         currentPeriodStart: "2026-11-01T00:00:00.000Z", currentPeriodEnd: "2026-12-01T00:00:00.000Z" },
     });
     assert.deepEqual(await read(second.id, { member: otherOwner }), {
-      placeId: second.id,
+      placeId: second.id, billingJourney: "qmaps-account-v1",
       subscription: { plan: "starter", status: "incomplete", cancelAtPeriodEnd: false,
         currentPeriodStart: null, currentPeriodEnd: null },
     });
-    assert.deepEqual(await read(empty.id, { member: owner }), { placeId: empty.id, subscription: null });
+    assert.deepEqual(await read(empty.id, { member: owner }), { placeId: empty.id, subscription: null, billingJourney: "qmaps-account-v1" });
     assert.deepEqual(await read(transferred.id, { member: owner, status: 409 }), { error: "Facturation à vérifier pour cette fiche" });
     assert.deepEqual(await read(transferred.id, { member: otherOwner, status: 404 }), { error: "Introuvable" });
     assert.deepEqual(await read(second.id, { member: owner, status: 404 }), { error: "Introuvable" });
