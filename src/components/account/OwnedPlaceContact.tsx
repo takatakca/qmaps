@@ -1,0 +1,274 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { businessWebsite } from "@/lib/businessWebsite";
+import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+
+// Section « coordonnées » (téléphone, site web) de la fiche du propriétaire.
+// Reprend les mécanismes d'OwnedPlaceProfile : brouillon, version attendue,
+// conflit 409, reçu vérifié, relecture après réponse ambiguë et garde de
+// session. Une valeur héritée resoumise inchangée est préservée verbatim.
+export type OwnedContact = { id: string; phone: string | null; website: string | null };
+type ContactRevision = Pick<OwnedContact, "phone" | "website">;
+type ContactFields = { phone: string; website: string };
+type Draft = ContactFields & { baseline: ContactRevision };
+const revision = ({ phone, website }: OwnedContact): ContactRevision => ({ phone, website });
+const fields = (contact: ContactRevision): ContactFields => ({ phone: contact.phone ?? "", website: contact.website ?? "" });
+const sameValues = (a: ContactRevision, b: ContactRevision) => a.phone === b.phone && a.website === b.website;
+const countCharacters = (text: string) => Array.from(text).length;
+const uncertainReceipt = "Les modifications n’ont pas été confirmées. Votre brouillon est conservé.";
+const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
+  && error.message === "La fiche a changé depuis sa lecture";
+const contactSessionRejected = (error: unknown): error is QmapsRequestError => error instanceof QmapsRequestError &&
+  (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
+
+function verifiedContact(value: unknown, place: string): OwnedContact | null {
+  if (!value || typeof value !== "object" || !("id" in value) || value.id !== place
+    || !("phone" in value) || (value.phone !== null && typeof value.phone !== "string")
+    || !("website" in value) || (value.website !== null && typeof value.website !== "string")) return null;
+  return {
+    id: value.id,
+    phone: typeof value.phone === "string" ? value.phone : null,
+    website: typeof value.website === "string" ? value.website : null,
+  };
+}
+
+function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionRejected, reload, save, confirm }: {
+  contact: OwnedContact;
+  viewer: string;
+  refreshing: boolean;
+  failedRefresh: boolean;
+  sessionRejected: boolean;
+  reload: (sessionVerified?: boolean) => Promise<OwnedContact | null>;
+  save: (contact: ContactRevision, expected: ContactRevision) => Promise<OwnedContact | null>;
+  confirm: (contact: OwnedContact) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [awaitingRead, setAwaitingRead] = useState<ContactRevision | null>(null);
+  const [savedReceipt, setSavedReceipt] = useState<{ prior: OwnedContact; verified: OwnedContact } | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [accountChanged, setAccountChanged] = useState(false);
+  const sessionRead = useRef<AbortController | null>(null);
+  useEffect(() => () => sessionRead.current?.abort(), []);
+  const saving = useRef(false);
+  // The mutation receipt and clearing the draft must paint together, even
+  // if the query observer has not yet delivered the updated contact prop.
+  const shown = savedReceipt?.prior === contact ? savedReceipt.verified : contact;
+  useEffect(() => {
+    if (savedReceipt && savedReceipt.prior !== contact) {
+      setSavedReceipt(current => current === savedReceipt ? null : current);
+    }
+  }, [contact, savedReceipt]);
+  const current = fields(shown);
+  const { phone, website } = draft ?? current;
+  // Only normalize intentional edits: a field left as displayed resubmits the
+  // stored value verbatim, so the guarded write preserves inherited text.
+  const phoneChanged = phone !== current.phone;
+  const normalizedPhone = phone.trim();
+  const invalidPhone = phoneChanged && normalizedPhone !== "" &&
+    (countCharacters(normalizedPhone) > 40 || /\p{Cc}/u.test(normalizedPhone));
+  const websiteChanged = website !== current.website;
+  const normalizedWebsite = businessWebsite(website);
+  const invalidWebsite = websiteChanged && website.trim() !== "" && normalizedWebsite === null;
+  const intended: ContactRevision = {
+    phone: phoneChanged ? (normalizedPhone || null) : shown.phone,
+    website: websiteChanged ? (website.trim() === "" ? null : normalizedWebsite) : shown.website,
+  };
+  const conflict = draft !== null && !sameValues(draft.baseline, revision(shown));
+  const canSave = draft !== null && !sameValues(intended, revision(shown)) && !conflict
+    && !invalidPhone && !invalidWebsite && !busy && !refreshing && !failedRefresh && !awaitingRead
+    && !sessionRejected && !accountChanged;
+
+  function edit(next: ContactFields) {
+    setDraft(next.phone === current.phone && next.website === current.website
+      ? null : { ...next, baseline: draft?.baseline ?? revision(shown) });
+    setStatus(null);
+  }
+
+  async function run(work: () => Promise<void>) {
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    try {
+      await work();
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function saved(verified: OwnedContact) {
+    await confirm(verified);
+    setSavedReceipt({ prior: contact, verified });
+    setDraft(null);
+    setStatus({ ok: true, text: "Coordonnées enregistrées." });
+  }
+
+  async function reconcile(submitted: ContactRevision, verifiedSession?: AbortSignal) {
+    const actual = await reload(Boolean(verifiedSession));
+    if (!actual || verifiedSession?.aborted) return;
+    setAwaitingRead(null);
+    if (sameValues(revision(actual), submitted)) await saved(actual);
+    else setStatus({ ok: false, text: uncertainReceipt });
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft || !canSave) return;
+    await run(async () => {
+      setStatus(null);
+      try {
+        const receipt = await save(intended, draft.baseline);
+        if (receipt && sameValues(revision(receipt), intended)) await saved(receipt);
+        else {
+          // A lost response does not tell us whether the first PUT committed.
+          setAwaitingRead(intended);
+          await reconcile(intended);
+        }
+      } catch (error) {
+        if (revisionConflict(error)) await reload();
+        setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
+      }
+    });
+  }
+
+  function retry() {
+    void run(async () => {
+      if (awaitingRead) await reconcile(awaitingRead);
+      else await reload();
+    });
+  }
+
+  function verifySession() {
+    if (saving.current || !sessionRejected || accountChanged) return;
+    const controller = new AbortController();
+    sessionRead.current = controller;
+    void run(async () => {
+      setSessionNotice(null);
+      try {
+        const current = await currentDirectoryAccount(controller.signal);
+        if (controller.signal.aborted) return;
+        if (current === null) {
+          setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion.");
+          return;
+        }
+        if (typeof current !== "string" || !current) throw new Error("Session non confirmée");
+        if (current !== viewer) {
+          setDraft(null);
+          setAwaitingRead(null);
+          setSavedReceipt(null);
+          setStatus(null);
+          setAccountChanged(true);
+          return;
+        }
+        if (awaitingRead) await reconcile(awaitingRead, controller.signal);
+        else await reload(true);
+      } catch {
+        if (!controller.signal.aborted) setSessionNotice("Impossible de vérifier la session.");
+      } finally {
+        sessionRead.current = null;
+      }
+    });
+  }
+
+  if (accountChanged) return <p role="alert">Le compte a changé. Ouvrez de nouveau la gestion de cette fiche.</p>;
+  if (sessionRejected) return <section className="space-y-2" aria-label="Modifier mes coordonnées">
+    <p role="alert">Vérifiez votre connexion avant de relire les coordonnées.{draft && " Votre brouillon est conservé."}</p>
+    {sessionNotice && <p role="alert">{sessionNotice}</p>}
+    <Button type="button" variant="outline" disabled={busy || refreshing} onClick={verifySession}>Vérifier ma connexion</Button>
+  </section>;
+  return (
+    <form className="space-y-3 rounded-xl border p-4" onSubmit={submit}>
+      <h3 className="font-semibold">Coordonnées affichées</h3>
+      <div className="space-y-1">
+        <Label htmlFor="owned-contact-phone">Numéro de téléphone</Label>
+        <Input id="owned-contact-phone" value={phone} maxLength={2 * 40} disabled={busy || Boolean(awaitingRead)}
+          aria-invalid={invalidPhone} aria-describedby={invalidPhone ? "owned-contact-phone-error" : undefined}
+          onChange={e => edit({ phone: e.target.value, website })} />
+        {invalidPhone && <p id="owned-contact-phone-error" role="alert">Le numéro doit compter au plus 40 caractères, sans caractères de contrôle.</p>}
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="owned-contact-website">Site web</Label>
+        <Input id="owned-contact-website" value={website} maxLength={2048} disabled={busy || Boolean(awaitingRead)}
+          aria-invalid={invalidWebsite} aria-describedby={invalidWebsite ? "owned-contact-website-error" : undefined}
+          onChange={e => edit({ phone, website: e.target.value })} />
+        {invalidWebsite && <p id="owned-contact-website-error" role="alert">Entrez le domaine du commerce ou son adresse HTTP ou HTTPS.</p>}
+      </div>
+      {awaitingRead && busy ? <p role="status">Vérification de l’enregistrement…</p> : failedRefresh || awaitingRead ? <div className="space-y-2">
+        <p role="alert">Impossible de revérifier les coordonnées.{draft && " Votre brouillon est conservé."}</p>
+        <Button type="button" variant="outline" disabled={refreshing || busy} onClick={retry}>Réessayer</Button>
+      </div> : conflict && <div className="space-y-2">
+        <p role="alert">Les coordonnées ont changé pendant votre modification. Copiez votre brouillon au besoin avant de charger la version actuelle.</p>
+        <Button type="button" variant="outline" disabled={busy || refreshing} onClick={() => { setDraft(null); setStatus(null); }}>
+          Charger la version actuelle
+        </Button>
+      </div>}
+      <Button type="submit" disabled={!canSave}>Enregistrer les coordonnées</Button>
+      {status && !conflict && !failedRefresh && !awaitingRead && <p role={status.ok ? "status" : "alert"}>{status.text}</p>}
+    </form>
+  );
+}
+
+export default function OwnedPlaceContact({ place, viewer, onSave }: {
+  place: string;
+  viewer: string;
+  onSave?: (contact: OwnedContact) => void;
+}) {
+  const cache = useQueryClient();
+  const endpoint = `places/${encodeURIComponent(place)}/contact?${new URLSearchParams({ account: viewer })}`;
+  const queryKey = ["qmaps-owned-place-contact", viewer, place] as const;
+  const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
+  const result = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      // A background refetch cannot bypass the same-account session check.
+      if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
+      try {
+        const contact = verifiedContact(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+        if (!contact) throw new Error("Coordonnées non confirmées.");
+        return contact;
+      } catch (error) {
+        if (!signal.aborted && contactSessionRejected(error) && cache.getQueryData(queryKey)) {
+          blockedRead.current = { endpoint, error };
+        }
+        throw error;
+      }
+    },
+    retry: false,
+    gcTime: 0,
+  });
+  const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
+  const sessionRejected = contactSessionRejected(result.error);
+  if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
+  if (result.isPending) return <p>Chargement des coordonnées à modifier…</p>;
+  if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
+    <p role="alert">Impossible de charger le formulaire des coordonnées.</p>
+    {!denied && <Button type="button" variant="outline" disabled={result.isFetching}
+      onClick={() => void result.refetch()}>Réessayer</Button>}
+  </div>;
+  return <ContactEditor key={`${viewer}:${place}`} contact={result.data} viewer={viewer} refreshing={result.isFetching}
+    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
+      if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
+      const fresh = await result.refetch();
+      return fresh.isSuccess ? fresh.data : null;
+    }} save={async (changes, expected) => {
+      let reply: unknown;
+      try {
+        reply = await ownedApi<unknown>(endpoint, "PUT", { ...changes, expected });
+      } catch (error) {
+        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
+        return null;
+      }
+      return verifiedContact(reply, place);
+    }} confirm={async (updated) => {
+      // A GET started during the save must not replace the freshly saved values.
+      await cache.cancelQueries({ queryKey, exact: true });
+      cache.setQueryData(queryKey, updated);
+      onSave?.(updated);
+    }} />;
+}

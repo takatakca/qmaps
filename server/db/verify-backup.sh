@@ -22,7 +22,7 @@ SQL
 # recovery and audit procedure, so a source/restore difference is fatal.
 registry="SELECT filename FROM qmaps_private.schema_migrations ORDER BY filename"
 restored_registry=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$registry")
-source_registry=$(psql -X -At -v ON_ERROR_STOP=1 -c "$registry")
+source_registry=$(psql -X -At -d qmaps -v ON_ERROR_STOP=1 -c "$registry")
 if [ "$restored_registry" != "$source_registry" ]; then
   echo 'Registry mismatch between source database and restored archive' >&2
   exit 1
