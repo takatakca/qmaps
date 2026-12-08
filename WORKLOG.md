@@ -1,4 +1,4 @@
-2026-12-08 | Claude | taktak/qmaps-finalisation-20261208 → PR #301 | active | finalisation: gate live complet, parcours connectés, Stripe | prouver en production puis consigner GitHub+Drive
+2026-12-08 | Claude | taktak/qmaps-finalisation-20261208 → PR #301 | done | gate 48/48 avant/après, parcours client LIVE prouvé (inscription/écriture 204/403/401), PR #299 fusionnée a587ffa7 et web livré sur trois domaines, CI #299/#300 relancées après startup_failure | reste: lectures propriétaire/admin (coffre QA vide), clés Stripe côté serveur (503 provider_not_configured), natif #300
 
 2026-12-07 | ChatGPT (coordination Taktak) | taktak/qmaps-node-billing-journey-20261207 → PR #299 | PR #299, validation du candidat | API/web 8e6 confirmés en direct, 20 refus privés et pagination sept entrées vérifiés; récupération distante du lot Billing, garde de contrat avant fournisseur, reçus expurgés et matrice Classic conservés | valider les CI du SHA exact puis livrer selon la capacité serveur; ledger/sauvegarde, lectures propriétaire/admin, Stripe réel, parité Classic et distributions restent ouverts; aucun 100 % ni courriel de fin
 
