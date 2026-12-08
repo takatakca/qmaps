@@ -2,6 +2,8 @@
 
 Cette recette valide un abonnement marchand de test, son suivi par webhook et sa gestion dans le portail Stripe. Utiliser exclusivement un [Stripe Sandbox](https://docs.stripe.com/sandboxes) dédié à QMAPS et un environnement de préproduction isolé.
 
+**Profil de ce guide : Classic/Supabase.** Pour le parcours dans `/compte` avec session QMAPS et API Node, utiliser la [recette Node isolée](stripe-independent-api.md#recette-fournisseur-node-isolée), ses routes et ses retours. Les identités et les cibles de ces deux profils ne sont pas interchangeables.
+
 ## Confirmer les accès et le périmètre
 
 - Identifier dans le Dashboard Stripe le compte QMAPS et le Sandbox autorisé. Confirmer que les tarifs et la destination du webhook appartiennent à ce même Sandbox.

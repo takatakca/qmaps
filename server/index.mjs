@@ -17,7 +17,7 @@ import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimRequestId, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
-import { createStripeBillingRouter } from "./stripe-billing-http.mjs";
+import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
   account,
@@ -670,7 +670,7 @@ async function route(req, res) {
       currentPeriodEnd: row.current_period_end,
       cancelAtPeriodEnd: row.cancel_at_period_end,
     };
-    return reply(res, 200, { placeId: row.place_id, subscription });
+    return reply(res, 200, { placeId: row.place_id, subscription, billingJourney: QMAPS_BILLING_JOURNEY });
   }
   const profileRoute = new RegExp("^/v1/places/(" + uuid + ")/profile$", "i").exec(path);
   if (profileRoute && (method === "GET" || method === "PUT")) {

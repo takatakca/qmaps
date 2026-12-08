@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-07",
+  "project": "takatakca/foodhubca",
+  "method": "read-only SQL and fresh anonymous public retrieval; no new deployment or business mutations",
+  "skipFunction": {
+    "project": "takatak-foodhub",
+    "projectId": "uwowuktwcsxbvnfjjpwh",
+    "readOnly": true,
+    "rows": [
+      {
+        "observed_at": "2026-12-07 19:11:22.976927+00",
+        "signature": "fh_apply_skip_notice(text,text,jsonb,text,jsonb)",
+        "security_definer": false,
+        "configuration": [
+          "search_path=pg_catalog"
+        ],
+        "definition_md5": "01f0779c2d5b41b77e625e0bc010214f",
+        "body_md5": "fbf5a8ff7c4fbc543148f8461959d23d",
+        "service_role_execute": true,
+        "anon_execute": false,
+        "authenticated_execute": false
+      }
+    ],
+    "limitations": "No PostgREST RPC replay during this observation. RPC service_role 200 / anonymous 401 remains the separate historical receipt of 2026-12-06."
+  },
+  "tabletPage": {
+    "observedBeforeUtc": "2026-12-07T19:05:44Z",
+    "source": "https://foodhub.on2go.ca/tablette",
+    "status": 200,
+    "scrapeId": "01a251e5-c37b-73ae-9338-ead0ac0b9bdc",
+    "maxAge": 0,
+    "links": [
+      "https://github.com/takatakca/foodhubca/releases/download/tablet-v1.0.0/foodhub-tablet.apk",
+      "https://github.com/takatakca/foodhubca/releases"
+    ],
+    "limitations": "Page and link retrieved; APK was not installed or used to print during this turn."
+  },
+  "githubRelease": {
+    "id": 429774880,
+    "tag": "tablet-v1.0.0",
+    "draft": false,
+    "prerelease": false,
+    "publishedAt": "2026-10-31T06:57:19Z",
+    "url": "https://github.com/takatakca/foodhubca/releases/tag/tablet-v1.0.0",
+    "assets": [
+      {
+        "id": 694637346,
+        "name": "foodhub-tablet.apk",
+        "size": 1655408,
+        "digest": "sha256:8802c568e20e4e3b6edaaa7a86856d6db50cbf011a01ef0550d502fd9e1f87dc",
+        "updatedAt": "2026-10-31T06:57:19Z",
+        "url": "https://github.com/takatakca/foodhubca/releases/download/tablet-v1.0.0/foodhub-tablet.apk"
+      },
+      {
+        "id": 694637345,
+        "name": "foodhub-tablet.apk.sha256",
+        "size": 85,
+        "digest": "sha256:d616c2e49ddeb288f65842c0ce2c2dbe95ed8b45f88d5470312ff59b07cfc4ee",
+        "updatedAt": "2026-10-31T06:57:19Z",
+        "url": "https://github.com/takatakca/foodhubca/releases/download/tablet-v1.0.0/foodhub-tablet.apk.sha256"
+      }
+    ]
+  },
+  "otherCurrentReceipts": "https://github.com/takatakca/foodhubca/issues/105#issuecomment-7492948065",
+  "signature": "Taktak @ ChatGPT"
+}

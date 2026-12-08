@@ -333,6 +333,28 @@ describe("entry to the owned merchant catalogue", () => {
       .toHaveTextContent("Voir la fiche publique"));
   });
 
+  it.each([true, false])("requires actual ownership before showing independent billing after Checkout return (owner=%s)", async owns => {
+    signedIn = true;
+    const normal = apiMock([], owns ? [ownedPlace] : []);
+    const billingRead = "/api/v1/browser/places/" + placeId + "/billing/subscription?account=qa-owner";
+    const fetchOwned = vi.fn(async (input: string, options?: RequestInit) => input === billingRead
+      ? Response.json({ placeId, subscription: null, billingJourney: "qmaps-account-v1" }) : normal(input, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId) + "&facturation=success");
+    if (owns) {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Continuer vers Stripe"));
+      expect(host).toHaveTextContent("Ce retour ne confirme ni paiement ni modification");
+      const paths = fetchOwned.mock.calls.map(([path]) => path);
+      expect(paths.indexOf(billingRead)).toBeGreaterThan(paths.indexOf(ownedPlacesUrl));
+      expect(paths.indexOf(billingRead)).toBeGreaterThan(paths.indexOf(ownerProfileUrl));
+    } else {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer."));
+      expect(host).not.toHaveTextContent("Continuer vers Stripe");
+      expect(fetchOwned.mock.calls.some(([path]) => path === billingRead || path === ownerProfileUrl)).toBe(false);
+    }
+    expect(fetchOwned.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+  });
+
   it.each([401, 409])("verifies the current session before retrying an exact management link (%s)", async code => {
     signedIn = true;
     let session: string | null = "qa-owner";

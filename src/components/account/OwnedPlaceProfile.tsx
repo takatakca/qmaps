@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
-import OwnedSubscriptionStatus from "@/components/account/OwnedSubscriptionStatus";
+import OwnedBilling from "@/components/account/OwnedBilling";
 
 export type OwnedProfile = { id: string; name: string; description: string | null };
 type ProfileFields = { name: string; description: string };
@@ -273,6 +273,6 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscript
       onSave?.(updated);
     }} />
     {showSubscription && !sessionRejected && result.isSuccess &&
-      <OwnedSubscriptionStatus key={`${viewer}:${place}`} viewer={viewer} place={place} />}
+      <OwnedBilling key={`billing:${viewer}:${place}`} viewer={viewer} place={place} />}
   </>;
 }
