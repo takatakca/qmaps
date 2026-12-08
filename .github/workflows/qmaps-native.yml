@@ -167,19 +167,28 @@ jobs:
         run: |
           swiftc -swift-version 5 QMAPS/PublicPlaceRead.swift QMAPS/ListingReportSubmission.swift Tests/ListingReportSubmissionCheck.swift -o "$RUNNER_TEMP/qmaps-listing-report"
           "$RUNNER_TEMP/qmaps-listing-report"
-      - name: Compile the SwiftUI app for simulator and iPhone
+      - name: Verify iOS archive and export preflight without credentials
+        working-directory: mobile/ios
+        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
+      - name: Compile the SwiftUI simulator and archive the unsigned iPhone app
         working-directory: mobile/ios
         run: |
           xcodebuild -project QMAPS.xcodeproj -scheme QMAPS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/simulator CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/qmaps-ios.log" || { tail -100 "$RUNNER_TEMP/qmaps-ios.log"; exit 1; }
-          xcodebuild -project QMAPS.xcodeproj -scheme QMAPS -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/qmaps-iphone.log" || { tail -100 "$RUNNER_TEMP/qmaps-iphone.log"; exit 1; }
+          xcodebuild -project QMAPS.xcodeproj -scheme QMAPS -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/device -archivePath build/device/QMAPS.xcarchive CODE_SIGNING_ALLOWED=NO archive > "$RUNNER_TEMP/qmaps-iphone.log" || { tail -100 "$RUNNER_TEMP/qmaps-iphone.log"; exit 1; }
           ditto -c -k --keepParent build/simulator/Build/Products/Debug-iphonesimulator/QMAPS.app "$RUNNER_TEMP/QMAPS-simulator.zip"
-          ditto -c -k --keepParent build/device/Build/Products/Release-iphoneos/QMAPS.app "$RUNNER_TEMP/QMAPS-iPhone-unsigned.zip"
+          ditto -c -k --keepParent build/device/QMAPS.xcarchive/Products/Applications/QMAPS.app "$RUNNER_TEMP/QMAPS-iPhone-unsigned.zip"
+          python3 tools/ios_artifacts.py --archive build/device/QMAPS.xcarchive --source-sha "$GITHUB_SHA" --output "$RUNNER_TEMP/QMAPS-iOS-unsigned-archive"
       - uses: actions/upload-artifact@v4
         with:
           name: QMAPS-iOS-builds
           path: |
             ${{ runner.temp }}/QMAPS-simulator.zip
             ${{ runner.temp }}/QMAPS-iPhone-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QMAPS-iOS-unsigned-archive
+          path: ${{ runner.temp }}/QMAPS-iOS-unsigned-archive
+          if-no-files-found: error
       - name: Install and launch the iOS application
         working-directory: mobile/ios
         run: |

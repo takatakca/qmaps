@@ -1,0 +1,53 @@
+name: QMAPS manual iOS local export
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full current main SHA approved for local owner-signed IPA export
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  export:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile/ios
+    steps:
+      - name: Require the exact main commit before checkout
+        working-directory: .
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          value = os.environ["SOURCE_SHA"]
+          if not re.fullmatch(r"[0-9a-f]{40}", value) or value != os.environ["GITHUB_SHA"]:
+              raise SystemExit("Select the full current main SHA; export was not started")
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify credential-free preflight
+        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
+      - name: Archive and export locally with the existing owner identity
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          QMAPS_IOS_DISTRIBUTION_P12_B64: ${{ secrets.QMAPS_IOS_DISTRIBUTION_P12_B64 }}
+          QMAPS_IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.QMAPS_IOS_DISTRIBUTION_P12_PASSWORD }}
+          QMAPS_IOS_APP_STORE_PROFILE_B64: ${{ secrets.QMAPS_IOS_APP_STORE_PROFILE_B64 }}
+          QMAPS_IOS_TEAM_ID: ${{ vars.QMAPS_IOS_TEAM_ID }}
+          QMAPS_IOS_DISTRIBUTION_CERT_SHA256: ${{ vars.QMAPS_IOS_DISTRIBUTION_CERT_SHA256 }}
+        run: python3 tools/export_ipa.py --source-sha "$SOURCE_SHA" --output "$RUNNER_TEMP/QMAPS-iOS-owner-export"
+      - name: Keep the locally exported IPA and its bounded receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: QMAPS-iOS-owner-signed-local-export
+          path: |
+            ${{ runner.temp }}/QMAPS-iOS-owner-export/QMAPS.ipa
+            ${{ runner.temp }}/QMAPS-iOS-owner-export/receipt.json
+          if-no-files-found: error

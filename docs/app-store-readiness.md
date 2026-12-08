@@ -1,22 +1,32 @@
 # QMAPS — Native App Store Readiness
 
-_Last reviewed: 2026-12-05_
+_Last reviewed: 2026-12-07_
 
 The store candidates are the native Android and iOS applications. Android uses Kotlin, iOS uses SwiftUI, and both use the independent QMAPS API. The browser's Add to Home Screen flow is separate and does not count as a store build. The former Lovable/Bubblewrap instructions applied to the retired web-wrapper route.
 
 ## Native QA files
 
-The [native CI run on `2788fb0`](https://github.com/takatakca/qmaps/actions/runs/46789083029) passed on Android and iOS. Its mobile source tree and native workflow are identical to those in `7f3bd61`. Use these artifacts for the current native sources. For a candidate that changes those inputs, use a passing run for that candidate instead.
+The latest native run observed on 7 December at 18:58 UTC is [run #62](https://github.com/takatakca/qmaps/actions/runs/47655387613), on commit `f0ccc86698b19fd2c3ff80b899ca141cb05ce2e3`. Its mobile source tree and native workflow are unchanged in main `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`. The application version is **1.0.0, build 4**; 62 is the workflow run number.
 
-PR [#281](https://github.com/takatakca/qmaps/pull/281) added certificate verification for Android bundles. PR [#285](https://github.com/takatakca/qmaps/pull/285) added a separate Amazon release APK and made owner signing mandatory; PR [#286](https://github.com/takatakca/qmaps/pull/286) stabilized the Android search instrumentation. On [native CI run #56](https://github.com/takatakca/qmaps/actions/runs/47592208170), Android and iOS checks passed on the PR candidate. On [main native run #57](https://github.com/takatakca/qmaps/actions/runs/47592818262), the Android emulator and certificate checks passed but the production signing step failed because the QMAPS owner upload key is not configured in GitHub Actions. The iOS simulator job passed. Consequently there is **no owner-signed Android AAB/APK from this run**, and no new app-store submission or approval is demonstrated. The failed Amazon submission of November 26 used a debug-signed APK.
+The [Android job](https://github.com/takatakca/qmaps/actions/runs/47655387613/job/146100515002) built the test APK and unsigned release bundle, passed certificate-verifier checks and installed/launched the app with emulator UI checks. Production signing then failed at 13:33:17 UTC on 6 December because the existing QMAPS owner upload key is not configured. The signed-package upload was skipped. The [iOS job](https://github.com/takatakca/qmaps/actions/runs/47655387613/job/146100515181) passed its model checks, simulator and unsigned iPhone builds, and simulator install/launch. That run did **not** produce an xcarchive or a signed IPA.
 
-| Artifact | What it is | What CI proved |
-|---|---|---|
-| [QMAPS-Android-test-APK](https://github.com/takatakca/qmaps/actions/runs/46789083029/artifacts/15561900468) | Debug-signed native APK | It installed, started and ran UI checks on an emulator |
-| [QMAPS-Android-release-bundle-unsigned](https://github.com/takatakca/qmaps/actions/runs/46789083029/artifacts/15561685772) | Unsigned Android App Bundle | The release configuration compiled |
-| [QMAPS-iOS-builds](https://github.com/takatakca/qmaps/actions/runs/46789083029/artifacts/15560631936) | Simulator app and unsigned iPhone app | Both built, and the app started on the simulator |
+| Artifact from run #62 | Size | What it proves |
+|---|---:|---|
+| [QMAPS-Android-test-APK](https://github.com/takatakca/qmaps/actions/runs/47655387613/artifacts/15990133063) | 953,761 bytes | Debug APK built; the job installed and exercised it on an emulator |
+| [QMAPS-Android-release-bundle-unsigned](https://github.com/takatakca/qmaps/actions/runs/47655387613/artifacts/15990118059) | 724,513 bytes | Release configuration compiled; bundle remains unsigned |
+| [QMAPS-Android-capture](https://github.com/takatakca/qmaps/actions/runs/47655387613/artifacts/15989583682) | 154,904 bytes | Native emulator captures produced by this run |
+| [QMAPS-iOS-builds](https://github.com/takatakca/qmaps/actions/runs/47655387613/artifacts/15990156904) | 1,580,016 bytes | Simulator app and unsigned device app built; simulator launched |
 
-These GitHub Actions artifacts expire on 2027-03-02. None proves installation on a physical device, a signed store candidate or a submission. The older [RC3](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.3) and [RC4](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.4) files are historical. See the [native source and build guide](https://github.com/takatakca/qmaps/tree/main/mobile).
+At that observation all four artifacts were available, with expiration **2027-03-06T13:30:38Z**. GitHub reports the following SHA256 digests for its artifact archives, not for the individual files inside:
+
+- Android test APK artifact: `37ae4065c8e345564339fde652d941c03f926f0ed739fbc99930dc3275ac9d68`.
+- Android unsigned bundle artifact: `a1b4a893080f7de03470619087b78bf90ec0a62b56ccc012a64d0726d53c8abf`.
+- Android capture artifact: `1d10d30aaacdf02a77cdcf4b2b800fd097abd2c1d17e52c5c6be372536d9f9aa`.
+- iOS builds artifact: `bc0d693017676842ec2276e7e853a857ed85e21077fd8e9c9a49ed532830710c`.
+
+No owner-signed Android AAB/APK exists in this run. No physical-device installation, TestFlight result, store submission or approval follows from these artifacts. The older [RC3](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.3) and [RC4](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.4) releases remain historical; RC3's signed build 3 is not a current-source distribution candidate.
+
+The [5 December store note](https://github.com/takatakca/qmaps/issues/17#issuecomment-7441992839) recorded Play production as inactive and Amazon submission 45154611 still using a test APK. The earlier [Play internal-test receipt](https://github.com/takatakca/qmaps/issues/17#issuecomment-7183197808) is limited to internal testers. Store consoles were not rechecked on 7 December, so these observations do not establish their current state.
 
 ## Current blocking gate — Android distribution
 
@@ -33,11 +43,36 @@ The production workflow expects four GitHub Actions secrets: `QMAPS_UPLOAD_STORE
 - [ ] **Google Play — AAB signé.** Utiliser le AAB vérifié par `VerifyStoreBundle.java`; ne pas téléverser l'AAB non signé de CI.
 - [ ] Pour chaque boutique, vérifier séparément les appareils pris en charge, les métadonnées et la fiche. Consigner chaque soumission ou approbation uniquement après réception de la preuve officielle.
 
-## iOS distribution
+## iOS archive and local export preparation
 
-- [ ] Select the owner's Apple team and provisioning profile for the native Xcode project once the account is active.
-- [ ] Sign and archive the selected candidate, then install it on an authorized physical iPhone and record the build, OS and results. The unsigned iPhone build and simulator app are not a signed IPA.
-- [ ] Complete the App Privacy details, EN/FR listing and screenshots. Record TestFlight and App Store outcomes separately.
+The native workflow now requests an unsigned Release **archive**, retaining the existing simulator and unsigned-device ZIPs. The new `QMAPS-iOS-unsigned-archive` artifact contains an xcarchive ZIP plus a JSON receipt. Its checker compares the archive app with the checked-out project's bundle/version/build, requires a device arm64 iOS executable using Apple tools, and asks `codesign` to confirm that it is unsigned. The receipt records the checked-out source SHA, Xcode version and ZIP SHA256, with distribution, physical-device and submission flags false.
+
+The existing pull-request trigger already covers `mobile/**`; it remains unchanged. A PR runs the credential-free preflight tests and the real archive checker on macOS. Neither that CI nor an unsigned archive validates the signed export path. The first run of this change remains pending until its exact CI receipt is recorded.
+
+The separate [manual export workflow](../.github/workflows/qmaps-ios-export.yml) only accepts a dispatch from main whose full requested SHA equals the workflow's main SHA. It builds that exact checkout. It does not run on pull requests or pushes, and it has **not been dispatched as part of this preparation**.
+
+| Existing owner material or reference | GitHub setting expected by the manual workflow |
+|---|---|
+| Authorized, already-existing distribution certificate/private-key P12 | Secret `QMAPS_IOS_DISTRIBUTION_P12_B64` |
+| Password for that P12 | Secret `QMAPS_IOS_DISTRIBUTION_P12_PASSWORD` |
+| Existing App Store provisioning profile for QMAPS | Secret `QMAPS_IOS_APP_STORE_PROFILE_B64` |
+| Owner-approved Apple team | Variable `QMAPS_IOS_TEAM_ID` |
+| Owner-approved distribution certificate SHA256, 64 hex characters without separators | Variable `QMAPS_IOS_DISTRIBUTION_CERT_SHA256` |
+
+These are configuration names, not evidence that the material exists or is authorized. Do not create a new identity/profile or export a private key to complete this preparation. The owner/operator must use only already-authorized material through the established vault procedure. Missing inputs cause failure before importing a key or signing.
+
+The preflight rejects expired, wrong-team, wildcard/wrong-bundle, development, ad hoc and enterprise profiles. It matches the selected certificate to the profile and requires a valid distribution identity/private key in a temporary keychain. An App ID prefix can differ from the team ID. These decoded metadata checks are **not authentication of Apple's CMS/DER profile**; Xcode and codesign perform the actual archive, export and signature checks.
+
+The script uses manual provisioning, `app-store-connect` with destination `export`, and the chosen existing certificate/profile. It never enables automatic provisioning updates, creates a certificate, uploads to App Store Connect or submits a release. It checks the resulting app and IPA against the bundle/version, selected certificate and embedded profile. Only the IPA and bounded receipt are uploaded as a workflow artifact; no standalone profile, P12, keychain or signing log is uploaded. The IPA naturally includes its embedded distribution profile. Temporary material and the runner's keychain search list are cleaned up in the script; the GitHub-hosted runner is discarded at job end.
+
+### Remaining owner-dependent verification
+
+- [ ] Confirm the existing signing material and references through the authorized owner procedure.
+- [ ] After code review and merge, explicitly run the manual workflow for the approved current main SHA and inspect its signed-export receipt. This path has not yet been exercised with a real certificate.
+- [ ] Verify a physical iPhone through a separately authorized distribution route and record exact build, OS and results. An App Store export is not a general-purpose sideloadable IPA.
+- [ ] Complete App Privacy details, EN/FR listing and native screenshots. Record TestFlight, App Store submission and store acceptance separately.
+
+Implementation references: [Apple command-line archive/export](https://developer.apple.com/library/archive/technotes/tn2339/_index.html), [Apple provisioning-profile limitations](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles), [Xcode 16 profile location](https://developer.apple.com/documentation/xcode-release-notes/xcode-16-release-notes), and [GitHub macOS signing/cleanup guidance](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications). The selected runner's Xcode must advertise the required export method.
 
 ## Store listing and account deletion
 
