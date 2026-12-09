@@ -1,3 +1,5 @@
+2026-12-09 | Claude | taktak/qmaps-classic-categories-20261209 → issue #17 | active | parité Classic: section catégories (migr 025, remplacement atomique des associations, overlay vérifié préservé) | prouver pile jetable + CI, consigner GitHub+Drive
+
 2026-12-09 | Claude | taktak/qmaps-classic-adresse-20261209 → PR #304 | done | section adresse Classic→indépendante (migr 024, règle de repère serveur) fusionnée 2778406a, web livré sur trois domaines, gate 48/48 à 07:33; prouvé en pile jetable+CI | reste côté Matt: QA, Stripe réel, signature/boutiques, accès Coolify; sections Classic restantes: catégories, horaires, horaires spéciaux, histoire, commodités, attributs
 
 2026-12-08 | Claude | taktak/qmaps-finalisation2-20261208 → PR #302 | done | section contact Classic→indépendante (migr 023) fusionnée 2eb71b8c, registre+dump/restore prouvés en pile jetable et CI, runbook opérateur; gate 48/48 à 21:48 | reste côté Matt: QA, Stripe réel, signature/boutiques, accès Coolify
