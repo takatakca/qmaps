@@ -12,7 +12,7 @@ export const directoryCategoryProjection = `coalesce((
     FROM public.qmaps_effective_directory_categories bc JOIN public.categories c ON c.id = bc.category_id
     WHERE bc.business_id = b.id AND c.is_active
   ), '[]'::json) AS business_categories`;
-const columns = `b.id, b.name, b.city, b.address, b.description, b.phone, b.website,
+const columns = `b.id, b.name, b.city, b.address, b.region, b.postal_code, b.description, b.phone, b.website,
   b.latitude, b.longitude, b.avg_rating::float8 AS avg_rating, b.reviews_count,
   b.price_level, b.is_open, b.status, b.hours, b.hours_json, b.special_hours,
   b.amenities, b.attributes, b.image_url, b.photos, b.is_claimed, b.created_at,

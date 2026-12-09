@@ -5,6 +5,7 @@ import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
 import { verifyDirectoryPreferencesVisibility } from "./directory-preferences-visibility-live.mjs";
 import { verifyLegacyProfileDescription } from "./legacy-profile-description-live.mjs";
 import { verifyOwnedPlaceContact } from "./owned-place-contact-live.mjs";
+import { verifyOwnedPlaceAddress } from "./owned-place-address-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
@@ -103,6 +104,21 @@ try {
       "-v", `phone=${phone}`, "-v", `website=${website}`, "-f", "-",
     ], `UPDATE public.businesses SET phone=:'phone', website=:'website'
         WHERE id=:'fixture_id'::uuid;`),
+  });
+  await verifyOwnedPlaceAddress({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    seed: (columns) => {
+      // Build a narrow UPDATE of only the seeded columns on the fixture row.
+      const assignments = [];
+      const vars = ["-v", `fixture_id=${legacyPlace.id}`];
+      if ("latitude" in columns) assignments.push("latitude=:lat");
+      if ("longitude" in columns) assignments.push("longitude=:lng");
+      if ("region" in columns) { assignments.push("region=:'region'"); vars.push("-v", `region=${columns.region}`); }
+      vars.push("-v", `lat=${columns.latitude ?? "NULL"}`, "-v", `lng=${columns.longitude ?? "NULL"}`);
+      return docker([
+        "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+        "-v", "ON_ERROR_STOP=1", ...vars, "-f", "-",
+      ], `UPDATE public.businesses SET ${assignments.join(", ")} WHERE id=:'fixture_id'::uuid;`);
+    },
   });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([

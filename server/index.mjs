@@ -780,6 +780,62 @@ async function route(req, res) {
       throw error;
     }
   }
+  // Section « adresse » de la fiche du propriétaire. Un déplacement réel
+  // (décidé par le serveur à partir de l'état enregistré) retire le repère.
+  const addressRoute = new RegExp("^/v1/places/(" + uuid + ")/address$", "i").exec(path);
+  if (addressRoute && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    if (method === "GET") {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT id,address,city,region,postal_code,latitude,longitude FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+        [addressRoute[1], viewer],
+      ));
+      return reply(res, 200, first(result));
+    }
+    const data = await body(req, 8192);
+    const invalidAddress = () => { throw new ApiError(400, "Adresse du commerce invalide"); };
+    const addressFields = ["address", "city", "region", "postal_code"];
+    if (Object.keys(data).some((key) => ![...addressFields, "expected"].includes(key)) ||
+        !addressFields.every((key) => Object.hasOwn(data, key))) invalidAddress();
+    const { expected } = data;
+    if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
+        !addressFields.every((key) => Object.hasOwn(expected, key)) ||
+        Object.keys(expected).some((key) => !addressFields.includes(key)) ||
+        !addressFields.every((key) =>
+          expected[key] === null || (typeof expected[key] === "string" && !expected[key].includes("\0")))) {
+      throw new ApiError(400, "Version de la fiche invalide");
+    }
+    // A field left exactly as read resubmits the stored value verbatim (no
+    // validation, so inherited values outside current limits are preserved);
+    // only an intentional change is trimmed, length-checked and, for address
+    // and city, required to be non-empty.
+    const resolve = (key, { required, max }) => {
+      if (data[key] === expected[key]) return expected[key];
+      let value = data[key];
+      if (value !== null && typeof value !== "string") invalidAddress();
+      value = typeof value === "string" ? value.trim() : null;
+      if (value === "") value = required ? invalidAddress() : null;
+      if (value !== null && codePointLength(value) > max) invalidAddress();
+      return value;
+    };
+    const address = resolve("address", { required: true, max: 300 });
+    const city = resolve("city", { required: true, max: 120 });
+    const region = resolve("region", { required: false, max: 80 });
+    const postal = resolve("postal_code", { required: false, max: 20 });
+    try {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT * FROM public.qmaps_edit_owned_place_address_guarded($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        [addressRoute[1], address, city, region, postal,
+          expected.address, expected.city, expected.region, expected.postal_code],
+      ));
+      return reply(res, 200, first(result));
+    } catch (error) {
+      if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      if (error?.code === "23514") invalidAddress();
+      throw error;
+    }
+  }
   if (path === "/v1/me/bookmarks" && method === "GET") {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
