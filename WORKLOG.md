@@ -1,4 +1,4 @@
-2026-12-09 | Claude | taktak/qmaps-classic-adresse-20261209 → issue #17 | active | parité Classic: section adresse (migr 024, règle déplacement→retrait repère) portée vers l'API indépendante | prouver en pile jetable + CI, consigner GitHub+Drive, courriel
+2026-12-09 | Claude | taktak/qmaps-classic-adresse-20261209 → PR #304 | done | section adresse Classic→indépendante (migr 024, règle de repère serveur) fusionnée 2778406a, web livré sur trois domaines, gate 48/48 à 07:33; prouvé en pile jetable+CI | reste côté Matt: QA, Stripe réel, signature/boutiques, accès Coolify; sections Classic restantes: catégories, horaires, horaires spéciaux, histoire, commodités, attributs
 
 2026-12-08 | Claude | taktak/qmaps-finalisation2-20261208 → PR #302 | done | section contact Classic→indépendante (migr 023) fusionnée 2eb71b8c, registre+dump/restore prouvés en pile jetable et CI, runbook opérateur; gate 48/48 à 21:48 | reste côté Matt: QA, Stripe réel, signature/boutiques, accès Coolify
 
