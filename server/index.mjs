@@ -836,6 +836,53 @@ async function route(req, res) {
       throw error;
     }
   }
+  // Section « catégories » de la fiche du propriétaire. Remplacement atomique
+  // de l'ensemble des associations ; l'overlay vérifié (009) n'est pas touché.
+  const categoriesRoute = new RegExp("^/v1/places/(" + uuid + ")/categories$", "i").exec(path);
+  if (categoriesRoute && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    if (method === "GET") {
+      const result = await scoped(viewer, async (db) => {
+        const owned = await db.query(
+          "SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=$2", [categoriesRoute[1], viewer]);
+        if (!owned.rowCount) return null;
+        const assigned = await db.query(
+          "SELECT category_id FROM public.business_categories WHERE business_id=$1 ORDER BY category_id", [categoriesRoute[1]]);
+        const catalogue = await db.query(
+          "SELECT id,slug,name,icon FROM public.categories WHERE is_active ORDER BY sort_order NULLS LAST, name");
+        return { id: categoriesRoute[1], category_ids: assigned.rows.map((r) => r.category_id), catalogue: catalogue.rows };
+      }, { readOnly: true });
+      if (!result) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, result);
+    }
+    const data = await body(req, 16384);
+    const invalidCategories = () => { throw new ApiError(400, "Catégories invalides"); };
+    const isUuidList = (value) => Array.isArray(value) && value.length <= 100
+      && value.every((item) => typeof item === "string" && new RegExp("^" + uuid + "$", "i").test(item));
+    if (Object.keys(data).some((key) => !["category_ids", "expected"].includes(key)) ||
+        !isUuidList(data.category_ids) || !isUuidList(data.expected)) invalidCategories();
+    try {
+      // The guarded function returns an empty set both for "not owned" and for
+      // "owner cleared all categories", so ownership is checked explicitly.
+      const result = await scoped(viewer, async (db) => {
+        const owned = await db.query(
+          "SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=$2", [categoriesRoute[1], viewer]);
+        if (!owned.rowCount) return null;
+        const written = await db.query(
+          "SELECT * FROM public.qmaps_set_owned_place_categories_guarded($1,$2,$3)",
+          [categoriesRoute[1], data.category_ids, data.expected]);
+        return written.rows.map((r) => r.category_id);
+      });
+      if (!result) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, { id: categoriesRoute[1], category_ids: result });
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      if (error?.code === "23514") invalidCategories();
+      throw error;
+    }
+  }
   if (path === "/v1/me/bookmarks" && method === "GET") {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
