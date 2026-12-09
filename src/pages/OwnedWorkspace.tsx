@@ -13,6 +13,7 @@ import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
 import OwnedPlaceAddress from "@/components/account/OwnedPlaceAddress";
 import OwnedPlaceCategories from "@/components/account/OwnedPlaceCategories";
+import OwnedPlaceHours from "@/components/account/OwnedPlaceHours";
 import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink";
 import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
@@ -571,6 +572,13 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           {tab === "merchant" && !selectedExampleTitle && (
             <OwnedPlaceCategories
               key={`categories:${user.id}:${selected.id}`}
+              place={selected.id}
+              viewer={user.id}
+            />
+          )}
+          {tab === "merchant" && !selectedExampleTitle && (
+            <OwnedPlaceHours
+              key={`hours:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
             />
