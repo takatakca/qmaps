@@ -111,6 +111,7 @@ function Console({ userId, onVerifySession }: {
           owner_transfer_create_available?: boolean;
           claim_rejection_reason_available?: boolean;
           claim_decision_history_available?: boolean;
+          listing_report_receipt_available?: boolean;
         }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
       } catch (error) {
         // A background refresh is not a verification of the browser account.
@@ -183,7 +184,8 @@ function Console({ userId, onVerifySession }: {
       </Button>
       <section id="moderation" aria-labelledby="moderation-title" tabIndex={-1} className="scroll-mt-4 space-y-5">
         <h2 id="moderation-title" className="text-2xl font-bold">Modération de l’annuaire QMAPS</h2>
-        <PublisherModeration key={"listing-reports:" + userId} userId={userId} onVerifySession={onVerifySession} />
+        <PublisherModeration key={"listing-reports:" + userId} userId={userId} onVerifySession={onVerifySession}
+          receiptAvailable={status.data.listing_report_receipt_available === true} />
         <PhotoModeration key={userId} userId={userId} onVerifySession={onVerifySession} />
       </section>
       <ClosureQueue userId={userId} onVerifySession={onVerifySession} />

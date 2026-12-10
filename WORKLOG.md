@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-listing-moderation-receipt | 190 tests Web ciblés, 2 555 tests Web et Chromium isolé verts | relire le reçu exact du même administrateur après modération de fiche ou d’éditeur, sans renvoyer la décision | vérifier séparément le Web servi et la migration API 047
+
 2026-12-10 | Codex | codex/qmaps-merchant-menu-completeness | 61 tests ciblés et 2 548 tests Web intégrés verts | compléter le menu seulement avec un article nommé et disponible de la fiche exacte, sans afficher de pourcentage si la lecture est incertaine | vérifier la présence du correctif Web en ligne sans lecture connectée ni écriture
 
 2026-12-10 | Codex | codex/qmaps-merchant-stats-tab | 16 tests ciblés, TypeScript et build verts | remplacer les chiffres et projections fictifs de l’onglet Stats par les événements de la fiche exacte | vérifier le code Web servi sans inventer de mesures ni écrire en production

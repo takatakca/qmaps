@@ -342,6 +342,12 @@ check_schema_grant 'the guarded owner menu draft creation EXECUTE grant' \
 check_schema_grant 'the exact owner menu draft content read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owned_menu_draft_content(uuid,uuid) from authenticated' \
   'grant execute on function public.qmaps_read_owned_menu_draft_content(uuid,uuid) to authenticated'
+check_schema_grant 'the same-administrator listing report receipt EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_listing_report_receipt(uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_listing_report_receipt(uuid) to authenticated'
+check_schema_grant 'the guarded listing report moderation EXECUTE grant' \
+  'revoke execute on function public.qmaps_moderate_listing(uuid,text) from authenticated' \
+  'grant execute on function public.qmaps_moderate_listing(uuid,text) to authenticated'
 check_schema_grant 'the guarded owner menu draft content edit EXECUTE grant' \
   'revoke execute on function public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean) from authenticated' \
   'grant execute on function public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean) to authenticated'

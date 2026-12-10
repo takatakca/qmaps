@@ -136,6 +136,16 @@ const claimWithdrawalReady = `
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
+const listingReportReceiptRoute = new RegExp("^/v1/console/listing-reports/(" + uuid + ")/receipt$", "i");
+const listingReportReceiptReady = `
+  EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='qmaps_private' AND c.relname='listing_report_receipts' AND c.relkind='r') AND NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_moderate_listing(uuid,text)'),
+      ('public.qmaps_read_listing_report_receipt(uuid)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
@@ -358,10 +368,11 @@ async function route(req, res) {
   const placeClaimWithdrawal = placeClaimWithdrawalRoute.exec(path);
   const consoleClaim = consoleClaimRoute.exec(path);
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
+  const listingReportReceipt = listingReportReceiptRoute.exec(path);
   const place = placeRoute.exec(path);
   if (photoPreview || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
       ownerTransfer || ownReview ||
-      (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory ||
+      (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
       place?.[2]?.toLowerCase() === "menu")
     res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
@@ -413,6 +424,7 @@ async function route(req, res) {
         AND (${ownerTransferInitiationReady})
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
+        AND (${listingReportReceiptReady})
         AND (${claimWithdrawalReady})
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
@@ -976,6 +988,21 @@ async function route(req, res) {
     "^/v1/console/listing-reports(?:/(" + uuid + ")/(dismiss|hide))?$",
     "i",
   ).exec(path);
+  if (listingReportReceipt && method === "GET") {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de modération invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const result = await scoped(viewer, async db => {
+      const { rows: [{ allowed, available }] } = await db.query(`SELECT
+        public.has_role(auth.uid(),'admin') IS TRUE AS allowed, (${listingReportReceiptReady}) AS available`);
+      if (!allowed) throw new ApiError(403, "Accès propriétaire requis");
+      if (!available) throw new ApiError(404, "Introuvable");
+      return db.query("SELECT * FROM public.qmaps_read_listing_report_receipt($1)", [listingReportReceipt[1]]);
+    }, { readOnly: true });
+    return reply(res, 200, first(result));
+  }
   if (path === "/v1/me/closure" && ["GET", "POST", "DELETE"].includes(method)) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
@@ -1123,7 +1150,8 @@ async function route(req, res) {
         (${ownerTransferReady}) AS owner_transfers_available,
         ((${ownerTransferReady}) AND (${ownerTransferInitiationReady})) AS owner_transfer_create_available,
         (${claimRejectionReady}) AS claim_rejection_reason_available,
-        (${claimDecisionHistoryReady}) AS claim_decision_history_available`,
+        (${claimDecisionHistoryReady}) AS claim_decision_history_available,
+        (${listingReportReceiptReady}) AS listing_report_receipt_available`,
     );
     return reply(res, 200, {
       ...stats.rows[0],
