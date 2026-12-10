@@ -58,6 +58,8 @@ const placeRoute = new RegExp(
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
+const ownReviewHistoryReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_review_history()'),'EXECUTE') IS TRUE`;
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
 const ownerMenuRoute = /^\/v1\/places\/([^/]+)\/owner-menu(?:\/([^/]+))?$/i;
@@ -363,6 +365,7 @@ async function route(req, res) {
   const ownerMenuDraftEdit = ownerMenuDraftEditRoute.exec(path);
   const ownerTransfer = ownerTransferRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
+  const ownReviewHistory = path === "/v1/me/reviews";
   const placeClaim = placeClaimRoute.exec(path);
   const claimSubmission = method === "GET" && placeClaimSubmissionRoute.exec(path);
   const placeClaimWithdrawal = placeClaimWithdrawalRoute.exec(path);
@@ -371,7 +374,7 @@ async function route(req, res) {
   const listingReportReceipt = listingReportReceiptRoute.exec(path);
   const place = placeRoute.exec(path);
   if (photoPreview || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
-      ownerTransfer || ownReview ||
+      ownerTransfer || ownReview || ownReviewHistory ||
       (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
       place?.[2]?.toLowerCase() === "menu")
     res.setHeader("Cache-Control", "private, no-store");
@@ -425,6 +428,7 @@ async function route(req, res) {
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
         AND (${listingReportReceiptReady})
+        AND (${ownReviewHistoryReady})
         AND (${claimWithdrawalReady})
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
@@ -701,6 +705,19 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const result = await scoped(viewer, db => readOwnReview(db, ownReview[1], viewer), { readOnly: true });
     return reply(res, 200, first(result));
+  }
+  if (ownReviewHistory && method === "GET") {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de lecture invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const history = await scoped(viewer, async db => {
+      const { rows: [{ available }] } = await db.query(`SELECT (${ownReviewHistoryReady}) AS available`);
+      if (!available) throw new ApiError(404, "Introuvable");
+      return db.query("SELECT * FROM public.qmaps_own_review_history()");
+    }, { readOnly: true });
+    return reply(res, 200, { account: viewer, items: history.rows.slice(0, 25), truncated: history.rows.length > 25 });
   }
   if (ownerPost) {
     const viewer = requireUser(id);
@@ -1163,7 +1180,7 @@ async function route(req, res) {
   if (path === "/v1/me" && method === "GET") {
     requireUser(id);
     const result = await pool.query(
-      "SELECT handle FROM qmaps_private.accounts WHERE user_id=$1",
+      `SELECT handle, (${ownReviewHistoryReady}) AS own_review_history_available FROM qmaps_private.accounts WHERE user_id=$1`,
       [id],
     );
     const roles = await scoped(id, (db) =>
@@ -1176,6 +1193,7 @@ async function route(req, res) {
       place_creation_request_available: true,
       claim_history_available: true,
       own_review_read_available: true,
+      own_review_history_available: first(result).own_review_history_available,
       own_waitlist_cancellation_available: true,
       publisher_block_management_available: true,
     });

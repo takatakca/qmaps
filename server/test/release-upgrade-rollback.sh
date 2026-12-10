@@ -345,6 +345,9 @@ check_schema_grant 'the exact owner menu draft content read EXECUTE grant' \
 check_schema_grant 'the same-administrator listing report receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_read_listing_report_receipt(uuid) from authenticated' \
   'grant execute on function public.qmaps_read_listing_report_receipt(uuid) to authenticated'
+check_schema_grant 'the exact own review history EXECUTE grant' \
+  'revoke execute on function public.qmaps_own_review_history() from authenticated' \
+  'grant execute on function public.qmaps_own_review_history() to authenticated'
 check_schema_grant 'the guarded listing report moderation EXECUTE grant' \
   'revoke execute on function public.qmaps_moderate_listing(uuid,text) from authenticated' \
   'grant execute on function public.qmaps_moderate_listing(uuid,text) to authenticated'

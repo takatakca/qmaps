@@ -15,6 +15,7 @@ import { verifyOwnedPlaceHistory } from "./owned-place-history-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 import { verifyOwnerReviewPaging } from "./owner-reviews-live.mjs";
 import { verifyOwnReviewRead } from "./own-review-live.mjs";
+import { verifyOwnReviewHistory } from "./own-review-history-live.mjs";
 import { verifyPublicReviewTotals } from "./public-review-totals-live.mjs";
 import { verifyOwnedPostWithdrawal } from "./owned-post-withdrawal-live.mjs";
 import { verifyOwnedPostEdit } from "./owned-post-edit-live.mjs";
@@ -293,6 +294,14 @@ try {
   await verifyOwnReviewRead({ localApi, place: reviewPlace, otherPlace: place, reviewer,
     owner: created.MERCHANT, observer: created.OBSERVER, admin, oldestReview, reviewSql,
     publicIds: guest.map(row => row.id),
+  });
+  created.REVIEW_HISTORY_OWNER = await setup("/v1/accounts/register", { method: "POST", status: 201,
+    body: { handle: "qa-review-history-" + suffix, password: randomBytes(24).toString("base64url") } });
+  await verifyOwnReviewHistory({ localApi, viewer: created.REVIEW_HISTORY_OWNER, other: created.BILLING_OWNER, emptyViewer: admin,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
   });
   const path = "/v1/browser/console";
   const scopedOverview = `${path}?${new URLSearchParams({ account: admin.user_id })}`;
