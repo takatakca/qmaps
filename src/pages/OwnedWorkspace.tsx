@@ -24,6 +24,7 @@ import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
 import OwnClaimHistory from "@/components/account/OwnClaimHistory";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
+import { OwnedMerchantPosts, OwnedPostWithdrawalScope } from "@/components/account/OwnedPostWithdrawal";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -801,8 +802,17 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               <Button type="button" variant="outline" disabled={posts.isFetching} onClick={() => void posts.refetch()}>
                 Réessayer de charger les actualités
               </Button>
-            </div> : tab === "merchant" && posts.data?.length === 0 ? <p>Aucune actualité publiée.</p>
-            : posts.data?.map((p) => (
+            </div> : tab === "merchant" && posts.data?.length === 0 ? <p>Aucune actualité publiée.</p> : null}
+          {tab === "merchant" ? <OwnedMerchantPosts viewer={user.id} place={selected.id}
+            available={!!managedPlace && !selectedExampleTitle && managedPlace.owner_post_withdrawal_available === true}
+            posts={posts.isSuccess ? posts.data : []} refreshing={posts.isFetching || list.isFetching}
+            onVerifySession={onVerifySession} onWithdrawn={id => {
+              const queryKey = postListKey(selected.id);
+              void cache.cancelQueries({ queryKey, exact: true }).then(() => {
+                cache.setQueryData<PublishedPost[]>(queryKey, rows => rows?.filter(row => row.id !== id));
+                void cache.invalidateQueries({ queryKey, exact: true });
+              });
+            }} /> : posts.data?.map((p) => (
             <Card key={p.id} className="p-4">
               <h3 className="font-bold">{p.title}</h3>
               <p>{p.body}</p>
@@ -1217,6 +1227,7 @@ export default function OwnedWorkspace() {
         {/* Keep the draft in memory while verifying the session. Only an
             exact account can render it, and another account discards it. */}
         <OwnedClaimDraftScope key={claimDraftOwner ?? "anonymous"}>
+        <OwnedPostWithdrawalScope>
         {!ready ? (
           <p>Vérification de la session…</p>
         ) : error ? (
@@ -1277,6 +1288,7 @@ export default function OwnedWorkspace() {
             )}
           </>
         )}
+        </OwnedPostWithdrawalScope>
         </OwnedClaimDraftScope>
       </div>
     </main>

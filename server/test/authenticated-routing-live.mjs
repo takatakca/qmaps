@@ -14,6 +14,7 @@ import { verifyOwnedPlaceSpecialHours } from "./owned-place-special-hours-live.m
 import { verifyOwnedPlaceHistory } from "./owned-place-history-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 import { verifyOwnerReviewPaging } from "./owner-reviews-live.mjs";
+import { verifyOwnedPostWithdrawal } from "./owned-post-withdrawal-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
 assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
@@ -113,6 +114,13 @@ try {
   const transferredPlace = await setup("/v1/places", {
     method: "POST", token, status: 201,
     body: { name: "Fiche transférée de recette", city: "Montréal", address: "Adresse de recette" },
+  });
+  await verifyOwnedPostWithdrawal({ localApi, dbContainer, owner: created.MERCHANT, observer: created.OBSERVER,
+    noTermsOwner: created.CLIENT, otherListing: legacyPlace,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
   });
   docker([
     "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",

@@ -53,6 +53,7 @@ const placeRoute = new RegExp(
 );
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
+const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/receipt$", "i");
 const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
@@ -173,7 +174,8 @@ async function route(req, res) {
   const moderation = moderationRoute.exec(path);
   const photoOperation = moderation?.[2]?.toLowerCase();
   const photoPreview = photoOperation === "preview";
-  if (photoPreview) res.setHeader("Cache-Control", "private, no-store");
+  const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
+  if (photoPreview || ownerPost) res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
     return reply(res, release.sha === null ? 503 : 200, release);
   const cookieName = "__Host-qmaps_session";
@@ -225,6 +227,8 @@ async function route(req, res) {
             ('public.qmaps_submit_place_claim(uuid,text,text,text)'),
             ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
             ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
+            ('public.qmaps_read_owned_post(uuid,uuid)'),
+            ('public.qmaps_withdraw_owned_post(uuid,uuid)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
             ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
@@ -285,6 +289,18 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  if (ownerPost) {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de gestion invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const readOnly = method === "GET";
+    const sql = readOnly ? "SELECT * FROM public.qmaps_read_owned_post($1,$2)"
+      : "SELECT * FROM public.qmaps_withdraw_owned_post($1,$2)";
+    const result = await scoped(viewer, db => db.query(sql, ownerPost.slice(1)), { readOnly });
+    return reply(res, 200, first(result));
+  }
   const ownerReviews = ownerReviewsRoute.exec(path);
   if (ownerReviews && method === "GET") {
     res.setHeader("Cache-Control", "private, no-store");
@@ -681,7 +697,8 @@ async function route(req, res) {
         await scoped(id, (db) =>
           db.query(
             `SELECT id,name,city,true AS waitlist_queue_available,true AS waitlist_settings_available,
-                is_active AS owner_review_paging_available FROM public.businesses WHERE owner_user_id=$1 ORDER BY name`,
+                is_active AS owner_review_paging_available, is_active AS owner_post_withdrawal_available
+              FROM public.businesses WHERE owner_user_id=$1 ORDER BY name`,
             [id],
           ),
         )

@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-owner-post-withdrawal | 154 tests ciblés, PostgreSQL jetable et Chromium verts | retirer l’actualité exacte d’un commerce autorisé et relire un reçu incertain sans réémettre l’écriture | confirmer en CI puis vérifier séparément le Web servi et la capacité de l’API avec la migration 032
+
 2026-12-10 | Codex | codex/qmaps-public-listing-hours | 138 tests ciblés et Chromium verts | montrer sur la fiche publique les horaires saisis par le commerçant, sans requête supplémentaire ni état ouvert déduit | confirmer en CI et distinguer l’affichage testé en recette des valeurs réellement retournées en production
 
 2026-12-10 | Codex | codex/qmaps-exact-claim-receipt → PR #332 | 154 tests ciblés, PostgreSQL jetable et Chromium verts | retrouver le reçu de la demande exacte quand la réponse à l’envoi se perd, sans second envoi ni divulgation des coordonnées | confirmer en CI et distinguer le SHA Web servi de l’API requise par la migration 031

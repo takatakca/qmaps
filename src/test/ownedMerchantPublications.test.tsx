@@ -45,16 +45,22 @@ afterEach(() => {
 
 async function open(publish: (draft: Submission) => Response | Promise<Response>, account = owner, selected = place,
   readPosts: (id: string) => Response | Promise<Response> = () => Response.json([]),
-  readAccount: () => Response | Promise<Response> = () => Response.json(account)) {
+  readAccount: () => Response | Promise<Response> = () => Response.json(account),
+  withdrawal?: { available: boolean; respond: (post: string, method: string) => Response | Promise<Response> }) {
   const send = vi.fn(publish);
   const request = vi.fn(async (url: string, options: RequestInit) => {
     if (url === api + "me") return readAccount();
     if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
-    if (url === api + "me/places?account=" + account.id) return Response.json([place, otherPlace]);
+    if (url === api + "me/places?account=" + account.id) return Response.json([
+      { ...place, owner_post_withdrawal_available: withdrawal?.available }, otherPlace,
+    ]);
     if (url.endsWith("/guest-settings")) return Response.json({ waitlist: false });
     if (url.endsWith("/profile?account=" + account.id)) return Response.json({ id: selected.id, name: selected.name, description: null });
     if (url.endsWith("/posts") && options.method === "GET") return readPosts(url.split("/").at(-2)!);
     const postsPath = api + "places/" + selected.id + "/posts";
+    if (withdrawal && url.startsWith(postsPath + "/") && url.endsWith("?account=" + account.id)) {
+      return withdrawal.respond(url.slice(postsPath.length + 1).split("?")[0], options.method!);
+    }
     if ((url === postsPath || url === postsPath + "?account=" + account.id) && options.method === "POST")
       return send(JSON.parse(String(options.body)));
     throw new Error("Unexpected merchant request: " + url);
@@ -91,6 +97,85 @@ async function click(label: string) {
 }
 
 const accepted = () => Response.json({ id: legacyId, title: draft.title }, { status: 201 });
+const storedPost = { id: legacyId, ...draft };
+const otherPost = { id: "47017b82-bb0f-42cb-b019-681c32dc8834", title: "Autre actualité", body: draft.body };
+const withdrawalReceipt = (status: "withdrawn" | "published", id = legacyId, placeId = place.id) => Response.json({ status, id, placeId });
+
+describe("withdrawing an exact publication", () => {
+  it("sends nothing before explicit confirmation and withdraws only the selected bulletin, once", async () => {
+    let committed = false;
+    const respond = vi.fn(() => {
+      committed = true;
+      return withdrawalReceipt("withdrawn");
+    });
+    const workspace = await open(accepted, owner, place, () => Response.json(committed ? [otherPost] : [storedPost, otherPost]), undefined,
+      { available: true, respond });
+    await vi.waitFor(() => expect(button("Retirer l’actualité")).toBeEnabled());
+    await click("Retirer l’actualité");
+    expect(respond).not.toHaveBeenCalled();
+    const confirm = button("Confirmer le retrait")!;
+    await act(async () => { confirm.click(); confirm.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité retirée"));
+    expect(host).not.toHaveTextContent(draft.title);
+    expect(host).toHaveTextContent(otherPost.title);
+    expect(respond.mock.calls).toEqual([[legacyId, "DELETE"]]);
+    expect(workspace.send).not.toHaveBeenCalled();
+  });
+
+  it.each(["timeout", "wrong place", "missing receipt"])("never confirms the wrong receipt or replays a write (%s)", async failure => {
+    let reads = 0;
+    let committed = false;
+    const respond = vi.fn((_id: string, method: string) => {
+      if (method === "DELETE") {
+        if (failure === "wrong place") return withdrawalReceipt("withdrawn", legacyId, otherPlace.id);
+        if (failure === "missing receipt") return new Response(null, { status: 204 });
+        return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+      }
+      if (++reads === 1) return Response.json({ error: "Réponse non disponible" }, { status: 404 });
+      committed = true;
+      return withdrawalReceipt("withdrawn");
+    });
+    await open(accepted, owner, place, () => Response.json(committed ? [] : [storedPost]), undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Retirer l’actualité")).toBeEnabled());
+    await click("Retirer l’actualité");
+    await click("Confirmer le retrait");
+    await vi.waitFor(() => expect(button("Vérifier le retrait")).toBeEnabled());
+    expect(host).not.toHaveTextContent("Actualité retirée");
+    expect(host).toHaveTextContent(draft.title);
+    await click("Vérifier le retrait");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité retirée"));
+    expect(respond.mock.calls).toEqual([[legacyId, "DELETE"], [legacyId, "GET"], [legacyId, "GET"]]);
+  });
+
+  it("keeps the legacy feed and never requests a withdrawal on an unsupported API", async () => {
+    const respond = vi.fn(() => withdrawalReceipt("published"));
+    await open(accepted, owner, place, () => Response.json([storedPost]), undefined, { available: false, respond });
+    await vi.waitFor(() => expect(host).toHaveTextContent(draft.title));
+    expect(button("Retirer l’actualité")).toBeUndefined();
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it("requires another explicit confirmation when an exact reread says the bulletin remains published", async () => {
+    let withdrawn = false;
+    let attempts = 0;
+    const respond = vi.fn((_id: string, method: string) => {
+      if (method === "GET") return withdrawalReceipt("published");
+      if (++attempts === 1) return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+      withdrawn = true;
+      return withdrawalReceipt("withdrawn");
+    });
+    await open(accepted, owner, place, () => Response.json(withdrawn ? [] : [storedPost]), undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Retirer l’actualité")).toBeEnabled());
+    await click("Retirer l’actualité");
+    await click("Confirmer le retrait");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette actualité est encore publiée selon le reçu relu."));
+    await click("Reprendre le retrait");
+    expect(attempts).toBe(1);
+    await click("Confirmer le retrait");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité retirée"));
+    expect(respond.mock.calls).toEqual([[legacyId, "DELETE"], [legacyId, "GET"], [legacyId, "DELETE"]]);
+  });
+});
 
 describe("publishing from the native merchant workspace", () => {
   it("attributes a late confirmation to the submitted listing and does not reload the newly selected listing", async () => {
