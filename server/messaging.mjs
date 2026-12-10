@@ -130,10 +130,18 @@ export async function handleMessagingRoute({ req, res, url, path, method, id, po
       ]), [conversationId]);
       if (!participants.rows.some(row => row.id === viewer)) throw new ApiError(404, "Conversation introuvable");
       const messages = await db.query(query([
-        "SELECT id,conversation_id,sender_id,body,is_read,created_at FROM public.messages",
-        "WHERE conversation_id=$1 ORDER BY created_at,id LIMIT 500",
+        "SELECT id,conversation_id,sender_id,body,is_read,created_at FROM (",
+        " SELECT id,conversation_id,sender_id,body,is_read,created_at FROM public.messages",
+        " WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 501",
+        ") recent ORDER BY created_at,id",
       ]), [conversationId]);
-      return { conversation: conversation.rows[0], participants: participants.rows, messages: messages.rows };
+      const hasOlderMessages = messages.rows.length > 500;
+      return {
+        conversation: conversation.rows[0],
+        participants: participants.rows,
+        messages: hasOlderMessages ? messages.rows.slice(-500) : messages.rows,
+        hasOlderMessages,
+      };
     }, { readOnly: true });
     reply(res, 200, result);
     return true;
