@@ -21,12 +21,15 @@ const columns = `b.id, b.name, b.city, b.address, b.region, b.postal_code, b.des
     'boolean', CASE WHEN jsonb_typeof(b.attributes->'boolean') = 'object' THEN b.attributes->'boolean' ELSE '{}'::jsonb END,
     'single', CASE WHEN jsonb_typeof(b.attributes->'single') = 'object' THEN b.attributes->'single' ELSE '{}'::jsonb END,
     'multi', CASE WHEN jsonb_typeof(b.attributes->'multi') = 'object' THEN b.attributes->'multi' ELSE '{}'::jsonb END,
-    'qmaps_directory_import', CASE WHEN jsonb_typeof(b.attributes->'qmaps_directory_import') = 'object'
-      THEN jsonb_build_object(
-        'source', b.attributes #> '{qmaps_directory_import,source}',
-        'licence', b.attributes #> '{qmaps_directory_import,licence}',
-        'external_id', b.attributes #> '{qmaps_directory_import,external_id}'
-      ) ELSE NULL END
+    'qmaps_directory_import', jsonb_strip_nulls(jsonb_build_object(
+      'source', b.attributes #> '{qmaps_directory_import,source}',
+      'licence', b.attributes #> '{qmaps_directory_import,licence}',
+      'external_id', b.attributes #> '{qmaps_directory_import,external_id}',
+      'cohort', CASE
+        WHEN b.attributes #>> '{qmaps_directory_import,source}' = 'mtl_food'
+         AND b.attributes #>> '{qmaps_directory_import,cohort}' ~ '^mtl-[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]{0,31}$'
+        THEN b.attributes #> '{qmaps_directory_import,cohort}' ELSE NULL END
+    ))
   ) AS attributes,
   b.image_url, b.photos, b.is_claimed, b.created_at,
   ${directoryCategoryProjection}`;
