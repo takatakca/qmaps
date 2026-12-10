@@ -1,3 +1,4 @@
+import { handleMessagingRoute } from "./messaging.mjs";
 import { creationRequestId, createPlaceWithReceipt, readPlaceCreation } from "./place-creation.mjs";
 import {
   directoryCategories, directoryCategoryProjection, directoryDetail, directoryListedStatus, directoryNearby, directoryPreferences,
@@ -60,6 +61,21 @@ const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$"
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
 const ownReviewHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_review_history()'),'EXECUTE') IS TRUE`;
+const messagingReady = `
+  to_regclass('qmaps_private.conversation_creation_receipts') IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_search_message_recipients(text)'),
+      ('public.qmaps_create_conversation(uuid,uuid)'),
+      ('public.qmaps_mark_conversation_read(uuid)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
+const ownConversationThreadRoute = new RegExp('^/v1/me/conversations/(' + uuid + ')$', 'i');
+const ownConversationMessagesRoute = new RegExp('^/v1/me/conversations/(' + uuid + ')/messages$', 'i');
+const ownConversationMessageReceiptRoute = new RegExp('^/v1/me/conversations/(' + uuid + ')/messages/(' + uuid + ')$', 'i');
+const ownConversationReadRoute = new RegExp('^/v1/me/conversations/(' + uuid + ')/read$', 'i');
+const ownNotificationReadRoute = new RegExp('^/v1/me/notifications/(' + uuid + ')/read$', 'i');
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
 const ownerMenuRoute = /^\/v1\/places\/([^/]+)\/owner-menu(?:\/([^/]+))?$/i;
@@ -233,6 +249,12 @@ function checkExpectedAccount(params, id) {
 function hasExactAccount(params, id) {
   return params.getAll("account").length === 1 && params.get("account") === id;
 }
+function requireBoundAccount(params, id) {
+  const accounts = params.getAll("account");
+  if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+    throw new ApiError(400, "Compte de lecture invalide");
+  checkExpectedAccount(params, id);
+}
 async function requirePublishingTerms(id) {
   if (!(await publishingTerms(pool, requireUser(id))).accepted)
     throw new ApiError(
@@ -366,6 +388,16 @@ async function route(req, res) {
   const ownerTransfer = ownerTransferRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
   const ownReviewHistory = path === "/v1/me/reviews";
+  const ownConversations = path === "/v1/me/conversations";
+  const ownMessageRecipients = path === "/v1/me/message-recipients";
+  const ownNotifications = path === "/v1/me/notifications";
+  const ownNotificationsReadAll = path === "/v1/me/notifications/read";
+  const ownUnreadCounts = path === "/v1/me/unread-counts";
+  const ownConversationThread = ownConversationThreadRoute.exec(path);
+  const ownConversationMessages = ownConversationMessagesRoute.exec(path);
+  const ownConversationMessageReceipt = ownConversationMessageReceiptRoute.exec(path);
+  const ownConversationRead = ownConversationReadRoute.exec(path);
+  const ownNotificationRead = ownNotificationReadRoute.exec(path);
   const placeClaim = placeClaimRoute.exec(path);
   const claimSubmission = method === "GET" && placeClaimSubmissionRoute.exec(path);
   const placeClaimWithdrawal = placeClaimWithdrawalRoute.exec(path);
@@ -374,7 +406,9 @@ async function route(req, res) {
   const listingReportReceipt = listingReportReceiptRoute.exec(path);
   const place = placeRoute.exec(path);
   if (photoPreview || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
-      ownerTransfer || ownReview || ownReviewHistory ||
+      ownerTransfer || ownReview || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
+      ownNotificationsReadAll || ownUnreadCounts || ownConversationThread || ownConversationMessages ||
+      ownConversationMessageReceipt || ownConversationRead || ownNotificationRead ||
       (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
       place?.[2]?.toLowerCase() === "menu")
     res.setHeader("Cache-Control", "private, no-store");
@@ -429,6 +463,7 @@ async function route(req, res) {
         AND (${claimDecisionHistoryReady})
         AND (${listingReportReceiptReady})
         AND (${ownReviewHistoryReady})
+        AND (${messagingReady})
         AND (${claimWithdrawalReady})
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
@@ -509,6 +544,7 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  if (await handleMessagingRoute({ req, res, url, path, method, id, pool, body, ApiError, reply, scoped })) return;
   if (ownerMenuDraftEdit && (method === "GET" || method === "PUT")) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
@@ -1180,7 +1216,8 @@ async function route(req, res) {
   if (path === "/v1/me" && method === "GET") {
     requireUser(id);
     const result = await pool.query(
-      `SELECT handle, (${ownReviewHistoryReady}) AS own_review_history_available FROM qmaps_private.accounts WHERE user_id=$1`,
+      `SELECT handle, (${ownReviewHistoryReady}) AS own_review_history_available,
+        (${messagingReady}) AS messaging_available FROM qmaps_private.accounts WHERE user_id=$1`,
       [id],
     );
     const roles = await scoped(id, (db) =>
@@ -1194,6 +1231,7 @@ async function route(req, res) {
       claim_history_available: true,
       own_review_read_available: true,
       own_review_history_available: first(result).own_review_history_available,
+      messaging_available: first(result).messaging_available,
       own_waitlist_cancellation_available: true,
       publisher_block_management_available: true,
     });
@@ -2047,7 +2085,7 @@ const server = createServer(
     try {
       await route(req, res);
     } catch (err) {
-      const dbError = { 23505: 409, 23503: 409, 23514: 400, 42501: 403 };
+      const dbError = { 23505: 409, 23503: 409, 23514: 400, 42501: 403, P0002: 404 };
       const status =
         err instanceof ApiError ? err.status : dbError[err.code] || 500;
       if (status === 500)
