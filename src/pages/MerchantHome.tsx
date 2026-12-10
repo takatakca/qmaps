@@ -7,8 +7,6 @@ import MerchantBottomNav from "@/components/MerchantBottomNav";
 import HomeHeader from "@/components/merchant/home/HomeHeader";
 import RemindersSection from "@/components/merchant/home/RemindersSection";
 import AdPreviewSection from "@/components/merchant/home/AdPreviewSection";
-import PerformanceSection from "@/components/merchant/home/PerformanceSection";
-import ActivitySection from "@/components/merchant/home/ActivitySection";
 import UpgradePromoSection from "@/components/merchant/home/UpgradePromoSection";
 import QuickQuestionSection from "@/components/merchant/home/QuickQuestionSection";
 import InsightsSection from "@/components/merchant/home/InsightsSection";
@@ -81,8 +79,6 @@ const MerchantHome = () => {
         <AnalyticsCards businessId={business.id} />
         <RemindersSection />
         <AdPreviewSection business={business} />
-        <PerformanceSection reviewsCount={business.reviews_count} />
-        <ActivitySection hasActivity={business.reviews_count > 0} />
         <UpgradePromoSection />
         <QuickQuestionSection />
         <InsightsSection />
