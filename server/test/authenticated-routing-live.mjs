@@ -17,6 +17,7 @@ import { verifyOwnerReviewPaging } from "./owner-reviews-live.mjs";
 import { verifyOwnReviewRead } from "./own-review-live.mjs";
 import { verifyPublicReviewTotals } from "./public-review-totals-live.mjs";
 import { verifyOwnedPostWithdrawal } from "./owned-post-withdrawal-live.mjs";
+import { verifyOwnedPostEdit } from "./owned-post-edit-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
 assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
@@ -122,6 +123,13 @@ try {
     body: { name: "Fiche transférée de recette", city: "Montréal", address: "Adresse de recette" },
   });
   await verifyOwnedPostWithdrawal({ localApi, dbContainer, owner: created.MERCHANT, observer: created.OBSERVER,
+    noTermsOwner: created.CLIENT, otherListing: legacyPlace,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyOwnedPostEdit({ localApi, dbContainer, owner: created.MERCHANT, observer: created.OBSERVER,
     noTermsOwner: created.CLIENT, otherListing: legacyPlace,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
