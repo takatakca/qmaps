@@ -47,14 +47,17 @@ if (!internal) {
     for (const key of ["placeId", "userId"]) assert.match(fixture[key], /^[0-9a-f-]{36}$/);
     for (const key of ["eventId", "subscriptionId"]) assert.match(fixture[key], /^[A-Za-z0-9_]+$/);
     const canceled = fixture.plan === "pro";
-    const terminalEventId = canceled ? fixture.eventId + "_deleted" : "";
-    assert.equal(fixture.terminalEventId, terminalEventId || undefined);
+    const terminalStatus = canceled ? "canceled" : "incomplete_expired";
+    const storedStatus = canceled ? "canceled" : "incomplete";
+    const terminalEventType = canceled ? "customer.subscription.deleted" : "customer.subscription.updated";
+    const terminalEventId = fixture.eventId + (canceled ? "_deleted" : "_expired");
+    assert.equal(fixture.terminalEventId, terminalEventId);
     const receipt = JSON.parse(docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
       "-v", "ON_ERROR_STOP=1", "-v", `place_id=${fixture.placeId}`, "-v", `user_id=${fixture.userId}`,
       "-v", `event_id=${fixture.eventId}`, "-v", `subscription_id=${fixture.subscriptionId}`,
-      "-v", `terminal_event_id=${terminalEventId}`, "-v", `terminal_status=${canceled ? "canceled" : ""}`,
-      "-v", `plan=${fixture.plan}`, "-f", "-",
+      "-v", `terminal_event_id=${terminalEventId}`, "-v", `terminal_type=${terminalEventType}`,
+      "-v", `terminal_status=${terminalStatus}`, "-v", `stored_status=${storedStatus}`, "-v", `plan=${fixture.plan}`, "-f", "-",
     ], `select json_build_object(
       'receipts', (select count(*) from public.merchant_billing_events
         where business_id=:'place_id'::uuid and user_id=:'user_id'::uuid
@@ -62,21 +65,20 @@ if (!internal) {
           and event_type='checkout.session.completed'),
       'terminalReceipts', (select count(*) from public.merchant_billing_events
         where business_id=:'place_id'::uuid and user_id=:'user_id'::uuid
-          and provider='stripe' and event_type='customer.subscription.deleted'
-          and (:'terminal_event_id' = '' or provider_event_id=:'terminal_event_id')),
+          and provider='stripe' and event_type=:'terminal_type' and provider_event_id=:'terminal_event_id'),
       'subscription', exists(select 1 from public.merchant_subscriptions
         where business_id=:'place_id'::uuid and user_id=:'user_id'::uuid
           and provider='stripe' and provider_subscription_id=:'subscription_id'
-          and plan=:'plan' and status=coalesce(nullif(:'terminal_status',''),'active')
-          and stripe_terminal_status is not distinct from nullif(:'terminal_status','')),
+          and plan=:'plan' and status=:'stored_status' and stripe_terminal_status=:'terminal_status'),
       'attempts', (select count(*) from qmaps_billing_private.checkout_attempts
         where business_id=:'place_id'::uuid and user_id=:'user_id'::uuid)
     );`));
-    assert.deepEqual(receipt, { receipts: 1, terminalReceipts: canceled ? 1 : 0, subscription: true, attempts: 1 },
+    assert.deepEqual(receipt, { receipts: 1, terminalReceipts: 1, subscription: true, attempts: 1 },
       "Each isolated owner must retain their reservation, exact signed receipts and matching subscription state");
   }
   console.log("QMAPS Stripe HTTP: real QMAPS sessions and PostgreSQL, native/browser isolation, raw signatures, transaction rollback, replay and four revoked sessions verified with an offline provider.");
   console.log("QMAPS Stripe lifecycle: signed cancellation, one durable terminal receipt, canceled owner projection and idempotent replay verified with an offline provider.");
+  console.log("QMAPS Stripe initial expiry: ordinary incomplete blocked, signed terminal receipt projected to native/browser owners, same subscription reconciled before a new offline Checkout.");
 } else {
   // This branch is streamed into the exact container already inspected above.
   const container = process.env.QMAPS_TEST_DISPOSABLE_API_ID;
@@ -245,16 +247,20 @@ if (!internal) {
     return result;
   }
 
-  async function ownSubscription(actor, expectedPlan, expectedStatus = "active") {
-    const { json } = await call(base, `/v1/places/${actor.placeId}/billing/subscription?account=${actor.userId}`, {
-      method: "GET", token: actor.token,
+  async function ownSubscription(actor, expectedPlan, expectedStatus = "active", browser = false) {
+    const { json, response } = await call(base, billingPath(actor, "subscription", browser), {
+      method: "GET", ...(browser ? { cookie: actor.cookie } : { token: actor.token }),
     });
-    assert.equal(json.placeId, actor.placeId);
+    assert.match(response.headers.get("cache-control"), /\bprivate, no-store\b/);
+    assert.deepEqual(Object.keys(json).sort(), ["billingJourney", "placeId", "subscription"]);
+    assert.equal(json.placeId, actor.placeId, "Billing projection must be for the exact owned listing");
     assert.equal(json.billingJourney, "qmaps-account-v1");
     if (expectedPlan === null) assert.equal(json.subscription, null);
     else {
+      assert.deepEqual(Object.keys(json.subscription).sort(),
+        ["cancelAtPeriodEnd", "currentPeriodEnd", "currentPeriodStart", "plan", "status"]);
       assert.equal(json.subscription.plan, expectedPlan);
-      assert.equal(json.subscription.status, expectedStatus);
+      assert.equal(json.subscription.status, expectedStatus, "Owner billing projection must preserve the verified lifecycle state");
     }
     return json.subscription;
   }
@@ -265,7 +271,7 @@ if (!internal) {
     const customer = `cus_qmaps_http_${suffix}_${fixtures.indexOf(actor) + 1}`;
     const metadata = structuredClone(checkoutSessions.get(checkoutId).metadata);
     subscriptions.set(subscriptionId, {
-      id: subscriptionId, customer, status: "active", metadata, livemode: false,
+      id: subscriptionId, customer, status: actor.plan === "starter" ? "incomplete" : "active", metadata, livemode: false,
       current_period_start: 1_800_000_000, current_period_end: 1_802_592_000, cancel_at_period_end: false,
     });
     Object.assign(actor, { eventId, subscriptionId, customer });
@@ -403,13 +409,17 @@ if (!internal) {
       const delivered = await webhook(raw);
       assert.equal(delivered.json.received, true);
       assert.notEqual(delivered.json.duplicate, true, "A failed transaction left a receipt blocking retry");
-      await ownSubscription(actor, actor.plan);
+      const initialStatus = actor.plan === "starter" ? "incomplete" : "active";
+      await ownSubscription(actor, actor.plan, initialStatus);
       assert.deepEqual((await webhook(raw)).json, { received: true, duplicate: true });
-      await ownSubscription(actor, actor.plan);
+      await ownSubscription(actor, actor.plan, initialStatus);
       const portal = await billing(actor, "portal", { browser, ...(index === 0 ? { body: {} } : {}) });
       assert.equal(portal.json.billingJourney, "qmaps-account-v1");
       assert.equal(portal.json.url, `https://billing.stripe.invalid/${actor.customer}`);
+      const beforeBlocked = calls.filter(call => call === "checkout-create").length;
       assert.equal((await billing(actor, "checkout", { browser, status: 409 })).json.error, "subscription_exists");
+      assert.equal(calls.filter(call => call === "checkout-create").length, beforeBlocked,
+        "Do not start a Checkout while the initial Stripe subscription is incomplete");
       if (index === 0) {
         // The deletion snapshot travels through the same offline SDK signature
         // verification and real PostgreSQL adapter as the Checkout event.
@@ -424,6 +434,30 @@ if (!internal) {
         assert.deepEqual(await ownSubscription(actor, actor.plan, "canceled"), canceled);
         assert.ok(calls.slice(previousCalls).every(call => call === "client"),
           "A terminal deletion and its replay must not invoke a Stripe provider operation");
+      } else {
+        actor.terminalEventId = actor.eventId + "_expired";
+        const current = subscriptions.get(actor.subscriptionId);
+        current.status = "incomplete_expired";
+        // The signed delivery is a trigger to read current Stripe state, not a
+        // substitute for that read. Leave the envelope at the earlier status.
+        const expiry = JSON.stringify({ id: actor.terminalEventId, object: "event", livemode: false,
+          type: "customer.subscription.updated", data: { object: { ...current, object: "subscription", status: "incomplete" } } });
+        const previousCalls = calls.length;
+        assert.deepEqual((await webhook(expiry)).json, { received: true });
+        const expired = await ownSubscription(actor, actor.plan, "incomplete_expired");
+        assert.deepEqual(await ownSubscription(actor, actor.plan, "incomplete_expired", true), expired);
+        assert.deepEqual((await webhook(expiry)).json, { received: true, duplicate: true });
+        assert.deepEqual(calls.slice(previousCalls).filter(call => call !== "client"), ["subscription-read"],
+          "Only the first signed delivery reads Stripe state, and the owner reads never do");
+
+        const original = checkoutSessions.get(checkout.json.id);
+        Object.assign(original, { status: "complete", subscription: actor.subscriptionId });
+        const resumed = await billing(actor, "checkout", { browser });
+        assert.notEqual(resumed.json.id, checkout.json.id, "The terminal subscription must not reuse its Checkout session");
+        assert.equal(checkoutSessions.get(resumed.json.id).customer, actor.customer);
+        assert.equal(calls.filter(call => call === "checkout-create").length, beforeBlocked + 1);
+        assert.deepEqual(await ownSubscription(actor, actor.plan, "incomplete_expired", true), expired,
+          "Starting a fresh Checkout does not imply a paid subscription");
       }
     }
   } finally {
