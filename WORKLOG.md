@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-stripe-terminal-receipt | vérifications ciblées vertes | ajouter au contrat HTTP et PostgreSQL le reçu terminal et le rejeu d’une résiliation signée avec le fournisseur simulé de recette | valider dans la pile CI jetable et ne pas confondre ce reçu avec une livraison du vrai Stripe Sandbox
+
 2026-12-10 | Codex | codex/qmaps-console-session-recovery | 122 tests ciblés et Chromium verts | rattacher la vue d’ensemble de la console au compte vérifié et rétablir la relecture après expiration ou changement de session sans renvoyer de décision | valider en CI l’API et les rôles dans la pile jetable, puis vérifier séparément le Web et le SHA API public
 
 2026-12-10 | Codex | codex/qmaps-public-business-history | trois nouveaux cas échouent sur la base puis 101 tests ciblés verts | afficher le récit public et l’année de fondation de la fiche indépendante, sans ajouter de requête, et vérifier la lecture canonique après mise à jour ou retrait dans la pile jetable | en production ne vérifier que les lectures anonymes et l’omission si l’API servie ne fournit pas ces champs
