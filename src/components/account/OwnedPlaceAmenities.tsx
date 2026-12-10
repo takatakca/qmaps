@@ -24,6 +24,7 @@ function verified(value: unknown, place: string): OwnedAmenities | null {
   return { id: place, attributes: row.attributes, amenities: row.amenities as string[] };
 }
 const sameValues = (row: OwnedAmenities, submitted: StructuredAttributes) => {
+  const safe = sanitizeAttributes(parseAttributes(row));
   const stableSort = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   return ordered(safe) === ordered(submitted) &&
     ordered([...row.amenities].sort(stableSort)) === ordered([...toLegacyAmenities(submitted)].sort(stableSort));
@@ -85,7 +86,6 @@ export default function OwnedPlaceAmenities({ place, viewer }: { place: string; 
     edit({ ...selected, multi });
   }
   function accept(row: OwnedAmenities, submitted: StructuredAttributes) {
-    const safe = sanitizeAttributes(parseAttributes(row));
     if (!sameValues(row, submitted)) return false;
     cache.setQueryData(queryKey, row);
     setDraft(null); setBaseline(null); setConflict(false);
