@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { loadPublicPlaceSection, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
@@ -26,6 +26,17 @@ function readReviewList(value: unknown): Review[] {
     return { id, rating, body, author, owner_reply, mine };
   });
 }
+type ReviewPage = { items: Review[]; nextAfter: string | null };
+function readOwnerReviewPage(value: unknown): ReviewPage {
+  if (!value || typeof value !== "object" || !("items" in value) || !("nextAfter" in value))
+    throw new Error("Page d’avis non confirmée.");
+  const items = readReviewList(value.items);
+  const { nextAfter } = value;
+  if (items.length > 100 || new Set(items.map(row => row.id)).size !== items.length ||
+      (nextAfter !== null && (typeof nextAfter !== "string" || !/^[a-zA-Z0-9_-]{1,512}$/.test(nextAfter) || !items.length)))
+    throw new Error("Page d’avis non confirmée.");
+  return { items, nextAfter: typeof nextAfter === "string" ? nextAfter : null };
+}
 const noContentReceipt = (value: unknown) => value === undefined;
 function reviewReceipt(value: unknown, expectedId?: string) {
   return !!value && typeof value === "object" && "id" in value &&
@@ -41,18 +52,21 @@ type OwnedReviewsProps = {
   place: string;
   owner: boolean;
   viewer: string;
+  ownerPaging?: boolean;
   readOnly?: boolean;
   publicCredentials?: BrowserReadCredentials;
 };
 
 export default function OwnedReviews(props: OwnedReviewsProps) {
-  return <ScopedReviews key={`${props.place}:${props.viewer}`} {...props} />;
+  const paging = props.owner && !props.readOnly && props.ownerPaging === true;
+  return <ScopedReviews key={`${props.place}:${props.viewer}:${paging}`} {...props} />;
 }
 
 function ScopedReviews({
   place,
   owner,
   viewer,
+  ownerPaging,
   readOnly = false,
   publicCredentials,
 }: OwnedReviewsProps) {
@@ -61,11 +75,26 @@ function ScopedReviews({
   const account = new URLSearchParams({ account: viewer });
   const scopedPath = `${path}?${account}`;
   const preview = readOnly && !owner ? publicCredentials : undefined;
+  const cache = useQueryClient();
+  const paging = owner && scopedEdit && ownerPaging === true;
+  const [cursors, setCursors] = useState<string[]>([]);
+  const cursor = cursors.at(-1);
+  const reviewQueryKey = ["qmaps-owned-reviews", place, viewer,
+    ...(paging ? ["owner-pages-v1", cursor] : [scopedEdit ? (owner ? "merchant" : "customer") : preview ?? "default"])];
+  async function readOwnerPage(selector: { after?: string; review?: string }, signal?: AbortSignal) {
+    const params = new URLSearchParams({ account: viewer });
+    if (selector.after) params.set("after", selector.after);
+    if (selector.review) params.set("review", selector.review);
+    return readOwnerReviewPage(await ownedApi<unknown>(`places/${encodeURIComponent(place)}/owner-reviews?${params}`, "GET", undefined, signal));
+  }
   const reviews = useQuery({
-    queryKey: ["qmaps-owned-reviews", place, viewer, scopedEdit ? (owner ? "merchant" : "customer") : preview ?? "default"],
-    queryFn: async ({ signal }) => readReviewList(preview
-      ? await loadPublicPlaceSection<unknown>(place, "reviews", preview, signal)
-      : await ownedApi<unknown>(scopedEdit ? scopedPath : path, "GET", undefined, signal)),
+    queryKey: reviewQueryKey,
+    queryFn: async ({ signal }): Promise<ReviewPage> => paging ? readOwnerPage({ after: cursor }, signal) : {
+      items: readReviewList(preview
+        ? await loadPublicPlaceSection<unknown>(place, "reviews", preview, signal)
+        : await ownedApi<unknown>(scopedEdit ? scopedPath : path, "GET", undefined, signal)),
+      nextAfter: null,
+    },
     retry: false,
   });
   const [message, setMessage] = useState("");
@@ -74,25 +103,53 @@ function ScopedReviews({
   const [pendingReply, setPendingReply] = useState<ReplyAttempt | null>(null);
   const [sessionChanged, setSessionChanged] = useState(false);
   const sending = useRef(false);
-  const mine = reviews.data?.find((review) => review.mine);
+  const exactReplyRead = useRef<AbortController | null>(null);
+  useEffect(() => () => exactReplyRead.current?.abort(), []);
+  const mine = reviews.data?.items.find((review) => review.mine);
   const scopeReadRefused = scopedEdit && changedReviewAccount(reviews.error);
   const scopeBlocked = sessionChanged || scopeReadRefused;
-  const actionsDisabled = busy || scopeBlocked || needsRead || pendingReply !== null || !reviews.isSuccess || reviews.fetchStatus !== "idle";
-  async function checkReply(attempt: ReplyAttempt) {
-    setPendingReply(attempt);
-    const result = await reviews.refetch({ throwOnError: false });
-    if (changedReviewAccount(result.error)) {
-      setSessionChanged(true);
-      setMessage("Session modifiée");
-      return;
-    }
-    const matchingSubject = result.isSuccess ? result.data.filter(review => review.id === attempt.id) : [];
+  const navigationLocked = busy || scopeBlocked || needsRead || pendingReply !== null || reviews.fetchStatus !== "idle";
+  const actionsDisabled = navigationLocked || !reviews.isSuccess;
+  function finishReplyCheck(attempt: ReplyAttempt, matchingSubject: Review[]) {
     if (matchingSubject.length !== 1) {
       setMessage("Impossible de vérifier si votre réponse a été publiée.");
       return;
     }
     setPendingReply(null);
     setMessage(matchingSubject[0].owner_reply === attempt.body ? "Réponse publiée" : unconfirmed);
+  }
+  async function checkReply(attempt: ReplyAttempt) {
+    setPendingReply(attempt);
+    if (paging) {
+      const request = new AbortController();
+      exactReplyRead.current = request;
+      try {
+        const receipt = await readOwnerPage({ review: attempt.id }, request.signal);
+        if (request.signal.aborted) return;
+        const exact = receipt.nextAfter === null && receipt.items.length === 1 && receipt.items[0].id === attempt.id
+          ? receipt.items : [];
+        if (exact.length) cache.setQueryData<ReviewPage>(reviewQueryKey, previous => previous && ({
+          ...previous, items: previous.items.map(row => row.id === attempt.id ? { ...row, owner_reply: exact[0].owner_reply } : row),
+        }));
+        finishReplyCheck(attempt, exact);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        if (changedReviewAccount(error)) {
+          setSessionChanged(true);
+          setMessage("Session modifiée");
+        } else finishReplyCheck(attempt, []);
+      } finally {
+        exactReplyRead.current = null;
+      }
+      return;
+    }
+    const result = await reviews.refetch({ throwOnError: false });
+    if (changedReviewAccount(result.error)) {
+      setSessionChanged(true);
+      setMessage("Session modifiée");
+      return;
+    }
+    finishReplyCheck(attempt, result.isSuccess ? result.data.items.filter(review => review.id === attempt.id) : []);
   }
   async function refreshReviews() {
     if (sending.current || scopeBlocked) return;
@@ -142,6 +199,8 @@ function ScopedReviews({
     event.preventDefault();
     return new FormData(event.currentTarget);
   }
+  const nextAfter = reviews.data?.nextAfter;
+  const older = nextAfter && !cursors.includes(nextAfter) ? nextAfter : null;
   return (
     <section className="space-y-4">
       <h3 className="text-xl font-semibold">Avis de la communauté</h3>
@@ -156,8 +215,9 @@ function ScopedReviews({
       )}
       {reviews.data && (
         <>
-          {!reviews.isError && !reviews.data.length && <p>Aucun avis publié.</p>}
-          {reviews.data.map((review) => (
+          {!reviews.isError && !reviews.data.items.length && <p>{paging && cursor
+            ? "Aucun avis sur cette page." : "Aucun avis publié."}</p>}
+          {reviews.data.items.map((review) => (
             <article
               key={review.id}
               className="space-y-2 rounded-lg border p-4"
@@ -264,6 +324,22 @@ function ScopedReviews({
             </form>
           )}
         </>
+      )}
+      {paging && (cursors.length > 0 || older) && (
+        <nav aria-label="Pages d’avis" className="flex flex-wrap gap-2">
+          {cursors.length > 0 && <Button type="button" variant="outline" disabled={navigationLocked}
+            onClick={() => {
+              if (sending.current || navigationLocked) return;
+              setMessage("");
+              setCursors(previous => previous.slice(0, -1));
+            }}>Avis plus récents</Button>}
+          {older && <Button type="button" variant="outline" disabled={actionsDisabled}
+            onClick={() => {
+              if (sending.current || actionsDisabled) return;
+              setMessage("");
+              setCursors(previous => previous.includes(older) ? previous : [...previous, older]);
+            }}>Avis plus anciens</Button>}
+        </nav>
       )}
       {message && !scopeReadRefused && <p role={sessionChanged ? "alert" : "status"}>{message}</p>}
     </section>

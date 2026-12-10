@@ -24,6 +24,7 @@ export type QmapsPlace = {
   claimable?: boolean;
   waitlist_queue_available?: boolean;
   waitlist_settings_available?: boolean;
+  owner_review_paging_available?: boolean;
   storefront_action?: unknown;
 };
 export async function ownedApi<T>(

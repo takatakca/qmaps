@@ -13,6 +13,7 @@ import { verifyOwnedPlaceAttributes } from "./owned-place-attributes-live.mjs";
 import { verifyOwnedPlaceSpecialHours } from "./owned-place-special-hours-live.mjs";
 import { verifyOwnedPlaceHistory } from "./owned-place-history-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
+import { verifyOwnerReviewPaging } from "./owner-reviews-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
 assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
@@ -134,6 +135,13 @@ try {
       (:'transferred_place',:'second_owner','premium','active','stripe','cus_fixture_b','sub_fixture_old',null,null,false);`);
   await verifyBillingSubscriptionReads({ localApi, owner: created.MERCHANT, otherOwner: otherBillingOwner,
     nonOwner: created.CLIENT, first: place, second: otherPlace, empty: legacyPlace, transferred: transferredPlace });
+  await verifyOwnerReviewPaging({ localApi, owner: created.MERCHANT, observer: created.OBSERVER,
+    otherOwner: otherBillingOwner, place, second: legacyPlace, other: otherPlace,
+    seed: (sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `first_place=${place.id}`, "-v", `second_place=${legacyPlace.id}`, "-f", "-",
+    ], sql),
+  });
   await verifyLegacyProfileDescription({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
     seedDescription: description => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",

@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+
+export async function verifyOwnerReviewPaging({ localApi, owner, observer, otherOwner, place, second, other, seed }) {
+  const origin = new URL(localApi);
+  assert.ok(origin.protocol === "http:" && origin.hostname === "127.0.0.1", "A disposable local API is required");
+  const route = (listing, params = {}) => `/v1/browser/places/${listing.id}/owner-reviews?${new URLSearchParams(params)}`;
+  const scope = (member) => ({ account: member.user_id });
+  const reviewId = (number) => `${place.id.slice(0, 24)}${number.toString(16).padStart(12, "0")}`;
+
+  async function request(path, { member, method = "GET", body, status = 200 } = {}) {
+    const response = await fetch(new URL(path, origin), {
+      method, redirect: "error", signal: AbortSignal.timeout(10000),
+      headers: {
+        ...(member ? { Cookie: `__Host-qmaps_session=${member.token}` } : {}),
+        ...(body === undefined ? {} : { "Content-Type": "application/json", Origin: "https://qmaps.ca" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    assert.equal(response.status, status, method + " " + new URL(path, origin).pathname);
+    if (path.includes("/owner-reviews?")) assert.equal(response.headers.get("cache-control"), "private, no-store");
+    return status === 204 ? null : response.json();
+  }
+
+  await seed(`WITH fixtures AS MATERIALIZED (
+    SELECT n,gen_random_uuid() AS author FROM generate_series(1,105) n
+  ), authors AS (
+    INSERT INTO auth.users(id) SELECT author FROM fixtures RETURNING id
+  ) INSERT INTO public.reviews(id,business_id,user_id,rating,body,created_at,moderation_status)
+    SELECT (left(:'first_place',24) || lpad(to_hex(f.n),12,'0'))::uuid,
+      CASE WHEN f.n=105 THEN :'second_place'::uuid ELSE :'first_place'::uuid END,
+      authors.id, 4, 'Avis de recette ' || f.n,
+      '2026-11-01T00:00:00Z'::timestamptz +
+        (CASE WHEN f.n < 100 THEN 22 WHEN f.n <= 101 THEN 21 WHEN f.n = 102 THEN 20 ELSE 23 END) * interval '1 microsecond',
+      CASE WHEN f.n=103 THEN 'hidden' WHEN f.n=104 THEN 'needs_review' ELSE 'visible' END
+    FROM fixtures f JOIN authors ON authors.id=f.author;`);
+
+  const list = await request(`/v1/browser/me/places?${new URLSearchParams(scope(owner))}`, { member: owner });
+  assert.equal(list.find((item) => item.id === place.id)?.owner_review_paging_available, true);
+  const publicDetail = await request(`/v1/browser/places/${place.id}`);
+  assert.ok(!("owner_review_paging_available" in publicDetail));
+  assert.deepEqual(await request(route(place, scope(owner)), { status: 401 }), { error: "Connexion requise" });
+  assert.deepEqual(await request(route(place, scope(owner)), { member: observer, status: 409 }), { error: "Session modifiée" });
+  for (const member of [observer, otherOwner]) {
+    assert.deepEqual(await request(route(place, scope(member)), { member, status: 404 }), { error: "Avis introuvables" });
+    assert.deepEqual(await request(route(place, { ...scope(member), review: reviewId(101) }), { member, status: 404 }),
+      { error: "Avis introuvables" });
+  }
+  await request(route(place), { member: owner, status: 400 });
+  await request(route(place, scope(owner)) + `&account=${owner.user_id}`, { member: owner, status: 400 });
+
+  const first = await request(route(place, scope(owner)), { member: owner });
+  const ids = (page) => page.items.map((item) => item.id);
+  assert.deepEqual(ids(first), Array.from({ length: 100 }, (_, i) => reviewId(i + 1)));
+  assert.match(first.nextAfter, /^[A-Za-z0-9_-]+$/);
+  assert.equal(first.items.at(-1).created_at, "2026-11-01T00:00:00.000021Z");
+  const next = await request(route(place, { ...scope(owner), after: first.nextAfter }), { member: owner });
+  assert.deepEqual(ids(next), [reviewId(101), reviewId(102)]);
+  assert.deepEqual(next.items.map((item) => item.created_at), [
+    "2026-11-01T00:00:00.000021Z", "2026-11-01T00:00:00.000020Z",
+  ]);
+  assert.equal(next.nextAfter, null);
+  assert.equal(new Set([...ids(first), ...ids(next)]).size, 102);
+  const publicFeed = await request(`/v1/browser/places/${place.id}/reviews`);
+  assert.ok(Array.isArray(publicFeed));
+  assert.deepEqual(publicFeed.map((item) => item.id), ids(first));
+
+  const invalid = Buffer.from(JSON.stringify([place.id, owner.user_id, "2026-02-30T00:00:00.000021Z", reviewId(100)])).toString("base64url");
+  for (const after of ["", invalid, first.nextAfter + "="]) {
+    await request(route(place, { ...scope(owner), after }), { member: owner, status: 400 });
+  }
+  await request(route(second, { ...scope(owner), after: first.nextAfter }), { member: owner, status: 400 });
+  await request(route(other, { ...scope(otherOwner), after: first.nextAfter }), { member: otherOwner, status: 400 });
+  await request(route(place, { ...scope(owner), after: first.nextAfter, review: reviewId(101) }), { member: owner, status: 400 });
+
+  const exactReview = (review) => request(route(place, { ...scope(owner), review }), { member: owner });
+  for (const excluded of [reviewId(103), reviewId(104), reviewId(105)]) {
+    assert.deepEqual(await exactReview(excluded), { items: [], nextAfter: null });
+  }
+  assert.deepEqual(await request(route(other, scope(otherOwner)), { member: otherOwner }), { items: [], nextAfter: null });
+  const older = reviewId(101);
+  const reply = `/v1/browser/places/${place.id}/reviews/${older}/reply?${new URLSearchParams(scope(owner))}`;
+  const body = { body: "Réponse de recette à un avis ancien." };
+  assert.equal((await exactReview(older)).items[0].owner_reply, null);
+  await request(reply, { member: otherOwner, method: "PUT", body, status: 409 });
+  await request(reply, { member: owner, method: "PUT", body, status: 204 });
+  const exact = await exactReview(older);
+  assert.deepEqual(ids(exact), [older]);
+  assert.equal(exact.items[0].owner_reply, body.body);
+  assert.equal(exact.nextAfter, null);
+  assert.deepEqual(ids(await request(route(place, { ...scope(owner), after: first.nextAfter }), { member: owner })), ids(next));
+  console.log("Owner reviews: 102 visible rows, stable microsecond tie, old public array, scoped older reply and exact receipt verified.");
+}

@@ -558,6 +558,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     place={selected.id}
     owner={tab === "merchant"}
     viewer={user.id}
+    ownerPaging={selected.owner_review_paging_available === true}
     readOnly={reviewMode && Boolean(selectedExampleTitle)}
   />;
   return (
@@ -1023,7 +1024,8 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
         <Link className="underline" to={ownedMerchantUrl}>Voir mes commerces</Link>
       </nav>
       <PublicationTerms key={user.id} userId={user.id} />
-      <OwnedReviews key={`${user.id}:${placeId}`} place={placeId} owner viewer={user.id} />
+      <OwnedReviews key={`${user.id}:${placeId}`} place={placeId} owner viewer={user.id}
+        ownerPaging={place.owner_review_paging_available === true} />
     </section>
   );
   return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry onVerifySession={onVerifySession} />;

@@ -17,6 +17,7 @@ import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimRequestId, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
+import { ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
@@ -50,6 +51,7 @@ const placeRoute = new RegExp(
   "i",
 );
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
+const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
 const ownWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/(" + uuid + ")$", "i");
@@ -280,6 +282,17 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  const ownerReviews = ownerReviewsRoute.exec(path);
+  if (ownerReviews && method === "GET") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
+    if (url.searchParams.getAll("account").length !== 1 || !url.searchParams.get("account"))
+      throw new ApiError(400, "Compte de gestion requis");
+    checkExpectedAccount(url.searchParams, viewer);
+    const placeId = ownerReviews[1].toLowerCase();
+    const selection = ownerReviewSelection(url.searchParams, placeId, viewer);
+    return reply(res, 200, await scoped(viewer, db => readOwnerReviews(db, placeId, viewer, selection), { readOnly: true }));
+  }
   const ownRequest = ownWaitlistRoute.exec(path);
   if (ownRequest && method === "GET") {
     res.setHeader("Cache-Control", "private, no-store");
@@ -653,7 +666,8 @@ async function route(req, res) {
       (
         await scoped(id, (db) =>
           db.query(
-            "SELECT id,name,city,true AS waitlist_queue_available,true AS waitlist_settings_available FROM public.businesses WHERE owner_user_id=$1 ORDER BY name",
+            `SELECT id,name,city,true AS waitlist_queue_available,true AS waitlist_settings_available,
+                is_active AS owner_review_paging_available FROM public.businesses WHERE owner_user_id=$1 ORDER BY name`,
             [id],
           ),
         )
