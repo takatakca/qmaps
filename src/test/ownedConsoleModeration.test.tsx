@@ -248,6 +248,117 @@ describe("owned console moderation navigation", () => {
     expect(reads().filter(url => url === api + "me" || url === queue)).toEqual([api + "me", queue, queue, api + "me"]);
   });
 
+  const closure = { id: "167103e1-3608-4c18-af83-e1bdfe15232d", user_id: "qa-private-closure-account",
+    status: "processing", requested_at: "2026-11-30T12:00:00Z" };
+  const closurePanel = () => panelFor("Demandes de fermeture");
+  const closureRecovery = () => byLabel("Vérifier ma connexion", closurePanel());
+  const closureConfirmation = () => closurePanel()?.querySelector<HTMLInputElement>("input");
+  const finishClosure = () => byLabel("Fermer définitivement le compte", closurePanel());
+
+  it("hides the refused closure decision and requires the same admin and a fresh queue before rearming it", async () => {
+    const queue = api + closureQueue;
+    const [route, account] = queue.split("?");
+    const action = `${route}/${closure.id}/finish?${account}`;
+    const writes: string[] = [];
+    let identityReads = 0;
+    let resolveQueue!: (answer: Response) => void;
+    const freshQueue = new Promise<Response>(resolve => { resolveQueue = resolve; });
+    const reads = await openConsole(owner.roles, 200, [], {
+      read: (url, options) => {
+        if (url === api + "me") {
+          identityReads++;
+          return Response.json(owner);
+        }
+        if (url !== queue) return undefined;
+        expect(options).toMatchObject({ credentials: "same-origin", cache: "no-store", signal: expect.any(AbortSignal) });
+        return identityReads === 1 ? Response.json([closure]) : freshQueue;
+      },
+      write: url => {
+        expect(url).toBe(action);
+        writes.push(url);
+        return Response.json({ error: "Session modifiée" }, { status: 409 });
+      },
+    });
+    await vi.waitFor(() => expect(closureConfirmation()).toBeInTheDocument());
+    const originalInput = closureConfirmation()!;
+    await act(async () => {
+      originalInput.closest("details")!.open = true;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(originalInput, closure.id);
+      originalInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await clickButton(finishClosure);
+    await vi.waitFor(() => expect(closurePanel()).toHaveTextContent("Session modifiée"));
+    expect(closurePanel()).not.toHaveTextContent(closure.user_id);
+    expect(closureConfirmation()).toBeNull();
+    expect(reads().filter(url => url === api + "me" || url === queue)).toEqual([api + "me", queue]);
+
+    await clickButton(() => byLabel("Actualiser"));
+    await vi.waitFor(() => expect(byLabel("Actualiser")).toBeEnabled());
+    expect(reads().filter(url => url === api + "me" || url === queue)).toEqual([api + "me", queue]);
+    await clickButton(closureRecovery);
+    await vi.waitFor(() => expect(reads().filter(url => url === api + "me" || url === queue))
+      .toEqual([api + "me", queue, api + "me", queue]));
+    expect(closureRecovery()).toBeDisabled();
+    expect(closurePanel()).not.toHaveTextContent(closure.user_id);
+    expect(finishClosure()).toBeUndefined();
+    await act(async () => resolveQueue(Response.json([closure])));
+    await vi.waitFor(() => expect(closureConfirmation()).toHaveValue(""));
+    expect(closureConfirmation()).not.toBe(originalInput);
+    expect(finishClosure()).toBeDisabled();
+    expect(closurePanel()).not.toHaveTextContent("Fermeture confirmée");
+    expect(writes).toEqual([action]);
+  });
+
+  it("keeps a late closure read refusal closed if the first verified reload fails", async () => {
+    const queue = api + closureQueue;
+    let identityReads = 0;
+    let queueReads = 0;
+    const reads = await openConsole(owner.roles, 200, [], { read: url => {
+      if (url === api + "me") { identityReads++; return Response.json(owner); }
+      if (url !== queue) return undefined;
+      if (++queueReads === 2) return Response.json({ error: "Accès propriétaire requis" }, { status: 403 });
+      if (queueReads === 3) return Response.json([null]);
+      return Response.json([closure]);
+    } });
+    await vi.waitFor(() => expect(closurePanel()).toHaveTextContent(closure.user_id));
+    await clickButton(() => byLabel("Actualiser"));
+    await vi.waitFor(() => expect(closurePanel()).toHaveTextContent("Accès propriétaire requis"));
+    expect(closurePanel()).not.toHaveTextContent(closure.user_id);
+    expect(byLabel("Réessayer de charger les demandes", closurePanel())).toBeUndefined();
+    await clickButton(closureRecovery);
+    await vi.waitFor(() => expect(closurePanel()).toHaveTextContent("Impossible de vérifier la file des demandes de fermeture."));
+    expect(finishClosure()).toBeUndefined();
+    await clickButton(closureRecovery);
+    await vi.waitFor(() => expect(closurePanel()).toHaveTextContent(closure.user_id));
+    expect(finishClosure()).toBeDisabled();
+    expect(identityReads).toBe(3);
+    expect(reads().filter(url => url === api + "me" || url === queue)).toEqual([
+      api + "me", queue, queue, api + "me", queue, api + "me", queue,
+    ]);
+  });
+
+  it("never rereads the original closure queue after verification finds a different administrator", async () => {
+    const queue = api + closureQueue;
+    const newQueue = api + "console/closures?account=" + otherAdmin.id;
+    let identityReads = 0;
+    let refuseQueue!: (answer: Response) => void;
+    const initialQueue = new Promise<Response>(resolve => { refuseQueue = resolve; });
+    const reads = await openConsole(owner.roles, 200, [], { read: url => {
+      if (url === api + "me") return Response.json(++identityReads === 1 ? owner : otherAdmin);
+      if (url === queue) return initialQueue;
+      if (url === api + overviewPath(otherAdmin.id)) return Response.json(counts);
+      if (url.startsWith(api + "console/") && url.endsWith("?account=" + otherAdmin.id)) return Response.json([]);
+      return undefined;
+    } });
+    await vi.waitFor(() => expect(reads()).toContain(queue));
+    await act(async () => refuseQueue(Response.json({ error: "Connexion requise" }, { status: 401 })));
+    await clickButton(closureRecovery);
+    await vi.waitFor(() => expect(closurePanel()).toHaveTextContent("Aucune demande en attente de traitement."));
+    expect(reads().filter(url => url === api + "me" || url === queue || url === newQueue))
+      .toEqual([api + "me", queue, api + "me", newQueue]);
+    expect(closureConfirmation()).toBeNull();
+  });
+
   it.each([
     { status: 401, message: "Connexion requise" },
     { status: 403, message: "Accès propriétaire requis" },
