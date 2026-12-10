@@ -202,6 +202,18 @@ async function ownWaitlistStatus(db, place, viewer, request) {
   return row;
 }
 
+async function cancelOwnWaitlist(db, place, viewer, request, expected) {
+  const { rows: [row] } = await db.query(
+    `UPDATE public.guest_requests SET status='cancelled'
+     WHERE business_id=$1 AND user_id=$2 AND id=$3 AND kind='waitlist' AND status=$4
+     RETURNING id,status`,
+    [place, viewer, request, expected],
+  );
+  if (row) return row;
+  await ownWaitlistStatus(db, place, viewer, request);
+  throw new ApiError(409, "La demande a déjà changé");
+}
+
 function imageType(buf) {
   if (
     buf.length >= 24 &&
@@ -454,12 +466,19 @@ async function route(req, res) {
     return reply(res, 200, await scoped(viewer, db => readOwnerReviews(db, placeId, viewer, selection), { readOnly: true }));
   }
   const ownRequest = ownWaitlistRoute.exec(path);
-  if (ownRequest && method === "GET") {
+  if (ownRequest && ["GET", "PATCH"].includes(method)) {
     res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
-    return reply(res, 200, await scoped(viewer,
+    if (method === "GET") return reply(res, 200, await scoped(viewer,
       db => ownWaitlistStatus(db, ownRequest[1], viewer, ownRequest[2]), { readOnly: true }));
+    if (url.searchParams.getAll("account").length !== 1 || !url.searchParams.get("account"))
+      throw new ApiError(400, "Compte de la demande requis");
+    const change = await body(req, 1024);
+    if (Object.keys(change).length !== 2 || !["pending", "accepted"].includes(change.from) || change.to !== "cancelled")
+      throw new ApiError(400, "Annulation de liste d’attente invalide");
+    return reply(res, 200, await scoped(viewer,
+      db => cancelOwnWaitlist(db, ownRequest[1], viewer, ownRequest[2], change.from)));
   }
   const waitlist = ownerWaitlistRoute.exec(path);
   if (waitlist && (method === "GET" || (waitlist[2] && method === "PATCH"))) {
@@ -789,6 +808,7 @@ async function route(req, res) {
       place_creation_request_available: true,
       claim_history_available: true,
       own_review_read_available: true,
+      own_waitlist_cancellation_available: true,
     });
   }
   if (path === "/v1/places" && method === "GET") {

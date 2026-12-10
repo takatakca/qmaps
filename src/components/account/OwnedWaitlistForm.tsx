@@ -18,7 +18,13 @@ const statusText = {
 };
 type Status = keyof typeof statusText;
 type Receipt = { id: string; people: number | null; status: Status | null };
+type CancellationNote = "changed" | "unconfirmed" | "unavailable";
 const terminalStatuses = new Set<Status>(["declined", "cancelled", "completed"]);
+const cancellationNotes: Record<CancellationNote, string> = {
+  changed: "La demande a changé. Vérifiez son état avant de confirmer une nouvelle annulation.",
+  unconfirmed: "L’annulation n’a pas été confirmée. Vérifiez l’état de votre demande.",
+  unavailable: "L’annulation n’est pas disponible. Vous pouvez vérifier l’état de votre demande.",
+};
 
 function isStatus(status: unknown): status is Status {
   return typeof status === "string" && Object.prototype.hasOwnProperty.call(statusText, status);
@@ -31,8 +37,8 @@ function readLocator(key: string) {
   } catch { return null; }
 }
 
-export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
-  place: string; viewer: string; canJoin: boolean;
+export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellationAvailable }: {
+  place: string; viewer: string; canJoin: boolean; cancellationAvailable: boolean;
 }) {
   const label = useId();
   // Keep only the opaque reference in this tab. The account and listing form
@@ -45,11 +51,17 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<Receipt | null>(restoredId ? { id: restoredId, people: null, status: null } : null);
   const [checkingStatus, setCheckingStatus] = useState(Boolean(restoredId));
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancellationNote, setCancellationNote] = useState<CancellationNote | null>(null);
   const statusCheck = useRef<AbortController | null>(null);
+  const cancellation = useRef<AbortController | null>(null);
   const path = "places/" + encodeURIComponent(place) + "/waitlist";
   const account = "?" + new URLSearchParams({ account: viewer });
   const canPrepareAfterReceipt = canJoin && receipt !== null &&
     receipt.status !== null && terminalStatuses.has(receipt.status);
+  const canCancel = cancellationAvailable && (receipt?.status === "pending" || receipt?.status === "accepted") &&
+    cancellationNote !== "unconfirmed" && cancellationNote !== "unavailable";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,25 +102,31 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
     }
   }
 
-  const verifyStatus = useCallback(async (id: string) => {
-    if (phase.current !== "received" || statusCheck.current) return;
+  const verifyStatus = useCallback(async (id: string, afterCancellation = false) => {
+    if (phase.current !== "received" || statusCheck.current || (cancellation.current && !afterCancellation)) return;
     const check = new AbortController();
     statusCheck.current = check;
+    const timeout = setTimeout(() => check.abort(), 8_000);
+    setConfirmingCancel(false);
     setCheckingStatus(true);
     try {
       const result = await ownedApi<{ id?: unknown; status?: unknown }>(
         path + "/" + encodeURIComponent(id) + account, "GET", undefined, check.signal,
       );
-      if (!check.signal.aborted) {
-        if (result?.id !== id || !isStatus(result.status)) throw new Error("État de demande inattendu");
+      if (statusCheck.current === check) {
+        if (check.signal.aborted || result?.id !== id || !isStatus(result.status)) throw new Error("État de demande inattendu");
         const status = result.status;
         setReceipt(current => current?.id === id ? { ...current, status } : current);
+        if (terminalStatuses.has(status)) setCancellationNote(note => note === "unavailable" ? note : null);
       }
     } catch {
-      if (!check.signal.aborted) setReceipt(current => current?.id === id ? { ...current, status: null } : current);
+      if (statusCheck.current === check) setReceipt(current => current?.id === id ? { ...current, status: null } : current);
     } finally {
-      if (statusCheck.current === check) statusCheck.current = null;
-      if (!check.signal.aborted) setCheckingStatus(false);
+      clearTimeout(timeout);
+      if (statusCheck.current === check) {
+        statusCheck.current = null;
+        setCheckingStatus(false);
+      }
     }
   }, [account, path]);
 
@@ -116,10 +134,54 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
     if (restoredId) void verifyStatus(restoredId);
     return () => {
       const read = statusCheck.current;
+      const write = cancellation.current;
       statusCheck.current = null;
+      cancellation.current = null;
       read?.abort();
+      write?.abort();
     };
   }, [restoredId, verifyStatus]);
+
+  async function cancelRequest() {
+    if (!canCancel || !confirmingCancel || cancellation.current || statusCheck.current || !receipt ||
+        (receipt.status !== "pending" && receipt.status !== "accepted")) return;
+    const { id, status } = receipt;
+    const request = new AbortController();
+    cancellation.current = request;
+    const timeout = setTimeout(() => request.abort(), 10_000);
+    setConfirmingCancel(false);
+    setCancelling(true);
+    setCancellationNote(null);
+    try {
+      const result = await ownedApi<{ id?: unknown; status?: unknown }>(
+        path + "/" + encodeURIComponent(id) + account, "PATCH", { from: status, to: "cancelled" }, request.signal,
+      );
+      if (cancellation.current !== request) return;
+      if (request.signal.aborted || result?.id !== id || result.status !== "cancelled") throw new Error("Reçu d’annulation inattendu");
+      setReceipt(current => current?.id === id ? { ...current, status: "cancelled" } : current);
+    } catch (failure) {
+      if (cancellation.current !== request) return;
+      if (failure instanceof QmapsRequestError && failure.status === 409 && failure.message === "La demande a déjà changé") {
+        setCancellationNote("changed");
+      } else if (failure instanceof QmapsRequestError && refusedBeforeCommit.has(failure.status)) {
+        setCancellationNote("unavailable");
+        if (failure.status === 401 || failure.status === 403 || failure.status === 409)
+          setReceipt(current => current?.id === id ? { ...current, status: null } : current);
+        return;
+      } else {
+        // Even an active read can overtake an uncertain PATCH. Keep cancellation
+        // closed in this view, and only reread the exact request.
+        setCancellationNote("unconfirmed");
+      }
+      await verifyStatus(id, true);
+    } finally {
+      clearTimeout(timeout);
+      if (cancellation.current === request) {
+        cancellation.current = null;
+        setCancelling(false);
+      }
+    }
+  }
 
   function prepareNewSubmission() {
     if (phase.current !== "verify") return;
@@ -129,13 +191,14 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
   }
 
   function prepareAfterReceipt() {
-    if (!receipt || !canPrepareAfterReceipt || phase.current !== "received" || statusCheck.current) return;
+    if (!receipt || !canPrepareAfterReceipt || phase.current !== "received" || statusCheck.current || cancellation.current) return;
     // Only reopen a clean form. A new request requires its own submit.
     try { if (sessionStorage.getItem(storageKey) === receipt.id) sessionStorage.removeItem(storageKey); }
     catch { /* Storage is optional for checking the live receipt. */ }
     phase.current = "idle";
     setReceipt(null);
     setError("");
+    setCancellationNote(null);
   }
 
   if (!canJoin && !receipt) return null;
@@ -148,10 +211,20 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
       {receipt.status !== null ? <p role="status">Dernier état confirmé : {statusText[receipt.status]}.</p>
         : checkingStatus ? <p role="status">Vérification de votre demande…</p>
           : <p role="alert">Impossible de vérifier l’état actuel de cette demande. Le commerce peut vous renseigner.</p>}
-      <Button type="button" variant="outline" disabled={checkingStatus} onClick={() => void verifyStatus(receipt.id)}>
+      {cancellationNote && <p role="alert">{cancellationNotes[cancellationNote]}</p>}
+      <Button type="button" variant="outline" disabled={checkingStatus || cancelling} onClick={() => void verifyStatus(receipt.id)}>
         {checkingStatus ? "Vérification…" : "Vérifier l’état de ma demande"}
       </Button>
-      {canPrepareAfterReceipt && <Button type="button" variant="outline" disabled={checkingStatus} onClick={prepareAfterReceipt}>
+      {canCancel && (confirmingCancel ? <div className="space-y-2">
+        <p>Confirmez que vous souhaitez quitter cette liste d’attente.</p>
+        <Button type="button" variant="destructive" disabled={checkingStatus || cancelling} onClick={() => void cancelRequest()}>
+          Confirmer l’annulation
+        </Button>{" "}
+        <Button type="button" variant="outline" onClick={() => setConfirmingCancel(false)}>Garder ma demande</Button>
+      </div> : <Button type="button" variant="outline" disabled={checkingStatus || cancelling} onClick={() => setConfirmingCancel(true)}>
+        Annuler ma demande
+      </Button>)}
+      {canPrepareAfterReceipt && <Button type="button" variant="outline" disabled={checkingStatus || cancelling} onClick={prepareAfterReceipt}>
         Préparer une nouvelle demande
       </Button>}
     </> : <form className="space-y-3" aria-busy={busy} onSubmit={event => void submit(event)}>
