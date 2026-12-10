@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-connected-scope-recovery | 223 tests ciblés et trois parcours Chromium verts | reprendre le catalogue marchand sur le compte vérifié, attendre la fiche exacte avant l’avis et aligner la liste d’attente sur la relecture d’une demande | vérifier les liens invités et le SHA Web séparément de l’API, sans rejouer une écriture
+
 2026-12-10 | Codex | codex/qmaps-canonical-public-contact | 125 tests ciblés et Chromium verts | afficher sur la fiche publique canonique le téléphone et le site déjà publics dans l’annuaire et issus de l’éditeur commerçant, sans autre requête | confirmer l’enregistrement et l’effacement sur PostgreSQL jetable, puis vérifier le Web servi séparément de l’API
 
 2026-12-10 | Codex | codex/qmaps-linked-listing-recovery | 142 tests ciblés verts | reprendre le suivi privé d’une revendication sur une fiche masquée après refus de session et retenir le formulaire photo tant que la fiche exacte n’est pas confirmée | vérifier les deux liens sur le Web servi, sans relecture connectée non autorisée ni écriture en production

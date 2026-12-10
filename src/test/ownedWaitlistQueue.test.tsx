@@ -165,6 +165,36 @@ describe("native merchant waitlist", () => {
     },
   );
 
+  it.each([
+    { from: "pending", to: "accepted", action: "Accepter", expected: "acceptée", nextAction: "Terminer" },
+    { from: "accepted", to: "completed", action: "Terminer", expected: "terminée", nextAction: null },
+  ] as const)("reconciles the stale page with the exact request read ($from → $to)", async ({ from, to, action, expected, nextAction }) => {
+    const stale = { requests: [{ ...row, status: from }, otherRow], nextCursor: cursor };
+    const actionFor = (verb: string) => [...host.querySelectorAll("button")]
+      .find(element => element.getAttribute("aria-label") === `${verb} la demande de ${row.guest_name}`);
+    api.mockResolvedValueOnce(stale)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Réponse perdue"))
+      .mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce({ id, status: to });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(actionFor(action)).toBeEnabled());
+    await act(async () => actionFor(action)!.click());
+    await vi.waitFor(() => expect(button("Vérifier l’état de la demande")).toBeEnabled());
+    expect(actionFor(action)).toBeDisabled();
+
+    await act(async () => button("Vérifier l’état de la demande").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(`La demande est actuellement ${expected}.`));
+    expect(actionFor(action)).toBeUndefined();
+    if (nextAction) expect(actionFor(nextAction)).toBeEnabled();
+    else expect(host).not.toHaveTextContent(row.guest_name);
+    expect(host).toHaveTextContent(otherRow.guest_name);
+    expect(button("Suivant")).toBeEnabled();
+    expect(api.mock.calls.map(([endpoint, method]) => [endpoint, method])).toEqual([
+      [getPath, "GET"], [patchPath, "PATCH"], [getPath, "GET"], [patchPath, "GET"],
+    ]);
+  });
+
   it("garde la relecture de la demande sortie de la file après le traitement d’une autre", async () => {
     const otherPath = `${path}/${otherRow.id}?account=${viewer}`;
     api.mockResolvedValueOnce({ requests: [{ ...row, status: "accepted" }, otherRow], nextCursor: null })

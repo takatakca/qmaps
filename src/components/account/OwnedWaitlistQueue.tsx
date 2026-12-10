@@ -109,8 +109,22 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
       );
       if (state?.id !== id || !isStatus(state.status))
         throw new Error("Unconfirmed waitlist status");
+      const verified = state.status;
+      if (verified !== "pending" && cache.getQueryData<QueuePage>(queryKey)?.requests.some(
+        row => row.id === id && row.status !== verified,
+      )) {
+        // Do not re-enable actions for the older row shown by the page read.
+        // The exact read can update an existing row, never add one or move the cursor.
+        await cache.cancelQueries({ queryKey, exact: true });
+        cache.setQueryData<QueuePage>(queryKey, page => {
+          if (!page?.requests.some(row => row.id === id)) return page;
+          return { ...page, requests: verified === "accepted"
+            ? page.requests.map(row => row.id === id ? { ...row, status: verified } : row)
+            : page.requests.filter(row => row.id !== id) };
+        });
+      }
       // This read verifies the current state, not who made the decision.
-      setFeedback({ text: "La demande est actuellement " + statusText[state.status] + "." });
+      setFeedback({ text: "La demande est actuellement " + statusText[verified] + "." });
       setUnconfirmed(items => items.filter(item => item.id !== id));
     } catch {
       // An old API, lost access, or malformed response cannot prove an outcome.

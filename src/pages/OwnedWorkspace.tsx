@@ -256,10 +256,12 @@ function clearPostForm(form: HTMLFormElement) {
 
 const nativePlaceId = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
   ? value.toLowerCase() : null;
+const merchantCatalogueSessionRefused = (error: unknown): error is QmapsRequestError => error instanceof QmapsRequestError &&
+  (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
 const merchantPlaceQuery = (account: string) => ({
   queryKey: ["qmaps-owned-places", account, "merchant"] as const,
-  queryFn: async () => {
-    const places = await ownedApi<QmapsPlace[]>("me/places?" + new URLSearchParams({ account }));
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    const places = await ownedApi<QmapsPlace[]>("me/places?" + new URLSearchParams({ account }), "GET", undefined, signal);
     if (!Array.isArray(places) || places.some(place => !place || typeof place.id !== "string"))
       throw new Error("Impossible de vérifier vos commerces.");
     return places;
@@ -268,13 +270,15 @@ const merchantPlaceQuery = (account: string) => ({
   retry: false as const,
 });
 
-function Marketplace({ user, initialPlace = null, initialTab = "catalogue", reviewEntry = false, followClaimFor, managedEntry = false }: {
+function Marketplace({ user, initialPlace = null, initialTab = "catalogue", reviewEntry = false, followClaimFor, managedEntry = false,
+  onVerifySession }: {
   user: QmapsUser;
   initialPlace?: QmapsPlace | null;
   initialTab?: MarketplaceTab;
   reviewEntry?: boolean;
   followClaimFor?: string;
   managedEntry?: boolean;
+  onVerifySession: () => void;
 }) {
   const cache = useQueryClient();
   const navigate = useNavigate();
@@ -327,9 +331,10 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     ),
     retry: false,
   });
+  const merchantSessionRefusal = tab === "merchant" && merchantCatalogueSessionRefused(list.error) ? list.error : null;
   const posts = useQuery({
     queryKey: postListKey(selected?.id),
-    enabled: !!selected,
+    enabled: !!selected && !merchantSessionRefusal,
     retry: false,
     queryFn: ({ signal }) => readPublishedPosts(selected!.id, signal),
   });
@@ -552,8 +557,17 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           </Button>
         ))}
       </nav>
-      {note && <p role="status">{note}</p>}
-      {selected ? (
+      {!merchantSessionRefusal && note && <p role="status">{note}</p>}
+      {merchantSessionRefusal ? (
+        <div className="space-y-2">
+          <p role="alert">{merchantSessionRefusal.message}</p>
+          <Button type="button" variant="outline" onClick={() => {
+            // A tab selected inside the workspace otherwise resets to the URL's tab after sign-in.
+            if (initialTab !== "merchant") navigate(ownedMerchantUrl, { replace: true });
+            onVerifySession();
+          }}>Vérifier ma connexion</Button>
+        </div>
+      ) : selected ? (
         <section className="space-y-4">
           <button
             className="inline-flex items-center gap-1 text-sm underline"
@@ -936,7 +950,17 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       </section>
     );
   }
-  return <Marketplace user={user} initialPlace={place.data} reviewEntry={reviewEntry}
+  if (reviewEntry) {
+    const listing = place.data;
+    if (!listing || nativePlaceId(listing.id) !== placeId || typeof listing.name !== "string" || !listing.name.trim())
+      return <div className="space-y-2">
+        <p role="alert">Impossible de vérifier la fiche pour cet avis.</p>
+        <Button type="button" variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>{" "}
+        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+      </div>;
+    return <Marketplace user={user} initialPlace={{ ...listing, id: placeId }} reviewEntry onVerifySession={onVerifySession} />;
+  }
+  return <Marketplace user={user} initialPlace={place.data} onVerifySession={onVerifySession}
     followClaimFor={claimFollowup && place.data?.id === placeId ? placeId : undefined} />;
 }
 
@@ -954,8 +978,7 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
   if (places.isError) {
     const { error } = places;
     // Repeating the same account-bound read cannot recover a changed session.
-    const needsSession = error instanceof QmapsRequestError && (error.status === 401 ||
-      (error.status === 409 && error.message === "Session modifiée"));
+    const needsSession = merchantCatalogueSessionRefused(error);
     return <div role="alert" className="space-y-2">
       <p>{error.message}</p>
       {needsSession
@@ -980,7 +1003,7 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
       <OwnedReviews key={`${user.id}:${placeId}`} place={placeId} owner viewer={user.id} />
     </section>
   );
-  return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry />;
+  return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry onVerifySession={onVerifySession} />;
 }
 
 async function readBrowserAccount(signal?: AbortSignal): Promise<QmapsUser> {
@@ -1223,7 +1246,8 @@ export default function OwnedWorkspace() {
                     : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
                       claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}
                       claimFollowup={claimFollowup} claimHistory={claimHistory} onVerifySession={() => void refresh()} />
-                  : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry} />}
+                  : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry}
+                    onVerifySession={() => void refresh()} />}
               </PostFeedbackScope>
             )}
           </>
