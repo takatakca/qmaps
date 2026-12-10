@@ -103,6 +103,7 @@ function Console({ userId, onVerifySession }: {
           media: number;
           database: string;
           owner_transfers_available?: boolean;
+          owner_transfer_create_available?: boolean;
           claim_rejection_reason_available?: boolean;
         }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
       } catch (error) {
@@ -182,7 +183,8 @@ function Console({ userId, onVerifySession }: {
       <ClosureQueue userId={userId} onVerifySession={onVerifySession} />
       <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession}
         rejectionReasonAvailable={status.data.claim_rejection_reason_available === true} />
-      {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession} />}
+      {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession}
+        creationAvailable={status.data.owner_transfer_create_available === true} />}
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
         <DashboardVersion userId={userId} component="web" />
         <DashboardVersion userId={userId} component="api" />

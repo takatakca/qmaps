@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-owner-transfer-initiation | 170 tests ciblés, PostgreSQL jetable et Chromium verts | créer dans la console indépendante une demande de transfert distincte pour une fiche et deux comptes vérifiés, sans changer l’attribution | confirmer en CI puis vérifier séparément le Web servi et la capacité de l’API avec la migration 038
+
 2026-12-10 | Codex | codex/qmaps-customer-waitlist-cancellation | 113 tests ciblés, PostgreSQL jetable et Chromium verts | permettre au demandeur d’annuler sa demande d’attente exacte encore active, sans renvoyer une annulation incertaine | confirmer les trois CI et distinguer le Web servi de la capacité API en ligne
 
 2026-12-10 | Codex | codex/qmaps-claim-rejection-reason | 165 tests Web ciblés, PostgreSQL jetable et Chromium verts | exposer un motif prédéfini de refus uniquement sur les reçus privés de la demande exacte, sans note interne ni renvoi | confirmer les trois CI puis vérifier séparément le Web et l’API en ligne

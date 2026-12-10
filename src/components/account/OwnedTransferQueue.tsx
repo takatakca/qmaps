@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import OwnedTransferInitiation from "@/components/account/OwnedTransferInitiation";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
@@ -58,14 +59,14 @@ async function withTimeout<T>(signal: AbortSignal, fetchResult: (signal: AbortSi
   }
 }
 
-export default function OwnedTransferQueue({ userId, onVerifySession }: {
-  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
+export default function OwnedTransferQueue({ userId, onVerifySession, creationAvailable = false }: {
+  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; creationAvailable?: boolean;
 }) {
-  return <ScopedTransferQueue key={userId} userId={userId} onVerifySession={onVerifySession} />;
+  return <ScopedTransferQueue key={userId} userId={userId} onVerifySession={onVerifySession} creationAvailable={creationAvailable} />;
 }
 
-function ScopedTransferQueue({ userId, onVerifySession }: {
-  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
+function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
+  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; creationAvailable: boolean;
 }) {
   const scope = "?" + new URLSearchParams({ account: userId });
   const [review, setReview] = useState<Transfer | null>(null);
@@ -158,6 +159,8 @@ function ScopedTransferQueue({ userId, onVerifySession }: {
 
   return <section className="space-y-3" aria-labelledby="qmaps-owner-transfers-title">
     <h3 id="qmaps-owner-transfers-title" className="text-xl font-semibold">Transferts de gestion des fiches</h3>
+    {creationAvailable && <OwnedTransferInitiation userId={userId} visible={!access.refusal && query.isSuccess}
+      disabled={locked || !!pending} onRefused={access.refuse} onCreated={() => void query.refetch()} />}
     {access.refusal ? <div className="space-y-2">
       <p role="alert">{access.recoveryError || access.refusal.message}</p>
       <Button type="button" variant="outline" disabled={busy || access.verifying}

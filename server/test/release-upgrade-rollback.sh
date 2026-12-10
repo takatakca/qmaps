@@ -336,6 +336,12 @@ check_schema_grant 'the exact owner transfer receipt EXECUTE grant' \
 check_schema_grant 'the guarded owner transfer decision EXECUTE grant' \
   'revoke execute on function public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text) from authenticated' \
   'grant execute on function public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text) to authenticated'
+check_schema_grant 'the owner transfer initiation receipt EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owner_transfer_initiation(uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owner_transfer_initiation(uuid) to authenticated'
+check_schema_grant 'the guarded owner transfer initiation EXECUTE grant' \
+  'revoke execute on function public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text) from authenticated' \
+  'grant execute on function public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text) to authenticated'
 printf '%s\n' 'QMAPS readiness covers guarded profile and claim submission receipt on both aliases.'
 check_schema_grant 'the owner subscription read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owned_place_subscription(uuid) from authenticated' \

@@ -85,6 +85,15 @@ const ownerTransferReady = `
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
+const ownerTransferInitiationReady = `
+  to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_read_owner_transfer_initiation(uuid)'),
+      ('public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
 const moderationRoute = new RegExp(
   "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove|preview))?$",
   "i",
@@ -179,6 +188,19 @@ function ownerTransferDecision(data) {
     throw new ApiError(400, "Confirmez cette demande et les parties au transfert.");
   }
   return [expected.placeId, expected.currentOwnerId, expected.requestedOwnerId, note?.trim() || null];
+}
+function ownerTransferInitiation(data) {
+  const { placeId, currentOwnerId, requestedOwnerId, reason, confirmed } = data;
+  const requestId = claimRequestId(data);
+  if (Object.keys(data).length !== 6 || confirmed !== true || !requestId ||
+      ![placeId, currentOwnerId, requestedOwnerId]
+        .every(value => typeof value === "string" && value.length === 36 && uuidValue.test(value)) ||
+      currentOwnerId.toLowerCase() === requestedOwnerId.toLowerCase() ||
+      (reason !== null && (typeof reason !== "string" || !reason.isWellFormed() || reason.includes("\u0000") ||
+        codePointLength(reason.trim()) > 500))) {
+    throw new ApiError(400, "Confirmez la fiche et les deux comptes du transfert.");
+  }
+  return [requestId, placeId, currentOwnerId, requestedOwnerId, reason?.trim() || null];
 }
 function first(result) {
   if (!result.rowCount) throw new ApiError(404, "Introuvable");
@@ -292,6 +314,7 @@ async function route(req, res) {
         AND has_table_privilege(receipt, 'INSERT')
         AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
         AND (${ownerTransferReady})
+        AND (${ownerTransferInitiationReady})
         AND (${claimRejectionReady})
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description')) AS needed(column_name)
@@ -378,6 +401,26 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const [, target, rawDecision] = ownerTransfer;
     const decision = rawDecision?.toLowerCase();
+    if (method === "GET" && target?.toLowerCase() === "requests" && rawDecision) {
+      const requestId = claimRequestId({ requestId: rawDecision });
+      const result = await scoped(viewer, db =>
+        db.query("SELECT * FROM public.qmaps_read_owner_transfer_initiation($1)", [requestId]), { readOnly: true });
+      return reply(res, 200, first(result));
+    }
+    if (method === "POST" && !target) {
+      try {
+        const result = await scoped(viewer, async db => {
+          const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
+          if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
+          const fields = ownerTransferInitiation(await body(req));
+          return db.query("SELECT * FROM public.qmaps_create_owner_transfer_initiation($1,$2,$3,$4,$5)", fields);
+        });
+        return reply(res, 201, first(result));
+      } catch (error) {
+        if (error?.code === "P4090") throw new ApiError(409, "Le transfert ne peut pas être enregistré dans cet état.");
+        throw error;
+      }
+    }
     if (target && (target.length !== 36 || !uuidValue.test(target)))
       throw new ApiError(404, "Demande introuvable");
     if (method === "GET" && !decision) {
@@ -783,6 +826,7 @@ async function route(req, res) {
         (SELECT count(*)::int FROM qmaps_private.accounts) AS accounts,
         (SELECT count(*)::int FROM qmaps_private.media) AS media,
         (${ownerTransferReady}) AS owner_transfers_available,
+        ((${ownerTransferReady}) AND (${ownerTransferInitiationReady})) AS owner_transfer_create_available,
         (${claimRejectionReady}) AS claim_rejection_reason_available`,
     );
     return reply(res, 200, {
