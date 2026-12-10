@@ -161,6 +161,24 @@ describe("independent owner billing journey", () => {
     expect(redirect).toHaveBeenCalledExactlyOnceWith(portal);
   });
 
+  it("offers a new Checkout only after the exact owner read confirms that the initial subscription expired", async () => {
+    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription: { ...subscription, status: "incomplete" }, billingJourney }));
+    await mount();
+    await vi.waitFor(() => expect(button("Gérer l’abonnement dans Stripe")).toBeEnabled());
+    expect(button("Continuer vers Stripe")).toBeUndefined();
+    expect(post).not.toHaveBeenCalled();
+
+    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription: { ...subscription, status: "incomplete_expired" }, billingJourney }));
+    await click("Actualiser le statut");
+    await ready();
+    expect(post).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledExactlyOnceWith(`${apiPrefix}places/${placeA}/billing/checkout?account=${ownerA}`,
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ plan: "starter", billingJourney }) }));
+    expect(redirect).toHaveBeenCalledExactlyOnceWith(checkout);
+  });
+
   it.each([401, 403, 404, 409, 503])("does not offer billing actions when the private subscription read is refused (%i)", async status => {
     read.mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status }));
     await mount();
