@@ -1,4 +1,4 @@
-2026-12-10 | Codex | codex/qmaps-stripe-routing-smoke | six tests ciblés verts | prouver les six refus GET de facturation dans l’image API jetable | vérifier la CI et distinguer ce routage du Checkout et du webhook du fournisseur Sandbox
+2026-12-10 | Codex | codex/qmaps-stripe-routing-smoke | six refus GET confirmés dans l’image API jetable en CI | isoler le test de reprise d’une publication de la lecture d’abonnement en arrière-plan qui a fait échouer la première CI Web | relancer les contrôles et distinguer ce routage du Checkout et du webhook du fournisseur Sandbox
 
 2026-12-10 | Codex | codex/qmaps-owner-review-entry | 84 tests ciblés verts | ouvrir les avis depuis chaque fiche du catalogue propriétaire indépendant | vérifier le Web livré et réserver la relecture connectée aux comptes autorisés
 

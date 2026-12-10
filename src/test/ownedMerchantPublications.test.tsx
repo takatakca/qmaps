@@ -8,6 +8,8 @@ import { ownedListingManageUrl } from "@/lib/ownedRoutes";
 
 vi.mock("@/components/account/OwnedGallery", () => ({ default: () => null }));
 vi.mock("@/components/account/OwnedReviews", () => ({ default: () => null }));
+// The independent billing read can race publication recovery after the workspace mounts.
+vi.mock("@/components/account/OwnedSubscriptionStatus", () => ({ default: () => null }));
 const api = "/api/v1/browser/";
 const owner = { id: "1c94d892-3bc2-5237-99a2-71502232c0cc", handle: "qa-owner", roles: ["user"] };
 const place = { id: "1944a6d1-a00d-49b9-84b0-c480074e3f26", name: "Commerce de recette", city: "Montréal" };
