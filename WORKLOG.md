@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-special-hours-recovery | 142 tests Web ciblés verts | conserver les exceptions horaires saisies après relecture et vérifier le reçu exact avant une nouvelle tentative | confirmer la CI puis vérifier le Web livré et le refus anonyme sur les deux domaines
+
 2026-12-10 | Codex | codex/qmaps-closure-session-recovery | 151 tests ciblés et Chromium isolé verts | masquer les données de fermeture refusées, relire la file après vérification de la même session, écarter l’ancienne confirmation et ne rejouer aucune décision | confirmer la CI puis vérifier le Web servi et le refus anonyme sur les deux domaines
 
 2026-12-10 | Codex | codex/qmaps-owner-post-edit | 163 tests Web ciblés, PostgreSQL jetable et Chromium verts | corriger une actualité déjà publiée, conserver son identité et protéger le contenu contre une modification concurrente | confirmer en CI puis vérifier séparément le Web servi et la présence de la migration API 034

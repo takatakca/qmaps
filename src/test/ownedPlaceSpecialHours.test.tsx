@@ -34,9 +34,18 @@ function setValue(selector: string, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 function clickButton(label: string) {
-  const button = [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label)!;
-  button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  button(label)?.click();
 }
+const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label);
+const query = ["qmaps-owned-place-special-hours", viewer, place];
+const dated = (date: string, note = "") => ({ [date]: { closed: true, blocks: [], note } });
+const note = 'input[placeholder="Ex. : jour férié"]';
+const allSaves = () => api.mock.calls.filter(([, method]) => method === "PUT");
+const start = async (value: string) => {
+  await act(async () => setValue('input[aria-label="Nouvelle date spéciale"]', "2026-12-25"));
+  await act(async () => clickButton("Ajouter une date"));
+  await act(async () => setValue(note, value));
+};
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.body.appendChild(document.createElement("div"));
@@ -96,5 +105,72 @@ describe("heures spéciales dans Mon commerce", () => {
     await act(async () => setValue('input[aria-label="Fermeture 2026-12-25, plage 1"]', "09:00"));
     const save = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Enregistrer les heures spéciales") as HTMLButtonElement;
     expect(save).toBeDisabled();
+  });
+
+  it.each([false, true])("garde le brouillon après relecture de la fiche (version changée %s)", async changed => {
+    const fetched = changed ? dated("2026-12-31", "Version de l’autre onglet") : null;
+    api.mockResolvedValueOnce(loaded(null)).mockResolvedValueOnce(loaded(fetched));
+    await mount();
+    await start("Saisie à conserver");
+    await act(async () => { await client.refetchQueries({ queryKey: query, exact: true }); });
+    await vi.waitFor(() => {
+      expect(host.querySelector(note)).toHaveValue("Saisie à conserver");
+      if (changed) expect(button("Enregistrer les heures spéciales")).toBeDisabled();
+      else expect(button("Enregistrer les heures spéciales")).toBeEnabled();
+    });
+    if (changed) {
+      expect(host).toHaveTextContent("ont changé");
+      await act(async () => clickButton("Charger la version actuelle"));
+      await vi.waitFor(() => expect(host.querySelector(note)).toHaveValue("Version de l’autre onglet"));
+    }
+    expect(allSaves()).toHaveLength(0);
+  });
+
+  it.each(["lost", "wrong receipt"])("confirme une écriture ambiguë (%s) par GET exact sans rejouer le PUT", async mode => {
+    api.mockResolvedValueOnce(loaded(null));
+    if (mode === "lost") api.mockRejectedValueOnce(new QmapsRequestError(408, "Délai dépassé"));
+    else api.mockResolvedValueOnce({ id: "wrong-listing", special_hours: dated("2026-12-25", "Noël") });
+    api.mockRejectedValueOnce(new TypeError("Réseau indisponible"))
+      .mockResolvedValueOnce(loaded(dated("2026-12-25", "Noël")));
+    await mount();
+    await start("Noël");
+    await act(async () => clickButton("Enregistrer les heures spéciales"));
+    await vi.waitFor(() => expect(button("Vérifier l’enregistrement")).toBeEnabled());
+    expect(host.querySelector(note)).toHaveValue("Noël");
+    expect(button("Enregistrer les heures spéciales")).toBeDisabled();
+    await act(async () => clickButton("Vérifier l’enregistrement"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Heures spéciales enregistrées."));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"],
+    ]);
+    expect(allSaves()).toHaveLength(1);
+  });
+
+  it("ne confond pas un reçu incomplet avec un retrait de la dernière date", async () => {
+    api.mockResolvedValueOnce(loaded(dated("2026-12-25", "Noël")))
+      .mockResolvedValueOnce({ id: place }).mockResolvedValueOnce(loaded(null));
+    await mount();
+    await act(async () => clickButton("Retirer"));
+    await act(async () => clickButton("Enregistrer les heures spéciales"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Heures spéciales enregistrées."));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+  });
+
+  it.each([true, false])("ne révèle la saisie refusée qu’après vérification du même compte (%s)", async sameViewer => {
+    api.mockResolvedValueOnce(loaded(null)).mockRejectedValueOnce(new QmapsRequestError(401, "Connexion requise"));
+    if (sameViewer) api.mockResolvedValueOnce(loaded(null));
+    await mount();
+    await start("Brouillon du commerçant");
+    await act(async () => clickButton("Enregistrer les heures spéciales"));
+    await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(host.querySelector(note)).toBeNull();
+    const newViewer = "b5000000-0000-4000-8000-000000000003";
+    account.mockResolvedValueOnce(sameViewer ? viewer : newViewer);
+    await act(async () => clickButton("Vérifier ma connexion"));
+    if (sameViewer) await vi.waitFor(() => expect(host.querySelector(note)).toHaveValue("Brouillon du commerçant"));
+    else await vi.waitFor(() => expect(host).toHaveTextContent("Le compte a changé"));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], ...(sameViewer ? [[endpoint, "GET"]] : []),
+    ]);
   });
 });
