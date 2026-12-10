@@ -810,14 +810,20 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                 Réessayer de charger les actualités
               </Button>
             </div> : tab === "merchant" && posts.data?.length === 0 ? <p>Aucune actualité publiée.</p> : null}
-          {tab === "merchant" ? <OwnedMerchantPosts viewer={user.id} place={selected.id}
+          {tab === "merchant" ? <OwnedMerchantPosts key={"posts:" + selected.id} viewer={user.id} place={selected.id}
             available={!!managedPlace && !selectedExampleTitle && managedPlace.owner_post_withdrawal_available === true}
+            editAvailable={!!managedPlace && !selectedExampleTitle && managedPlace.owner_post_edit_available === true}
             posts={posts.isSuccess ? posts.data : []} refreshing={posts.isFetching || list.isFetching}
             onVerifySession={onVerifySession} onWithdrawn={id => {
               const queryKey = postListKey(selected.id);
               void cache.cancelQueries({ queryKey, exact: true }).then(() => {
                 cache.setQueryData<PublishedPost[]>(queryKey, rows => rows?.filter(row => row.id !== id));
                 void cache.invalidateQueries({ queryKey, exact: true });
+              });
+            }} onEdited={(id, fields) => {
+              const queryKey = postListKey(selected.id);
+              void cache.cancelQueries({ queryKey, exact: true }).then(() => {
+                cache.setQueryData<PublishedPost[]>(queryKey, rows => rows?.map(row => row.id === id ? { ...row, ...fields } : row));
               });
             }} /> : posts.data?.map((p) => (
             <Card key={p.id} className="p-4">

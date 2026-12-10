@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+
+export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observer, noTermsOwner, otherListing, fixtureSql }) {
+  const origin = new URL(localApi);
+  assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use a disposable loopback API");
+  async function request(path, { member, method = "GET", data, status = 200, privateReceipt = false,
+    browser = true, browserOrigin = "https://qmaps.ca", token = member?.token } = {}) {
+    const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${path}`, origin), {
+      method, redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: {
+        ...(browser && { Origin: browserOrigin }),
+        ...(token && (browser ? { Cookie: `__Host-qmaps_session=${token}` } : { Authorization: `Bearer ${token}` })),
+        ...(data !== undefined && { "Content-Type": "application/json" }),
+      },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    assert.equal(response.status, status, `${method} ${path}`);
+    if (privateReceipt) {
+      assert.deepEqual(response.headers.get("cache-control")?.split(",").map(v => v.trim()).sort(), ["no-store", "private"]);
+    }
+    const result = await response.json();
+    if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
+    return result;
+  }
+  const place = await request("places", { member: owner, method: "POST", status: 201,
+    data: { name: "Publications à modifier en recette", city: "Québec", address: "Adresse de recette" } });
+  const feed = `places/${place.id}/posts`;
+  const scoped = (path, member) => `${path}?${new URLSearchParams({ account: member.user_id })}`;
+  const first = { requestId: randomUUID(), title: "Actualité à conserver", body: "Une autre actualité publique." };
+  const target = { requestId: randomUUID(), title: "Actualité à modifier", body: "Le texte publié à corriger." };
+  const action = randomUUID();
+  const pathFor = (postId, listing = place.id) => `places/${listing}/posts/${postId}/content`;
+  const exact = (postId, member = owner, options = {}) =>
+    request(scoped(pathFor(postId), member), { member, privateReceipt: true, ...options });
+  const update = (postId, data, member = owner, options = {}) =>
+    exact(postId, member, { method: "PUT", data, ...options });
+  const publish = (data, status = 201) => request(scoped(feed, owner), { member: owner, method: "POST", status, data });
+  const sql = (statement) => fixtureSql({
+    listing: place.id, first: first.requestId, target: target.requestId, action,
+    owner: owner.user_id, next_owner: noTermsOwner.user_id, observer: observer.user_id,
+  }, statement);
+  const baseline = { title: target.title, body: target.body };
+  const receipt = (value, id = target.requestId) => ({ id, placeId: place.id, ...value });
+  const next = { title: "Actualité corrigée", body: "La bonne version publique." };
+  const catalogue = (member) => request(scoped("me/places", member), { member });
+
+  await publish(target);
+  await publish(first);
+  assert.deepEqual((await request(feed)).map(row => row.id), [first.requestId, target.requestId]);
+  // The unchanged #334 route still gives a status receipt, while the new
+  // contract must read the selected second item's exact editable content.
+  assert.deepEqual(await request(scoped(`${feed}/${target.requestId}`, owner), { member: owner, privateReceipt: true }),
+    { id: target.requestId, placeId: place.id, status: "published" });
+  assert.deepEqual(await exact(target.requestId), receipt(baseline));
+  assert.deepEqual(await exact(target.requestId, owner, { browser: false }), receipt(baseline));
+  const ownerPlace = (await catalogue(owner)).find(row => row.id === place.id);
+  assert.equal(ownerPlace?.owner_post_edit_available, true);
+  assert.equal(ownerPlace?.owner_post_withdrawal_available, true);
+
+  sql(`DO $grants$
+       DECLARE signature text;
+       BEGIN
+         FOREACH signature IN ARRAY ARRAY[
+           'public.qmaps_read_owned_post_content(uuid,uuid)',
+           'public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'
+         ] LOOP
+           IF NOT has_function_privilege('authenticated',signature,'EXECUTE')
+             OR has_function_privilege('anon',signature,'EXECUTE')
+             OR has_function_privilege('qmaps_gateway',signature,'EXECUTE') THEN
+             RAISE EXCEPTION 'Owner post content function has incorrect grants';
+           END IF;
+         END LOOP;
+       END
+       $grants$;
+       UPDATE public.business_content SET link_url='https://example.invalid/bulletin', body=body||'  '
+       WHERE id=:'target';
+       INSERT INTO public.business_content (id,business_id,kind,title,body,link_url,is_published)
+       VALUES (:'action',:'listing','action','Action boutique','Texte inchangé','https://example.invalid/book',true);`);
+  const storedBaseline = { ...baseline, body: baseline.body + "  " };
+  assert.deepEqual(await exact(target.requestId), receipt(storedBaseline));
+  const payload = { ...next, expected: storedBaseline };
+  const rows = () => JSON.parse(sql(`SELECT jsonb_object_agg(c.id, to_jsonb(c))
+    FROM public.business_content c WHERE c.business_id=:'listing';`).trim());
+  const original = rows();
+  const path = pathFor(target.requestId);
+  const bound = scoped(path, owner);
+  await update(target.requestId, payload, owner, { status: 403, browserOrigin: "https://example.invalid" });
+  for (const method of ["GET", "PUT"]) {
+    const data = method === "PUT" ? payload : undefined;
+    const options = { method, data, privateReceipt: true };
+    await request(bound, { ...options, status: 401 });
+    await request(bound, { ...options, token: "expired-or-malformed-token", status: 401 });
+    await request(bound, { ...options, member: observer, status: 409 });
+    for (const malformed of [path, bound + "&account=" + owner.user_id, path + "?account=invalid"]) {
+      await request(malformed, { ...options, member: owner, status: 400 });
+    }
+    await exact(target.requestId, observer, { ...options, status: 404 });
+    await exact(action, owner, { ...options, status: 404 });
+    await exact(randomUUID(), owner, { ...options, status: 404 });
+    await request(scoped(pathFor(target.requestId, otherListing.id), owner), { ...options, member: owner, status: 404 });
+  }
+  for (const invalid of [
+    next, { ...next, expected: undefined }, { ...next, expected: null }, { ...next, expected: [baseline] },
+    { ...next, expected: { title: baseline.title } }, { ...next, expected: { ...baseline, body: 2000 } },
+    { ...payload, is_published: true }, { ...payload, expected: { ...storedBaseline, link_url: null } },
+    { ...payload, title: " " }, { ...payload, title: "a".repeat(101) },
+    { ...payload, body: "a".repeat(2001) }, { ...payload, body: "a\u0000b" },
+  ]) {
+    await update(target.requestId, invalid, owner, { status: 400 });
+  }
+  assert.equal(sql(`BEGIN;
+    SET LOCAL ROLE authenticated;
+    SELECT set_config('qmaps.user_id', :'observer', true);
+    SELECT count(*) FROM public.qmaps_read_owned_post_content(:'listing', :'target');
+    SELECT count(*) FROM public.qmaps_edit_owned_post_content_guarded(:'listing', :'target','New','New','Old','Old');
+    ROLLBACK;`).trim().split("\n").slice(-2).join(","), "0,0");
+  sql("UPDATE public.businesses SET is_active=false WHERE id=:'listing';");
+  const inactivePlace = (await catalogue(owner)).find(row => row.id === place.id);
+  assert.equal(inactivePlace?.owner_post_edit_available, false);
+  assert.equal(inactivePlace?.owner_post_withdrawal_available, false);
+  await exact(target.requestId, owner, { status: 404 });
+  await update(target.requestId, payload, owner, { status: 404 });
+  sql("UPDATE public.businesses SET is_active=true WHERE id=:'listing';");
+  await update(target.requestId, { ...next, expected: baseline }, owner, { status: 409 });
+  assert.deepEqual(rows(), original, "Every refusal preserves all post and action columns");
+
+  assert.deepEqual(await update(target.requestId, {
+    title: " " + next.title + " ", body: "\n" + next.body + " ", expected: storedBaseline,
+  }), receipt(next));
+  assert.deepEqual(await exact(target.requestId), receipt(next));
+  assert.deepEqual(rows(), { ...original, [target.requestId]: { ...original[target.requestId], ...next } },
+    "The edit updates only title/body, leaving UUID, ordering date, link, publication, the other post and action intact");
+  assert.deepEqual(await request(feed), [
+    { id: first.requestId, title: first.title, body: first.body, link_url: null },
+    { id: target.requestId, ...next, link_url: "https://example.invalid/bulletin" },
+  ]);
+  assert.deepEqual(await request(feed, { browser: false }), await request(feed));
+  assert.deepEqual((await request(`places/${place.id}`)).storefront_action,
+    { title: "Action boutique", body: "Texte inchangé", link_url: "https://example.invalid/book" });
+  await update(target.requestId, payload, owner, { status: 409 });
+  await publish(target, 409);
+  assert.deepEqual(await exact(target.requestId), receipt(next), "The old publication request does not overwrite the edit");
+
+  const concurrent = [{ title: "Version A", body: "Texte A" }, { title: "Version B", body: "Texte B" }];
+  const response = await Promise.allSettled(concurrent.map((candidate, i) =>
+    update(target.requestId, { ...candidate, expected: next }, owner, { browser: i === 0 })));
+  assert.equal(response.filter(result => result.status === "fulfilled").length, 1, "Exactly one concurrent edit succeeds");
+  const winner = response.findIndex(result => result.status === "fulfilled");
+  assert.deepEqual(response[winner].value, receipt(concurrent[winner]));
+  assert.match(response[1 - winner].reason.message, /409 !== 200/);
+  assert.deepEqual(await exact(target.requestId), receipt(concurrent[winner]));
+
+  const withdrawal = scoped(`${feed}/${target.requestId}`, owner);
+  assert.deepEqual(await request(withdrawal, { member: owner, method: "DELETE", privateReceipt: true }),
+    { id: target.requestId, placeId: place.id, status: "withdrawn" });
+  const afterWithdrawal = rows();
+  await exact(target.requestId, owner, { status: 404 });
+  await update(target.requestId, { ...next, expected: concurrent[winner] }, owner, { status: 404 });
+  assert.deepEqual(rows(), afterWithdrawal);
+  assert.deepEqual((await request(feed)).map(row => row.id), [first.requestId]);
+
+  // Prove that changing the current owner takes precedence over an edit that
+  // begins while the administrator still holds the listing row lock.
+  async function waitForActivity(where) {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (sql(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ${where});`).trim() === "t") return true;
+      await delay(50);
+    }
+    return false;
+  }
+  const transfer = new Promise(resolve => {
+    const child = execFile("docker", ["exec", "-i", "-e", "PGAPPNAME=qmaps_post_edit_transfer_qa", dbContainer,
+      "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1", "-v", `listing=${place.id}`,
+      "-v", `next_owner=${noTermsOwner.user_id}`, "-f", "-"], { timeout: 10_000 }, resolve);
+    child.stdin.end(`BEGIN;
+      UPDATE public.businesses SET owner_user_id=:'next_owner' WHERE id=:'listing';
+      SELECT pg_sleep(3);
+      COMMIT;
+    `);
+  });
+  assert.ok(await waitForActivity("application_name='qmaps_post_edit_transfer_qa' AND wait_event='PgSleep'"));
+  const firstContent = { title: first.title, body: first.body };
+  const formerOwner = update(first.requestId, { ...next, expected: firstContent }, owner, { status: 404 })
+    .then(() => null, error => error);
+  const waited = await waitForActivity("wait_event_type='Lock' AND query LIKE 'SELECT * FROM public.qmaps_edit_owned_post_content_guarded(%'");
+  const [transferError, editError] = await Promise.all([transfer, formerOwner]);
+  assert.ifError(transferError);
+  assert.ifError(editError);
+  assert.ok(waited, "Edit must wait for the listing lock before confirming the current owner");
+  await exact(first.requestId, owner, { status: 404 });
+  assert.equal((await catalogue(owner)).some(row => row.id === place.id), false);
+  assert.equal((await catalogue(noTermsOwner)).find(row => row.id === place.id)?.owner_post_edit_available, true);
+  assert.equal((await request("me/publication-terms", { member: noTermsOwner })).accepted, false);
+  assert.deepEqual(await exact(first.requestId, noTermsOwner), receipt(firstContent, first.requestId));
+  await update(first.requestId, { ...next, expected: firstContent }, noTermsOwner, { status: 403 });
+  assert.deepEqual(rows(), afterWithdrawal, "Ownership and term refusals must not touch the other post");
+  console.log("QMAPS edits: exact active-owner content, current-owner lock, stale guard, preserved row identity, public projection and withdrawal.");
+}

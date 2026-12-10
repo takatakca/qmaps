@@ -312,6 +312,12 @@ check_schema_grant 'the owner post receipt EXECUTE grant' \
 check_schema_grant 'the owner post withdrawal EXECUTE grant' \
   'revoke execute on function public.qmaps_withdraw_owned_post(uuid,uuid) from authenticated' \
   'grant execute on function public.qmaps_withdraw_owned_post(uuid,uuid) to authenticated'
+check_schema_grant 'the owner post content read EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_post_content(uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_post_content(uuid,uuid) to authenticated'
+check_schema_grant 'the guarded owner post edit EXECUTE grant' \
+  'revoke execute on function public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text) from authenticated' \
+  'grant execute on function public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text) to authenticated'
 printf '%s\n' 'QMAPS readiness covers guarded profile and claim submission receipt on both aliases.'
 check_schema_grant 'the owner subscription read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owned_place_subscription(uuid) from authenticated' \

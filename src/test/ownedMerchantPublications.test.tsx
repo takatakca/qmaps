@@ -46,18 +46,23 @@ afterEach(() => {
 async function open(publish: (draft: Submission) => Response | Promise<Response>, account = owner, selected = place,
   readPosts: (id: string) => Response | Promise<Response> = () => Response.json([]),
   readAccount: () => Response | Promise<Response> = () => Response.json(account),
-  withdrawal?: { available: boolean; respond: (post: string, method: string) => Response | Promise<Response> }) {
+  withdrawal?: { available: boolean; respond: (post: string, method: string) => Response | Promise<Response> },
+  editor?: { available: boolean; respond: (post: string, method: string, body: unknown) => Response | Promise<Response> }) {
   const send = vi.fn(publish);
   const request = vi.fn(async (url: string, options: RequestInit) => {
     if (url === api + "me") return readAccount();
     if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === api + "me/places?account=" + account.id) return Response.json([
-      { ...place, owner_post_withdrawal_available: withdrawal?.available }, otherPlace,
+      { ...place, owner_post_withdrawal_available: withdrawal?.available, owner_post_edit_available: editor?.available }, otherPlace,
     ]);
     if (url.endsWith("/guest-settings")) return Response.json({ waitlist: false });
     if (url.endsWith("/profile?account=" + account.id)) return Response.json({ id: selected.id, name: selected.name, description: null });
     if (url.endsWith("/posts") && options.method === "GET") return readPosts(url.split("/").at(-2)!);
     const postsPath = api + "places/" + selected.id + "/posts";
+    if (editor && url.startsWith(postsPath + "/") && url.endsWith("/content?account=" + account.id)) {
+      return editor.respond(url.slice(postsPath.length + 1).split("/")[0], options.method!,
+        options.body ? JSON.parse(String(options.body)) : undefined);
+    }
     if (withdrawal && url.startsWith(postsPath + "/") && url.endsWith("?account=" + account.id)) {
       return withdrawal.respond(url.slice(postsPath.length + 1).split("?")[0], options.method!);
     }
@@ -100,6 +105,83 @@ const accepted = () => Response.json({ id: legacyId, title: draft.title }, { sta
 const storedPost = { id: legacyId, ...draft };
 const otherPost = { id: "47017b82-bb0f-42cb-b019-681c32dc8834", title: "Autre actualité", body: draft.body };
 const withdrawalReceipt = (status: "withdrawn" | "published", id = legacyId, placeId = place.id) => Response.json({ status, id, placeId });
+
+describe("editing a published bulletin exactly", () => {
+  const original = { title: "Titre relu", body: "Texte exact déjà public avant la correction." };
+  const revised = { title: "Titre corrigé", body: "Texte corrigé de la même actualité." };
+  const competing = { title: "Titre de l’autre onglet", body: "Une autre version a été enregistrée." };
+  const exact = (fields: typeof original) => Response.json({ id: legacyId, placeId: place.id, ...fields });
+  const controls = () => host.querySelector<HTMLFormElement>('form[aria-label="Modifier l’actualité"]')!;
+
+  async function editFields() {
+    await click("Modifier l’actualité");
+    await vi.waitFor(() => expect(controls()?.querySelector('input[name="title"]')).toHaveValue(original.title));
+    const title = controls().querySelector<HTMLInputElement>('input[name="title"]')!;
+    const body = controls().querySelector<HTMLTextAreaElement>('textarea[name="body"]')!;
+    expect(body).toHaveValue(original.body);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, revised.title);
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(body, revised.body);
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    return controls();
+  }
+
+  it.each(["direct", "lost after commit"])("keeps the same public bulletin after confirmation (%s)", async mode => {
+    let stored = original;
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) => {
+      if (method === "GET") return exact(stored);
+      stored = revised;
+      return mode === "direct" ? exact(stored) : Response.json({ error: "Réponse hors délai" }, { status: 408 });
+    });
+    const workspace = await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...stored }, otherPost]), undefined,
+      undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    const form = await editFields();
+    expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined]]);
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité mise à jour"));
+    expect(host).toHaveTextContent(otherPost.title);
+    await vi.waitFor(() => expect(host.querySelector('h3.font-bold')).toHaveTextContent(revised.title));
+    expect(respond.mock.calls).toEqual([
+      [legacyId, "GET", undefined], [legacyId, "PUT", { ...revised, expected: original }],
+      ...(mode === "direct" ? [] : [[legacyId, "GET", undefined]]),
+    ]);
+    expect(workspace.send).not.toHaveBeenCalled();
+  });
+
+  it("protects a concurrent edit and keeps the local draft for explicit comparison", async () => {
+    let saved = false;
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) => {
+      if (method === "GET") return exact(saved ? competing : original);
+      saved = true;
+      return Response.json({ error: "L’actualité a changé depuis sa lecture" }, { status: 409 });
+    });
+    await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }, otherPost]), undefined,
+      undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    await editFields();
+    await click("Enregistrer l’actualité");
+    await vi.waitFor(() => expect(host).toHaveTextContent(competing.title));
+    expect(controls().querySelector('input[name="title"]')).toHaveValue(revised.title);
+    expect(host).not.toHaveTextContent("Actualité mise à jour");
+    expect(respond.mock.calls.map(([,method]) => method)).toEqual(["GET", "PUT", "GET"]);
+    expect(button("Enregistrer l’actualité")).toBeDisabled();
+  });
+
+  it("does not request an edit receipt with the older API", async () => {
+    const respond = vi.fn(() => exact(original));
+    await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }]), undefined,
+      undefined, { available: false, respond });
+    await vi.waitFor(() => expect(host).toHaveTextContent(original.title));
+    expect(button("Modifier l’actualité")).toBeUndefined();
+    expect(respond).not.toHaveBeenCalled();
+  });
+});
 
 describe("withdrawing an exact publication", () => {
   it("sends nothing before explicit confirmation and withdraws only the selected bulletin, once", async () => {

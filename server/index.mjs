@@ -55,6 +55,7 @@ const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid
 const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
+const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/receipt$", "i");
 const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
@@ -126,6 +127,24 @@ function checkExpectedAccount(params, id) {
   if (params.has("account") && params.get("account") !== (id ?? ""))
     throw new ApiError(409, "Session modifiée");
 }
+async function requirePublishingTerms(id) {
+  if (!(await publishingTerms(pool, requireUser(id))).accepted)
+    throw new ApiError(
+      403,
+      "Acceptez les conditions de publication dans votre compte QMAPS.",
+    );
+}
+function ownedPostContentFields(data) {
+  const { expected } = data;
+  const expectedText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\u0000");
+  if (Object.keys(data).length !== 3 || !Object.hasOwn(data, "title") || !Object.hasOwn(data, "body") ||
+      !Object.hasOwn(data, "expected") || !expected || typeof expected !== "object" || Array.isArray(expected) ||
+      Object.keys(expected).length !== 2 || !Object.hasOwn(expected, "title") || !Object.hasOwn(expected, "body") ||
+      ![data.title, data.body, expected.title, expected.body].every(expectedText))
+    throw new ApiError(400, "Contenu de publication invalide");
+  // New content follows the publishing limits. The revision stays raw.
+  return [field(data, "title", 100), field(data, "body", 2000), expected.title, expected.body];
+}
 function first(result) {
   if (!result.rowCount) throw new ApiError(404, "Introuvable");
   return result.rows[0];
@@ -176,8 +195,9 @@ async function route(req, res) {
   const photoOperation = moderation?.[2]?.toLowerCase();
   const photoPreview = photoOperation === "preview";
   const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
+  const ownerPostContent = ownerPostContentRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
-  if (photoPreview || ownerPost || ownReview) res.setHeader("Cache-Control", "private, no-store");
+  if (photoPreview || ownerPost || ownerPostContent || ownReview) res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
     return reply(res, release.sha === null ? 503 : 200, release);
   const cookieName = "__Host-qmaps_session";
@@ -233,6 +253,8 @@ async function route(req, res) {
             ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
             ('public.qmaps_read_owned_post(uuid,uuid)'),
             ('public.qmaps_withdraw_owned_post(uuid,uuid)'),
+            ('public.qmaps_read_owned_post_content(uuid,uuid)'),
+            ('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
             ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
@@ -313,6 +335,38 @@ async function route(req, res) {
       : "SELECT * FROM public.qmaps_withdraw_owned_post($1,$2)";
     const result = await scoped(viewer, db => db.query(sql, ownerPost.slice(1)), { readOnly });
     return reply(res, 200, first(result));
+  }
+  if (ownerPostContent && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de gestion invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const targets = ownerPostContent.slice(1);
+    if (targets.some(value => value.length !== 36 || !uuidValue.test(value)))
+      throw new ApiError(404, "Introuvable");
+    const readContent = () => scoped(viewer, db => db.query(
+      "SELECT * FROM public.qmaps_read_owned_post_content($1,$2)", targets,
+    ), { readOnly: true });
+    if (method === "GET") return reply(res, 200, first(await readContent()));
+    try {
+      await requirePublishingTerms(viewer);
+    } catch (error) {
+      // Keep the same exact scope refusal even for a viewer without terms.
+      // A valid current owner can still read, or withdraw on the #334 route.
+      if (error instanceof ApiError && error.status === 403) first(await readContent());
+      throw error;
+    }
+    const fields = ownedPostContentFields(await body(req, 32768));
+    try {
+      const result = await scoped(viewer, db => db.query(
+        "SELECT * FROM public.qmaps_edit_owned_post_content_guarded($1,$2,$3,$4,$5,$6)", [...targets, ...fields],
+      ));
+      return reply(res, 200, first(result));
+    } catch (error) {
+      if (error?.code === "P4090") throw new ApiError(409, "La publication a changé depuis sa lecture");
+      throw error;
+    }
   }
   const ownerReviews = ownerReviewsRoute.exec(path);
   if (ownerReviews && method === "GET") {
@@ -478,11 +532,7 @@ async function route(req, res) {
     (placeRoute.test(path) &&
       ((method === "POST" && /\/(photos|posts)$/.test(path)) ||
         (method === "PUT" && path.endsWith("/reviews"))));
-  if (publishing && !(await publishingTerms(pool, requireUser(id))).accepted)
-    throw new ApiError(
-      403,
-      "Acceptez les conditions de publication dans votre compte QMAPS.",
-    );
+  if (publishing) await requirePublishingTerms(id);
   const listingReport = new RegExp(
     "^/v1/console/listing-reports(?:/(" + uuid + ")/(dismiss|hide))?$",
     "i",
@@ -711,7 +761,8 @@ async function route(req, res) {
         await scoped(id, (db) =>
           db.query(
             `SELECT id,name,city,true AS waitlist_queue_available,true AS waitlist_settings_available,
-                is_active AS owner_review_paging_available, is_active AS owner_post_withdrawal_available
+                is_active AS owner_review_paging_available, is_active AS owner_post_withdrawal_available,
+                is_active AS owner_post_edit_available
               FROM public.businesses WHERE owner_user_id=$1 ORDER BY name`,
             [id],
           ),
