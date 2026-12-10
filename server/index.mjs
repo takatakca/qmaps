@@ -57,6 +57,15 @@ const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$"
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
+const ownerOperatingStatusRoute = /^\/v1\/places\/([^/]+)\/operating-status$/i;
+const ownerOperatingStatusReady = `
+  NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_read_owned_operating_status(uuid)'),
+      ('public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
 const ownerStorefrontActionRoute = /^\/v1\/places\/([^/]+)\/storefront-action$/i;
 const ownerStorefrontActionReady = `
   NOT EXISTS (
@@ -199,6 +208,15 @@ function ownedPostContentFields(data) {
   // New content follows the publishing limits. The revision stays raw.
   return [field(data, "title", 100), field(data, "body", 2000), expected.title, expected.body];
 }
+function ownedOperatingStatusFields(data) {
+  const allowed = ["open", "temporarily_closed", "seasonal"];
+  const { expected, status, confirmed } = data;
+  if (Object.keys(data).length !== 3 || confirmed !== true || !allowed.includes(status) ||
+    !expected || typeof expected !== "object" || Array.isArray(expected) || Object.keys(expected).length !== 2 ||
+    !allowed.includes(expected.status) || (expected.isOpen !== null && typeof expected.isOpen !== "boolean"))
+    throw new ApiError(400, "Statut d’activité invalide");
+  return [expected.status, expected.isOpen, status];
+}
 function ownerTransferDecision(data) {
   const { confirmed, note, expected } = data;
   if (Object.keys(data).length !== 3 || confirmed !== true ||
@@ -292,6 +310,7 @@ async function route(req, res) {
   const photoPreview = photoOperation === "preview";
   const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
   const ownerPostContent = ownerPostContentRoute.exec(path);
+  const ownerOperatingStatus = ownerOperatingStatusRoute.exec(path);
   const ownerStorefrontAction = ownerStorefrontActionRoute.exec(path);
   const ownerTransfer = ownerTransferRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
@@ -300,7 +319,7 @@ async function route(req, res) {
   const placeClaimWithdrawal = placeClaimWithdrawalRoute.exec(path);
   const consoleClaim = consoleClaimRoute.exec(path);
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
-  if (photoPreview || ownerPost || ownerPostContent || ownerStorefrontAction || ownerTransfer || ownReview ||
+  if (photoPreview || ownerPost || ownerPostContent || ownerOperatingStatus || ownerStorefrontAction || ownerTransfer || ownReview ||
       (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory)
     res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
@@ -343,6 +362,7 @@ async function route(req, res) {
         AND has_table_privilege(receipt, 'SELECT')
         AND has_table_privilege(receipt, 'INSERT')
         AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
+        AND (${ownerOperatingStatusReady})
         AND (${ownerStorefrontActionReady})
         AND (${ownerTransferReady})
         AND (${ownerTransferInitiationReady})
@@ -426,6 +446,28 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  if (ownerOperatingStatus && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de gestion invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const place = ownerOperatingStatus[1];
+    if (place.length !== 36 || !uuidValue.test(place)) throw new ApiError(404, "Introuvable");
+    const change = method === "PUT" ? ownedOperatingStatusFields(await body(req)) : null;
+    try {
+      const result = await scoped(viewer, async db => {
+        const { rows: [{ available }] } = await db.query(`SELECT (${ownerOperatingStatusReady}) AS available`);
+        if (!available) throw new ApiError(404, "Introuvable");
+        if (!change) return db.query("SELECT * FROM public.qmaps_read_owned_operating_status($1)", [place]);
+        return db.query("SELECT * FROM public.qmaps_set_owned_operating_status($1,$2,$3,$4,true)", [place, ...change]);
+      }, { readOnly: method === "GET" });
+      return reply(res, 200, first(result));
+    } catch (error) {
+      if (error?.code === "P4090") throw new ApiError(409, "Le statut d’activité a changé depuis sa lecture");
+      throw error;
+    }
+  }
   if (ownerStorefrontAction && (method === "GET" || method === "PUT")) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
@@ -1039,7 +1081,9 @@ async function route(req, res) {
                 is_active AS owner_review_paging_available, is_active AS owner_post_withdrawal_available,
                 is_active AS owner_post_edit_available,
                 (is_active AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
-                  AND (${ownerStorefrontActionReady})) AS owner_storefront_action_available
+                  AND (${ownerStorefrontActionReady})) AS owner_storefront_action_available,
+                (is_active IS TRUE AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
+                  AND (${ownerOperatingStatusReady})) AS owner_operating_status_available
               FROM public.businesses b WHERE owner_user_id=$1 ORDER BY name`,
             [id],
           ),
@@ -1569,6 +1613,7 @@ async function route(req, res) {
     const { directory_import, ...place } = first(await scoped(id, (db) => db.query(
       `SELECT ${catalogue}, CASE WHEN ${publicContact} THEN b.phone END AS phone,
           CASE WHEN ${publicContact} THEN b.website END AS website,
+          CASE WHEN ${publicContact} THEN b.status END AS operating_status,
           owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
           owner_user_id IS NULL AND NOT is_claimed AND NOT public.qmaps_is_demo_place(id,name) AS claimable,
           attributes->'qmaps_directory_import' AS directory_import,

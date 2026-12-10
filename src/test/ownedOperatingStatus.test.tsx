@@ -1,0 +1,157 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
+import { ownedListingManageUrl } from "@/lib/ownedRoutes";
+
+vi.mock("@/components/account/OwnedGallery", () => ({ default: () => null }));
+vi.mock("@/components/account/OwnedReviews", () => ({ default: () => null }));
+const api = "/api/v1/browser/";
+const place = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+const viewer = { id: "e962bb74-d5d0-4d10-bfe3-cc48d86c7782", handle: "gestion-recette", roles: ["owner"] };
+const other = { ...viewer, id: "d962bb74-d5d0-4d10-bfe3-cc48d86c7782" };
+const shop = { id: place, name: "Commerce de recette", city: "Montréal" };
+const actionRoute = api + `places/${place}/operating-status?account=${viewer.id}`;
+const current = { status: "open", isOpen: false };
+const next = { status: "temporarily_closed", isOpen: false };
+const envelope = (snapshot = current, account = viewer.id, placeId = place) => ({ account, placeId, ...snapshot });
+const failed = (status: number, error: string) => Response.json({ error }, { status });
+const panel = () => host.querySelector('[aria-label="Statut d’activité"]');
+const button = (label: string) => [...(panel()?.querySelectorAll("button") ?? [])].find(x => x.textContent === label);
+let host: HTMLDivElement;
+let root: Root;
+let cache: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => { act(callback); });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  host.remove();
+  notifyManager.setNotifyFunction(callback => { callback(); });
+  vi.unstubAllGlobals();
+});
+
+async function mount(handler: (req: RequestInit) => Response | Promise<Response>, options?: {
+  capable?: boolean; user?: () => typeof viewer; present?: boolean; path?: string;
+}) {
+  const fetcher = vi.fn(async (url: string, req: RequestInit) => {
+    if (url === api + "me") return Response.json(options?.user?.() ?? viewer);
+    if (url === api + "me/places?account=" + viewer.id)
+      return Response.json(options?.present === false ? [] : [{ ...shop, owner_operating_status_available: options?.capable !== false }]);
+    if (url === actionRoute) return handler(req);
+    if (url.startsWith(api + "me/publication-terms?")) return Response.json({ version: "test", accepted: true });
+    if (url.startsWith(api + `places/${place}/posts`)) return Response.json([]);
+    return failed(404, "Introuvable");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  await act(async () => root.render(<QueryClientProvider client={cache}>
+    <MemoryRouter initialEntries={[options?.path ?? ownedListingManageUrl(place)]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <OwnedWorkspace />
+    </MemoryRouter>
+  </QueryClientProvider>));
+  return () => fetcher.mock.calls.filter(([url]) => url === actionRoute).map(([, req]) => req.method);
+}
+async function click(label: string) {
+  await vi.waitFor(() => expect(button(label)).toBeEnabled());
+  await act(async () => button(label)!.click());
+}
+async function choose(status: string) {
+  await vi.waitFor(() => expect(panel()?.querySelector("select")).toBeEnabled());
+  await act(async () => {
+    const select = panel()!.querySelector("select")!;
+    select.value = status;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Vérifier le statut");
+}
+
+describe("operating status in the verified independent merchant workspace", () => {
+  it.each(["direct", "lost"])("saves one exact status change after explicit review (%s)", async mode => {
+    let wrote = false;
+    const reads = await mount(req => {
+      if (req.method === "GET") return Response.json(envelope(wrote ? next : current));
+      expect(JSON.parse(String(req.body))).toEqual({ expected: current, status: "temporarily_closed", confirmed: true });
+      wrote = true;
+      return mode === "lost" ? failed(408, "Réponse perdue") : Response.json(envelope(next));
+    });
+    await choose("temporarily_closed");
+    expect(panel()).toHaveTextContent("Temporairement fermé");
+    expect(reads()).toEqual(["GET"]);
+    await click("Confirmer le statut");
+    expect(panel()).toHaveTextContent(mode === "direct" ? "Statut d’activité enregistré." : "Le statut actuel correspond à votre choix.");
+    expect(reads()).toEqual(mode === "direct" ? ["GET", "PUT"] : ["GET", "PUT", "GET"]);
+  });
+  it("does not load the editor without capability for this exact managed listing", async () => {
+    const reads = await mount(() => Response.json(envelope()), { capable: false });
+    await vi.waitFor(() => expect(host).toHaveTextContent(shop.name));
+    expect(panel()).toBeNull();
+    expect(reads()).toEqual([]);
+  });
+  it("never offers masking, permanent closure, or a mutation when the state did not change", async () => {
+    const reads = await mount(() => Response.json(envelope()));
+    await vi.waitFor(() => expect(panel()?.querySelector("select")).toBeEnabled());
+    expect([...panel()!.querySelectorAll("option")].map(option => option.value)).toEqual(["open", "temporarily_closed", "seasonal"]);
+    expect(button("Vérifier le statut")).toBeDisabled();
+    expect(reads()).toEqual(["GET"]);
+  });
+  it("does not use a foreign or inconsistent receipt to confirm the action", async () => {
+    let wrote = false;
+    let right = false;
+    const reads = await mount(req => {
+      if (req.method === "GET") return Response.json(envelope(wrote ? (right ? next : { ...next, isOpen: true }) : current));
+      wrote = true;
+      return Response.json(envelope(next, other.id));
+    });
+    await choose("temporarily_closed");
+    await click("Confirmer le statut");
+    expect(panel()).toHaveTextContent("Le statut demandé n’a pas été confirmé.");
+    expect(panel()).not.toHaveTextContent("Statut d’activité enregistré.");
+    expect(button("Confirmer le statut")).toBeUndefined();
+    right = true;
+    await click("Relire le statut");
+    expect(panel()).toHaveTextContent("Le statut actuel correspond à votre choix.");
+    expect(reads()).toEqual(["GET", "PUT", "GET", "GET"]);
+  });
+  it("holds the previous choice out of the write path when another status was recorded", async () => {
+    let conflict = false;
+    const reads = await mount(req => {
+      if (req.method === "GET") return Response.json(envelope(conflict ? { status: "seasonal", isOpen: false } : current));
+      conflict = true;
+      return failed(409, "Le statut d’activité a changé depuis sa lecture");
+    });
+    await choose("temporarily_closed");
+    await click("Confirmer le statut");
+    expect(panel()).toHaveTextContent("Saisonnier / En pause");
+    expect(button("Vérifier le statut")).toBeDisabled();
+    await click("Revoir mon choix");
+    expect(panel()?.querySelector("select")).toHaveValue("temporarily_closed");
+    expect(reads()).toEqual(["GET", "PUT", "GET"]);
+  });
+  it("requires the same session for recovery and never relaunches the PUT", async () => {
+    let wrote = false;
+    let actual = viewer;
+    const reads = await mount(req => {
+      if (req.method === "GET") return Response.json(envelope(wrote ? next : current));
+      wrote = true;
+      return failed(409, "Session modifiée");
+    }, { user: () => actual });
+    await choose("temporarily_closed");
+    await click("Confirmer le statut");
+    expect(panel()?.querySelector("select")).toBeNull();
+    actual = other;
+    await click("Vérifier ma connexion");
+    expect(reads()).toEqual(["GET", "PUT"]);
+    actual = viewer;
+    await click("Vérifier ma connexion");
+    expect(panel()).toHaveTextContent("Le statut actuel correspond à votre choix.");
+    expect(reads()).toEqual(["GET", "PUT", "GET"]);
+  });
+});

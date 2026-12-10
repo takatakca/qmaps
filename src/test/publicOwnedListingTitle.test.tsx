@@ -60,6 +60,23 @@ async function showPlace(id: string) {
 }
 
 describe("public QMAPS detail", () => {
+  it.each([["temporarily_closed", "Temporairement fermé"], ["seasonal", "Saisonnier / En pause"],
+    ["open", null], ["hidden", null], [undefined, null]] as const)("shows only a verified public operating status (%s)", async (status, copy) => {
+    const id = "e01de00e-6de9-5663-b09b-18284e356a83";
+    const requests = vi.fn(async (url: string, init: RequestInit) => {
+      expect(init.method).toBe("GET");
+      if (url === placePath(id)) return Response.json({ id, name: "Commerce de recette", city: "Montréal", operating_status: status });
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", requests);
+    await showPlace(id);
+    const banner = host.querySelector('[aria-label="État d’activité du commerce"]');
+    if (copy) expect(banner).toHaveTextContent(copy);
+    else expect(banner).toBeNull();
+    expect(host).not.toHaveTextContent("Ouvert maintenant");
+    expect(requests.mock.calls.some(([path]) => path.endsWith("/operating-status"))).toBe(false);
+  });
+
   it("uses only the exact public listing coordinates for a directions link", async () => {
     const id = "e01de00e-6de9-5663-b09b-18284e356a83";
     const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
