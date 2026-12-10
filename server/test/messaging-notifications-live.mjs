@@ -54,6 +54,10 @@ export async function verifyMessagingNotifications({ localApi, viewer, recipient
     return response.status === 204 ? null : response.json();
   }
 
+  const broadSearch = await request("me/message-recipients" + query(viewer), { actor: viewer, privateCache: true });
+  assert.deepEqual(broadSearch, [], "Empty recipient searches must not enumerate accounts");
+  const oneCharacterSearch = await request("me/message-recipients" + query(viewer) + "&q=a", { actor: viewer });
+  assert.deepEqual(oneCharacterSearch, [], "One-character recipient searches must not enumerate accounts");
   const recipientSearchPath = "me/message-recipients" + query(viewer) + "&q=" + encodeURIComponent(name + " recipient");
   const recipients = await request(recipientSearchPath, { actor: viewer, privateCache: true });
   assert.deepEqual(recipients.map(row => row.id), [recipient.user_id]);
