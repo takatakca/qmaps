@@ -111,6 +111,10 @@ try {
       "-v", `phone=${phone}`, "-v", `website=${website}`, "-f", "-",
     ], `UPDATE public.businesses SET phone=:'phone', website=:'website'
         WHERE id=:'fixture_id'::uuid;`),
+    setListingStatus: status => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `status=${status}`, "-f", "-",
+    ], `UPDATE public.businesses SET status=:'status' WHERE id=:'fixture_id'::uuid;`),
   });
   await verifyOwnedPlaceAddress({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
     seed: (columns) => {

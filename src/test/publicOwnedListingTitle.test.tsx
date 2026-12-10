@@ -27,6 +27,7 @@ const postsPath = (id: string) => placePath(id) + "/posts";
 const postsHeading = () => [...host.querySelectorAll("h2")]
   .find(heading => heading.textContent === "Actualités du commerce");
 const historySection = () => host.querySelector('section[aria-label="Histoire du commerce"]');
+const contactSection = () => host.querySelector('section[aria-label="Coordonnées du commerce"]');
 const firstPostId = "ad427a44-0e91-4eb3-ae68-017b7380b7e5";
 const secondPostId = "d6abc6c3-cbba-4a69-9dd0-194f52552068";
 
@@ -100,6 +101,70 @@ describe("public QMAPS detail", () => {
     expect(host.querySelector('a[href*="google.com/maps/dir"]')).toBeNull();
   });
 
+  it.each([
+    ["both contacts", "+1 (514) 555-0123", "shop.example.invalid/menu", "tel:+15145550123", "https://shop.example.invalid/menu"],
+    ["phone alone", "514\u00a0555-0123", "javascript:alert(1)", "tel:5145550123", null],
+    ["website alone", "514-555-0123;ext=12", "http://shop.example.invalid/menu", null, "http://shop.example.invalid/menu"],
+  ] as const)("shows %s from the exact public detail, without a separate contact request", async (_label, phone, website, tel, web) => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Commerce de recette", city: "Montréal", phone, website,
+        claim_contact: "Contact privé de recette" }));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+
+    const section = contactSection();
+    expect(section).not.toBeNull();
+    const phoneLink = section?.querySelector('a[href^="tel:"]') ?? null;
+    const siteLink = section?.querySelector('a[href^="http"]') ?? null;
+    if (tel) {
+      expect(phoneLink).toHaveAttribute("href", tel);
+      expect(phoneLink).toHaveTextContent(/^Appeler le /);
+    } else expect(phoneLink).toBeNull();
+    if (web) {
+      expect(siteLink).toHaveTextContent("Visiter le site web");
+      expect(siteLink).toHaveAttribute("href", web);
+      expect(siteLink).toHaveAttribute("target", "_blank");
+      expect(siteLink).toHaveAttribute("rel", "noopener noreferrer");
+    } else expect(siteLink).toBeNull();
+    expect(section?.querySelectorAll("a")).toHaveLength(tel && web ? 2 : 1);
+    expect(host).not.toHaveTextContent("Contact privé de recette");
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[placePath(id), "GET"], [postsPath(id), "GET"]]);
+  });
+
+  it.each([
+    ["older responses", undefined, undefined],
+    ["blank fields", " ", "\t"],
+    ["incorrect types", 5145550123, { href: "https://shop.example.invalid/" }],
+    ["unusable legacy fields", "Ancien numéro non confirmé", "ftp://shop.example.invalid"],
+    ["post-dial instructions and embedded credentials", "5145550123,12", "https://user:pass@shop.example.invalid"],
+    ["control characters and a protocol-relative URL", "5145550123\n", "//shop.example.invalid"],
+    ["an invalid phone and a non-web scheme", "+0 (514) 555-0123", "data:text/plain,hello"],
+  ] as const)("keeps the listing available without unsafe or missing contact links for %s", async (_label, phone, website) => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Commerce de recette", city: "Montréal", phone, website })));
+    await showPlace(id);
+
+    expect(host.querySelector("h1")).toHaveTextContent("Commerce de recette");
+    expect(contactSection()).toBeNull();
+    expect(host.querySelector('a[href^="tel:"]')).toBeNull();
+  });
+
+  it.each([
+    ["a different listing", "e01de00e-6de9-5663-b09b-18284e356a83", 200],
+    ["a private or missing listing", "1944a6d1-a00d-49b9-84b0-c480074e3f26", 404],
+  ] as const)("does not render contact fields for %s", async (_label, returnedId, status) => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url === postsPath(id) ? Response.json([]) : Response.json({
+      id: returnedId, name: "Autre commerce", city: "Montréal", phone: "514-555-0123", website: "https://shop.example.invalid/",
+    }, { status })));
+    await showPlace(id);
+
+    expect(contactSection()).toBeNull();
+    expect(host.querySelector('a[href^="tel:"], a[href="https://shop.example.invalid/"]')).toBeNull();
+  });
+
   it("shows the matching public history as plain text with its founding year and no private fields", async () => {
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
     const opening = 'Notre histoire\n<b data-preview="history">Depuis Montréal</b> ';
@@ -165,7 +230,8 @@ describe("public QMAPS detail", () => {
     const fetchPlace = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
       ? [{ id: firstPostId, title: "Actualité de démonstration", body: "Ce texte ne doit pas apparaître." }]
       : { id, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true,
-        latitude: 45.4705921, longitude: -73.6353129, founding_year: 1985, business_history: "Récit de démonstration" }));
+        latitude: 45.4705921, longitude: -73.6353129, founding_year: 1985, business_history: "Récit de démonstration",
+        phone: "514-555-0123", website: "https://shop.example.invalid/" }));
     vi.stubGlobal("fetch", fetchPlace);
     await showPlace(id);
 
@@ -179,6 +245,7 @@ describe("public QMAPS detail", () => {
     expect(postsHeading()).toBeUndefined();
     expect(host).not.toHaveTextContent("Actualité de démonstration");
     expect(historySection()).toBeNull();
+    expect(contactSection()).toBeNull();
     expect(fetchPlace).toHaveBeenCalledExactlyOnceWith(placePath(id), expect.objectContaining({ method: "GET" }));
   });
 

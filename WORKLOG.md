@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-canonical-public-contact | 125 tests ciblés et Chromium verts | afficher sur la fiche publique canonique le téléphone et le site déjà publics dans l’annuaire et issus de l’éditeur commerçant, sans autre requête | confirmer l’enregistrement et l’effacement sur PostgreSQL jetable, puis vérifier le Web servi séparément de l’API
+
 2026-12-10 | Codex | codex/qmaps-linked-listing-recovery | 142 tests ciblés verts | reprendre le suivi privé d’une revendication sur une fiche masquée après refus de session et retenir le formulaire photo tant que la fiche exacte n’est pas confirmée | vérifier les deux liens sur le Web servi, sans relecture connectée non autorisée ni écriture en production
 
 2026-12-10 | Codex | codex/qmaps-stripe-terminal-receipt | vérifications ciblées vertes | ajouter au contrat HTTP et PostgreSQL le reçu terminal et le rejeu d’une résiliation signée avec le fournisseur simulé de recette | valider dans la pile CI jetable et ne pas confondre ce reçu avec une livraison du vrai Stripe Sandbox

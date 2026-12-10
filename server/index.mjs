@@ -1,6 +1,6 @@
 import { creationRequestId, createPlaceWithReceipt, readPlaceCreation } from "./place-creation.mjs";
 import {
-  directoryCategories, directoryCategoryProjection, directoryDetail, directoryNearby, directoryPreferences,
+  directoryCategories, directoryCategoryProjection, directoryDetail, directoryListedStatus, directoryNearby, directoryPreferences,
   directoryResults, directorySearch, saveDirectoryPreference,
 } from "./directory.mjs";
 import {
@@ -1175,8 +1175,13 @@ async function route(req, res) {
       ),
     );
   if (!action && method === "GET") {
+    // The canonical link can resolve a listing that is no longer in the
+    // directory. Project contact only when the directory can also show it.
+    const publicContact = `${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)`;
     const { directory_import, ...place } = first(await scoped(id, (db) => db.query(
-      `SELECT ${catalogue}, owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
+      `SELECT ${catalogue}, CASE WHEN ${publicContact} THEN b.phone END AS phone,
+          CASE WHEN ${publicContact} THEN b.website END AS website,
+          owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
           owner_user_id IS NULL AND NOT is_claimed AND NOT public.qmaps_is_demo_place(id,name) AS claimable,
           attributes->'qmaps_directory_import' AS directory_import,
           (SELECT json_build_object('title', c.title, 'body', c.body, 'link_url', c.link_url)

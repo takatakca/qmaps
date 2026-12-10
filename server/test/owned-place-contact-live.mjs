@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 // Section « contact » de la fiche du propriétaire : téléphone et site web.
 // Les valeurs héritées sont semées par la fixture isolée; les écritures
 // ci-dessous passent par l'autorisation réelle et la version attendue.
-export async function verifyOwnedPlaceContact({ localApi, place, owner, observer, seedContact }) {
+export async function verifyOwnedPlaceContact({ localApi, place, owner, observer, seedContact, setListingStatus }) {
   const origin = new URL(localApi);
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/contact`;
@@ -24,6 +24,10 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   const usingOwner = { token: owner.token };
   const read = () => request(guardedPath, usingOwner);
   const save = (data, status = 200) => request(guardedPath, { ...usingOwner, method: "PUT", data, status });
+  const readCanonicalContact = async () => {
+    const { id, phone, website } = await request(`/v1/browser/places/${place.id}`);
+    return { id, phone, website };
+  };
 
   // Lecture : propriétaire seulement. Un autre compte reçoit 404, un invité 401.
   assert.deepEqual(await read(), { id: place.id, phone: null, website: null });
@@ -42,6 +46,18 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   const publicDetail = await request(`/v1/browser/directory/${place.id}`);
   assert.equal(publicDetail.phone, saved.phone);
   assert.equal(publicDetail.website, saved.website);
+  assert.deepEqual(await readCanonicalContact(), saved);
+
+  // A canonical link may still resolve while the active flag and the
+  // directory status disagree. Its contact must follow directory visibility.
+  try {
+    await setListingStatus("permanently_closed");
+    await request(`/v1/browser/directory/${place.id}`, { status: 404 });
+    assert.deepEqual(await readCanonicalContact(), { id: place.id, phone: null, website: null });
+  } finally {
+    await setListingStatus("open");
+  }
+  assert.deepEqual(await readCanonicalContact(), saved);
 
   // Version périmée : 409 sans écraser. Mauvais contexte de compte : 409.
   await save({ phone: "418 555-0199", website: saved.website, expected: expectedEmpty }, 409);
@@ -76,5 +92,7 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   const cleared = await save({ phone: "", website: "", expected: { phone: kept.phone, website: kept.website } });
   assert.deepEqual(cleared, { id: place.id, phone: null, website: null });
   assert.deepEqual(await read(), cleared);
+  assert.deepEqual(await readCanonicalContact(), cleared);
   console.log("Owner contact section: guarded writes, verbatim legacy preservation and public projection verified.");
+  console.log("QMAPS canonical contact: exact owner save and clear, with no contacts outside directory visibility.");
 }
