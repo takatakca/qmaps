@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 // Section « contact » de la fiche du propriétaire : téléphone et site web.
 // Les valeurs héritées sont semées par la fixture isolée; les écritures
 // ci-dessous passent par l'autorisation réelle et la version attendue.
-export async function verifyOwnedPlaceContact({ localApi, place, owner, observer, seedContact }) {
+export async function verifyOwnedPlaceContact({ localApi, place, owner, observer, seedContact, setListingStatus }) {
   const origin = new URL(localApi);
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/contact`;
@@ -48,6 +48,17 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   assert.equal(publicDetail.website, saved.website);
   assert.deepEqual(await readCanonicalContact(), saved);
 
+  // A canonical link may still resolve while the active flag and the
+  // directory status disagree. Its contact must follow directory visibility.
+  try {
+    await setListingStatus("permanently_closed");
+    await request(`/v1/browser/directory/${place.id}`, { status: 404 });
+    assert.deepEqual(await readCanonicalContact(), { id: place.id, phone: null, website: null });
+  } finally {
+    await setListingStatus("open");
+  }
+  assert.deepEqual(await readCanonicalContact(), saved);
+
   // Version périmée : 409 sans écraser. Mauvais contexte de compte : 409.
   await save({ phone: "418 555-0199", website: saved.website, expected: expectedEmpty }, 409);
   assert.deepEqual(await read(), saved);
@@ -83,5 +94,5 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   assert.deepEqual(await read(), cleared);
   assert.deepEqual(await readCanonicalContact(), cleared);
   console.log("Owner contact section: guarded writes, verbatim legacy preservation and public projection verified.");
-  console.log("QMAPS canonical contact: public listing reflects the exact owner's save and clear.");
+  console.log("QMAPS canonical contact: exact owner save and clear, with no contacts outside directory visibility.");
 }

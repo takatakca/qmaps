@@ -4,7 +4,8 @@ import { ApiError } from "./accounts.mjs";
 import { matchesDirectoryOpen, matchesDirectoryServices, quebecSearchTime, services } from "./directory-result-filters.mjs";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const visible = `b.is_active AND b.status IN ('open', 'temporarily_closed', 'seasonal')
+export const directoryListedStatus = `b.status IN ('open', 'temporarily_closed', 'seasonal')`;
+const visible = `b.is_active AND ${directoryListedStatus}
   AND public.qmaps_can_see_publisher(b.owner_user_id)`;
 export const directoryCategoryProjection = `coalesce((
     SELECT json_agg(json_build_object('categories', json_build_object(
