@@ -14,6 +14,7 @@ import { verifyOwnedPlaceSpecialHours } from "./owned-place-special-hours-live.m
 import { verifyOwnedPlaceHistory } from "./owned-place-history-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 import { verifyOwnerReviewPaging } from "./owner-reviews-live.mjs";
+import { verifyOwnReviewRead } from "./own-review-live.mjs";
 import { verifyOwnedPostWithdrawal } from "./owned-post-withdrawal-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
@@ -207,6 +208,10 @@ try {
     "-v", "owner_id=" + created.ADMIN.user_id, "-f", "/opt/qmaps/server/db/grant-owner.sql",
   ]);
   const admin = created.ADMIN;
+  await verifyOwnReviewRead({ localApi, place: reviewPlace, otherPlace: place, reviewer,
+    owner: created.MERCHANT, observer: created.OBSERVER, admin, oldestReview, reviewSql,
+    publicIds: guest.map(row => row.id),
+  });
   const path = "/v1/browser/console";
   const scopedOverview = `${path}?${new URLSearchParams({ account: admin.user_id })}`;
   const adminSession = { token: admin.token, browser: true };

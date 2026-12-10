@@ -10,6 +10,7 @@ const reviewPath = "/api/v1/browser/places/" + listing + "/reviews";
 const viewer = "qa-review";
 const observer = "qa-other-reviewer";
 const reviewFor = (account: string) => reviewPath + "?" + new URLSearchParams({ account });
+const ownReviewFor = (account: string) => reviewPath + "/mine?" + new URLSearchParams({ account });
 const replyFor = (id: string, account = viewer) => `${reviewPath}/${id}/reply?${new URLSearchParams({ account })}`;
 const unavailable = () => Response.json({ error: "Service indisponible" }, { status: 503 });
 const saved = { id: "2155ce85-5e7d-4df4-a0ea-61ff93cc77bd", rating: 5, body: "Très belle expérience", author: "Client de recette", owner_reply: null, mine: true };
@@ -31,9 +32,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(readOnly = false, owner = false, includeListing = false, currentViewer = viewer) {
+async function mount(readOnly = false, owner = false, includeListing = false, currentViewer = viewer, capability = false) {
+  // Pass the deployment capability through the same public component entry.
+  const ownReviewRead = { ownReviewRead: capability };
   const reviews = <OwnedReviews place={listing} viewer={currentViewer} owner={owner} readOnly={readOnly}
-    publicCredentials={readOnly ? "omit" : undefined} />;
+    publicCredentials={readOnly ? "omit" : undefined} {...ownReviewRead} />;
   await act(async () => root.render(<QueryClientProvider client={client}>
     {includeListing ? <ErrorBoundary><h1>Fiche de recette</h1>{reviews}</ErrorBoundary> : reviews}
   </QueryClientProvider>));
@@ -60,6 +63,111 @@ function draft(form: HTMLFormElement, reply?: string) {
   });
 }
 const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+const privateReview = { id: saved.id, user_id: viewer, rating: 5, body: "Avis de recette non public.", status: "hidden" };
+
+describe("private exact authored review", () => {
+  it.each([
+    ["hidden", "Cet avis est masqué et n’est pas affiché publiquement."],
+    ["needs_review", "Cet avis est en cours d’examen et n’est pas affiché publiquement."],
+  ])("lets only the author read a nonpublic review without changing moderation (%s)", async (status, copy) => {
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === ownReviewFor(viewer) && options.method === "GET")
+        return Response.json({ placeId: listing, review: { ...privateReview, status } });
+      if (url === reviewFor(viewer) && options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected private review route");
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false, false, false, viewer, true);
+    await shown(copy);
+    expect(host.querySelector('section[aria-label="Mon avis"]')).toHaveTextContent(privateReview.body);
+    expect(host.querySelector("article")).toBeNull();
+    expect(host).toHaveTextContent("Aucun avis publié.");
+    expect(host.querySelector("form")).toBeNull();
+    expect(button("Retirer mon avis")).toBeUndefined();
+    expect(request.mock.calls.every(([,o]) => o.method === "GET")).toBe(true);
+  });
+
+  it.each(["wrong listing", "wrong account", "unavailable", "session"])(
+    "does not show an editable blank or another review from an invalid private read (%s)", async mode => {
+      const request = vi.fn(async (url: string, _options: RequestInit) => {
+        if (url === reviewFor(viewer)) return Response.json([saved]);
+        if (url !== ownReviewFor(viewer)) throw new Error("Unexpected private review route");
+        if (mode === "unavailable") return unavailable();
+        if (mode === "session") return Response.json({ error: "Session modifiée" }, { status: 409 });
+        return Response.json({
+          placeId: mode === "wrong listing" ? saved.id : listing,
+          review: { ...privateReview, user_id: mode === "wrong account" ? observer : viewer },
+        });
+      });
+      vi.stubGlobal("fetch", request);
+      await mount(false, false, false, viewer, true);
+      await shown(mode === "session" ? "Session modifiée" : "Impossible de vérifier votre avis.");
+      expect(host.querySelector("form")).toBeNull();
+      expect(host).not.toHaveTextContent(privateReview.body);
+      if (mode !== "session") {
+        request.mockImplementation(async url => url === ownReviewFor(viewer)
+          ? Response.json({ placeId: listing, review: null }) : Response.json([saved]));
+        await act(async () => button("Réessayer la lecture de mon avis")!.click());
+        await shown("Écrire un avis");
+      }
+    }
+  );
+
+  it.each(["guest", "owner", "legacy"])("does not request the private review in %s mode", async mode => {
+    const request = vi.fn(async (_url: string, _options: RequestInit) => Response.json([]));
+    vi.stubGlobal("fetch", request);
+    await mount(mode === "guest", mode === "owner", false, viewer, mode !== "legacy");
+    await shown("Aucun avis publié.");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([mode === "guest" ? reviewPath : reviewFor(viewer)]);
+  });
+
+  it("does not carry private text into another account", async () => {
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === ownReviewFor(viewer)) return Response.json({ placeId: listing, review: privateReview });
+      if (url === ownReviewFor(observer)) return Response.json({ placeId: listing, review: null });
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false, false, false, viewer, true);
+    await shown(privateReview.body);
+    await mount(false, false, false, observer, true);
+    await shown("Écrire un avis");
+    expect(host).not.toHaveTextContent(privateReview.body);
+    expect(host.querySelector("textarea")).toHaveValue("");
+    expect(request.mock.calls.some(([url]) => url === ownReviewFor(observer))).toBe(true);
+  });
+
+  it("rereads a lost withdrawal for a published review without replay", async () => {
+    let withdrawn = false;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === ownReviewFor(viewer)) return Response.json({
+        placeId: listing, review: withdrawn ? null : { ...privateReview, status: "visible", body: saved.body },
+      });
+      if (url === ownReviewFor(observer)) return Response.json({ placeId: listing, review: null });
+      if (url === reviewFor(viewer) && options.method === "DELETE") {
+        withdrawn = true;
+        return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+      }
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false, false, false, viewer, true);
+    await shown("Modifier mon avis");
+    expect(host.querySelector("textarea")).toHaveValue(saved.body);
+    await act(async () => button("Retirer mon avis")!.click());
+    await shown("La modification de l’avis n’a pas été confirmée.");
+    expect(button("Retirer mon avis")).toBeDisabled();
+    await act(async () => button("Réessayer la lecture de mon avis")!.click());
+    await shown("Écrire un avis");
+    expect(host.querySelector("textarea")).toHaveValue("");
+    expect(host).not.toHaveTextContent("Avis retiré");
+    await mount(false, false, false, observer, true);
+    await shown("Écrire un avis");
+    expect(host.querySelector("textarea")).toHaveValue("");
+    expect(request.mock.calls.filter(([,o]) => o.method !== "GET").map(([p,o]) => [p,o.method])).toEqual([[reviewFor(viewer), "DELETE"]]);
+    expect(request.mock.calls.some(([url]) => url === ownReviewFor(observer))).toBe(true);
+  });
+});
 
 describe("native listing review recovery", () => {
   it.each(["PUT", "DELETE"] as const)("keeps the old account's edit from changing another viewer's review (%s)", async method => {

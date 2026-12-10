@@ -8,7 +8,13 @@ export class QmapsRequestError extends Error {
     super(message);
   }
 }
-export type QmapsUser = { id: string; handle: string; roles: string[]; claim_history_available?: boolean };
+export type QmapsUser = {
+  id: string;
+  handle: string;
+  roles: string[];
+  claim_history_available?: boolean;
+  own_review_read_available?: boolean;
+};
 export type QmapsPlace = {
   id: string;
   name: string;

@@ -10,6 +10,10 @@ Pour déployer, choisir **Docker Compose** depuis le dépôt QMAPS dans Coolify,
 
 Les routes `/v1/browser/` utilisent un cookie de session Secure, HttpOnly et SameSite=Strict. Une écriture par navigateur nécessite l’origine HTTPS QMAPS. Les comptes web et mobiles appartiennent au même répertoire. La console lit `/v1/browser/console`, réservé aux administrateurs. Pour le premier propriétaire, vérifier son identifiant auprès de lui, relever son UUID dans PostgreSQL et appliquer `server/db/grant-owner.sql` avec `psql -X -d qmaps -v owner_id=UUID -f grant-owner.sql`. Aucun privilège ne découle de l’inscription.
 
+### Lecture de son propre avis
+
+Lorsque `/v1/me` ou son alias navigateur annonce `own_review_read_available: true`, `GET /v1/places/{placeId}/reviews/mine?account={viewer}` et son alias navigateur lisent l’avis de la session sur la fiche exacte. Un seul UUID de compte est requis et doit correspondre à la session active. Une fiche absente ou inaccessible renvoie HTTP 404. Sur une fiche visible, la réponse privée non mise en cache est `{placeId, review}`. `review` vaut `null` si ce compte n’a pas d’avis, sinon seuls `id`, `user_id`, `body` (éventuellement nul pour un avis ancien), `rating` et `status` sont renvoyés. Le statut vaut `visible` (y compris `trusted`), `hidden` ou `needs_review`. La liste générale d’avis ne change pas et continue d’omettre les avis non publics, y compris pour leur auteur.
+
 ### Révision de l’image API
 
 Sur la ressource Git Docker Compose de l’API QMAPS dans Coolify, vérifier **Advanced → Build → Source commit availability → Available during build**. Le Compose transmet alors le `SOURCE_COMMIT` sélectionné par Coolify à l’argument de construction `QMAPS_BUILD_REVISION`. Ne pas saisir de SHA manuel comme variable d’exécution. Pour une construction locale depuis un dépôt Git propre, utiliser `SOURCE_COMMIT="$(git rev-parse HEAD)" docker compose -f compose.qmaps.yaml build qmaps-api`. [Documentation Coolify](https://coolify.io/docs/applications/configuration/advanced#source-commit-availability)

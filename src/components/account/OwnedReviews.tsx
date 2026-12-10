@@ -12,6 +12,9 @@ type Review = {
   owner_reply: string | null;
   mine: boolean;
 };
+type AuthoredReview = Pick<Review, "id" | "rating" | "body"> & {
+  status: "visible" | "hidden" | "needs_review";
+};
 const reviewIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const nullableText = (value: unknown): value is string | null => value === null || typeof value === "string";
 function readReviewList(value: unknown): Review[] {
@@ -25,6 +28,18 @@ function readReviewList(value: unknown): Review[] {
         !nullableText(body) || typeof author !== "string" || !nullableText(owner_reply) || typeof mine !== "boolean") throw invalid();
     return { id, rating, body, author, owner_reply, mine };
   });
+}
+function readAuthoredReview(value: unknown, place: string, viewer: string): AuthoredReview | null {
+  const invalid = () => new Error("Votre avis n’a pas été confirmé.");
+  if (!value || typeof value !== "object" || !("placeId" in value) || value.placeId !== place || !("review" in value))
+    throw invalid();
+  if (value.review === null) return null;
+  if (!value.review || typeof value.review !== "object" || Array.isArray(value.review)) throw invalid();
+  const { id, user_id, body, rating, status } = value.review as Record<string, unknown>;
+  if (user_id !== viewer || typeof id !== "string" || id.length !== 36 || !reviewIdPattern.test(id) ||
+      typeof rating !== "number" || !Number.isInteger(rating) || rating < 1 || rating > 5 || !nullableText(body) ||
+      (status !== "visible" && status !== "hidden" && status !== "needs_review")) throw invalid();
+  return { id, rating, body, status };
 }
 type ReviewPage = { items: Review[]; nextAfter: string | null };
 function readOwnerReviewPage(value: unknown): ReviewPage {
@@ -47,19 +62,23 @@ const unconfirmed = "La modification de l’avis n’a pas été confirmée.";
 type ReplyAttempt = { id: string; body: string };
 const changedReviewAccount = (error: unknown) => error instanceof QmapsRequestError &&
   error.status === 409 && error.message === "Session modifiée";
+const reviewSessionRefused = (error: unknown): error is QmapsRequestError => error instanceof QmapsRequestError &&
+  (error.status === 401 || changedReviewAccount(error));
 
 type OwnedReviewsProps = {
   place: string;
   owner: boolean;
   viewer: string;
   ownerPaging?: boolean;
+  ownReviewRead?: boolean;
   readOnly?: boolean;
   publicCredentials?: BrowserReadCredentials;
 };
 
 export default function OwnedReviews(props: OwnedReviewsProps) {
   const paging = props.owner && !props.readOnly && props.ownerPaging === true;
-  return <ScopedReviews key={`${props.place}:${props.viewer}:${paging}`} {...props} />;
+  const exactAuthor = !props.owner && !props.readOnly && props.ownReviewRead === true;
+  return <ScopedReviews key={`${props.place}:${props.viewer}:${paging}:${exactAuthor}`} {...props} />;
 }
 
 function ScopedReviews({
@@ -67,6 +86,7 @@ function ScopedReviews({
   owner,
   viewer,
   ownerPaging,
+  ownReviewRead,
   readOnly = false,
   publicCredentials,
 }: OwnedReviewsProps) {
@@ -77,6 +97,7 @@ function ScopedReviews({
   const preview = readOnly && !owner ? publicCredentials : undefined;
   const cache = useQueryClient();
   const paging = owner && scopedEdit && ownerPaging === true;
+  const exactAuthor = !owner && scopedEdit && ownReviewRead === true;
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors.at(-1);
   const reviewQueryKey = ["qmaps-owned-reviews", place, viewer,
@@ -97,6 +118,15 @@ function ScopedReviews({
     },
     retry: false,
   });
+  const authored = useQuery({
+    queryKey: ["qmaps-private-authored-review", exactAuthor ? viewer : null, exactAuthor ? place : null],
+    queryFn: async ({ signal }) => readAuthoredReview(
+      await ownedApi<unknown>(`${path}/mine?${account}`, "GET", undefined, signal), place, viewer,
+    ),
+    enabled: exactAuthor,
+    retry: false,
+    gcTime: 0,
+  });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [needsRead, setNeedsRead] = useState(false);
@@ -105,11 +135,15 @@ function ScopedReviews({
   const sending = useRef(false);
   const exactReplyRead = useRef<AbortController | null>(null);
   useEffect(() => () => exactReplyRead.current?.abort(), []);
-  const mine = reviews.data?.items.find((review) => review.mine);
-  const scopeReadRefused = scopedEdit && changedReviewAccount(reviews.error);
-  const scopeBlocked = sessionChanged || scopeReadRefused;
+  const mine = exactAuthor ? authored.data : reviews.data?.items.find((review) => review.mine);
+  const nonPublic = exactAuthor && authored.data && authored.data.status !== "visible" ? authored.data : null;
+  const scopeReadRefused = scopedEdit && (exactAuthor ? reviewSessionRefused(reviews.error) : changedReviewAccount(reviews.error));
+  const privateSessionError = exactAuthor && reviewSessionRefused(authored.error);
+  const scopeBlocked = sessionChanged || scopeReadRefused || privateSessionError;
   const navigationLocked = busy || scopeBlocked || needsRead || pendingReply !== null || reviews.fetchStatus !== "idle";
-  const actionsDisabled = navigationLocked || !reviews.isSuccess;
+  const actionsDisabled = exactAuthor
+    ? busy || scopeBlocked || needsRead || !authored.isSuccess || authored.isFetching
+    : navigationLocked || !reviews.isSuccess;
   function finishReplyCheck(attempt: ReplyAttempt, matchingSubject: Review[]) {
     if (matchingSubject.length !== 1) {
       setMessage("Impossible de vérifier si votre réponse a été publiée.");
@@ -161,7 +195,15 @@ function ScopedReviews({
       return;
     }
     const result = await reviews.refetch({ throwOnError: false });
-    if (result.isSuccess) setNeedsRead(false);
+    if (!exactAuthor && result.isSuccess) setNeedsRead(false);
+  }
+  async function refreshAuthored() {
+    if (sending.current || scopeBlocked) return;
+    const result = await authored.refetch({ throwOnError: false });
+    if (result.isSuccess && needsRead) {
+      setNeedsRead(false);
+      void reviews.refetch({ throwOnError: false });
+    }
   }
   function markUnconfirmed() {
     setMessage(unconfirmed);
@@ -181,9 +223,15 @@ function ScopedReviews({
       }
       setMessage(success);
       // A failed follow-up read must not make an accepted write look unsuccessful.
-      await reviews.refetch({ throwOnError: false });
+      await Promise.all([
+        reviews.refetch({ throwOnError: false }),
+        ...(exactAuthor ? [authored.refetch({ throwOnError: false })] : []),
+      ]);
     } catch (error) {
-      if (scopedEdit && changedReviewAccount(error)) {
+      if (exactAuthor && reviewSessionRefused(error)) {
+        setSessionChanged(true);
+        setMessage(error.message);
+      } else if (scopedEdit && changedReviewAccount(error)) {
         setSessionChanged(true);
         setMessage("Session modifiée");
       } else if (!(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500) {
@@ -205,9 +253,9 @@ function ScopedReviews({
     <section className="space-y-4">
       <h3 className="text-xl font-semibold">Avis de la communauté</h3>
       {reviews.isPending && <p role="status">Chargement des avis…</p>}
-      {(reviews.isError || needsRead || pendingReply !== null) && (
+      {(reviews.isError || (!exactAuthor && needsRead) || pendingReply !== null) && (
         <div className="space-y-2">
-          {reviews.isError && <p role="alert">{scopeReadRefused ? "Session modifiée" :
+          {reviews.isError && <p role="alert">{scopeReadRefused ? reviews.error?.message :
             (reviews.data ? "Impossible d’actualiser les avis." : "Impossible de charger les avis.")}</p>}
           {!scopeBlocked && <Button type="button" variant="outline" disabled={busy || reviews.isFetching}
             onClick={() => void refreshReviews()}>Réessayer la lecture des avis</Button>}
@@ -261,69 +309,81 @@ function ScopedReviews({
               )}
             </article>
           ))}
-          {!readOnly && !owner && (
-            <form
-              key={mine?.id ?? "new"}
-              className="space-y-2"
-              onSubmit={(e) => {
-                const data = values(e);
-                void save(
-                  () =>
-                      ownedApi(scopedPath, "PUT", {
-                      rating: Number(data.get("rating")),
-                      body: data.get("review"),
-                    }),
-                  receipt => reviewReceipt(receipt, mine?.id), "Avis enregistré",
-                );
-              }}
-            >
-              <h4 className="font-semibold">
-                {mine ? "Modifier mon avis" : "Écrire un avis"}
-              </h4>
-              <label className="block">
-                Note sur cinq{" "}
-                <select
-                  name="rating"
-                  required
-                  disabled={scopeBlocked}
-                  defaultValue={mine?.rating ?? ""}
-                  className="rounded border p-1"
-                >
-                  <option value="" disabled>
-                    Choisir
-                  </option>
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <option key={n}>{n}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="block">
-                Votre expérience
-                <textarea
-                  name="review"
-                  defaultValue={mine?.body ?? ""}
-                  required
-                  disabled={scopeBlocked}
-                  maxLength={4000}
-                  className="block w-full rounded border p-2"
-                />
-              </label>
-              <Button disabled={actionsDisabled}>Enregistrer mon avis</Button>
-              {mine && (
-                <Button
-                  disabled={actionsDisabled}
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    void save(() => ownedApi(scopedPath, "DELETE"), noContentReceipt, "Avis retiré")
-                  }
-                >
-                  Retirer mon avis
-                </Button>
-              )}
-            </form>
-          )}
         </>
+      )}
+      {exactAuthor && authored.isPending && <p role="status">Vérification de votre avis…</p>}
+      {exactAuthor && (authored.isError || needsRead) && <div className="space-y-2">
+        {authored.isError && <p role="alert">{privateSessionError ? authored.error?.message : "Impossible de vérifier votre avis."}</p>}
+        {!scopeBlocked && <Button type="button" variant="outline" disabled={busy || authored.isFetching}
+          onClick={() => void refreshAuthored()}>Réessayer la lecture de mon avis</Button>}
+      </div>}
+      {nonPublic && !scopeBlocked && <section aria-label="Mon avis" className="space-y-2 rounded-lg border p-4">
+        <h4 className="font-semibold">Mon avis</h4>
+        <p role="status">{nonPublic.status === "hidden" ? "Cet avis est masqué et n’est pas affiché publiquement."
+          : "Cet avis est en cours d’examen et n’est pas affiché publiquement."}</p>
+        <p>Votre note · {nonPublic.rating}/5</p>
+        {nonPublic.body && <p className="whitespace-pre-wrap break-words">{nonPublic.body}</p>}
+      </section>}
+      {!readOnly && !owner && !nonPublic && (exactAuthor ? !scopeBlocked && authored.data !== undefined : reviews.data !== undefined) && (
+        <form
+          key={mine?.id ?? "new"}
+          className="space-y-2"
+          onSubmit={(e) => {
+            const data = values(e);
+            void save(
+              () => ownedApi(scopedPath, "PUT", {
+                rating: Number(data.get("rating")),
+                body: data.get("review"),
+              }),
+              receipt => reviewReceipt(receipt, mine?.id), "Avis enregistré",
+            );
+          }}
+        >
+          <h4 className="font-semibold">
+            {mine ? "Modifier mon avis" : "Écrire un avis"}
+          </h4>
+          <label className="block">
+            Note sur cinq{" "}
+            <select
+              name="rating"
+              required
+              disabled={scopeBlocked}
+              defaultValue={mine?.rating ?? ""}
+              className="rounded border p-1"
+            >
+              <option value="" disabled>
+                Choisir
+              </option>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            Votre expérience
+            <textarea
+              name="review"
+              defaultValue={mine?.body ?? ""}
+              required
+              disabled={scopeBlocked}
+              maxLength={4000}
+              className="block w-full rounded border p-2"
+            />
+          </label>
+          <Button disabled={actionsDisabled}>Enregistrer mon avis</Button>
+          {mine && (
+            <Button
+              disabled={actionsDisabled}
+              type="button"
+              variant="outline"
+              onClick={() =>
+                void save(() => ownedApi(scopedPath, "DELETE"), noContentReceipt, "Avis retiré")
+              }
+            >
+              Retirer mon avis
+            </Button>
+          )}
+        </form>
       )}
       {paging && (cursors.length > 0 || older) && (
         <nav aria-label="Pages d’avis" className="flex flex-wrap gap-2">

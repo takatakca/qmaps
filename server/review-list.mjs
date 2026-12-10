@@ -24,3 +24,16 @@ export async function listVisibleReviews(db, place, viewer) {
     ORDER BY r.created_at DESC,r.id`, [place, viewer]);
   return result.rows;
 }
+
+export function readOwnReview(db, place, viewer) {
+  // Administrators can see hidden rows via RLS too. The explicit author
+  // predicate narrows this endpoint to exactly one account's review.
+  return db.query(`
+    SELECT b.id AS "placeId", CASE WHEN r.id IS NOT NULL THEN json_build_object(
+      'id', r.id, 'user_id', r.user_id, 'body', r.body, 'rating', r.rating,
+      'status', CASE WHEN r.moderation_status IN ('visible','trusted') THEN 'visible' ELSE r.moderation_status END
+    ) END AS review
+    FROM public.businesses b
+    LEFT JOIN public.reviews r ON r.business_id=b.id AND r.user_id=$2
+    WHERE b.id=$1 AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)`, [place, viewer]);
+}

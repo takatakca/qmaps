@@ -9,7 +9,7 @@ import {
   termsVersion,
 } from "./publishers.mjs";
 import { createServer } from "node:http";
-import { listVisibleReviews } from "./review-list.mjs";
+import { listVisibleReviews, readOwnReview } from "./review-list.mjs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
@@ -53,6 +53,7 @@ const placeRoute = new RegExp(
 );
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
+const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/receipt$", "i");
@@ -175,7 +176,8 @@ async function route(req, res) {
   const photoOperation = moderation?.[2]?.toLowerCase();
   const photoPreview = photoOperation === "preview";
   const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
-  if (photoPreview || ownerPost) res.setHeader("Cache-Control", "private, no-store");
+  const ownReview = method === "GET" && ownReviewRoute.exec(path);
+  if (photoPreview || ownerPost || ownReview) res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
     return reply(res, release.sha === null ? 503 : 200, release);
   const cookieName = "__Host-qmaps_session";
@@ -289,6 +291,15 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  if (ownReview) {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de lecture invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const result = await scoped(viewer, db => readOwnReview(db, ownReview[1], viewer), { readOnly: true });
+    return reply(res, 200, first(result));
+  }
   if (ownerPost) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
@@ -639,6 +650,7 @@ async function route(req, res) {
       roles: roles.rows.map((r) => r.role),
       place_creation_request_available: true,
       claim_history_available: true,
+      own_review_read_available: true,
     });
   }
   if (path === "/v1/places" && method === "GET") {

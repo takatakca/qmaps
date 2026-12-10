@@ -567,6 +567,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     owner={tab === "merchant"}
     viewer={user.id}
     ownerPaging={selected.owner_review_paging_available === true}
+    ownReviewRead={user.own_review_read_available === true}
     readOnly={reviewMode && Boolean(selectedExampleTitle)}
   />;
   return (
