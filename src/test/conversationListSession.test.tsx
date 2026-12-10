@@ -72,6 +72,7 @@ beforeEach(() => {
     const message = account === "client-a" ? fake.messageA : "Message privé B";
     return Response.json(summary(account!, message));
   });
+  vi.stubGlobal("fetch", fake.fetch);
 });
 
 afterEach(async () => {
