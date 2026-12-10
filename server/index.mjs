@@ -981,7 +981,7 @@ async function route(req, res) {
       ? null : next.business_history;
     try {
       const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_history_guarded($1,$2,$3,$4,$5)",
+        "SELECT * FROM public.qmaps_set_owned_place_history_guarded($1::uuid,$2::integer,$3::text,$4::integer,$5::text)",
         [historyRoute[1], next.founding_year, history, expected.founding_year, expected.business_history],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
