@@ -35,7 +35,7 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
     multi: { parking: ["Street", "Private Lot"] },
   };
   const legacy = ["Offers Takeout", "Wheelchair Accessible", "parking::Private Lot", "parking::Street", "wifi::Free"]
-    .sort((a, b) => a.localeCompare(b));
+    .sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   const saved = await save(next, legacy, { attributes: initial.attributes, amenities: initial.amenities });
   assert.equal(saved.id, place.id);
   assert.deepEqual(saved.attributes, next);
