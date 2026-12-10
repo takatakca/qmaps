@@ -52,7 +52,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mockCatalogue(respond: (viewer: string) => ReturnType<typeof get> | Promise<ReturnType<typeof get>>) {
+function mockCatalogue(respond: (viewer: string) => ReturnType<typeof get> | Promise<ReturnType<typeof get>>,
+  menu: ReturnType<typeof get> = get([])) {
   fake.from.mockImplementation((table: string) => {
     const filters = new Map<string, string>();
     let signal: AbortSignal | undefined;
@@ -71,8 +72,11 @@ function mockCatalogue(respond: (viewer: string) => ReturnType<typeof get> | Pro
           return Promise.resolve(respond(viewer)).then(resolve, reject);
         }
         if (table === "profiles") return Promise.resolve(get({ display_name: filters.get("id") })).then(resolve, reject);
-        if (table === "business_menu_items") menuReads.push(filters.get("business_id")!);
-        if (table === "business_events" || table === "business_menu_items") return Promise.resolve(get([])).then(resolve, reject);
+        if (table === "business_menu_items") {
+          menuReads.push(filters.get("business_id")!);
+          return Promise.resolve(menu).then(resolve, reject);
+        }
+        if (table === "business_events") return Promise.resolve(get([])).then(resolve, reject);
         return Promise.reject(new Error("Unexpected fixture table: " + table)).then(resolve, reject);
       },
     };
@@ -152,4 +156,37 @@ describe("merchant home private catalogue reads", () => {
     await vi.waitFor(() => expect(button(fallback)).toBeEnabled());
     expect(button(retry)).toBeUndefined();
   });
+});
+
+
+const completeListing = {
+  ...business(a), phone: "450-555-0100", hours: "9 à 17", photos: ["https://example.invalid/menu.jpg"],
+  amenities: ["Wi-Fi"], payment_methods: ["Visa"], languages: ["Français"], accessibility: ["Rampe"],
+};
+const addMenu = () => [...host.querySelectorAll("button")].find(b => b.textContent?.trim().startsWith("Ajouter : Menu"));
+const draftMenuItem = { id: "dish-a", business_id: completeListing.id, name: "Soupe", is_available: false };
+describe("merchant home public menu completeness", () => {
+  it("does not award completion for a menu containing only a draft", async () => {
+    mockCatalogue(() => get([completeListing]), get([draftMenuItem]));
+    await open(a);
+    await vi.waitFor(() => expect(host).toHaveTextContent("90%"));
+    expect(host).not.toHaveTextContent("Profil 100% complet");
+    expect(addMenu()).toBeEnabled();
+  });
+  it("awards completion for an explicitly available unpriced item from the exact listing", async () => {
+    mockCatalogue(() => get([completeListing]), get([{ ...draftMenuItem, is_available: true, price_cents: null }]));
+    await open(a);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Profil 100% complet"));
+    expect(addMenu()).toBeUndefined();
+  });
+  it.each([get(null, { status: 503 }), get([{ ...draftMenuItem, business_id: "foreign", is_available: true }])])(
+    "does not show an invented completeness score when the menu could not be verified (%j)", async menu => {
+      mockCatalogue(() => get([completeListing]), menu);
+      await open(a);
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier la disponibilité du menu."));
+      expect(host).toHaveTextContent("Progression non confirmée");
+      expect(host).not.toHaveTextContent(/Profil 100% complet|90%/);
+      expect(addMenu()).toBeUndefined();
+      expect(host).toHaveTextContent(completeListing.name);
+    });
 });

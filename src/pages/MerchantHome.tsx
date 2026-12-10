@@ -24,7 +24,7 @@ type Catalogue = { status: "loading" } | { status: "failed" } | { status: "empty
   status: "ready";
   business: Tables<"businesses">;
   displayName: string;
-  menuItems: MenuItem[];
+  menuItems: MenuItem[] | null;
 };
 
 const loadingCatalogue = () => (
@@ -67,12 +67,14 @@ function MerchantHomeCatalogue({ user }: { user: Pick<User, "id" | "email"> }) {
 
         const [profile, menu] = await Promise.allSettled([
           supabase.from("profiles").select("display_name").eq("id", user.id).abortSignal(signal).maybeSingle(),
-          supabase.from("business_menu_items").select("*").eq("business_id", business.id).abortSignal(signal),
+          supabase.from("business_menu_items").select("id,business_id,name,is_available")
+            .eq("business_id", business.id).eq("is_available", true).abortSignal(signal),
         ]);
         if (signal.aborted) return;
         const displayName = profile.status === "fulfilled" && !profile.value.error ? profile.value.data?.display_name : null;
-        const menuItems = menu.status === "fulfilled" && !menu.value.error && Array.isArray(menu.value.data)
-          ? menu.value.data : [];
+        const menuItems = menu.status === "fulfilled" && !menu.value.error && Array.isArray(menu.value.data) &&
+          menu.value.data.every(row => row?.business_id === business.id && typeof row.name === "string" &&
+            typeof row.is_available === "boolean") ? menu.value.data : null;
         setCatalogue({ status: "ready", business,
           displayName: displayName || user.email?.split("@")[0] || "Professionnel", menuItems });
       } catch {
