@@ -8,6 +8,7 @@ const waitlistIntent = "attente";
 const claimIntent = "revendication";
 const claimHistoryTab = "revendications";
 const managementIntent = "gestion";
+const reviewManagementIntent = "gestion-avis";
 
 export const ownedAccountUrl = "/compte";
 export const ownedSignupUrl = ownedAccountUrl + "?mode=inscription";
@@ -51,6 +52,18 @@ export function ownedListingManageUrl(id: string) {
   return ownedAccountUrl + "?" + new URLSearchParams({
     onglet: merchantTab, fiche: id, mode: managementIntent,
   });
+}
+
+export function ownedListingReviewManagementUrl(id: string) {
+  return ownedAccountUrl + "?" + new URLSearchParams({
+    onglet: merchantTab, fiche: id, mode: reviewManagementIntent,
+  });
+}
+
+export function wantsOwnedListingReviewManagement(params: URLSearchParams) {
+  return params.getAll("mode").length === 1 && params.get("mode") === reviewManagementIntent &&
+    params.getAll("onglet").length === 1 && wantsOwnedMerchantTab(params) &&
+    params.getAll("fiche").length === 1;
 }
 
 export function wantsOwnedListingManagement(params: URLSearchParams) {
