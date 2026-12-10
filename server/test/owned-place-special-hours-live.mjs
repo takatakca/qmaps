@@ -40,6 +40,8 @@ export async function verifyOwnedPlaceSpecialHours({ localApi, place, owner, obs
   assert.equal(first.special_hours["2026-12-31"].note, "Réveillon");
   assert.equal(first.special_hours["2027-01-01"].blocks.length, 2);
   assert.deepEqual((await read()).special_hours, first.special_hours);
+  const publicDetail = await request(`/v1/browser/directory/${place.id}`);
+  assert.deepEqual(publicDetail.special_hours, first.special_hours, "L'annuaire public expose les exceptions datées");
 
   await save({ "2026-12-25": closed }, null, 409);
   await request(`${path}?account=${observer.user_id}`, { ...auth, method: "PUT",
