@@ -37,6 +37,7 @@ export type QmapsPlace = {
   owner_review_paging_available?: boolean;
   owner_post_withdrawal_available?: boolean;
   owner_post_edit_available?: boolean;
+  owner_storefront_action_available?: boolean;
   storefront_action?: unknown;
 };
 export async function ownedApi<T>(

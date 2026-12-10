@@ -1,0 +1,169 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
+import { ownedListingManageUrl } from "@/lib/ownedRoutes";
+
+vi.mock("@/components/account/OwnedGallery", () => ({ default: () => null }));
+vi.mock("@/components/account/OwnedReviews", () => ({ default: () => null }));
+const api = "/api/v1/browser/";
+const place = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+const viewer = { id: "e962bb74-d5d0-4d10-bfe3-cc48d86c7782", handle: "gestion-recette", roles: ["owner"] };
+const other = { ...viewer, id: "d962bb74-d5d0-4d10-bfe3-cc48d86c7782" };
+const shop = { id: place, name: "Commerce de recette", city: "Montréal" };
+const id = "4a85bcd4-c2d8-4873-854f-c2c34e09221f";
+const start = { id, title: "Ancien brouillon", body: "Description en cours", linkUrl: "https://example.invalid/old", published: false };
+const fields = { title: "Réserver une visite", body: start.body, linkUrl: "https://example.invalid/new", published: true };
+const saved = { id, ...fields };
+const actionRoute = api + `places/${place}/storefront-action?account=${viewer.id}`;
+const envelope = (action = start, account = viewer.id, placeId = place) => ({ account, placeId, action });
+const failed = (status: number, error: string) => Response.json({ error }, { status });
+const panel = () => host.querySelector('[aria-label="Bouton d’action"]');
+const button = (label: string) => [...(panel()?.querySelectorAll("button") ?? [])].find(x => x.textContent === label);
+let host: HTMLDivElement;
+let root: Root;
+let cache: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => { act(callback); });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  host.remove();
+  notifyManager.setNotifyFunction(callback => { callback(); });
+  vi.unstubAllGlobals();
+});
+
+async function mount(handler: (req: RequestInit) => Response | Promise<Response>, options?: {
+  capable?: boolean; user?: () => typeof viewer; present?: boolean; path?: string;
+}) {
+  const fetcher = vi.fn(async (url: string, req: RequestInit) => {
+    if (url === api + "me") return Response.json(options?.user?.() ?? viewer);
+    if (url === api + "me/places?account=" + viewer.id)
+      return Response.json(options?.present === false ? [] : [{ ...shop, owner_storefront_action_available: options?.capable !== false }]);
+    if (url === actionRoute) return handler(req);
+    if (url.startsWith(api + "me/publication-terms?")) return Response.json({ version: "test", accepted: true });
+    if (url.startsWith(api + `places/${place}/posts`)) return Response.json([]);
+    return failed(404, "Introuvable");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  await act(async () => root.render(<QueryClientProvider client={cache}>
+    <MemoryRouter initialEntries={[options?.path ?? ownedListingManageUrl(place)]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <OwnedWorkspace />
+    </MemoryRouter>
+  </QueryClientProvider>));
+  return () => fetcher.mock.calls.filter(([url]) => url === actionRoute).map(([, req]) => req.method);
+}
+async function click(label: string) {
+  await vi.waitFor(() => expect(button(label)).toBeEnabled());
+  await act(async () => button(label)!.click());
+}
+async function edit(label: string, value: string) {
+  const field = [...(panel()?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea") ?? [])]
+    .find(element => [...(element.labels ?? [])].some(l => l.textContent?.trim() === label));
+  expect(field).toBeDefined();
+  const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, value);
+    field!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function prepare() {
+  await vi.waitFor(() => expect(panel()).toHaveTextContent("Texte du bouton"));
+  await edit("Texte du bouton", fields.title);
+  await edit("Destination HTTPS", fields.linkUrl);
+  await act(async () => panel()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  await click("Vérifier le bouton");
+}
+
+describe("storefront button in the verified independent merchant workspace", () => {
+  it.each(["direct", "lost"])('confirms a new state only after one confirmed exact PUT (%s)', async mode => {
+    let wrote = false;
+    const reads = await mount(req => {
+      if (req.method === "GET") return Response.json(envelope(wrote ? saved : start));
+      expect(JSON.parse(String(req.body))).toEqual({ expected: start, fields, confirmed: true });
+      wrote = true;
+      return mode === "lost" ? failed(408, "Réponse indisponible") : Response.json(envelope(saved));
+    });
+    await prepare();
+    expect(panel()).toHaveTextContent(fields.linkUrl);
+    expect(reads()).toEqual(["GET"]);
+    await click("Confirmer l’enregistrement");
+    expect(panel()).toHaveTextContent(mode === "direct" ? "Bouton d’action enregistré." : "Le bouton actuel correspond à votre choix.");
+    expect(reads()).toEqual(mode === "direct" ? ["GET", "PUT"] : ["GET", "PUT", "GET"]);
+  });
+  it("does not load the editor without the capability for this exact managed listing", async () => {
+    const reads = await mount(() => Response.json(envelope()), { capable: false });
+    await vi.waitFor(() => expect(host).toHaveTextContent(shop.name));
+    expect(panel()).toBeNull();
+    expect(reads()).toEqual([]);
+  });
+  it("requires a safe HTTPS destination before showing the confirmation", async () => {
+    const reads = await mount(() => Response.json(envelope()));
+    await vi.waitFor(() => expect(panel()).toHaveTextContent("Texte du bouton"));
+    await edit("Destination HTTPS", "http://example.invalid/pas-securise");
+    expect(button("Vérifier le bouton")).toBeDisabled();
+    expect(button("Confirmer l’enregistrement")).toBeUndefined();
+    expect(reads()).toEqual(["GET"]);
+  });
+  it("keeps a wrong-account receipt unconfirmed until an explicit matching reread without replay", async () => {
+    let wrote = false;
+    let correct = false;
+    const reads = await mount(req => {
+      if (req.method === "GET") return Response.json(envelope(wrote ? saved : start, wrote && !correct ? other.id : viewer.id));
+      wrote = true;
+      return Response.json(envelope(saved, other.id));
+    });
+    await prepare();
+    await click("Confirmer l’enregistrement");
+    expect(panel()).toHaveTextContent("L’enregistrement n’a pas été confirmé.");
+    expect(panel()).not.toHaveTextContent("Bouton d’action enregistré.");
+    expect(button("Confirmer l’enregistrement")).toBeUndefined();
+    correct = true;
+    await click("Relire le bouton");
+    expect(panel()).toHaveTextContent("Le bouton actuel correspond à votre choix.");
+    expect(reads()).toEqual(["GET", "PUT", "GET", "GET"]);
+  });
+  it("shows a concurrent revision and keeps the draft out of the write path until explicitly accepted", async () => {
+    let conflict = false;
+    const reads = await mount(req => {
+      if (req.method === "GET") return Response.json(envelope(conflict ? { ...start, title: "Choix plus récent" } : start));
+      conflict = true;
+      return failed(409, "Le bouton d’action a changé depuis sa lecture");
+    });
+    await prepare();
+    await click("Confirmer l’enregistrement");
+    expect(panel()).toHaveTextContent("Choix plus récent");
+    expect(button("Vérifier le bouton")).toBeDisabled();
+    await click("Revoir mon brouillon");
+    expect(panel()?.querySelector('[name="storefront-title"]')).toHaveValue(fields.title);
+    expect(reads()).toEqual(["GET", "PUT", "GET"]);
+  });
+  it("requires the same session for recovery and never relaunches the PUT", async () => {
+    let wrote = false;
+    let actual = viewer;
+    const reads = await mount(req => {
+      if (req.method === "GET") return Response.json(envelope(wrote ? saved : start));
+      wrote = true;
+      return failed(409, "Session modifiée");
+    }, { user: () => actual });
+    await prepare();
+    await click("Confirmer l’enregistrement");
+    expect(panel()).not.toHaveTextContent(start.title);
+    actual = other;
+    await click("Vérifier ma connexion");
+    expect(reads()).toEqual(["GET", "PUT"]);
+    expect(panel()).not.toHaveTextContent(fields.title);
+    actual = viewer;
+    await click("Vérifier ma connexion");
+    expect(panel()).toHaveTextContent("Le bouton actuel correspond à votre choix.");
+    expect(reads()).toEqual(["GET", "PUT", "GET"]);
+  });
+});

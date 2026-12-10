@@ -327,6 +327,12 @@ check_schema_grant 'the owner post content read EXECUTE grant' \
 check_schema_grant 'the guarded owner post edit EXECUTE grant' \
   'revoke execute on function public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text) from authenticated' \
   'grant execute on function public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text) to authenticated'
+check_schema_grant 'the owner storefront action read EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_storefront_action(uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_storefront_action(uuid) to authenticated'
+check_schema_grant 'the guarded owner storefront action write EXECUTE grant' \
+  'revoke execute on function public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean) from authenticated' \
+  'grant execute on function public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean) to authenticated'
 check_schema_grant 'the owner transfer queue EXECUTE grant' \
   'revoke execute on function public.qmaps_pending_owner_transfers() from authenticated' \
   'grant execute on function public.qmaps_pending_owner_transfers() to authenticated'
