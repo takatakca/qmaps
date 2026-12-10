@@ -49,13 +49,13 @@ describe("Phase 2 — merchant navigation consistency", () => {
     expect(NAV.includes('"/merchant/menu"')).toBe(false);
   });
 
-  it("bottom nav uses ProtectedMerchantRoute guard for every tab", () => {
-    for (const path of REQUIRED_TABS) {
-      const re = new RegExp(
-        `path=["']${path}["'][^>]*element=\\{<ProtectedMerchantRoute>`,
-      );
-      expect(re.test(APP), `${path} must be guarded by ProtectedMerchantRoute`)
-        .toBe(true);
+  it("keeps existing merchant guards and routes merchant notifications through the QMAPS session", () => {
+    for (const path of REQUIRED_TABS.filter(path => path !== "/merchant/notifications")) {
+      const re = new RegExp(`path=["']\${path}["'][^>]*element=\\\\{<ProtectedMerchantRoute>`);
+      expect(re.test(APP), path + " must retain its existing merchant guard").toBe(true);
     }
+    const notificationsRoute = APP.split("\\n").find(line => line.includes('path="/merchant/notifications"'));
+    expect(notificationsRoute).toContain("element={<MerchantNotifications />}");
+    expect(notificationsRoute).not.toContain("ProtectedMerchantRoute");
   });
 });
