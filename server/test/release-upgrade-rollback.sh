@@ -339,6 +339,15 @@ check_schema_grant 'the owner operating-status read EXECUTE grant' \
 check_schema_grant 'the guarded owner operating-status write EXECUTE grant' \
   'revoke execute on function public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean) from authenticated' \
   'grant execute on function public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean) to authenticated'
+check_schema_grant 'the owner menu list EXECUTE grant' \
+  'revoke execute on function public.qmaps_list_owned_menu(uuid,integer,uuid) from authenticated' \
+  'grant execute on function public.qmaps_list_owned_menu(uuid,integer,uuid) to authenticated'
+check_schema_grant 'the exact owner menu availability read EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_menu_availability(uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_menu_availability(uuid,uuid) to authenticated'
+check_schema_grant 'the guarded owner menu availability write EXECUTE grant' \
+  'revoke execute on function public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text) from authenticated' \
+  'grant execute on function public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text) to authenticated'
 check_schema_grant 'the owner transfer queue EXECUTE grant' \
   'revoke execute on function public.qmaps_pending_owner_transfers() from authenticated' \
   'grant execute on function public.qmaps_pending_owner_transfers() to authenticated'

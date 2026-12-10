@@ -26,6 +26,7 @@ import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
 import { canonicalSpecialHours } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
 import { storefrontActionUpdate } from "./storefront-action.mjs";
+import { encodeOwnerMenuCursor, ownerMenuAvailabilityFields, ownerMenuCursor } from "./owner-menu.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
@@ -58,6 +59,16 @@ const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$"
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
+const ownerMenuRoute = /^\/v1\/places\/([^/]+)\/owner-menu(?:\/([^/]+))?$/i;
+const ownerMenuReady = `
+  NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_list_owned_menu(uuid,integer,uuid)'),
+      ('public.qmaps_read_owned_menu_availability(uuid,uuid)'),
+      ('public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
 const ownerOperatingStatusRoute = /^\/v1\/places\/([^/]+)\/operating-status$/i;
 const ownerOperatingStatusReady = `
   NOT EXISTS (
@@ -316,6 +327,7 @@ async function route(req, res) {
   const photoPreview = photoOperation === "preview";
   const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
   const ownerPostContent = ownerPostContentRoute.exec(path);
+  const ownerMenu = ownerMenuRoute.exec(path);
   const ownerOperatingStatus = ownerOperatingStatusRoute.exec(path);
   const ownerStorefrontAction = ownerStorefrontActionRoute.exec(path);
   const ownerTransfer = ownerTransferRoute.exec(path);
@@ -326,7 +338,7 @@ async function route(req, res) {
   const consoleClaim = consoleClaimRoute.exec(path);
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
   const place = placeRoute.exec(path);
-  if (photoPreview || ownerPost || ownerPostContent || ownerOperatingStatus || ownerStorefrontAction || ownerTransfer || ownReview ||
+  if (photoPreview || ownerPost || ownerPostContent || ownerMenu || ownerOperatingStatus || ownerStorefrontAction || ownerTransfer || ownReview ||
       (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory ||
       place?.[2]?.toLowerCase() === "menu")
     res.setHeader("Cache-Control", "private, no-store");
@@ -370,6 +382,7 @@ async function route(req, res) {
         AND has_table_privilege(receipt, 'SELECT')
         AND has_table_privilege(receipt, 'INSERT')
         AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
+        AND (${ownerMenuReady})
         AND (${ownerOperatingStatusReady})
         AND (${ownerStorefrontActionReady})
         AND (${ownerTransferReady})
@@ -456,6 +469,38 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  if (ownerMenu && (method === "GET" || (method === "PUT" && ownerMenu[2]))) {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de gestion invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const [, place, item] = ownerMenu;
+    if (![place, ...(item ? [item] : [])].every(value => value.length === 36 && uuidValue.test(value)))
+      throw new ApiError(404, "Introuvable");
+    const cursor = item ? null : ownerMenuCursor(url.searchParams);
+    const change = method === "PUT" ? ownerMenuAvailabilityFields(await body(req)) : null;
+    try {
+      const result = await scoped(viewer, async db => {
+        const { rows: [{ available }] } = await db.query(`SELECT (${ownerMenuReady}) AS available`);
+        if (!available) throw new ApiError(404, "Introuvable");
+        if (cursor) return db.query("SELECT * FROM public.qmaps_list_owned_menu($1,$2,$3)", [place, ...cursor]);
+        if (!change) return db.query("SELECT * FROM public.qmaps_read_owned_menu_availability($1,$2)", [place, item]);
+        return db.query("SELECT * FROM public.qmaps_set_owned_menu_availability($1,$2,$3,$4,$5,true,$6)",
+          [place, item, ...change, termsVersion]);
+      }, { readOnly: method === "GET" });
+      const { nextSortOrder, nextItemId, ...row } = first(result);
+      return reply(res, 200, cursor
+        ? { ...row, nextCursor: nextItemId ? encodeOwnerMenuCursor(nextSortOrder, nextItemId) : null }
+        : row);
+    } catch (error) {
+      if (error?.code === "P4090") throw new ApiError(409, "La disponibilité de cet article a changé depuis sa lecture");
+      if (error?.code === "P4031") throw new ApiError(403, "Publication suspendue");
+      if (error?.code === "P4032") throw new ApiError(403, "Acceptez les conditions de publication dans votre compte QMAPS.");
+      if (error?.code === "P4001") throw new ApiError(400, "Le nom de cet article ne peut pas être publié.");
+      throw error;
+    }
+  }
   if (ownerOperatingStatus && (method === "GET" || method === "PUT")) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
@@ -1092,7 +1137,9 @@ async function route(req, res) {
                 (is_active AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
                   AND (${ownerStorefrontActionReady})) AS owner_storefront_action_available,
                 (is_active IS TRUE AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
-                  AND (${ownerOperatingStatusReady})) AS owner_operating_status_available
+                  AND (${ownerOperatingStatusReady})) AS owner_operating_status_available,
+                (is_active IS TRUE AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
+                  AND (${ownerMenuReady})) AS owner_menu_availability_available
               FROM public.businesses b WHERE owner_user_id=$1 ORDER BY name`,
             [id],
           ),

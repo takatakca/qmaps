@@ -38,6 +38,7 @@ export type QmapsPlace = {
   owner_post_withdrawal_available?: boolean;
   owner_post_edit_available?: boolean;
   owner_storefront_action_available?: boolean;
+  owner_menu_availability_available?: boolean;
   owner_operating_status_available?: boolean;
   operating_status?: unknown;
   storefront_action?: unknown;
