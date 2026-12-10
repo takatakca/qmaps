@@ -6,6 +6,7 @@ import Seo from "@/components/Seo";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
+import PublicListingHours from "@/components/business/PublicListingHours";
 import PublicPlacePosts from "@/components/business/PublicPlacePosts";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
@@ -165,6 +166,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <p>Vous représentez ce commerce? L’équipe QMAPS devra vérifier votre demande avant de vous donner accès à la fiche.</p>
       <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
     </section>}
+    {isMatchingRealPlace && <PublicListingHours weekly={place.hours_json} special={place.special_hours} />}
     {history && <section className="space-y-2" aria-label="Histoire du commerce">
       <h2 className="text-lg font-semibold">Histoire du commerce</h2>
       {history.foundingYear !== null && <p>Fondé en {history.foundingYear}</p>}

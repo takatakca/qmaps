@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-public-listing-hours | 138 tests ciblés et Chromium verts | montrer sur la fiche publique les horaires saisis par le commerçant, sans requête supplémentaire ni état ouvert déduit | confirmer en CI et distinguer l’affichage testé en recette des valeurs réellement retournées en production
+
 2026-12-10 | Codex | codex/qmaps-exact-claim-receipt → PR #332 | 154 tests ciblés, PostgreSQL jetable et Chromium verts | retrouver le reçu de la demande exacte quand la réponse à l’envoi se perd, sans second envoi ni divulgation des coordonnées | confirmer en CI et distinguer le SHA Web servi de l’API requise par la migration 031
 
 2026-12-10 | Codex | codex/qmaps-owner-review-pages | 157 tests ciblés, PostgreSQL jetable et Chromium verts | permettre au propriétaire de parcourir les avis plus anciens et de relire la réponse exacte, sans renvoi | confirmer en CI puis vérifier le Web séparément de l’API et conserver le parcours existant si l’API ne signale pas la pagination

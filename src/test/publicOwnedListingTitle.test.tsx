@@ -28,6 +28,8 @@ const postsHeading = () => [...host.querySelectorAll("h2")]
   .find(heading => heading.textContent === "Actualités du commerce");
 const historySection = () => host.querySelector('section[aria-label="Histoire du commerce"]');
 const contactSection = () => host.querySelector('section[aria-label="Coordonnées du commerce"]');
+const weeklyHoursSection = () => host.querySelector('section[aria-label="Horaires habituels"]');
+const specialHoursSection = () => host.querySelector('section[aria-label="Heures spéciales"]');
 const firstPostId = "ad427a44-0e91-4eb3-ae68-017b7380b7e5";
 const secondPostId = "d6abc6c3-cbba-4a69-9dd0-194f52552068";
 
@@ -40,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   cache.clear();
   host.remove();
   vi.unstubAllGlobals();
@@ -165,6 +168,60 @@ describe("public QMAPS detail", () => {
     expect(host.querySelector('a[href^="tel:"], a[href="https://shop.example.invalid/"]')).toBeNull();
   });
 
+  it("shows the exact listing’s weekly hours and sorted Québec civil-date exceptions without another request", async () => {
+    // It is still January 1 in Québec even though the UTC date is January 2.
+    vi.setSystemTime(new Date("2027-01-02T02:00:00Z"));
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const closed = { closed: true, blocks: [] };
+    const overnight = { closed: false, blocks: [{ open: "18:00", close: "03:00" }] };
+    const split = { closed: false, blocks: [{ open: "10:00", close: "12:00" }, { open: "13:00", close: "17:00" }] };
+    const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Commerce de recette", city: "Montréal", is_open: true,
+        hours_json: { friday: overnight, monday: { ...split, note: "Note hebdomadaire non affichée" },
+          tuesday: closed, thursday: { closed: false, blocks: [] } },
+        special_hours: {
+          "2027-01-03": split, "2026-12-31": closed, "2027-02-30": closed,
+          "2027-01-02": { ...overnight, note: "Note datée non affichée" }, "2027-01-01": closed,
+        },
+      }));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+
+    expect([...weeklyHoursSection()?.querySelectorAll("dt") ?? []].map(day => day.textContent)).toEqual(["Lundi", "Mardi", "Vendredi"]);
+    expect([...weeklyHoursSection()!.querySelectorAll("dd")].map(day => day.textContent)).toEqual([
+      "10:00 – 12:00, 13:00 – 17:00", "Fermé", "18:00 – 03:00 (lendemain)",
+    ]);
+    expect([...specialHoursSection()!.querySelectorAll("time")].map(date => [date.dateTime, date.textContent])).toEqual([
+      ["2027-01-01", "1 janvier 2027"], ["2027-01-02", "2 janvier 2027"], ["2027-01-03", "3 janvier 2027"],
+    ]);
+    expect([...specialHoursSection()!.querySelectorAll("dd")].map(day => day.textContent)).toEqual([
+      "Fermé", "18:00 – 03:00 (lendemain)", "10:00 – 12:00, 13:00 – 17:00",
+    ]);
+    expect(host).not.toHaveTextContent(/ouvert maintenant|fermé maintenant|Note hebdomadaire non affichée|Note datée non affichée/i);
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[placePath(id), "GET"], [postsPath(id), "GET"]]);
+  });
+
+  it.each([
+    ["usual hours alone", { monday: { closed: true, blocks: [] } }, undefined, true, false],
+    ["a date alone", undefined, { "2027-01-01": { closed: true, blocks: [] } }, false, true],
+    ["older API fields", undefined, undefined, false, false],
+    ["cleared fields", null, null, false, false],
+    ["unexpected array fields", [], [], false, false],
+    ["malformed times or closure flags", { monday: { closed: false, blocks: [{ open: "09:00", close: "09:00" }] } },
+      { "2027-01-01": { closed: "true", blocks: [] } }, false, false],
+  ] as const)("keeps the listing readable with %s", async (_label, hours_json, special_hours, weekly, special) => {
+    vi.setSystemTime(new Date("2027-01-01T12:00:00Z"));
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Commerce de recette", city: "Montréal", hours_json, special_hours, is_open: false })));
+    await showPlace(id);
+
+    expect(host.querySelector("h1")).toHaveTextContent("Commerce de recette");
+    expect(Boolean(weeklyHoursSection())).toBe(weekly);
+    expect(Boolean(specialHoursSection())).toBe(special);
+    expect(host).not.toHaveTextContent(/ouvert maintenant|fermé maintenant/i);
+  });
+
   it("shows the matching public history as plain text with its founding year and no private fields", async () => {
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
     const opening = 'Notre histoire\n<b data-preview="history">Depuis Montréal</b> ';
@@ -214,14 +271,16 @@ describe("public QMAPS detail", () => {
   it.each([
     ["a different listing", 200, "e01de00e-6de9-5663-b09b-18284e356a83"],
     ["a private or missing listing", 404, "1944a6d1-a00d-49b9-84b0-c480074e3f26"],
-  ] as const)("does not display history for %s", async (_label, status, returnedId) => {
+    ] as const)("does not display history or hours for %s", async (_label, status, returnedId) => {
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
     vi.stubGlobal("fetch", vi.fn(async (url: string) => url === postsPath(id)
       ? Response.json([]) : Response.json({ id: returnedId, name: "Autre commerce", city: "Montréal",
-        founding_year: 1985, business_history: "Historique hors périmètre" }, { status })));
+        founding_year: 1985, business_history: "Historique hors périmètre",
+        hours_json: { monday: { closed: true, blocks: [] } } }, { status })));
     await showPlace(id);
 
     expect(historySection()).toBeNull();
+    expect(weeklyHoursSection()).toBeNull();
     expect(host).not.toHaveTextContent("Historique hors périmètre");
   });
 
@@ -231,7 +290,8 @@ describe("public QMAPS detail", () => {
       ? [{ id: firstPostId, title: "Actualité de démonstration", body: "Ce texte ne doit pas apparaître." }]
       : { id, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true,
         latitude: 45.4705921, longitude: -73.6353129, founding_year: 1985, business_history: "Récit de démonstration",
-        phone: "514-555-0123", website: "https://shop.example.invalid/" }));
+        phone: "514-555-0123", website: "https://shop.example.invalid/",
+        hours_json: { monday: { closed: true, blocks: [] } } }));
     vi.stubGlobal("fetch", fetchPlace);
     await showPlace(id);
 
@@ -246,6 +306,7 @@ describe("public QMAPS detail", () => {
     expect(host).not.toHaveTextContent("Actualité de démonstration");
     expect(historySection()).toBeNull();
     expect(contactSection()).toBeNull();
+    expect(weeklyHoursSection()).toBeNull();
     expect(fetchPlace).toHaveBeenCalledExactlyOnceWith(placePath(id), expect.objectContaining({ method: "GET" }));
   });
 
@@ -382,7 +443,8 @@ describe("public QMAPS detail", () => {
       if (url === postsPath(id)) {
         return Response.json([{ id: firstPostId, title: "Nouvelle du commerce", body: "Horaire spécial." }]);
       }
-      return Response.json({ id, name: "Mon Commerce", city: "Montréal" });
+      return Response.json({ id, name: "Mon Commerce", city: "Montréal",
+        hours_json: { monday: { closed: false, blocks: [{ open: "09:00", close: "17:00" }] } } });
     });
     vi.stubGlobal("fetch", request);
     await showPlace(id);
@@ -395,6 +457,7 @@ describe("public QMAPS detail", () => {
     ]);
     expect(postsHeading()).toBeDefined();
     expect(host).toHaveTextContent("Nouvelle du commerce");
+    expect(weeklyHoursSection()).toHaveTextContent("09:00 – 17:00");
     expect(host.querySelector("[data-gallery-credentials=omit]")).not.toBeNull();
     expect(host.querySelector("[data-reviews-credentials=omit]")).not.toBeNull();
   });
