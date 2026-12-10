@@ -26,7 +26,8 @@ export const useConversations = () => {
     request.current = controller;
     const signal = controller.signal;
     const current = () => !signal.aborted && request.current === controller && activeAccountId.current === accountId;
-    setResult({ accountId, status: "loading", conversations: [] });
+    setResult(current => current?.accountId === accountId && current.status === "ready"
+      ? current : { accountId, status: "loading", conversations: [] });
     try {
       const rows = await ownedApi<ConversationSummary[]>(
         "me/conversations?" + accountQuery(accountId), "GET", undefined, signal,
@@ -58,9 +59,11 @@ export const useConversations = () => {
   useEffect(() => {
     const update = () => { void refresh(); };
     void refresh();
+    const interval = window.setInterval(update, 30_000);
     window.addEventListener("focus", update);
     window.addEventListener("qmaps:messages-updated", update);
     return () => {
+      window.clearInterval(interval);
       window.removeEventListener("focus", update);
       window.removeEventListener("qmaps:messages-updated", update);
       request.current?.abort();
