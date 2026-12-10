@@ -173,10 +173,13 @@ export async function handleMessagingRoute({ req, res, url, path, method, id, po
     const viewer = requireUser(id, ApiError);
     requireBoundAccount(url.searchParams, viewer, ApiError);
     const [, conversationId, messageId] = ownConversationMessageReceipt;
-    const result = await scoped(viewer, db => db.query(query([
-      "SELECT id,conversation_id,sender_id,body,is_read,created_at FROM public.messages",
-      "WHERE id=$1 AND conversation_id=$2 AND sender_id=$3 LIMIT 2",
-    ]), [messageId,conversationId,viewer]), { readOnly: true });
+    const result = await scoped(viewer, async db => {
+      await ensureReady(db, ApiError);
+      return db.query(query([
+        "SELECT id,conversation_id,sender_id,body,is_read,created_at FROM public.messages",
+        "WHERE id=$1 AND conversation_id=$2 AND sender_id=$3 LIMIT 2",
+      ]), [messageId,conversationId,viewer]);
+    }, { readOnly: true });
     if (result.rowCount !== 1) throw new ApiError(404, "Reçu de message introuvable");
     reply(res, 200, result.rows[0]);
     return true;
@@ -187,6 +190,7 @@ export async function handleMessagingRoute({ req, res, url, path, method, id, po
     requireBoundAccount(url.searchParams, viewer, ApiError);
     const conversationId = ownConversationRead[1];
     const result = await scoped(viewer, async db => {
+      await ensureReady(db, ApiError);
       const member = await db.query(
         "SELECT 1 FROM public.conversation_participants WHERE conversation_id=$1 AND user_id=$2",
         [conversationId,viewer],
@@ -233,6 +237,7 @@ export async function handleMessagingRoute({ req, res, url, path, method, id, po
     requireBoundAccount(url.searchParams, viewer, ApiError);
     const notificationId = ownNotificationRead[1];
     const result = await scoped(viewer, async db => {
+      await ensureReady(db, ApiError);
       const changed = await db.query(
         "UPDATE public.notifications SET is_read=true WHERE id=$1 AND user_id=$2 AND is_read=false RETURNING id,is_read",
         [notificationId,viewer],
