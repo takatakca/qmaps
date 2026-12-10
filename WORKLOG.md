@@ -1,4 +1,4 @@
-2026-12-10 | Codex | codex/qmaps-public-listing-amenities | 219 tests Web ciblés et Chromium verts | afficher sur la fiche publique indépendante les commodités positives confirmées de la fiche exacte | vérifier le Web servi et distinguer l’affichage de recette des valeurs effectivement présentes en ligne
+2026-12-10 | Codex | codex/qmaps-public-listing-amenities | 242 tests Web ciblés et Chromium verts | afficher sur la fiche publique indépendante les commodités positives confirmées de la fiche exacte | vérifier le Web servi et distinguer l’affichage de recette des valeurs effectivement présentes en ligne
 
 2026-12-10 | Codex | codex/qmaps-account-publisher-blocks | 178 tests Web ciblés, Node/PostgreSQL jetable et Chromium verts | gérer les éditeurs bloqués du compte Web indépendant avec confirmation et reçu exact, sans renvoyer de déblocage incertain | vérifier le nouveau parcours en recette et séparer SHA Web et disponibilité API en production
 
