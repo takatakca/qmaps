@@ -5,6 +5,7 @@ const scopes = {
   full: ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"],
   client: ["CLIENT", "OBSERVER"],
   merchant: ["MERCHANT"],
+  "owner-editor": ["MERCHANT"],
   "approved-claim": ["MERCHANT"],
   admin: ["ADMIN"],
   "admin-approval": ["ADMIN"],
@@ -13,7 +14,8 @@ const preferences = "/me/directory-preferences";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const isUuid = value => typeof value === "string" && value.length === 36 && uuid.test(value);
-const isCity = value => value === null || typeof value === "string";
+const isNullableText = value => value === null || typeof value === "string";
+const isCity = isNullableText;
 const isPreference = row => isUuid(row?.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
   Array.isArray(row.category_ids) && row.category_ids.every(isUuid);
 const isBookmark = row => isUuid(row?.id) && typeof row.name === "string" && isCity(row.city);
@@ -21,6 +23,38 @@ const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
   typeof row.placeName === "string" && row.placeName.trim().length > 0 &&
   typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)) &&
   typeof row.approvalAvailable === "boolean";
+const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const exactFields = (row, fields) => isRecord(row) && Object.keys(row).length === fields.length &&
+  fields.every(field => Object.hasOwn(row, field));
+const isTextList = value => Array.isArray(value) && value.every(item => typeof item === "string");
+const isNullableNumber = value => value === null || Number.isFinite(value);
+const isNullableRecord = value => value === null || isRecord(value);
+const isProfile = (row, placeId) => row?.id === placeId &&
+  typeof row.name === "string" && row.name.trim().length > 0 && isNullableText(row.description);
+const amenityGroups = ["boolean", "single", "multi"];
+const hasAmenityGroups = value => exactFields(value, amenityGroups) && amenityGroups.every(group => isRecord(value[group]));
+const ownerSections = [
+  ["profile", ["name", "description"], (row, placeId) => isProfile(row, placeId)],
+  ["contact", ["phone", "website"], row => isNullableText(row.phone) && isNullableText(row.website)],
+  ["address", ["address", "city", "region", "postal_code", "latitude", "longitude"], row =>
+    [row.address, row.city, row.region, row.postal_code].every(isNullableText) &&
+    [row.latitude, row.longitude].every(isNullableNumber)],
+  ["categories", ["category_ids", "catalogue"], row =>
+    Array.isArray(row.category_ids) && row.category_ids.every(isUuid) && Array.isArray(row.catalogue) &&
+    row.catalogue.every(category => exactFields(category, ["id", "slug", "name", "icon"]) && isUuid(category.id) &&
+      typeof category.slug === "string" && typeof category.name === "string" && isNullableText(category.icon))],
+  ["hours", ["hours_json", "hours"], row => isNullableRecord(row.hours_json) && isNullableText(row.hours)],
+  ["special-hours", ["special_hours"], row => isNullableRecord(row.special_hours)],
+  ["history", ["founding_year", "business_history"], row =>
+    (row.founding_year === null || Number.isInteger(row.founding_year)) && isNullableText(row.business_history)],
+  ["amenities", ["attributes", "expected"], row =>
+    hasAmenityGroups(row.expected) && hasAmenityGroups(row.attributes) &&
+    Object.values(row.attributes.boolean).every(value => typeof value === "boolean") &&
+    Object.values(row.attributes.single).every(value => typeof value === "string") &&
+    Object.values(row.attributes.multi).every(isTextList)],
+  ["attributes", ["payment_methods", "languages", "accessibility"], row =>
+    [row.payment_methods, row.languages, row.accessibility].every(isTextList)],
+];
 
 function must(condition, message) {
   if (!condition) throw new Error(message);
@@ -29,8 +63,8 @@ function must(condition, message) {
 export function readLiveQaScope(args) {
   const flag = args[1];
   must(args.length === 2 && args[0] === "--live-qa" &&
-    ["--client-only", "--merchant-only", "--admin-only", "--approved-claim-only", "--admin-approval-only"].includes(flag),
-    "En production, choisir --live-qa avec --client-only, --merchant-only, --approved-claim-only, --admin-only ou --admin-approval-only. Le parcours avec écritures est réservé à la CI isolée.");
+    ["--client-only", "--merchant-only", "--owner-editor-only", "--admin-only", "--approved-claim-only", "--admin-approval-only"].includes(flag),
+    "En production, choisir --live-qa avec --client-only, --merchant-only, --owner-editor-only, --approved-claim-only, --admin-only ou --admin-approval-only. Le parcours avec écritures est réservé à la CI isolée.");
   return flag.slice(2, -5);
 }
 
@@ -71,7 +105,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     must(scope === "full" || method === "GET" ||
       (method === "POST" && ["/accounts/login", "/accounts/logout"].includes(path)),
       "Une vérification en ligne ne peut pas modifier les données de recette.");
-    const safePath = path.split("?", 1)[0].replace(/^\/console\/claims\/[^/]+$/, "/console/claims/{id}");
+    const safePath = path.split("?", 1)[0]
+      .replace(/^\/console\/claims\/[^/]+$/, "/console/claims/{id}")
+      .replace(/^\/places\/[^/]+(?=\/|$)/, "/places/{id}");
     const label = `${origin} ${method} ${safePath}`;
     const headers = { Accept: "application/json" };
     if (method !== "GET") headers.Origin = origin;
@@ -144,19 +180,26 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       must(new Set(roles.map(role => current[role].id)).size === roles.length,
         `${origin} — comptes de recette non distincts.`);
       if (merchant) {
-        must((await list(merchant, "/me/places")).some(item => item?.id === placeId),
+        const query = new URLSearchParams({ account: merchant.id });
+        const mine = scope === "owner-editor" ? "/me/places?" + query : "/me/places";
+        must((await list(merchant, mine)).some(item => item?.id === placeId),
           `${origin} — le commerçant de test ne possède pas la fiche configurée.`);
         const scopedProfile = account => `/places/${placeId}/profile?` + new URLSearchParams({ account });
-        const profile = await get(merchant, scopedProfile(merchant.id));
-        must(profile?.id === placeId && typeof profile.name === "string" && profile.name.trim().length > 0 &&
-          (profile.description === null || typeof profile.description === "string"),
-          `${origin} — le profil exact de la fiche de recette n’a pas été confirmé.`);
+        if (scope === "owner-editor") {
+          for (const [section, fields, matches] of ownerSections) {
+            const row = await get(merchant, `/places/${placeId}/${section}?` + query);
+            must(exactFields(row, ["id", ...fields]) && row.id === placeId && matches(row, placeId),
+              `${origin} — lecture exacte non confirmée pour la section ${section}.`);
+          }
+        } else {
+          const profile = await get(merchant, scopedProfile(merchant.id));
+          must(isProfile(profile, placeId), `${origin} — le profil exact de la fiche de recette n’a pas été confirmé.`);
+        }
         const unrelated = "00000000-0000-4000-8000-000000000001";
         const otherAccount = merchant.id === unrelated ? "00000000-0000-4000-8000-000000000002" : unrelated;
         const refusal = await get(merchant, scopedProfile(otherAccount), 409);
         must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
         if (scope === "approved-claim") {
-          const query = new URLSearchParams({ account: merchant.id });
           const claim = await get(merchant, `/places/${placeId}/claim?` + query);
           must(claim?.status === "approved" && claim.managementAvailable === true,
             `${origin} — revendication approuvée et droit de gestion actuel non confirmés.`);
@@ -198,6 +241,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       const result = scope === "admin-approval" ? "reçu exact relu, approbation de cet administrateur et attribution actuelle confirmées" :
         scope === "admin" ? "console et file de revendications lisibles, aucune décision envoyée" :
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
+        scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
         scope === "client" ? "deux comptes clients, préférences et favoris lisibles, console refusée, aucune écriture métier" :
         "sessions, fiche du commerçant et accès console";

@@ -176,16 +176,23 @@ await verifyAuthenticatedRouting(fixture, localTransport, log);
 assert.equal(closed, roles.length * origins.size, "Toutes les sessions de recette doivent être révoquées.");
 console.log("Recette locale navigateur : quatre rôles, préférences isolées et douze sessions révoquées.");
 
-const previouslyClosed = closed;
-await verifyAuthenticatedRouting(fixture, (address, options) => {
+function readOnlyTransport(address, options) {
   const path = new URL(address).pathname;
   assert.ok(options.method === "GET" || (options.method === "POST" &&
     [browserPath + "accounts/login", browserPath + "accounts/logout"].includes(path)),
-  "La vérification des deux clients doit rester en lecture seule hors ouverture et fermeture de session.");
+  "La recette doit rester en lecture seule hors ouverture et fermeture de session.");
   return localTransport(address, options);
-}, log, "client");
-assert.equal(closed - previouslyClosed, 2 * origins.size, "Les six sessions du parcours client doivent être révoquées.");
+}
+
+const beforeClient = closed;
+await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "client");
+assert.equal(closed - beforeClient, 2 * origins.size, "Les six sessions du parcours client doivent être révoquées.");
 console.log("Read-only browser QA: two customers, scoped reads and six revoked sessions without fixture writes.");
+
+const beforeOwner = closed;
+await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "owner-editor");
+assert.equal(closed - beforeOwner, origins.size, "Les trois sessions propriétaire doivent être révoquées.");
+console.log("Read-only owner editor QA: nine exact sections and revocation verified on all three browser aliases.");
 
 await verifyDirectoryPreferencesVisibility(localApi, ({ viewer, observer, prefix }, sql) => docker([
   "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
