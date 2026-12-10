@@ -48,7 +48,9 @@ export async function verifyMessagingNotifications({ localApi, viewer, recipient
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error", signal: AbortSignal.timeout(10_000),
     });
-    assert.equal(response.status, status, method + " " + path + " returned " + response.status);
+    const responseText = await response.clone().text();
+    assert.equal(response.status, status,
+      method + " " + path + " returned " + response.status + ": " + responseText.slice(0, 500));
     assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/i);
     if (privateCache) assert.equal(response.headers.get("cache-control"), "private, no-store");
     return response.status === 204 ? null : response.json();
