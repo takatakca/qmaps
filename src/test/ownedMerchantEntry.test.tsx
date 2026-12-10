@@ -120,6 +120,95 @@ async function settle() {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
 
+describe("verified address in the merchant heading", () => {
+  const other = { id: "a54c1742-3806-4e7c-87f5-e31707c803dc", name: "Autre commerce", city: "Québec" };
+  const original = { id: placeId, address: "12 rue de recette", city: ownedPlace.city, region: "Québec",
+    postal_code: null, latitude: null, longitude: null };
+  const moved = { ...original, address: "24 rue du reçu", city: "Laval" };
+  const newer = { ...original, address: "36 rue de la relecture", city: "Longueuil" };
+  const otherAddress = { ...original, id: other.id, address: "45 rue de l’autre commerce", city: other.city };
+  const endpoint = (id: string) => `/api/v1/browser/places/${id}/address?account=qa-owner`;
+  const headerAddress = () => host.querySelector("h2")?.nextElementSibling;
+  const hasButton = (label: string) => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
+  const listingCard = (name: string) => [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith(name));
+  function prepare(readAddress: () => Response, writeAddress: () => Response | Promise<Response>, catalogue = ownedPlace) {
+    signedIn = true;
+    const normal = apiMock([], [catalogue, other]);
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) => {
+      if (path === endpoint(placeId)) return options?.method === "PUT" ? writeAddress() : readAddress();
+      if (path === endpoint(other.id) && options?.method === "GET") return Response.json(otherAddress);
+      return normal(path, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    return fetchOwned;
+  }
+  async function edit() {
+    await vi.waitFor(() => expect(host.querySelector("#owned-address-line1")).toHaveValue(original.address));
+    await act(async () => {
+      for (const [field, value] of [["line1", moved.address], ["city", moved.city]]) {
+        const input = host.querySelector<HTMLInputElement>(`#owned-address-${field}`)!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    expect(hasButton("Enregistrer l’adresse")).toBeEnabled();
+  }
+
+  it.each(["direct receipt", "exact readback"])("shows the confirmed street and city without refreshing ownership or trusting draft input (%s)", async result => {
+    let source = original;
+    const fetchOwned = prepare(() => Response.json(source), () => {
+      source = moved;
+      return result === "exact readback" ? Response.json({ error: "Réponse perdue" }, { status: 408 }) : Response.json(moved);
+    });
+    await open(ownedListingManageUrl(placeId));
+    await edit();
+    expect(headerAddress()).toHaveTextContent(ownedPlace.city);
+    expect(headerAddress()).not.toHaveTextContent(moved.city);
+    expect(headerAddress()).not.toHaveTextContent(moved.address);
+    const catalogueReads = fetchOwned.mock.calls.filter(([path]) => path === ownedPlacesUrl).length;
+    await act(async () => hasButton("Enregistrer l’adresse")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Adresse enregistrée."));
+    expect(headerAddress()).toHaveTextContent(`${moved.city} · ${moved.address}`);
+    expect(fetchOwned.mock.calls.filter(([path]) => path === ownedPlacesUrl)).toHaveLength(catalogueReads);
+    expect(fetchOwned.mock.calls.filter(([path]) => path === endpoint(placeId)).map(([, options]) => options?.method))
+      .toEqual(result === "exact readback" ? ["GET", "PUT", "GET"] : ["GET", "PUT"]);
+  });
+
+  it("omits a formerly displayed street if the exact address read returns null", async () => {
+    const prior = { ...ownedPlace, address: original.address };
+    const fetchOwned = prepare(() => Response.json({ ...original, address: null, city: moved.city }), vi.fn(), prior);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host.querySelector("#owned-address-line1")).toHaveValue(""));
+    expect(headerAddress()?.textContent?.trim()).toBe(moved.city);
+    expect(fetchOwned.mock.calls.filter(([path]) => path === endpoint(placeId)).map(([, options]) => options?.method)).toEqual(["GET"]);
+  });
+
+  it.each(["different", "same"])("does not replace a fresh header when an older save arrives after selecting a %s listing", async selection => {
+    let returnWrite!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { returnWrite = resolve; });
+    let source = original;
+    const fetchOwned = prepare(() => Response.json(source), () => pending);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(listingCard(ownedPlace.name)).toBeEnabled());
+    await act(async () => listingCard(ownedPlace.name)!.click());
+    await edit();
+    await act(async () => hasButton("Enregistrer l’adresse")!.click());
+    await vi.waitFor(() => expect(fetchOwned.mock.calls.some(([path, options]) => path === endpoint(placeId) && options?.method === "PUT")).toBe(true));
+    await act(async () => hasButton("Retour aux fiches")!.click());
+    source = newer;
+    const place = selection === "different" ? other : ownedPlace;
+    const current = selection === "different" ? otherAddress : newer;
+    await act(async () => listingCard(place.name)!.click());
+    await vi.waitFor(() => expect(host.querySelector("#owned-address-line1")).toHaveValue(current.address));
+    await act(async () => returnWrite(Response.json(moved)));
+    await settle();
+    expect(host.querySelector("h2")).toHaveTextContent(place.name);
+    expect(headerAddress()).toHaveTextContent(`${current.city} · ${current.address}`);
+    expect(host.querySelector("#owned-address-line1")).toHaveValue(current.address);
+    expect(fetchOwned.mock.calls.filter(([, options]) => options?.method === "PUT").map(([path]) => path)).toEqual([endpoint(placeId)]);
+  });
+});
+
 describe("entry to the owned merchant catalogue", () => {
   it("keeps the merchant destination through login and opens the owned creation form", async () => {
     const fetchOwned = apiMock();

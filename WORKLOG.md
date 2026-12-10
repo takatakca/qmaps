@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-owner-verified-address-heading | 191 tests ciblés verts | remettre la ville et la rue confirmées dans l’entête du bon commerce sans autre requête | confirmer en CI puis distinguer le code déployé de la recette positive avec une session commerçant
+
 2026-12-10 | Codex | codex/qmaps-owner-post-withdrawal | 154 tests ciblés, PostgreSQL jetable et Chromium verts | retirer l’actualité exacte d’un commerce autorisé et relire un reçu incertain sans réémettre l’écriture | confirmer en CI puis vérifier séparément le Web servi et la capacité de l’API avec la migration 032
 
 2026-12-10 | Codex | codex/qmaps-public-listing-hours | 138 tests ciblés et Chromium verts | montrer sur la fiche publique les horaires saisis par le commerçant, sans requête supplémentaire ni état ouvert déduit | confirmer en CI et distinguer l’affichage testé en recette des valeurs réellement retournées en production
