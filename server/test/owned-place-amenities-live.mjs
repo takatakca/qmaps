@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+
+// Section « commodités » de la fiche du propriétaire. Preuve centrale : l'édition
+// des commodités (boolean/single/multi) PRÉSERVE qmaps_directory_import et toute
+// autre clé d'attributes hors périmètre, contrairement au défaut Classic.
+// `seedAttributes` injecte un document attributes brut (provenance incluse).
+export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observer, seedAttributes, readAttributes }) {
+  const origin = new URL(localApi);
+  assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
+  const path = `/v1/browser/places/${place.id}/amenities`;
+  const guardedPath = `${path}?account=${owner.user_id}`;
+  async function request(endpoint, { token, method = "GET", data, status = 200 } = {}) {
+    const response = await fetch(new URL(endpoint, origin), {
+      method, redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: {
+        Origin: "https://qmaps.ca",
+        ...(token && { Cookie: `__Host-qmaps_session=${token}` }),
+        ...(data !== undefined && { "Content-Type": "application/json" }),
+      },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    assert.equal(response.status, status, `${method} amenities ${endpoint} (${JSON.stringify(data) ?? "sans corps"})`);
+    return response.status === 204 ? null : response.json();
+  }
+  const usingOwner = { token: owner.token };
+  const read = () => request(guardedPath, usingOwner);
+  const save = (attributes, expected, status = 200) =>
+    request(guardedPath, { ...usingOwner, method: "PUT", data: { attributes, expected }, status });
+
+  // Provenance d'import semée dans attributes, hors périmètre des commodités.
+  const provenance = { source: "rbq", licence: "CC-BY-4.0", external_id: "RBQ-amenity-1", internal_note: "privé" };
+  await seedAttributes({ qmaps_directory_import: provenance });
+
+  // Lecture propriétaire : commodités vides, projection attendue vide.
+  const start = await read();
+  assert.equal(start.id, place.id);
+  assert.deepEqual(start.attributes, { boolean: {}, single: {}, multi: {} });
+  assert.deepEqual(start.expected, { boolean: {}, single: {}, multi: {} });
+  await request(path, { token: observer.token, status: 404 });
+  await request(path, { status: 401 });
+
+  // Écrire des commodités ; la provenance doit survivre dans attributes.
+  const chosen = { boolean: { "Wheelchair Accessible": true, "Offers Takeout": true }, single: { wifi: "Free" }, multi: { accepted_cards: ["Credit", "Debit"] } };
+  const first = await save(chosen, start.expected);
+  assert.deepEqual(first.attributes, chosen);
+  const afterWrite = await readAttributes();
+  assert.deepEqual(afterWrite.qmaps_directory_import, provenance, "La provenance doit être préservée après l'écriture des commodités");
+  assert.equal(afterWrite.boolean["Wheelchair Accessible"], true);
+  // Le tableau hérité amenities est mis en miroir et la projection publique
+  // reflète les commodités choisies (affichage public des commodités).
+  const detail = await request(`/v1/browser/directory/${place.id}`);
+  assert.ok(Array.isArray(detail.amenities) && detail.amenities.includes("Wheelchair Accessible"));
+  assert.equal(detail.attributes.boolean["Wheelchair Accessible"], true);
+  // La provenance survit dans le document stocké (preuve autoritative en base).
+  assert.deepEqual(detail.attributes.qmaps_directory_import, provenance);
+
+  // Nettoyage des clés/valeurs hors schéma : une case inconnue et une valeur de
+  // choix invalide sont ignorées, pas une erreur.
+  const sanitizedSave = await save({ boolean: { "Wheelchair Accessible": true, "Clé inconnue": true }, single: { wifi: "Zèbre" }, multi: {} }, first.expected);
+  assert.deepEqual(sanitizedSave.attributes, { boolean: { "Wheelchair Accessible": true }, single: {}, multi: {} });
+
+  // Version périmée : 409 sans écraser. Mauvais contexte de compte : 409.
+  await save(chosen, start.expected, 409);
+  await request(`${path}?account=${observer.user_id}`, { ...usingOwner, method: "PUT",
+    data: { attributes: chosen, expected: sanitizedSave.expected }, status: 409 });
+
+  // Autre compte en écriture : 404. Invité : 401. Clés réservées : 400.
+  await request(path, { token: observer.token, method: "PUT", data: { attributes: chosen, expected: sanitizedSave.expected }, status: 404 });
+  await request(path, { method: "PUT", data: { attributes: chosen, expected: sanitizedSave.expected }, status: 401 });
+  await save({ boolean: {}, single: {}, multi: {}, qmaps_directory_import: { source: "pirate" } }, sanitizedSave.expected, 400);
+
+  // La provenance n'a pas été touchée par la tentative rejetée.
+  assert.deepEqual((await readAttributes()).qmaps_directory_import, provenance);
+
+  // Tout retirer : commodités vides, provenance toujours là.
+  const cleared = await save({ boolean: {}, single: {}, multi: {} }, sanitizedSave.expected);
+  assert.deepEqual(cleared.attributes, { boolean: {}, single: {}, multi: {} });
+  assert.deepEqual((await readAttributes()).qmaps_directory_import, provenance);
+  console.log("Owner amenities section: guarded edit, schema sanitisation, provenance preserved and public projection verified.");
+}

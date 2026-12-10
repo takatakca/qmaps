@@ -8,6 +8,7 @@ import { verifyOwnedPlaceContact } from "./owned-place-contact-live.mjs";
 import { verifyOwnedPlaceAddress } from "./owned-place-address-live.mjs";
 import { verifyOwnedPlaceCategories } from "./owned-place-categories-live.mjs";
 import { verifyOwnedPlaceHours } from "./owned-place-hours-live.mjs";
+import { verifyOwnedPlaceAmenities } from "./owned-place-amenities-live.mjs";
 import { verifyOwnedPlaceSpecialHours } from "./owned-place-special-hours-live.mjs";
 import { verifyOwnedPlaceHistory } from "./owned-place-history-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
@@ -126,6 +127,17 @@ try {
   });
   await verifyOwnedPlaceCategories({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedPlaceAmenities({
+    localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    seedAttributes: (attributes) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `attrs=${JSON.stringify(attributes)}`, "-f", "-",
+    ], `UPDATE public.businesses SET attributes=:'attrs'::jsonb WHERE id=:'fixture_id'::uuid;`),
+    readAttributes: () => JSON.parse(docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-f", "-",
+    ], `SELECT coalesce(attributes,'{}'::jsonb) FROM public.businesses WHERE id=:'fixture_id'::uuid;`).trim()),
+  });
   await verifyOwnedPlaceSpecialHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
