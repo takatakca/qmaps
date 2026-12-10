@@ -284,7 +284,8 @@ describe("admin moderation of listing reports", () => {
     await click("Confirmer");
     expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée");
     expect(host).not.toHaveTextContent("Confirmer");
-    expect([...host.querySelectorAll("button")].find(item => item.textContent === "Masquer la fiche")).toBeDisabled();
+    expect(host).not.toHaveTextContent("Masquer la fiche");
+    expect(host).not.toHaveTextContent(listing.details);
     expect(requests()).toEqual([["GET", queue], ["POST", hide]]);
   });
 
@@ -298,7 +299,7 @@ describe("admin moderation of listing reports", () => {
     await click("Masquer la fiche");
     await click("Confirmer");
     expect(host.querySelector('[role="alert"]')).toHaveTextContent("Accès propriétaire requis");
-    expect(host).toHaveTextContent(listing.details);
+    expect(host).not.toHaveTextContent(listing.details);
     expect(requests()).toEqual([["GET", queue], ["POST", hide]]);
   });
 

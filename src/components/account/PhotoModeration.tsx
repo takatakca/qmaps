@@ -1,14 +1,11 @@
 import { useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
-import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
+import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 
 type Report = { id: string; name: string; reports: number };
 const reportRoute = "console/photo-reports";
 const reportId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const permissionRefusal = (error: unknown) => error instanceof QmapsRequestError &&
-  (error.status === 401 || error.status === 403 || (error.status === 409 && error.message === "Session modifiée"));
 
 function ReportedPhoto({ report, userId }: { report: Report; userId: string }) {
   const [preview, setPreview] = useState<"public" | "private" | "missing">("public");
@@ -31,11 +28,18 @@ function ReportedPhoto({ report, userId }: { report: Report; userId: string }) {
   />;
 }
 
-export default function PhotoModeration({ userId }: { userId: string }) {
+export default function PhotoModeration({ userId, onVerifySession }: {
+  userId: string; onVerifySession?: (signal: AbortSignal) => Promise<boolean>;
+}) {
   const account = "?" + new URLSearchParams({ account: userId });
-  const reports = useQuery({
-    queryKey: [...ownedAdminQueryKey(userId), "photo-reports"],
-    queryFn: async ({ signal }) => {
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ kind: "alert" | "status"; text: string } | null>(null);
+  const submitting = useRef(false);
+  const access = useModerationQueue({
+    userId, name: "photo-reports", onVerifySession,
+    onRefused: () => setConfirm(null), onRecovered: () => setNote(previous => previous?.kind === "status" ? previous : null),
+    read: async signal => {
       const rows = await ownedApi<Report[]>(reportRoute + account, "GET", undefined, signal);
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
           row.id.length !== 36 || !reportId.test(row.id) ||
@@ -44,15 +48,9 @@ export default function PhotoModeration({ userId }: { userId: string }) {
       }
       return rows;
     },
-    networkMode: "always",
-    retry: false,
   });
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [blockedAfterRefusal, setBlockedAfterRefusal] = useState(false);
-  const [note, setNote] = useState<{ kind: "alert" | "status"; text: string } | null>(null);
-  const submitting = useRef(false);
-  const locked = busy || reports.fetchStatus !== "idle" || blockedAfterRefusal;
+  const reports = access.query;
+  const locked = busy || reports.fetchStatus !== "idle" || !!access.refusal;
   async function resolve(id: string, decision: "dismiss" | "remove") {
     if (submitting.current || locked || !reports.isSuccess || !reports.data.some(row => row.id === id) ||
         (decision === "remove" && confirm !== id)) return;
@@ -68,9 +66,8 @@ export default function PhotoModeration({ userId }: { userId: string }) {
       await reports.refetch();
     } catch (e) {
       setConfirm(null);
-      if (permissionRefusal(e)) {
-        setBlockedAfterRefusal(true);
-        setNote({ kind: "alert", text: e instanceof Error ? e.message : "Accès propriétaire requis" });
+      if (isModerationAccessRefusal(e)) {
+        access.refuse(e);
       } else if (!(e instanceof QmapsRequestError) || [404, 408, 409].includes(e.status) || e.status >= 500) {
         // The original action may have been committed or taken by another admin.
         // Read the queue again without treating absence as a decision receipt.
@@ -87,13 +84,18 @@ export default function PhotoModeration({ userId }: { userId: string }) {
   return (
     <section className="space-y-2">
       <h3 className="text-xl font-semibold">Photos signalées</h3>
-      {reports.isPending ? (
+      {access.refusal ? <div className="space-y-2">
+        <p role="alert">{access.recoveryError || access.refusal.message}</p>
+        {onVerifySession && <Button type="button" variant="outline" disabled={busy || access.verifying}
+          aria-label="Vérifier ma connexion pour les photos signalées"
+          onClick={() => void access.verifyAccess()}>Vérifier ma connexion</Button>}
+      </div> : reports.isPending ? (
         <p>Chargement…</p>
       ) : reports.isError ? (
         <div className="space-y-2">
           <p role="alert">{reports.error.message}</p>
-          {!permissionRefusal(reports.error) && <Button variant="outline" disabled={locked}
-            onClick={() => void reports.refetch()}>Réessayer de charger les photos signalées</Button>}
+          <Button variant="outline" disabled={locked}
+            onClick={() => void reports.refetch()}>Réessayer de charger les photos signalées</Button>
         </div>
       ) : !reports.data.length ? (
         <p>Aucun signalement en attente.</p>
@@ -135,7 +137,7 @@ export default function PhotoModeration({ userId }: { userId: string }) {
           </article>
         ))
       )}
-      {note && <p role={note.kind}>{note.text}</p>}
+      {!access.refusal && note && <p role={note.kind}>{note.text}</p>}
     </section>
   );
 }

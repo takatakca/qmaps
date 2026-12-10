@@ -38,9 +38,11 @@ afterEach(() => {
 
 async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof photo)[] = [], fixture?: {
   read?: (url: string, options?: RequestInit) => Response | Promise<Response> | undefined;
+  write?: (url: string) => Response;
   sibling?: React.ReactNode;
 }) {
   const request = vi.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === "POST" && fixture?.write) return fixture.write(url);
     expect(options?.method ?? "GET").toBe("GET");
     const response = fixture?.read?.(url, options);
     if (response) return response;
@@ -100,6 +102,151 @@ describe("owned console moderation navigation", () => {
   const verifySession = () => [...host.querySelectorAll("button")]
     .find(button => button.textContent === "Vérifier ma connexion");
   const counts = { places: 1, accounts: 1, media: 0, database: "PostgreSQL" };
+  const listing = { id: "e351bb72-6cbd-4de5-8c01-65afb1b6ff99", target_type: "business", target_id: "1944a6d1-a00d-49b9-84b0-c480074e3f26", details: "Signalement de la fiche exacte", created_at: "2026-11-30" };
+  const reportQueues = [
+    { kind: "photo", heading: "Photos signalées", queue: photoQueue, row: photo,
+      open: "Retirer la photo", confirm: "Confirmer le retrait", operation: "remove", code: 401, message: "Connexion requise" },
+    { kind: "listing", heading: "Signalements des fiches et des éditeurs", queue: listingQueue, row: listing,
+      open: "Masquer la fiche", confirm: "Confirmer", operation: "hide", code: 409, message: "Session modifiée" },
+  ];
+  const byLabel = (label: string, container: ParentNode | null | undefined = host) =>
+    [...(container?.querySelectorAll("button") ?? [])].find(button => button.textContent === label);
+  const panelFor = (heading: string) => [...host.querySelectorAll("h3")]
+    .find(title => title.textContent === heading)?.closest("section");
+  async function clickButton(getButton: () => HTMLButtonElement | undefined, label?: string) {
+    await vi.waitFor(() => expect(getButton(), label).toBeEnabled());
+    await act(async () => getButton()!.click());
+  }
+
+  it.each(reportQueues)("recovers the exact $kind queue after a decision refusal without replaying it", async fixture => {
+    const queue = api + fixture.queue;
+    const [route, account] = queue.split("?");
+    const action = `${route}/${fixture.row.id}/${fixture.operation}?${account}`;
+    const panel = (label: string) => () => byLabel(label, panelFor(fixture.heading) ?? null);
+    const thumbnail = () => panelFor(fixture.heading)?.querySelector("img");
+    const details = fixture.kind === "photo" ? photo.name : listing.details;
+    const writes: string[] = [];
+    let identityReads = 0;
+    let settleQueue!: (answer: Response) => void;
+    const freshQueue = new Promise<Response>(resolve => { settleQueue = resolve; });
+    const reads = await openConsole(owner.roles, 200, [photo], {
+      read: (url, options) => {
+        if (url === api + "me") {
+          identityReads++;
+          return Response.json(owner);
+        }
+        if (url !== queue) return undefined;
+        expect(options).toMatchObject({ credentials: "same-origin", cache: "no-store", signal: expect.any(AbortSignal) });
+        return identityReads === 1 ? Response.json([fixture.row]) : freshQueue;
+      },
+      write: url => {
+        expect(url).toBe(action);
+        writes.push(url);
+        return Response.json({ error: fixture.message }, { status: fixture.code });
+      },
+    });
+
+    await clickButton(panel(fixture.open));
+    expect(panelFor(fixture.heading)).toHaveTextContent(details);
+    if (fixture.kind === "photo") {
+      const preview = `${route}/${fixture.row.id}/preview?${account}`;
+      await act(async () => thumbnail()!.dispatchEvent(new Event("error")));
+      expect(thumbnail()).toHaveAttribute("src", preview);
+    }
+    await clickButton(panel(fixture.confirm));
+    await vi.waitFor(() => expect(panelFor(fixture.heading)).toHaveTextContent(fixture.message));
+    expect(writes).toEqual([action]);
+    expect(reads().filter(url => url === queue)).toHaveLength(1);
+    expect(host).toHaveTextContent("État de la plateforme");
+    expect(panelFor(fixture.heading)).not.toHaveTextContent(details);
+    expect(thumbnail()).toBeNull();
+
+    await clickButton(() => byLabel("Actualiser"));
+    await vi.waitFor(() => expect(byLabel("Actualiser")).toBeEnabled());
+    expect(reads().filter(url => url === api + "me" || url === queue)).toEqual([api + "me", queue]);
+    expect(panelFor(fixture.heading)).not.toHaveTextContent(details);
+    expect(panel("Vérifier ma connexion")()).toHaveAccessibleName("Vérifier ma connexion pour les " + fixture.heading.toLowerCase());
+    await clickButton(panel("Vérifier ma connexion"), "Vérification de la session proposée par cette file");
+    expect(panelFor(fixture.heading)).not.toHaveTextContent(details);
+    expect(thumbnail()).toBeNull();
+    await vi.waitFor(() => expect(reads().filter(url => url === queue)).toHaveLength(2));
+    expect(reads().filter(url => url === api + "me" || url === queue)).toEqual([api + "me", queue, api + "me", queue]);
+    expect(panel(fixture.open)()?.disabled ?? true).toBe(true);
+    expect(panel(fixture.confirm)()).toBeUndefined();
+    await act(async () => settleQueue(Response.json([fixture.row])));
+
+    await vi.waitFor(() => expect(panel(fixture.open)()).toBeEnabled());
+    expect(panelFor(fixture.heading)).toHaveTextContent(details);
+    if (fixture.kind === "photo") expect(thumbnail()).toHaveAttribute("src", "/api/v1/photos/" + fixture.row.id);
+    expect(panel(fixture.confirm)()).toBeUndefined();
+    expect(writes).toEqual([action]);
+    await clickButton(panel(fixture.open));
+    expect(panel(fixture.confirm)()).toBeEnabled();
+    expect(writes).toEqual([action]);
+  });
+
+  it.each(reportQueues)("requires session verification after a later $kind queue refusal", async fixture => {
+    const queue = api + fixture.queue;
+    const panel = (label: string) => () => byLabel(label, panelFor(fixture.heading) ?? null);
+    const failure = fixture.kind === "listing" ? { status: 403, message: "Accès propriétaire requis" }
+      : { status: fixture.code, message: fixture.message };
+    let queueReads = 0;
+    let identityReads = 0;
+    const reads = await openConsole(owner.roles, 200, [photo], { read: url => {
+      if (url === api + "me") {
+        identityReads++;
+        return Response.json(owner);
+      }
+      if (url !== queue) return undefined;
+      if (++queueReads === 2) return Response.json({ error: failure.message }, { status: failure.status });
+      if (queueReads === 3 && identityReads > 1) return fixture.kind === "photo"
+        ? Response.json({ error: "Lecture indisponible" }, { status: 503 }) : Response.json([null]);
+      return Response.json([fixture.row]);
+    } });
+
+    await clickButton(panel(fixture.open));
+    expect(panel(fixture.confirm)()).toBeEnabled();
+    await clickButton(() => byLabel("Actualiser"));
+    await vi.waitFor(() => expect(panelFor(fixture.heading)).toHaveTextContent(failure.message));
+    expect(host).toHaveTextContent("État de la plateforme");
+    expect(identityReads).toBe(1);
+
+    await clickButton(panel("Vérifier ma connexion"), "Vérification de la session proposée par cette file");
+    await vi.waitFor(() => expect(panelFor(fixture.heading)).toHaveTextContent("Impossible de vérifier la file de modération."));
+    expect(panelFor(fixture.heading)).not.toHaveTextContent(fixture.kind === "photo" ? photo.name : listing.details);
+    expect(panelFor(fixture.heading)?.querySelector("img")).toBeNull();
+    expect(panel(fixture.open)()?.disabled ?? true).toBe(true);
+    expect(panel(fixture.confirm)()).toBeUndefined();
+    await clickButton(panel("Vérifier ma connexion"));
+    await vi.waitFor(() => expect(panel(fixture.open)()).toBeEnabled());
+    expect(panel(fixture.confirm)()).toBeUndefined();
+    expect(reads().filter(url => url === api + "me" || url === queue)).toEqual([
+      api + "me", queue, queue, api + "me", queue, api + "me", queue,
+    ]);
+  });
+
+  it.each([null, otherAdmin])("does not reread the old photo queue when recovery reports account %j", async account => {
+    const queue = api + photoQueue;
+    let identityReads = 0;
+    let queueReads = 0;
+    const reads = await openConsole(owner.roles, 200, [photo], { read: url => {
+      if (url === api + "me") return ++identityReads === 1 ? Response.json(owner) : account
+        ? Response.json(account) : Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (url === queue && ++queueReads > 1) return Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (url === api + overviewPath(otherAdmin.id)) return Response.json(counts);
+      if (url.startsWith(api + "console/") && url.endsWith("?account=" + otherAdmin.id)) return Response.json([]);
+      return undefined;
+    } });
+
+    await vi.waitFor(() => expect(byLabel("Retirer la photo")).toBeEnabled());
+    await clickButton(() => byLabel("Actualiser"));
+    await vi.waitFor(() => expect(panelFor("Photos signalées")).toHaveTextContent("Session modifiée"));
+    await clickButton(() => byLabel("Vérifier ma connexion", panelFor("Photos signalées")));
+
+    await vi.waitFor(() => expect(host).toHaveTextContent(account ? "Aucun signalement en attente." : "Identifiant"));
+    expect(byLabel("Retirer la photo")).toBeUndefined();
+    expect(reads().filter(url => url === api + "me" || url === queue)).toEqual([api + "me", queue, queue, api + "me"]);
+  });
 
   it.each([
     { status: 401, message: "Connexion requise" },
