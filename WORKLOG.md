@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-account-publisher-blocks | 178 tests Web ciblés, Node/PostgreSQL jetable et Chromium verts | gérer les éditeurs bloqués du compte Web indépendant avec confirmation et reçu exact, sans renvoyer de déblocage incertain | vérifier le nouveau parcours en recette et séparer SHA Web et disponibilité API en production
+
 2026-12-10 | Codex | codex/qmaps-owner-transfer-initiation | 170 tests ciblés, PostgreSQL jetable et Chromium verts | créer dans la console indépendante une demande de transfert distincte pour une fiche et deux comptes vérifiés, sans changer l’attribution | confirmer en CI puis vérifier séparément le Web servi et la capacité de l’API avec la migration 038
 
 2026-12-10 | Codex | codex/qmaps-customer-waitlist-cancellation | 113 tests ciblés, PostgreSQL jetable et Chromium verts | permettre au demandeur d’annuler sa demande d’attente exacte encore active, sans renvoyer une annulation incertaine | confirmer les trois CI et distinguer le Web servi de la capacité API en ligne

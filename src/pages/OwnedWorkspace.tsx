@@ -23,6 +23,7 @@ import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink"
 import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
 import OwnClaimHistory from "@/components/account/OwnClaimHistory";
+import OwnedPublisherBlocks from "@/components/account/OwnedPublisherBlocks";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
 import { OwnedMerchantPosts, OwnedPostWithdrawalScope } from "@/components/account/OwnedPostWithdrawal";
@@ -40,8 +41,8 @@ import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
-  ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
-  wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
+  ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, ownedPublisherBlocksUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedPublisherBlocks, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
   ownedApi,
@@ -1081,6 +1082,7 @@ export default function OwnedWorkspace() {
   const merchantEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedMerchantTab(params);
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const claimHistoryEntry = pathname === ownedAccountUrl && wantsOwnedClaimHistory(params);
+  const publisherBlocksEntry = pathname === ownedAccountUrl && wantsOwnedPublisherBlocks(params);
   const reviewManagementEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedListingReviewManagement(params);
   const managementEntry = reviewManagementEntry || (pathname === ownedAccountUrl && Boolean(placeId) &&
     params.getAll("fiche").length === 1 && wantsOwnedListingManagement(params));
@@ -1268,6 +1270,7 @@ export default function OwnedWorkspace() {
             {photoEntry && <p>Connectez-vous ou créez un compte QMAPS pour ajouter une photo à cette fiche.</p>}
             {waitlistEntry && <p>Connectez-vous à votre compte QMAPS pour rejoindre la liste d’attente de cette fiche.</p>}
             {claimHistoryEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos demandes de gestion.</p>}
+            {publisherBlocksEntry && <p>Connectez-vous à votre compte QMAPS pour gérer vos éditeurs bloqués.</p>}
             {claimEntry && <p>Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche.</p>}
             <OwnedLogin
               key={loginEntryMode}
@@ -1290,11 +1293,16 @@ export default function OwnedWorkspace() {
             {claimHistoryEntry ? (
               <OwnClaimHistory key={user.id} viewer={user.id} available={user.claim_history_available === true}
                 onVerifySession={() => void refresh()} />
+            ) : publisherBlocksEntry ? (
+              <OwnedPublisherBlocks key={user.id} viewer={user.id} available={user.publisher_block_management_available === true}
+                onVerifySession={() => void refresh()} />
             ) : (
               <PostFeedbackScope key={user.id}>
                 {user.claim_history_available === true && <Link className="inline-block underline" to={ownedClaimHistoryUrl}>
                   Mes demandes de gestion
                 </Link>}
+                {!placeId && user.publisher_block_management_available === true &&
+                  <Link className="block underline" to={ownedPublisherBlocksUrl}>Éditeurs bloqués</Link>}
                 {!claimEntry && !waitlistEntry && !reviewManagementEntry && <PublicationTerms key={user.id} userId={user.id} />}
                 {placeId
                   ? managementEntry

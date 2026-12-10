@@ -629,6 +629,29 @@ async function route(req, res) {
       throw new ApiError(400, "Version des conditions incorrecte");
     return reply(res, 200, await publishingTerms(pool, id, method === "PUT"));
   }
+  // A separate browser route prevents an older, unbound native endpoint from
+  // being mistaken for an account-scoped read during a rolling deployment.
+  const webPublisherBlock = browser && new RegExp("^/v1/me/publisher-blocks(?:/(" + uuid + "))?$", "i").exec(path);
+  if (webPublisherBlock) {
+    res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte des éditeurs bloqués requis");
+    checkExpectedAccount(url.searchParams, viewer);
+    if (!webPublisherBlock[1] && method === "GET") {
+      const { rows } = await pool.query("SELECT id,label FROM qmaps_private.publisher_blocks WHERE viewer=$1 ORDER BY label,id", [viewer]);
+      return reply(res, 200, { account: viewer, items: rows });
+    }
+    if (webPublisherBlock[1] && method === "DELETE") {
+      const { rows: [removed] } = await pool.query(
+        "DELETE FROM qmaps_private.publisher_blocks WHERE viewer=$1 AND id=$2 RETURNING id", [viewer, webPublisherBlock[1]],
+      );
+      if (!removed) throw new ApiError(404, "Blocage introuvable");
+      return reply(res, 200, { account: viewer, id: removed.id, status: "unblocked" });
+    }
+    throw new ApiError(404, "Introuvable");
+  }
   const blocked = new RegExp(
     "^/v1/me/blocked-publishers(?:/(" + uuid + "))?$",
     "i",
@@ -853,6 +876,7 @@ async function route(req, res) {
       claim_history_available: true,
       own_review_read_available: true,
       own_waitlist_cancellation_available: true,
+      publisher_block_management_available: true,
     });
   }
   if (path === "/v1/places" && method === "GET") {
