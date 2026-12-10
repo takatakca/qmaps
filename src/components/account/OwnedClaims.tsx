@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import OwnedClaimDecisionHistory from "@/components/account/OwnedClaimDecisionHistory";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
@@ -451,8 +452,15 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   </section>;
 }
 
-export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable = false }: {
+function historyReceipt(value: unknown, id: string, expected: "approved" | "rejected") {
+  if (!verifiedDecisionReceipt(value, id) || value.status !== expected || !value.decidedByViewer) return null;
+  const code = expected === "rejected" ? rejectionCode(value.rejectionCode) : undefined;
+  return { attributionConfirmed: value.attributionConfirmed, rejectionLabel: code ? rejectionReasons[code][0] : undefined };
+}
+
+export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable = false, decisionHistoryAvailable = false }: {
   userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; rejectionReasonAvailable?: boolean;
+  decisionHistoryAvailable?: boolean;
 }) {
   const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
   const [reviewing, setReviewing] = useState<string | null>(null);
@@ -607,6 +615,8 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   if (missingRoute(query.error)) return null;
   return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
     <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
+    {decisionHistoryAvailable && <OwnedClaimDecisionHistory userId={userId} disabled={locked}
+      onRefused={access.refuse} verifyReceipt={historyReceipt} />}
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {unresolved.map(attempt => <div key={attempt.id} className="space-y-2">

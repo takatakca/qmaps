@@ -15,7 +15,7 @@ import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
-import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, decideClaim, readClaim, readClaimDecision, readClaimSubmission, submitClaim } from "./claims.mjs";
+import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
@@ -74,6 +74,8 @@ const claimRejectionReady = `
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
+const claimDecisionHistoryReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_recent_place_claim_decisions()'),'EXECUTE') IS TRUE`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
@@ -270,8 +272,9 @@ async function route(req, res) {
   const placeClaim = placeClaimRoute.exec(path);
   const claimSubmission = method === "GET" && placeClaimSubmissionRoute.exec(path);
   const consoleClaim = consoleClaimRoute.exec(path);
+  const claimDecisionHistory = path === "/v1/console/claim-decisions";
   if (photoPreview || ownerPost || ownerPostContent || ownerTransfer || ownReview ||
-      (method === "GET" && placeClaim) || claimSubmission || consoleClaim)
+      (method === "GET" && placeClaim) || claimSubmission || consoleClaim || claimDecisionHistory)
     res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
     return reply(res, release.sha === null ? 503 : 200, release);
@@ -316,6 +319,7 @@ async function route(req, res) {
         AND (${ownerTransferReady})
         AND (${ownerTransferInitiationReady})
         AND (${claimRejectionReady})
+        AND (${claimDecisionHistoryReady})
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
@@ -564,6 +568,21 @@ async function route(req, res) {
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId)));
+  }
+  if (claimDecisionHistory && method === "GET") {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de gestion invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    return reply(res, 200, await scoped(viewer, async db => {
+      const { rows: [access] } = await db.query(
+        `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${claimDecisionHistoryReady}) AS available`,
+      );
+      if (!access.allowed) throw new ApiError(403, "Accès administrateur requis");
+      if (!access.available) throw new ApiError(404, "Historique des décisions indisponible");
+      return { account: viewer, items: await recentClaimDecisions(db) };
+    }, { readOnly: true }));
   }
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
     requireUser(id);
@@ -850,7 +869,8 @@ async function route(req, res) {
         (SELECT count(*)::int FROM qmaps_private.media) AS media,
         (${ownerTransferReady}) AS owner_transfers_available,
         ((${ownerTransferReady}) AND (${ownerTransferInitiationReady})) AS owner_transfer_create_available,
-        (${claimRejectionReady}) AS claim_rejection_reason_available`,
+        (${claimRejectionReady}) AS claim_rejection_reason_available,
+        (${claimDecisionHistoryReady}) AS claim_decision_history_available`,
     );
     return reply(res, 200, {
       ...stats.rows[0],

@@ -77,6 +77,10 @@ export async function claimQueue(db) {
   return (await db.query("SELECT * FROM public.qmaps_pending_place_claims_with_availability()")).rows;
 }
 
+export async function recentClaimDecisions(db) {
+  return (await db.query("SELECT * FROM public.qmaps_recent_place_claim_decisions()")).rows;
+}
+
 export async function readClaimDecision(db, claimId, includeRejectionCode = false) {
   const { rows: [receipt] } = await db.query(
     `SELECT d.*,CASE WHEN $2 THEN public.qmaps_admin_claim_rejection_code($1) END AS rejection_code
