@@ -86,6 +86,7 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
   const { user, loading: authLoading } = useOwnedAccount();
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const [participants, setParticipants] = useState<ProfileSummary[]>([]);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [status, setStatus] = useState<"loading" | "failed" | "ready">("loading");
   const [retry, setRetry] = useState(0);
   const scope = useRef<AbortController | null>(null);
@@ -107,6 +108,7 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
     if (authLoading || !accountId || accountId !== viewerId) {
       setMessages([]);
       setParticipants([]);
+      setHasOlderMessages(false);
       setStatus(authLoading ? "loading" : "failed");
       return () => controller.abort();
     }
@@ -117,6 +119,7 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
           conversation: { id: string; created_at: string; updated_at: string };
           participants: ProfileSummary[];
           messages: MessageRecord[];
+          hasOlderMessages: boolean;
         }>(
           "me/conversations/" + encodeURIComponent(conversationId) + "?" + accountQuery(viewerId),
           "GET", undefined, signal,
@@ -124,11 +127,13 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
         if (signal.aborted) return;
         if (!result || result.conversation?.id !== conversationId ||
             !Array.isArray(result.participants) || !result.participants.some(row => row.id === viewerId) ||
-            !Array.isArray(result.messages) || result.messages.some(row => row.conversation_id !== conversationId)) {
+            !Array.isArray(result.messages) || result.messages.some(row => row.conversation_id !== conversationId) ||
+            typeof result.hasOlderMessages !== "boolean") {
           throw new Error("Fil non confirmé");
         }
         setParticipants(result.participants);
         setMessages(result.messages);
+        setHasOlderMessages(result.hasOlderMessages);
         setStatus("ready");
         if (!readMarked.current && result.messages.some(row => !row.is_read && row.sender_id !== viewerId)) {
           readMarked.current = true;
@@ -144,12 +149,25 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
         if (error instanceof QmapsRequestError && error.status === 404) {
           setMessages([]);
           setParticipants([]);
+          setHasOlderMessages(false);
         }
         setStatus("failed");
       }
     })();
     return () => controller.abort();
   }, [conversationId, retry, user?.id, authLoading, viewerId]);
+
+  useEffect(() => {
+    const refresh = () => setRetry(value => value + 1);
+    const interval = window.setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("qmaps:messages-updated", refresh);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("qmaps:messages-updated", refresh);
+    };
+  }, [conversationId, viewerId]);
 
   const checkResult = (row: MessageRecord, id: string, body: string, allowMissing: boolean) => {
     if (!row && allowMissing) return false;
@@ -186,7 +204,7 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
     }
   };
 
-  return { messages, participants, status, sendMessage, verifyMessage, reload: () => {
+  return { messages, participants, hasOlderMessages, status, sendMessage, verifyMessage, reload: () => {
     setStatus("loading");
     setRetry(value => value + 1);
   } };
