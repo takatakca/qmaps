@@ -12,20 +12,18 @@ const fake = vi.hoisted(() => ({
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => fake }));
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));
 vi.mock("@/components/business/BookmarkButton", () => ({ default: () => null }));
-vi.mock("@/integrations/supabase/client", async () => {
-  const { createClient } = await import("@supabase/supabase-js");
-  return { supabase: createClient("https://recette.invalid", "factice", {
-    auth: { persistSession: false }, global: { fetch: fake.fetch },
-  }) };
-});
 
 const id = "cec8ebda-b55d-4539-a718-191339c10439";
 const account = "50505050-a0a0-4a0a-8a0a-505050501001";
+const businessId = "40000000-0000-4000-8000-000000000004";
 const collectionUrl = (key: string) => `/collections?collection=${key}`;
 const metaRow = (isPublic: boolean) => ({ id, name: isPublic ? "Ateliers publics" : "Sorties personnelles", user_id: account, is_public: isPublic });
-const item = { business_id: "40000000-0000-4000-8000-000000000004", businesses: { name: "Commerce de recette" } };
+const savedItem = { id: businessId, name: "Commerce de recette", city: "" };
+const listedItem = { business_id: businessId, name: "Commerce de recette" };
+const absent = () => Response.json({ error: "Collection introuvable" }, { status: 404 });
 const authLink = () => host.querySelector<HTMLAnchorElement>('a[href^="/auth"]');
 const button = (name: string) => [...host.querySelectorAll("button")].find(el => el.textContent?.trim() === name);
+const paths = () => fake.fetch.mock.calls.map(([url]) => new URL(String(url), "http://localhost").pathname);
 
 let root: Root;
 let host: HTMLDivElement;
@@ -36,6 +34,7 @@ beforeEach(() => {
   fake.user = null;
   fake.loading = false;
   fake.fetch.mockReset();
+  vi.stubGlobal("fetch", fake.fetch);
   root = createRoot(host = document.body.appendChild(document.createElement("div")));
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   notifyManager.setNotifyFunction(callback => act(callback));
@@ -49,17 +48,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function intercept(rows: (table: string, url: URL) => object[] | Response) {
+// Every collection read is a GET against the independent browser API; each test
+// supplies the response for a given pathname.
+function intercept(handler: (path: string, url: URL) => Response) {
   fake.fetch.mockImplementation(async (input: string, init: RequestInit) => {
-    expect(init.method).toBe("GET");
-    const url = new URL(input);
-    const table = url.pathname.split("/").at(-1)!;
-    const result = rows(table, url);
-    if (result instanceof Response) return result;
-    if (new Headers(init.headers).get("accept") === "application/vnd.pgrst.object+json") {
-      return result.length === 1 ? Response.json(result[0]) : Response.json({ code: "PGRST116" }, { status: 406 });
-    }
-    return Response.json(result);
+    expect(init?.method ?? "GET").toBe("GET");
+    const url = new URL(String(input), "http://localhost");
+    return handler(url.pathname, url);
   });
 }
 
@@ -93,27 +88,31 @@ async function signIn() {
 
 describe("entrée dans une collection classique", () => {
   it("reprend des favoris privés après connexion sans lire de compte invité", async () => {
-    intercept(table => table === "bookmarks" ? [item] : []);
+    intercept((path) => {
+      if (path.endsWith("/me/bookmarks")) return Response.json([savedItem]);
+      if (path.endsWith("/me/collection-names")) return Response.json([]);
+      return Response.json([]);
+    });
     await open("saved");
     expect(authLink()).toHaveAttribute("href", "/auth?next=collection%3Asaved");
     expect(fake.fetch).not.toHaveBeenCalled();
     await signIn();
     await vi.waitFor(() => expect(host).toHaveTextContent("Commerce de recette"));
     expect(host).toHaveTextContent("Mes favoris");
-    const saved = fake.fetch.mock.calls.map(([url]) => new URL(url)).find(url => url.pathname.endsWith("/bookmarks"));
-    expect(saved?.searchParams.get("user_id")).toBe(`eq.${account}`);
+    expect(paths().some(p => p.endsWith("/me/bookmarks"))).toBe(true);
   });
 
   it("ne révèle rien d’une collection inaccessible et reprend le même UUID après connexion", async () => {
-    intercept((table, url) => table === "collections" ? (fake.user ? [metaRow(false)] : []) : (
-      url.searchParams.get("collection_id") === `eq.${id}` ? [item] : []
-    ));
+    intercept((path) => {
+      if (path === `/api/v1/browser/collections/${id}`) return fake.user ? Response.json(metaRow(false)) : absent();
+      if (path === `/api/v1/browser/collections/${id}/items`) return Response.json([listedItem]);
+      return Response.json([]);
+    });
     await open(id);
     await vi.waitFor(() => expect(authLink()).toHaveAttribute("href", `/auth?next=collection%3A${id}`));
     expect(host).toHaveTextContent("Collection introuvable ou non accessible.");
     expect(host).not.toHaveTextContent("Sorties personnelles");
-    expect(fake.fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(["/rest/v1/collections"]);
-    expect(new URL(fake.fetch.mock.calls[0][0]).searchParams.get("is_public")).toBe("eq.true");
+    expect(paths()).toEqual([`/api/v1/browser/collections/${id}`]);
     await signIn();
     await vi.waitFor(() => expect(host).toHaveTextContent("Commerce de recette"));
     expect(host).toHaveTextContent("Sorties personnelles");
@@ -121,18 +120,25 @@ describe("entrée dans une collection classique", () => {
 
   it("ne lit le contenu public qu’après avoir confirmé la collection et garde les pannes distinctes", async () => {
     let available = false;
-    intercept(table => table === "collections" ? (available ? [metaRow(true)] : Response.json({ code: "mock" }, { status: 503 })) : [item]);
+    intercept((path) => {
+      if (path === `/api/v1/browser/collections/${id}`)
+        return available ? Response.json(metaRow(true)) : Response.json({ code: "mock" }, { status: 503 });
+      if (path === `/api/v1/browser/collections/${id}/items`) return Response.json([listedItem]);
+      return Response.json([]);
+    });
     await open(id);
     await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
     expect(authLink()).toBeNull();
-    expect(fake.fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(["/rest/v1/collections"]);
+    expect(paths()).toEqual([`/api/v1/browser/collections/${id}`]);
     available = true;
     await act(async () => button("Réessayer")!.click());
     await vi.waitFor(() => expect(host).toHaveTextContent("Commerce de recette"));
     expect(host).toHaveTextContent("Ateliers publics");
     expect(authLink()).toBeNull();
-    expect(fake.fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
-      "/rest/v1/collections", "/rest/v1/collections", "/rest/v1/collection_items",
+    expect(paths()).toEqual([
+      `/api/v1/browser/collections/${id}`,
+      `/api/v1/browser/collections/${id}`,
+      `/api/v1/browser/collections/${id}/items`,
     ]);
   });
 

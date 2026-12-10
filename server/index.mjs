@@ -84,6 +84,14 @@ const photoRoute = new RegExp(
   "^/v1/photos/(" + uuid + ")(?:/(cover|report))?$",
   "i",
 );
+// Collections (Classic parity): public reads are anon-or-owner (RLS keeps them
+// to public-or-owned rows); owner routes create collections and add/remove items.
+const publicCollectionRoute = new RegExp("^/v1/collections/(" + uuid + ")$", "i");
+const publicCollectionItemsRoute = new RegExp("^/v1/collections/(" + uuid + ")/items$", "i");
+const ownedCollectionRoute = new RegExp("^/v1/me/collections/(" + uuid + ")$", "i");
+const ownedCollectionItemsRoute = new RegExp("^/v1/me/collections/(" + uuid + ")/items$", "i");
+const ownedCollectionItemRoute = new RegExp("^/v1/me/collections/(" + uuid + ")/items/(" + uuid + ")$", "i");
+const DEFAULT_COLLECTION_NAME = "Want to go";
 const catalogue =
   "id,name,city,address,description,latitude,longitude,price_level,avg_rating,reviews_count,hours_json,special_hours,founding_year,business_history";
 function reply(res, status, value) {
@@ -171,6 +179,12 @@ function ownerTransferDecision(data) {
 function first(result) {
   if (!result.rowCount) throw new ApiError(404, "Introuvable");
   return result.rows[0];
+}
+// The collection contents view asks for one extra row to decide whether to show
+// "Voir plus"; cap the fetch so a crafted limit cannot scan an entire table.
+function collectionLimit(param) {
+  const n = Number.parseInt(param ?? "", 10);
+  return Number.isInteger(n) && n > 0 ? Math.min(n, 200) : 26;
 }
 function scoped(id, fn, options) {
   return transaction(pool, async (db) => {
@@ -518,6 +532,52 @@ async function route(req, res) {
   }
   if (method === "GET" && path === "/v1/directory/categories")
     return reply(res, 200, await scoped(id, db => directoryCategories(db, url.searchParams)));
+  const publicCollection = publicCollectionRoute.exec(path);
+  if (publicCollection && method === "GET") {
+    checkExpectedAccount(url.searchParams, id);
+    // RLS returns the row only when it is public or owned by the viewer; any
+    // other case is indistinguishable from a missing collection.
+    const row = (await scoped(id, db => db.query(
+      "SELECT c.id,c.name,c.user_id,c.is_public FROM public.collections c WHERE c.id=$1",
+      [publicCollection[1]],
+    ), { readOnly: true })).rows[0];
+    if (!row) throw new ApiError(404, "Collection introuvable");
+    return reply(res, 200, row);
+  }
+  const publicCollectionItems = publicCollectionItemsRoute.exec(path);
+  if (publicCollectionItems && method === "GET") {
+    checkExpectedAccount(url.searchParams, id);
+    // collection_items RLS already limits rows to public-or-owned collections;
+    // the business name is hidden for inactive or unseeable publishers so the
+    // client renders "Fiche indisponible" without leaking a moderated listing.
+    return reply(res, 200, (await scoped(id, db => db.query(
+      `SELECT i.business_id,
+         (SELECT b.name FROM public.businesses b
+          WHERE b.id=i.business_id AND b.is_active
+            AND public.qmaps_can_see_publisher(b.owner_user_id)) AS name
+       FROM public.collection_items i
+       WHERE i.collection_id=$1
+       ORDER BY i.created_at DESC, i.business_id
+       LIMIT $2`,
+      [publicCollectionItems[1], collectionLimit(url.searchParams.get("limit"))],
+    ), { readOnly: true })).rows);
+  }
+  if (path === "/v1/collections" && method === "GET") {
+    // Public collections shown to any visitor; a signed-in viewer's own lists
+    // are excluded so they only appear under /v1/me/collections.
+    checkExpectedAccount(url.searchParams, id);
+    return reply(res, 200, (await scoped(id, (db) => db.query(
+      `SELECT c.id,c.name,c.is_public,
+          (SELECT count(*)::int FROM public.collection_items i WHERE i.collection_id=c.id) AS items_count,
+          (SELECT b.image_url FROM public.collection_items i JOIN public.businesses b ON b.id=i.business_id
+           WHERE i.collection_id=c.id AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)
+           ORDER BY i.created_at DESC, i.business_id LIMIT 1) AS preview_image
+       FROM public.collections c
+       WHERE c.is_public AND c.name <> $2 AND ($1::uuid IS NULL OR c.user_id <> $1)
+       ORDER BY c.created_at DESC, c.id LIMIT 8`,
+      [id ?? null, DEFAULT_COLLECTION_NAME],
+    ), { readOnly: true })).rows);
+  }
   if (path === "/v1/me/directory-preferences" && method === "GET") {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
@@ -1260,6 +1320,99 @@ async function route(req, res) {
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
       throw error;
     }
+  }
+  if (path === "/v1/me/collections" && method === "GET") {
+    requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+    return reply(res, 200, await scoped(id, async (db) => {
+      // items_count counts every saved listing; the preview and names hide
+      // inactive or unseeable publishers so a moderated listing never leaks.
+      const projection = `c.id,c.name,c.is_public,
+          (SELECT count(*)::int FROM public.collection_items i WHERE i.collection_id=c.id) AS items_count,
+          (SELECT b.image_url FROM public.collection_items i JOIN public.businesses b ON b.id=i.business_id
+           WHERE i.collection_id=c.id AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)
+           ORDER BY i.created_at DESC, i.business_id LIMIT 1) AS preview_image`;
+      const own = (await db.query(
+        `SELECT ${projection} FROM public.collections c
+         WHERE c.user_id=$1 AND c.name <> $2 ORDER BY c.created_at DESC, c.id`,
+        [id, DEFAULT_COLLECTION_NAME],
+      )).rows;
+      const bookmark = (await db.query(
+        `SELECT count(*)::int AS count,
+           (SELECT b.image_url FROM public.bookmarks m2 JOIN public.businesses b ON b.id=m2.business_id
+            WHERE m2.user_id=$1 AND m2.list_name='saved' AND b.is_active
+              AND public.qmaps_can_see_publisher(b.owner_user_id)
+            ORDER BY m2.created_at DESC LIMIT 1) AS preview
+         FROM public.bookmarks m WHERE m.user_id=$1 AND m.list_name='saved'`,
+        [id],
+      )).rows[0];
+      return { bookmarkCount: bookmark.count, bookmarkPreview: bookmark.preview, own };
+    }, { readOnly: true }));
+  }
+  if (path === "/v1/me/collections" && method === "POST") {
+    requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+    const data = await body(req);
+    const { id: collectionId, isPublic } = data;
+    if (typeof collectionId !== "string" || !uuidValue.test(collectionId) || typeof isPublic !== "boolean")
+      throw new ApiError(400, "Collection invalide");
+    const name = field(data, "name", 80, codePointLength);
+    try {
+      return reply(res, 200, first(await scoped(id, (db) => db.query(
+        "INSERT INTO public.collections(id,user_id,name,is_public) VALUES($1,$2,$3,$4) RETURNING id,user_id,name,is_public",
+        [collectionId, id, name, isPublic],
+      ))));
+    } catch (error) {
+      if (error?.code === "23505") throw new ApiError(409, "Vous avez déjà une collection de ce nom.");
+      throw error;
+    }
+  }
+  if (path === "/v1/me/collection-names" && method === "GET") {
+    requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+    return reply(res, 200, (await scoped(id, (db) => db.query(
+      "SELECT id,name FROM public.collections WHERE user_id=$1 AND name <> $2 ORDER BY name",
+      [id, DEFAULT_COLLECTION_NAME],
+    ), { readOnly: true })).rows);
+  }
+  const ownedCollection = ownedCollectionRoute.exec(path);
+  if (ownedCollection && method === "GET") {
+    requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+    return reply(res, 200, first(await scoped(id, (db) => db.query(
+      "SELECT id,user_id,name,is_public FROM public.collections WHERE id=$1 AND user_id=$2",
+      [ownedCollection[1], id],
+    ), { readOnly: true })));
+  }
+  const ownedCollectionItems = ownedCollectionItemsRoute.exec(path);
+  if (ownedCollectionItems && method === "POST") {
+    requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+    const businessId = field(await body(req), "businessId", 36);
+    if (!uuidValue.test(businessId)) throw new ApiError(400, "Commerce invalide");
+    await scoped(id, async (db) => {
+      // Confirm the collection is the viewer's before inserting; RLS would also
+      // reject a foreign collection, but an explicit check returns a clean 404.
+      first(await db.query("SELECT id FROM public.collections WHERE id=$1 AND user_id=$2",
+        [ownedCollectionItems[1], id]));
+      await db.query(
+        "INSERT INTO public.collection_items(collection_id,business_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+        [ownedCollectionItems[1], businessId],
+      );
+    });
+    return reply(res, 204);
+  }
+  const ownedCollectionItem = ownedCollectionItemRoute.exec(path);
+  if (ownedCollectionItem && method === "DELETE") {
+    requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
+    await scoped(id, async (db) => {
+      first(await db.query("SELECT id FROM public.collections WHERE id=$1 AND user_id=$2",
+        [ownedCollectionItem[1], id]));
+      await db.query("DELETE FROM public.collection_items WHERE collection_id=$1 AND business_id=$2",
+        [ownedCollectionItem[1], ownedCollectionItem[2]]);
+    });
+    return reply(res, 204);
   }
   if (path === "/v1/me/bookmarks" && method === "GET") {
     requireUser(id);

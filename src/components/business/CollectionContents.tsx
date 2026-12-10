@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
 import { Button } from "@/components/ui/button";
 import { classicCollectionKey, classicCollectionSignIn } from "@/lib/clientAuthDestination";
 import BookmarkButton from "./BookmarkButton";
 import BottomNav from "@/components/BottomNav";
+
+type CollectionMeta = { id: string; name: string; user_id: string; is_public: boolean };
+type CollectionItem = { business_id: string; name: string | null };
 
 export default function CollectionContents({
   id: inputId,
@@ -26,36 +29,20 @@ export default function CollectionContents({
     retry: false,
     queryFn: async ({ signal }) => {
       if (!id) throw new Error("Collection invalide");
-      const request = supabase
-        .from("collections")
-        .select("id,name,user_id,is_public")
-        .eq("id", id);
-      if (!userId) request.eq("is_public", true);
-      const { data, error } = await request.limit(1).abortSignal(signal);
-      if (error) throw error;
-      if (!Array.isArray(data) || data.length > 1) throw new Error("Collection non vérifiée");
-      if (data.length === 0) return null;
-      const row = data[0];
-      if (!row || row.id !== id || typeof row.name !== "string" || typeof row.user_id !== "string" || typeof row.is_public !== "boolean") {
-        throw new Error("Collection non vérifiée");
+      try {
+        // The API returns the collection only when it is public or owned; any
+        // other case is a 404 that the view treats as "not accessible".
+        return await ownedApi<CollectionMeta>("collections/" + encodeURIComponent(id), "GET", undefined, signal);
+      } catch (error) {
+        if (error instanceof QmapsRequestError && error.status === 404) return null;
+        throw error;
       }
-      return row.is_public || row.user_id === userId ? row : null;
     },
   });
   const lists = useQuery({
     queryKey: ["my-collection-names", userId],
     enabled: saved && !!userId,
-    queryFn: async ({ signal }) => {
-      const { data, error } = await supabase
-        .from("collections")
-        .select("id,name")
-        .eq("user_id", userId)
-        .neq("name", "Want to go")
-        .order("name")
-        .abortSignal(signal);
-      if (error) throw error;
-      return data;
-    },
+    queryFn: ({ signal }) => ownedApi<{ id: string; name: string }[]>("me/collection-names", "GET", undefined, signal),
   });
   const items = useQuery({
     queryKey: [...key, limit],
@@ -63,39 +50,29 @@ export default function CollectionContents({
     retry: false,
     queryFn: async ({ signal }) => {
       if (!id) throw new Error("Collection invalide");
-      const query = saved
-        ? supabase
-            .from("bookmarks")
-            .select("business_id,businesses(name)")
-            .eq("user_id", userId)
-            .eq("list_name", "saved")
-        : supabase
-            .from("collection_items")
-            .select("business_id,businesses(name)")
-            .eq("collection_id", id);
-      const { data, error } = await query
-        .order("created_at", { ascending: false })
-        .order("business_id")
-        .limit(limit + 1)
-        .abortSignal(signal);
-      if (error) throw error;
-      if (!Array.isArray(data)) throw new Error("Contenu non vérifié");
-      return data;
+      if (saved) {
+        const places = await ownedApi<QmapsPlace[]>("me/bookmarks", "GET", undefined, signal);
+        return places.map((place): CollectionItem => ({ business_id: place.id, name: place.name }));
+      }
+      // Ask for one extra row so "Voir plus" appears only when more remain.
+      return ownedApi<CollectionItem[]>(
+        "collections/" + encodeURIComponent(id) + "/items?limit=" + (limit + 1),
+        "GET", undefined, signal,
+      );
     },
   });
   const change = useMutation({
     mutationFn: async (businessId: string) => {
       if (!id) throw new Error("Collection invalide");
-      const table = supabase.from("collection_items");
-      const result = saved
-        ? await table.upsert(
-            { collection_id: target, business_id: businessId },
-            { onConflict: "collection_id,business_id", ignoreDuplicates: true },
-          )
-        : await table
-            .delete()
-            .match({ collection_id: id, business_id: businessId });
-      if (result.error) throw result.error;
+      if (saved) {
+        if (!target) throw new Error("Collection cible requise");
+        await ownedApi<void>("me/collections/" + encodeURIComponent(target) + "/items", "POST", { businessId });
+      } else {
+        await ownedApi<void>(
+          "me/collections/" + encodeURIComponent(id) + "/items/" + encodeURIComponent(businessId),
+          "DELETE",
+        );
+      }
     },
     onSuccess: async () => {
       await cache.invalidateQueries({ queryKey: ["collection-contents"] });
@@ -162,12 +139,12 @@ export default function CollectionContents({
                 key={row.business_id}
                 className="rounded-xl border p-3 space-y-2"
               >
-                {row.businesses ? (
+                {row.name ? (
                   <Link
                     className="font-semibold underline"
                     to={`/business/${row.business_id}`}
                   >
-                    {row.businesses.name}
+                    {row.name}
                   </Link>
                 ) : (
                   <span>Fiche indisponible</span>
