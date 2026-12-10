@@ -6,6 +6,7 @@ import Seo from "@/components/Seo";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
+import PublicListingAmenities from "@/components/business/PublicListingAmenities";
 import PublicListingHours from "@/components/business/PublicListingHours";
 import PublicPlacePosts from "@/components/business/PublicPlacePosts";
 import { Button } from "@/components/ui/button";
@@ -167,6 +168,9 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
     </section>}
     {isMatchingRealPlace && <PublicListingHours weekly={place.hours_json} special={place.special_hours} />}
+    {isMatchingRealPlace && typeof place.name === "string" && place.name.trim() &&
+      !exampleListingTitle({ id: id.toLowerCase(), name: place.name }) &&
+      <PublicListingAmenities id={id.toLowerCase()} credentials={result.credentials} />}
     {history && <section className="space-y-2" aria-label="Histoire du commerce">
       <h2 className="text-lg font-semibold">Histoire du commerce</h2>
       {history.foundingYear !== null && <p>Fondé en {history.foundingYear}</p>}
