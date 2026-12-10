@@ -56,8 +56,15 @@ export const useConversations = () => {
   }, [refresh, user]);
 
   useEffect(() => {
+    const update = () => { void refresh(); };
     void refresh();
-    return () => request.current?.abort();
+    window.addEventListener("focus", update);
+    window.addEventListener("qmaps:messages-updated", update);
+    return () => {
+      window.removeEventListener("focus", update);
+      window.removeEventListener("qmaps:messages-updated", update);
+      request.current?.abort();
+    };
   }, [refresh]);
 
   const current = accountId && result?.accountId === accountId ? result : null;
@@ -79,15 +86,12 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
   const [status, setStatus] = useState<"loading" | "failed" | "ready">("loading");
   const [retry, setRetry] = useState(0);
   const scope = useRef<AbortController | null>(null);
-  const active = useRef(false);
   const readMarked = useRef(false);
 
   useEffect(() => {
-    active.current = true;
     const controller = new AbortController();
     scope.current = controller;
     return () => {
-      active.current = false;
       controller.abort();
       scope.current = null;
     };
