@@ -26,7 +26,7 @@ begin
   end if;
   if saved_year is not distinct from new_founding_year and
      saved_history is not distinct from new_business_history then
-    return query select b.id, b.founding_year, b.business_history
+    return query select b.id, b.founding_year::integer, b.business_history::text
       from public.businesses b where b.id = target_place;
     return;
   end if;
@@ -35,7 +35,7 @@ begin
       set founding_year = new_founding_year,
           business_history = new_business_history
     where b.id = target_place and b.owner_user_id = viewer
-    returning b.id, b.founding_year, b.business_history;
+    returning b.id, b.founding_year::integer, b.business_history::text;
 end;
 $qmaps_history$;
 revoke all on function public.qmaps_set_owned_place_history_guarded(uuid, integer, text, integer, text) from public;
