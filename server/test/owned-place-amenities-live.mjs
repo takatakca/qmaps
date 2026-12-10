@@ -46,24 +46,25 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
   assert.deepEqual(publicDetail.attributes.qmaps_directory_import, marker,
     "Owner edit must preserve and keep public directory source attribution intact");
 
+  const version = { attributes: saved.attributes, amenities: saved.amenities };
   await save({ boolean: {}, single: {}, multi: {} }, [], { attributes: initial.attributes, amenities: initial.amenities }, 409);
   await request(`${path}?account=${observer.user_id}`, { ...auth, method: "PUT",
-    data: { attributes: next, amenities: legacy, expected: saved }, status: 409 });
+    data: { attributes: next, amenities: legacy, expected: version }, status: 409 });
   await request(path, { token: observer.token, method: "PUT",
-    data: { attributes: next, amenities: legacy, expected: saved }, status: 404 });
-  await request(path, { method: "PUT", data: { attributes: next, amenities: legacy, expected: saved }, status: 401 });
+    data: { attributes: next, amenities: legacy, expected: version }, status: 404 });
+  await request(path, { method: "PUT", data: { attributes: next, amenities: legacy, expected: version }, status: 401 });
 
-  await save({ ...next, boolean: { "Unknown field": true } }, legacy, saved, 400);
-  await save({ ...next, single: { accepted_cards: "Credit" } }, legacy, saved, 400);
-  await save({ ...next, multi: { parking: ["None", "Street"] } }, legacy, saved, 400);
-  await save(next, [...legacy, "untrusted::value"], saved, 400);
+  await save({ ...next, boolean: { "Unknown field": true } }, legacy, version, 400);
+  await save({ ...next, single: { accepted_cards: "Credit" } }, legacy, version, 400);
+  await save({ ...next, multi: { parking: ["None", "Street"] } }, legacy, version, 400);
+  await save(next, [...legacy, "untrusted::value"], version, 400);
   await request(guarded, { ...auth, method: "PUT",
-    data: { attributes: next, amenities: legacy, expected: saved, extra: true }, status: 400 });
+    data: { attributes: next, amenities: legacy, expected: version, extra: true }, status: 400 });
   assert.deepEqual(await read(), saved);
 
-  const again = await save(saved.attributes, saved.amenities, saved);
+  const again = await save(saved.attributes, saved.amenities, version);
   assert.deepEqual(again, saved);
-  const cleared = await save({ boolean: {}, single: {}, multi: {} }, [], saved);
+  const cleared = await save({ boolean: {}, single: {}, multi: {} }, [], version);
   assert.deepEqual(cleared.attributes, { boolean: {}, single: {}, multi: {} });
   assert.deepEqual(cleared.amenities, []);
   assert.deepEqual(await read(), cleared);
