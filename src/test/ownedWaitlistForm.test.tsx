@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
+import { ownedListingWaitlistUrl } from "@/lib/ownedRoutes";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));
@@ -23,6 +24,7 @@ let cache: QueryClient;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  sessionStorage.clear();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -41,6 +43,7 @@ async function mount(
   enabled: unknown = true,
   readStatus: () => Response | Promise<Response> =
     () => Response.json({ error: "Service de recette indisponible" }, { status: 404 }),
+  url = "/compte?fiche=" + place,
 ) {
   const post = vi.fn(async (_options: RequestInit) => respond());
   const fetch = vi.fn(async (url: string, options: RequestInit) => {
@@ -56,7 +59,7 @@ async function mount(
   });
   vi.stubGlobal("fetch", fetch);
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter initialEntries={["/compte?fiche=" + place]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[url]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <OwnedWorkspace />
     </MemoryRouter>
   </QueryClientProvider>));
@@ -84,6 +87,22 @@ function fill(name: string, people: number) {
     }
   });
   return () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+}
+
+async function closeWorkspace() {
+  await act(async () => root.render(null));
+  cache.clear();
+}
+
+async function joinWaitlist() {
+  await vi.waitFor(() => expect(button()).toBeEnabled());
+  await act(async () => { fill("Nom privé de recette", 4)(); });
+  await vi.waitFor(() => expect(verifyStatus()).toBeEnabled());
+}
+
+function storedWaitlistValues() {
+  return Object.keys(sessionStorage).filter(key => key.startsWith("qmaps:waitlist-receipt:"))
+    .map(key => sessionStorage.getItem(key));
 }
 
 describe("QMAPS browser waitlist request confirmation", () => {
@@ -142,6 +161,93 @@ describe("QMAPS browser waitlist request confirmation", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : terminée."));
     expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath)).toHaveLength(2);
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])("restores the exact receipt after reload with arrivals enabled: %s", async open => {
+    const first = await mount(receipt);
+    await joinWaitlist();
+    expect(first.post).toHaveBeenCalledTimes(1);
+    await closeWorkspace();
+
+    let finish!: (response: Response) => void;
+    const lookup = new Promise<Response>(resolve => { finish = resolve; });
+    const { fetch, post } = await mount(receipt, open, () => lookup, ownedListingWaitlistUrl(place));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(exactStatusPath, expect.objectContaining({
+      method: "GET", credentials: "same-origin", cache: "no-store", signal: expect.any(AbortSignal),
+    })));
+    expect(host).toHaveTextContent("Vérification de votre demande…");
+    expect(host).not.toHaveTextContent("Dernier état confirmé");
+    expect(host).not.toHaveTextContent("Demande reçue");
+    expect(button()).toBeUndefined();
+    expect(storedWaitlistValues()).toEqual([receiptId]);
+    await act(async () => finish(Response.json({ id: receiptId, status: "accepted" })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : acceptée."));
+    expect(host).not.toHaveTextContent("pour 4 personnes");
+    expect(host).not.toHaveTextContent("Nom privé de recette");
+    expect(button()).toBeUndefined();
+    expect(post).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath)).toHaveLength(1);
+  });
+
+  it.each([
+    ["legacy API", () => Response.json({ error: "Introuvable" }, { status: 404 })],
+    ["stale reference", () => Response.json({ error: "Demande de liste d’attente introuvable" }, { status: 404 })],
+    ["another account", () => Response.json({ error: "Session modifiée" }, { status: 409 })],
+    ["mismatched receipt", () => Response.json({ id: place, status: "completed" })],
+  ])("keeps the restored form closed when the exact lookup cannot confirm it (%s)", async (_kind, failed) => {
+    const first = await mount(receipt);
+    await joinWaitlist();
+    await closeWorkspace();
+    let reads = 0;
+    let finish!: (response: Response) => void;
+    const lookup = new Promise<Response>(resolve => { finish = resolve; });
+    const { post, fetch } = await mount(receipt, true, () => ++reads === 1 ? lookup
+      : Response.json({ id: receiptId, status: "completed" }));
+    await vi.waitFor(() => expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath)).toHaveLength(1));
+    await act(async () => finish(failed()));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier l’état actuel de cette demande."));
+    expect(host).not.toHaveTextContent("Dernier état confirmé");
+    expect(host).not.toHaveTextContent("Demande reçue");
+    expect(prepareCompleted()).toBeUndefined();
+    expect(button()).toBeUndefined();
+    expect(storedWaitlistValues()).toEqual([receiptId]);
+    await act(async () => verifyStatus()!.click());
+    await vi.waitFor(() => expect(prepareCompleted()).toBeEnabled());
+    expect(post).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath)).toHaveLength(2);
+    expect(first.post).toHaveBeenCalledTimes(1);
+
+    await act(async () => prepareCompleted()!.click());
+    expect(storedWaitlistValues()).toEqual([]);
+    expect(button()).toBeEnabled();
+    await closeWorkspace();
+    const ready = await mount(receipt);
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    expect(ready.fetch.mock.calls.filter(([url]) => url === exactStatusPath)).toHaveLength(0);
+    expect(ready.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [place, "3ab4807d-f343-4d59-8a31-8f3403ba468d"],
+    ["86fb29f4-e870-4ee8-b4f3-c999202e3af1", guest.id],
+  ])("reads no stored receipt for a different listing/account (%s, %s)", async (nextPlace, nextViewer) => {
+    const first = await mount(receipt);
+    await joinWaitlist();
+    await closeWorkspace();
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith("/guest-settings")) return Response.json({ waitlist: true });
+      throw new Error("Unexpected receipt lookup outside its account and listing");
+    });
+    vi.stubGlobal("fetch", fetch);
+    await act(async () => root.render(<QueryClientProvider client={cache}>
+      <OwnedWaitlistAvailability place={nextPlace} viewer={nextViewer} />
+    </QueryClientProvider>));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    expect(host).not.toHaveTextContent("Dernier état confirmé");
+    expect(verifyStatus()).toBeUndefined();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([api + "places/" + nextPlace + "/guest-settings"]);
+    expect(storedWaitlistValues()).toEqual([receiptId]);
+    expect(first.post).toHaveBeenCalledTimes(1);
   });
 
   it.each([
