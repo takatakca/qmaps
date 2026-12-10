@@ -38,8 +38,8 @@ import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
-  ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
-  wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
+  ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
   ownedApi,
@@ -540,6 +540,10 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             <OwnedClaimStatusLink userId={user.id} placeId={selected.id} />}
           {tab === "merchant" && !selectedExampleTitle &&
             <OwnedPublicListingLink place={selected.id} viewer={user.id} />}
+          {managedPlace && !selectedExampleTitle && nativePlaceId(managedPlace.id) === managedPlace.id &&
+            <Button asChild variant="outline">
+              <Link to={ownedListingReviewManagementUrl(managedPlace.id)}>Gérer les avis</Link>
+            </Button>}
           {waitlistQueueAvailable && !selectedExampleTitle &&
             managedPlace?.waitlist_settings_available === true &&
             <OwnedWaitlistSettings key={`${user.id}:${selected.id}`} place={selected.id} viewer={user.id} />}
@@ -769,9 +773,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             <div className="grid gap-3 sm:grid-cols-2">
               {places.map((p) => {
                 const exampleTitle = exampleListingTitle(p);
-                return (
+                const card = (
                   <button
-                    className="rounded-lg border bg-card p-4 text-left hover:border-primary focus-visible:ring-2"
+                    className="w-full rounded-lg border bg-card p-4 text-left hover:border-primary focus-visible:ring-2"
                     key={p.id}
                     onClick={() => {
                       selectionRevision.current++;
@@ -786,6 +790,14 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                     </span>
                   </button>
                 );
+                return tab === "merchant" && list.isFetchedAfterMount && !exampleTitle && nativePlaceId(p.id) === p.id
+                  ? <div key={p.id} className="space-y-2">
+                      {card}
+                      <Button asChild variant="outline" size="sm">
+                        <Link to={ownedListingReviewManagementUrl(p.id)}>Gérer les avis</Link>
+                      </Button>
+                    </div>
+                  : card;
               })}
             </div>
           )}
@@ -878,7 +890,12 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     followClaimFor={claimFollowup && place.data?.id === placeId ? placeId : undefined} />;
 }
 
-function ManagedMarketplace({ user, placeId, onVerifySession }: { user: QmapsUser; placeId: string; onVerifySession: () => void }) {
+function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySession }: {
+  user: QmapsUser;
+  placeId: string;
+  reviewsOnly?: boolean;
+  onVerifySession: () => void;
+}) {
   // A claim result or a URL is not current ownership. Only the private
   // merchant catalogue can select the listing for this account.
   const places = useQuery({ ...merchantPlaceQuery(user.id), refetchOnMount: "always" });
@@ -901,6 +918,18 @@ function ManagedMarketplace({ user, placeId, onVerifySession }: { user: QmapsUse
     <p role="alert">Cette fiche ne fait pas partie des commerces que vous pouvez gérer.</p>
     <Link className="underline" to={ownedMerchantUrl}>Voir mes commerces</Link>
   </div>;
+  if (reviewsOnly) return (
+    <section className="space-y-4" aria-labelledby="managed-reviews-title">
+      <h2 id="managed-reviews-title" className="text-2xl font-bold">Gérer les avis</h2>
+      <p className="font-medium">{place.name}</p>
+      <nav aria-label="Gestion de cette fiche" className="flex flex-wrap gap-3">
+        <Link className="underline" to={ownedListingManageUrl(placeId)}>Gérer la fiche</Link>
+        <Link className="underline" to={ownedMerchantUrl}>Voir mes commerces</Link>
+      </nav>
+      <PublicationTerms key={user.id} userId={user.id} />
+      <OwnedReviews key={`${user.id}:${placeId}`} place={placeId} owner viewer={user.id} />
+    </section>
+  );
   return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry />;
 }
 
@@ -922,8 +951,9 @@ export default function OwnedWorkspace() {
   const merchantEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedMerchantTab(params);
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const claimHistoryEntry = pathname === ownedAccountUrl && wantsOwnedClaimHistory(params);
-  const managementEntry = pathname === ownedAccountUrl && Boolean(placeId) &&
-    params.getAll("fiche").length === 1 && wantsOwnedListingManagement(params);
+  const reviewManagementEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedListingReviewManagement(params);
+  const managementEntry = reviewManagementEntry || (pathname === ownedAccountUrl && Boolean(placeId) &&
+    params.getAll("fiche").length === 1 && wantsOwnedListingManagement(params));
   const claimFollowup = pathname === ownedAccountUrl && params.getAll("fiche").length === 1 &&
     !params.has("mode") && !params.has("onglet");
   const claimEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedClaim(params);
@@ -1134,10 +1164,11 @@ export default function OwnedWorkspace() {
                 {user.claim_history_available === true && <Link className="inline-block underline" to={ownedClaimHistoryUrl}>
                   Mes demandes de gestion
                 </Link>}
-                {!claimEntry && !waitlistEntry && <PublicationTerms key={user.id} userId={user.id} />}
+                {!claimEntry && !waitlistEntry && !reviewManagementEntry && <PublicationTerms key={user.id} userId={user.id} />}
                 {placeId
                   ? managementEntry
-                    ? <ManagedMarketplace key={user.id + ":" + placeId} user={user} placeId={placeId}
+                    ? <ManagedMarketplace key={user.id + ":" + placeId + ":" + reviewManagementEntry}
+                      user={user} placeId={placeId} reviewsOnly={reviewManagementEntry}
                       onVerifySession={() => void refresh()} />
                     : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
                       claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}

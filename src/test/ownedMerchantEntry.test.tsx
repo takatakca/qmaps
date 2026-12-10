@@ -4,15 +4,18 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
-import { ownedAccountUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewUrl, ownedMerchantUrl, ownedReviewUrl } from "@/lib/ownedRoutes";
+import {
+  ownedAccountUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl,
+  ownedListingReviewUrl, ownedMerchantUrl, ownedReviewUrl,
+} from "@/lib/ownedRoutes";
 
 vi.mock("@/components/account/OwnedLogin", () => ({
   default: ({ onReady }: { onReady: () => void }) => <button onClick={onReady}>Session de recette prête</button>,
 }));
 vi.mock("@/components/account/OwnedGallery", () => ({ default: () => <div data-gallery /> }));
 vi.mock("@/components/account/OwnedReviews", () => ({
-  default: ({ place, readOnly }: { place: string; readOnly?: boolean }) =>
-    <div data-review={place} data-readonly={String(Boolean(readOnly))} />,
+  default: ({ place, readOnly, owner, viewer }: { place: string; readOnly?: boolean; owner: boolean; viewer: string }) =>
+    <div data-review={place} data-readonly={String(Boolean(readOnly))} data-owner={String(owner)} data-viewer={viewer} />,
 }));
 
 const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
@@ -592,6 +595,128 @@ describe("entry to the owned merchant catalogue", () => {
     vi.stubGlobal("fetch", apiMock());
     await open("/compte");
     expect(host.querySelector('nav[aria-label="Espace QMAPS"] [aria-pressed="true"]')?.textContent).toBe("Découvrir");
+  });
+});
+
+describe("entry to independent merchant review management", () => {
+  const secondPlace = { id: "a54c1742-3806-4e7c-87f5-e31707c803dc", name: "Autre commerce de recette", city: "Laval" };
+  const address = () => host.querySelector("[data-workspace-location]")?.textContent;
+  const ownerReview = () => host.querySelector('[data-review][data-owner="true"]');
+  const link = (path: string) => host.querySelector<HTMLAnchorElement>(`a[href="${path}"]`);
+
+  it("preserves the exact destination at login and waits for fresh ownership before opening the focused reviews", async () => {
+    let finishOwnership!: (response: Response) => void;
+    const ownershipRead = new Promise<Response>(resolve => { finishOwnership = resolve; });
+    const normal = apiMock();
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => path === ownedPlacesUrl
+      ? ownershipRead : normal(path, options));
+    cache.setQueryData(["qmaps-owned-places", "qa-owner", "merchant"], [ownedPlace]);
+    vi.stubGlobal("fetch", fetchOwned);
+    const reviewUrl = ownedListingReviewManagementUrl(placeId.toUpperCase());
+    expect(new URLSearchParams(reviewUrl.split("?")[1]).get("mode")).toBe("gestion-avis");
+
+    await open(reviewUrl, true);
+    expect(host).toHaveTextContent("Connectez-vous avec le compte QMAPS qui gère cette fiche.");
+    expect(address()).toBe(reviewUrl);
+    expect(ownerReview()).toBeNull();
+    expect(fetchOwned.mock.calls.map(([path]) => path)).toEqual(["/api/v1/browser/me"]);
+
+    signedIn = true;
+    const login = [...host.querySelectorAll("button")].find(button => button.textContent === "Session de recette prête")!;
+    await act(async () => login.click());
+    await vi.waitFor(() => expect(fetchOwned.mock.calls.map(([path]) => path)).toContain(ownedPlacesUrl));
+    expect(ownerReview()).toBeNull();
+    expect(host).not.toHaveTextContent(ownedPlace.name);
+    await act(async () => finishOwnership(Response.json([secondPlace, ownedPlace])));
+
+    await vi.waitFor(() => expect(ownerReview()).toHaveAttribute("data-review", placeId));
+    expect(ownerReview()).toHaveAttribute("data-viewer", "qa-owner");
+    expect(host.querySelectorAll("[data-review]")).toHaveLength(1);
+    expect([...host.querySelectorAll("h1,h2,h3")].some(heading => heading.textContent === "Gérer les avis")).toBe(true);
+    expect(host).toHaveTextContent(ownedPlace.name);
+    expect(host).not.toHaveTextContent(secondPlace.name);
+    expect(link(ownedListingManageUrl(placeId))).toHaveTextContent("Gérer la fiche");
+    expect(link(ownedMerchantUrl)).toHaveTextContent("Voir mes commerces");
+    expect(host.querySelector("[data-gallery]")).toBeNull();
+    expect(fetchOwned.mock.calls.some(([path]) => path.startsWith("/api/v1/browser/places/"))).toBe(false);
+    expect(address()).toBe(reviewUrl);
+  });
+
+  it("refuses a listing absent from the exact account's current ownership without looking it up publicly", async () => {
+    signedIn = true;
+    const fetchOwned = apiMock([], [secondPlace]);
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingReviewManagementUrl(placeId));
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer."));
+    expect(link(ownedMerchantUrl)).toHaveTextContent("Voir mes commerces");
+    expect(link(ownedListingManageUrl(placeId))).toBeNull();
+    expect(host.querySelector("[data-review], [data-gallery]")).toBeNull();
+    expect(fetchOwned.mock.calls.map(([path]) => path)).toContain(ownedPlacesUrl);
+    expect(fetchOwned.mock.calls.some(([path]) => path.startsWith("/api/v1/browser/places/"))).toBe(false);
+  });
+
+  it.each([[503, "Liste temporairement indisponible"], [409, "Session modifiée"]])(
+    "does not use cached ownership when the fresh check fails (%s)", async (status, error) => {
+      signedIn = true;
+      const normal = apiMock();
+      const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => path === ownedPlacesUrl
+        ? Response.json({ error }, { status }) : normal(path, options));
+      cache.setQueryData(["qmaps-owned-places", "qa-owner", "merchant"], [ownedPlace]);
+      vi.stubGlobal("fetch", fetchOwned);
+
+      await open(ownedListingReviewManagementUrl(placeId));
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(error));
+      expect(host).not.toHaveTextContent(ownedPlace.name);
+      expect(host.querySelector("[data-review], [data-gallery]")).toBeNull();
+      expect(link(ownedListingManageUrl(placeId))).toBeNull();
+      expect(fetchOwned.mock.calls.map(([path]) => path)).toContain(ownedPlacesUrl);
+      expect(fetchOwned.mock.calls.some(([path]) => path.startsWith("/api/v1/browser/places/"))).toBe(false);
+    },
+  );
+
+  it.each(["&mode=gestion-avis", `&fiche=${placeId}`, "&onglet=commerces"])(
+    "does not activate merchant review management with an ambiguous intent (%s)", async duplicate => {
+      signedIn = true;
+      const fetchOwned = apiMock([], [ownedPlace]);
+      vi.stubGlobal("fetch", fetchOwned);
+      await open(ownedListingReviewManagementUrl(placeId) + duplicate);
+      await settle();
+      expect(ownerReview()).toBeNull();
+      expect(fetchOwned.mock.calls.map(([path]) => path)).not.toContain(ownedPlacesUrl);
+    },
+  );
+
+  it("offers a separate reviews link for each real merchant listing and opens only the clicked listing", async () => {
+    signedIn = true;
+    const example = { id: "a9bf0001-0000-4000-8000-000000000001", name: "QMAPS Démo — Bistro de nuit", city: "Montréal" };
+    const invalid = { id: "not-a-listing", name: "Identité invalide", city: "Montréal" };
+    const fetchOwned = apiMock([], [ownedPlace, example, invalid, secondPlace]);
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl, true);
+
+    const reviewLinks = () => [...host.querySelectorAll<HTMLAnchorElement>("a")]
+      .filter(anchor => anchor.textContent?.trim() === "Gérer les avis");
+    await vi.waitFor(() => expect(reviewLinks()).toHaveLength(2));
+    expect(reviewLinks().map(anchor => anchor.getAttribute("href"))).toEqual([
+      ownedListingReviewManagementUrl(placeId), ownedListingReviewManagementUrl(secondPlace.id),
+    ]);
+    expect(reviewLinks().every(anchor => !anchor.closest("button"))).toBe(true);
+    const previousCalls = fetchOwned.mock.calls.length;
+    await act(async () => reviewLinks()[1].click());
+    await vi.waitFor(() => expect(ownerReview()).toHaveAttribute("data-review", secondPlace.id));
+    expect(address()).toBe(ownedListingReviewManagementUrl(secondPlace.id));
+    expect(host).not.toHaveTextContent(ownedPlace.name);
+    expect(link(ownedListingManageUrl(secondPlace.id))).toHaveTextContent("Gérer la fiche");
+    expect(link(ownedListingManageUrl(placeId))).toBeNull();
+    const follow = fetchOwned.mock.calls.slice(previousCalls).map(([path]) => path);
+    expect(follow).toContain(ownedPlacesUrl);
+    expect(follow.some(path => path.startsWith("/api/v1/browser/places/"))).toBe(false);
+
+    await act(async () => link(ownedMerchantUrl)!.click());
+    expect(address()).toBe(ownedMerchantUrl);
+    expect(ownerReview()).toBeNull();
+    await vi.waitFor(() => expect(reviewLinks()).toHaveLength(2));
   });
 });
 
