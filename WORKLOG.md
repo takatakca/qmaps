@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-owner-gallery-cover-receipt | 2 448 tests Web et Chromium isolé verts | relire la couverture actuelle de la même galerie après une réponse incertaine sans renvoyer la sélection | vérifier le compte, la relecture de la première page et le Web servi sans écrire en production
+
 2026-12-10 | Codex | codex/qmaps-admin-claim-decision-history | 171 tests Web ciblés, PostgreSQL jetable et Chromium verts | retrouver dans la console les décisions de revendication du même administrateur et relire le reçu exact sans écrire | confirmer en CI puis vérifier séparément le Web servi et la capacité de l’API avec la migration 039
 
 2026-12-10 | Codex | codex/qmaps-public-listing-amenities | 242 tests Web ciblés et Chromium verts | afficher sur la fiche publique indépendante les commodités positives confirmées de la fiche exacte | vérifier le Web servi et distinguer l’affichage de recette des valeurs effectivement présentes en ligne
