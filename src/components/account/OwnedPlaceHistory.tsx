@@ -13,7 +13,11 @@ const currentYear = new Date().getFullYear();
 const same = (a: HistoryFields, b: HistoryFields) =>
   a.founding_year === b.founding_year && a.business_history === b.business_history;
 const countCharacters = (value: string) => Array.from(value).length;
-const forbiddenControls = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
+const hasForbiddenControls = (value: string) => Array.from(value).some(character => {
+  const code = character.codePointAt(0);
+  return code !== 9 && code !== 10 && code !== 13 &&
+    ((code >= 0 && code <= 31) || (code >= 127 && code <= 159));
+});
 
 function verified(value: unknown, place: string): OwnedHistory | null {
   if (!value || typeof value !== "object" || (value as { id?: unknown }).id !== place) return null;
@@ -59,7 +63,7 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
   const changed = !same(intended, current);
   const yearValid = year === "" || (/^\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
     Number(year) >= 1000 && Number(year) <= currentYear);
-  const storyValid = countCharacters(story) <= 2000 && !forbiddenControls.test(story);
+  const storyValid = countCharacters(story) <= 2000 && !hasForbiddenControls(story);
   const stale = conflict || (draft !== null && !same(baseline, current));
   const canSave = Boolean(draft) && changed && yearValid && storyValid && !stale && !busy && !result.isFetching;
 
