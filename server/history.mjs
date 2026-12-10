@@ -1,5 +1,9 @@
 const MAX_YEAR = new Date().getFullYear();
-const hasForbiddenControl = (value) => /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value);
+const hasForbiddenControl = (value) => Array.from(value).some((character) => {
+  const code = character.codePointAt(0);
+  return code !== 9 && code !== 10 && code !== 13 &&
+    ((code >= 0 && code <= 31) || (code >= 127 && code <= 159));
+});
 
 /** Validate the Classic history fields without silently trimming legacy text. */
 export function canonicalBusinessHistory(foundingYear, businessHistory) {
