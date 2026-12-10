@@ -16,6 +16,9 @@ revoke all on table qmaps_private.conversation_creation_receipts from public,ano
 -- SECURITY DEFINER owners may inspect only the account identity fields used by these functions.
 -- End-user roles receive no direct access to auth.users.
 grant select (id,raw_user_meta_data,deleted_at) on auth.users to qmaps_gateway;
+grant select (id,display_name,avatar_url) on public.profiles to qmaps_gateway;
+grant select,insert on public.conversations,public.conversation_participants to qmaps_gateway;
+grant select,insert,update (is_read) on public.messages to qmaps_gateway;
 
 -- The browser gateway enters the authenticated role. Keep these public tables
 -- limited to the exact reads and writes used by the independent API routes.
