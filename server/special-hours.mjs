@@ -1,8 +1,8 @@
 // Canonical date-keyed exceptions for a business's special opening hours.
 // The weekly hours contract is intentionally unchanged: exceptions replace the
 // entire Québec civil day, and an earlier close means the following day.
-const HHMM = /^([01]\\d|2[0-3]):[0-5]\\d$/;
-const DATE = /^(\\d{4})-(\\d{2})-(\\d{2})$/;
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const record = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 const validDate = (key) => {
   const match = DATE.exec(key);
@@ -32,7 +32,7 @@ export function canonicalSpecialHours(raw) {
         Object.keys(day).some(k => !["closed", "blocks", "note"].includes(k)) ||
         typeof day.closed !== "boolean" || !Array.isArray(day.blocks) || day.blocks.length > 2) return undefined;
     if (day.note !== undefined && day.note !== null &&
-        (typeof day.note !== "string" || day.note.length > 100 || /\\p{Cc}/u.test(day.note))) return undefined;
+        (typeof day.note !== "string" || day.note.length > 100 || /\p{Cc}/u.test(day.note))) return undefined;
     if (day.closed && day.blocks.length !== 0) return undefined;
     if (!day.closed && day.blocks.length === 0) return undefined;
     if (!day.blocks.every(validBlock)) return undefined;
