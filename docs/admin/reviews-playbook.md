@@ -30,8 +30,11 @@ Moderation of `reviews` and related signals via `/admin/review-moderation`,
 ## Hiding a review
 - Use the **Hide** action in `/admin/review-moderation`.
 - Always set `hidden_reason` (free-text, internal).
-- Hidden reviews remain in the database; they are excluded from public
-  ratings via the existing trigger.
+- Hidden reviews remain in the database. On the independent QMAPS API with
+  migration 033 applied, public review averages and counts include only
+  `visible` and `trusted` reviews, matching the public review list's moderation
+  filter. The migration corrects affected stored totals without deleting
+  review rows or resetting imported totals on listings unrelated to the repair.
 
 ## Never delete
 - Do **not** delete rows from `reviews`. Hiding preserves audit trail.

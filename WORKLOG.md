@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-moderated-review-aggregates | tests PostgreSQL et HTTP jetables verts | exclure des notes publiques les avis masqués ou en examen et corriger les totaux concernés sans effacer les avis | confirmer l’upgrade, la reprise sans réapplication et le retour à l’image précédente en CI, puis vérifier séparément Web et API en ligne
+
 2026-12-10 | Codex | codex/qmaps-private-own-review | 127 tests Web, 25 tests Node et PostgreSQL jetable verts | retrouver en lecture seule son avis non public sans l’exposer dans la communauté ni à un autre compte | confirmer la CI et contrôler séparément la version servie et la disponibilité de l’API
 
 2026-12-10 | Codex | codex/qmaps-owner-verified-address-heading | 191 tests ciblés verts | remettre la ville et la rue confirmées dans l’entête du bon commerce sans autre requête | confirmer en CI puis distinguer le code déployé de la recette positive avec une session commerçant
