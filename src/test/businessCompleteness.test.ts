@@ -42,10 +42,21 @@ describe("getBusinessCompleteness", () => {
         languages: ["Français"],
         accessibility: ["Rampe"],
       },
-      [{ id: "1", business_id: "b", name: "Item" }],
+      [{ id: "1", business_id: "b", name: "Item", is_available: true }],
     );
     expect(r.score).toBe(100);
     expect(r.missing).toEqual([]);
+  });
+
+  it("requires a named, confirmed available item and does not require a price", () => {
+    const items = [
+      { id: "draft", business_id: "b", name: "Article masqué", is_available: false },
+      { id: "unknown", business_id: "b", name: "Statut non confirmé" },
+      { id: "unnamed", business_id: "b", name: "  ", is_available: true },
+    ];
+    expect(getBusinessCompleteness({}, items).missing).toContain("menu");
+    expect(getBusinessCompleteness({}, [...items, { id: "public", business_id: "b", name: "Soupe", price_cents: null,
+      is_available: true }]).completed).toContain("menu");
   });
 
   it("score is clamped to 0..100", () => {
