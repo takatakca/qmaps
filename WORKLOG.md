@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-merchant-selected-grant | 107 tests ciblés et Chromium verts | fermer l’éditeur marchand quand une liste de commerces relue confirme la perte de la fiche sélectionnée, garder le brouillon et permettre un retour explicite | vérifier la recette isolée, le Web servi et les refus invités sans écrire en production
+
 2026-12-10 | Codex | codex/qmaps-connected-scope-recovery | 223 tests ciblés et trois parcours Chromium verts | reprendre le catalogue marchand sur le compte vérifié, attendre la fiche exacte avant l’avis et aligner la liste d’attente sur la relecture d’une demande | vérifier les liens invités et le SHA Web séparément de l’API, sans rejouer une écriture
 
 2026-12-10 | Codex | codex/qmaps-canonical-public-contact | 125 tests ciblés et Chromium verts | afficher sur la fiche publique canonique le téléphone et le site déjà publics dans l’annuaire et issus de l’éditeur commerçant, sans autre requête | confirmer l’enregistrement et l’effacement sur PostgreSQL jetable, puis vérifier le Web servi séparément de l’API

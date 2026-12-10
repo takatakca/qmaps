@@ -565,6 +565,81 @@ describe("entry to the owned merchant catalogue", () => {
     expect(fetchOwned.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
   });
 
+  it("closes an inline merchant editor only when a fresh successful catalogue no longer contains its listing", async () => {
+    signedIn = true;
+    const remaining = { id: "a54c1742-3806-4e7c-87f5-e31707c803dc", name: "Deuxième commerce", city: "Laval" };
+    const remainingProfile = `/api/v1/browser/places/${remaining.id}/profile?account=qa-owner`;
+    const queryKey = ["qmaps-owned-places", "qa-owner", "merchant"];
+    const reload = () => cache.refetchQueries({ queryKey, exact: true });
+    const normal = apiMock();
+    let catalogue = () => Promise.resolve(Response.json([ownedPlace, remaining]));
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => path === ownedPlacesUrl
+      ? catalogue() : path === remainingProfile
+        ? Response.json({ id: remaining.id, name: remaining.name, description: null }) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    const draftKey = `qmaps:post-draft:qa-owner:${placeId}`;
+    const draft = JSON.stringify({ title: "Mon brouillon", body: "Texte à conserver", revision: "witness" });
+    sessionStorage.setItem(draftKey, draft);
+    const address = () => host.querySelector("[data-workspace-location]")?.textContent;
+    const button = (label: string) => [...host.querySelectorAll("button")].find(control => control.textContent?.trim() === label);
+    const listing = (name: string) => [...host.querySelectorAll("button")].find(control => control.textContent?.startsWith(name));
+
+    await open(ownedMerchantUrl, true);
+    await vi.waitFor(() => expect(listing(ownedPlace.name)).toBeEnabled());
+    await act(async () => listing(ownedPlace.name)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
+    expect(host.querySelector("[data-gallery]")).toBeInTheDocument();
+    expect(host.querySelector("#post-title")).toHaveValue("Mon brouillon");
+
+    let fail!: (response: Response) => void;
+    catalogue = () => new Promise<Response>(resolve => { fail = resolve; });
+    let reading!: Promise<void>;
+    await act(async () => { reading = reload(); });
+    await vi.waitFor(() => expect(cache.getQueryState(queryKey)?.fetchStatus).toBe("fetching"));
+    expect(host).toHaveTextContent(ownedPlace.name);
+    expect(host.querySelector("#post-title")).toHaveValue("Mon brouillon");
+    await act(async () => { fail(Response.json({ error: "Catalogue momentanément indisponible" }, { status: 503 })); await reading; });
+    await vi.waitFor(() => expect(cache.getQueryState(queryKey)?.status).toBe("error"));
+    expect(host).toHaveTextContent("Modifier ma fiche");
+    expect(host.querySelector("[data-gallery]")).toBeInTheDocument();
+
+    const callsBeforeRemoval = fetchOwned.mock.calls.length;
+    catalogue = () => Promise.resolve(Response.json([remaining]));
+    await act(async () => { await reload(); });
+    expect(cache.getQueryData(queryKey)).toEqual([remaining]);
+    const removed = () => expect(host.querySelector('[role="alert"]'))
+      .toHaveTextContent("Cette fiche ne fait plus partie des commerces que vous pouvez gérer.");
+    await vi.waitFor(removed);
+    expect(address()).toBe(ownedMerchantUrl);
+    expect(host).not.toHaveTextContent("Modifier ma fiche");
+    expect(host.querySelector("[data-gallery], [data-review], #post-title")).toBeNull();
+    expect(sessionStorage.getItem(draftKey)).toBe(draft);
+    expect(fetchOwned.mock.calls.slice(callsBeforeRemoval).map(([path]) => path)).toEqual([ownedPlacesUrl]);
+
+    catalogue = () => new Promise<Response>(resolve => { fail = resolve; });
+    await act(async () => { reading = reload(); });
+    await vi.waitFor(() => expect(cache.getQueryState(queryKey)?.fetchStatus).toBe("fetching"));
+    removed();
+    await act(async () => { fail(Response.json({ error: "Catalogue momentanément indisponible" }, { status: 503 })); await reading; });
+    await vi.waitFor(() => expect(cache.getQueryState(queryKey)?.status).toBe("error"));
+    removed();
+    expect(host.querySelector("[data-gallery], [data-review], #post-title")).toBeNull();
+    catalogue = () => Promise.resolve(Response.json([remaining]));
+    await act(async () => { await reload(); });
+
+    expect(button("Retour aux fiches")).toBeEnabled();
+    await act(async () => button("Retour aux fiches")!.click());
+    expect(address()).toBe(ownedMerchantUrl);
+    expect(listing(ownedPlace.name)).toBeUndefined();
+    expect(listing(remaining.name)).toBeEnabled();
+    await act(async () => listing(remaining.name)!.click());
+    await vi.waitFor(() => expect(host.querySelector("h2")).toHaveTextContent(remaining.name));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
+    expect(host.querySelector("#post-title")).toHaveValue("");
+    expect(fetchOwned.mock.calls.some(([path]) => path === remainingProfile)).toBe(true);
+    expect(fetchOwned.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+  });
+
   it.each([
     ["Mon commerce", ownedMerchantUrl],
     ["Découvrir", ownedAccountUrl],
