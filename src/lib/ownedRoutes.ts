@@ -7,6 +7,7 @@ const photoIntent = "photo";
 const waitlistIntent = "attente";
 const claimIntent = "revendication";
 const claimHistoryTab = "revendications";
+const publisherBlocksTab = "editeurs-bloques";
 const managementIntent = "gestion";
 const reviewManagementIntent = "gestion-avis";
 
@@ -16,6 +17,7 @@ export const ownedMerchantUrl = ownedAccountUrl + "?onglet=" + merchantTab;
 export const ownedFavoritesUrl = ownedAccountUrl + "?onglet=" + favoritesTab;
 export const ownedRecentDirectoryUrl = "/historique";
 export const ownedClaimHistoryUrl = ownedAccountUrl + "?onglet=" + claimHistoryTab;
+export const ownedPublisherBlocksUrl = ownedAccountUrl + "?onglet=" + publisherBlocksTab;
 export const ownedReviewUrl = ownedAccountUrl + "?onglet=" + reviewIntent;
 
 export function wantsOwnedSignup(params: URLSearchParams) {
@@ -73,6 +75,11 @@ export function wantsOwnedListingManagement(params: URLSearchParams) {
 
 export function wantsOwnedClaimHistory(params: URLSearchParams) {
   return params.getAll("onglet").length === 1 && params.get("onglet") === claimHistoryTab &&
+    !params.has("fiche") && !params.has("mode");
+}
+
+export function wantsOwnedPublisherBlocks(params: URLSearchParams) {
+  return params.getAll("onglet").length === 1 && params.get("onglet") === publisherBlocksTab &&
     !params.has("fiche") && !params.has("mode");
 }
 
