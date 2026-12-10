@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
-import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
+import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 
 export function PublicationTerms({ userId }: { userId: string }) {
@@ -94,27 +94,27 @@ function PublisherSource({ listing }: { listing?: string | null }) {
 
 const reportRoute = "console/listing-reports";
 const decisionUnconfirmed = "La décision n’a pas été confirmée. Vérifiez la file avant de réessayer.";
-const accessRefused = (error: unknown) => error instanceof QmapsRequestError &&
-  ([401, 403].includes(error.status) || (error.status === 409 && error.message === "Session modifiée"));
-
-export function PublisherModeration({ userId }: { userId: string }) {
+export function PublisherModeration({ userId, onVerifySession }: {
+  userId: string; onVerifySession?: (signal: AbortSignal) => Promise<boolean>;
+}) {
   const account = "?" + new URLSearchParams({ account: userId });
-  const query = useQuery({
-    queryKey: [...ownedAdminQueryKey(userId), "listing-reports"],
-    queryFn: async ({ signal }) => {
+  const [error, setError] = useState(""), [busy, setBusy] = useState(false), [confirm, setConfirm] = useState("");
+  const submitting = useRef(false);
+  const access = useModerationQueue({
+    userId, name: "listing-reports", onVerifySession,
+    onRefused: () => setConfirm(""), onRecovered: () => setError(""),
+    read: async signal => {
       const rows = await ownedApi<Report[]>(reportRoute + account, "GET", undefined, signal);
-      if (!Array.isArray(rows)) throw new Error("La file des signalements n’a pas pu être vérifiée.");
+      if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" || !row.id ||
+          !["user", "business"].includes(row.target_type) || typeof row.target_id !== "string" ||
+          typeof row.details !== "string" || typeof row.created_at !== "string")) {
+        throw new Error("La file des signalements n’a pas pu être vérifiée.");
+      }
       return rows;
     },
-    networkMode: "always",
-    retry: false,
   });
-  const [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [confirm, setConfirm] = useState("");
-  const [blockedAfterRefusal, setBlockedAfterRefusal] = useState(false);
-  const submitting = useRef(false);
-  const locked = busy || query.fetchStatus !== "idle" || blockedAfterRefusal;
+  const query = access.query;
+  const locked = busy || query.fetchStatus !== "idle" || !!access.refusal;
   async function decide(id: string, action: "hide" | "dismiss") {
     if (submitting.current || locked || !query.isSuccess || !query.data.some(row => row.id === id) ||
         (action === "hide" && confirm !== id)) return;
@@ -129,9 +129,8 @@ export function PublisherModeration({ userId }: { userId: string }) {
       await query.refetch();
     } catch (e) {
       setConfirm("");
-      if (e instanceof QmapsRequestError && accessRefused(e)) {
-        setBlockedAfterRefusal(true);
-        setError(e.message);
+      if (isModerationAccessRefusal(e)) {
+        access.refuse(e);
       } else if (!(e instanceof QmapsRequestError) || [404, 408, 409].includes(e.status) || e.status >= 500) {
         setError(e instanceof QmapsRequestError && e.status === 409 ? e.message : decisionUnconfirmed);
         // A lost receipt can mean the action committed. Never replay it or infer success from absence.
@@ -149,14 +148,19 @@ export function PublisherModeration({ userId }: { userId: string }) {
       <h3 className="text-xl font-semibold">
         Signalements des fiches et des éditeurs
       </h3>
-      {query.isPending ? (
+      {access.refusal ? <div className="space-y-2">
+        <p role="alert">{access.recoveryError || access.refusal.message}</p>
+        {onVerifySession && <Button type="button" variant="outline" disabled={busy || access.verifying}
+          aria-label="Vérifier ma connexion pour les signalements des fiches et des éditeurs"
+          onClick={() => void access.verifyAccess()}>Vérifier ma connexion</Button>}
+      </div> : query.isPending ? (
         <p>Chargement…</p>
       ) : query.isError ? (
         <div className="space-y-2">
           <p role="alert">{query.error.message}</p>
-          {!accessRefused(query.error) && <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>
+          <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>
             Réessayer de charger les signalements
-          </Button>}
+          </Button>
         </div>
       ) : query.data.length === 0 ? (
         <p>Aucun signalement ouvert.</p>
@@ -216,7 +220,7 @@ export function PublisherModeration({ userId }: { userId: string }) {
           ))}
         </ul>
       )}
-      {error && <p role="alert">{error}</p>}
+      {!access.refusal && error && <p role="alert">{error}</p>}
     </section>
   );
 }

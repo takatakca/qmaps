@@ -127,7 +127,8 @@ describe("native console photo decision receipts", () => {
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(error));
     expect(host).not.toHaveTextContent(unconfirmed);
     expect(host).not.toHaveTextContent("Signalement classé");
-    expect(button("Conserver la photo")).toBeDisabled();
+    expect(button("Conserver la photo")).toBeUndefined();
+    expect(host.querySelector("img")).toBeNull();
     expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[queue, "GET"], [action, "POST"]]);
   });
 });

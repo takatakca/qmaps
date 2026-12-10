@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-moderation-session-recovery | 187 tests ciblés verts | rétablir les files de modération après vérification du même administrateur et relecture, sans réémettre de décision ni afficher les détails en cache lors d’un refus | confirmer en CI puis vérifier le Web servi et les refus anonymes, sans connecter de compte de production
+
 2026-12-10 | Codex | codex/qmaps-moderated-review-aggregates | tests PostgreSQL et HTTP jetables verts | exclure des notes publiques les avis masqués ou en examen et corriger les totaux concernés sans effacer les avis | confirmer l’upgrade, la reprise sans réapplication et le retour à l’image précédente en CI, puis vérifier séparément Web et API en ligne
 
 2026-12-10 | Codex | codex/qmaps-private-own-review | 127 tests Web, 25 tests Node et PostgreSQL jetable verts | retrouver en lecture seule son avis non public sans l’exposer dans la communauté ni à un autre compte | confirmer la CI et contrôler séparément la version servie et la disponibilité de l’API

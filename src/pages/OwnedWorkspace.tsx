@@ -173,8 +173,8 @@ function Console({ userId, onVerifySession }: {
       </Button>
       <section id="moderation" aria-labelledby="moderation-title" tabIndex={-1} className="scroll-mt-4 space-y-5">
         <h2 id="moderation-title" className="text-2xl font-bold">Modération de l’annuaire QMAPS</h2>
-        <PublisherModeration key={"listing-reports:" + userId} userId={userId} />
-        <PhotoModeration key={userId} userId={userId} />
+        <PublisherModeration key={"listing-reports:" + userId} userId={userId} onVerifySession={onVerifySession} />
+        <PhotoModeration key={userId} userId={userId} onVerifySession={onVerifySession} />
       </section>
       <ClosureQueue userId={userId} />
       <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession} />
