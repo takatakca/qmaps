@@ -15,7 +15,7 @@ const api = vi.mocked(ownedApi);
 const account = vi.mocked(currentDirectoryAccount);
 const place = "a5000000-0000-4000-8000-000000000001";
 const viewer = "b5000000-0000-4000-8000-000000000002";
-const endpoint = \`places/\${place}/special-hours?account=\${viewer}\`;
+const endpoint = `places/${place}/special-hours?account=${viewer}`;
 const loaded = (special_hours: unknown) => ({ id: place, special_hours });
 
 function setup() {
