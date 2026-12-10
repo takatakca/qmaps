@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+export async function verifyOwnerTransfers({ localApi, owner, successor, admin, otherAdmin, fixtureSql }) {
+  const origin = new URL(localApi);
+  assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use a disposable loopback API");
+  const queuePath = "console/owner-transfers";
+  const bound = (path, member) => `${path}?${new URLSearchParams({ account: member.user_id })}`;
+  async function send(path, { member, method = "GET", data, status = 200, browser = true,
+    browserOrigin = "https://qmaps.ca" } = {}) {
+    const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${path}`, origin), {
+      method, redirect: "error", signal: AbortSignal.timeout(12_000),
+      headers: {
+        ...(browser && { Origin: browserOrigin }),
+        ...(member && (browser ? { Cookie: `__Host-qmaps_session=${member.token}` } : { Authorization: `Bearer ${member.token}` })),
+        ...(data !== undefined && { "Content-Type": "application/json" }),
+      },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    assert.equal(response.status, status, `${method} ${path}`);
+    if (path.startsWith(queuePath)) {
+      assert.deepEqual(response.headers.get("cache-control")?.split(",").map(value => value.trim()).sort(), ["no-store", "private"]);
+    }
+    const value = await response.json();
+    if (status >= 400) assert.deepEqual(Object.keys(value), ["error"]);
+    return value;
+  }
+  const place = await send("places", { member: owner, method: "POST", status: 201,
+    data: { name: "Commerce du transfert de recette", city: "Québec", address: "Adresse de recette" } });
+  const transfer = randomUUID(), rejection = randomUUID(), stale = randomUUID(), legacy = randomUUID(), claim = randomUUID();
+  const sql = (statement) => fixtureSql({
+    place: place.id, transfer, rejection, stale, legacy, claim,
+    owner: owner.user_id, successor: successor.user_id, reviewer: admin.user_id, other: otherAdmin.user_id,
+  }, statement);
+  sql(`INSERT INTO public.user_roles(user_id,role) VALUES (:'other','admin');
+       INSERT INTO public.business_owner_transfer_requests
+         (id,business_id,current_owner_user_id,requested_owner_user_id,status,reason)
+       VALUES
+         (:'transfer',:'place',:'owner',:'successor','pending','Motif vérifié de recette'),
+         (:'rejection',:'place',:'owner',:'other','pending',NULL),
+         (:'stale',:'place',:'owner',:'successor','pending',NULL),
+         (:'legacy',:'place',:'owner',:'successor','approved','Ancienne décision sans reçu indépendant');
+       INSERT INTO public.business_claim_requests(id,business_id,user_id,contact_name,business_email,message)
+       VALUES (:'claim',:'place',:'successor','Réclamant','qa@example.invalid','Demande antérieure à l’attribution');`);
+
+  const ids = { placeId: place.id, currentOwnerId: owner.user_id, requestedOwnerId: successor.user_id };
+  const pathFor = id => `${queuePath}/${id}`;
+  const get = (id, member = admin, options = {}) => send(bound(pathFor(id), member), { member, ...options });
+  const queue = (member = admin, options = {}) => send(bound(queuePath, member), { member, ...options });
+  const post = (id, operation, data, member = admin, options = {}) =>
+    send(bound(`${pathFor(id)}/${operation}`, member), { member, method: "POST", data, ...options });
+  const valid = { confirmed: true, note: "Pièces vérifiées.", expected: ids };
+  const profile = member => send(bound(`places/${place.id}/profile`, member), { member, status: member === owner ? 200 : 404 });
+  const pending = id => ({ id, ...ids, status: "pending", decidedByViewer: false, decidedAt: null, note: null, attributionConfirmed: false });
+  // No request creation is needed: begin with the exact queue GET against a
+  // pre-existing request shape supported by the ordinary installed schema.
+  const rows = await queue();
+  const selected = rows.find(row => row.id === transfer);
+  assert.deepEqual(selected, { id: transfer, ...ids, placeName: place.name, createdAt: selected?.createdAt,
+    reason: "Motif vérifié de recette", approvalAvailable: true });
+  assert.ok(Number.isFinite(Date.parse(selected.createdAt)));
+  assert.equal(rows.some(row => row.id === legacy), false);
+  assert.equal((await queue(otherAdmin)).find(row => row.id === rejection)?.approvalAvailable, false);
+  assert.deepEqual(await get(transfer), pending(transfer));
+  assert.deepEqual(await get(transfer, otherAdmin, { browser: false }), pending(transfer));
+  assert.equal((await send(bound("console", admin), { member: admin })).owner_transfers_available, true);
+
+  for (const [path, method] of [[queuePath, "GET"], [pathFor(transfer), "GET"], [`${pathFor(transfer)}/approve`, "POST"]]) {
+    const data = method === "POST" ? valid : undefined;
+    await send(bound(path, admin), { method, data, status: 401 });
+    await send(bound(path, owner), { member: owner, method, data, status: 403 });
+    await send(bound(path, admin), { member: otherAdmin, method, data, status: 409 });
+    for (const malformed of [path, bound(path, admin) + "&account=" + admin.user_id, path + "?account=invalid"])
+      await send(malformed, { member: admin, method, data, status: 400 });
+  }
+  await post(transfer, "approve", valid, admin, { browserOrigin: "https://example.invalid", status: 403 });
+  await get(randomUUID(), admin, { status: 404 });
+  await get(legacy, admin, { status: 404 });
+  await post(randomUUID(), "approve", valid, admin, { status: 404 });
+  for (const data of [
+    { ...valid, confirmed: false }, { ...valid, note: "x".repeat(501) }, { ...valid, note: "N\u0000L" },
+    { ...valid, note: undefined }, { ...valid, expected: { ...ids, placeId: "unknown" } },
+    { ...valid, expected: { ...ids, approved: true } }, { ...valid, expected: undefined },
+  ]) await post(transfer, "approve", data, admin, { status: 400 });
+
+  // Transferring must not relax the established no-overwrite claim action.
+  await send(bound(`console/claims/${claim}/approve`, admin),
+    { member: admin, method: "POST", data: { confirmed: true }, status: 409 });
+  assert.equal(await profile(owner).then(row => row.id), place.id);
+  await profile(successor);
+  const stored = () => JSON.parse(sql(`SELECT jsonb_build_object('listing',to_jsonb(b)-'updated_at','transfer',to_jsonb(t))
+    FROM public.businesses b JOIN public.business_owner_transfer_requests t ON t.business_id=b.id
+    WHERE b.id=:'place' AND t.id=:'transfer';`).trim());
+  const original = stored();
+
+  // Both visibility signals must allow approval, even when a legacy fixture
+  // has inconsistent booleans. Read/reject remain available for triage.
+  sql("UPDATE public.businesses SET status='hidden' WHERE id=:'place';");
+  assert.equal((await queue()).find(row => row.id === transfer)?.approvalAvailable, false);
+  await post(transfer, "approve", valid, admin, { status: 409 });
+  assert.deepEqual(await get(transfer), pending(transfer));
+  sql("UPDATE public.businesses SET status='open' WHERE id=:'place';");
+
+  sql("UPDATE public.business_owner_transfer_requests SET requested_owner_user_id=:'other' WHERE id=:'stale';");
+  await post(stale, "approve", valid, admin, { status: 409 });
+  assert.equal((await get(stale)).requestedOwnerId, otherAdmin.user_id);
+  const otherIds = { ...ids, requestedOwnerId: otherAdmin.user_id };
+  await post(rejection, "approve", { ...valid, expected: otherIds }, otherAdmin, { status: 403 });
+  const rejected = await post(rejection, "reject", { confirmed: true, note: null, expected: otherIds });
+  assert.deepEqual(rejected, { id: rejection, ...otherIds, status: "rejected", decidedByViewer: true,
+    decidedAt: rejected.decidedAt, note: null, attributionConfirmed: false });
+  assert.ok(Number.isFinite(Date.parse(rejected.decidedAt)));
+  assert.deepEqual(stored(), original);
+  await post(rejection, "approve", { ...valid, expected: otherIds }, admin, { status: 409 });
+
+  const responses = await Promise.allSettled([admin, otherAdmin].map(member =>
+    post(transfer, "approve", { ...valid, note: "  " + valid.note + "  " }, member)));
+  assert.equal(responses.filter(row => row.status === "fulfilled").length, 1);
+  const winner = responses.findIndex(row => row.status === "fulfilled");
+  const actors = [admin, otherAdmin];
+  assert.equal(responses[1 - winner].reason.actual, 409);
+  const approved = responses[winner].value;
+  assert.deepEqual(approved, { ...pending(transfer), status: "approved", decidedByViewer: true,
+    decidedAt: approved.decidedAt, note: valid.note, attributionConfirmed: true });
+  assert.ok(Number.isFinite(Date.parse(approved.decidedAt)));
+  assert.deepEqual(await get(transfer, actors[winner]), approved, "Reopen an exact immutable receipt without replaying");
+  assert.deepEqual(await get(transfer, actors[1 - winner]), { ...approved, decidedByViewer: false });
+  assert.equal((await queue()).some(row => row.id === transfer), false);
+  assert.equal((await queue()).find(row => row.id === stale)?.approvalAvailable, false);
+  assert.equal((await send(bound(`places/${place.id}/profile`, successor), { member: successor })).id, place.id);
+  await send(bound(`places/${place.id}/profile`, owner), { member: owner, status: 404 });
+  await post(stale, "approve", { ...valid, expected: otherIds }, admin, { status: 409 });
+  assert.deepEqual(stored().listing, { ...original.listing, owner_user_id: successor.user_id, is_claimed: true });
+  const audit = JSON.parse(sql("SELECT to_jsonb(d) FROM qmaps_private.owner_transfer_decisions d WHERE transfer_id=:'transfer';").trim());
+  assert.equal(audit.actor_user_id, actors[winner].user_id);
+  assert.equal(audit.status, "approved");
+  assert.equal(audit.note, valid.note);
+  assert.equal(new Date(audit.decided_at).toISOString(), approved.decidedAt);
+  sql("UPDATE public.businesses SET owner_user_id=:'other' WHERE id=:'place';");
+  assert.deepEqual(await get(transfer, actors[winner]), approved, "A later ownership change must not change the historical receipt");
+  sql(`DO $grants$
+       DECLARE signature text;
+       BEGIN
+         FOREACH signature IN ARRAY ARRAY[
+           'public.qmaps_pending_owner_transfers()',
+           'public.qmaps_read_owner_transfer_decision(uuid)',
+           'public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)'
+         ] LOOP
+           IF NOT has_function_privilege('authenticated',signature,'EXECUTE')
+             OR has_function_privilege('anon',signature,'EXECUTE')
+             OR has_function_privilege('qmaps_gateway',signature,'EXECUTE') THEN
+             RAISE EXCEPTION 'Incorrect owner transfer routine grants';
+           END IF;
+         END LOOP;
+         IF has_table_privilege('authenticated','qmaps_private.owner_transfer_decisions','SELECT')
+           OR has_table_privilege('qmaps_gateway','qmaps_private.owner_transfer_decisions','UPDATE')
+           OR has_table_privilege('anon','qmaps_private.owner_transfer_decisions','SELECT') THEN
+           RAISE EXCEPTION 'The exact decision ledger must not be directly accessible';
+         END IF;
+       END
+       $grants$;`);
+  console.log("QMAPS owner transfers: verified pending review, immutable exact receipt, actor audit and atomic guarded assignment.");
+}
