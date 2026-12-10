@@ -20,7 +20,6 @@ revoke all on public.conversations, public.conversation_participants, public.mes
 grant select on public.conversations, public.conversation_participants to authenticated;
 grant select,insert on public.messages to authenticated;
 grant select,update (is_read) on public.notifications to authenticated;
-grant select (id,display_name,avatar_url) on public.profiles to authenticated;
 
 create index if not exists qmaps_conversation_participant_member
   on public.conversation_participants(user_id,conversation_id);
@@ -40,6 +39,7 @@ begin
     where a.user_id=viewer and u.deleted_at is null
   ) then raise insufficient_privilege; end if;
   if pg_catalog.char_length(needle)>100 or needle ~ '[[:cntrl:]]' then raise check_violation; end if;
+  if pg_catalog.char_length(needle)<2 then return; end if;
 
   return query
     select a.user_id,
