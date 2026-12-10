@@ -16,6 +16,7 @@ const columns = `b.id, b.name, b.city, b.address, b.region, b.postal_code, b.des
   b.latitude, b.longitude, b.avg_rating::float8 AS avg_rating, b.reviews_count,
   b.price_level, b.is_open, b.status, b.hours, b.hours_json, b.special_hours,
   b.founding_year, b.business_history,
+  b.payment_methods, b.languages, b.accessibility,
   b.amenities,
   jsonb_build_object(
     'boolean', CASE WHEN jsonb_typeof(b.attributes->'boolean') = 'object' THEN b.attributes->'boolean' ELSE '{}'::jsonb END,

@@ -20,6 +20,7 @@ import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
 import { parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
+import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
 import { canonicalSpecialHours } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
@@ -1040,6 +1041,50 @@ async function route(req, res) {
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, projectRow(first(result)));
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      throw error;
+    }
+  }
+  // Section « attributs » de la fiche du propriétaire : modes de paiement,
+  // langues parlées, accessibilité (colonnes text[] dédiées, listes fermées).
+  const attributesRoute = new RegExp("^/v1/places/(" + uuid + ")/attributes$", "i").exec(path);
+  if (attributesRoute && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    if (method === "GET") {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT id,payment_methods,languages,accessibility FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+        [attributesRoute[1], viewer],
+      ), { readOnly: true });
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, first(result));
+    }
+    const data = await body(req, 16384);
+    const invalidAttrs = () => { throw new ApiError(400, "Attributs invalides"); };
+    const keys = ["payment_methods", "languages", "accessibility"];
+    if (Object.keys(data).some((key) => ![...keys, "expected"].includes(key)) ||
+        !keys.every((key) => Object.hasOwn(data, key)) ||
+        !data.expected || typeof data.expected !== "object" || Array.isArray(data.expected) ||
+        Object.keys(data.expected).some((key) => !keys.includes(key)) ||
+        !keys.every((key) => Object.hasOwn(data.expected, key))) invalidAttrs();
+    const next = {}, expected = {};
+    for (const key of keys) {
+      const value = sanitizeAttributeList(data[key], ATTRIBUTE_LISTS[key]);
+      const exp = sanitizeAttributeList(data.expected[key], ATTRIBUTE_LISTS[key]);
+      if (!value || !exp) invalidAttrs();
+      next[key] = value;
+      expected[key] = exp;
+    }
+    try {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT * FROM public.qmaps_set_owned_place_attributes_guarded($1,$2,$3,$4,$5,$6,$7)",
+        [attributesRoute[1], next.payment_methods, next.languages, next.accessibility,
+          expected.payment_methods, expected.languages, expected.accessibility],
+      ));
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, first(result));
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");

@@ -9,6 +9,7 @@ import { verifyOwnedPlaceAddress } from "./owned-place-address-live.mjs";
 import { verifyOwnedPlaceCategories } from "./owned-place-categories-live.mjs";
 import { verifyOwnedPlaceHours } from "./owned-place-hours-live.mjs";
 import { verifyOwnedPlaceAmenities } from "./owned-place-amenities-live.mjs";
+import { verifyOwnedPlaceAttributes } from "./owned-place-attributes-live.mjs";
 import { verifyOwnedPlaceSpecialHours } from "./owned-place-special-hours-live.mjs";
 import { verifyOwnedPlaceHistory } from "./owned-place-history-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
@@ -139,6 +140,7 @@ try {
     ], `SELECT coalesce(attributes,'{}'::jsonb) FROM public.businesses WHERE id=:'fixture_id'::uuid;`).trim()),
   });
   await verifyOwnedPlaceSpecialHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedPlaceAttributes({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([
