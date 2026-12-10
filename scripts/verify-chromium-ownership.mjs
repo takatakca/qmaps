@@ -502,20 +502,21 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     assert.equal(settingsAttempts, 2, "Only the two explicit waitlist changes may reach the synthetic API");
   }
 
-  checkingWithdrawal = true;
-  await goto(managePath);
-  await login(fixture.applicant);
-  await waitFor("the claimed listing advertises withdrawal for the exact account", () => withdrawalOwnerSession);
-  const ownerPost = `([...document.querySelectorAll('h3')].find(heading => heading.textContent === ${literal(postTitle)} &&
-    heading.parentElement.querySelector('p')?.textContent === ${literal(postBody)})?.parentElement ?? document.createElement('span'))`;
-  await click(button("Retirer l’actualité", ownerPost), "choose to withdraw the exact synthetic bulletin");
-  const withdrawalConfirm = button("Confirmer le retrait", ownerPost);
-  await waitFor("withdrawal requires a separate confirmation for the selected post", () => exists(withdrawalConfirm));
-  assert.equal(withdrawalAttempts, 0, "Opening confirmation must not send a withdrawal");
-  if (loseApprovalReceipt) site.closeIdleConnections();
-  await click(withdrawalConfirm, "explicitly confirm withdrawal of the exact synthetic bulletin");
-  const withdrawalMessage = "Actualité retirée de la fiche publique.";
+  // Keep the nominal publication intact for the separate backup/restore drill.
   if (loseApprovalReceipt) {
+    checkingWithdrawal = true;
+    await goto(managePath);
+    await login(fixture.applicant);
+    await waitFor("the claimed listing advertises withdrawal for the exact account", () => withdrawalOwnerSession);
+    const ownerPost = `([...document.querySelectorAll('h3')].find(heading => heading.textContent === ${literal(postTitle)} &&
+      heading.parentElement.querySelector('p')?.textContent === ${literal(postBody)})?.parentElement ?? document.createElement('span'))`;
+    await click(button("Retirer l’actualité", ownerPost), "choose to withdraw the exact synthetic bulletin");
+    const withdrawalConfirm = button("Confirmer le retrait", ownerPost);
+    await waitFor("withdrawal requires a separate confirmation for the selected post", () => exists(withdrawalConfirm));
+    assert.equal(withdrawalAttempts, 0, "Opening confirmation must not send a withdrawal");
+    site.closeIdleConnections();
+    await click(withdrawalConfirm, "explicitly confirm withdrawal of the exact synthetic bulletin");
+    const withdrawalMessage = "Actualité retirée de la fiche publique.";
     await waitFor("account-scoped exact post read confirms the withdrawal after a lost response", () => verifiedWithdrawalAfterLoss);
     try {
       assert.equal(lostWithdrawal?.freshSocket, true, "The injected withdrawal 408 must use a fresh Chromium connection");
@@ -523,13 +524,13 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     } finally {
       withdrawalReply.resolve();
     }
+    await waitFor("the owner sees a confirmed withdrawal", async () => committedWithdrawal && await text(withdrawalMessage));
+    await logout();
+    checkingGuestWithdrawal = true;
+    await goto(publicPath);
+    await waitFor("a fresh anonymous feed no longer has the withdrawn bulletin while the listing remains public", async () =>
+      verifiedGuestWithdrawal && await evaluate(`document.querySelector('h1')?.textContent === ${literal(updatedName)} && !${guestPost}`));
   }
-  await waitFor("the owner sees a confirmed withdrawal", async () => committedWithdrawal && await text(withdrawalMessage));
-  await logout();
-  checkingGuestWithdrawal = true;
-  await goto(publicPath);
-  await waitFor("a fresh anonymous feed no longer has the withdrawn bulletin while the listing remains public", async () =>
-    verifiedGuestWithdrawal && await evaluate(`document.querySelector('h1')?.textContent === ${literal(updatedName)} && !${guestPost}`));
 
   assert.equal(cdp.writes(), 0, "Unexpected browser write attempted");
   assert.equal(receipts.filter(event => event.path === applicantClaimPath && event.status === 200).length, 1);
@@ -543,9 +544,9 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   assert.deepEqual(receipts.filter(event => event.path === postsPath),
     [{ path: postsPath, method: "POST", status: 201 }]);
   if (loseApprovalReceipt) assert.equal(postAttempts, 1, "Only one publication request may reach the synthetic API");
-  assert.equal(withdrawalAttempts, 1, "Only one explicit withdrawal may reach the synthetic API");
+  assert.equal(withdrawalAttempts, loseApprovalReceipt ? 1 : 0, "Only the recovery scenario withdraws its synthetic bulletin");
   assert.deepEqual(receipts.filter(event => event.path === postPath()),
-    [{ path: postPath(), method: "DELETE", status: 200 }]);
+    loseApprovalReceipt ? [{ path: postPath(), method: "DELETE", status: 200 }] : []);
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
   console.log("Chromium claimant management passed: current ownership confirmed before showing the exact management link");
   if (loseApprovalReceipt) console.log("Chromium claim submission recovery passed: private exact receipt and account-scoped pending read after 408 without replay");
@@ -553,7 +554,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   if (loseApprovalReceipt) console.log("Chromium profile recovery passed: exact account-scoped read after lost save receipt without replay");
   console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");
   if (loseApprovalReceipt) console.log("Chromium post recovery passed: matched publication UUID after lost receipt");
-  console.log("Chromium withdrawal passed: one owner withdrawal, same bulletin absent on a fresh guest read");
+  if (loseApprovalReceipt) console.log("Chromium withdrawal passed: one owner withdrawal, same bulletin absent on a fresh guest read");
   if (loseApprovalReceipt) console.log("Chromium withdrawal recovery passed: account-scoped exact receipt after 408 without replay");
   if (loseApprovalReceipt) console.log("Chromium waitlist intake passed: owner toggled intake, preserved reservations and verified the guest link");
 }, { writable });
