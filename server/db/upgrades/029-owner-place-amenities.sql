@@ -27,9 +27,9 @@ begin
     for update;
   if not found then return; end if;
   saved_amenity := jsonb_build_object(
-    'boolean', coalesce(saved->'boolean', '{}'::jsonb),
-    'single', coalesce(saved->'single', '{}'::jsonb),
-    'multi', coalesce(saved->'multi', '{}'::jsonb));
+    'boolean', CASE WHEN jsonb_typeof(saved->'boolean') = 'object' THEN saved->'boolean' ELSE '{}'::jsonb END,
+    'single', CASE WHEN jsonb_typeof(saved->'single') = 'object' THEN saved->'single' ELSE '{}'::jsonb END,
+    'multi', CASE WHEN jsonb_typeof(saved->'multi') = 'object' THEN saved->'multi' ELSE '{}'::jsonb END);
   if saved_amenity is distinct from expected_amenity then
     raise exception 'La fiche a changé depuis sa lecture' using errcode = 'P4090';
   end if;
