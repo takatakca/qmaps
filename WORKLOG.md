@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-owner-menu-availability | PostgreSQL jetable, Chromium isolé et Web ciblé verts | masquer ou remettre en ligne un article existant de sa propre fiche, sans modifier les champs ni rejouer l’écriture après une réponse incertaine | vérifier séparément le SHA Web servi et la capacité de l’API avec la migration 044
+
 2026-12-10 | Codex | codex/qmaps-public-place-menu | 167 tests Web ciblés, PostgreSQL jetable et Chromium verts | afficher le menu public de la fiche indépendante en lecture seule, avec articles disponibles et prix réels | confirmer en CI le cumul 042–043 puis vérifier séparément Web, révision API et lecture menu
 
 2026-12-10 | Codex | codex/qmaps-owner-operating-status | 206 tests ciblés, PostgreSQL jetable et Chromium verts | signaler une fermeture temporaire ou une pause saisonnière sur sa fiche déjà active, sans réactivation ni édition des horaires | confirmer en CI puis vérifier séparément le Web servi et la disponibilité de l’API 042
