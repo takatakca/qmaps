@@ -38,7 +38,6 @@ export default function OwnedPlaceSpecialHours({ place, viewer }: { place: strin
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [conflict, setConflict] = useState(false);
   const loaded = result.data;
-  const stored = useMemo(() => parseSpecialHours(loaded?.special_hours) ?? {}, [loaded?.special_hours]);
 
   useEffect(() => {
     if (!loaded) return;
