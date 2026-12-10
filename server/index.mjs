@@ -19,6 +19,7 @@ import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs"
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
+import { canonicalSpecialHours } from "./special-hours.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
@@ -62,7 +63,7 @@ const photoRoute = new RegExp(
   "i",
 );
 const catalogue =
-  "id,name,city,address,description,latitude,longitude,price_level,avg_rating,reviews_count,hours_json";
+  "id,name,city,address,description,latitude,longitude,price_level,avg_rating,reviews_count,hours_json,special_hours";
 function reply(res, status, value) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(value === undefined ? undefined : JSON.stringify(value));
@@ -909,6 +910,39 @@ async function route(req, res) {
       const result = await scoped(viewer, (db) => db.query(
         "SELECT * FROM public.qmaps_set_owned_place_hours_guarded($1,$2,$3,$4)",
         [hoursRoute[1], JSON.stringify(week), summary,
+          data.expected === null ? null : JSON.stringify(data.expected)],
+      ));
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, first(result));
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      throw error;
+    }
+  }
+  // Date-keyed special-hour overrides. Each exception replaces that
+  // Québec civil day; overnight ranges remain valid just like weekly hours.
+  const specialHoursRoute = new RegExp("^/v1/places/(" + uuid + ")/special-hours$", "i").exec(path);
+  if (specialHoursRoute && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    if (method === "GET") {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT id,special_hours FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+        [specialHoursRoute[1], viewer],
+      ), { readOnly: true });
+      return reply(res, 200, first(result));
+    }
+    const data = await body(req, 32768);
+    const invalidSpecialHours = () => { throw new ApiError(400, "Heures spéciales invalides"); };
+    if (Object.keys(data).some((key) => !["special_hours", "expected"].includes(key)) ||
+        !Object.hasOwn(data, "special_hours") || !Object.hasOwn(data, "expected")) invalidSpecialHours();
+    const special = canonicalSpecialHours(data.special_hours);
+    if (special === undefined) invalidSpecialHours();
+    try {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT * FROM public.qmaps_set_owned_place_special_hours_guarded($1,$2,$3)",
+        [specialHoursRoute[1], special === null ? null : JSON.stringify(special),
           data.expected === null ? null : JSON.stringify(data.expected)],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");

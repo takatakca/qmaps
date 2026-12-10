@@ -5,6 +5,7 @@ import {
   formatDayHours,
   getReviewRatingDistribution,
   isOpenAt,
+  isOpenAtWithSpecialHours,
   isValidBlock,
   parseWeeklyHours,
   timeToMinutes,
@@ -90,6 +91,26 @@ describe("businessHours", () => {
     for (const time of ["2024-04-14T02:00", "2024-04-14T15:59", "2024-04-15T03:00"]) {
       expect(isOpenAt(week, at(time))).toBe(false);
     }
+  });
+
+  it("keeps a weekly overnight service open into the next civil day when no exception overrides it", () => {
+    const week = emptyWeeklyHours();
+    week.sunday = { closed: false, blocks: [{ open: "16:00", close: "03:00" }] };
+    expect(isOpenAtWithSpecialHours(week, null, at("2024-04-15T00:30"))).toBe(true);
+  });
+
+  it("applies a dated overnight exception and keeps it open after midnight", () => {
+    const week = emptyWeeklyHours();
+    const special = { "2024-04-14": { closed: false, blocks: [{ open: "18:00", close: "02:00" }] } };
+    expect(isOpenAtWithSpecialHours(week, special, at("2024-04-14T23:59"))).toBe(true);
+    expect(isOpenAtWithSpecialHours(week, special, at("2024-04-15T01:59"))).toBe(true);
+    expect(isOpenAtWithSpecialHours(week, special, at("2024-04-15T02:00"))).toBe(false);
+  });
+
+  it("lets a closed special date override a normally open weekly day", () => {
+    const week = defaultWeeklyHours();
+    const special = { "2024-04-15": { closed: true, blocks: [] } };
+    expect(isOpenAtWithSpecialHours(week, special, at("2024-04-15T10:00"))).toBe(false);
   });
 
   it("isOpenAt: missing hours fallback (empty week is closed everywhere)", () => {

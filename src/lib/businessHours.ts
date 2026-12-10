@@ -140,8 +140,8 @@ const civilDate = (key: string) => new Date(`${key}T00:00:00Z`);
 
 export const dayKeyForDate = (d: Date): DayKey => JS_DAY_TO_KEY[civilDate(formatDateKey(d)).getUTCDay()];
 
-export const isOpenAt = (week: WeeklyHours, date: Date): boolean =>
-  isOpenAtWithSpecialHours(week, null, date);
+export const isOpenAt = (week: WeeklyHours, date: Date, special: SpecialHours | null = null): boolean =>
+  isOpenAtWithSpecialHours(week, special, date);
 
 /** Render a single day's hours in French ("Fermé" or "09:00 – 17:00, 18:00 – 22:00"). */
 export const formatDayHours = (day: DayHours): string => {
