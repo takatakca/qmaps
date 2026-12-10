@@ -37,7 +37,7 @@ export function canonicalSpecialHours(raw) {
     if (!day.closed && day.blocks.length === 0) return undefined;
     if (!day.blocks.every(validBlock)) return undefined;
     const canonical = { closed: day.closed, blocks: day.closed ? [] : day.blocks.map(b => ({ open: b.open, close: b.close })) };
-    if (day.note !== undefined && day.note !== null && day.note !== "") canonical.note = day.note;
+    if (day.note !== undefined && day.note !== null) canonical.note = day.note;
     out[date] = canonical;
   }
   return dates.length === 0 ? null : out;
