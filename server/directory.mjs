@@ -16,7 +16,19 @@ const columns = `b.id, b.name, b.city, b.address, b.region, b.postal_code, b.des
   b.latitude, b.longitude, b.avg_rating::float8 AS avg_rating, b.reviews_count,
   b.price_level, b.is_open, b.status, b.hours, b.hours_json, b.special_hours,
   b.founding_year, b.business_history,
-  b.amenities, b.attributes, b.image_url, b.photos, b.is_claimed, b.created_at,
+  b.amenities,
+  jsonb_build_object(
+    'boolean', CASE WHEN jsonb_typeof(b.attributes->'boolean') = 'object' THEN b.attributes->'boolean' ELSE '{}'::jsonb END,
+    'single', CASE WHEN jsonb_typeof(b.attributes->'single') = 'object' THEN b.attributes->'single' ELSE '{}'::jsonb END,
+    'multi', CASE WHEN jsonb_typeof(b.attributes->'multi') = 'object' THEN b.attributes->'multi' ELSE '{}'::jsonb END,
+    'qmaps_directory_import', CASE WHEN jsonb_typeof(b.attributes->'qmaps_directory_import') = 'object'
+      THEN jsonb_build_object(
+        'source', b.attributes #> '{qmaps_directory_import,source}',
+        'licence', b.attributes #> '{qmaps_directory_import,licence}',
+        'external_id', b.attributes #> '{qmaps_directory_import,external_id}'
+      ) ELSE NULL END
+  ) AS attributes,
+  b.image_url, b.photos, b.is_claimed, b.created_at,
   ${directoryCategoryProjection}`;
 
 function cursor(params) {

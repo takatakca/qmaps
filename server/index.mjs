@@ -19,6 +19,7 @@ import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs"
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
+import { parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
 import { canonicalSpecialHours } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
@@ -996,6 +997,49 @@ async function route(req, res) {
       });
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      throw error;
+    }
+  }
+  // Section « commodités » de la fiche du propriétaire : édite boolean/single/
+  // multi et préserve toute autre clé d'attributes (dont la provenance).
+  const amenitiesRoute = new RegExp("^/v1/places/(" + uuid + ")/amenities$", "i").exec(path);
+  if (amenitiesRoute && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    const projectRow = (row) => ({
+      id: row.id,
+      // Display model with legacy fallback; expected is the raw stored projection.
+      attributes: parseAttributes({ attributes: row.attributes, amenities: row.amenities }),
+      expected: rawAmenityProjection(row.attributes),
+    });
+    if (method === "GET") {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT id,attributes,amenities FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+        [amenitiesRoute[1], viewer],
+      ), { readOnly: true });
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, projectRow(first(result)));
+    }
+    const data = await body(req, 32768);
+    const invalidAmenities = () => { throw new ApiError(400, "Commodités invalides"); };
+    if (Object.keys(data).some((key) => !["attributes", "expected"].includes(key)) ||
+        !Object.hasOwn(data, "attributes") || !Object.hasOwn(data, "expected")) invalidAmenities();
+    // Reject reserved keys / unknown values; keep only the current schema.
+    const sanitized = sanitizeAttributes(data.attributes);
+    if (!sanitized) invalidAmenities();
+    const amenityJson = JSON.stringify({ boolean: sanitized.boolean, single: sanitized.single, multi: sanitized.multi });
+    const legacy = toLegacyAmenities(sanitized);
+    const expected = rawAmenityProjection(data.expected);
+    try {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4)",
+        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected)],
+      ));
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, projectRow(first(result)));
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
