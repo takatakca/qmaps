@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, PenSquare, MessageCircle } from "lucide-react";
 import { BusinessInbox } from "@/components/business/BusinessMailbox";
@@ -11,12 +10,6 @@ import { formatRelativeTime, initialsFromName } from "@/lib/social";
 const Messages = () => {
   const navigate = useNavigate();
   const { user, authLoading, conversations, loading, error, refresh } = useConversations();
-
-  useEffect(() => {
-    const handleRefresh = () => window.dispatchEvent(new Event("focus"));
-    window.addEventListener("qmaps:messages-updated", handleRefresh);
-    return () => window.removeEventListener("qmaps:messages-updated", handleRefresh);
-  }, []);
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
