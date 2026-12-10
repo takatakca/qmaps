@@ -9,6 +9,7 @@ import { verifyOwnedPlaceAddress } from "./owned-place-address-live.mjs";
 import { verifyOwnedPlaceCategories } from "./owned-place-categories-live.mjs";
 import { verifyOwnedPlaceHours } from "./owned-place-hours-live.mjs";
 import { verifyOwnedPlaceSpecialHours } from "./owned-place-special-hours-live.mjs";
+import { verifyOwnedPlaceAmenities } from "./owned-place-amenities-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
@@ -126,6 +127,16 @@ try {
   await verifyOwnedPlaceCategories({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceSpecialHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  // Seed an immutable source-credit marker and prove the owner amenities
+  // editor changes only its own structured groups and legacy mirror.
+  docker([
+    "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+    "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-f", "-",
+  ], `UPDATE public.businesses SET attributes = coalesce(attributes, '{}'::jsonb) ||
+       jsonb_build_object('qmaps_directory_import',
+         '{"source":"mtl_food","licence":"CC-BY-4.0","external_id":"QMAPS-AMENITIES-PROVENANCE"}'::jsonb)
+     WHERE id=:'fixture_id'::uuid;`);
+  await verifyOwnedPlaceAmenities({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([
     "exec", dbContainer, "psql", "-X", "-U", "postgres", "-d", "qmaps",
