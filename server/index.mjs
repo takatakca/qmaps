@@ -46,10 +46,11 @@ const stripeBilling = createStripeBillingRouter({ pool });
 const release = { service: "QMAPS", component: "api", sha: readReleaseSha() };
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const uuidValue = new RegExp("^" + uuid + "$", "i");
+const publicMenuSignature = "public.qmaps_public_place_menu(uuid,boolean)";
 const placeRoute = new RegExp(
   "^/v1/places/(" +
     uuid +
-    ")(?:/(bookmark|guest-settings|waitlist|photos|posts|reviews|report|block-publisher))?$",
+    ")(?:/(bookmark|guest-settings|waitlist|photos|posts|reviews|report|block-publisher|menu))?$",
   "i",
 );
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
@@ -258,6 +259,11 @@ async function claimWithdrawalAvailable(db) {
   const { rows: [{ available }] } = await db.query(`SELECT (${claimWithdrawalReady}) AS available`);
   return available === true;
 }
+async function publicPlaceMenuAvailable(db) {
+  const { rows: [{ ready }] } = await db.query(`SELECT has_function_privilege(
+    current_user, to_regprocedure('${publicMenuSignature}'), 'EXECUTE') IS TRUE AS ready`);
+  return ready;
+}
 async function ownWaitlistStatus(db, place, viewer, request) {
   // Merchant access to this table must not broaden this customer-side read.
   const { rows: [row] } = await db.query(
@@ -319,8 +325,10 @@ async function route(req, res) {
   const placeClaimWithdrawal = placeClaimWithdrawalRoute.exec(path);
   const consoleClaim = consoleClaimRoute.exec(path);
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
+  const place = placeRoute.exec(path);
   if (photoPreview || ownerPost || ownerPostContent || ownerOperatingStatus || ownerStorefrontAction || ownerTransfer || ownReview ||
-      (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory)
+      (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory ||
+      place?.[2]?.toLowerCase() === "menu")
     res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
     return reply(res, release.sha === null ? 503 : 200, release);
@@ -369,6 +377,8 @@ async function route(req, res) {
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
         AND (${claimWithdrawalReady})
+        AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
+        AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
@@ -820,7 +830,6 @@ async function route(req, res) {
     }
     throw new ApiError(404, "Introuvable");
   }
-  const place = placeRoute.exec(path);
   if (place?.[2] === "reviews" && ["GET", "PUT", "DELETE"].includes(method)) {
     if (method !== "GET") requireUser(id);
     checkExpectedAccount(url.searchParams, id);
@@ -1597,6 +1606,15 @@ async function route(req, res) {
     await blockPublisher(pool, id, business);
     return reply(res, 204);
   }
+  if (action === "menu" && method === "GET") {
+    const menu = await scoped(id, async db => {
+      if (!await publicPlaceMenuAvailable(db)) throw new ApiError(404, "Introuvable");
+      return first(await db.query(
+        'SELECT "placeId",items FROM public.qmaps_public_place_menu($1,false)', [business],
+      ));
+    }, { readOnly: true });
+    return reply(res, 200, menu);
+  }
   if (id && action)
     first(
       await scoped(id, (db) =>
@@ -1610,8 +1628,12 @@ async function route(req, res) {
     // The canonical link can resolve a listing that is no longer in the
     // directory. Project contact only when the directory can also show it.
     const publicContact = `${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)`;
-    const { directory_import, ...place } = first(await scoped(id, (db) => db.query(
-      `SELECT ${catalogue}, CASE WHEN ${publicContact} THEN b.phone END AS phone,
+    const { directory_import, menu_available, ...place } = await scoped(id, async db => {
+      const menuColumn = await publicPlaceMenuAvailable(db)
+        ? ', (SELECT "menuAvailable" FROM public.qmaps_public_place_menu(b.id,true)) AS menu_available'
+        : "";
+      return first(await db.query(
+        `SELECT ${catalogue}, CASE WHEN ${publicContact} THEN b.phone END AS phone,
           CASE WHEN ${publicContact} THEN b.website END AS website,
           CASE WHEN ${publicContact} THEN b.status END AS operating_status,
           owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
@@ -1621,13 +1643,17 @@ async function route(req, res) {
             FROM public.business_content c
             WHERE c.business_id=b.id AND c.kind='action' AND c.is_published
               AND NOT public.qmaps_is_demo_place(b.id,b.name)) AS storefront_action,
-          ${directoryCategoryProjection}
+          ${directoryCategoryProjection}${menuColumn}
       FROM public.businesses b WHERE b.id=$1 AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)`,
-      [business],
-    )));
+        [business],
+      ));
+    }, { readOnly: true });
     const provenance = publicDirectoryImport(directory_import);
-    return reply(res, 200, provenance
-      ? { ...place, attributes: { qmaps_directory_import: provenance } } : place);
+    return reply(res, 200, {
+      ...place,
+      ...(menu_available === true ? { menu_available: true } : {}),
+      ...(provenance ? { attributes: { qmaps_directory_import: provenance } } : {}),
+    });
   }
   if (action === "photos" && method === "GET")
     return reply(

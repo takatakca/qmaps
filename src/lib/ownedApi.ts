@@ -41,6 +41,7 @@ export type QmapsPlace = {
   owner_operating_status_available?: boolean;
   operating_status?: unknown;
   storefront_action?: unknown;
+  menu_available?: boolean;
 };
 export async function ownedApi<T>(
   path: string,
