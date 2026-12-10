@@ -58,8 +58,12 @@ async function request(path, { method = "GET", member, data, browser = false,
 const data = async (path, options) => (await request(path, options)).data;
 const post = (path, member, payload, options = {}) =>
   request(inAccount(path, member), { method: "POST", member, data: payload, ...options });
-const state = (suffix, member, options = {}) =>
-  data(inAccount(claim(suffix), member), { member, ...options });
+const state = async (suffix, member, options = {}) => {
+  const { claimId, ...value } = await data(inAccount(claim(suffix), member), { member, ...options });
+  if (value.status === "pending") assert.match(claimId, /^[a-f0-9-]{36}$/);
+  else assert.equal(claimId, undefined);
+  return value;
+};
 const owns = async (member, suffix) =>
   (await data("/v1/me/places", { member })).some(({ id }) => id === fixture(suffix));
 const review = (id, decision, options = {}) =>

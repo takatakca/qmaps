@@ -15,7 +15,7 @@ import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
-import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
+import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
@@ -68,6 +68,7 @@ const ownerStorefrontActionReady = `
   )`;
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/receipt$", "i");
+const placeClaimWithdrawalRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/withdrawals/(" + uuid + ")$", "i");
 const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
 const ownWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/(" + uuid + ")$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
@@ -86,6 +87,15 @@ const claimRejectionReady = `
   )`;
 const claimDecisionHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_recent_place_claim_decisions()'),'EXECUTE') IS TRUE`;
+const claimWithdrawalReady = `
+  NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),
+      ('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),
+      ('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
@@ -225,6 +235,11 @@ function scoped(id, fn, options) {
     return fn(db);
   }, options);
 }
+
+async function claimWithdrawalAvailable(db) {
+  const { rows: [{ available }] } = await db.query(`SELECT (${claimWithdrawalReady}) AS available`);
+  return available === true;
+}
 async function ownWaitlistStatus(db, place, viewer, request) {
   // Merchant access to this table must not broaden this customer-side read.
   const { rows: [row] } = await db.query(
@@ -282,10 +297,11 @@ async function route(req, res) {
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
   const placeClaim = placeClaimRoute.exec(path);
   const claimSubmission = method === "GET" && placeClaimSubmissionRoute.exec(path);
+  const placeClaimWithdrawal = placeClaimWithdrawalRoute.exec(path);
   const consoleClaim = consoleClaimRoute.exec(path);
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
   if (photoPreview || ownerPost || ownerPostContent || ownerStorefrontAction || ownerTransfer || ownReview ||
-      (method === "GET" && placeClaim) || claimSubmission || consoleClaim || claimDecisionHistory)
+      (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory)
     res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
     return reply(res, release.sha === null ? 503 : 200, release);
@@ -332,6 +348,7 @@ async function route(req, res) {
         AND (${ownerTransferInitiationReady})
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
+        AND (${claimWithdrawalReady})
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
@@ -589,7 +606,25 @@ async function route(req, res) {
     const viewer = requireUser(id);
     const after = ownClaimHistoryCursor(url.searchParams);
     checkExpectedAccount(url.searchParams, viewer);
-    return reply(res, 200, await scoped(viewer, db => ownClaimHistory(db, after), { readOnly: true }));
+    return reply(res, 200, await scoped(viewer, async db =>
+      ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && await claimWithdrawalAvailable(db)), { readOnly: true }));
+  }
+  if (placeClaimWithdrawal && ["GET", "POST"].includes(method)) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    if (!hasExactAccount(url.searchParams, viewer)) throw new ApiError(400, "Compte de suivi invalide");
+    const [, place, claim] = placeClaimWithdrawal;
+    const subject = { account: viewer, placeId: place.toLowerCase(), claimId: claim.toLowerCase() };
+    const write = method === "POST";
+    return reply(res, 200, await scoped(viewer, async db => {
+      if (!await claimWithdrawalAvailable(db)) throw new ApiError(404, "Retrait des demandes indisponible");
+      if (write) {
+        const data = await body(req, 1024);
+        if (Object.keys(data).length !== 1 || data.confirmed !== true)
+          throw new ApiError(400, "Confirmation du retrait requise");
+      }
+      return claimWithdrawal(db, subject, write);
+    }, { readOnly: !write }));
   }
   if (claimSubmission) {
     const viewer = requireUser(id);
@@ -598,15 +633,18 @@ async function route(req, res) {
       throw new ApiError(400, "Compte de suivi invalide");
     checkExpectedAccount(url.searchParams, viewer);
     const requestId = claimReceiptRequestId(url.searchParams);
-    return reply(res, 200, await scoped(viewer, db => readClaimSubmission(db, claimSubmission[1], requestId), { readOnly: true }));
+    return reply(res, 200, await scoped(viewer, async db =>
+      readClaimSubmission(db, claimSubmission[1], requestId, await claimWithdrawalAvailable(db)), { readOnly: true }));
   }
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
     const placeId = placeClaim[1];
-    if (method === "GET")
-      return reply(res, 200, await scoped(id, db =>
-        readClaim(db, placeId, hasExactAccount(url.searchParams, id)), { readOnly: true }));
+    if (method === "GET") {
+      const bound = hasExactAccount(url.searchParams, id);
+      return reply(res, 200, await scoped(id, async db =>
+        readClaim(db, placeId, bound, bound && await claimWithdrawalAvailable(db)), { readOnly: true }));
+    }
     const input = await body(req);
     const contact = claimContact(input);
     const requestId = claimRequestId(input);

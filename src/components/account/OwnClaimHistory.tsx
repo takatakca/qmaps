@@ -12,7 +12,7 @@ const copy = {
 } as const;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const validId = (value: unknown): value is string => typeof value === "string" && value.length === 36 && uuid.test(value);
-type Item = { placeId: string; name: string | null; status: keyof typeof copy; createdAt: string };
+type Item = { placeId: string; name: string | null; status: keyof typeof copy; reason?: unknown; createdAt: string };
 type Page = { items: Item[]; nextAfter: string | null };
 const formattedDate = new Intl.DateTimeFormat("fr-CA", { dateStyle: "medium", timeZone: "America/Toronto" });
 
@@ -77,7 +77,7 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
         {!!items.length && <ul className="space-y-3">
           {items.map(item => <li key={item.placeId} className="space-y-2 rounded-lg border p-4">
             <h3 className="font-semibold">{item.name || "Fiche indisponible dans l’annuaire"}</h3>
-            <p>{copy[item.status]} · <time dateTime={item.createdAt}>{formattedDate.format(new Date(item.createdAt))}</time></p>
+            <p>{item.status === "rejected" && item.reason === "withdrawn" ? "Retirée par vous" : copy[item.status]} · <time dateTime={item.createdAt}>{formattedDate.format(new Date(item.createdAt))}</time></p>
             <Link className="underline" to={ownedListingClaimUrl(item.placeId)}>Suivre cette demande</Link>
           </li>)}
         </ul>}

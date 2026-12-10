@@ -106,9 +106,11 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   assert.deepEqual(dossier(), saved, "No replay alters the persisted reason, actor, time or private note");
 
   const followup = await submit(place, applicant);
-  assert.deepEqual(await readState(place), { status: "pending" });
-  assert.deepEqual(await readExact(place, initial.requestId), { ...rejected, requestId: initial.requestId });
   const followupId = await findClaim(place);
+  // Only the exact, account-bound pending read can authorize a withdrawal.
+  assert.deepEqual(await readState(place), { status: "pending", claimId: followupId });
+  assert.deepEqual(await send(latest(place), { member: applicant, privateCache: true }), { status: "pending" });
+  assert.deepEqual(await readExact(place, initial.requestId), { ...rejected, requestId: initial.requestId });
   await decide(followupId, "reject-with-reason", codeBody, applicant, { status: 403 });
   await decide(followupId, "reject-with-reason", { confirmed: true }, admin, { status: 400 });
   await decide(followupId, "reject-with-reason", { ...codeBody, rejectionCode: "private free text" }, admin, { status: 400 });
