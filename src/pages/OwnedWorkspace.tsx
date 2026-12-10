@@ -106,6 +106,7 @@ function Console({ userId, onVerifySession }: {
           owner_transfers_available?: boolean;
           owner_transfer_create_available?: boolean;
           claim_rejection_reason_available?: boolean;
+          claim_decision_history_available?: boolean;
         }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
       } catch (error) {
         // A background refresh is not a verification of the browser account.
@@ -183,7 +184,8 @@ function Console({ userId, onVerifySession }: {
       </section>
       <ClosureQueue userId={userId} onVerifySession={onVerifySession} />
       <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession}
-        rejectionReasonAvailable={status.data.claim_rejection_reason_available === true} />
+        rejectionReasonAvailable={status.data.claim_rejection_reason_available === true}
+        decisionHistoryAvailable={status.data.claim_decision_history_available === true} />
       {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession}
         creationAvailable={status.data.owner_transfer_create_available === true} />}
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
