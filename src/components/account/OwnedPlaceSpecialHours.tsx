@@ -8,7 +8,15 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { formatDateKey, isValidBlock, parseSpecialHours, type DayHours, type SpecialHours } from "@/lib/businessHours";
 
 type OwnedSpecialHours = { id: string; special_hours: unknown };
-const same = (a: unknown, b: unknown) => JSON.stringify(parseSpecialHours(a) ?? null) === JSON.stringify(parseSpecialHours(b) ?? null);
+const canonical = (raw: unknown) => {
+  const parsed = parseSpecialHours(raw);
+  if (!parsed) return null;
+  return Object.fromEntries(Object.keys(parsed).sort().map(date => {
+    const day = parsed[date];
+    return [date, { closed: day.closed, blocks: day.blocks, note: day.note ?? null }];
+  }));
+};
+const same = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 const today = () => formatDateKey(new Date());
 const emptyDay = (): DayHours => ({ closed: true, blocks: [], note: "" });
 
