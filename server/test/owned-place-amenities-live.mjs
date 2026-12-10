@@ -28,7 +28,7 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
     request(guardedPath, { ...usingOwner, method: "PUT", data: { attributes, expected }, status });
 
   // Provenance d'import semée dans attributes, hors périmètre des commodités.
-  const provenance = { source: "rbq", licence: "CC-BY-4.0", external_id: "RBQ-amenity-1", internal_note: "privé" };
+  const provenance = { source: "rbq", licence: "CC-BY-4.0", external_id: "RBQ-amenity-1", internal_note: "privé", internal: "private", cohort: "pilot-secret" };
   await seedAttributes({ qmaps_directory_import: provenance });
 
   // Lecture propriétaire : commodités vides, projection attendue vide.
@@ -52,7 +52,14 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
   assert.ok(Array.isArray(detail.amenities) && detail.amenities.includes("Wheelchair Accessible"));
   assert.equal(detail.attributes.boolean["Wheelchair Accessible"], true);
   // La provenance survit dans le document stocké (preuve autoritative en base).
-  assert.deepEqual(detail.attributes.qmaps_directory_import, provenance);
+  assert.deepEqual(detail.attributes.qmaps_directory_import, {
+    source: "rbq", licence: "CC-BY-4.0", external_id: "RBQ-amenity-1",
+  }, "Only public source-credit fields may be projected.");
+  assert.equal(detail.attributes.qmaps_directory_import.internal_note, undefined);
+  assert.equal(detail.attributes.qmaps_directory_import.internal, undefined);
+  assert.equal(detail.attributes.qmaps_directory_import.cohort, undefined);
+  assert.equal(detail.attributes.internal, undefined);
+  assert.equal(detail.attributes.internal_note, undefined);
 
   // Nettoyage des clés/valeurs hors schéma : une case inconnue et une valeur de
   // choix invalide sont ignorées, pas une erreur.
