@@ -24,6 +24,7 @@ import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
 import OwnClaimHistory from "@/components/account/OwnClaimHistory";
 import OwnedReviews from "@/components/account/OwnedReviews";
+import MerchantReviews from "@/components/merchant/MerchantReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
 import { OwnedMerchantPosts, OwnedPostWithdrawalScope } from "@/components/account/OwnedPostWithdrawal";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
@@ -40,7 +41,7 @@ import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
-  ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  isMerchantReviewsPath, ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
   wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
@@ -1072,6 +1073,7 @@ export default function OwnedWorkspace() {
   const { pathname, search } = useLocation();
   const params = new URLSearchParams(search);
   const placeId = nativePlaceId(params.get("fiche"));
+  const merchantReviewsEntry = isMerchantReviewsPath(pathname);
   const merchantEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedMerchantTab(params);
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const claimHistoryEntry = pathname === ownedAccountUrl && wantsOwnedClaimHistory(params);
@@ -1226,8 +1228,11 @@ export default function OwnedWorkspace() {
             ? "Supprimer mon compte QMAPS"
             : consolePage
               ? "Console QMAPS"
-              : "Mon espace QMAPS"}
+              : merchantReviewsEntry ? "Avis de mon commerce" : "Mon espace QMAPS"}
         </h1>
+        {merchantReviewsEntry && !holdingRecovery && (
+          <Link className="inline-block underline" to="/merchant">Retour au tableau de bord Classic</Link>
+        )}
         {closurePage && !holdingRecovery && (
           <p>
             Connectez-vous avec l’identifiant de l’application QMAPS pour
@@ -1255,6 +1260,7 @@ export default function OwnedWorkspace() {
           </div>
         ) : !user ? (
           <>
+            {merchantReviewsEntry && <p>Connectez-vous avec votre compte QMAPS pour gérer les avis de vos commerces.</p>}
             {merchantEntry && <p>Connectez-vous ou créez un compte QMAPS pour ajouter votre entreprise à l’annuaire.</p>}
             {favoritesEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos favoris de l’annuaire.</p>}
             {managementEntry && <p>Connectez-vous avec le compte QMAPS qui gère cette fiche.</p>}
@@ -1271,6 +1277,8 @@ export default function OwnedWorkspace() {
               onReady={() => void refresh()}
             />
           </>
+        ) : merchantReviewsEntry ? (
+          <MerchantReviews key={user.id} viewer={user.id} onVerifySession={() => void refresh()} />
         ) : closurePage ? (
           <OwnedClosure key={user.id} userId={user.id} />
         ) : consolePage ? (

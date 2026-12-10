@@ -81,7 +81,11 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
   const reply = `/v1/browser/places/${place.id}/reviews/${older}/reply?${new URLSearchParams(scope(owner))}`;
   const body = { body: "Réponse de recette à un avis ancien." };
   assert.equal((await exactReview(older)).items[0].owner_reply, null);
+  await request(reply, { method: "PUT", body, status: 401 });
   await request(reply, { member: otherOwner, method: "PUT", body, status: 409 });
+  const otherReply = `/v1/browser/places/${place.id}/reviews/${older}/reply?${new URLSearchParams(scope(otherOwner))}`;
+  await request(otherReply, { member: otherOwner, method: "PUT", body, status: 404 });
+  assert.equal((await exactReview(older)).items[0].owner_reply, null);
   await request(reply, { member: owner, method: "PUT", body, status: 204 });
   const exact = await exactReview(older);
   assert.deepEqual(ids(exact), [older]);

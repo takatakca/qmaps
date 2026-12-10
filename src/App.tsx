@@ -1,14 +1,15 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider } from "@/hooks/useAuth";
 import ProtectedMerchantRoute from "@/components/ProtectedMerchantRoute";
 import ProtectedAdminRoute from "@/components/ProtectedAdminRoute";
 import OfflineBanner from "@/components/OfflineBanner";
 import ErrorBoundary from "@/components/ErrorBoundary";
+import { isMerchantReviewsPath, merchantReviewsUrl } from "@/lib/ownedRoutes";
 
 // Eager: critical public pages
 import Index from "./pages/Index";
@@ -120,14 +121,32 @@ const RouteFallback = () => (
   </div>
 );
 
+function isClassicReviewsBookmark(pathname: string, search: string) {
+  return pathname.replace(/\/+$/, "").toLowerCase() === "/merchant" && new URLSearchParams(search).get("tab") === "reviews";
+}
+
+function MerchantPortalEntry() {
+  const { pathname, search } = useLocation();
+  // The old bookmark must work with a QMAPS session alone, before the Classic gate.
+  return isClassicReviewsBookmark(pathname, search)
+    ? <Navigate to={merchantReviewsUrl} replace />
+    : <ProtectedMerchantRoute><MerchantDashboard /></ProtectedMerchantRoute>;
+}
+
+function ClassicAuthScope({ children }: { children: ReactNode }) {
+  const { pathname, search } = useLocation();
+  return isMerchantReviewsPath(pathname) || isClassicReviewsBookmark(pathname, search)
+    ? <>{children}</> : <AuthProvider>{children}</AuthProvider>;
+}
+
 const App = () => (
   <QueryClientProvider client={queryClient}>
-    <AuthProvider>
-      <TooltipProvider>
-        <Toaster />
-        <Sonner />
-        <OfflineBanner />
-        <BrowserRouter>
+    <TooltipProvider>
+      <Toaster />
+      <Sonner />
+      <OfflineBanner />
+      <BrowserRouter>
+        <ClassicAuthScope>
           <Suspense fallback={<RouteFallback />}>
             <ErrorBoundary>
             <Routes>
@@ -189,7 +208,8 @@ const App = () => (
               <Route path="/merchant/onboarding" element={<MerchantOnboarding />} />
 
               {/* Protected merchant routes */}
-              <Route path="/merchant" element={<ProtectedMerchantRoute><MerchantDashboard /></ProtectedMerchantRoute>} />
+              <Route path="/merchant" element={<MerchantPortalEntry />} />
+              <Route path={merchantReviewsUrl} element={<OwnedWorkspace />} />
               <Route path="/merchant/home" element={<ProtectedMerchantRoute><MerchantHome /></ProtectedMerchantRoute>} />
               <Route path="/merchant/optimization" element={<ProtectedMerchantRoute><MerchantOptimization /></ProtectedMerchantRoute>} />
               <Route path="/merchant/marketplace" element={<ProtectedMerchantRoute><MerchantMarketplace /></ProtectedMerchantRoute>} />
@@ -239,9 +259,9 @@ const App = () => (
             </Routes>
             </ErrorBoundary>
           </Suspense>
-        </BrowserRouter>
-      </TooltipProvider>
-    </AuthProvider>
+        </ClassicAuthScope>
+      </BrowserRouter>
+    </TooltipProvider>
   </QueryClientProvider>
 );
 

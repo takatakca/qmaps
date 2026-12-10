@@ -18,7 +18,8 @@ describe("QMAPS merchant owner reply boundaries", () => {
 
   it("does not allow the browser to set owner_reply directly", () => {
     const component = source("src/components/merchant/MerchantReviews.tsx");
-    expect(component).toContain('functions.invoke("merchant-reply-review"');
+    expect(component).toContain("<OwnedReviews");
+    expect(component).not.toMatch(/supabase|merchant-reply-review/);
     expect(component).not.toContain('.from("reviews").update(');
   });
 
