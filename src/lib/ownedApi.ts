@@ -15,6 +15,7 @@ export type QmapsUser = {
   claim_history_available?: boolean;
   own_review_read_available?: boolean;
   own_review_history_available?: boolean;
+  messaging_available?: boolean;
   own_waitlist_cancellation_available?: boolean;
   publisher_block_management_available?: boolean;
 };
