@@ -6,7 +6,8 @@ const messagingReady = `
     SELECT 1 FROM (VALUES
       ('public.qmaps_search_message_recipients(text)'),
       ('public.qmaps_create_conversation(uuid,uuid)'),
-      ('public.qmaps_mark_conversation_read(uuid)')
+      ('public.qmaps_mark_conversation_read(uuid)'),
+      ('public.qmaps_read_conversation_participants(uuid)')
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
@@ -123,11 +124,10 @@ export async function handleMessagingRoute({ req, res, url, path, method, id, po
         "SELECT id,created_at,updated_at FROM public.conversations WHERE id=$1", [conversationId],
       );
       if (!conversation.rowCount) throw new ApiError(404, "Conversation introuvable");
-      const participants = await db.query(query([
-        "SELECT cp.user_id AS id,coalesce(p.display_name,'Utilisateur') AS display_name,p.avatar_url",
-        "FROM public.conversation_participants cp LEFT JOIN public.profiles p ON p.id=cp.user_id",
-        "WHERE cp.conversation_id=$1 ORDER BY coalesce(p.display_name,''),cp.user_id",
-      ]), [conversationId]);
+      const participants = await db.query(
+        "SELECT id,display_name,avatar_url FROM public.qmaps_read_conversation_participants($1)",
+        [conversationId],
+      );
       if (!participants.rows.some(row => row.id === viewer)) throw new ApiError(404, "Conversation introuvable");
       const messages = await db.query(query([
         "SELECT id,conversation_id,sender_id,body,is_read,created_at FROM (",
