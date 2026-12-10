@@ -17,9 +17,9 @@ declare
 begin
   if viewer is null then raise insufficient_privilege; end if;
   select jsonb_build_object(
-      'boolean', coalesce(b.attributes->'boolean', '{}'::jsonb),
-      'single', coalesce(b.attributes->'single', '{}'::jsonb),
-      'multi', coalesce(b.attributes->'multi', '{}'::jsonb)
+      'boolean', CASE WHEN jsonb_typeof(b.attributes->'boolean') = 'object' THEN b.attributes->'boolean' ELSE '{}'::jsonb END,
+      'single', CASE WHEN jsonb_typeof(b.attributes->'single') = 'object' THEN b.attributes->'single' ELSE '{}'::jsonb END,
+      'multi', CASE WHEN jsonb_typeof(b.attributes->'multi') = 'object' THEN b.attributes->'multi' ELSE '{}'::jsonb END
     ), coalesce(b.amenities, '{}'::text[])
     into saved_groups, saved_amenities
     from public.businesses b
