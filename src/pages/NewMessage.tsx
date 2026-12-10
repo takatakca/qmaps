@@ -31,6 +31,11 @@ function RecipientSearch({ viewerId }: { viewerId: string }) {
   }, []);
 
   useEffect(() => {
+    const term = search.term.trim();
+    if (term.length < 2) {
+      setResult({ search, profiles: [] });
+      return;
+    }
     const controller = new AbortController();
     void (async () => {
       try {
@@ -98,6 +103,8 @@ function RecipientSearch({ viewerId }: { viewerId: string }) {
       )}
       {!current ? (
         <p role="status" className="px-4 py-4">Recherche des destinataires…</p>
+      ) : search.term.trim().length < 2 ? (
+        <p className="px-4 py-4 text-muted-foreground">Saisissez au moins deux caractères pour rechercher un destinataire.</p>
       ) : current.profiles === null ? (
         <div className="px-4 py-4 space-y-2">
           <p role="alert">Impossible de rechercher des destinataires.</p>
