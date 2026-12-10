@@ -347,7 +347,6 @@ export async function saveDirectoryPreference(db, userId, businessId, action) {
     await directoryDetail(db, businessId);
   }
 }
-
         THEN b.attributes #> '{qmaps_directory_import,cohort}' ELSE NULL END
     ))
   ) AS attributes,
