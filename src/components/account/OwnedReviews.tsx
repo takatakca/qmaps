@@ -237,7 +237,11 @@ function ScopedReviews({
         ...(exactAuthor ? [authored.refetch({ throwOnError: false })] : []),
       ]);
     } catch (error) {
-      if ((exactAuthor || portalOwner) && reviewSessionRefused(error)) {
+      if (portalOwner && error instanceof QmapsRequestError && error.status === 403 && error.message === "Accès refusé") {
+        // An ownership refusal is distinct from the explicit publication-terms requirement.
+        setSessionChanged(true);
+        setMessage("Vérifiez de nouveau votre accès à ce commerce.");
+      } else if ((exactAuthor || portalOwner) && reviewSessionRefused(error)) {
         setSessionChanged(true);
         setMessage(error.message);
       } else if (scopedEdit && changedReviewAccount(error)) {

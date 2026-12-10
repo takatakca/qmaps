@@ -171,15 +171,18 @@ describe("merchant portal independent reviews", () => {
       url === scoped(base + "/owner-reviews") + "&review=" + review && req.method === "GET")).toBe(true);
   });
 
-  it("hides the old review after a session change and rechecks ownership without retrying the reply", async () => {
+  it.each([
+    { status: 409, message: "Session modifiée", account: another },
+    { status: 403, message: "Accès refusé", account: owner },
+  ])("hides the old review after access is refused ($status), without retrying the reply", async ({ status, message, account }) => {
     let switched = false;
     const fetcher = await open(route(first), (url, req) => {
       if (req.method === "PUT") {
         switched = true;
-        return Response.json({ error: "Session modifiée" }, { status: 409 });
+        return Response.json({ error: message }, { status });
       }
-      if (switched && url === api + "me") return Response.json({ id: another, handle: another, roles: ["user"] });
-      if (url === api + "me/places?account=" + another) return Response.json([secondPlace]);
+      if (switched && url === api + "me") return Response.json({ id: account, handle: account, roles: ["user"] });
+      if (switched && url === api + "me/places?account=" + account) return Response.json([secondPlace]);
     });
     await findText("Note attribuée sans commentaire.");
     await submitReply();

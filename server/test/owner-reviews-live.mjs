@@ -84,7 +84,10 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
   await request(reply, { method: "PUT", body, status: 401 });
   await request(reply, { member: otherOwner, method: "PUT", body, status: 409 });
   const otherReply = `/v1/browser/places/${place.id}/reviews/${older}/reply?${new URLSearchParams(scope(otherOwner))}`;
-  await request(otherReply, { member: otherOwner, method: "PUT", body, status: 404 });
+  // This fixture accepted publication terms. SQL rejects the ownership check
+  // with 42501, which the HTTP boundary projects to a generic 403.
+  assert.deepEqual(await request(otherReply, { member: otherOwner, method: "PUT", body, status: 403 }),
+    { error: "Accès refusé" });
   assert.equal((await exactReview(older)).items[0].owner_reply, null);
   await request(reply, { member: owner, method: "PUT", body, status: 204 });
   const exact = await exactReview(older);
