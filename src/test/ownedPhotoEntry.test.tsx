@@ -35,8 +35,9 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function mockRequest(id: string, placeStatus = 200) {
+function mockRequest(id: string, placeStatus = 200, detailResponses?: readonly unknown[]) {
   let hasPhoto = false;
+  let detailReads = 0;
   const placePath = api + "places/" + id;
   const request = vi.fn(async (raw: string, options: RequestInit) => {
     const url = new URL(raw, "https://example.invalid");
@@ -45,7 +46,9 @@ function mockRequest(id: string, placeStatus = 200) {
       : Response.json({ error: "Connexion requise" }, { status: 401 });
     if (url.pathname === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url.pathname === placePath) return placeStatus === 200
-      ? Response.json({ id, name: id === example ? "Bistro de nuit" : "Commerce photo", city: "Montréal" })
+      ? Response.json(detailResponses
+        ? detailResponses[Math.min(detailReads++, detailResponses.length - 1)]
+        : { id, name: id === example ? "Bistro de nuit" : "Commerce photo", city: "Montréal" })
       : Response.json({ error: "Fiche introuvable" }, { status: placeStatus });
     if (url.pathname === placePath + "/photos") {
       if (options.method === "POST") {
@@ -142,5 +145,34 @@ describe("photo de la bonne fiche QMAPS", () => {
     expect(request.mock.calls.every(([url]) => !new URL(url, "https://qmaps.ca").pathname.endsWith("/photos"))).toBe(true);
     expect(wantsOwnedPhoto(new URLSearchParams("onglet=photo&fiche=a&fiche=b"))).toBe(false);
     expect(wantsOwnedPhoto(new URLSearchParams("onglet=photo&fiche=a&mode=gestion"))).toBe(false);
+  });
+
+  it.each([
+    ["another listing", { id: "e01de00e-6de9-5663-b09b-18284e356a83", name: "Autre commerce" }],
+    ["a malformed ID", { id: "not-a-listing-id", name: "Autre commerce" }],
+    ["a blank name", { id: listing, name: "  " }],
+  ] as const)("withholds the photo form for %s until an exact GET succeeds", async (_label, wrongDetail) => {
+    activeSession = true;
+    const request = mockRequest(listing, 200, [wrongDetail, { id: listing, name: "Commerce photo", city: "Montréal" }]);
+    const placePath = api + "places/" + listing;
+    const detailAndGalleryReads = () => request.mock.calls.filter(([url]) => url === placePath || url.startsWith(placePath + "/photos"))
+      .map(([url, options]) => [url, options.method]);
+    await render(ownedListingPhotoUrl(listing));
+
+    await show("Ajouter une photo à cette fiche");
+    expect(host.querySelector('input[type="file"]')).toBeNull();
+    expect(action("Réessayer")).toBeEnabled();
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de vérifier la fiche pour l’ajout d’une photo.");
+    expect(host).not.toHaveTextContent("Autre commerce");
+    expect(detailAndGalleryReads()).toEqual([[placePath, "GET"]]);
+
+    await act(async () => action("Réessayer")!.click());
+    await show("Aucune photo publiée.");
+    expect(host).toHaveTextContent("Commerce photo");
+    expect(host.querySelector('input[type="file"]')).not.toBeNull();
+    expect(detailAndGalleryReads()).toEqual([
+      [placePath, "GET"], [placePath, "GET"], [placePath + "/photos?offset=0&account=" + viewer.id, "GET"],
+    ]);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 });

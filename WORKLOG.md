@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-linked-listing-recovery | 142 tests ciblés verts | reprendre le suivi privé d’une revendication sur une fiche masquée après refus de session et retenir le formulaire photo tant que la fiche exacte n’est pas confirmée | vérifier les deux liens sur le Web servi, sans relecture connectée non autorisée ni écriture en production
+
 2026-12-10 | Codex | codex/qmaps-stripe-terminal-receipt | vérifications ciblées vertes | ajouter au contrat HTTP et PostgreSQL le reçu terminal et le rejeu d’une résiliation signée avec le fournisseur simulé de recette | valider dans la pile CI jetable et ne pas confondre ce reçu avec une livraison du vrai Stripe Sandbox
 
 2026-12-10 | Codex | codex/qmaps-console-session-recovery | 122 tests ciblés et Chromium verts | rattacher la vue d’ensemble de la console au compte vérifié et rétablir la relecture après expiration ou changement de session sans renvoyer de décision | valider en CI l’API et les rôles dans la pile jetable, puis vérifier séparément le Web et le SHA API public

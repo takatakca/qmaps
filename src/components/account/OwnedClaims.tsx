@@ -124,8 +124,8 @@ export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; plac
   return <Button asChild variant="outline"><Link to={ownedListingClaimUrl(placeId)}>Suivre ma demande de gestion</Link></Button>;
 }
 
-export function OwnedUnavailableClaimHistory({ userId, placeId, unavailable }: {
-  userId: string; placeId: string; unavailable: ReactNode;
+export function OwnedUnavailableClaimHistory({ userId, placeId, unavailable, onVerifySession }: {
+  userId: string; placeId: string; unavailable: ReactNode; onVerifySession: () => void;
 }) {
   const history = useQuery({
     queryKey: ["qmaps-own-unavailable-claim-history", userId, placeId],
@@ -158,6 +158,10 @@ export function OwnedUnavailableClaimHistory({ userId, placeId, unavailable }: {
     gcTime: 0,
   });
   if (history.isPending || history.isFetching) return <p role="status">Vérification de votre demande…</p>;
+  if (history.isError && needsSessionVerification(history.error)) return <div className="space-y-3">
+    {unavailable}
+    <Button type="button" variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
+  </div>;
   if (history.isError && ambiguousResponse(history.error)) return <div className="space-y-3">
     {unavailable}
     <p role="status">Le suivi privé est temporairement indisponible.</p>
