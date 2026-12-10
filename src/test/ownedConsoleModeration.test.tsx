@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { focusManager, notifyManager, onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
@@ -9,6 +9,9 @@ const api = "/api/v1/browser/";
 const webRelease = "/qmaps-release.json", apiRelease = "/api/v1/release";
 const webSha = "a".repeat(40), apiSha = "b".repeat(40);
 const owner = { id: "qa-owner", handle: "qa-owner", roles: ["admin"] };
+const otherAdmin = { id: "qa-other-admin", handle: "qa-other-admin", roles: ["admin"] };
+const overviewPath = (id = owner.id) => "console?" + new URLSearchParams({ account: id });
+const overviewUrl = api + overviewPath();
 const listingQueue = "console/listing-reports?account=" + owner.id;
 const photoQueue = "console/photo-reports?account=" + owner.id;
 const closureQueue = "console/closures?account=" + owner.id;
@@ -44,7 +47,7 @@ async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof
     if (url === api + "me") return Response.json({ ...owner, roles });
     if (url === webRelease) return Response.json({ sha: webSha });
     if (url === apiRelease) return Response.json({ service: "QMAPS", component: "api", sha: apiSha });
-    if (url === api + "console") return consoleStatus === 200
+    if (url === overviewUrl) return consoleStatus === 200
       ? Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL" })
       : Response.json({ error: consoleStatus === 401 ? "Connexion requise" : "Accès propriétaire requis" }, { status: consoleStatus });
     if (url === api + listingQueue) return Response.json([
@@ -94,6 +97,9 @@ describe("owned console moderation navigation", () => {
 
   const retryAccess = () => [...host.querySelectorAll("button")]
     .find(button => button.textContent === "Réessayer de vérifier les accès");
+  const verifySession = () => [...host.querySelectorAll("button")]
+    .find(button => button.textContent === "Vérifier ma connexion");
+  const counts = { places: 1, accounts: 1, media: 0, database: "PostgreSQL" };
 
   it.each([
     { status: 401, message: "Connexion requise" },
@@ -104,11 +110,130 @@ describe("owned console moderation navigation", () => {
     expect(host.querySelector("#moderation")).toBeNull();
     expect(host.querySelector('a[href="#moderation"]')).toBeNull();
     expect(retryAccess()).toBeUndefined();
-    expect(reads()).toEqual([api + "me", api + "console"]);
+    expect(reads()).toEqual([api + "me", overviewUrl]);
+  });
+
+  it.each([
+    { status: 401, message: "Connexion requise" },
+    { status: 403, message: "Accès propriétaire requis" },
+    { status: 409, message: "Session modifiée" },
+  ])("rechecks the same admin before retrying an HTTP $status overview refusal", async ({ status, message }) => {
+    let identityReads = 0;
+    let overviewReads = 0;
+    let resolveIdentity!: (response: Response) => void;
+    const pendingIdentity = new Promise<Response>(resolve => { resolveIdentity = resolve; });
+    const reads = await openConsole(owner.roles, 200, [], { read: (url, options) => {
+      if (url === api + "me") return ++identityReads === 1 ? Response.json(owner) : pendingIdentity;
+      if (url !== overviewUrl) return undefined;
+      expect(options?.signal).toEqual(expect.any(AbortSignal));
+      return ++overviewReads === 1 ? Response.json({ error: message }, { status }) : Response.json(counts);
+    } });
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(message));
+    expect(verifySession()).toBeEnabled();
+    expect(host.querySelector("#moderation")).toBeNull();
+    expect(retryAccess()).toBeUndefined();
+    expect(reads()).toEqual([api + "me", overviewUrl]);
+
+    await act(async () => verifySession()!.click());
+    expect(host.querySelector("#moderation")).toBeNull();
+    expect(verifySession()).toBeDisabled();
+    expect(reads()).toEqual([api + "me", overviewUrl, api + "me"]);
+
+    await act(async () => resolveIdentity(Response.json(owner)));
+    await vi.waitFor(() => expect(host.querySelector("#moderation")).toHaveTextContent("Signalement de recette"));
+    expect(reads().slice(0, 4)).toEqual([api + "me", overviewUrl, api + "me", overviewUrl]);
+    expect(reads().filter(url => url === overviewUrl)).toHaveLength(2);
+  });
+
+  it.each([
+    { scenario: "a revoked role", account: { ...owner, roles: ["user"] }, text: "Accès propriétaire requis." },
+    { scenario: "an expired session", account: null, text: "Identifiant" },
+    { scenario: "a different administrator", account: otherAdmin, text: "Administration du compte courant" },
+  ])("does not retry the old overview after confirming $scenario", async ({ account, text }) => {
+    let identityReads = 0;
+    const nextOverview = api + overviewPath(otherAdmin.id);
+    const nextListingQueue = api + "console/listing-reports?account=" + otherAdmin.id;
+    const reads = await openConsole(owner.roles, 200, [], { read: url => {
+      if (url === api + "me") return ++identityReads === 1 ? Response.json(owner) : account
+        ? Response.json(account) : Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (url === overviewUrl) return Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (url === nextOverview) return Response.json(counts);
+      if (url === nextListingQueue) return Response.json([
+        { id: "other-report", target_type: "business", target_id: "other-place", details: text, created_at: "2026-12-10" },
+      ]);
+      if (url.startsWith(api + "console/") && url.endsWith("?account=" + otherAdmin.id)) return Response.json([]);
+      return undefined;
+    } });
+    await vi.waitFor(() => expect(verifySession()).toBeEnabled());
+    expect(host.querySelector("#moderation")).toBeNull();
+    await act(async () => verifySession()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(text));
+    expect(reads().slice(0, 3)).toEqual([api + "me", overviewUrl, api + "me"]);
+    expect(reads().filter(url => url === overviewUrl)).toHaveLength(1);
+    expect(reads().some(url => url.startsWith(api + "console/") && url.endsWith("?account=" + owner.id))).toBe(false);
+    if (account?.id === otherAdmin.id) {
+      expect(reads()[3]).toBe(nextOverview);
+      expect(reads()).toContain(nextListingQueue);
+    } else {
+      expect(reads()).toHaveLength(3);
+      expect(host.querySelector("#moderation")).toBeNull();
+    }
+  });
+
+  it("keeps the queues closed and explains an unsuccessful session verification", async () => {
+    let identityReads = 0;
+    const reads = await openConsole(owner.roles, 403, [], { read: url => {
+      if (url !== api + "me") return undefined;
+      return ++identityReads === 1 ? Response.json(owner)
+        : Response.json({ error: "Service indisponible" }, { status: 503 });
+    } });
+    await vi.waitFor(() => expect(verifySession()).toBeEnabled());
+    await act(async () => verifySession()!.click());
+    await vi.waitFor(() => expect(verifySession()).toBeEnabled());
+    expect([...host.querySelectorAll('[role="alert"]')].map(alert => alert.textContent).join(" "))
+      .toMatch(/impossible de vérifier (?:la|votre) connexion/i);
+    expect(host.querySelector("#moderation")).toBeNull();
+    expect(reads()).toEqual([api + "me", overviewUrl, api + "me"]);
+  });
+
+  it("does not interpret an unrelated overview conflict as a changed session", async () => {
+    const reads = await openConsole(owner.roles, 200, [], { read: url => url === overviewUrl
+      ? Response.json({ error: "Données modifiées" }, { status: 409 }) : undefined });
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Données modifiées"));
+    expect(verifySession()).toBeUndefined();
+    expect(retryAccess()).toBeUndefined();
+    expect(host.querySelector("#moderation")).toBeNull();
+    expect(reads()).toEqual([api + "me", overviewUrl]);
+  });
+
+  it("keeps a session refusal closed across focus, reconnect and a cache refresh", async () => {
+    const reads = await openConsole(owner.roles, 401);
+    await vi.waitFor(() => expect(verifySession()).toBeEnabled());
+    const wasOnline = onlineManager.isOnline();
+    try {
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      });
+      expect(reads()).toEqual([api + "me", overviewUrl]);
+      await act(async () => {
+        await cache.refetchQueries({ queryKey: ["qmaps-admin", owner.id, "overview"], exact: true });
+      });
+      expect(reads()).toEqual([api + "me", overviewUrl]);
+      expect(verifySession()).toBeEnabled();
+      expect(host.querySelector("#moderation")).toBeNull();
+    } finally {
+      await act(async () => {
+        focusManager.setFocused(undefined);
+        onlineManager.setOnline(wasOnline);
+      });
+    }
   });
 
   it.each(["HTTP 503", "réseau"])("retries only the admin overview when the first access check fails (%s)", async failure => {
-    const overview = api + "console";
+    const overview = overviewUrl;
     let calls = 0;
     let allow!: (response: Response) => void;
     const nextOverview = new Promise<Response>(resolve => { allow = resolve; });
@@ -186,7 +311,7 @@ describe("owned console moderation navigation", () => {
       ]) : undefined,
     });
     await vi.waitFor(() => expect(host).toHaveTextContent("Signalement de recette"));
-    const paths = ["console", listingQueue, photoQueue, closureQueue, "console/claims?account=" + owner.id];
+    const paths = [overviewPath(), listingQueue, photoQueue, closureQueue, "console/claims?account=" + owner.id];
     await vi.waitFor(() => expect(reads()).toEqual(expect.arrayContaining(paths.map(path => api + path))));
     const refresh = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Actualiser");
     await vi.waitFor(() => expect(refresh()).toBeEnabled());

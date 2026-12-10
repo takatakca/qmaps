@@ -18,9 +18,10 @@ const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
 assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
 const { localApi, docker } = verifyDisposableRoutingStack(apiContainer, dbContainer);
 
-async function setup(path, { method = "GET", token, body, status = 200 } = {}) {
+async function setup(path, { method = "GET", token, body, status = 200, browser = false } = {}) {
   const headers = {};
-  if (token) headers.Authorization = "Bearer " + token;
+  if (token && browser) headers.Cookie = "__Host-qmaps_session=" + token;
+  if (token && !browser) headers.Authorization = "Bearer " + token;
   if (body) headers["Content-Type"] = "application/json";
   const response = await fetch(localApi + path, {
     method, headers, body: body && JSON.stringify(body),
@@ -147,6 +148,22 @@ try {
     "exec", dbContainer, "psql", "-X", "-U", "postgres", "-d", "qmaps",
     "-v", "owner_id=" + created.ADMIN.user_id, "-f", "/opt/qmaps/server/db/grant-owner.sql",
   ]);
+  const admin = created.ADMIN;
+  const path = "/v1/browser/console";
+  const scopedOverview = `${path}?${new URLSearchParams({ account: admin.user_id })}`;
+  const adminSession = { token: admin.token, browser: true };
+  const overview = await setup(scopedOverview, adminSession);
+  assert.equal(overview.api, "QMAPS");
+  assert.ok([overview.places, overview.accounts, overview.media].every(Number.isSafeInteger));
+  assert.deepEqual(await setup(path, adminSession), overview, "The previous admin read remains compatible");
+  assert.deepEqual(await setup(path + "?account=obsolete", { ...adminSession, status: 409 }),
+    { error: "Session modifiée" });
+  const client = created.CLIENT;
+  const clientOverview = `${path}?${new URLSearchParams({ account: client.user_id })}`;
+  assert.deepEqual(await setup(clientOverview, { token: client.token, browser: true, status: 403 }),
+    { error: "Accès propriétaire requis" });
+  assert.deepEqual(await setup(scopedOverview, { browser: true, status: 401 }), { error: "Connexion requise" });
+  console.log("Admin overview: account binding and read-only role checks verified on the disposable API.");
 } finally {
   await Promise.all(Object.values(created).map(({ token }) =>
     setup("/v1/accounts/logout", { method: "POST", token, status: 204 })));
