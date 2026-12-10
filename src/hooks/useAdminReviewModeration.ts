@@ -3,7 +3,7 @@
  *
  * RLS guards everything; this hook is only useful to admins.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/hooks/useAuth";
@@ -11,8 +11,25 @@ import type { ReviewModerationStatus, ReviewRiskLevel, ReviewSignalType } from "
 
 type ModerationReview = Pick<
   Tables<"reviews">,
-  "id" | "body" | "rating" | "user_id" | "business_id" | "moderation_status" | "created_at"
+  "id" | "body" | "rating" | "user_id" | "business_id" | "moderation_status" | "created_at" | "updated_at"
 >;
+
+const DECISION_STATUS = {
+  mark_needs_review: "needs_review", mark_trusted: "trusted", hide_review: "hidden", restore_review: "restored", dismiss_flags: "dismissed",
+} as const satisfies Record<string, ReviewModerationStatus>;
+export type ReviewDecisionAction = keyof typeof DECISION_STATUS;
+type DecisionAudit = Required<Pick<Tables<"review_moderation_actions">,
+  "id" | "review_id" | "actor_user_id" | "action" | "reason" | "previous_status" | "new_status"
+>>;
+export type ReviewDecisionIssue = { stage: "session" | "score" | "visibility" } |
+  { stage: "audit"; expected: DecisionAudit };
+type ReviewDecisionResult = { stage: "confirmed" } | ReviewDecisionIssue;
+export type ReviewDecisionState = { score: string; review: string };
+const AUDIT_RECEIPT = "id,review_id,actor_user_id,action,reason,previous_status,new_status";
+const exactAudit = (row: DecisionAudit | null, expected: DecisionAudit) => row !== null &&
+  row.id === expected.id && row.review_id === expected.review_id && row.actor_user_id === expected.actor_user_id &&
+  row.action === expected.action && row.reason === expected.reason && row.previous_status === expected.previous_status && row.new_status === expected.new_status;
+const sameTime = (observed: string | null, expected: string) => observed !== null && Date.parse(observed) === Date.parse(expected);
 
 export interface FlaggedReview {
   trust: Tables<"review_trust_scores"> | undefined;
@@ -38,6 +55,29 @@ const EMPTY_QUEUE: FlaggedReview[] = [];
 
 export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
   const { isAdmin, user } = useAuth();
+  const account = isAdmin ? user?.id : undefined;
+  const active = useRef<{ account: string } | null>(null);
+  useLayoutEffect(() => {
+    active.current = account ? { account } : null;
+    return () => { active.current = null; };
+  }, [account]);
+
+  // Pin writes and the exact receipt read to the JWT verified for the displayed
+  // admin, rather than borrowing whichever session the client uses at fetch time.
+  const decisionSession = useCallback(async () => {
+    const scope = active.current;
+    if (!scope || scope.account !== account) return null;
+    const current = () => active.current === scope;
+    try {
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (!current() || sessionError || session?.user.id !== scope.account || !session.access_token) return null;
+      const { data: { user: verified }, error } = await supabase.auth.getUser(session.access_token);
+      if (!current() || error || verified?.id !== scope.account) return null;
+      return { current, actor: scope.account, authorization: `Bearer ${session.access_token}` };
+    } catch {
+      return null;
+    }
+  }, [account]);
   const [read, setRead] = useState<ReviewQueueRead | null>(null);
   const [tick, setTick] = useState(0);
   const { riskLevel, status, signalType, businessId, fromDate, toDate } = filters;
@@ -76,7 +116,7 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
         const reviewIds = trustList.map((t) => t.review_id);
         const { data: reviews, error: reviewsError } = await supabase
           .from("reviews")
-          .select("id, body, rating, user_id, business_id, moderation_status, created_at")
+          .select("id, body, rating, user_id, business_id, moderation_status, created_at, updated_at")
           .in("id", reviewIds);
 
         if (reviewsError || !Array.isArray(reviews)) throw new Error("Review detail read failed");
@@ -131,89 +171,89 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
 
   const updateStatus = useCallback(
     async (
-      reviewId: string,
-      newStatus: ReviewModerationStatus,
-      action:
-        | "mark_needs_review"
-        | "mark_trusted"
-        | "hide_review"
-        | "restore_review"
-        | "dismiss_flags"
-        | "add_note"
-        | "recompute_score",
+      { review, trust }: FlaggedReview,
+      action: ReviewDecisionAction,
       reason?: string
-    ) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return { error: new Error("not_authenticated") };
-
-      // Read previous status
-      const { data: prev } = await supabase
-        .from("review_trust_scores")
-        .select("status")
-        .eq("review_id", reviewId)
-        .maybeSingle();
-      const previous_status = (prev)?.status ?? null;
-
-      const updates = {
-        status: newStatus,
-        reviewed_by: user.id,
-        reviewed_at: new Date().toISOString(),
+    ): Promise<ReviewDecisionResult> => {
+      const session = await decisionSession();
+      if (!session || !session.current()) return { stage: "session" };
+      if (trust?.review_id !== review.id || !trust.updated_at || !review.updated_at) return { stage: "score" };
+      const newStatus = DECISION_STATUS[action];
+      const reviewedAt = new Date().toISOString();
+      const audit: DecisionAudit = {
+        id: crypto.randomUUID(), review_id: review.id, actor_user_id: session.actor, action,
+        reason: reason ?? null, previous_status: trust.status, new_status: newStatus,
       };
-      const { error: updateError } = await supabase
-        .from("review_trust_scores")
-        .update(updates)
-        .eq("review_id", reviewId);
-      if (updateError) return { error: updateError };
-
-      // Mirror onto reviews.moderation_status for hide/restore/trusted
-      if (action === "hide_review") {
-        await supabase
-          .from("reviews")
-          .update({
-            moderation_status: "hidden",
-            hidden_at: new Date().toISOString(),
-            hidden_by: user.id,
-            hidden_reason: reason ?? null,
-          })
-          .eq("id", reviewId);
-      } else if (action === "restore_review") {
-        await supabase
-          .from("reviews")
-          .update({
-            moderation_status: "visible",
-            hidden_at: null,
-            hidden_by: null,
-            hidden_reason: null,
-          })
-          .eq("id", reviewId);
-      } else if (action === "mark_trusted") {
-        await supabase
-          .from("reviews")
-          .update({ moderation_status: "trusted" })
-          .eq("id", reviewId);
-      } else if (action === "mark_needs_review") {
-        await supabase
-          .from("reviews")
-          .update({ moderation_status: "needs_review" })
-          .eq("id", reviewId);
+      try {
+        const { data, error } = await supabase.from("review_trust_scores")
+          .update({ status: newStatus, reviewed_by: session.actor, reviewed_at: reviewedAt })
+          .eq("review_id", review.id).eq("updated_at", trust.updated_at)
+          .select("review_id,status,reviewed_by,reviewed_at").setHeader("Authorization", session.authorization).maybeSingle();
+        if (error || data?.review_id !== review.id || data.status !== newStatus || data.reviewed_by !== session.actor ||
+            !sameTime(data.reviewed_at, reviewedAt)) return { stage: "score" };
+      } catch {
+        return { stage: "score" };
       }
+      if (!session.current()) return { stage: "visibility" };
 
-      // Audit
-      await supabase.from("review_moderation_actions").insert({
-        review_id: reviewId,
-        actor_user_id: user.id,
-        action,
-        reason: reason ?? null,
-        previous_status,
-        new_status: newStatus,
-        metadata: {},
-      });
-
-      refresh();
-      return { error: null };
+      if (action !== "dismiss_flags") {
+        const visibility = action === "hide_review" ? {
+          moderation_status: "hidden", hidden_at: reviewedAt, hidden_by: session.actor, hidden_reason: reason ?? null,
+        } : action === "restore_review" ? {
+          moderation_status: "visible", hidden_at: null, hidden_by: null, hidden_reason: null,
+        } : { moderation_status: newStatus };
+        try {
+          const { data, error } = await supabase.from("reviews").update(visibility)
+            .eq("id", review.id).eq("updated_at", review.updated_at)
+            .select("id,moderation_status,hidden_at,hidden_by,hidden_reason").setHeader("Authorization", session.authorization).maybeSingle();
+          if (error || data?.id !== review.id || data.moderation_status !== visibility.moderation_status ||
+              ("hidden_at" in visibility && (data.hidden_by !== visibility.hidden_by || data.hidden_reason !== visibility.hidden_reason ||
+                (visibility.hidden_at ? !sameTime(data.hidden_at, visibility.hidden_at) : data.hidden_at !== null)))) return { stage: "visibility" };
+        } catch {
+          return { stage: "visibility" };
+        }
+      }
+      if (session.current()) {
+        try {
+          const { data, error } = await supabase.from("review_moderation_actions").insert({ ...audit, metadata: {} })
+            .select(AUDIT_RECEIPT).setHeader("Authorization", session.authorization).maybeSingle();
+          if (!error && exactAudit(data, audit)) return { stage: "confirmed" };
+        } catch { /* The exact audit row can be checked without replaying the insert. */ }
+      }
+      return { stage: "audit", expected: audit };
     },
-    [refresh]
+    [decisionSession]
   );
+
+  const verifyDecisionAudit = useCallback(async (expected: DecisionAudit) => {
+    const session = await decisionSession();
+    if (!session || !session.current() || session.actor !== expected.actor_user_id) return false;
+    try {
+      const { data, error } = await supabase.from("review_moderation_actions").select(AUDIT_RECEIPT)
+        .eq("id", expected.id).setHeader("Authorization", session.authorization).maybeSingle();
+      return session.current() && !error && exactAudit(data, expected);
+    } catch {
+      return false;
+    }
+  }, [decisionSession]);
+
+  const readDecisionState = useCallback(async (reviewId: string): Promise<ReviewDecisionState | null> => {
+    const session = await decisionSession();
+    if (!session?.current()) return null;
+    try {
+      const [score, review] = await Promise.all([
+        supabase.from("review_trust_scores").select("review_id,status").eq("review_id", reviewId)
+          .setHeader("Authorization", session.authorization).maybeSingle(),
+        supabase.from("reviews").select("id,moderation_status").eq("id", reviewId)
+          .setHeader("Authorization", session.authorization).maybeSingle(),
+      ]);
+      if (session.current() && !score.error && !review.error && score.data?.review_id === reviewId &&
+          review.data?.id === reviewId && typeof score.data.status === "string" && typeof review.data.moderation_status === "string") {
+        return { score: score.data.status, review: review.data.moderation_status };
+      }
+    } catch { /* Do not infer either status from an unavailable read. */ }
+    return null;
+  }, [decisionSession]);
 
   const recompute = useCallback(
     async (reviewId: string) => {
@@ -268,6 +308,6 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
     items: current?.items ?? EMPTY_QUEUE,
     loading: isAdmin && current === null,
     queueUnavailable: current?.items === null,
-    refresh, updateStatus, recompute, addNote,
+    refresh, updateStatus, verifyDecisionAudit, readDecisionState, recompute, addNote,
   };
 };

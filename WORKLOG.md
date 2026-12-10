@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-classic-review-decision-receipts | 40 tests ciblés et contrat PostgreSQL isolé verts | confirmer le score, la visibilité et l’audit de chaque décision Classic sans rejouer une écriture incertaine | confirmer en CI et vérifier en lecture seule le code livré, sans attester l’accès administrateur Classic de production
+
 2026-12-10 | Codex | codex/qmaps-special-hours-recovery | 142 tests ciblés et Chromium isolé verts | conserver les exceptions horaires saisies après relecture et vérifier le reçu exact avant une nouvelle tentative | confirmer la CI puis vérifier le Web livré et le refus anonyme sur les deux domaines
 
 2026-12-10 | Codex | codex/qmaps-claim-queue-session-recovery | 189 tests ciblés verts | rendre privée la file de revendication après refus de session et retrouver le reçu exact puis la file du même admin sans renvoyer la décision | confirmer en CI puis vérifier le Web livré et les refus anonymes sur les deux domaines

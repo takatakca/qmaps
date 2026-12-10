@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
-import { useAdminReviewModeration } from "@/hooks/useAdminReviewModeration";
+import { useAdminReviewModeration, type FlaggedReview, type ReviewDecisionAction, type ReviewDecisionIssue, type ReviewDecisionState } from "@/hooks/useAdminReviewModeration";
+import { useAuth } from "@/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,11 +43,21 @@ interface AuditRow {
   created_at: string;
 }
 
-const AdminReviewModeration = () => {
+const decisionMessage: Record<ReviewDecisionIssue["stage"], string> = {
+  session: "La session administrateur n’a pas été confirmée. Aucune décision n’a été envoyée.",
+  score: "Le statut de modération n’a pas été confirmé. Relisez cet avis avant toute nouvelle décision.",
+  visibility: "Le statut de modération est confirmé, mais la visibilité publique n’a pas été confirmée. Relisez cet avis avant toute nouvelle décision.",
+  audit: "La décision est appliquée, mais son inscription dans l’historique n’a pas été confirmée. Vérifiez son reçu sans renvoyer la décision.",
+};
+const decisionStatusLabel: Record<string, string> = {
+  visible: "Visible", needs_review: "À revoir", hidden: "Masqué", trusted: "Fiable", dismissed: "Signaux écartés", restored: "Restauré",
+};
+
+function AdminReviewDecisionPage() {
   const [riskLevel, setRiskLevel] = useState<ReviewRiskLevel | "all">("all");
   const [status, setStatus] = useState<ReviewModerationStatus | "all">("all");
   const [search, setSearch] = useState("");
-  const { items, loading, queueUnavailable, refresh, updateStatus, recompute, addNote } = useAdminReviewModeration({
+  const { items, loading, queueUnavailable, refresh, updateStatus, verifyDecisionAudit, readDecisionState, recompute, addNote } = useAdminReviewModeration({
     riskLevel,
     status,
   });
@@ -60,10 +71,12 @@ const AdminReviewModeration = () => {
   >({});
   const recalculations = useRef(new Set<string>());
 
-  // Hide-reason dialog state
-  const [hideTarget, setHideTarget] = useState<string | null>(null);
-  const [hideReason, setHideReason] = useState("");
-  const [restoreTarget, setRestoreTarget] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{ item: FlaggedReview; action: "hide_review" | "restore_review"; reason: string } | null>(null);
+  const [issues, setIssues] = useState<Record<string, ReviewDecisionIssue>>({});
+  const [readbacks, setReadbacks] = useState<Record<string, ReviewDecisionState | null>>({});
+  const [decisionPending, setDecisionPending] = useState(false);
+  const decisionLock = useRef(false);
+  const [decisionConfirmed, setDecisionConfirmed] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -133,20 +146,75 @@ const AdminReviewModeration = () => {
     }
   };
 
-  const confirmHide = async () => {
-    if (!hideTarget) return;
-    const reason = hideReason.trim();
-    if (!reason) return;
-    await updateStatus(hideTarget, "hidden", "hide_review", reason);
-    setHideTarget(null);
-    setHideReason("");
+  const reloadDecision = () => {
+    refresh();
+    setAuditRevision(current => current + 1);
   };
 
-  const confirmRestore = async () => {
-    if (!restoreTarget) return;
-    await updateStatus(restoreTarget, "restored", "restore_review");
-    setRestoreTarget(null);
+  const finishDecision = (reviewId: string) => {
+    setIssues(({ [reviewId]: _confirmed, ...current }) => current);
+    setConfirmation(previous => previous?.item.review.id === reviewId ? null : previous);
+    setDecisionConfirmed(true);
+    reloadDecision();
   };
+
+  const runDecision = async (item: FlaggedReview, action: ReviewDecisionAction, reason?: string) => {
+    const id = item.review.id;
+    const issue = issues[id];
+    if (decisionLock.current || (issue && issue.stage !== "session") || !items.includes(item) ||
+        (action === "hide_review" && !reason)) return;
+    decisionLock.current = true;
+    setDecisionPending(true);
+    setDecisionConfirmed(false);
+    try {
+      const result = await updateStatus(item, action, reason);
+      if (result.stage === "confirmed") finishDecision(id);
+      else setIssues(current => ({ ...current, [id]: result }));
+    } finally {
+      decisionLock.current = false;
+      setDecisionPending(false);
+    }
+  };
+
+  const checkAudit = async (issue: Extract<ReviewDecisionIssue, { stage: "audit" }>) => {
+    if (decisionLock.current) return;
+    decisionLock.current = true;
+    setDecisionPending(true);
+    try {
+      if (await verifyDecisionAudit(issue.expected)) finishDecision(issue.expected.review_id);
+    } finally {
+      decisionLock.current = false;
+      setDecisionPending(false);
+    }
+  };
+
+  const checkCurrentState = async (id: string) => {
+    if (decisionLock.current) return;
+    decisionLock.current = true;
+    setDecisionPending(true);
+    try {
+      const state = await readDecisionState(id);
+      setReadbacks(current => ({ ...current, [id]: state }));
+    } finally {
+      decisionLock.current = false;
+      setDecisionPending(false);
+    }
+  };
+
+  const issuePanel = (issue: ReviewDecisionIssue, id: string) => <div className="space-y-2">
+    <p role="alert" className="text-sm text-destructive">{decisionMessage[issue.stage]}</p>
+    {issue.stage === "audit" ? (
+      <Button type="button" variant="outline" disabled={decisionPending} onClick={() => void checkAudit(issue)}>Vérifier l’historique</Button>
+    ) : issue.stage !== "session" && (
+      <Button type="button" variant="outline" disabled={decisionPending} onClick={() => void checkCurrentState(id)}>Relire cet avis</Button>
+    )}
+    {readbacks[id] !== undefined && <p role="status" className="text-sm">{readbacks[id] ?
+      `État actuel. Modération : ${decisionStatusLabel[readbacks[id].score] ?? "Non reconnue"}. Avis : ${decisionStatusLabel[readbacks[id].review] ?? "Non reconnu"}.` :
+      "Impossible de confirmer l’état actuel de cet avis."}</p>}
+  </div>;
+
+  const confirmationIssue = confirmation ? issues[confirmation.item.review.id] : undefined;
+  const hiding = confirmation?.action === "hide_review";
 
   return (
     <AdminLayout title="Sécurité des avis">
@@ -183,6 +251,8 @@ const AdminReviewModeration = () => {
         />
       </div>
 
+      {decisionConfirmed && <p role="status" className="mb-4 text-sm">Décision confirmée et consignée.</p>}
+
       {loading ? (
         <p role="status" className="text-sm text-muted-foreground">Chargement…</p>
       ) : queueUnavailable ? (
@@ -198,7 +268,11 @@ const AdminReviewModeration = () => {
         </div>
       ) : (
         <ul className="space-y-3">
-          {filtered.map(({ trust, review, business, user, signals }) => (
+          {filtered.map((item) => {
+            const { review, trust, business, user, signals } = item;
+            const issue = issues[review.id];
+            const locked = decisionPending || Boolean(issue && issue.stage !== "session");
+            return (
             <li key={review.id} className="rounded-lg border border-border bg-card p-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -254,16 +328,17 @@ const AdminReviewModeration = () => {
               )}
 
               <div className="flex flex-wrap gap-2 mt-3">
-                <Button size="sm" variant="outline" onClick={() => updateStatus(review.id, "trusted", "mark_trusted")}>Marquer fiable</Button>
-                <Button size="sm" variant="outline" onClick={() => updateStatus(review.id, "needs_review", "mark_needs_review")}>À revoir</Button>
-                <Button size="sm" variant="outline" onClick={() => updateStatus(review.id, "dismissed", "dismiss_flags")}>Ignorer signaux</Button>
-                <Button size="sm" variant="destructive" onClick={() => { setHideTarget(review.id); setHideReason(""); }}>Masquer</Button>
-                <Button size="sm" variant="secondary" onClick={() => setRestoreTarget(review.id)}>Restaurer</Button>
+                <Button size="sm" variant="outline" disabled={locked} onClick={() => void runDecision(item, "mark_trusted")}>Marquer fiable</Button>
+                <Button size="sm" variant="outline" disabled={locked} onClick={() => void runDecision(item, "mark_needs_review")}>À revoir</Button>
+                <Button size="sm" variant="outline" disabled={locked} onClick={() => void runDecision(item, "dismiss_flags")}>Ignorer signaux</Button>
+                <Button size="sm" variant="destructive" disabled={locked} onClick={() => setConfirmation({ item, action: "hide_review", reason: "" })}>Masquer</Button>
+                <Button size="sm" variant="secondary" disabled={locked} onClick={() => setConfirmation({ item, action: "restore_review", reason: "" })}>Restaurer</Button>
                 <Button type="button" size="sm" variant="outline" disabled={recalculationStates[review.id] === "pending"}
                   onClick={() => void recalculate(review.id)}>
                   {recalculationStates[review.id] === "pending" ? "Recalcul en cours…" : "Recalculer"}
                 </Button>
               </div>
+              {issue && confirmation?.item.review.id !== review.id && issuePanel(issue, review.id)}
               {recalculationStates[review.id] === "unconfirmed" && (
                 <p role="alert" className="mt-2 text-sm text-destructive">Le recalcul de cet avis n’a pas été confirmé.</p>
               )}
@@ -303,58 +378,50 @@ const AdminReviewModeration = () => {
                 {noteStates[review.id] === "saved" && <p role="status" className="text-sm">Note enregistrée.</p>}
               </div>
             </li>
-          ))}
+          ); })}
         </ul>
       )}
 
-      {/* Hide review confirmation — requires reason */}
-      <AlertDialog open={!!hideTarget} onOpenChange={(o) => { if (!o) setHideTarget(null); }}>
+      <AlertDialog open={!!confirmation} onOpenChange={(open) => { if (!open && !decisionLock.current) setConfirmation(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Masquer cet avis ?</AlertDialogTitle>
+            <AlertDialogTitle>{hiding ? "Masquer cet avis ?" : "Restaurer cet avis ?"}</AlertDialogTitle>
             <AlertDialogDescription>
-              Cette action retire l'avis de l'affichage public. L'auteur peut toujours le voir.
-              Une raison est obligatoire et sera enregistrée dans l'historique d'audit.
+              {hiding ? "Cette action retire l’avis de l’affichage public. L’auteur peut toujours le voir. Une raison est obligatoire." :
+                "L’avis redeviendra public. La décision sera consignée dans l’historique."}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <Textarea
-            value={hideReason}
-            onChange={(e) => setHideReason(e.target.value)}
+          {hiding && confirmation && <Textarea
+            aria-label="Raison du masquage"
+            value={confirmation.reason}
+            onChange={(event) => setConfirmation({ ...confirmation, reason: event.target.value })}
             placeholder="Raison du masquage (obligatoire)…"
             rows={3}
             className="mt-2"
-          />
+            disabled={decisionPending || Boolean(confirmationIssue && confirmationIssue.stage !== "session")}
+          />}
+          {confirmation && confirmationIssue && issuePanel(confirmationIssue, confirmation.item.review.id)}
           <AlertDialogFooter>
-            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogCancel disabled={decisionPending}>{confirmationIssue && confirmationIssue.stage !== "session" ? "Fermer" : "Annuler"}</AlertDialogCancel>
             <AlertDialogAction
-              disabled={!hideReason.trim()}
-              onClick={(e) => { e.preventDefault(); void confirmHide(); }}
+              disabled={decisionPending || Boolean(confirmationIssue && confirmationIssue.stage !== "session") || (hiding && !confirmation?.reason.trim())}
+              onClick={(event) => {
+                event.preventDefault();
+                if (confirmation) void runDecision(confirmation.item, confirmation.action, hiding ? confirmation.reason.trim() : undefined);
+              }}
             >
-              Masquer
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Restore confirmation */}
-      <AlertDialog open={!!restoreTarget} onOpenChange={(o) => { if (!o) setRestoreTarget(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Restaurer cet avis ?</AlertDialogTitle>
-            <AlertDialogDescription>
-              L'avis redeviendra public. L'action sera enregistrée dans l'historique d'audit.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Annuler</AlertDialogCancel>
-            <AlertDialogAction onClick={(e) => { e.preventDefault(); void confirmRestore(); }}>
-              Restaurer
+              {hiding ? "Masquer" : "Restaurer"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </AdminLayout>
   );
+}
+
+const AdminReviewModeration = () => {
+  const { isAdmin, user } = useAuth();
+  return isAdmin && user ? <AdminReviewDecisionPage key={user.id} /> : null;
 };
 
 export default AdminReviewModeration;
