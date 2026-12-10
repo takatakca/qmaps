@@ -70,7 +70,7 @@ beforeEach(() => {
     target.is_read = true;
     return Response.json({ id: target.id, is_read: true });
   });
-  vi.stubGlobal("fetch", fake.fetch);;
+  vi.stubGlobal("fetch", fake.fetch);
 });
 
 afterEach(async () => {
@@ -160,7 +160,7 @@ describe("notifications du compte client", () => {
     await render();
     await shown("Un devis est disponible");
     await act(async () => buttons("Marquer comme lue")[0].click());
-    fake.user = { id: "owner-b" };
+    fake.user = { id: "owner-b", handle: "owner-b", roles: ["user"] };
     await render();
     await shown("Mise à jour du second compte");
     await act(async () => finish());
