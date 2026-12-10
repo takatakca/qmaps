@@ -26,7 +26,7 @@ begin
   end if;
   if saved_year is not distinct from new_founding_year and
      saved_history is not distinct from new_business_history then
-    return query select b.id, b.founding_year::integer, b.business_history::text
+    return query select b.id, b.founding_year::integer AS founding_year, b.business_history::text AS business_history
       from public.businesses b where b.id = target_place;
     return;
   end if;
