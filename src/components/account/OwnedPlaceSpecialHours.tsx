@@ -31,7 +31,8 @@ const canonical = (raw: unknown) => {
           Object.keys(block).length === 2 && typeof block.open === "string" && typeof block.close === "string" &&
           isValidBlock({ open: block.open, close: block.close })) ||
         (day.note != null && (typeof day.note !== "string" || day.note.length > 100 || /\p{Cc}/u.test(day.note)))) return undefined;
-    parts.push([date, { closed: day.closed, blocks: day.blocks.map(({ open, close }) => ({ open, close })), note: day.note ?? null }]);
+    const note = typeof day.note === "string" ? day.note : null;
+    parts.push([date, { closed: day.closed, blocks: day.blocks.map(({ open, close }) => ({ open, close })), note }]);
   }
   return dates.length > 0 ? Object.fromEntries(parts) : null;
 };
@@ -47,7 +48,7 @@ const staleRevision = (error: unknown) => error instanceof QmapsRequestError &&
   error.status === 409 && error.message === "La fiche a changé depuis sa lecture";
 
 function validReceipt(value: unknown, place: string): OwnedSpecialHours | null {
-  if (!record(value) || value.id !== place || !Object.hasOwn(value, "special_hours") ||
+  if (!record(value) || value.id !== place || !Object.prototype.hasOwnProperty.call(value, "special_hours") ||
       (value.special_hours !== null && !record(value.special_hours))) return null;
   return { id: place, special_hours: value.special_hours };
 }
