@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-owner-menu-draft | 158 tests Web ciblés, Chromium isolé et PostgreSQL jetable cumulés 043–045 verts | créer puis relire l’article exact d’un menu en brouillon, sans affichage public ni renvoi d’une demande incertaine | confirmer en CI puis distinguer le SHA Web servi de la capacité API et de l’état public
+
 2026-12-10 | Codex | codex/qmaps-owner-menu-availability | PostgreSQL jetable, Chromium isolé et Web ciblé verts | masquer ou remettre en ligne un article existant de sa propre fiche, sans modifier les champs ni rejouer l’écriture après une réponse incertaine | vérifier séparément le SHA Web servi et la capacité de l’API avec la migration 044
 
 2026-12-10 | Codex | codex/qmaps-public-place-menu | 167 tests Web ciblés, PostgreSQL jetable et Chromium verts | afficher le menu public de la fiche indépendante en lecture seule, avec articles disponibles et prix réels | confirmer en CI le cumul 042–043 puis vérifier séparément Web, révision API et lecture menu
