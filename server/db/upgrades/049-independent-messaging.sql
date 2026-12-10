@@ -73,8 +73,8 @@ begin
     pg_catalog.hashtextextended(viewer::text||':'||p_request_id::text,0));
   perform pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(
-      pg_catalog.least(viewer::text,p_target_user::text)||':'||
-      pg_catalog.greatest(viewer::text,p_target_user::text),0));
+      LEAST(viewer::text,p_target_user::text)||':'||
+      GREATEST(viewer::text,p_target_user::text),0));
 
   select r.target_user_id,r.conversation_id into saved_target,conversation
     from qmaps_private.conversation_creation_receipts r
