@@ -120,7 +120,7 @@ async function render() {
 const field = () => host.querySelector<HTMLInputElement>('input[placeholder="Écrire un message"]');
 const send = () => host.querySelector<HTMLButtonElement>('button[aria-label="Envoyer le message"]');
 async function write() {
-  expect(field()).toBeEnabled();
+  await vi.waitFor(() => expect(field()).toBeEnabled());
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), body);
     field()!.dispatchEvent(new Event("input", { bubbles: true }));
@@ -244,6 +244,6 @@ describe("reçus de messagerie QMAPS indépendante", () => {
     hasOlderMessages = true;
     persisted = [rowFor({ id: "message-older", body: "Historique ancien" }, "client-c")];
     await render();
-    expect(host).toHaveTextContent("Affichage des 500 messages les plus récents.");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Affichage des 500 messages les plus récents."));
   });
 });
