@@ -17,6 +17,8 @@ export type QmapsPlace = {
   description?: string;
   phone?: string | null;
   website?: string | null;
+  hours_json?: unknown;
+  special_hours?: unknown;
   founding_year?: number | null;
   business_history?: string | null;
   latitude?: number | null;
