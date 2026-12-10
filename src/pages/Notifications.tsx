@@ -3,7 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, MapPin, Star, Utensils, Wrench, Sparkles } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/hooks/useAuth";
+import { useOwnedAccount } from "@/hooks/useOwnedAccount";
+import OwnedMessagingLogin from "@/components/account/OwnedMessagingLogin";
 import { useNotifications } from "@/hooks/useNotifications";
 import { formatRelativeTime } from "@/lib/social";
 
@@ -92,7 +93,7 @@ function NotificationInbox() {
 
 export default function Notifications() {
   const navigate = useNavigate();
-  const { user, loading } = useAuth();
+  const { user, loading, refresh } = useOwnedAccount();
   return (
     <main className="mx-auto min-h-screen max-w-lg bg-background pb-20">
       <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-card px-4 py-3">
@@ -100,10 +101,9 @@ export default function Notifications() {
         <h1 className="font-heading text-lg font-bold">Notifications</h1>
       </header>
       {loading ? <p role="status" className="py-10 text-center text-sm">Vérification du compte…</p>
-        : !user ? <section className="space-y-3 px-4 py-9 text-center">
-          <p>Connectez-vous pour consulter vos notifications.</p>
-          <Button asChild><Link to="/auth?next=notifications">Se connecter</Link></Button>
-        </section>
+        : !user ? <div className="px-4 py-8">
+          <OwnedMessagingLogin onReady={() => { void refresh(); }} />
+        </div>
         : <NotificationInbox key={user.id} />}
       <BottomNav />
     </main>

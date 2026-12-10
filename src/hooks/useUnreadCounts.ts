@@ -1,71 +1,41 @@
-import { useCallback, useEffect, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/useAuth";
+import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ownedApi } from "@/lib/ownedApi";
+import { useOwnedAccount } from "@/hooks/useOwnedAccount";
 
-type ParticipantRow = { conversation_id: string };
+type Counts = { unread_notifications: number; unread_messages: number };
+const accountQuery = (id: string) => "account=" + encodeURIComponent(id);
 
 export const useUnreadCounts = () => {
-  const { user } = useAuth();
-  const [notifications, setNotifications] = useState(0);
-  const [messages, setMessages] = useState(0);
-
-  const load = useCallback(async () => {
-    if (!user) {
-      setNotifications(0);
-      setMessages(0);
-      return;
-    }
-
-    const [{ count: notifCount }, { data: participants }] = await Promise.all([
-      supabase
-        .from("notifications")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .eq("is_read", false),
-      supabase
-        .from("conversation_participants")
-        .select("conversation_id")
-        .eq("user_id", user.id),
-    ]);
-
-    setNotifications(notifCount || 0);
-
-    const conversationIds = (((participants || []) as unknown) as ParticipantRow[]).map((item) => item.conversation_id);
-    if (!conversationIds.length) {
-      setMessages(0);
-      return;
-    }
-
-    const { count: unreadMessages } = await supabase
-      .from("messages")
-      .select("id", { count: "exact", head: true })
-      .in("conversation_id", conversationIds)
-      .neq("sender_id", user.id)
-      .eq("is_read", false);
-
-    setMessages(unreadMessages || 0);
-
-  }, [user]);
+  const { user, loading: authLoading } = useOwnedAccount();
+  const userId = authLoading ? undefined : user?.id;
+  const counts = useQuery({
+    queryKey: ["qmaps-independent-unread-counts", userId],
+    enabled: Boolean(userId),
+    retry: false,
+    staleTime: 0,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    queryFn: ({ signal }) => ownedApi<Counts>(
+      "me/unread-counts?" + accountQuery(userId!), "GET", undefined, signal,
+    ),
+  });
 
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    const handleRefresh = () => {
-      void load();
-    };
-
-    window.addEventListener("focus", handleRefresh);
-    window.addEventListener("qmaps:notifications-updated", handleRefresh);
-    window.addEventListener("qmaps:messages-updated", handleRefresh);
-
+    if (!userId) return;
+    const refresh = () => { void counts.refetch({ cancelRefetch: false }); };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("qmaps:notifications-updated", refresh);
+    window.addEventListener("qmaps:messages-updated", refresh);
     return () => {
-      window.removeEventListener("focus", handleRefresh);
-      window.removeEventListener("qmaps:notifications-updated", handleRefresh);
-      window.removeEventListener("qmaps:messages-updated", handleRefresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("qmaps:notifications-updated", refresh);
+      window.removeEventListener("qmaps:messages-updated", refresh);
     };
-  }, [load]);
+  }, [counts.refetch, userId]);
 
-  return { unreadNotifications: notifications, unreadMessages: messages };
+  return {
+    unreadNotifications: userId ? counts.data?.unread_notifications ?? 0 : 0,
+    unreadMessages: userId ? counts.data?.unread_messages ?? 0 : 0,
+  };
 };

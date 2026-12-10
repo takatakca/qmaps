@@ -4,7 +4,8 @@ import { Bell, CheckCheck } from "lucide-react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import MerchantBottomNav from "@/components/MerchantBottomNav";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/hooks/useAuth";
+import { useOwnedAccount } from "@/hooks/useOwnedAccount";
+import OwnedMessagingLogin from "@/components/account/OwnedMessagingLogin";
 import { useNotifications } from "@/hooks/useNotifications";
 import { formatRelativeTime } from "@/lib/social";
 
@@ -104,9 +105,14 @@ const MerchantNotificationInbox = () => {
 };
 
 const MerchantNotifications = () => {
-  const { user, loading } = useAuth();
+  const { user, loading, refresh } = useOwnedAccount();
   if (loading) return <p role="status" className="py-12 text-center">Chargement de la session…</p>;
-  if (!user) return <Navigate to="/auth?role=merchant" replace />;
+  if (!user) return (
+    <main className="min-h-screen bg-background p-5">
+      <OwnedMessagingLogin onReady={() => { void refresh(); }} />
+    </main>
+  );
+  if (!user.roles.includes("merchant") && !user.roles.includes("admin")) return <Navigate to="/compte" replace />;
   return <MerchantNotificationInbox key={user.id} />;
 };
 
