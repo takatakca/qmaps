@@ -13,6 +13,15 @@ create table qmaps_private.conversation_creation_receipts (
 );
 revoke all on table qmaps_private.conversation_creation_receipts from public,anon,authenticated,qmaps_gateway;
 
+-- The browser gateway enters the authenticated role. Keep these public tables
+-- limited to the exact reads and writes used by the independent API routes.
+revoke all on public.conversations, public.conversation_participants, public.messages, public.notifications
+  from public,anon,authenticated;
+grant select on public.conversations, public.conversation_participants to authenticated;
+grant select,insert on public.messages to authenticated;
+grant select,update (is_read) on public.notifications to authenticated;
+grant select (id,display_name,avatar_url) on public.profiles to authenticated;
+
 create index if not exists qmaps_conversation_participant_member
   on public.conversation_participants(user_id,conversation_id);
 create index if not exists qmaps_message_unread_member
