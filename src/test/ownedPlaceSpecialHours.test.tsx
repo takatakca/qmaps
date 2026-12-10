@@ -1,6 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedPlaceSpecialHours from "@/components/account/OwnedPlaceSpecialHours";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
@@ -18,34 +19,59 @@ const viewer = "b5000000-0000-4000-8000-000000000002";
 const endpoint = `places/${place}/special-hours?account=${viewer}`;
 const loaded = (special_hours: unknown) => ({ id: place, special_hours });
 
-function setup() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><OwnedPlaceSpecialHours place={place} viewer={viewer} /></QueryClientProvider>);
+let host: HTMLDivElement;
+let root: Root;
+let client: QueryClient;
+async function mount() {
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <OwnedPlaceSpecialHours place={place} viewer={viewer} />
+  </QueryClientProvider>));
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="Modifier mes heures spéciales"]')).not.toBeNull());
 }
+function setValue(selector: string, value: string) {
+  const input = host.querySelector(selector) as HTMLInputElement;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+function clickButton(label: string) {
+  const button = [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label)!;
+  button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+}
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => { act(callback); });
+  api.mockReset();
+  account.mockReset();
+  account.mockResolvedValue(viewer);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  client.clear();
+  notifyManager.setNotifyFunction(callback => { callback(); });
+  vi.unstubAllGlobals();
+});
 
 describe("heures spéciales dans Mon commerce", () => {
-  beforeEach(() => {
-    api.mockReset();
-    account.mockReset();
-    account.mockResolvedValue(viewer);
-  });
-
   it("ajoute une exception ouverte et envoie la version attendue", async () => {
     api.mockResolvedValueOnce(loaded(null)).mockImplementationOnce(async (_path, method, body) => {
       if (method === "PUT") return loaded((body as { special_hours: unknown }).special_hours);
       return loaded(null);
     });
-    setup();
-    await screen.findByRole("region", { name: "Modifier mes heures spéciales" });
-    fireEvent.change(screen.getByLabelText("Nouvelle date spéciale"), { target: { value: "2026-12-25" } });
-    fireEvent.click(screen.getByRole("button", { name: "Ajouter une date" }));
-    fireEvent.click(screen.getByRole("switch"));
-    fireEvent.change(screen.getByLabelText("Ouverture 2026-12-25, plage 1"), { target: { value: "18:00" } });
-    fireEvent.change(screen.getByLabelText("Fermeture 2026-12-25, plage 1"), { target: { value: "03:00" } });
-    expect(screen.getByText("À (lendemain)")).toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText("Ex. : jour férié"), { target: { value: "Noël" } });
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer les heures spéciales" }));
-    await screen.findByText("Heures spéciales enregistrées.");
+    await mount();
+    await act(async () => setValue('input[aria-label="Nouvelle date spéciale"]', "2026-12-25"));
+    await act(async () => clickButton("Ajouter une date"));
+    const toggle = host.querySelector('[role="switch"]')!;
+    await act(async () => toggle.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => setValue('input[aria-label="Ouverture 2026-12-25, plage 1"]', "18:00"));
+    await act(async () => setValue('input[aria-label="Fermeture 2026-12-25, plage 1"]', "03:00"));
+    expect(host.textContent).toContain("À (lendemain)");
+    await act(async () => setValue('input[placeholder="Ex. : jour férié"]', "Noël"));
+    await act(async () => clickButton("Enregistrer les heures spéciales"));
+    await vi.waitFor(() => expect(host.textContent).toContain("Heures spéciales enregistrées."));
     const put = api.mock.calls.find(([, method]) => method === "PUT");
     expect(put?.[0]).toBe(endpoint);
     expect((put?.[2] as { expected: unknown }).expected).toBeNull();
@@ -56,20 +82,19 @@ describe("heures spéciales dans Mon commerce", () => {
   it("conserve le brouillon lorsqu'un conflit de version survient", async () => {
     api.mockResolvedValueOnce(loaded(null))
       .mockRejectedValueOnce(new QmapsRequestError(409, "La fiche a changé depuis sa lecture"));
-    setup();
-    await screen.findByRole("region", { name: "Modifier mes heures spéciales" });
-    fireEvent.change(screen.getByLabelText("Nouvelle date spéciale"), { target: { value: "2026-12-25" } });
-    fireEvent.click(screen.getByRole("button", { name: "Ajouter une date" }));
-    fireEvent.click(screen.getByRole("button", { name: "Enregistrer les heures spéciales" }));
-    await screen.findByText(/ont changé/);
-    expect(screen.getByText("2026-12-25")).toBeInTheDocument();
+    await mount();
+    await act(async () => setValue('input[aria-label="Nouvelle date spéciale"]', "2026-12-25"));
+    await act(async () => clickButton("Ajouter une date"));
+    await act(async () => clickButton("Enregistrer les heures spéciales"));
+    await vi.waitFor(() => expect(host.textContent).toContain("ont changé"));
+    expect(host.textContent).toContain("2026-12-25");
   });
 
   it("ne permet pas d'enregistrer une plage égale", async () => {
     api.mockResolvedValueOnce(loaded({ "2026-12-25": { closed: false, blocks: [{ open: "09:00", close: "17:00" }] } }));
-    setup();
-    await screen.findByRole("region", { name: "Modifier mes heures spéciales" });
-    fireEvent.change(screen.getByLabelText("Fermeture 2026-12-25, plage 1"), { target: { value: "09:00" } });
-    expect(screen.getByRole("button", { name: "Enregistrer les heures spéciales" })).toBeDisabled();
+    await mount();
+    await act(async () => setValue('input[aria-label="Fermeture 2026-12-25, plage 1"]', "09:00"));
+    const save = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Enregistrer les heures spéciales") as HTMLButtonElement;
+    expect(save).toBeDisabled();
   });
 });
