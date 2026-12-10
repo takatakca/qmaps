@@ -6,7 +6,7 @@ import { useAdminReviewModeration, type ModerationFilters } from "@/hooks/useAdm
 
 const api = vi.hoisted(() => ({ from: vi.fn(), getUser: vi.fn(), insert: vi.fn(), invoke: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from, auth: { getUser: api.getUser }, functions: { invoke: api.invoke } } }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true, user: { id: "qa-admin" } }) }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 
 const reviewId = "f8133d71-1382-490c-981f-47bb7e0681a9";
