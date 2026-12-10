@@ -54,6 +54,10 @@ export async function handleMessagingRoute({ req, res, url, path, method, id, po
     if (url.searchParams.getAll("q").length > 1) throw new ApiError(400, "Recherche invalide");
     const term = url.searchParams.get("q") ?? "";
     if (term.length > 100 || /[\u0000-\u001f\u007f]/.test(term)) throw new ApiError(400, "Recherche invalide");
+    if (term.trim().length < 2) {
+      reply(res, 200, []);
+      return true;
+    }
     const result = await scoped(viewer, async db => {
       await ensureReady(db, ApiError);
       return db.query("SELECT id,display_name,avatar_url FROM public.qmaps_search_message_recipients($1)", [term]);
