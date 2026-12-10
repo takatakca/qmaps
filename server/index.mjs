@@ -980,10 +980,19 @@ async function route(req, res) {
     const history = typeof next.business_history === "string" && next.business_history.trim() === ""
       ? null : next.business_history;
     try {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_history_guarded($1::uuid,$2::integer,$3::text,$4::integer,$5::text)",
-        [historyRoute[1], next.founding_year, history, expected.founding_year, expected.business_history],
-      ));
+      const result = await scoped(viewer, async (db) => {
+        const saved = await db.query(
+          "SELECT * FROM public.qmaps_set_owned_place_history_guarded($1::uuid,$2::integer,$3::text,$4::integer,$5::text)",
+          [historyRoute[1], next.founding_year, history, expected.founding_year, expected.business_history],
+        );
+        if (!saved.rowCount) return saved;
+        // Return a fresh row projection from the table rather than relying on
+        // the function's RETURN QUERY column labels across pg driver versions.
+        return db.query(
+          "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+          [historyRoute[1], viewer],
+        );
+      });
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
     } catch (error) {
