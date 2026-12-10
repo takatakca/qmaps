@@ -19,6 +19,7 @@ import { verifyPublicReviewTotals } from "./public-review-totals-live.mjs";
 import { verifyOwnedPostWithdrawal } from "./owned-post-withdrawal-live.mjs";
 import { verifyOwnedPostEdit } from "./owned-post-edit-live.mjs";
 import { verifyOwnerTransfers } from "./owner-transfers-live.mjs";
+import { verifyOwnerTransferInitiation } from "./owner-transfer-initiation-live.mjs";
 import { verifyClaimRejectionCode } from "./claim-rejection-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
@@ -227,6 +228,13 @@ try {
     method: "POST", status: 201, body: { handle: "qa-transfer-" + suffix, password: randomBytes(24).toString("base64url") },
   });
   await verifyOwnerTransfers({ localApi, owner: created.MERCHANT, successor: created.OBSERVER,
+    admin, otherAdmin: created.TRANSFER_ADMIN,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyOwnerTransferInitiation({ localApi, owner: created.MERCHANT, successor: created.OBSERVER,
     admin, otherAdmin: created.TRANSFER_ADMIN,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",

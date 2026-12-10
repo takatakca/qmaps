@@ -131,6 +131,65 @@ describe("owned console moderation navigation", () => {
   const transferButton = (label: string) => () => byLabel(label, transferPanel() ?? null);
   const transferFlag = { ...counts, owner_transfers_available: true };
 
+  it.each(["direct", "lost", "wrong receipt", "legacy after capability"])("creates only a scoped pending transfer (%s)", async mode => {
+    let created = false, receiptId = "";
+    const parties = { placeId: transfer.placeId, currentOwnerId: transfer.currentOwnerId, requestedOwnerId: transfer.requestedOwnerId };
+    const receipt = () => ({ ...parties, id: transfer.id, requestId: receiptId, createdAt: transfer.createdAt, reason: null });
+    const reads = await openConsole(owner.roles, 200, [], {
+      read: url => {
+        if (url === overviewUrl) return Response.json({ ...transferFlag, owner_transfer_create_available: true });
+        if (url === queueTransfer) return Response.json(created ? [transfer] : []);
+        if (url === `${transferPath}/requests/${receiptId}${transferAccount}`) return Response.json(
+          mode === "wrong receipt" ? { ...receipt(), placeId: transfer.requestedOwnerId } : receipt());
+      },
+      write: (url, options) => {
+        expect(url).toBe(queueTransfer);
+        const body = JSON.parse(String(options?.body));
+        receiptId = body.requestId;
+        expect(body).toEqual({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), ...parties, reason: null, confirmed: true });
+        created = mode !== "legacy after capability";
+        if (mode === "legacy after capability") return Response.json({ error: "Introuvable" }, { status: 404 });
+        return mode === "direct" ? Response.json(receipt(), { status: 201 }) : Response.json({ error: "Réponse perdue" }, { status: 408 });
+      },
+    });
+    await clickButton(transferButton("Préparer un transfert"));
+    await act(async () => {
+      for (const [key, value] of Object.entries(parties)) {
+        const control = transferPanel()!.querySelector<HTMLInputElement>(`input[name="${key}"]`)!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(control, value);
+        control.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await clickButton(transferButton("Examiner la nouvelle demande"));
+    expect(transferPanel()).toHaveTextContent(transfer.currentOwnerId);
+    expect(transferPanel()).toHaveTextContent(transfer.requestedOwnerId);
+    expect(transferButton("Créer la demande en attente")()).toBeDisabled();
+    await act(async () => transferPanel()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await clickButton(transferButton("Créer la demande en attente"));
+    if (mode === "wrong receipt") {
+      await vi.waitFor(() => expect(transferButton("Relire le reçu de création")()).toBeEnabled());
+      expect(transferPanel()).not.toHaveTextContent("La demande de transfert a été créée.");
+    } else if (mode === "legacy after capability") {
+      await vi.waitFor(() => expect(transferPanel()).toHaveTextContent("La création de transferts n’est pas disponible sur ce serveur."));
+      expect(transferPanel()).not.toHaveTextContent("La demande de transfert a été créée.");
+    } else {
+      await vi.waitFor(() => expect(transferPanel()).toHaveTextContent("La demande de transfert a été créée."));
+      expect(transferPanel()).toHaveTextContent("L’attribution n’a pas été modifiée par cette demande.");
+      await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(transfer.placeName));
+    }
+    expect(reads().filter(url => url === queueTransfer)).toHaveLength(mode === "direct" || mode === "lost" ? 3 : 2);
+    expect(reads().filter(url => url.includes("/requests/"))).toHaveLength(mode === "direct" || mode === "legacy after capability" ? 0 : 1);
+    expect(reads().some(url => /\/(approve|reject)\?/.test(url))).toBe(false);
+  });
+
+  it("keeps transfer review available without the new creation capability", async () => {
+    const read = await openConsole(owner.roles, 200, [], { read: url => url === overviewUrl ? Response.json(transferFlag) :
+      url === queueTransfer ? Response.json([transfer]) : undefined });
+    await vi.waitFor(() => expect(transferButton("Examiner le transfert")()).toBeEnabled());
+    expect(transferButton("Préparer un transfert")()).toBeUndefined();
+    expect(read().some(url => url.includes("/requests/"))).toBe(false);
+  });
+
   it.each(["direct", "lost", "different target"])("checks an exact transfer receipt without replay (%s)", async mode => {
     let settled = false;
     const receipt = { id: transfer.id, placeId: transfer.placeId, currentOwnerId: transfer.currentOwnerId,
