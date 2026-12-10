@@ -1,3 +1,4 @@
+import { handleMessagingRoute } from "./messaging.mjs";
 import { creationRequestId, createPlaceWithReceipt, readPlaceCreation } from "./place-creation.mjs";
 import {
   directoryCategories, directoryCategoryProjection, directoryDetail, directoryListedStatus, directoryNearby, directoryPreferences,
@@ -543,6 +544,7 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  if (await handleMessagingRoute({ req, res, url, path, method, id, pool, body, ApiError, reply, scoped })) return;
   if (ownerMenuDraftEdit && (method === "GET" || method === "PUT")) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
