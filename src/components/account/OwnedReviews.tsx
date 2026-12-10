@@ -129,10 +129,10 @@ function ScopedReviews({
       if (scopedEdit && changedReviewAccount(error)) {
         setSessionChanged(true);
         setMessage("Session modifiée");
-      } else if (reply && (!(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500)) {
-        await checkReply(reply);
-      } else if (error instanceof SyntaxError) markUnconfirmed();
-      else setMessage(error instanceof Error ? error.message : "Action impossible");
+      } else if (!(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500) {
+        if (reply) await checkReply(reply);
+        else markUnconfirmed();
+      } else setMessage(error.message);
     } finally {
       sending.current = false;
       setBusy(false);

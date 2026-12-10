@@ -56,6 +56,44 @@ try {
     const terms = await setup("/v1/me/publication-terms", { method: "PUT", token: merchant.token, body: { version } });
     assert.equal(terms.accepted, true);
   }
+  const reviewPlace = await setup("/v1/places", {
+    method: "POST", token, status: 201,
+    body: { name: "Fiche d’avis QMAPS de recette", city: "Montréal", address: "Adresse de recette" },
+  });
+  const reviewer = created.CLIENT;
+  const reviewSql = sql => docker([
+    "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
+    "-v", "ON_ERROR_STOP=1", "-v", `review_place=${reviewPlace.id}`, "-v", `reviewer=${reviewer.user_id}`, "-f", "-",
+  ], sql);
+  const oldestReview = reviewSql(`INSERT INTO public.reviews(business_id,user_id,rating,body,created_at)
+    VALUES (:'review_place',:'reviewer',4,'Avis visible hors de la page récente','2026-01-01T00:00:00Z') RETURNING id;`).trim();
+  assert.match(oldestReview, /^[0-9a-f-]{36}$/i);
+  reviewSql(`WITH fixture_users AS (
+      INSERT INTO auth.users(id) SELECT gen_random_uuid() FROM generate_series(1,100) RETURNING id
+    ) INSERT INTO public.reviews(business_id,user_id,rating,body,created_at)
+    SELECT :'review_place',id,4,'Avis de recette récent',
+      '2026-02-01T00:00:00Z'::timestamptz + row_number() OVER (ORDER BY id)*interval '1 second'
+    FROM fixture_users;`);
+  const reviewPath = `/v1/browser/places/${reviewPlace.id}/reviews`;
+  const boundReviews = member => setup(`${reviewPath}?${new URLSearchParams({ account: member.user_id })}`, {
+    token: member.token, browser: true,
+  });
+  const guest = await setup(reviewPath, { browser: true });
+  const shopper = await boundReviews(reviewer);
+  const observer = await boundReviews(created.OBSERVER);
+  assert.equal(guest.length, 100);
+  assert.ok(guest.every(row => row.id !== oldestReview && row.mine === false));
+  assert.deepEqual(observer.map(row => row.id), guest.map(row => row.id));
+  assert.equal(shopper.length, 100);
+  assert.deepEqual(shopper.slice(0, 99).map(row => row.id), guest.slice(0, 99).map(row => row.id));
+  assert.deepEqual(shopper.filter(row => row.mine === true).map(row => row.id), [oldestReview]);
+  assert.equal(shopper.at(-1).id, oldestReview);
+  reviewSql(`UPDATE public.reviews SET moderation_status='hidden'
+    WHERE business_id=:'review_place' AND user_id=:'reviewer';`);
+  const afterModeration = await boundReviews(reviewer);
+  assert.deepEqual(afterModeration.map(row => row.id), guest.map(row => row.id));
+  assert.ok(afterModeration.every(row => row.mine === false));
+  console.log("QMAPS bounded reviews: older visible own review retained, same limit and order, hidden review excluded.");
   const place = await setup("/v1/places", {
     method: "POST", token, status: 201,
     body: { name: "Fiche QMAPS de recette", city: "Montréal", address: "Adresse de recette" },

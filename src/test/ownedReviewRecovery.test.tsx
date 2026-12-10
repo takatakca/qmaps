@@ -213,6 +213,81 @@ describe("native listing review recovery", () => {
     expect(request.mock.calls.map(([, options]) => options.method)).toEqual(["GET", "PUT"]);
   });
 
+  it.each((["PUT", "DELETE"] as const).flatMap(method =>
+    (["network", 408, 503] as const).map(outcome => [method, outcome] as const),
+  ))("locks a customer %s with an uncertain %s response until the same review is read", async (method, outcome) => {
+    const body = "Nouvelle expérience de recette";
+    let current: typeof saved | null = saved;
+    let sent = false;
+    let readUnavailable = true;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(url).toBe(reviewFor(viewer));
+      if (options.method === "GET") return sent && readUnavailable ? unavailable() : Response.json(current ? [current] : []);
+      expect(options.method).toBe(method);
+      if (method === "PUT") expect(JSON.parse(String(options.body))).toEqual({ rating: 4, body });
+      // Apply the change before withholding its response. A later read can
+      // show current state, but it does not recover the missing response.
+      current = method === "PUT" ? { ...saved, rating: 4, body } : null;
+      sent = true;
+      if (outcome === "network") throw new TypeError("Failed to fetch");
+      return Response.json({ error: "Réponse momentanément indisponible" }, { status: outcome });
+    });
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await shown("Modifier mon avis");
+    const form = host.querySelector("form")!;
+    const textarea = form.querySelector("textarea")!;
+    textarea.value = body;
+    form.querySelector("select")!.value = "4";
+    const remove = button("Retirer mon avis")!;
+    const wire = () => request.mock.calls.map(([url, options]) => [url, options.method]);
+
+    await act(async () => { if (method === "PUT") submit(form); else remove.click(); });
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    expect(remove).toBeDisabled();
+    await shown("La modification de l’avis n’a pas été confirmée.");
+    expect(textarea).toHaveValue(body);
+    expect(host).not.toHaveTextContent(/Avis enregistré|Avis retiré/);
+
+    await act(async () => { submit(form); remove.click(); });
+    expect(wire()).toEqual([[reviewFor(viewer), "GET"], [reviewFor(viewer), method]]);
+    await act(async () => button("Réessayer la lecture des avis")!.click());
+    await shown("Impossible d’actualiser les avis.");
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    expect(remove).toBeDisabled();
+    expect(textarea).toHaveValue(body);
+
+    readUnavailable = false;
+    await act(async () => button("Réessayer la lecture des avis")!.click());
+    if (method === "PUT") expect(host.querySelector("article")).toHaveTextContent(body);
+    else {
+      await shown("Écrire un avis");
+      expect(button("Retirer mon avis")).toBeUndefined();
+    }
+    expect(button("Enregistrer mon avis")).toBeEnabled();
+    expect(host).not.toHaveTextContent(/Avis enregistré|Avis retiré/);
+    expect(wire()).toEqual(["GET", method, "GET", "GET"].map(verb => [reviewFor(viewer), verb]));
+  });
+
+  it.each([["PUT", 400], ["DELETE", 403]] as const)("keeps a definitive customer %s refusal (%s)", async (method, status) => {
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(url).toBe(reviewFor(viewer));
+      return options.method === "GET" ? Response.json([saved]) : Response.json({ error: "Modification refusée" }, { status });
+    });
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await shown("Modifier mon avis");
+    await act(async () => {
+      if (method === "PUT") submit(host.querySelector("form")!);
+      else button("Retirer mon avis")!.click();
+    });
+    await shown("Modification refusée");
+    expect(button("Enregistrer mon avis")).toBeEnabled();
+    expect(button("Retirer mon avis")).toBeEnabled();
+    expect(button("Réessayer la lecture des avis")).toBeUndefined();
+    expect(request.mock.calls.map(([, options]) => options.method)).toEqual(["GET", method]);
+  });
+
   it.each([false, true])("requires a 204 for removal or reply (owner=%s)", async owner => {
     const request = vi.fn(async (_url: string, options: RequestInit) => options.method === "GET"
       ? Response.json([{ ...saved, mine: !owner }])

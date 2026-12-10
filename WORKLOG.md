@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-review-customer-recovery | 150 tests ciblés et Chromium verts | conserver l’avis visible du client dans la liste bornée et bloquer la répétition d’un envoi sans reçu | confirmer les règles de liste et de modération sur PostgreSQL jetable et vérifier le Web sans écriture en production
+
 2026-12-10 | Codex | codex/qmaps-merchant-selected-grant | 107 tests ciblés et Chromium verts | fermer l’éditeur marchand quand une liste de commerces relue confirme la perte de la fiche sélectionnée, garder le brouillon et permettre un retour explicite | vérifier la recette isolée, le Web servi et les refus invités sans écrire en production
 
 2026-12-10 | Codex | codex/qmaps-connected-scope-recovery | 223 tests ciblés et trois parcours Chromium verts | reprendre le catalogue marchand sur le compte vérifié, attendre la fiche exacte avant l’avis et aligner la liste d’attente sur la relecture d’une demande | vérifier les liens invités et le SHA Web séparément de l’API, sans rejouer une écriture
