@@ -306,6 +306,15 @@ check_schema_grant 'the claim submission receipt EXECUTE grant' \
 check_schema_grant 'the exact claim submission receipt read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_place_claim_submission(uuid,uuid) from authenticated' \
   'grant execute on function public.qmaps_read_place_claim_submission(uuid,uuid) to authenticated'
+check_schema_grant 'the coded claim rejection EXECUTE grant' \
+  'revoke execute on function public.qmaps_reject_place_claim_with_code(uuid,text) from authenticated' \
+  'grant execute on function public.qmaps_reject_place_claim_with_code(uuid,text) to authenticated'
+check_schema_grant 'the exact applicant rejection code EXECUTE grant' \
+  'revoke execute on function public.qmaps_applicant_claim_rejection_code(uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_applicant_claim_rejection_code(uuid,uuid) to authenticated'
+check_schema_grant 'the admin rejection code receipt EXECUTE grant' \
+  'revoke execute on function public.qmaps_admin_claim_rejection_code(uuid) from authenticated' \
+  'grant execute on function public.qmaps_admin_claim_rejection_code(uuid) to authenticated'
 check_schema_grant 'the owner post receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owned_post(uuid,uuid) from authenticated' \
   'grant execute on function public.qmaps_read_owned_post(uuid,uuid) to authenticated'

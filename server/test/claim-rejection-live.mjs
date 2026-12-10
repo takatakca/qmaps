@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+export async function verifyClaimRejectionCode({ localApi, applicant, unrelated, admin, otherAdmin, fixtureSql, baseline = false }) {
+  const origin = new URL(localApi);
+  assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use a disposable loopback API");
+  const place = randomUUID(), legacyPlace = randomUUID(), rivalPlace = randomUUID();
+  const privateNote = "Secret de recette réservé au personnel.";
+  const code = "relationship_evidence_missing", otherCode = "contact_unverified";
+  const scoped = (path, member) => `${path}?${new URLSearchParams({ account: member.user_id })}`;
+  const latest = id => `places/${id}/claim`;
+  const exact = (id, requestId, member) => scoped(latest(id) + "/receipt", member) +
+    "&" + new URLSearchParams({ requestId });
+  const queuePath = "console/claims";
+  const adminReceipt = id => `${queuePath}/${id}`;
+  const sql = (statement, variables = {}) => fixtureSql({
+    place, legacy: legacyPlace, rival: rivalPlace, private_note: privateNote, ...variables,
+  }, statement);
+  async function send(path, { member, method = "GET", data, status = 200, privateCache = false,
+    browser = true, browserOrigin = "https://qmaps.ca" } = {}) {
+    const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${path}`, origin), {
+      method, redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: {
+        ...(browser && { Origin: browserOrigin }),
+        ...(member && (browser ? { Cookie: `__Host-qmaps_session=${member.token}` } : { Authorization: `Bearer ${member.token}` })),
+        ...(data !== undefined && { "Content-Type": "application/json" }),
+      },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    assert.equal(response.status, status, `${method} ${path}`);
+    if (privateCache) {
+      assert.deepEqual(response.headers.get("cache-control")?.split(",").map(v => v.trim()).sort(), ["no-store", "private"]);
+    }
+    const result = await response.json();
+    if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
+    assert.ok(!JSON.stringify(result).includes(privateNote), "Internal notes never appear on these routes");
+    return result;
+  }
+  const contact = { contactName: "Équipe de recette", email: "recette@example.invalid", message: "Pièces de vérification de recette." };
+  const submit = (id, member, details = contact) => {
+    const requestId = randomUUID();
+    return send(scoped(latest(id), member), { member, method: "POST", data: { ...details, requestId } });
+  };
+  const readState = (id, member = applicant, options = {}) =>
+    send(scoped(latest(id), member), { member, privateCache: true, ...options });
+  const readExact = (id, requestId, member = applicant, options = {}) =>
+    send(exact(id, requestId, member), { member, privateCache: true, ...options });
+  const readDecision = (id, member = admin, options = {}) =>
+    send(scoped(adminReceipt(id), member), { member, privateCache: true, ...options });
+  const decide = (id, direction, data, member = admin, options = {}) =>
+    send(scoped(adminReceipt(id) + "/" + direction, member),
+      { member, method: "POST", data, privateCache: true, ...options });
+  const codeBody = { confirmed: true, rejectionCode: code };
+  const findClaim = async (id, email = contact.email) => {
+    const rows = await send(scoped(queuePath, admin), { member: admin });
+    const row = rows.find(row => row.placeId === id && row.email === email);
+    assert.ok(row, "Expected exact pending fixture");
+    return row.id;
+  };
+  sql(`INSERT INTO public.businesses(id,name,city,address)
+       VALUES (:'place','Demande avec motif','Québec','Adresse de recette'),
+         (:'legacy','Demande sans motif','Québec','Adresse de recette'),
+         (:'rival','Demandes concurrentes','Québec','Adresse de recette');`);
+  const initial = await submit(place, applicant);
+  const exactId = await findClaim(place);
+  sql("UPDATE public.business_claim_requests SET admin_note=:'private_note' WHERE id=:'claim';", { claim: exactId });
+  const rejected = { status: "rejected", rejectionCode: code };
+  if (baseline) {
+    await decide(exactId, "reject-with-reason", codeBody, admin, { browser: false, status: 404, privateCache: false });
+    assert.deepEqual(await send(scoped(latest(place), applicant), { member: applicant }), { status: "pending" });
+    assert.equal(sql(`SELECT status || ',' || (reviewed_by IS NULL)::text || ',' || (reviewed_at IS NULL)::text
+      FROM public.business_claim_requests WHERE id=:'claim';`, { claim: exactId }).trim(), "pending,true,true");
+    console.log("Baseline refuses the coded route and leaves the claim and reviewer state unchanged.");
+    return;
+  }
+  await decide(exactId, "reject", codeBody, admin, { status: 400 });
+  assert.deepEqual(await readState(place), { status: "pending" });
+  assert.deepEqual(await decide(exactId, "reject-with-reason", codeBody, admin, { browser: false }), rejected);
+  const decision = { id: exactId, ...rejected, decidedByViewer: true, attributionConfirmed: false };
+  assert.deepEqual(await readDecision(exactId), decision);
+  assert.deepEqual(await readDecision(exactId, otherAdmin, { browser: false }), { ...decision, decidedByViewer: false });
+  assert.equal((await send(scoped("console", admin), { member: admin })).claim_rejection_reason_available, true);
+  assert.deepEqual(await readState(place), rejected);
+  assert.deepEqual(await readState(place, applicant, { browser: false }), rejected);
+  assert.deepEqual(await readExact(place, initial.requestId), { ...rejected, requestId: initial.requestId });
+  assert.deepEqual(await readExact(place, initial.requestId, applicant, { browser: false }),
+    { ...rejected, requestId: initial.requestId });
+  assert.deepEqual(await send(latest(place), { member: applicant, privateCache: true }), { status: "rejected" });
+  assert.deepEqual(await readState(place, unrelated), { status: "none" });
+  await send(scoped(latest(place), applicant), { member: unrelated, status: 409, privateCache: true });
+  await readExact(place, initial.requestId, unrelated, { status: 404 });
+  await readExact(legacyPlace, initial.requestId, applicant, { status: 404 });
+  await send(exact(place, initial.requestId, applicant), { status: 401, privateCache: true });
+  await readDecision(exactId, applicant, { status: 403 });
+
+  const dossier = () => JSON.parse(sql(`SELECT jsonb_build_object('reviewer',reviewed_by,'reviewed',reviewed_at,
+    'code',applicant_rejection_code,'private',admin_note)
+    FROM public.business_claim_requests WHERE id=:'claim';`, { claim: exactId }).trim());
+  const saved = dossier();
+  assert.deepEqual(saved, { reviewer: admin.user_id, reviewed: saved.reviewed, code, private: privateNote });
+  assert.ok(Number.isFinite(Date.parse(saved.reviewed)));
+  assert.deepEqual(await decide(exactId, "reject-with-reason", codeBody), rejected, "The same actor and exact stored code can be acknowledged");
+  await decide(exactId, "reject-with-reason", { ...codeBody, rejectionCode: otherCode }, admin, { status: 409 });
+  await decide(exactId, "reject-with-reason", codeBody, otherAdmin, { status: 409 });
+  await decide(exactId, "approve", { confirmed: true }, admin, { status: 409 });
+  assert.deepEqual(dossier(), saved, "No replay alters the persisted reason, actor, time or private note");
+
+  const followup = await submit(place, applicant);
+  assert.deepEqual(await readState(place), { status: "pending" });
+  assert.deepEqual(await readExact(place, initial.requestId), { ...rejected, requestId: initial.requestId });
+  const followupId = await findClaim(place);
+  await decide(followupId, "reject-with-reason", codeBody, applicant, { status: 403 });
+  await decide(followupId, "reject-with-reason", { confirmed: true }, admin, { status: 400 });
+  await decide(followupId, "reject-with-reason", { ...codeBody, rejectionCode: "private free text" }, admin, { status: 400 });
+  await decide(followupId, "reject-with-reason", { ...codeBody, rejectionCode: null }, admin, { status: 400 });
+  await decide(followupId, "reject-with-reason", codeBody, admin, { browserOrigin: "https://example.invalid", status: 403 });
+  await send(adminReceipt(followupId) + "/reject-with-reason",
+    { member: admin, method: "POST", data: codeBody, status: 400, privateCache: true });
+  const candidates = [{ member: admin, code: otherCode }, { member: otherAdmin, code: "business_mismatch" }];
+  const decisions = await Promise.allSettled(candidates.map(({ member, code: rejectionCode }, i) =>
+    decide(followupId, "reject-with-reason", { confirmed: true, rejectionCode }, member, { browser: i === 0 })));
+  assert.equal(decisions.filter(result => result.status === "fulfilled").length, 1);
+  const winner = decisions.findIndex(result => result.status === "fulfilled");
+  assert.equal(decisions[1 - winner].reason.actual, 409);
+  assert.deepEqual(await readExact(place, followup.requestId), {
+    status: "rejected", rejectionCode: candidates[winner].code, requestId: followup.requestId,
+  });
+  assert.deepEqual(await readExact(place, initial.requestId), { ...rejected, requestId: initial.requestId });
+
+  const legacy = await submit(legacyPlace, unrelated);
+  const legacyId = await findClaim(legacyPlace);
+  assert.deepEqual(await decide(legacyId, "reject", { confirmed: true }), { status: "rejected" });
+  await decide(legacyId, "reject-with-reason", codeBody, admin, { status: 409 });
+  assert.deepEqual(await readExact(legacyPlace, legacy.requestId, unrelated), { status: "rejected", requestId: legacy.requestId });
+  const rival = await submit(rivalPlace, applicant);
+  const winnerContact = { ...contact, email: "another@example.invalid" };
+  await submit(rivalPlace, unrelated, winnerContact);
+  const rivalId = await findClaim(rivalPlace);
+  const winningId = await findClaim(rivalPlace, winnerContact.email);
+  assert.deepEqual(await decide(winningId, "approve", { confirmed: true }), { status: "approved" });
+  await decide(rivalId, "reject-with-reason", codeBody, admin, { status: 409 });
+  const superseded = { status: "rejected", reason: "superseded" };
+  assert.deepEqual(await readState(rivalPlace), superseded);
+  assert.deepEqual(await readExact(rivalPlace, rival.requestId), { ...superseded, requestId: rival.requestId });
+  sql(`DO $grants$
+       DECLARE signature text;
+       BEGIN
+         FOREACH signature IN ARRAY ARRAY[
+           'public.qmaps_reject_place_claim_with_code(uuid,text)',
+           'public.qmaps_applicant_claim_rejection_code(uuid,uuid)',
+           'public.qmaps_admin_claim_rejection_code(uuid)'
+         ] LOOP
+           IF NOT has_function_privilege('authenticated',signature,'EXECUTE')
+             OR has_function_privilege('anon',signature,'EXECUTE')
+             OR has_function_privilege('qmaps_gateway',signature,'EXECUTE') THEN
+             RAISE EXCEPTION 'Incorrect claimant rejection routine grants';
+           END IF;
+         END LOOP;
+         IF has_any_column_privilege('authenticated','public.business_claim_requests','SELECT') THEN
+           RAISE EXCEPTION 'Claim rows must not be directly accessible';
+         END IF;
+       END
+       $grants$;`);
+  console.log("QMAPS claim rejection codes: same-account latest/exact receipts, audited atomic decisions, legacy and superseded compatibility.");
+}

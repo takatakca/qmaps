@@ -1,6 +1,7 @@
 import { ApiError } from "./accounts.mjs";
 
 const emailPattern = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u;
+const rejectionCodes = new Set(["relationship_evidence_missing", "contact_unverified", "business_mismatch"]);
 
 function claimField(input, key, min, max) {
   const value = typeof input[key] === "string" ? input[key].trim() : "";
@@ -33,19 +34,21 @@ export function claimReceiptRequestId(params) {
 }
 
 async function claimStatus(result, expected) {
-  const { rows: [{ status }] } = await result;
+  const { rows: [{ status, rejection_code: rejectionCode }] } = await result;
   if (status === "not_found") throw new ApiError(404, "Fiche ou demande introuvable");
   if (status === "conflict") throw new ApiError(409, "La demande n’est plus disponible");
   if (!expected.includes(status)) throw new Error("Unexpected QMAPS claim status");
   if (status === "superseded") return { status: "rejected", reason: "superseded" };
+  if (status === "rejected" && rejectionCodes.has(rejectionCode)) return { status, rejectionCode };
   return { status };
 }
 
-export async function readClaim(db, placeId) {
+export async function readClaim(db, placeId, includeRejectionCode = false) {
   const result = await db.query(
     `SELECT public.qmaps_place_claim_state($1) AS status,
+      CASE WHEN $2 THEN public.qmaps_applicant_claim_rejection_code($1,NULL) END AS rejection_code,
       EXISTS (SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=auth.uid()) AS management_available`,
-    [placeId],
+    [placeId, includeRejectionCode],
   );
   const claim = await claimStatus(result, ["none", "pending", "approved", "rejected", "superseded"]);
   return claim.status === "approved" ? { ...claim, managementAvailable: result.rows[0].management_available === true } : claim;
@@ -60,7 +63,11 @@ export async function submitClaim(db, placeId, input, requestId) {
 }
 
 export async function readClaimSubmission(db, placeId, requestId) {
-  const result = await db.query("SELECT public.qmaps_read_place_claim_submission($1,$2) AS status", [placeId, requestId]);
+  const result = await db.query(
+    `SELECT public.qmaps_read_place_claim_submission($1,$2) AS status,
+      public.qmaps_applicant_claim_rejection_code($1,$2) AS rejection_code`,
+    [placeId, requestId],
+  );
   if (result.rows[0]?.status === null) throw new ApiError(404, "Demande introuvable");
   const receipt = await claimStatus(result, ["pending", "approved", "rejected", "superseded"]);
   return { ...receipt, requestId };
@@ -70,13 +77,26 @@ export async function claimQueue(db) {
   return (await db.query("SELECT * FROM public.qmaps_pending_place_claims_with_availability()")).rows;
 }
 
-export async function readClaimDecision(db, claimId) {
-  const { rows: [receipt] } = await db.query("SELECT * FROM public.qmaps_read_place_claim_decision($1)", [claimId]);
+export async function readClaimDecision(db, claimId, includeRejectionCode = false) {
+  const { rows: [receipt] } = await db.query(
+    `SELECT d.*,CASE WHEN $2 THEN public.qmaps_admin_claim_rejection_code($1) END AS rejection_code
+      FROM public.qmaps_read_place_claim_decision($1) d`,
+    [claimId, includeRejectionCode],
+  );
   if (!receipt) throw new ApiError(404, "Demande introuvable");
-  return receipt;
+  const { rejection_code: rejectionCode, ...decision } = receipt;
+  return receipt.status === "rejected" && rejectionCodes.has(rejectionCode)
+    ? { ...decision, rejectionCode } : decision;
 }
 
-export function decideClaim(db, claimId, decision) {
+export function decideClaim(db, claimId, decision, rejectionCode) {
+  if (rejectionCode !== undefined) {
+    if (decision !== "reject" || !rejectionCodes.has(rejectionCode))
+      throw new ApiError(400, "Motif de refus invalide");
+    return claimStatus(db.query(
+      "SELECT * FROM public.qmaps_reject_place_claim_with_code($1,$2)", [claimId, rejectionCode],
+    ), ["rejected"]);
+  }
   return claimStatus(db.query("SELECT public.qmaps_decide_place_claim($1,$2,true) AS status",
     [claimId, decision]), ["approved", "rejected"]);
 }
