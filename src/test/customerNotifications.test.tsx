@@ -1,25 +1,19 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, useSearchParams } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Notifications from "@/pages/Notifications";
-import { clientAuthDestination } from "@/lib/clientAuthDestination";
 import type { NotificationRecord } from "@/lib/social";
 
 const fake = vi.hoisted(() => ({
   fetch: vi.fn(),
-  user: { id: "owner-a" } as { id: string } | null,
+  user: { id: "owner-a", handle: "owner-a", roles: ["user"] } as { id: string; handle: string; roles: string[] } | null,
   authLoading: false,
 }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.user, loading: fake.authLoading }) }));
+vi.mock("@/hooks/useOwnedAccount", () => ({ useOwnedAccount: () => ({ user: fake.user, loading: fake.authLoading, refresh: vi.fn() }) }));
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));
-vi.mock("@/integrations/supabase/client", async () => {
-  const { createClient } = await import("@supabase/supabase-js");
-  return { supabase: createClient("https://test.invalid", "cle-factice", {
-    auth: { persistSession: false }, global: { fetch: fake.fetch },
-  }) };
-});
+vi.mock("@/components/account/OwnedMessagingLogin", () => ({ default: () => <p>Connexion QMAPS indépendante</p> }));
 
 const item = (id: string, viewer: string, title: string, link: string | null = null): NotificationRecord => ({
   id, user_id: viewer, title, link, body: "Donnée de recette.",
@@ -36,7 +30,7 @@ let cache: QueryClient;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  fake.user = { id: "owner-a" };
+  fake.user = { id: "owner-a", handle: "owner-a", roles: ["user"] };
   fake.authLoading = false;
   failRead = false;
   failWrite = false;
@@ -50,22 +44,33 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   fake.fetch.mockReset().mockImplementation(async (raw: string, options: RequestInit) => {
-    const url = new URL(raw);
-    expect(url.pathname).toBe("/rest/v1/notifications");
-    const owner = url.searchParams.get("user_id");
-    const owned = rows.filter(row => owner === "eq." + row.user_id);
-    if (options.method === "GET") {
-      if (failRead) return Response.json({ message: "Panne de recette" }, { status: 503 });
+    const url = new URL(raw, "https://qmaps.invalid");
+    expect(url.pathname.startsWith("/api/v1/browser/me/notifications")).toBe(true);
+    expect(options.credentials).toBe("same-origin");
+    expect(options.cache).toBe("no-store");
+    const account = url.searchParams.get("account");
+    expect(account).toBeTruthy();
+    const owned = rows.filter(row => row.user_id === account);
+    if ((options.method ?? "GET") === "GET") {
+      if (failRead) return Response.json({ error: "Panne de recette" }, { status: 503 });
       return Response.json(owned);
     }
     expect(options.method).toBe("PATCH");
-    expect(JSON.parse(String(options.body))).toEqual({ is_read: true });
     await writeGate;
-    if (failWrite) return Response.json([]);
-    const target = owned.find(row => url.searchParams.get("id") === "eq." + row.id);
-    if (target) target.is_read = true;
-    return Response.json(target ? [{ id: target.id }] : []);
+    if (failWrite) return Response.json({ error: "Refus de recette" }, { status: 503 });
+    if (url.pathname === "/api/v1/browser/me/notifications/read") {
+      const changed = owned.filter(row => !row.is_read);
+      for (const row of changed) row.is_read = true;
+      return Response.json({ updatedCount: changed.length });
+    }
+    const match = url.pathname.match(/\/api\/v1\/browser\/me\/notifications\/([^/]+)\/read$/);
+    if (!match) throw new Error("Route de notification inattendue");
+    const target = owned.find(row => row.id === decodeURIComponent(match[1]));
+    if (!target) return Response.json({ error: "Introuvable" }, { status: 404 });
+    target.is_read = true;
+    return Response.json({ id: target.id, is_read: true });
   });
+  vi.stubGlobal("fetch", fake.fetch);;
 });
 
 afterEach(async () => {
@@ -75,20 +80,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function SignIn() {
-  const [params] = useSearchParams();
-  return <p>Reprendre après connexion {clientAuthDestination(params.get("next"))}</p>;
-}
-
 async function render() {
   await act(async () => root.render(
     <MemoryRouter initialEntries={["/notifications"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <QueryClientProvider client={cache}>
-        <Routes>
-          <Route path="/notifications" element={<Notifications />} />
-          <Route path="/projects/new" element={<p>Destination ouverte</p>} />
-          <Route path="/auth" element={<SignIn />} />
-        </Routes>
+        <Notifications />
       </QueryClientProvider>
     </MemoryRouter>,
   ));
@@ -102,12 +98,8 @@ describe("notifications du compte client", () => {
   it("identifies the guest sign-in requirement without a private read or a false empty list", async () => {
     fake.user = null;
     await render();
-    expect(host).toHaveTextContent("Connectez-vous pour consulter vos notifications.");
+    expect(host).toHaveTextContent("Connexion QMAPS indépendante");
     expect(host).not.toHaveTextContent("Aucune notification");
-    const link = host.querySelector<HTMLAnchorElement>('a[href="/auth?next=notifications"]');
-    expect(link).toHaveTextContent("Se connecter");
-    await act(async () => link!.click());
-    expect(host).toHaveTextContent("Reprendre après connexion /notifications");
     expect(fake.fetch).not.toHaveBeenCalled();
   });
 
@@ -120,7 +112,7 @@ describe("notifications du compte client", () => {
     await act(async () => buttons("Relire mes notifications")[0].click());
     await shown("Un devis est disponible");
     expect(methods()).toEqual(["GET", "GET"]);
-    expect(fake.fetch.mock.calls.map(([raw]) => new URL(raw).searchParams.get("user_id"))).toEqual(["eq.owner-a", "eq.owner-a"]);
+    expect(fake.fetch.mock.calls.map(([raw]) => new URL(raw, "https://qmaps.invalid").searchParams.get("account"))).toEqual(["owner-a", "owner-a"]);
   });
 
   it("does not mark twice or follow a notification after an unconfirmed write", async () => {
