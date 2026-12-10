@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-public-place-menu | 167 tests Web ciblés, PostgreSQL jetable et Chromium verts | afficher le menu public de la fiche indépendante en lecture seule, avec articles disponibles et prix réels | confirmer en CI le cumul 042–043 puis vérifier séparément Web, révision API et lecture menu
+
 2026-12-10 | Codex | codex/qmaps-owner-operating-status | 206 tests ciblés, PostgreSQL jetable et Chromium verts | signaler une fermeture temporaire ou une pause saisonnière sur sa fiche déjà active, sans réactivation ni édition des horaires | confirmer en CI puis vérifier séparément le Web servi et la disponibilité de l’API 042
 
 2026-12-10 | Codex | codex/qmaps-applicant-claim-withdrawal | 209 tests Web ciblés, PostgreSQL jetable et Chromium verts | retirer sa revendication encore en attente sans supprimer le dossier, renvoyer la demande ni changer l’attribution | confirmer en CI la compatibilité avec 040 puis vérifier séparément le Web servi et l’API 041

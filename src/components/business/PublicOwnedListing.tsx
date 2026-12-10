@@ -8,6 +8,7 @@ import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
 import PublicListingAmenities from "@/components/business/PublicListingAmenities";
 import PublicListingHours from "@/components/business/PublicListingHours";
+import PublicListingMenu from "@/components/business/PublicListingMenu";
 import PublicPlacePosts from "@/components/business/PublicPlacePosts";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
@@ -123,6 +124,8 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const operating = place.operating_status;
   const activityNotice = isMatchingRealPlace && (operating === "temporarily_closed" || operating === "seasonal")
     ? STATUS_LABELS[operating].label : null;
+  const mayLoadDirectorySections = isMatchingRealPlace && typeof place.name === "string" && place.name.trim() &&
+    !exampleListingTitle({ id: id.toLowerCase(), name: place.name });
   const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
   const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
   const phone = isMatchingRealPlace ? publicBusinessPhone(place.phone) : null;
@@ -175,9 +178,9 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
     </section>}
     {isMatchingRealPlace && <PublicListingHours weekly={place.hours_json} special={place.special_hours} />}
-    {isMatchingRealPlace && typeof place.name === "string" && place.name.trim() &&
-      !exampleListingTitle({ id: id.toLowerCase(), name: place.name }) &&
-      <PublicListingAmenities id={id.toLowerCase()} credentials={result.credentials} />}
+    {mayLoadDirectorySections && <PublicListingAmenities id={id.toLowerCase()} credentials={result.credentials} />}
+    {mayLoadDirectorySections && place.menu_available === true &&
+      <PublicListingMenu place={id.toLowerCase()} credentials={result.credentials} />}
     {history && <section className="space-y-2" aria-label="Histoire du commerce">
       <h2 className="text-lg font-semibold">Histoire du commerce</h2>
       {history.foundingYear !== null && <p>Fondé en {history.foundingYear}</p>}

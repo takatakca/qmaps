@@ -141,6 +141,19 @@ jobs:
           compose exec -T qmaps-db sh /opt/qmaps/server/db/verify-backup.sh "$archive"
           node server/test/backup-restore-roundtrip.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" "$archive"
           node scripts/audit-migrations-registry.mjs --container "$(compose ps -q --no-trunc qmaps-db)"
+          (
+            new_token() { node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))'; }
+            hash_token() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+            export QMAPS_TEST_MENU_OWNER_TOKEN="$(new_token)"
+            export QMAPS_TEST_MENU_ADMIN_TOKEN="$(new_token)"
+            export QMAPS_TEST_MENU_BLOCKER_TOKEN="$(new_token)"
+            compose exec -T qmaps-db psql -X -U postgres -d qmaps \
+              -v menu_owner_token_hash="$(hash_token "$QMAPS_TEST_MENU_OWNER_TOKEN")" \
+              -v menu_admin_token_hash="$(hash_token "$QMAPS_TEST_MENU_ADMIN_TOKEN")" \
+              -v menu_blocker_token_hash="$(hash_token "$QMAPS_TEST_MENU_BLOCKER_TOKEN")" < server/test/public-menu.sql
+            compose exec -T qmaps-db psql -X -U postgres -d qmaps -v menu_permissions_only=1 < server/test/public-menu.sql
+            node server/test/public-menu-live.mjs
+          )
           compose exec -T qmaps-signing qmaps-upload-key init
           compose exec -T qmaps-signing qmaps-upload-key init
           compose exec -T qmaps-signing sh -ec '
