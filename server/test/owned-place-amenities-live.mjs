@@ -83,6 +83,6 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
   // Tout retirer : commodités vides, provenance toujours là.
   const cleared = await save({ boolean: {}, single: {}, multi: {} }, sanitizedSave.expected);
   assert.deepEqual(cleared.attributes, { boolean: {}, single: {}, multi: {} });
-  assert.deepEqual((await readAttributes()).qmaps_directory_import, provenance);
+  assert.deepEqual(await readAttributes(), privateAttributes, "Clearing amenities must preserve all private source metadata too.");
   console.log("Owner amenities section: guarded edit, schema sanitisation, provenance preserved and public projection verified.");
 }
