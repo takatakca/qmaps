@@ -1,4 +1,4 @@
-\\set ON_ERROR_STOP on
+\set ON_ERROR_STOP on
 begin;
 
 -- Date-keyed overrides for the owner's special opening hours. The caller
