@@ -21,7 +21,7 @@ export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer
   const auth = { token: owner.token };
   const read = () => request(guarded, auth);
   const save = (founding_year, business_history, expected, status = 200) =>
-    request(guarded, { ...auth, method: "PUT", data: { founding_year, business_history, expected }, status });
+    request(guarded, { ...auth, method: "PUT", data: { founding_year, business_history, expected: { founding_year: expected.founding_year, business_history: expected.business_history } }, status });
   const initial = await read();
   assert.equal(initial.id, place.id);
   const baseline = { founding_year: initial.founding_year, business_history: initial.business_history };
@@ -38,18 +38,18 @@ export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer
 
   await save(2000, "Version périmée", baseline, 409);
   await request(`${path}?account=${observer.user_id}`, { ...auth, method: "PUT",
-    data: { founding_year: 2000, business_history: "Intrusion", expected: updated }, status: 409 });
+    data: { founding_year: 2000, business_history: "Intrusion", expected: { founding_year: updated.founding_year, business_history: updated.business_history } }, status: 409 });
   await request(path, { token: observer.token, method: "PUT",
-    data: { founding_year: 2000, business_history: "Intrusion", expected: updated }, status: 404 });
-  await request(path, { method: "PUT", data: { founding_year: 2000, business_history: "Invité", expected: updated }, status: 401 });
+    data: { founding_year: 2000, business_history: "Intrusion", expected: { founding_year: updated.founding_year, business_history: updated.business_history } }, status: 404 });
+  await request(path, { method: "PUT", data: { founding_year: 2000, business_history: "Invité", expected: { founding_year: updated.founding_year, business_history: updated.business_history } }, status: 401 });
 
   await save(999, "Année trop ancienne", updated, 400);
   await save(new Date().getFullYear() + 1, "Année future", updated, 400);
   await save(1985.5, "Année fractionnaire", updated, 400);
   await save(1985, "x".repeat(2001), updated, 400);
-  await save(1985, "texte\\u0001interdit", updated, 400);
+  await save(1985, "texte\u0001interdit", updated, 400);
   await request(guarded, { ...auth, method: "PUT",
-    data: { founding_year: 1985, business_history: "extra", expected: updated, extra: true }, status: 400 });
+    data: { founding_year: 1985, business_history: "extra", expected: { founding_year: updated.founding_year, business_history: updated.business_history }, extra: true }, status: 400 });
   assert.deepEqual(await read(), updated);
 
   const same = await save(updated.founding_year, updated.business_history, updated);
