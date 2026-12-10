@@ -67,7 +67,8 @@ const messagingReady = `
     SELECT 1 FROM (VALUES
       ('public.qmaps_search_message_recipients(text)'),
       ('public.qmaps_create_conversation(uuid,uuid)'),
-      ('public.qmaps_mark_conversation_read(uuid)')
+      ('public.qmaps_mark_conversation_read(uuid)'),
+      ('public.qmaps_read_conversation_participants(uuid)')
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
