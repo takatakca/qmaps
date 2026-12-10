@@ -24,7 +24,6 @@ function verified(value: unknown, place: string): OwnedAmenities | null {
   return { id: place, attributes: row.attributes, amenities: row.amenities as string[] };
 }
 const sameValues = (row: OwnedAmenities, submitted: StructuredAttributes) => {
-  const safe = sanitizeAttributes(parseAttributes(row));
   return ordered(safe) === ordered(submitted) &&
     ordered(row.amenities) === ordered(toLegacyAmenities(submitted));
 };
@@ -114,7 +113,7 @@ export default function OwnedPlaceAmenities({ place, viewer }: { place: string; 
       try {
         row = verified(await ownedApi<unknown>(endpoint, "PUT", payload), place);
       } catch (error) {
-        if (error instanceof QmapsRequestError && error.status === 409) {
+        if (error instanceof QmapsRequestError && error.status === 409 && error.message === "La fiche a changé depuis sa lecture") {
           setConflict(true);
           setNotice({ ok: false, text: "Les commodités ont changé depuis leur lecture. Rechargez la version actuelle avant de réessayer." });
           return;
