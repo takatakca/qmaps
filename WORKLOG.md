@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-own-review-history | 127 tests Web ciblés, Chromium et PostgreSQL jetable verts | relire ses avis depuis le compte QMAPS indépendant, sans révéler les fiches inaccessibles ni ouvrir une écriture | vérifier le Web servi séparément de la migration API 048
+
 2026-12-10 | Codex | codex/qmaps-public-review-filter | 51 tests ciblés, 2 558 tests Web intégrés et Chromium isolé verts | filtrer par note les avis chargés de la fiche publique et développer les textes longs sans nouvelle requête | vérifier le code servi et lire les avis publics sans écriture de production
 
 2026-12-10 | Codex | codex/qmaps-listing-moderation-receipt | 190 tests Web ciblés, 2 555 tests Web et Chromium isolé verts | relire le reçu exact du même administrateur après modération de fiche ou d’éditeur, sans renvoyer la décision | vérifier séparément le Web servi et la migration API 047

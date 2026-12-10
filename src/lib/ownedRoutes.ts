@@ -3,6 +3,7 @@ import { directorySource, ownedListingPermalink } from "./ownedListingIdentity.m
 const merchantTab = "commerces";
 const favoritesTab = "favoris";
 const reviewIntent = "avis";
+const reviewHistoryTab = "mes-avis";
 const photoIntent = "photo";
 const waitlistIntent = "attente";
 const claimIntent = "revendication";
@@ -19,6 +20,7 @@ export const ownedRecentDirectoryUrl = "/historique";
 export const ownedClaimHistoryUrl = ownedAccountUrl + "?onglet=" + claimHistoryTab;
 export const ownedPublisherBlocksUrl = ownedAccountUrl + "?onglet=" + publisherBlocksTab;
 export const ownedReviewUrl = ownedAccountUrl + "?onglet=" + reviewIntent;
+export const ownedReviewHistoryUrl = ownedAccountUrl + "?onglet=" + reviewHistoryTab;
 
 export function wantsOwnedSignup(params: URLSearchParams) {
   return params.get("mode") === "inscription";
@@ -75,6 +77,11 @@ export function wantsOwnedListingManagement(params: URLSearchParams) {
 
 export function wantsOwnedClaimHistory(params: URLSearchParams) {
   return params.getAll("onglet").length === 1 && params.get("onglet") === claimHistoryTab &&
+    !params.has("fiche") && !params.has("mode");
+}
+
+export function wantsOwnedReviewHistory(params: URLSearchParams) {
+  return params.getAll("onglet").length === 1 && params.get("onglet") === reviewHistoryTab &&
     !params.has("fiche") && !params.has("mode");
 }
 
