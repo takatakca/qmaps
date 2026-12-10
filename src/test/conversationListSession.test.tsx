@@ -95,8 +95,8 @@ async function render() {
 describe("liste des conversations liée à la session QMAPS indépendante", () => {
   it("affiche les aperçus du compte courant en lecture seule", async () => {
     await render();
-    expect(host).toHaveTextContent("Contact A");
-    expect(host).toHaveTextContent("Message privé A");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Contact A"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Message privé A"));
     expect(host).not.toHaveTextContent("Impossible de charger les conversations.");
     expect(fake.fetch).toHaveBeenCalledTimes(1);
     expect(fake.fetch.mock.calls[0][0]).toContain("account=client-a");
@@ -112,7 +112,7 @@ describe("liste des conversations liée à la session QMAPS indépendante", () =
 
     fake.user = { id: "client-b" };
     await render();
-    expect(host).toHaveTextContent("Message privé B");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Message privé B"));
     await act(async () => responseGate!.release(Response.json(summary("client-a", fake.messageA))));
     expect(host).toHaveTextContent("Message privé B");
     expect(host).not.toHaveTextContent("Message privé A");
@@ -137,7 +137,7 @@ describe("liste des conversations liée à la session QMAPS indépendante", () =
     fake.messageA = "Dernier aperçu confirmé";
     responseGate = undefined;
     await act(async () => window.dispatchEvent(new Event("focus")));
-    expect(host).toHaveTextContent("Dernier aperçu confirmé");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier aperçu confirmé"));
     expect(host).not.toHaveTextContent("Message privé A");
   });
 
@@ -171,7 +171,7 @@ describe("liste des conversations liée à la session QMAPS indépendante", () =
   it("présente une liste vide seulement après une lecture réussie sans participation", async () => {
     fake.empty = true;
     await render();
-    expect(host).toHaveTextContent("Aucun message pour l'instant!");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucun message pour l'instant!"));
     expect(host).not.toHaveTextContent("Impossible de charger les conversations.");
     expect(fake.fetch).toHaveBeenCalledTimes(1);
   });
