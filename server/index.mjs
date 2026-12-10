@@ -9,6 +9,7 @@ import {
   termsVersion,
 } from "./publishers.mjs";
 import { createServer } from "node:http";
+import { listVisibleReviews } from "./review-list.mjs";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
@@ -1208,19 +1209,7 @@ async function route(req, res) {
       ),
     );
   if (action === "reviews" && method === "GET") {
-    const reviews = await scoped(id, (db) =>
-      db.query(
-        `SELECT r.id,r.rating,r.body,r.created_at,r.owner_reply,r.owner_replied_at,
-              COALESCE(p.display_name,'Membre QMAPS') AS author,
-              COALESCE(r.user_id=auth.uid(),false) AS mine
-       FROM public.reviews r JOIN public.businesses b ON b.id=r.business_id AND b.is_active
-       LEFT JOIN public.profiles p ON p.id=r.user_id
-       WHERE r.business_id=$1 AND public.qmaps_can_see_publisher(r.user_id) AND r.moderation_status IN ('visible','trusted')
-       ORDER BY r.created_at DESC,r.id LIMIT 100`,
-        [business],
-      ),
-    );
-    return reply(res, 200, reviews.rows);
+    return reply(res, 200, await scoped(id, db => listVisibleReviews(db, business, id), { readOnly: true }));
   }
   if (action === "reviews" && method === "PUT") {
     requireUser(id);
