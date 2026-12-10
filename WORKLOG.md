@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-waitlist-status-reload | 124 tests ciblés et Chromium isolé verts | relire après rechargement le reçu exact de liste d’attente du même compte et de la même fiche sans renvoyer la demande | confirmer la CI puis vérifier le Web servi et le refus invité
+
 2026-12-10 | Codex | codex/qmaps-owner-transfer-review | 157 tests Web ciblés, PostgreSQL jetable et Chromium verts | examiner les transferts déjà en attente, verrouiller les parties et conserver un reçu privé sans renvoi | confirmer les trois CI puis vérifier séparément le Web et la présence de la migration 035 en ligne
 
 2026-12-10 | Codex | codex/qmaps-classic-review-decision-receipts | 40 tests ciblés et contrat PostgreSQL isolé verts | confirmer le score, la visibilité et l’audit de chaque décision Classic sans rejouer une écriture incertaine | confirmer en CI et vérifier en lecture seule le code livré, sans attester l’accès administrateur Classic de production

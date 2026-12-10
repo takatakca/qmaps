@@ -1,10 +1,12 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 const requestId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const isRequestId = (value: unknown): value is string =>
+  typeof value === "string" && value.length === 36 && requestId.test(value);
 const refusedBeforeCommit = new Set([400, 401, 403, 404, 409]);
 
 const statusText = {
@@ -15,29 +17,39 @@ const statusText = {
   completed: "terminée",
 };
 type Status = keyof typeof statusText;
+type Receipt = { id: string; people: number | null; status: Status | null };
 const terminalStatuses = new Set<Status>(["declined", "cancelled", "completed"]);
 
 function isStatus(status: unknown): status is Status {
   return typeof status === "string" && Object.prototype.hasOwnProperty.call(statusText, status);
 }
 
+function readLocator(key: string) {
+  try {
+    const id = sessionStorage.getItem(key);
+    return isRequestId(id) ? id : null;
+  } catch { return null; }
+}
+
 export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
   place: string; viewer: string; canJoin: boolean;
 }) {
   const label = useId();
-  const phase = useRef<"idle" | "pending" | "verify" | "received">("idle");
+  // Keep only the opaque reference in this tab. The account and listing form
+  // the scope and the authorized read must still confirm its current status.
+  const storageKey = `qmaps:waitlist-receipt:${encodeURIComponent(viewer)}:${encodeURIComponent(place)}`;
+  const [restoredId] = useState(() => readLocator(storageKey));
+  const phase = useRef<"idle" | "pending" | "verify" | "received">(restoredId ? "received" : "idle");
   const [busy, setBusy] = useState(false);
   const [needsVerification, setNeedsVerification] = useState(false);
   const [error, setError] = useState("");
-  const [receipt, setReceipt] = useState<{ id: string; people: number; status: Status | null } | null>(null);
-  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [receipt, setReceipt] = useState<Receipt | null>(restoredId ? { id: restoredId, people: null, status: null } : null);
+  const [checkingStatus, setCheckingStatus] = useState(Boolean(restoredId));
   const statusCheck = useRef<AbortController | null>(null);
   const path = "places/" + encodeURIComponent(place) + "/waitlist";
   const account = "?" + new URLSearchParams({ account: viewer });
   const canPrepareAfterReceipt = canJoin && receipt !== null &&
     receipt.status !== null && terminalStatuses.has(receipt.status);
-
-  useEffect(() => () => statusCheck.current?.abort(), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,9 +68,11 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
       const received = await ownedApi<{ id?: unknown; status?: unknown }>(
         path + account, "POST", { name, party_size: people },
       );
-      if (typeof received?.id !== "string" || !requestId.test(received.id) || received.status !== "pending") {
+      if (!isRequestId(received?.id) || received.status !== "pending") {
         throw new Error("Réponse de demande inattendue");
       }
+      try { sessionStorage.setItem(storageKey, received.id); }
+      catch { /* A verified in-memory receipt remains usable without storage. */ }
       phase.current = "received";
       setReceipt({ id: received.id, people, status: received.status });
     } catch (failure) {
@@ -76,26 +90,36 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
     }
   }
 
-  async function verifyStatus() {
-    if (phase.current !== "received" || !receipt || statusCheck.current) return;
+  const verifyStatus = useCallback(async (id: string) => {
+    if (phase.current !== "received" || statusCheck.current) return;
     const check = new AbortController();
     statusCheck.current = check;
     setCheckingStatus(true);
     try {
       const result = await ownedApi<{ id?: unknown; status?: unknown }>(
-        path + "/" + encodeURIComponent(receipt.id) + account, "GET", undefined, check.signal,
+        path + "/" + encodeURIComponent(id) + account, "GET", undefined, check.signal,
       );
       if (!check.signal.aborted) {
-        if (result?.id !== receipt.id || !isStatus(result.status)) throw new Error("État de demande inattendu");
-        setReceipt({ ...receipt, status: result.status });
+        if (result?.id !== id || !isStatus(result.status)) throw new Error("État de demande inattendu");
+        const status = result.status;
+        setReceipt(current => current?.id === id ? { ...current, status } : current);
       }
     } catch {
-      if (!check.signal.aborted) setReceipt({ ...receipt, status: null });
+      if (!check.signal.aborted) setReceipt(current => current?.id === id ? { ...current, status: null } : current);
     } finally {
-      statusCheck.current = null;
+      if (statusCheck.current === check) statusCheck.current = null;
       if (!check.signal.aborted) setCheckingStatus(false);
     }
-  }
+  }, [account, path]);
+
+  useEffect(() => {
+    if (restoredId) void verifyStatus(restoredId);
+    return () => {
+      const read = statusCheck.current;
+      statusCheck.current = null;
+      read?.abort();
+    };
+  }, [restoredId, verifyStatus]);
 
   function prepareNewSubmission() {
     if (phase.current !== "verify") return;
@@ -105,8 +129,10 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
   }
 
   function prepareAfterReceipt() {
-    if (!canPrepareAfterReceipt || phase.current !== "received" || statusCheck.current) return;
+    if (!receipt || !canPrepareAfterReceipt || phase.current !== "received" || statusCheck.current) return;
     // Only reopen a clean form. A new request requires its own submit.
+    try { if (sessionStorage.getItem(storageKey) === receipt.id) sessionStorage.removeItem(storageKey); }
+    catch { /* Storage is optional for checking the live receipt. */ }
     phase.current = "idle";
     setReceipt(null);
     setError("");
@@ -117,10 +143,12 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin }: {
   return <section className="space-y-3" aria-labelledby={label}>
     <h3 id={label} className="font-semibold">Liste d’attente</h3>
     {receipt ? <>
-      <p>{receipt.people === 1 ? "Demande reçue pour une personne." : `Demande reçue pour ${receipt.people} personnes.`}</p>
+      {receipt.people !== null ? <p>{receipt.people === 1 ? "Demande reçue pour une personne." : `Demande reçue pour ${receipt.people} personnes.`}</p>
+        : receipt.status !== null && <p>Une demande est enregistrée pour cette fiche.</p>}
       {receipt.status !== null ? <p role="status">Dernier état confirmé : {statusText[receipt.status]}.</p>
-        : <p role="alert">Impossible de vérifier l’état actuel de cette demande. Le commerce peut vous renseigner.</p>}
-      <Button type="button" variant="outline" disabled={checkingStatus} onClick={() => void verifyStatus()}>
+        : checkingStatus ? <p role="status">Vérification de votre demande…</p>
+          : <p role="alert">Impossible de vérifier l’état actuel de cette demande. Le commerce peut vous renseigner.</p>}
+      <Button type="button" variant="outline" disabled={checkingStatus} onClick={() => void verifyStatus(receipt.id)}>
         {checkingStatus ? "Vérification…" : "Vérifier l’état de ma demande"}
       </Button>
       {canPrepareAfterReceipt && <Button type="button" variant="outline" disabled={checkingStatus} onClick={prepareAfterReceipt}>
