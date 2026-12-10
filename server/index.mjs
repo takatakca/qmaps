@@ -62,9 +62,18 @@ const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/su
 const ownWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/(" + uuid + ")$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
 const consoleClaimRoute = new RegExp(
-  "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject))?)?$",
+  "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject|reject-with-reason))?)?$",
   "i",
 );
+const claimRejectionReady = `
+  NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_reject_place_claim_with_code(uuid,text)'),
+      ('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),
+      ('public.qmaps_admin_claim_rejection_code(uuid)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
@@ -137,6 +146,9 @@ function requireUser(id) {
 function checkExpectedAccount(params, id) {
   if (params.has("account") && params.get("account") !== (id ?? ""))
     throw new ApiError(409, "Session modifiée");
+}
+function hasExactAccount(params, id) {
+  return params.getAll("account").length === 1 && params.get("account") === id;
 }
 async function requirePublishingTerms(id) {
   if (!(await publishingTerms(pool, requireUser(id))).accepted)
@@ -221,7 +233,12 @@ async function route(req, res) {
   const ownerPostContent = ownerPostContentRoute.exec(path);
   const ownerTransfer = ownerTransferRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
-  if (photoPreview || ownerPost || ownerPostContent || ownerTransfer || ownReview) res.setHeader("Cache-Control", "private, no-store");
+  const placeClaim = placeClaimRoute.exec(path);
+  const claimSubmission = method === "GET" && placeClaimSubmissionRoute.exec(path);
+  const consoleClaim = consoleClaimRoute.exec(path);
+  if (photoPreview || ownerPost || ownerPostContent || ownerTransfer || ownReview ||
+      (method === "GET" && placeClaim) || claimSubmission || consoleClaim)
+    res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
     return reply(res, release.sha === null ? 503 : 200, release);
   const cookieName = "__Host-qmaps_session";
@@ -263,6 +280,7 @@ async function route(req, res) {
         AND has_table_privilege(receipt, 'INSERT')
         AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
         AND (${ownerTransferReady})
+        AND (${claimRejectionReady})
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
@@ -464,9 +482,7 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     return reply(res, 200, await scoped(viewer, db => ownClaimHistory(db, after), { readOnly: true }));
   }
-  const claimSubmission = placeClaimSubmissionRoute.exec(path);
-  if (claimSubmission && method === "GET") {
-    res.setHeader("Cache-Control", "private, no-store");
+  if (claimSubmission) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
     if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
@@ -475,31 +491,41 @@ async function route(req, res) {
     const requestId = claimReceiptRequestId(url.searchParams);
     return reply(res, 200, await scoped(viewer, db => readClaimSubmission(db, claimSubmission[1], requestId), { readOnly: true }));
   }
-  const placeClaim = placeClaimRoute.exec(path);
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
     const placeId = placeClaim[1];
     if (method === "GET")
-      return reply(res, 200, await scoped(id, db => readClaim(db, placeId), { readOnly: true }));
+      return reply(res, 200, await scoped(id, db =>
+        readClaim(db, placeId, hasExactAccount(url.searchParams, id)), { readOnly: true }));
     const input = await body(req);
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId)));
   }
-  const consoleClaim = consoleClaimRoute.exec(path);
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
-    res.setHeader("Cache-Control", "private, no-store");
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
     if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1]
-      ? db => readClaimDecision(db, consoleClaim[1]) : claimQueue, { readOnly: true }));
+      ? db => readClaimDecision(db, consoleClaim[1], hasExactAccount(url.searchParams, id)) : claimQueue, { readOnly: true }));
     return reply(res, 200, await scoped(id, async db => {
       const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
       if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
-      if ((await body(req)).confirmed !== true)
+      const data = await body(req);
+      if (data.confirmed !== true)
         throw new ApiError(400, "Confirmation de la vérification requise");
-      return decideClaim(db, consoleClaim[1], consoleClaim[2].toLowerCase());
+      const decision = consoleClaim[2].toLowerCase();
+      // Older APIs must refuse the explicit operation rather than turning a
+      // coded rejection into an irreversible legacy rejection without a code.
+      if (decision === "reject-with-reason") {
+        if (!hasExactAccount(url.searchParams, id))
+          throw new ApiError(400, "Compte de gestion invalide");
+        if (!Object.hasOwn(data, "rejectionCode")) throw new ApiError(400, "Motif de refus requis");
+        return decideClaim(db, consoleClaim[1], "reject", data.rejectionCode);
+      }
+      if (decision === "reject" && Object.hasOwn(data, "rejectionCode"))
+        throw new ApiError(400, "Motif de refus inattendu");
+      return decideClaim(db, consoleClaim[1], decision);
     }));
   }
   if (method === "GET" && path === "/v1/directory") {
@@ -737,7 +763,8 @@ async function route(req, res) {
       `SELECT (SELECT count(*)::int FROM public.businesses WHERE is_active) AS places,
         (SELECT count(*)::int FROM qmaps_private.accounts) AS accounts,
         (SELECT count(*)::int FROM qmaps_private.media) AS media,
-        (${ownerTransferReady}) AS owner_transfers_available`,
+        (${ownerTransferReady}) AS owner_transfers_available,
+        (${claimRejectionReady}) AS claim_rejection_reason_available`,
     );
     return reply(res, 200, {
       ...stats.rows[0],

@@ -55,6 +55,29 @@ function button(text: string) {
 }
 
 describe("claiming a QMAPS listing", () => {
+  it.each([
+    { receipt: { status: "rejected", rejectionCode: "relationship_evidence_missing" }, shown: true },
+    { receipt: { status: "rejected", reason: "superseded", rejectionCode: "relationship_evidence_missing" }, shown: false },
+    { receipt: { status: "pending", rejectionCode: "relationship_evidence_missing" }, shown: false },
+    { receipt: { status: "rejected", rejectionCode: "<b>Détail interne à ne pas afficher</b>" }, shown: false },
+  ])("shows only a recognized reason from the exact applicant decision ($receipt.status/$shown)", async ({ receipt, shown }) => {
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath) return Response.json({ ...receipt, admin_note: "Note réservée à la console" });
+      throw new Error("Unexpected claim request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent(receipt.status === "pending" ? "en cours de vérification" :
+      "reason" in receipt ? "La fiche a été attribuée à une autre personne." : "Votre demande n’a pas été approuvée."));
+    const help = "Indiquez comment QMAPS peut vérifier votre lien avec le commerce.";
+    if (shown) expect(host).toHaveTextContent(help); else expect(host).not.toHaveTextContent(help);
+    expect(host).not.toHaveTextContent("Note réservée à la console");
+    expect(host).not.toHaveTextContent("Détail interne à ne pas afficher");
+  });
+
   it("keeps the intent on the QMAPS login page, with no private request before login", async () => {
     const request = vi.fn(async () => Response.json({ error: "Connexion requise" }, { status: 401 }));
     vi.stubGlobal("fetch", request);
@@ -511,7 +534,7 @@ describe("claiming a QMAPS listing", () => {
     }
   });
 
-  it.each(["rejected", "wrong account"])("keeps contact data after the scoped receipt reports %s", async result => {
+  it.each(["rejected", "rejected with code", "wrong account"])("keeps contact data after the scoped receipt reports %s", async result => {
     let submitted: string | undefined;
     let postCount = 0;
     let claimReads = 0;
@@ -528,7 +551,8 @@ describe("claiming a QMAPS listing", () => {
         return Response.json({ status: submitted ? "rejected" : "none" });
       }
       if (url === placePath + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET") {
-        return result === "rejected" ? Response.json({ status: "rejected", requestId: submitted })
+        return result !== "wrong account" ? Response.json({ status: "rejected", requestId: submitted,
+          ...(result === "rejected with code" ? { rejectionCode: "business_mismatch" } : {}) })
           : Response.json({ error: "Session modifiée" }, { status: 409 });
       }
       throw new Error("Unexpected claim receipt request");
@@ -537,10 +561,11 @@ describe("claiming a QMAPS listing", () => {
     await open();
     await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
     await act(async () => claimForm()());
-    if (result === "rejected") {
+    if (result !== "wrong account") {
       await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
       expect(host.querySelector<HTMLInputElement>("#claim-email")?.value).toBe(claimContact.email);
       expect(host).toHaveTextContent("Cette tentative n’a pas été approuvée.");
+      if (result === "rejected with code") expect(host).toHaveTextContent("Vérifiez que votre demande concerne la bonne fiche du commerce.");
       expect(claimReads).toBe(2);
     } else {
       await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
@@ -1228,12 +1253,57 @@ describe("deciding a claim in the QMAPS console", () => {
   const detailPath = api + "console/claims/" + claimId + account;
   const approvePath = api + "console/claims/" + claimId + "/approve" + account;
   const rejectPath = api + "console/claims/" + claimId + "/reject" + account;
+  const codedRejectPath = api + "console/claims/" + claimId + "/reject-with-reason" + account;
   const pendingRow = { id: claimId, placeId, placeName: "Restaurant Pilote", ...claimContact, createdAt: "2026-11-30T12:00:00Z" };
   const confirmLabel = "Confirmer l’attribution";
   const rejectLabel = "Confirmer le refus";
   const approvedDetail = { id: claimId, status: "approved", decidedByViewer: true, attributionConfirmed: true };
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const retryDecision = "Relire la décision";
+
+  it.each(["match", "mismatch", "legacy after capability"])("needs an exact receipt for the selected applicant-facing reason (%s)", async mode => {
+    const matches = mode === "match";
+    const rolledBack = mode === "legacy after capability";
+    let pending = true;
+    const request = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...viewer, roles: ["admin"] });
+      if (url === overviewPath) return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL", claim_rejection_reason_available: true });
+      if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
+      if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route + account)) return Response.json([]);
+      if (url === queuePath) return Response.json(pending ? [pendingRow] : []);
+      if (url === codedRejectPath && options?.method === "POST") {
+        expect(JSON.parse(String(options.body))).toEqual({ confirmed: true, rejectionCode: "contact_unverified" });
+        if (rolledBack) return Response.json({ error: "Introuvable" }, { status: 404 });
+        pending = false;
+        return Response.json({ error: "Réponse perdue" }, { status: 408 });
+      }
+      if (url === detailPath && options?.method === "GET") return Response.json({
+        id: claimId, status: "rejected", decidedByViewer: true, attributionConfirmed: false,
+        rejectionCode: matches ? "contact_unverified" : "business_mismatch",
+      });
+      throw new Error("Unexpected console claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/console");
+    await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
+    await act(async () => button("Examiner la demande")!.click());
+    await act(async () => button("Refuser")!.click());
+    const reason = host.querySelector<HTMLSelectElement>('select[name="claim-rejection-code"]');
+    expect(reason).toBeInTheDocument();
+    expect(button(rejectLabel)).toBeDisabled();
+    await act(async () => {
+      reason!.value = "contact_unverified";
+      reason!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await vi.waitFor(() => expect(button(rejectLabel)).toBeEnabled());
+    await act(async () => button(rejectLabel)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(matches ? "Demande refusée. Motif visible par le demandeur." :
+      rolledBack ? "Ce serveur ne confirme pas la disponibilité des motifs de refus." : unconfirmed));
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([codedRejectPath]);
+    expect(request.mock.calls.filter(([url]) => url === detailPath)).toHaveLength(rolledBack ? 0 : 1);
+    if (!matches) expect(host).not.toHaveTextContent("Demande refusée. Motif visible par le demandeur.");
+  });
 
   it.each([
     { code: 401, message: "Session expirée", next: "admin" },

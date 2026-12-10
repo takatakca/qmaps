@@ -10,10 +10,26 @@ import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
 import { ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
+const rejectionReasons = {
+  relationship_evidence_missing: ["Preuve du lien manquante", "Indiquez comment QMAPS peut vérifier votre lien avec le commerce."],
+  contact_unverified: ["Coordonnées non confirmées", "Vérifiez vos coordonnées de contact avant de soumettre une nouvelle demande."],
+  business_mismatch: ["Fiche incorrecte", "Vérifiez que votre demande concerne la bonne fiche du commerce."],
+} as const;
+type RejectionCode = keyof typeof rejectionReasons;
+function rejectionCode(value: unknown): RejectionCode | undefined {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(rejectionReasons, value)
+    ? value as RejectionCode : undefined;
+}
+function rejectedMessage(reason: unknown, code: unknown) {
+  if (reason === "superseded") return "La fiche a été attribuée à une autre personne.";
+  const recognized = rejectionCode(code);
+  return "Votre demande n’a pas été approuvée." + (recognized ? ` ${rejectionReasons[recognized][1]}` : "");
+}
 type ClaimContact = { contactName: string; email: string; message: string };
 type SubmissionAttempt = { requestId: string; contact: ClaimContact };
 type ClaimState = Status & {
   reason?: "superseded";
+  rejectionCode?: RejectionCode;
   eligibility?: "eligible" | "ineligible" | "unknown";
   management?: "available" | "unavailable" | "unknown";
 };
@@ -28,12 +44,15 @@ type Claim = {
   approvalAvailable?: unknown;
 };
 type Decision = "approve" | "reject";
-type DecisionAttempt = Pick<Claim, "id" | "placeName"> & { decision: Decision; statusReported?: boolean; sessionRequired?: boolean };
+type DecisionAttempt = Pick<Claim, "id" | "placeName"> & {
+  decision: Decision; rejectionCode?: RejectionCode; statusReported?: boolean; sessionRequired?: boolean;
+};
 type DecisionReceipt = {
   id: string;
   status: "pending" | "approved" | "rejected" | "superseded";
   decidedByViewer: boolean;
   attributionConfirmed: boolean;
+  rejectionCode?: unknown;
 };
 
 const emptyClaimContact: ClaimContact = { contactName: "", email: "", message: "" };
@@ -148,8 +167,7 @@ export function OwnedUnavailableClaimHistory({ userId, placeId, unavailable, onV
         if (expired) throw new QmapsRequestError(408, "Délai de vérification dépassé");
         if (result?.status === "pending") return "Votre demande est en cours de vérification.";
         if (result?.status === "approved") return "Votre demande a été approuvée.";
-        if (result?.status === "rejected") return result.reason === "superseded"
-          ? "La fiche a été attribuée à une autre personne." : "Votre demande n’a pas été approuvée.";
+        if (result?.status === "rejected") return rejectedMessage(result.reason, result.rejectionCode);
         return null;
       } finally {
         clearTimeout(timeout);
@@ -189,8 +207,8 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   const query = useQuery<ClaimState>({
     queryKey,
     queryFn: async ({ signal }) => {
-      const { status, reason, managementAvailable } = await ownedApi<(Partial<Status> & {
-        reason?: unknown; managementAvailable?: unknown;
+      const { status, reason, managementAvailable, rejectionCode: receivedCode } = await ownedApi<(Partial<Status> & {
+        reason?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
       }) | undefined>(path, "GET", undefined, signal) ?? {};
       if (status === "pending") return { status };
       if (status === "approved") {
@@ -209,7 +227,10 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       }
       if (status !== "none" && status !== "rejected") throw new Error("Impossible de vérifier le statut de votre demande.");
       const claim: ClaimState = { status };
-      if (status === "rejected" && reason === "superseded") claim.reason = reason;
+      if (status === "rejected") {
+        if (reason === "superseded") claim.reason = reason;
+        else claim.rejectionCode = rejectionCode(receivedCode);
+      }
       // A previous decision does not determine current eligibility. Only a
       // fresh listing read can enable a new request.
       try {
@@ -254,7 +275,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8_000);
     try {
-      const receipt = await ownedApi<Partial<Status & { requestId: string }> | null>(
+      const receipt = await ownedApi<Partial<Status & { requestId: string; reason: unknown; rejectionCode: unknown }> | null>(
         placePath + "/claim/receipt?" + params, "GET", undefined, controller.signal,
       );
       if (controller.signal.aborted) return false;
@@ -262,8 +283,10 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (receipt.status === "pending" || receipt.status === "approved") {
         patch({ submission: null, outcome: null, draft: emptyClaimContact, error: "", deliveryConfirmed: true });
       } else if (receipt.status === "rejected") {
+        const code = receipt.reason === "superseded" ? undefined : rejectionCode(receipt.rejectionCode);
         patch({ submission: null, outcome: "rejected",
-          error: "Cette tentative n’a pas été approuvée. Votre saisie est conservée pour une nouvelle demande." });
+          error: "Cette tentative n’a pas été approuvée. Votre saisie est conservée pour une nouvelle demande." +
+            (code ? ` ${rejectionReasons[code][1]}` : "") });
       }
     } catch (error) {
       // A missing or unavailable receipt (including an old API) is not proof
@@ -397,9 +420,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
       </div>
       : <>
-        {status === "rejected" && <p role="status">{query.data?.reason === "superseded"
-          ? "La fiche a été attribuée à une autre personne."
-          : "Votre demande n’a pas été approuvée."}</p>}
+        {status === "rejected" && <p role="status">{rejectedMessage(query.data?.reason, query.data?.rejectionCode)}</p>}
         {eligibility === "unknown" ? <div className="space-y-2">
           <p role="alert">Impossible de vérifier si cette fiche accepte une nouvelle demande.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>
@@ -430,12 +451,13 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   </section>;
 }
 
-export function ClaimQueue({ userId, onVerifySession }: {
-  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
+export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable = false }: {
+  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; rejectionReasonAvailable?: boolean;
 }) {
   const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [decision, setDecision] = useState<Decision>("approve");
+  const [selectedReason, setSelectedReason] = useState<RejectionCode | undefined>();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -451,7 +473,7 @@ export function ClaimQueue({ userId, onVerifySession }: {
       // try that read before the fresh queue, never repeat the decision.
       return !receiptSession || await readDecision(receiptSession, signal);
     },
-    onRefused: () => { setReviewing(null); setConfirmed(false); },
+    onRefused: () => { setReviewing(null); setConfirmed(false); setSelectedReason(undefined); },
     read: async signal => {
       const rows = await ownedApi<Claim[]>(forAccount("console/claims", userId), "GET", undefined, signal);
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
@@ -465,11 +487,13 @@ export function ClaimQueue({ userId, onVerifySession }: {
   const locked = busy || !!access.refusal || query.fetchStatus !== "idle";
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
+  const needsReason = decision === "reject" && rejectionReasonAvailable;
 
   function examine(id: string) {
     if (locked || query.isError || isUnresolved(id)) return;
     setReviewing(id);
     setDecision("approve");
+    setSelectedReason(undefined);
     setConfirmed(false);
     setStatus("");
     setError("");
@@ -485,12 +509,14 @@ export function ClaimQueue({ userId, onVerifySession }: {
       // A valid pending receipt may have been read before the first write finished.
       if (!verifiedDecisionReceipt(receipt, attempt.id) || receipt.status === "pending") retry = true;
       else if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
-          (attempt.decision === "reject" || receipt.attributionConfirmed)) {
-        note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." : "Demande refusée.";
+          (attempt.decision === "reject" || receipt.attributionConfirmed) &&
+          (attempt.rejectionCode === undefined || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode)) {
+        note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." :
+          attempt.rejectionCode ? "Demande refusée. Motif visible par le demandeur." : "Demande refusée.";
       }
     } catch (failure) {
       // An older API reports only the status. It cannot confirm who made the decision or current ownership.
-      if (attempt.statusReported && missingRoute(failure)) {
+      if (!attempt.rejectionCode && attempt.statusReported && missingRoute(failure)) {
         note = attempt.decision === "approve"
           ? "Statut retourné : demande approuvée. L’auteur de la décision et l’attribution ne sont pas vérifiés."
           : "Statut retourné : demande refusée. L’auteur de la décision n’est pas vérifié.";
@@ -498,7 +524,7 @@ export function ClaimQueue({ userId, onVerifySession }: {
       // The exact receipt may be temporarily unavailable after a lost POST.
       // A 404 and a still-pending queue cannot prove the first decision failed.
       if (isModerationAccessRefusal(failure)) refusal = failure;
-      retry = !!refusal || ambiguousResponse(failure) || (missingRoute(failure) && !attempt.statusReported);
+      retry = !!refusal || ambiguousResponse(failure) || (missingRoute(failure) && (!attempt.statusReported || !!attempt.rejectionCode));
     }
     if (signal?.aborted) return false;
     if (refusal) access.refuse(refusal);
@@ -528,15 +554,22 @@ export function ClaimQueue({ userId, onVerifySession }: {
   async function decide(claim: Claim) {
     const current = query.data?.find(row => row.id === claim.id);
     if (deciding.current || locked || !confirmed || reviewing !== claim.id || query.isError ||
-        isUnresolved(claim.id) || !current || (decision === "approve" && !allowsApproval(current))) return;
+        isUnresolved(claim.id) || !current || (decision === "approve" && !allowsApproval(current)) ||
+        (needsReason && !selectedReason)) return;
     deciding.current = true;
     setBusy(true);
     setError("");
     setStatus("");
-    const attempt = { id: claim.id, placeName: claim.placeName, decision };
+    const attempt: DecisionAttempt = { id: claim.id, placeName: claim.placeName, decision,
+      ...(needsReason && selectedReason ? { rejectionCode: selectedReason } : {}) };
     try {
-      const path = `console/claims/${encodeURIComponent(claim.id)}/${decision}`;
-      const receipt = await ownedApi<unknown>(forAccount(path, userId), "POST", { confirmed: true });
+      // Older APIs accept the legacy reject body but ignore unknown fields.
+      // Use a distinct route so a rollback cannot silently lose the reason.
+      const operation = attempt.rejectionCode ? "reject-with-reason" : decision;
+      const path = `console/claims/${encodeURIComponent(claim.id)}/${operation}`;
+      const receipt = await ownedApi<unknown>(forAccount(path, userId), "POST", {
+        confirmed: true, ...(attempt.rejectionCode ? { rejectionCode: attempt.rejectionCode } : {}),
+      });
       // A nominal response can also report the status left by another administrator's earlier decision.
       const statusReported = !!receipt && typeof receipt === "object" && "status" in receipt &&
         receipt.status === decisionStatus(decision);
@@ -550,7 +583,9 @@ export function ClaimQueue({ userId, onVerifySession }: {
         setError(unconfirmed);
         await readDecision(attempt);
       } else if (failure instanceof QmapsRequestError) {
-        setError(failure.message);
+        setError(attempt.rejectionCode && missingRoute(failure)
+          ? "Ce serveur ne confirme pas la disponibilité des motifs de refus. Actualisez la console avant de réessayer."
+          : failure.message);
         if (failure.status === 409) await query.refetch();
       }
     } finally {
@@ -584,7 +619,7 @@ export function ClaimQueue({ userId, onVerifySession }: {
     </div> : query.data.length === 0 ? <p>Aucune demande en attente.</p> : <ul className="space-y-2">
       {query.data.map(claim => {
         const approvalAvailable = allowsApproval(claim);
-        const decisionUnavailable = decision === "approve" && !approvalAvailable;
+        const decisionUnavailable = (decision === "approve" && !approvalAvailable) || (needsReason && !selectedReason);
         return <li key={claim.id} className="space-y-2 rounded border p-3">
           <Link className="font-semibold underline" to={ownedListingUrl(claim.placeId)}>{claim.placeName}</Link>
           <p>Demande reçue le <time dateTime={claim.createdAt}>{new Date(claim.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
@@ -593,9 +628,19 @@ export function ClaimQueue({ userId, onVerifySession }: {
             <p className="whitespace-pre-wrap break-words">{claim.message}</p>
             {!approvalAvailable && <p>Cette demande ne peut pas être approuvée pour le moment.</p>}
             <div className="flex flex-wrap gap-2">
-              <Button variant={decision === "approve" && approvalAvailable ? "default" : "outline"} aria-pressed={decision === "approve" && approvalAvailable} disabled={locked || !approvalAvailable} onClick={() => { setDecision("approve"); setConfirmed(false); }}>Approuver</Button>
+              <Button variant={decision === "approve" && approvalAvailable ? "default" : "outline"} aria-pressed={decision === "approve" && approvalAvailable} disabled={locked || !approvalAvailable} onClick={() => { setDecision("approve"); setConfirmed(false); setSelectedReason(undefined); }}>Approuver</Button>
               <Button variant={decision === "reject" ? "default" : "outline"} aria-pressed={decision === "reject"} disabled={locked} onClick={() => { setDecision("reject"); setConfirmed(false); }}>Refuser</Button>
             </div>
+            {needsReason && <label className="block space-y-1 text-sm">
+              <span>Motif visible par le demandeur</span>
+              <select name="claim-rejection-code" className="block w-full rounded-md border bg-background px-3 py-2"
+                value={selectedReason ?? ""} disabled={locked} onChange={event => {
+                  setSelectedReason(rejectionCode(event.target.value)); setConfirmed(false);
+                }}>
+                <option value="">Choisir un motif</option>
+                {Object.entries(rejectionReasons).map(([code, [label]]) => <option key={code} value={code}>{label}</option>)}
+              </select>
+            </label>}
             <label className="flex items-start gap-2">
               <input className="mt-1" type="checkbox" checked={confirmed && !decisionUnavailable} disabled={locked || decisionUnavailable} onChange={event => setConfirmed(event.target.checked)} />
               {decision === "approve" ? "J’ai vérifié que cette personne est autorisée à gérer la fiche du commerce." : "Je confirme que cette demande doit être refusée."}
