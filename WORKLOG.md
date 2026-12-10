@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-merchant-home-read | 28 tests marchands ciblés et 2 536 tests Web verts | distinguer erreur de lecture, changement de compte et liste vide confirmée dans l’accueil marchand | vérifier le code servi après CI sans écrire ni tenter de connexion en production
+
 2026-12-10 | Codex | codex/qmaps-merchant-measured-performance | 25 tests marchands ciblés verts, avec reproduction des métriques fictives | retirer les indicateurs de performance non mesurés et garder les événements réels sur 7 jours | confirmer en CI et vérifier le code servi sans simuler de trafic ni connecter un compte de production
 
 2026-12-10 | Codex | codex/qmaps-correct-menu-draft | 166 tests Web ciblés, Chromium isolé et PostgreSQL jetable verts | corriger le contenu et le prix CAD d’un article encore masqué, sans le publier ni réémettre un enregistrement incertain | confirmer en CI puis vérifier séparément le Web servi et la capacité API 046
