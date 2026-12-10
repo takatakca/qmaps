@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/useAuth";
+import { ownedApi } from "@/lib/ownedApi";
+import { useOwnedAccount } from "@/hooks/useOwnedAccount";
 import type { NotificationRecord } from "@/lib/social";
 
+const accountQuery = (id: string) => "account=" + encodeURIComponent(id);
+
 export const useNotifications = () => {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading } = useOwnedAccount();
   const userId = authLoading ? undefined : user?.id;
   const queryClient = useQueryClient();
   const queryKey = ["account-notifications", userId] as const;
@@ -12,31 +14,31 @@ export const useNotifications = () => {
     queryKey,
     enabled: Boolean(userId),
     retry: false,
-    queryFn: async ({ signal }) => {
-      const { data, error } = await supabase
-        .from("notifications")
-        .select("*")
-        .eq("user_id", userId)
-        .order("created_at", { ascending: false })
-        .abortSignal(signal);
-      if (error || !Array.isArray(data)) throw new Error("Notifications indisponibles");
-      return data.filter(row => row.user_id === userId);
-    },
+    queryFn: ({ signal }) => ownedApi<NotificationRecord[]>(
+      "me/notifications?" + accountQuery(userId!), "GET", undefined, signal,
+    ),
   });
 
   const persistRead = async (id?: string) => {
     if (!userId) return false;
     try {
-      const write = supabase.from("notifications").update({ is_read: true }).eq("user_id", userId);
-      const query = id === undefined ? write.eq("is_read", false) : write.eq("id", id);
-      const { data, error } = await query.select("id");
-      if (error || !data?.length || (id !== undefined && (data.length !== 1 || data[0].id !== id))) return false;
-
-      // Only confirmed rows change immediately. Refetch in case the API capped a bulk receipt.
-      const confirmed = new Set(data.map(row => row.id));
-      queryClient.setQueryData<NotificationRecord[]>(queryKey, current =>
-        current?.map(item => confirmed.has(item.id) ? { ...item, is_read: true } : item),
-      );
+      if (id === undefined) {
+        const receipt = await ownedApi<{ updatedCount: number }>(
+          "me/notifications/read?" + accountQuery(userId), "PATCH", {},
+        );
+        if (!receipt || !Number.isSafeInteger(receipt.updatedCount) || receipt.updatedCount < 0) return false;
+        queryClient.setQueryData<NotificationRecord[]>(queryKey, current =>
+          current?.map(item => ({ ...item, is_read: true })),
+        );
+      } else {
+        const receipt = await ownedApi<{ id: string; is_read: boolean }>(
+          "me/notifications/" + encodeURIComponent(id) + "/read?" + accountQuery(userId), "PATCH", {},
+        );
+        if (!receipt || receipt.id !== id || receipt.is_read !== true) return false;
+        queryClient.setQueryData<NotificationRecord[]>(queryKey, current =>
+          current?.map(item => item.id === id ? { ...item, is_read: true } : item),
+        );
+      }
       void queryClient.invalidateQueries({ queryKey, exact: true });
       window.dispatchEvent(new CustomEvent("qmaps:notifications-updated"));
       return true;
@@ -49,7 +51,7 @@ export const useNotifications = () => {
     notifications: userId ? list.data ?? [] : [],
     loading: Boolean(authLoading || (userId && list.isPending)),
     error: Boolean(userId && list.isError),
-    refresh: () => userId && list.refetch({ cancelRefetch: false }),
+    refresh: () => userId ? list.refetch({ cancelRefetch: false }) : Promise.resolve(null),
     markAsRead: (id: string) => persistRead(id),
     markAllRead: () => persistRead(),
   };
