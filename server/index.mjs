@@ -63,7 +63,7 @@ const photoRoute = new RegExp(
   "i",
 );
 const catalogue =
-  "id,name,city,address,description,latitude,longitude,price_level,avg_rating,reviews_count,hours_json";
+  "id,name,city,address,description,latitude,longitude,price_level,avg_rating,reviews_count,hours_json,special_hours";
 function reply(res, status, value) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(value === undefined ? undefined : JSON.stringify(value));
