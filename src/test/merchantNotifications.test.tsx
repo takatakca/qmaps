@@ -76,7 +76,7 @@ beforeEach(() => {
     target.is_read = true;
     return Response.json({ id: target.id, is_read: true });
   });
-  vi.stubGlobal("fetch", fake.fetch);;
+  vi.stubGlobal("fetch", fake.fetch);
 });
 
 afterEach(async () => {
@@ -139,7 +139,7 @@ describe("Notifications réelles du compte marchand", () => {
     await show("Chargement des notifications");
     expect(fake.fetch).toHaveBeenCalledTimes(1);
 
-    fake.user = { id: "owner-b" };
+    fake.user = { id: "owner-b", handle: "owner-b", roles: ["merchant"] };
     await render();
     await show("Notification de l’autre compte");
     await act(async () => finishA());
