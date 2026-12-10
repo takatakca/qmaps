@@ -20,6 +20,7 @@ import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
 import { canonicalSpecialHours } from "./special-hours.mjs";
+import { canonicalBusinessHistory } from "./history.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
@@ -63,7 +64,7 @@ const photoRoute = new RegExp(
   "i",
 );
 const catalogue =
-  "id,name,city,address,description,latitude,longitude,price_level,avg_rating,reviews_count,hours_json,special_hours";
+  "id,name,city,address,description,latitude,longitude,price_level,avg_rating,reviews_count,hours_json,special_hours,founding_year,business_history";
 function reply(res, status, value) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(value === undefined ? undefined : JSON.stringify(value));
@@ -944,6 +945,44 @@ async function route(req, res) {
         "SELECT * FROM public.qmaps_set_owned_place_special_hours_guarded($1,$2,$3)",
         [specialHoursRoute[1], special === null ? null : JSON.stringify(special),
           data.expected === null ? null : JSON.stringify(data.expected)],
+      ));
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, first(result));
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      throw error;
+    }
+  }
+  // Public-facing business history, edited by the current owner as one
+  // guarded pair (founding year + story) with an exact optimistic revision.
+  const historyRoute = new RegExp("^/v1/places/(" + uuid + ")/history$", "i").exec(path);
+  if (historyRoute && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    if (method === "GET") {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+        [historyRoute[1], viewer],
+      ), { readOnly: true });
+      return reply(res, 200, first(result));
+    }
+    const data = await body(req, 8192);
+    const invalidHistory = () => { throw new ApiError(400, "Historique invalide"); };
+    if (Object.keys(data).some((key) => !["founding_year", "business_history", "expected"].includes(key)) ||
+        !Object.hasOwn(data, "founding_year") || !Object.hasOwn(data, "business_history") ||
+        !data.expected || typeof data.expected !== "object" || Array.isArray(data.expected) ||
+        Object.keys(data.expected).some((key) => !["founding_year", "business_history"].includes(key)) ||
+        !Object.hasOwn(data.expected, "founding_year") || !Object.hasOwn(data.expected, "business_history")) invalidHistory();
+    const next = canonicalBusinessHistory(data.founding_year, data.business_history);
+    const expected = canonicalBusinessHistory(data.expected.founding_year, data.expected.business_history);
+    if (!next || !expected) invalidHistory();
+    const history = typeof next.business_history === "string" && next.business_history.trim() === ""
+      ? null : next.business_history;
+    try {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT * FROM public.qmaps_set_owned_place_history_guarded($1,$2,$3,$4,$5)",
+        [historyRoute[1], next.founding_year, history, expected.founding_year, expected.business_history],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
