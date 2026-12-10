@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import OwnedMenuDraftEditor from "./OwnedMenuDraftEditor";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { formatPriceCents } from "@/lib/menuItems";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
@@ -85,8 +86,9 @@ function ItemCopy({ item }: { item: Item }) {
   </div>;
 }
 
-export default function OwnedMenuAvailability({ viewer, place, disabled }: { viewer: string; place: string; disabled: boolean }) {
+export default function OwnedMenuAvailability({ viewer, place, disabled, canEditDraft }: { viewer: string; place: string; disabled: boolean; canEditDraft: boolean }) {
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [review, setReview] = useState<Attempt | null>(null);
   const [awaiting, setAwaiting] = useState<Attempt | null>(null);
@@ -224,7 +226,9 @@ export default function OwnedMenuAvailability({ viewer, place, disabled }: { vie
     {refused ? <div className="space-y-2">
       <p role="alert">Vérifiez votre connexion avant de relire ce menu privé.</p>
       <Button type="button" variant="outline" disabled={busy || disabled} onClick={verifySession}>Vérifier ma connexion</Button>
-    </div> : review ? <div className="space-y-2" role="group" aria-label="Vérifier la disponibilité de l’article">
+    </div> : editing && canEditDraft ? <OwnedMenuDraftEditor key={editing} itemId={editing} viewer={viewer} place={place}
+      disabled={disabled} onClose={() => { setMenu(null); setEditing(null); setRefreshNeeded(true); }} />
+      : review ? <div className="space-y-2" role="group" aria-label="Vérifier la disponibilité de l’article">
       <ItemCopy item={review.item} />
       <p>Disponibilité actuelle · {label(review.item.isAvailable)}</p>
       <p>Nouvelle disponibilité · {label(review.target)}</p>
@@ -234,7 +238,8 @@ export default function OwnedMenuAvailability({ viewer, place, disabled }: { vie
         <Button type="button" variant="outline" disabled={busy} onClick={() => setReview(null)}>Garder la disponibilité actuelle</Button>
       </div>
     </div> : <>
-      <p className="text-sm">Seule la disponibilité des articles existants peut être modifiée ici.</p>
+      <p className="text-sm">{canEditDraft ? "Choisissez la disponibilité d’un article ou corrigez un brouillon en dollars canadiens."
+        : "Seule la disponibilité des articles existants peut être modifiée ici."}</p>
       {busy && <p role="status">Vérification du menu privé…</p>}
       {awaiting ? <Button type="button" variant="outline" disabled={busy || disabled}
         onClick={() => run(signal => reconcile(awaiting, signal))}>Relire la disponibilité</Button>
@@ -245,6 +250,8 @@ export default function OwnedMenuAvailability({ viewer, place, disabled }: { vie
         <p className="text-sm">{label(item.isAvailable)}</p>
         <Button type="button" variant="outline" disabled={locked || (!item.isAvailable && !item.name)}
           onClick={() => setReview({ item, target: !item.isAvailable })}>{item.isAvailable ? "Marquer indisponible" : "Marquer disponible"}</Button>
+        {canEditDraft && !item.isAvailable && (!item.currency || item.currency === "CAD") && <Button type="button" variant="outline"
+          disabled={locked} onClick={() => setEditing(item.itemId)}>Corriger le brouillon</Button>}
       </li>)}</ul>}
       {menu?.nextCursor && <Button type="button" variant="outline" disabled={locked}
         onClick={() => run(signal => readPage(signal, menu, menu.nextCursor))}>Articles suivants</Button>}

@@ -4,11 +4,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { formatPriceCents, parseMenuPriceCents } from "@/lib/menuItems";
+import { formatPriceCents } from "@/lib/menuItems";
+import { normalizeOwnedMenuFields, type MenuDraftEntry as Entry, type MenuDraftFields as Fields } from "@/lib/ownedMenuDraftFields";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
-type Entry = { name: string; description: string; category: string; price: string };
-type Fields = { name: string; description: string | null; category: string | null; priceCents: number | null; currency: "CAD" };
 type Attempt = { requestId: string; fields: Fields };
 type Props = { viewer: string; place: string; disabled: boolean };
 const empty: Entry = { name: "", description: "", category: "", price: "" };
@@ -64,19 +63,12 @@ function ScopedMenuDraft({ viewer, place, disabled }: Props) {
     event.preventDefault();
     if (disabled || active.current || outstanding || refused) return;
     setNotice(null);
-    const name = entry.name.trim();
-    const description = entry.description.trim();
-    const category = entry.category.trim();
-    const priceCents = parseMenuPriceCents(entry.price);
-    setPriceInvalid(priceCents === undefined);
-    if (priceCents === undefined) return;
-    const cleanText = (value: string, maximum: number) => Array.from(value).length <= maximum && !/\p{Cc}/u.test(value);
-    if (!name || !cleanText(name, 160) || !cleanText(category, 120) ||
-      Array.from(description).length > 1500 || /\p{Cc}/u.test(description.replace(/[\t\r\n]/g, ""))) {
+    const checked = normalizeOwnedMenuFields(entry);
+    setPriceInvalid("invalid" in checked && checked.invalid === "price");
+    if ("fields" in checked) setPreview(checked.fields);
+    else if (checked.invalid === "text") {
       setNotice({ ok: false, text: "Vérifiez le nom (160 caractères), la description (1 500) et la catégorie (120)." });
-      return;
     }
-    setPreview({ name, description: description || null, category: category || null, priceCents, currency: "CAD" });
   }
   function run(task: (signal: AbortSignal) => Promise<void>) {
     if (disabled || active.current) return;

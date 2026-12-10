@@ -4,6 +4,7 @@ const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const revision = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$/;
 const shaped = (value, keys) => value !== null && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+export const isOwnerMenuRevision = value => typeof value === "string" && value.length === 27 && revision.test(value);
 
 export function encodeOwnerMenuCursor(sortOrder, itemId) {
   return Buffer.from(JSON.stringify([sortOrder, itemId])).toString("base64url");
@@ -30,8 +31,7 @@ export function ownerMenuCursor(params) {
 export function ownerMenuAvailabilityFields(data) {
   if (!shaped(data, ["expected", "isAvailable", "confirmed"]) || data.confirmed !== true ||
     typeof data.isAvailable !== "boolean" || !shaped(data.expected, ["isAvailable", "revision"]) ||
-    typeof data.expected.isAvailable !== "boolean" || typeof data.expected.revision !== "string" ||
-    data.expected.revision.length !== 27 || !revision.test(data.expected.revision))
+    typeof data.expected.isAvailable !== "boolean" || !isOwnerMenuRevision(data.expected.revision))
     throw new ApiError(400, "Disponibilité de menu invalide");
   return [data.expected.isAvailable, data.expected.revision, data.isAvailable];
 }
