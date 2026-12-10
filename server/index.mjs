@@ -26,7 +26,7 @@ import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
 import { canonicalSpecialHours } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
 import { storefrontActionUpdate } from "./storefront-action.mjs";
-import { menuDraftInput } from "./menu-draft.mjs";
+import { menuDraftContentInput, menuDraftInput } from "./menu-draft.mjs";
 import { encodeOwnerMenuCursor, ownerMenuAvailabilityFields, ownerMenuCursor } from "./owner-menu.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
@@ -81,6 +81,15 @@ const ownerOperatingStatusReady = `
   )`;
 const ownerStorefrontActionRoute = /^\/v1\/places\/([^/]+)\/storefront-action$/i;
 const ownerMenuDraftRoute = /^\/v1\/places\/([^/]+)\/owner-menu\/drafts(?:\/([^/]+))?$/i;
+const ownerMenuDraftEditRoute = /^\/v1\/places\/([^/]+)\/owner-menu\/([^/]+)\/draft-content$/i;
+const ownerMenuDraftEditReady = `
+  NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_read_owned_menu_draft_content(uuid,uuid)'),
+      ('public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
 const ownerMenuDraftReady = `
   NOT EXISTS (
     SELECT 1 FROM (VALUES
@@ -341,6 +350,7 @@ async function route(req, res) {
   const ownerOperatingStatus = ownerOperatingStatusRoute.exec(path);
   const ownerStorefrontAction = ownerStorefrontActionRoute.exec(path);
   const ownerMenuDraft = ownerMenuDraftRoute.exec(path);
+  const ownerMenuDraftEdit = ownerMenuDraftEditRoute.exec(path);
   const ownerTransfer = ownerTransferRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
   const placeClaim = placeClaimRoute.exec(path);
@@ -349,7 +359,7 @@ async function route(req, res) {
   const consoleClaim = consoleClaimRoute.exec(path);
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
   const place = placeRoute.exec(path);
-  if (photoPreview || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
+  if (photoPreview || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
       ownerTransfer || ownReview ||
       (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory ||
       place?.[2]?.toLowerCase() === "menu")
@@ -398,6 +408,7 @@ async function route(req, res) {
         AND (${ownerOperatingStatusReady})
         AND (${ownerStorefrontActionReady})
         AND (${ownerMenuDraftReady})
+        AND (${ownerMenuDraftEditReady})
         AND (${ownerTransferReady})
         AND (${ownerTransferInitiationReady})
         AND (${claimRejectionReady})
@@ -482,6 +493,30 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  if (ownerMenuDraftEdit && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de gestion invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const [, placeId, itemId] = ownerMenuDraftEdit;
+    if (![placeId, itemId].every(value => value.length === 36 && uuidValue.test(value)))
+      throw new ApiError(404, "Introuvable");
+    const change = method === "PUT" ? menuDraftContentInput(await body(req, 32768)) : null;
+    try {
+      const result = await scoped(viewer, async db => {
+        const { rows: [{ available }] } = await db.query(`SELECT ((${ownerMenuDraftEditReady}) AND (${ownerMenuReady})) AS available`);
+        if (!available) throw new ApiError(404, "Introuvable");
+        if (!change) return db.query("SELECT * FROM public.qmaps_read_owned_menu_draft_content($1,$2)", [placeId, itemId]);
+        return db.query("SELECT * FROM public.qmaps_set_owned_menu_draft_content($1,$2,$3,$4,$5,$6,$7,true)",
+          [placeId, itemId, ...change]);
+      }, { readOnly: method === "GET" });
+      return reply(res, 200, first(result));
+    } catch (error) {
+      if (error?.code === "P4090") throw new ApiError(409, "Le brouillon a changé depuis sa lecture");
+      throw error;
+    }
+  }
   if (ownerMenuDraft && (method === "GET" || method === "POST")) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
@@ -1181,6 +1216,8 @@ async function route(req, res) {
                   AND (${ownerOperatingStatusReady})) AS owner_operating_status_available,
                 (is_active IS TRUE AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
                   AND (${ownerMenuDraftReady})) AS owner_menu_draft_available,
+                (is_active IS TRUE AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
+                  AND (${ownerMenuDraftEditReady}) AND (${ownerMenuReady})) AS owner_menu_draft_edit_available,
                 (is_active IS TRUE AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
                   AND (${ownerMenuReady})) AS owner_menu_availability_available
               FROM public.businesses b WHERE owner_user_id=$1 ORDER BY name`,

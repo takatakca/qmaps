@@ -1,15 +1,14 @@
 import { ApiError } from "./accounts.mjs";
 import { claimRequestId } from "./claims.mjs";
+import { isOwnerMenuRevision } from "./owner-menu.mjs";
 
 const shaped = (value, keys) => value !== null && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 
-export function menuDraftInput(data) {
-  const invalid = () => { throw new ApiError(400, "Contenu du brouillon de menu invalide."); };
-  const { fields, confirmed } = data;
-  if (!shaped(data, ["requestId", "fields", "confirmed"]) || confirmed !== true ||
-    !shaped(fields, ["name", "description", "category", "priceCents", "currency"]) || fields.currency !== "CAD") invalid();
-  const requestId = claimRequestId(data);
+const invalid = () => { throw new ApiError(400, "Contenu du brouillon de menu invalide."); };
+const validFieldsShape = fields => shaped(fields, ["name", "description", "category", "priceCents", "currency"]) && fields.currency === "CAD";
+
+function menuDraftFields(fields) {
   const menuText = (value, cap, optional, multiline = false) => {
     if (optional && value === null) return null;
     if (typeof value !== "string" || !value.isWellFormed()) invalid();
@@ -24,5 +23,16 @@ export function menuDraftInput(data) {
   const category = menuText(fields.category, 120, true);
   const { priceCents } = fields;
   if (priceCents !== null && (!Number.isInteger(priceCents) || priceCents < 0 || priceCents > 2147483647)) invalid();
-  return [requestId, name, description, category, priceCents];
+  return [name, description, category, priceCents];
+}
+
+export function menuDraftInput(data) {
+  if (!shaped(data, ["requestId", "fields", "confirmed"]) || data.confirmed !== true || !validFieldsShape(data.fields)) invalid();
+  return [claimRequestId(data), ...menuDraftFields(data.fields)];
+}
+
+export function menuDraftContentInput(data) {
+  if (!shaped(data, ["expectedRevision", "fields", "confirmed"]) || data.confirmed !== true ||
+    !isOwnerMenuRevision(data.expectedRevision) || !validFieldsShape(data.fields)) invalid();
+  return [data.expectedRevision, ...menuDraftFields(data.fields)];
 }
