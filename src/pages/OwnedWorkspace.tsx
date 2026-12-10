@@ -14,6 +14,7 @@ import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPlaceHistory from "@/components/account/OwnedPlaceHistory";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
 import OwnedStorefrontAction from "@/components/account/OwnedStorefrontAction";
+import OwnedMenuDraft from "@/components/account/OwnedMenuDraft";
 import OwnedMenuAvailability from "@/components/account/OwnedMenuAvailability";
 import OwnedOperatingStatus from "@/components/account/OwnedOperatingStatus";
 import OwnedPlaceAddress, { type OwnedAddress } from "@/components/account/OwnedPlaceAddress";
@@ -674,6 +675,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           {!selectedExampleTitle && managedPlace?.owner_storefront_action_available === true &&
             <OwnedStorefrontAction key={`storefront:${user.id}:${managedPlace.id}`} place={managedPlace.id}
               viewer={user.id} disabled={list.isFetching} />}
+          {!selectedExampleTitle && managedPlace?.owner_menu_draft_available === true &&
+            <OwnedMenuDraft place={managedPlace.id} viewer={user.id} disabled={list.isFetching} />}
           {!selectedExampleTitle && managedPlace?.owner_menu_availability_available === true &&
             <OwnedMenuAvailability key={`menu-availability:${user.id}:${managedPlace.id}`} place={managedPlace.id}
               viewer={user.id} disabled={list.isFetching} />}
