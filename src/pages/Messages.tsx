@@ -3,13 +3,14 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, PenSquare, MessageCircle } from "lucide-react";
 import { BusinessInbox } from "@/components/business/BusinessMailbox";
 import BottomNav from "@/components/BottomNav";
+import OwnedMessagingLogin from "@/components/account/OwnedMessagingLogin";
 import { Button } from "@/components/ui/button";
 import { useConversations } from "@/hooks/useConversations";
 import { formatRelativeTime, initialsFromName } from "@/lib/social";
 
 const Messages = () => {
   const navigate = useNavigate();
-  const { conversations, loading, error, refresh } = useConversations();
+  const { user, authLoading, conversations, loading, error, refresh } = useConversations();
 
   useEffect(() => {
     const handleRefresh = () => window.dispatchEvent(new Event("focus"));
@@ -24,11 +25,15 @@ const Messages = () => {
           <button onClick={() => navigate(-1)}><ArrowLeft size={22} className="text-foreground" /></button>
           <h1 className="font-heading text-lg font-bold text-foreground">Messages</h1>
         </div>
-        <button className="p-2" onClick={() => navigate("/messages/new")}><PenSquare size={22} className="text-foreground" /></button>
+        {user && <button className="p-2" aria-label="Nouveau message" onClick={() => navigate("/messages/new")}><PenSquare size={22} className="text-foreground" /></button>}
       </div>
 
-      {loading ? (
-        <p className="py-20 text-center text-sm text-muted-foreground">Chargement...</p>
+      {loading || authLoading ? (
+        <p role="status" className="py-20 text-center text-sm text-muted-foreground">Chargement...</p>
+      ) : !user ? (
+        <div className="px-4 py-8">
+          <OwnedMessagingLogin onReady={() => { void refresh(); }} />
+        </div>
       ) : error ? (
         <div className="px-4 py-12 space-y-3 text-center">
           <p role="alert">Impossible de charger les conversations.</p>
