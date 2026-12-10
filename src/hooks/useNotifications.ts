@@ -14,6 +14,8 @@ export const useNotifications = () => {
     queryKey,
     enabled: Boolean(userId),
     retry: false,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
     queryFn: ({ signal }) => ownedApi<NotificationRecord[]>(
       "me/notifications?" + accountQuery(userId!), "GET", undefined, signal,
     ),
