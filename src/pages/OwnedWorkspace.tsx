@@ -288,6 +288,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     [city, setCity] = useState(""),
     [search, setSearch] = useState({ q: "", city: "" }),
     [selected, setSelected] = useState<QmapsPlace | null>(initialPlace);
+  const [removedSelection, setRemovedSelection] = useState<string | null>(null);
   const [note, setNote] = useState(""),
     [busy, setBusy] = useState(false);
   const [creationReceipt, setCreationReceipt] = useState<string | null>(null);
@@ -332,11 +333,23 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     retry: false,
   });
   const merchantSessionRefusal = tab === "merchant" && merchantCatalogueSessionRefused(list.error) ? list.error : null;
+  const managedPlace = tab === "merchant" && selected && list.isSuccess && list.isFetchedAfterMount
+    ? list.data.find(place => place.id === selected.id) : undefined;
+  const missingSelectedGrant = !managedEntry && tab === "merchant" && selected &&
+    list.isSuccess && list.isFetchedAfterMount && !managedPlace ? selected.id : null;
+  const selectedGrantRemoved = missingSelectedGrant !== null || (selected !== null && removedSelection === selected.id);
+  useEffect(() => {
+    if (missingSelectedGrant === null) return;
+    // A later pending or failed read cannot restore a grant whose removal was confirmed.
+    setRemovedSelection(missingSelectedGrant);
+    postSessionCheck.current?.abort();
+  }, [missingSelectedGrant]);
+  const postsPlace = merchantSessionRefusal || selectedGrantRemoved ? undefined : selected?.id;
   const posts = useQuery({
-    queryKey: postListKey(selected?.id),
-    enabled: !!selected && !merchantSessionRefusal,
+    queryKey: postListKey(postsPlace),
+    enabled: !!postsPlace,
     retry: false,
-    queryFn: ({ signal }) => readPublishedPosts(selected!.id, signal),
+    queryFn: ({ signal }) => readPublishedPosts(postsPlace!, signal),
   });
   const go = (next: typeof tab) => {
     stopCatalogueVisit();
@@ -348,8 +361,19 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     selectionRevision.current++;
     setTab(next);
     setSelected(null);
+    setRemovedSelection(null);
     setNote("");
   };
+  function returnToListings() {
+    if (managedEntry) {
+      go("merchant");
+      return;
+    }
+    stopCatalogueVisit();
+    selectionRevision.current++;
+    setSelected(null);
+    setRemovedSelection(null);
+  }
   async function changeBookmark(place: QmapsPlace) {
     if (bookmarkSubmission.current) return;
     bookmarkSubmission.current = true;
@@ -387,10 +411,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     return new FormData(event.currentTarget);
   };
   const selectedExampleTitle = selected && exampleListingTitle(selected);
-  const managedPlace = tab === "merchant" && selected && list.isSuccess && list.isFetchedAfterMount
-    ? list.data.find(place => place.id === selected.id) : undefined;
   const waitlistQueueAvailable = managedPlace?.waitlist_queue_available === true;
-  const draftKey = tab === "merchant" && selected && !selectedExampleTitle ? postDraftKey(user.id, selected.id) : null;
+  const draftKey = tab === "merchant" && selected && !selectedExampleTitle && !selectedGrantRemoved
+    ? postDraftKey(user.id, selected.id) : null;
   const postFeedback = draftKey ? feedbackByListing[draftKey] : null;
   const storedDraft = draftKey ? readPostDraft(draftKey) : null;
   const postAttempt = draftKey
@@ -557,7 +580,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           </Button>
         ))}
       </nav>
-      {!merchantSessionRefusal && note && <p role="status">{note}</p>}
+      {!merchantSessionRefusal && !selectedGrantRemoved && note && <p role="status">{note}</p>}
       {merchantSessionRefusal ? (
         <div className="space-y-2">
           <p role="alert">{merchantSessionRefusal.message}</p>
@@ -567,19 +590,19 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             onVerifySession();
           }}>Vérifier ma connexion</Button>
         </div>
+      ) : selectedGrantRemoved ? (
+        <section className="space-y-2">
+          <p role="alert">Cette fiche ne fait plus partie des commerces que vous pouvez gérer.</p>
+          <Button type="button" variant="outline" onClick={() => {
+            setNote("");
+            returnToListings();
+          }}>Retour aux fiches</Button>
+        </section>
       ) : selected ? (
         <section className="space-y-4">
           <button
             className="inline-flex items-center gap-1 text-sm underline"
-            onClick={() => {
-              if (managedEntry) {
-                go("merchant");
-                return;
-              }
-              stopCatalogueVisit();
-              selectionRevision.current++;
-              setSelected(null);
-            }}
+            onClick={returnToListings}
           >
             <ArrowLeft size={16} />
             Retour aux fiches
