@@ -42,14 +42,68 @@ begin
   if pg_catalog.char_length(needle)>100 or needle ~ '[[:cntrl:]]' then raise check_violation; end if;
 
   return query
-    select p.id,p.display_name,p.avatar_url
-    from public.profiles p
-      join qmaps_private.accounts a on a.user_id=p.id
-      join auth.users u on u.id=p.id and u.deleted_at is null
-    where p.id<>viewer
-      and (needle='' or pg_catalog.strpos(pg_catalog.lower(coalesce(p.display_name,'')),pg_catalog.lower(needle))>0)
-    order by pg_catalog.lower(coalesce(p.display_name,'')),p.id
+    select a.user_id,
+      coalesce(
+        nullif(pg_catalog.btrim(p.display_name),''),
+        nullif(pg_catalog.btrim(u.raw_user_meta_data->>'display_name'),''),
+        'Utilisateur'
+      ),
+      nullif(pg_catalog.btrim(p.avatar_url),'')
+    from qmaps_private.accounts a
+      join auth.users u on u.id=a.user_id and u.deleted_at is null
+      left join public.profiles p on p.id=a.user_id
+    where a.user_id<>viewer
+      and pg_catalog.strpos(
+        pg_catalog.lower(coalesce(
+          nullif(pg_catalog.btrim(p.display_name),''),
+          nullif(pg_catalog.btrim(u.raw_user_meta_data->>'display_name'),''),
+          'Utilisateur'
+        )),
+        pg_catalog.lower(needle)
+      )>0
+    order by pg_catalog.lower(coalesce(
+      nullif(pg_catalog.btrim(p.display_name),''),
+      nullif(pg_catalog.btrim(u.raw_user_meta_data->>'display_name'),''),
+      'Utilisateur'
+    )),a.user_id
     limit 25;
+end;
+$function$;
+
+-- Resolve participant names from independent account metadata when a legacy
+-- public.profiles row has not been provisioned for that account yet.
+create function public.qmaps_read_conversation_participants(p_conversation_id uuid)
+returns table(id uuid,display_name text,avatar_url text)
+language plpgsql stable security definer set search_path='' as $function$
+declare viewer uuid:=auth.uid();
+begin
+  if viewer is null or not exists(
+    select 1 from qmaps_private.accounts a
+      join auth.users u on u.id=a.user_id
+    where a.user_id=viewer and u.deleted_at is null
+  ) then raise insufficient_privilege; end if;
+  if not exists(
+    select 1 from public.conversation_participants cp
+    where cp.conversation_id=p_conversation_id and cp.user_id=viewer
+  ) then raise no_data_found; end if;
+  return query
+    select cp.user_id,
+      coalesce(
+        nullif(pg_catalog.btrim(p.display_name),''),
+        nullif(pg_catalog.btrim(u.raw_user_meta_data->>'display_name'),''),
+        'Utilisateur'
+      ),
+      nullif(pg_catalog.btrim(p.avatar_url),'')
+    from public.conversation_participants cp
+      join qmaps_private.accounts a on a.user_id=cp.user_id
+      join auth.users u on u.id=cp.user_id and u.deleted_at is null
+      left join public.profiles p on p.id=cp.user_id
+    where cp.conversation_id=p_conversation_id
+    order by pg_catalog.lower(coalesce(
+      nullif(pg_catalog.btrim(p.display_name),''),
+      nullif(pg_catalog.btrim(u.raw_user_meta_data->>'display_name'),''),
+      'Utilisateur'
+    )),cp.user_id;
 end;
 $function$;
 
@@ -142,11 +196,13 @@ $function$;
 
 revoke all on function public.qmaps_search_message_recipients(text),
   public.qmaps_create_conversation(uuid,uuid),
-  public.qmaps_mark_conversation_read(uuid)
+  public.qmaps_mark_conversation_read(uuid),
+  public.qmaps_read_conversation_participants(uuid)
   from public,anon,qmaps_gateway;
 grant execute on function public.qmaps_search_message_recipients(text),
   public.qmaps_create_conversation(uuid,uuid),
-  public.qmaps_mark_conversation_read(uuid)
+  public.qmaps_mark_conversation_read(uuid),
+  public.qmaps_read_conversation_participants(uuid)
   to authenticated;
 
 commit;
