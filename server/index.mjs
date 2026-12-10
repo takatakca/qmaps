@@ -204,8 +204,9 @@ async function route(req, res) {
   if (browser && !["GET", "HEAD"].includes(method) && !allowedBrowserOrigin(req.headers.origin))
     throw new ApiError(403, "Origine non autorisée");
   if (path === "/v1/health" && method === "GET") {
-    // A reachable database is not ready if ownership operations, receipts
-    // or the private billing operations are missing. Do not expose schema details.
+    // A reachable database is not ready if ownership operations, receipts,
+    // public rating totals or private billing operations are missing.
+    // Do not expose schema details.
     const { rows: [schema] } = await pool.query(`
       WITH dependencies AS (
         SELECT to_regclass('qmaps_private.accounts') AS accounts,
@@ -216,6 +217,7 @@ async function route(req, res) {
         AND has_table_privilege(accounts, 'SELECT')
         AND has_table_privilege(receipt, 'SELECT')
         AND has_table_privilege(receipt, 'INSERT')
+        AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses

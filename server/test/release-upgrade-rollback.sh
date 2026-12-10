@@ -139,7 +139,7 @@ check_ledger "$baseline" "$before"
 [[ $(schema_marker) == f ]] || fail "Baseline already has the candidate schema marker"
 check_api baseline "$old_image_id"
 
-# Prepare only the three exact preexisting fixtures while the baseline runs:
+# Prepare exact preexisting fixtures while the baseline runs:
 # a legacy rejection, an unowned listing with an imported name, and an independent reviewer.
 claim_fixtures=$(cat <<'SQL'
 WITH fixture AS (
@@ -173,6 +173,33 @@ SQL
 )
 [[ $(execute_sql "$claim_fixtures") == 1:1:1 ]] ||
   fail "Expected one legacy claim, one eligible listing and one synthetic reviewer on the disposable baseline"
+
+rating_fixtures=$(cat <<'SQL'
+INSERT INTO public.businesses (id,name,address,city,avg_rating,reviews_count,updated_at) VALUES
+  ('f7630000-0000-4000-8000-000000000001','Notes mixtes avant migration','Recette','Montréal',0,0,'2025-01-01T00:00:00Z'),
+  ('f7630000-0000-4000-8000-000000000002','Avis masqué avant migration','Recette','Montréal',0,0,'2025-01-01T00:00:00Z'),
+  ('f7630000-0000-4000-8000-000000000003','Note importée sans avis local','Recette','Montréal',4.20,19,'2025-01-01T00:00:00Z');
+INSERT INTO auth.users (id) VALUES
+  ('f7630000-0000-4000-8000-000000000010'),('f7630000-0000-4000-8000-000000000011'),
+  ('f7630000-0000-4000-8000-000000000012');
+INSERT INTO public.reviews (business_id,user_id,rating,moderation_status) VALUES
+  ('f7630000-0000-4000-8000-000000000001','f7630000-0000-4000-8000-000000000010',5,'visible'),
+  ('f7630000-0000-4000-8000-000000000001','f7630000-0000-4000-8000-000000000011',1,'hidden'),
+  ('f7630000-0000-4000-8000-000000000002','f7630000-0000-4000-8000-000000000012',2,'needs_review');
+SQL
+)
+execute_sql "$rating_fixtures" >/dev/null
+rating_receipt() {
+  execute_sql "SELECT string_agg(concat_ws(':',avg_rating,reviews_count),';' ORDER BY id)
+    || '/' || count(*) FILTER (WHERE id='f7630000-0000-4000-8000-000000000003'
+       AND updated_at='2025-01-01T00:00:00Z'::timestamptz)
+    || '/' || (SELECT count(*) FROM public.reviews WHERE business_id IN
+      ('f7630000-0000-4000-8000-000000000001','f7630000-0000-4000-8000-000000000002'))
+    FROM public.businesses WHERE id IN
+      ('f7630000-0000-4000-8000-000000000001','f7630000-0000-4000-8000-000000000002','f7630000-0000-4000-8000-000000000003')"
+}
+[[ $(rating_receipt) == '3.00:2;2.00:1;4.20:19/1/3' ]] ||
+  fail "The baseline did not reproduce the historical public review totals"
 
 compose_manifest="$candidate/compose.qmaps.yaml"
 export QMAPS_UPGRADE_API_CONTEXT="$candidate" QMAPS_UPGRADE_API_IMAGE="$new_image"
@@ -226,14 +253,25 @@ check_ledger "$candidate" "$after"
 before_count=$(printf '%s\n' "$before" | wc -l)
 [[ $(printf '%s\n' "$after" | sed -n "1,${before_count}p") == "$before" ]] || fail "An applied migration receipt changed"
 [[ $before != "$after" && $(schema_marker) == t ]] || fail "The upgrade did not apply the expected schema changes"
+corrected_ratings='5.00:1;0.00:0;4.20:19/1/3'
+[[ $(rating_receipt) == "$corrected_ratings" ]] ||
+  fail "The upgrade failed to reconcile preexisting public ratings while preserving review rows and unrelated imported totals"
 run "Confirm migration replay is a no-op" compose run --rm --no-deps qmaps-migrate
 check_database
 [[ $(ledger) == "$after" ]] || fail "Migration replay changed the applied ledger"
+[[ $(rating_receipt) == "$corrected_ratings" ]] || fail "Migration replay changed the reconciled ratings"
 printf '%s\n' 'QMAPS migration 011 and its receipt roll back together, then retry exactly once.'
+printf '%s\n' 'QMAPS retained-volume review totals repaired, with the original reviews and unrelated imported rating preserved.'
 
 run "Start only the candidate API" compose up --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 qmaps-api
 check_database
 check_api candidate "$new_image_id"
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+execute_sql 'ALTER FUNCTION qmaps_private.qmaps_public_review_totals(uuid) RENAME TO qmaps_public_review_totals_qa_only' >/dev/null
+ratings_ready=0
+node "$candidate/server/test/schema-readiness-live.mjs" pending || ratings_ready=$?
+execute_sql 'ALTER FUNCTION qmaps_private.qmaps_public_review_totals_qa_only(uuid) RENAME TO qmaps_public_review_totals' >/dev/null
+[[ $ratings_ready == 0 ]] || fail "The candidate advertised readiness without the public-rating migration"
 node "$candidate/server/test/schema-readiness-live.mjs" ready
 
 # Restore each grant even when the readiness assertion fails. These are
@@ -302,5 +340,6 @@ export SOURCE_COMMIT="$baseline_sha"
 run "Roll back only the API to its retained baseline image" compose up --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 qmaps-api
 check_database
 [[ $(ledger) == "$after" && $(schema_marker) == t ]] || fail "API rollback must not downgrade PostgreSQL"
+[[ $(rating_receipt) == "$corrected_ratings" ]] || fail "API rollback changed corrected public ratings"
 check_api rollback "$old_image_id"
 printf '\n%s\n' 'QMAPS API upgrade, idempotent migration and image-only rollback passed on the same disposable PostgreSQL volume.'

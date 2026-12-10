@@ -15,6 +15,7 @@ import { verifyOwnedPlaceHistory } from "./owned-place-history-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 import { verifyOwnerReviewPaging } from "./owner-reviews-live.mjs";
 import { verifyOwnReviewRead } from "./own-review-live.mjs";
+import { verifyPublicReviewTotals } from "./public-review-totals-live.mjs";
 import { verifyOwnedPostWithdrawal } from "./owned-post-withdrawal-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
@@ -53,6 +54,10 @@ try {
     method: "POST", status: 201, body: { handle: "qa-bill-b-" + suffix, password: randomBytes(24).toString("base64url") },
   });
   const otherBillingOwner = created.BILLING_OWNER;
+  await verifyPublicReviewTotals({ localApi, dbContainer, fixtureSql: (variables, sql) => docker([
+    "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+    ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+  ], sql) });
   const token = created.MERCHANT.token;
   for (const merchant of [created.MERCHANT, otherBillingOwner]) {
     const { version } = await setup("/v1/me/publication-terms", { token: merchant.token });
