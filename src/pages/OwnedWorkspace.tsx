@@ -877,7 +877,8 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       <Link className="underline" to="/compte">Retour au catalogue</Link>
     </div>;
     if (claimHistory && !(placeId in exampleListings) && place.error instanceof QmapsRequestError && place.error.status === 404) {
-      return <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable} />;
+      return <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable}
+        onVerifySession={onVerifySession} />;
     }
     return unavailable;
   }
@@ -913,20 +914,28 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       </section>
     ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession} />;
   }
-  if (photoEntry) return (
-    <section className="space-y-4" aria-labelledby="photo-entry-title">
-      <h2 id="photo-entry-title" className="text-2xl font-bold">Ajouter une photo à cette fiche</h2>
-      {exampleListingTitle(place.data) ? (
-        <p>Aucune photo ne peut être déposée depuis une fiche d’exemple.</p>
-      ) : (
-        <>
-          <p className="font-medium">{place.data.name}</p>
-          <OwnedGallery key={user.id + ":" + placeId} place={placeId} viewer={user.id} />
-        </>
-      )}
-      <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
-    </section>
-  );
+  if (photoEntry) {
+    const listing = place.data;
+    const confirmed = listing && nativePlaceId(listing.id) === placeId &&
+      typeof listing.name === "string" && listing.name.trim();
+    return (
+      <section className="space-y-4" aria-labelledby="photo-entry-title">
+        <h2 id="photo-entry-title" className="text-2xl font-bold">Ajouter une photo à cette fiche</h2>
+        {!confirmed ? <div className="space-y-2">
+          <p role="alert">Impossible de vérifier la fiche pour l’ajout d’une photo.</p>
+          <Button type="button" variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>
+        </div> : exampleListingTitle(listing) ? (
+          <p>Aucune photo ne peut être déposée depuis une fiche d’exemple.</p>
+        ) : (
+          <>
+            <p className="font-medium">{listing.name}</p>
+            <OwnedGallery key={user.id + ":" + placeId} place={placeId} viewer={user.id} />
+          </>
+        )}
+        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+      </section>
+    );
+  }
   return <Marketplace user={user} initialPlace={place.data} reviewEntry={reviewEntry}
     followClaimFor={claimFollowup && place.data?.id === placeId ? placeId : undefined} />;
 }

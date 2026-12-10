@@ -238,6 +238,7 @@ describe("private history of a listing absent from the public directory", () => 
     [200, { status: "none" }], [401, { error: "Connexion requise" }], [403, { error: "Accès refusé" }],
     [404, { error: "Introuvable" }], [503, { error: "Service indisponible" }],
     [409, { error: "Session modifiée", status: "approved" }],
+    [409, { error: "Demande déjà traitée", status: "approved" }],
   ] as const)("keeps the actual public error for private response HTTP %s", async (status, receipt) => {
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);
@@ -252,7 +253,83 @@ describe("private history of a listing absent from the public directory", () => 
     expect(host).not.toHaveTextContent(label);
     if (status === 503) expect(button("Réessayer le suivi")).toBeEnabled();
     else expect(button("Réessayer le suivi")).toBeUndefined();
+    if (status === 401 || (status === 409 && receipt.error === "Session modifiée")) {
+      expect(button("Vérifier ma connexion")).toBeEnabled();
+    } else expect(button("Vérifier ma connexion")).toBeUndefined();
+    expect(host).not.toHaveTextContent("Votre demande a été approuvée");
     noPrivateManagement();
+  });
+
+  it("restores the same exact hidden claim link only after the expired account signs in again", async () => {
+    let current: typeof client | null = client;
+    let reads = 0;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return current ? Response.json(current)
+        : Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (url === detail()) return missing();
+      if (url === claim() && ++reads === 1) {
+        current = null;
+        return Response.json({ error: "Connexion requise" }, { status: 401 });
+      }
+      if (url === api + "accounts/login" && options.method === "POST") {
+        current = client;
+        return Response.json({});
+      }
+      if (url === claim() && current === client) return Response.json({ status: "pending" });
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable"));
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    noPrivateManagement();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", detail(), claim()]);
+
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche."));
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", detail(), claim(), api + "me"]);
+    const form = host.querySelector<HTMLInputElement>("#q-handle")!.form!;
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+    expect(host).toHaveTextContent(label);
+    noPrivateManagement();
+    expect(request.mock.calls.filter(([url]) => url !== detail()).map(([url, options]) => [url, options.method])).toEqual([
+      [api + "me", "GET"], [claim(), "GET"], [api + "me", "GET"],
+      [api + "accounts/login", "POST"], [api + "me", "GET"], [claim(), "GET"],
+    ]);
+  });
+
+  it("drops the prior account’s hidden claim receipt and opens only the newly confirmed account", async () => {
+    let current = client;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(current);
+      if (url === detail()) return missing();
+      if (url === claim()) return current === client ? Response.json({ status: "approved" })
+        : Response.json({ error: "Session modifiée", status: "approved" }, { status: 409 });
+      if (url === claim(observer) && current === observer) return Response.json({ status: "pending" });
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée."));
+    current = observer;
+    await act(async () => {
+      await cache.refetchQueries({ queryKey: ["qmaps-own-unavailable-claim-history", client.id, place], exact: true });
+    });
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable"));
+    expect(host).not.toHaveTextContent("Votre demande a été approuvée");
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    noPrivateManagement();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", detail(), claim(), claim()]);
+
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+    expect(host).not.toHaveTextContent("Votre demande a été approuvée");
+    noPrivateManagement();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      api + "me", detail(), claim(), claim(), api + "me", detail(), claim(observer),
+    ]);
   });
 
   it.each([page(demo), `${page()}&fiche=${demo}`, `${page()}&mode=revendication`])(
