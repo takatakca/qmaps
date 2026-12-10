@@ -14,8 +14,10 @@ vi.mock("@/components/account/OwnedLogin", () => ({
 }));
 vi.mock("@/components/account/OwnedGallery", () => ({ default: () => <div data-gallery /> }));
 vi.mock("@/components/account/OwnedReviews", () => ({
-  default: ({ place, readOnly, owner, viewer }: { place: string; readOnly?: boolean; owner: boolean; viewer: string }) =>
-    <div data-review={place} data-readonly={String(Boolean(readOnly))} data-owner={String(owner)} data-viewer={viewer} />,
+  default: ({ place, readOnly, owner, viewer, ownerPaging }: {
+    place: string; readOnly?: boolean; owner: boolean; viewer: string; ownerPaging?: boolean;
+  }) => <div data-review={place} data-readonly={String(Boolean(readOnly))} data-owner={String(owner)} data-viewer={viewer}
+    data-owner-paging={String(ownerPaging === true)} />,
 }));
 
 const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
@@ -808,10 +810,11 @@ describe("entry to independent merchant review management", () => {
     await vi.waitFor(() => expect(fetchOwned.mock.calls.map(([path]) => path)).toContain(ownedPlacesUrl));
     expect(ownerReview()).toBeNull();
     expect(host).not.toHaveTextContent(ownedPlace.name);
-    await act(async () => finishOwnership(Response.json([secondPlace, ownedPlace])));
+    await act(async () => finishOwnership(Response.json([secondPlace, { ...ownedPlace, owner_review_paging_available: true }])));
 
     await vi.waitFor(() => expect(ownerReview()).toHaveAttribute("data-review", placeId));
     expect(ownerReview()).toHaveAttribute("data-viewer", "qa-owner");
+    expect(ownerReview()).toHaveAttribute("data-owner-paging", "true");
     expect(host.querySelectorAll("[data-review]")).toHaveLength(1);
     expect([...host.querySelectorAll("h1,h2,h3")].some(heading => heading.textContent === "Gérer les avis")).toBe(true);
     expect(host).toHaveTextContent(ownedPlace.name);
@@ -886,6 +889,7 @@ describe("entry to independent merchant review management", () => {
     const previousCalls = fetchOwned.mock.calls.length;
     await act(async () => reviewLinks()[1].click());
     await vi.waitFor(() => expect(ownerReview()).toHaveAttribute("data-review", secondPlace.id));
+    expect(ownerReview()).toHaveAttribute("data-owner-paging", "false");
     expect(address()).toBe(ownedListingReviewManagementUrl(secondPlace.id));
     expect(host).not.toHaveTextContent(ownedPlace.name);
     expect(link(ownedListingManageUrl(secondPlace.id))).toHaveTextContent("Gérer la fiche");

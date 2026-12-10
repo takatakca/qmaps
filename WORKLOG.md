@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-owner-review-pages | 157 tests ciblés, PostgreSQL jetable et Chromium verts | permettre au propriétaire de parcourir les avis plus anciens et de relire la réponse exacte, sans renvoi | confirmer en CI puis vérifier le Web séparément de l’API et conserver le parcours existant si l’API ne signale pas la pagination
+
 2026-12-10 | Codex | codex/qmaps-review-customer-recovery | 150 tests ciblés et Chromium verts | conserver l’avis visible du client dans la liste bornée et bloquer la répétition d’un envoi sans reçu | confirmer les règles de liste et de modération sur PostgreSQL jetable et vérifier le Web sans écriture en production
 
 2026-12-10 | Codex | codex/qmaps-merchant-selected-grant | 107 tests ciblés et Chromium verts | fermer l’éditeur marchand quand une liste de commerces relue confirme la perte de la fiche sélectionnée, garder le brouillon et permettre un retour explicite | vérifier la recette isolée, le Web servi et les refus invités sans écrire en production
