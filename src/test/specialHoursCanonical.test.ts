@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-// @ts-expect-error server-only ESM helper intentionally exercised by the browser test suite.
 import { canonicalSpecialHours } from "../../server/special-hours.mjs";
 
 const closed = { closed: true, blocks: [] };
