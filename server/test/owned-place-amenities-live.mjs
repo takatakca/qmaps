@@ -28,8 +28,9 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
     request(guardedPath, { ...usingOwner, method: "PUT", data: { attributes, expected }, status });
 
   // Provenance d'import semée dans attributes, hors périmètre des commodités.
-  const provenance = { source: "rbq", licence: "CC-BY-4.0", external_id: "RBQ-amenity-1", internal_note: "privé", internal: "private", cohort: "pilot-secret" };
-  await seedAttributes({ qmaps_directory_import: provenance });
+  const provenance = { source: "mtl_food", licence: "CC-BY-4.0", external_id: "13552", cohort: "mtl-2026-11-27-v1", internal_note: "privé", internal: "private" };
+  const privateAttributes = { qmaps_directory_import: provenance, internal_note: "do not publish", internal: { secret: "do not publish" } };
+  await seedAttributes(privateAttributes);
 
   // Lecture propriétaire : commodités vides, projection attendue vide.
   const start = await read();
@@ -53,13 +54,13 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
   assert.equal(detail.attributes.boolean["Wheelchair Accessible"], true);
   // La provenance survit dans le document stocké (preuve autoritative en base).
   assert.deepEqual(detail.attributes.qmaps_directory_import, {
-    source: "rbq", licence: "CC-BY-4.0", external_id: "RBQ-amenity-1",
-  }, "Only public source-credit fields may be projected.");
+    source: "mtl_food", licence: "CC-BY-4.0", external_id: "13552", cohort: "mtl-2026-11-27-v1",
+  }, "Only the validated public source-credit fields and reviewed municipal cohort may be projected.");
   assert.equal(detail.attributes.qmaps_directory_import.internal_note, undefined);
   assert.equal(detail.attributes.qmaps_directory_import.internal, undefined);
-  assert.equal(detail.attributes.qmaps_directory_import.cohort, undefined);
   assert.equal(detail.attributes.internal, undefined);
   assert.equal(detail.attributes.internal_note, undefined);
+  assert.deepEqual(await readAttributes(), privateAttributes, "All internal metadata remains intact in PostgreSQL.");
 
   // Nettoyage des clés/valeurs hors schéma : une case inconnue et une valeur de
   // choix invalide sont ignorées, pas une erreur.
