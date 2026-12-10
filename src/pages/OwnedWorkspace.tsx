@@ -6,6 +6,7 @@ import {
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
 import { ClaimQueue, OwnedClaim, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
+import OwnedTransferQueue from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
@@ -101,6 +102,7 @@ function Console({ userId, onVerifySession }: {
           accounts: number;
           media: number;
           database: string;
+          owner_transfers_available?: boolean;
         }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
       } catch (error) {
         // A background refresh is not a verification of the browser account.
@@ -178,6 +180,7 @@ function Console({ userId, onVerifySession }: {
       </section>
       <ClosureQueue userId={userId} onVerifySession={onVerifySession} />
       <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession} />
+      {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession} />}
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
         <DashboardVersion userId={userId} component="web" />
         <DashboardVersion userId={userId} component="api" />

@@ -65,6 +65,17 @@ const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject))?)?$",
   "i",
 );
+const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
+const ownerTransferReady = `
+  to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_pending_owner_transfers()'),
+      ('public.qmaps_read_owner_transfer_decision(uuid)'),
+      ('public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
 const moderationRoute = new RegExp(
   "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove|preview))?$",
   "i",
@@ -145,6 +156,18 @@ function ownedPostContentFields(data) {
   // New content follows the publishing limits. The revision stays raw.
   return [field(data, "title", 100), field(data, "body", 2000), expected.title, expected.body];
 }
+function ownerTransferDecision(data) {
+  const { confirmed, note, expected } = data;
+  if (Object.keys(data).length !== 3 || confirmed !== true ||
+    !expected || typeof expected !== "object" || Array.isArray(expected) || Object.keys(expected).length !== 3 ||
+    ![expected.placeId, expected.currentOwnerId, expected.requestedOwnerId]
+      .every(value => typeof value === "string" && value.length === 36 && uuidValue.test(value)) ||
+    (note !== null && (typeof note !== "string" || !note.isWellFormed() || note.includes("\u0000") ||
+      codePointLength(note.trim()) > 500))) {
+    throw new ApiError(400, "Confirmez cette demande et les parties au transfert.");
+  }
+  return [expected.placeId, expected.currentOwnerId, expected.requestedOwnerId, note?.trim() || null];
+}
 function first(result) {
   if (!result.rowCount) throw new ApiError(404, "Introuvable");
   return result.rows[0];
@@ -196,8 +219,9 @@ async function route(req, res) {
   const photoPreview = photoOperation === "preview";
   const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
   const ownerPostContent = ownerPostContentRoute.exec(path);
+  const ownerTransfer = ownerTransferRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
-  if (photoPreview || ownerPost || ownerPostContent || ownReview) res.setHeader("Cache-Control", "private, no-store");
+  if (photoPreview || ownerPost || ownerPostContent || ownerTransfer || ownReview) res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
     return reply(res, release.sha === null ? 503 : 200, release);
   const cookieName = "__Host-qmaps_session";
@@ -238,6 +262,7 @@ async function route(req, res) {
         AND has_table_privilege(receipt, 'SELECT')
         AND has_table_privilege(receipt, 'INSERT')
         AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
+        AND (${ownerTransferReady})
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
@@ -315,6 +340,37 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  if (ownerTransfer) {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de gestion invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const [, target, rawDecision] = ownerTransfer;
+    const decision = rawDecision?.toLowerCase();
+    if (target && (target.length !== 36 || !uuidValue.test(target)))
+      throw new ApiError(404, "Demande introuvable");
+    if (method === "GET" && !decision) {
+      const result = await scoped(viewer, db => target
+        ? db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target])
+        : db.query("SELECT * FROM public.qmaps_pending_owner_transfers()"), { readOnly: true });
+      return reply(res, 200, target ? first(result) : result.rows);
+    }
+    if (method === "POST" && target && ["approve", "reject"].includes(decision)) {
+      const [place, previousOwner, successor, note] = ownerTransferDecision(await body(req));
+      try {
+        const result = await scoped(viewer, db => db.query(
+          "SELECT * FROM public.qmaps_decide_standalone_owner_transfer($1,$2,$3,$4,$5,$6)",
+          [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note],
+        ));
+        return reply(res, 200, first(result));
+      } catch (error) {
+        if (error?.code === "P4090") throw new ApiError(409, "La demande ou le propriétaire a changé.");
+        throw error;
+      }
+    }
+    throw new ApiError(404, "Introuvable");
+  }
   if (ownReview) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
@@ -678,7 +734,10 @@ async function route(req, res) {
       throw new ApiError(404, "Introuvable");
     }
     const stats = await pool.query(
-      "SELECT (SELECT count(*)::int FROM public.businesses WHERE is_active) AS places, (SELECT count(*)::int FROM qmaps_private.accounts) AS accounts, (SELECT count(*)::int FROM qmaps_private.media) AS media",
+      `SELECT (SELECT count(*)::int FROM public.businesses WHERE is_active) AS places,
+        (SELECT count(*)::int FROM qmaps_private.accounts) AS accounts,
+        (SELECT count(*)::int FROM qmaps_private.media) AS media,
+        (${ownerTransferReady}) AS owner_transfers_available`,
     );
     return reply(res, 200, {
       ...stats.rows[0],

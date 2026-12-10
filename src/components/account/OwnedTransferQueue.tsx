@@ -1,0 +1,217 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedListingUrl } from "@/lib/ownedRoutes";
+
+const route = "console/owner-transfers";
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const isId = (value: unknown): value is string => typeof value === "string" && value.length === 36 && uuid.test(value);
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const validTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
+const publicFailure = "Impossible de vérifier la file des transferts.";
+const awaitingReceipt = "Le reçu du transfert reste à vérifier. Aucune décision n’est renvoyée.";
+
+type Identity = { id: string; placeId: string; currentOwnerId: string; requestedOwnerId: string };
+type Transfer = Identity & { placeName: string; reason: string | null; createdAt: string; approvalAvailable: boolean };
+type Decision = "approve" | "reject";
+type Attempt = { transfer: Transfer; decision: Decision; note: string | null };
+type Check = "confirmed" | "other" | "unconfirmed";
+const sameParties = (a: Identity, b: Identity) => a.id === b.id && a.placeId === b.placeId &&
+  a.currentOwnerId === b.currentOwnerId && a.requestedOwnerId === b.requestedOwnerId;
+
+function queue(value: unknown): Transfer[] {
+  if (!Array.isArray(value) || value.some(row => !isRecord(row) || !isId(row.id) || !isId(row.placeId) ||
+      !isId(row.currentOwnerId) || !isId(row.requestedOwnerId) || row.currentOwnerId === row.requestedOwnerId ||
+      typeof row.placeName !== "string" || !row.placeName.trim() || !validTime(row.createdAt) ||
+      typeof row.approvalAvailable !== "boolean" || (row.reason !== null && typeof row.reason !== "string")) ||
+      new Set(value.map(row => row.id)).size !== value.length) throw new Error(publicFailure);
+  return value as Transfer[];
+}
+
+function check(value: unknown, attempt: Attempt): Check {
+  const { transfer, decision, note } = attempt;
+  if (!isRecord(value) || value.id !== transfer.id || value.placeId !== transfer.placeId ||
+      value.currentOwnerId !== transfer.currentOwnerId || value.requestedOwnerId !== transfer.requestedOwnerId ||
+      !validTime(value.decidedAt) || typeof value.decidedByViewer !== "boolean" ||
+      typeof value.attributionConfirmed !== "boolean" || (value.note !== null && typeof value.note !== "string") ||
+      (value.status !== "approved" && value.status !== "rejected")) return "unconfirmed";
+  return value.status === (decision === "approve" ? "approved" : "rejected") && value.decidedByViewer && value.note === note &&
+    (decision === "reject" || value.attributionConfirmed) ? "confirmed" : "other";
+}
+
+async function withTimeout<T>(signal: AbortSignal, fetchResult: (signal: AbortSignal) => Promise<T>) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  if (signal.aborted) abort();
+  const timer = setTimeout(abort, 8_000);
+  try {
+    const value = await fetchResult(controller.signal);
+    if (controller.signal.aborted) throw new Error("Le délai de réponse est dépassé.");
+    return value;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+export default function OwnedTransferQueue({ userId, onVerifySession }: {
+  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
+}) {
+  return <ScopedTransferQueue key={userId} userId={userId} onVerifySession={onVerifySession} />;
+}
+
+function ScopedTransferQueue({ userId, onVerifySession }: {
+  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
+}) {
+  const scope = "?" + new URLSearchParams({ account: userId });
+  const [review, setReview] = useState<Transfer | null>(null);
+  const [decision, setDecision] = useState<Decision | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [note, setNote] = useState("");
+  const [pending, setPending] = useState<Attempt | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
+
+  function closeReview() { setReview(null); setDecision(null); setConfirmed(false); setNote(""); }
+  const access = useModerationQueue({
+    userId, name: "owner-transfers", readFailureMessage: publicFailure, onVerifySession,
+    onRefused: () => { closeReview(); setStatus(""); setError(""); },
+    read: signal => withTimeout(signal, async bounded => queue(await ownedApi<unknown>(route + scope, "GET", undefined, bounded))),
+  });
+  const { query } = access;
+  const locked = busy || access.refusal !== null || query.isFetching || query.isError;
+  const selected = review && query.data?.find(row => sameParties(row, review));
+  const noteValid = note.length <= 500 && !/\p{Cc}/u.test(note);
+
+  async function run(task: (signal: AbortSignal) => Promise<void>) {
+    if (running.current || access.refusal) return;
+    const controller = new AbortController();
+    running.current = controller;
+    setBusy(true);
+    try { await task(controller.signal); }
+    finally {
+      running.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  async function finish(result: Check, attempt: Attempt, signal: AbortSignal) {
+    if (signal.aborted || result === "unconfirmed") return;
+    setPending(null);
+    closeReview();
+    if (result === "confirmed") {
+      setStatus(attempt.decision === "approve" ? "Transfert approuvé et attribution confirmée." : "Refus du transfert confirmé.");
+    } else setError("Le reçu ne confirme pas cette décision pour votre session. Vérifiez l’attribution actuelle séparément.");
+    await query.refetch();
+  }
+
+  async function verify(attempt: Attempt, signal: AbortSignal) {
+    try {
+      const receipt = await withTimeout(signal, bounded =>
+        ownedApi<unknown>(`${route}/${attempt.transfer.id}${scope}`, "GET", undefined, bounded));
+      if (!signal.aborted) await finish(check(receipt, attempt), attempt, signal);
+    } catch (failure) {
+      if (!signal.aborted && isModerationAccessRefusal(failure)) access.refuse(failure);
+    }
+  }
+
+  function decide() {
+    if (locked || pending || !review || !selected || !decision || !confirmed || !noteValid ||
+        (decision === "approve" && !selected.approvalAvailable)) return;
+    const attempt: Attempt = { transfer: review, decision, note: note.trim() || null };
+    void run(async signal => {
+      setStatus("");
+      setError("");
+      closeReview();
+      setPending(attempt);
+      try {
+        const receipt = await withTimeout(signal, bounded => ownedApi<unknown>(
+          `${route}/${attempt.transfer.id}/${attempt.decision}${scope}`, "POST", {
+            confirmed: true, note: attempt.note,
+            expected: { placeId: review.placeId, currentOwnerId: review.currentOwnerId, requestedOwnerId: review.requestedOwnerId },
+          }, bounded));
+        if (signal.aborted) return;
+        const result = check(receipt, attempt);
+        if (result !== "unconfirmed") { await finish(result, attempt, signal); return; }
+      } catch (failure) {
+        if (signal.aborted) return;
+        if (isModerationAccessRefusal(failure)) { setPending(null); access.refuse(failure); return; }
+        if (failure instanceof QmapsRequestError && [400, 404, 422].includes(failure.status)) {
+          setPending(null);
+          setError(failure.message);
+          await query.refetch();
+          return;
+        }
+        // A competing decision, timeout or malformed response cannot be used
+        // to infer who decided the exact transfer. Only its receipt can.
+      }
+      await verify(attempt, signal);
+    });
+  }
+
+  return <section className="space-y-3" aria-labelledby="qmaps-owner-transfers-title">
+    <h3 id="qmaps-owner-transfers-title" className="text-xl font-semibold">Transferts de gestion des fiches</h3>
+    {access.refusal ? <div className="space-y-2">
+      <p role="alert">{access.recoveryError || access.refusal.message}</p>
+      <Button type="button" variant="outline" disabled={busy || access.verifying}
+        aria-label="Vérifier ma connexion pour les transferts de gestion" onClick={() => void access.verifyAccess()}>
+        Vérifier ma connexion
+      </Button>
+    </div> : <>
+      {status && <p role="status">{status}</p>}
+      {error && <p role="alert">{error}</p>}
+      {pending && <div className="space-y-2">
+        <p role={busy ? "status" : "alert"}>{awaitingReceipt}</p>
+        <Button type="button" variant="outline" disabled={busy || query.isFetching}
+          onClick={() => void run(signal => verify(pending, signal))}>Relire le reçu du transfert</Button>
+      </div>}
+      {query.isPending ? <p role="status">Chargement des transferts…</p> : query.isError ? <div className="space-y-2">
+        <p role="alert">{publicFailure}</p>
+        <Button type="button" variant="outline" disabled={busy || query.isFetching} onClick={() => void query.refetch()}>
+          Réessayer de charger les transferts
+        </Button>
+      </div> : !query.data?.length ? <p>Aucun transfert en attente.</p> : <ul className="space-y-2">
+        {query.data.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
+          <Link className="font-semibold underline" to={ownedListingUrl(row.placeId)}>{row.placeName}</Link>
+          <p>Demande reçue le <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
+          {!selected || selected.id !== row.id ? <Button type="button" variant="outline" disabled={locked || !!pending}
+            onClick={() => { closeReview(); setStatus(""); setError(""); setReview(row); }}>Examiner le transfert</Button> : <>
+            <dl className="break-all text-sm">
+              <dt>Compte actuellement responsable</dt><dd>{selected.currentOwnerId}</dd>
+              <dt>Compte proposé</dt><dd>{selected.requestedOwnerId}</dd>
+            </dl>
+            {selected.reason && <p className="whitespace-pre-wrap break-words">{selected.reason}</p>}
+            {!selected.approvalAvailable && <p>Le transfert ne peut pas être approuvé dans l’état actuel.</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" aria-pressed={decision === "approve"} disabled={locked || !selected.approvalAvailable}
+                onClick={() => { setDecision("approve"); setConfirmed(false); }}>Approuver le transfert</Button>
+              <Button type="button" variant="outline" aria-pressed={decision === "reject"} disabled={locked}
+                onClick={() => { setDecision("reject"); setConfirmed(false); }}>Refuser le transfert</Button>
+            </div>
+            {decision && <div className="space-y-2">
+              <label className="block text-sm">Note interne facultative
+                <Textarea value={note} maxLength={500} disabled={locked} onChange={event => setNote(event.target.value)} />
+              </label>
+              {!noteValid && <p role="alert">La note doit être sur une seule ligne et compter au plus 500 caractères.</p>}
+              <label className="flex items-start gap-2">
+                <input type="checkbox" checked={confirmed} disabled={locked || (decision === "approve" && !selected.approvalAvailable)}
+                  onChange={event => setConfirmed(event.target.checked)} />
+                {decision === "approve" ? "J’ai vérifié que le compte proposé peut reprendre la gestion de cette fiche." : "Je confirme que cette demande doit être refusée."}
+              </label>
+              <Button type="button" disabled={locked || !!pending || !confirmed || !noteValid || (decision === "approve" && !selected.approvalAvailable)}
+                onClick={decide}>{decision === "approve" ? "Confirmer le transfert" : "Confirmer le refus du transfert"}</Button>
+            </div>}
+            <Button type="button" variant="ghost" disabled={busy} onClick={closeReview}>Annuler l’examen</Button>
+          </>}
+        </li>)}
+      </ul>}
+    </>}
+  </section>;
+}

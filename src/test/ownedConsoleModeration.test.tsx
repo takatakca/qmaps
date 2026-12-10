@@ -38,11 +38,11 @@ afterEach(() => {
 
 async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof photo)[] = [], fixture?: {
   read?: (url: string, options?: RequestInit) => Response | Promise<Response> | undefined;
-  write?: (url: string) => Response;
+  write?: (url: string, options?: RequestInit) => Response | Promise<Response>;
   sibling?: React.ReactNode;
 }) {
   const request = vi.fn(async (url: string, options?: RequestInit) => {
-    if (options?.method === "POST" && fixture?.write) return fixture.write(url);
+    if (options?.method === "POST" && fixture?.write) return fixture.write(url, options);
     expect(options?.method ?? "GET").toBe("GET");
     const response = fixture?.read?.(url, options);
     if (response) return response;
@@ -88,6 +88,8 @@ describe("owned console moderation navigation", () => {
     expect(reads()).toEqual(expect.arrayContaining([api + listingQueue, api + photoQueue]));
     await vi.waitFor(() => expect(reads()).toContain(api + "console/claims?account=" + owner.id));
     expect(host).not.toHaveTextContent("Demandes de gestion des fiches");
+    expect(reads().some(path => path.includes("console/owner-transfers"))).toBe(false);
+    expect(host).not.toHaveTextContent("Transferts de gestion des fiches");
   });
 
   it("does not request the console or report queues for a non-admin account", async () => {
@@ -117,6 +119,93 @@ describe("owned console moderation navigation", () => {
     await vi.waitFor(() => expect(getButton(), label).toBeEnabled());
     await act(async () => getButton()!.click());
   }
+
+  const transferPath = api + "console/owner-transfers";
+  const transferAccount = "?account=" + owner.id;
+  const transfer = { id: "d962bb74-d5d0-4d10-bfe3-cc48d86c7782", placeId: "e962bb74-d5d0-4d10-bfe3-cc48d86c7782",
+    currentOwnerId: "a962bb74-d5d0-4d10-bfe3-cc48d86c7782", requestedOwnerId: "c962bb74-d5d0-4d10-bfe3-cc48d86c7782",
+    placeName: "Commerce à transmettre", reason: "Vérification préalable", createdAt: "2026-11-28T14:00:00Z", approvalAvailable: true };
+  const queueTransfer = transferPath + transferAccount;
+  const exactTransfer = transferPath + "/" + transfer.id + transferAccount;
+  const transferPanel = () => panelFor("Transferts de gestion des fiches");
+  const transferButton = (label: string) => () => byLabel(label, transferPanel() ?? null);
+  const transferFlag = { ...counts, owner_transfers_available: true };
+
+  it.each(["direct", "lost", "different target"])("checks an exact transfer receipt without replay (%s)", async mode => {
+    let settled = false;
+    const receipt = { id: transfer.id, placeId: transfer.placeId, currentOwnerId: transfer.currentOwnerId,
+      requestedOwnerId: transfer.requestedOwnerId, status: "approved", decidedByViewer: true,
+      decidedAt: "2026-11-28T15:00:00Z", note: null, attributionConfirmed: true };
+    const reads = await openConsole(owner.roles, 200, [], {
+      read: url => {
+        if (url === overviewUrl) return Response.json(transferFlag);
+        if (url === queueTransfer) return Response.json(settled ? [] : [transfer]);
+        if (url === exactTransfer) return Response.json(mode === "different target" ? { ...receipt, placeId: receipt.requestedOwnerId } : receipt);
+      },
+      write: (url, options) => {
+        expect(url).toBe(transferPath + "/" + transfer.id + "/approve" + transferAccount);
+        expect(JSON.parse(String(options?.body))).toEqual({ confirmed: true, note: null, expected: {
+          placeId: transfer.placeId, currentOwnerId: transfer.currentOwnerId, requestedOwnerId: transfer.requestedOwnerId,
+        } });
+        settled = true;
+        return mode === "direct" ? Response.json(receipt) : Response.json({ error: "Réponse perdue" }, { status: 408 });
+      },
+    });
+    await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(transfer.placeName));
+    expect(transferPanel()).not.toHaveTextContent(transfer.requestedOwnerId);
+    await clickButton(transferButton("Examiner le transfert"));
+    expect(transferPanel()).toHaveTextContent(transfer.requestedOwnerId);
+    await clickButton(transferButton("Approuver le transfert"));
+    expect(transferButton("Confirmer le transfert")()).toBeDisabled();
+    const consent = transferPanel()!.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    await act(async () => consent!.click());
+    await clickButton(transferButton("Confirmer le transfert"));
+    if (mode === "different target") {
+      await vi.waitFor(() => expect(transferButton("Relire le reçu du transfert")()).toBeEnabled());
+      expect(transferPanel()).not.toHaveTextContent("Transfert approuvé et attribution confirmée.");
+    } else await vi.waitFor(() => expect(transferPanel()).toHaveTextContent("Transfert approuvé et attribution confirmée."));
+    expect(settled).toBe(true);
+    expect(reads().filter(url => url === exactTransfer)).toHaveLength(mode === "direct" ? 0 : 1);
+    expect(reads().filter(url => url.includes("/approve?"))).toHaveLength(1);
+  });
+
+  it("does not arm approvals on a request whose old ownership is no longer valid", async () => {
+    await openConsole(owner.roles, 200, [], { read: url => url === overviewUrl ? Response.json(transferFlag) :
+      url === queueTransfer ? Response.json([{ ...transfer, approvalAvailable: false }]) : undefined });
+    await clickButton(transferButton("Examiner le transfert"));
+    expect(transferButton("Approuver le transfert")()).toBeDisabled();
+    expect(transferPanel()).toHaveTextContent("Le transfert ne peut pas être approuvé dans l’état actuel.");
+  });
+
+  it("hides refused transfer parties and needs the same admin plus a fresh queue before reopening", async () => {
+    let identityReads = 0, writes = 0;
+    let resolveQueue!: (response: Response) => void;
+    const delayedQueue = new Promise<Response>(resolve => { resolveQueue = resolve; });
+    const reads = await openConsole(owner.roles, 200, [], {
+      read: url => {
+        if (url === api + "me") { identityReads++; return Response.json(owner); }
+        if (url === overviewUrl) return Response.json(transferFlag);
+        if (url === queueTransfer) return identityReads > 1 ? delayedQueue : Response.json([transfer]);
+      },
+      write: () => { writes++; return Response.json({ error: "Session modifiée" }, { status: 409 }); },
+    });
+    await clickButton(transferButton("Examiner le transfert"));
+    await clickButton(transferButton("Refuser le transfert"));
+    await act(async () => transferPanel()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await clickButton(transferButton("Confirmer le refus du transfert"));
+    await vi.waitFor(() => expect(transferPanel()).toHaveTextContent("Session modifiée"));
+    expect(transferPanel()).not.toHaveTextContent(transfer.requestedOwnerId);
+    expect(transferPanel()).not.toHaveTextContent(transfer.placeName);
+    await clickButton(transferButton("Vérifier ma connexion"));
+    await vi.waitFor(() => expect(reads().filter(url => url === queueTransfer)).toHaveLength(2));
+    expect(transferPanel()).not.toHaveTextContent(transfer.placeName);
+    await act(async () => resolveQueue(Response.json([transfer])));
+    await clickButton(transferButton("Examiner le transfert"));
+    expect(transferPanel()).toHaveTextContent(transfer.placeName);
+    expect(transferButton("Confirmer le refus du transfert")()).toBeUndefined();
+    expect(writes).toBe(1);
+    expect(reads()).not.toContain(exactTransfer);
+  });
 
   it.each(reportQueues)("recovers the exact $kind queue after a decision refusal without replaying it", async fixture => {
     const queue = api + fixture.queue;

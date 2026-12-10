@@ -12,7 +12,7 @@ export function useModerationQueue<T>({ userId, name, read, onVerifySession, onR
   readFailureMessage = "Impossible de vérifier la file de modération.",
 }: {
   userId: string;
-  name: "photo-reports" | "listing-reports" | "closures" | "claims";
+  name: "photo-reports" | "listing-reports" | "closures" | "claims" | "owner-transfers";
   read: (signal: AbortSignal) => Promise<T>;
   onVerifySession?: (signal: AbortSignal) => Promise<boolean>;
   onRefused: () => void;
