@@ -63,7 +63,7 @@ beforeEach(() => {
     expect(options.method ?? "GET").toBe("GET");
     expect(options.credentials).toBe("same-origin");
     expect(options.cache).toBe("no-store");
-    expect(options.headers).toBeUndefined();
+    expect(options.headers).toEqual({});
     const account = url.searchParams.get("account");
     expect(account).toBeTruthy();
     if (fake.failed) return Response.json({ error: "Lecture indisponible" }, { status: 503 });
