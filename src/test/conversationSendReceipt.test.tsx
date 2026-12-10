@@ -97,6 +97,7 @@ beforeEach(() => {
     }
     throw new Error("Requête API inattendue: " + options.method + " " + path);
   });
+  vi.stubGlobal("fetch", fake.fetch);
 });
 
 afterEach(async () => {
