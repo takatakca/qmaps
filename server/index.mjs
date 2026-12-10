@@ -25,6 +25,7 @@ import { parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProje
 import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
 import { canonicalSpecialHours } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
+import { storefrontActionUpdate } from "./storefront-action.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
@@ -56,6 +57,15 @@ const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$"
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
+const ownerStorefrontActionRoute = /^\/v1\/places\/([^/]+)\/storefront-action$/i;
+const ownerStorefrontActionReady = `
+  NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.qmaps_read_owned_storefront_action(uuid)'),
+      ('public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/receipt$", "i");
 const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
@@ -267,13 +277,14 @@ async function route(req, res) {
   const photoPreview = photoOperation === "preview";
   const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
   const ownerPostContent = ownerPostContentRoute.exec(path);
+  const ownerStorefrontAction = ownerStorefrontActionRoute.exec(path);
   const ownerTransfer = ownerTransferRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
   const placeClaim = placeClaimRoute.exec(path);
   const claimSubmission = method === "GET" && placeClaimSubmissionRoute.exec(path);
   const consoleClaim = consoleClaimRoute.exec(path);
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
-  if (photoPreview || ownerPost || ownerPostContent || ownerTransfer || ownReview ||
+  if (photoPreview || ownerPost || ownerPostContent || ownerStorefrontAction || ownerTransfer || ownReview ||
       (method === "GET" && placeClaim) || claimSubmission || consoleClaim || claimDecisionHistory)
     res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
@@ -316,6 +327,7 @@ async function route(req, res) {
         AND has_table_privilege(receipt, 'SELECT')
         AND has_table_privilege(receipt, 'INSERT')
         AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
+        AND (${ownerStorefrontActionReady})
         AND (${ownerTransferReady})
         AND (${ownerTransferInitiationReady})
         AND (${claimRejectionReady})
@@ -397,6 +409,37 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const id = await userFor(pool, authorization);
+  if (ownerStorefrontAction && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de gestion invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const place = ownerStorefrontAction[1];
+    if (place.length !== 36 || !uuidValue.test(place)) throw new ApiError(404, "Introuvable");
+    const readAction = () => scoped(viewer, db =>
+      db.query("SELECT * FROM public.qmaps_read_owned_storefront_action($1)", [place]), { readOnly: true });
+    if (method === "GET") return reply(res, 200, first(await readAction()));
+    const change = storefrontActionUpdate(await body(req, 65536));
+    if (change.published) {
+      try {
+        await requirePublishingTerms(viewer);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 403) first(await readAction());
+        throw error;
+      }
+    }
+    try {
+      const result = await scoped(viewer, db => db.query(
+        "SELECT * FROM public.qmaps_set_owned_storefront_action($1,$2,$3,$4,$5,$6)",
+        [place, change.expected, change.title, change.body, change.linkUrl, change.published],
+      ));
+      return reply(res, 200, first(result));
+    } catch (error) {
+      if (error?.code === "P4090") throw new ApiError(409, "Le bouton d’action a changé depuis sa lecture");
+      throw error;
+    }
+  }
   if (ownerTransfer) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
@@ -956,8 +999,10 @@ async function route(req, res) {
           db.query(
             `SELECT id,name,city,true AS waitlist_queue_available,true AS waitlist_settings_available,
                 is_active AS owner_review_paging_available, is_active AS owner_post_withdrawal_available,
-                is_active AS owner_post_edit_available
-              FROM public.businesses WHERE owner_user_id=$1 ORDER BY name`,
+                is_active AS owner_post_edit_available,
+                (is_active AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
+                  AND (${ownerStorefrontActionReady})) AS owner_storefront_action_available
+              FROM public.businesses b WHERE owner_user_id=$1 ORDER BY name`,
             [id],
           ),
         )

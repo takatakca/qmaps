@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-owner-storefront-action | 144 tests Web ciblés, PostgreSQL jetable et Chromium verts | gérer le bouton d’action de la Vitrine indépendante avec brouillon, publication explicite et relecture du bouton exact | confirmer en CI puis vérifier séparément le Web servi et l’API avec la migration 040
+
 2026-12-10 | Codex | codex/qmaps-owner-gallery-cover-receipt | 2 448 tests Web et Chromium isolé verts | relire la couverture actuelle de la même galerie après une réponse incertaine sans renvoyer la sélection | vérifier le compte, la relecture de la première page et le Web servi sans écrire en production
 
 2026-12-10 | Codex | codex/qmaps-admin-claim-decision-history | 171 tests Web ciblés, PostgreSQL jetable et Chromium verts | retrouver dans la console les décisions de revendication du même administrateur et relire le reçu exact sans écrire | confirmer en CI puis vérifier séparément le Web servi et la capacité de l’API avec la migration 039
