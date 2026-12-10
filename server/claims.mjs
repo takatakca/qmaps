@@ -34,23 +34,29 @@ export function claimReceiptRequestId(params) {
 }
 
 async function claimStatus(result, expected) {
-  const { rows: [{ status, rejection_code: rejectionCode }] } = await result;
+  const { rows: [{ status, rejection_code: rejectionCode, withdrawn }] } = await result;
   if (status === "not_found") throw new ApiError(404, "Fiche ou demande introuvable");
   if (status === "conflict") throw new ApiError(409, "La demande n’est plus disponible");
   if (!expected.includes(status)) throw new Error("Unexpected QMAPS claim status");
   if (status === "superseded") return { status: "rejected", reason: "superseded" };
+  if (status === "rejected" && withdrawn === true) return { status, reason: "withdrawn" };
   if (status === "rejected" && rejectionCodes.has(rejectionCode)) return { status, rejectionCode };
   return { status };
 }
 
-export async function readClaim(db, placeId, includeRejectionCode = false) {
+export async function readClaim(db, placeId, includeRejectionCode = false, includeWithdrawal = false) {
   const result = await db.query(
     `SELECT public.qmaps_place_claim_state($1) AS status,
       CASE WHEN $2 THEN public.qmaps_applicant_claim_rejection_code($1,NULL) END AS rejection_code,
-      EXISTS (SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=auth.uid()) AS management_available`,
+      EXISTS (SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=auth.uid()) AS management_available` +
+    (includeWithdrawal ? `, context."claimId" AS claim_id,context.withdrawn
+      FROM (VALUES (true)) snapshot(present)
+      LEFT JOIN public.qmaps_applicant_claim_withdrawal_context($1,NULL) context ON true` : ""),
     [placeId, includeRejectionCode],
   );
   const claim = await claimStatus(result, ["none", "pending", "approved", "rejected", "superseded"]);
+  if (claim.status === "pending" && typeof result.rows[0].claim_id === "string")
+    return { ...claim, claimId: result.rows[0].claim_id };
   return claim.status === "approved" ? { ...claim, managementAvailable: result.rows[0].management_available === true } : claim;
 }
 
@@ -62,15 +68,28 @@ export async function submitClaim(db, placeId, input, requestId) {
   return { ...receipt, requestId };
 }
 
-export async function readClaimSubmission(db, placeId, requestId) {
+export async function readClaimSubmission(db, placeId, requestId, includeWithdrawal = false) {
   const result = await db.query(
     `SELECT public.qmaps_read_place_claim_submission($1,$2) AS status,
-      public.qmaps_applicant_claim_rejection_code($1,$2) AS rejection_code`,
+      public.qmaps_applicant_claim_rejection_code($1,$2) AS rejection_code` +
+    (includeWithdrawal ? `, context.withdrawn FROM (VALUES (true)) snapshot(present)
+      LEFT JOIN public.qmaps_applicant_claim_withdrawal_context($1,$2) context ON true` : ""),
     [placeId, requestId],
   );
   if (result.rows[0]?.status === null) throw new ApiError(404, "Demande introuvable");
   const receipt = await claimStatus(result, ["pending", "approved", "rejected", "superseded"]);
   return { ...receipt, requestId };
+}
+
+export async function claimWithdrawal(db, { account, placeId, claimId }, write = false) {
+  const { rows: [{ status }] } = await db.query(write
+    ? "SELECT public.qmaps_withdraw_place_claim($1,$2,true) AS status"
+    : "SELECT public.qmaps_read_place_claim_withdrawal($1,$2) AS status", [placeId, claimId]);
+  if (status === null || status === "not_found") throw new ApiError(404, "Demande introuvable");
+  if (status === "conflict") throw new ApiError(409, "La demande n’est plus en attente");
+  if (!(write ? ["withdrawn"] : ["pending", "approved", "rejected", "superseded", "withdrawn"]).includes(status))
+    throw new Error("Unexpected QMAPS claim withdrawal status");
+  return { account, placeId, claimId, status };
 }
 
 export async function claimQueue(db) {
