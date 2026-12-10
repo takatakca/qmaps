@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Eye, Phone, Globe, MapPin, MessageSquare, Bookmark, Image as ImageIcon, Briefcase, Send, CheckCircle2, Circle, ChevronRight, Sparkles, type LucideIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -36,6 +36,10 @@ type ChecklistItem = {
 
 const MerchantAnalytics = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const requestedListings = searchParams.getAll("fiche");
+  const hasExactListing = requestedListings.length > 0;
+  const exactListingId = requestedListings.length === 1 && requestedListings[0] ? requestedListings[0] : null;
   const { user, loading: authLoading } = useAuth();
   const accountId = authLoading ? null : user?.id ?? null;
   const [days, setDays] = useState<7 | 30>(7);
@@ -58,7 +62,9 @@ const MerchantAnalytics = () => {
     },
   });
   const business = accountId && user && ownership.isSuccess
-    ? chooseMerchantBusiness(ownership.data, getSavedMerchantBusinessId(user.id))
+    ? hasExactListing
+      ? ownership.data.find(row => row.id === exactListingId) ?? null
+      : chooseMerchantBusiness(ownership.data, getSavedMerchantBusinessId(user.id))
     : null;
   const { events, totals, partial, loading, error, refresh } = useMerchantAnalytics(accountId, business?.id ?? null, days);
 
@@ -186,8 +192,14 @@ const MerchantAnalytics = () => {
           </Card>
         ) : !business ? (
           <Card className="p-6 text-center space-y-3">
-            <p className="text-muted-foreground">Aucune entreprise associée à votre compte.</p>
-            <Button onClick={() => navigate("/merchant/onboarding")}>Réclamer ma fiche</Button>
+            {hasExactListing ? (
+              <p role="status" className="text-muted-foreground">Cette fiche n’est pas accessible à votre compte.</p>
+            ) : (
+              <>
+                <p className="text-muted-foreground">Aucune entreprise associée à votre compte.</p>
+                <Button onClick={() => navigate("/merchant/onboarding")}>Réclamer ma fiche</Button>
+              </>
+            )}
           </Card>
         ) : (
           <>

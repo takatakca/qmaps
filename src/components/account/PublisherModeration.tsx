@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
@@ -94,15 +94,48 @@ function PublisherSource({ listing }: { listing?: string | null }) {
 
 const reportRoute = "console/listing-reports";
 const decisionUnconfirmed = "La décision n’a pas été confirmée. Vérifiez la file avant de réessayer.";
-export function PublisherModeration({ userId, onVerifySession }: {
-  userId: string; onVerifySession?: (signal: AbortSignal) => Promise<boolean>;
+type ReportDecision = "hide" | "dismiss";
+type ReportAttempt = { reportId: string; decision: ReportDecision };
+type ReportReceipt = ReportAttempt & { reviewedAt: string };
+const reviewedTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+
+function exactReportReceipt(value: unknown, admin: string, intended: ReportAttempt): ReportReceipt {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(decisionUnconfirmed);
+  const row = value as Record<string, unknown>;
+  if (row.account !== admin || row.reportId !== intended.reportId || row.decision !== intended.decision ||
+    typeof row.reviewedAt !== "string" || !reviewedTime.test(row.reviewedAt) || !Number.isFinite(Date.parse(row.reviewedAt)))
+    throw new Error(decisionUnconfirmed);
+  return { ...intended, reviewedAt: row.reviewedAt };
+}
+
+async function bounded<T>(signal: AbortSignal, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  if (signal.aborted) throw new Error(decisionUnconfirmed);
+  const internal = new AbortController();
+  const abort = () => internal.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, 8000);
+  try {
+    const value = await request(internal.signal);
+    if (internal.signal.aborted) throw new Error(decisionUnconfirmed);
+    return value;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+export function PublisherModeration({ userId, onVerifySession, receiptAvailable = false }: {
+  userId: string; onVerifySession?: (signal: AbortSignal) => Promise<boolean>; receiptAvailable?: boolean;
 }) {
   const account = "?" + new URLSearchParams({ account: userId });
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [confirm, setConfirm] = useState("");
-  const submitting = useRef(false);
+  const [pendingReceipt, setPendingReceipt] = useState<ReportAttempt | null>(null);
+  const [receipt, setReceipt] = useState<ReportReceipt | null>(null);
+  const submission = useRef<AbortController | null>(null);
+  useEffect(() => () => { const old = submission.current; submission.current = null; old?.abort(); }, []);
   const access = useModerationQueue({
     userId, name: "listing-reports", onVerifySession,
-    onRefused: () => setConfirm(""), onRecovered: () => setError(""),
+    onRefused: () => { setConfirm(""); setReceipt(null); }, onRecovered: () => setError(""),
     read: async signal => {
       const rows = await ownedApi<Report[]>(reportRoute + account, "GET", undefined, signal);
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" || !row.id ||
@@ -114,34 +147,92 @@ export function PublisherModeration({ userId, onVerifySession }: {
     },
   });
   const query = access.query;
-  const locked = busy || query.fetchStatus !== "idle" || !!access.refusal;
-  async function decide(id: string, action: "hide" | "dismiss") {
-    if (submitting.current || locked || !query.isSuccess || !query.data.some(row => row.id === id) ||
-        (action === "hide" && confirm !== id)) return;
-    submitting.current = true;
+  const locked = busy || !!pendingReceipt || query.fetchStatus !== "idle" || !!access.refusal;
+
+  function run(task: (signal: AbortSignal) => Promise<void>) {
+    if (submission.current || access.refusal) return;
+    const controller = new AbortController();
+    submission.current = controller;
     setBusy(true);
     setError("");
+    void task(controller.signal).catch(() => {
+      if (!controller.signal.aborted) setError(decisionUnconfirmed);
+    }).finally(() => {
+      if (submission.current === controller) { submission.current = null; setBusy(false); }
+    });
+  }
+
+  // Read only the private receipt for this administrator, report and decision.
+  // A different reviewer can close an item without confirming this attempt.
+  async function readReceipt(attempt: ReportAttempt, signal: AbortSignal) {
     try {
-      const receipt = await ownedApi<unknown>(`${reportRoute}/${encodeURIComponent(id)}/${action}${account}`, "POST");
-      // The moderation API confirms only with HTTP 204, not an arbitrary 2xx body.
-      if (receipt !== undefined) throw new Error(decisionUnconfirmed);
-      setConfirm("");
-      await query.refetch();
+      const value = await bounded(signal, source => ownedApi<unknown>(
+        `${reportRoute}/${encodeURIComponent(attempt.reportId)}/receipt${account}`, "GET", undefined, source));
+      if (signal.aborted) return false;
+      setReceipt(exactReportReceipt(value, userId, attempt));
+      setPendingReceipt(null);
+      return true;
     } catch (e) {
-      setConfirm("");
+      if (signal.aborted) return false;
       if (isModerationAccessRefusal(e)) {
         access.refuse(e);
-      } else if (!(e instanceof QmapsRequestError) || [404, 408, 409].includes(e.status) || e.status >= 500) {
-        setError(e instanceof QmapsRequestError && e.status === 409 ? e.message : decisionUnconfirmed);
-        // A lost receipt can mean the action committed. Never replay it or infer success from absence.
-        await query.refetch();
-      } else {
-        setError(e.message);
+        return false;
       }
-    } finally {
-      submitting.current = false;
-      setBusy(false);
+      setError(decisionUnconfirmed);
+      return true;
     }
+  }
+
+  function decide(id: string, action: ReportDecision) {
+    if (submission.current || locked || !query.isSuccess || !query.data.some(row => row.id === id) ||
+        (receiptAvailable && (id.length !== 36 || !listingId.test(id))) || (action === "hide" && confirm !== id)) return;
+    const intended = { reportId: id, decision: action };
+    setReceipt(null);
+    run(async signal => {
+      try {
+        const result = await bounded(signal, source => ownedApi<unknown>(
+          `${reportRoute}/${encodeURIComponent(id)}/${action}${account}`, "POST", undefined, source));
+        if (signal.aborted) return;
+        // Keep compatibility with the prior API's HTTP 204 response.
+        if (result !== undefined) throw new Error(decisionUnconfirmed);
+      } catch (e) {
+        if (signal.aborted) return;
+        setConfirm("");
+        if (isModerationAccessRefusal(e)) {
+          if (receiptAvailable) setPendingReceipt(intended);
+          return access.refuse(e);
+        }
+        if (!(e instanceof QmapsRequestError) || [404, 408, 409, 429].includes(e.status) || e.status >= 500) {
+          if (!receiptAvailable) setError(e instanceof QmapsRequestError && e.status === 409 ? e.message : decisionUnconfirmed);
+        } else {
+          setError(e.message);
+          return;
+        }
+      }
+      setConfirm("");
+      if (receiptAvailable) {
+        setPendingReceipt(intended);
+        if (!(await readReceipt(intended, signal))) return;
+      }
+      if (!signal.aborted) await query.refetch();
+    });
+  }
+
+  function retryReceipt() {
+    if (!receiptAvailable || !pendingReceipt) return;
+    const attempt = pendingReceipt;
+    run(async signal => {
+      if (await readReceipt(attempt, signal) && !signal.aborted) await query.refetch();
+    });
+  }
+
+  function returnToQueue() {
+    // Refresh before allowing another explicit decision on open work.
+    run(async signal => {
+      if (signal.aborted) return;
+      setPendingReceipt(null);
+      await query.refetch();
+    });
   }
   return (
     <section className="space-y-2">
@@ -221,6 +312,18 @@ export function PublisherModeration({ userId, onVerifySession }: {
         </ul>
       )}
       {!access.refusal && error && <p role="alert">{error}</p>}
+      {!access.refusal && pendingReceipt && <div className="flex flex-wrap gap-2">
+        {receiptAvailable && <Button type="button" variant="outline" disabled={busy} onClick={retryReceipt}>
+          Relire le reçu du signalement
+        </Button>}
+        <Button type="button" variant="ghost" disabled={busy} onClick={returnToQueue}>
+          Revenir à la file sans confirmer
+        </Button>
+      </div>}
+      {!access.refusal && receiptAvailable && receipt && <p role="status">
+        {receipt.decision === "dismiss" ? "Classement confirmé par le reçu." : "Masquage confirmé par le reçu."}{" "}
+        <time dateTime={receipt.reviewedAt}>{new Date(receipt.reviewedAt).toLocaleString("fr-CA")}</time>
+      </p>}
     </section>
   );
 }

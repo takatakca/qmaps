@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+
+export type ClaimWithdrawalAttempt = { claimId: string; sessionRequired: boolean };
+const unconfirmed = "Le retrait n’a pas été confirmé. Vérifiez le reçu avant de conclure.";
+const deniedSession = (error: unknown) => error instanceof QmapsRequestError &&
+  (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
+const states = ["pending", "withdrawn", "approved", "rejected", "superseded"] as const;
+type ReceiptStatus = (typeof states)[number];
+
+async function withDeadline<T>(signal: AbortSignal, task: (signal: AbortSignal) => Promise<T>) {
+  if (signal.aborted) throw new Error("Lecture interrompue");
+  const request = new AbortController();
+  const abort = () => request.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  const timeout = setTimeout(abort, 9_000);
+  try {
+    const result = await task(request.signal);
+    if (request.signal.aborted) throw new Error("Lecture interrompue");
+    return result;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+function readReceipt(value: unknown, account: string, placeId: string, claimId: string): ReceiptStatus | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (row.account !== account || row.placeId !== placeId || row.claimId !== claimId) return null;
+  return states.find(status => status === row.status) ?? null;
+}
+
+export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, disabled, remember, onResolved }: {
+  viewer: string;
+  place: string;
+  claimId?: string;
+  attempt?: ClaimWithdrawalAttempt;
+  disabled: boolean;
+  remember: (attempt: ClaimWithdrawalAttempt | null) => void;
+  onResolved: (claimId: string, withdrawn: boolean) => void;
+}) {
+  const [confirmation, setConfirmation] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => { const old = active.current; active.current = null; old?.abort(); }, []);
+  const path = (id: string) => `places/${encodeURIComponent(place)}/claim/withdrawals/${encodeURIComponent(id)}?` +
+    new URLSearchParams({ account: viewer });
+  const rememberSession = (id: string) => { remember({ claimId: id, sessionRequired: true }); setNotice(""); };
+
+  function resolved(id: string, withdrawn: boolean) {
+    remember(null);
+    setNotice("");
+    onResolved(id, withdrawn);
+  }
+  async function reread(id: string, signal: AbortSignal) {
+    try {
+      const value = await withDeadline(signal, scoped => ownedApi<unknown>(path(id), "GET", undefined, scoped));
+      if (signal.aborted) return;
+      const state = readReceipt(value, viewer, place, id);
+      if (!state || state === "pending") setNotice(unconfirmed);
+      else resolved(id, state === "withdrawn");
+    } catch (error) {
+      if (signal.aborted) return;
+      if (deniedSession(error)) rememberSession(id);
+      else setNotice(unconfirmed);
+    }
+  }
+  async function run(task: (signal: AbortSignal) => Promise<void>) {
+    if (active.current) return;
+    const request = new AbortController();
+    active.current = request;
+    setBusy(true);
+    setNotice("");
+    try { await task(request.signal); }
+    finally {
+      if (active.current === request) {
+        active.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  function confirm() {
+    if (disabled || attempt || !claimId || confirmation !== claimId || active.current) return;
+    setConfirmation(null);
+    remember({ claimId, sessionRequired: false });
+    void run(async signal => {
+      try {
+        const receipt = await withDeadline(signal, scoped => ownedApi<unknown>(path(claimId), "POST", { confirmed: true }, scoped));
+        if (signal.aborted) return;
+        if (readReceipt(receipt, viewer, place, claimId) === "withdrawn") return resolved(claimId, true);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (deniedSession(error)) return rememberSession(claimId);
+        if (error instanceof QmapsRequestError && error.status === 409 && error.message === "La demande n’est plus en attente") {
+          return resolved(claimId, false);
+        }
+      }
+      // Transport failure, a missing route or an unexpected receipt does not
+      // allow another POST. Only this account's exact receipt can resolve it.
+      await reread(claimId, signal);
+    });
+  }
+  function check() {
+    if (!attempt) return;
+    void run(async signal => {
+      if (attempt.sessionRequired) {
+        try {
+          const account = await withDeadline(signal, currentDirectoryAccount);
+          if (signal.aborted) return;
+          if (account !== viewer) { setNotice("Reconnectez-vous au compte qui a envoyé cette demande."); return; }
+          remember({ ...attempt, sessionRequired: false });
+        } catch {
+          if (!signal.aborted) setNotice("Impossible de vérifier la connexion.");
+          return;
+        }
+      }
+      await reread(attempt.claimId, signal);
+    });
+  }
+
+  if (attempt) return <section className="space-y-2" aria-label="Retrait de la demande de gestion" aria-busy={busy}>
+    {attempt.sessionRequired ? <p role="alert">Vérifiez votre connexion pour relire le reçu de retrait.</p>
+      : <p role="status">{busy ? "Vérification du retrait…" : notice || unconfirmed}</p>}
+    {attempt.sessionRequired && notice && <p role="status">{notice}</p>}
+    <Button type="button" variant="outline" disabled={busy} onClick={check}>
+      {attempt.sessionRequired ? "Vérifier ma connexion" : "Vérifier le retrait"}
+    </Button>
+  </section>;
+  if (!claimId) return null;
+  if (confirmation !== claimId) return <Button type="button" variant="outline" disabled={disabled}
+    onClick={() => setConfirmation(claimId)}>Retirer ma demande</Button>;
+  return <section className="space-y-2" aria-label="Confirmer le retrait de la demande">
+    <p>Retirer cette demande met fin à sa vérification. Cette action ne donne pas accès à la fiche.</p>
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" variant="destructive" disabled={disabled} onClick={confirm}>Confirmer le retrait</Button>
+      <Button type="button" variant="outline" onClick={() => setConfirmation(null)}>Garder ma demande</Button>
+    </div>
+  </section>;
+}

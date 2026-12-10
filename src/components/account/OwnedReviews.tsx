@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import PublicReviewList from "@/components/business/PublicReviewList";
 import { loadPublicPlaceSection, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
 
@@ -261,7 +262,9 @@ function ScopedReviews({
             onClick={() => void refreshReviews()}>Réessayer la lecture des avis</Button>}
         </div>
       )}
-      {reviews.data && (
+      {reviews.data && (readOnly && !owner ? (
+        <PublicReviewList key={preview ?? "default"} items={reviews.data.items} readFailed={reviews.isError} />
+      ) : (
         <>
           {!reviews.isError && !reviews.data.items.length && <p>{paging && cursor
             ? "Aucun avis sur cette page." : "Aucun avis publié."}</p>}
@@ -310,7 +313,7 @@ function ScopedReviews({
             </article>
           ))}
         </>
-      )}
+      ))}
       {exactAuthor && authored.isPending && <p role="status">Vérification de votre avis…</p>}
       {exactAuthor && (authored.isError || needsRead) && <div className="space-y-2">
         {authored.isError && <p role="alert">{privateSessionError ? authored.error?.message : "Impossible de vérifier votre avis."}</p>}

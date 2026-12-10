@@ -6,12 +6,15 @@ import Seo from "@/components/Seo";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
+import PublicListingAmenities from "@/components/business/PublicListingAmenities";
 import PublicListingHours from "@/components/business/PublicListingHours";
+import PublicListingMenu from "@/components/business/PublicListingMenu";
 import PublicPlacePosts from "@/components/business/PublicPlacePosts";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { recordDirectoryVisit } from "@/lib/directoryVisit";
 import { publicContentUrl } from "@/lib/businessContent";
+import { STATUS_LABELS } from "@/lib/businessStatus";
 import { businessWebsite } from "@/lib/businessWebsite";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
@@ -118,6 +121,11 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const name = exampleTitle ?? place.name;
   const credit = exampleTitle ? null : flexsSourceCredit(place.attributes);
   const isMatchingRealPlace = !exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id.toLowerCase();
+  const operating = place.operating_status;
+  const activityNotice = isMatchingRealPlace && (operating === "temporarily_closed" || operating === "seasonal")
+    ? STATUS_LABELS[operating].label : null;
+  const mayLoadDirectorySections = isMatchingRealPlace && typeof place.name === "string" && place.name.trim() &&
+    !exampleListingTitle({ id: id.toLowerCase(), name: place.name });
   const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
   const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
   const phone = isMatchingRealPlace ? publicBusinessPhone(place.phone) : null;
@@ -132,6 +140,9 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <p>{[place.address, place.city].filter(Boolean).join(" · ")}</p>
       {place.description && <p>{place.description}</p>}
     </header>
+    {activityNotice && <section aria-label="État d’activité du commerce" className="rounded-lg border p-3 text-sm font-medium">
+      <p>{activityNotice}</p>
+    </section>}
     {(phone || website) && <section className="space-y-2" aria-label="Coordonnées du commerce">
       <h2 className="text-lg font-semibold">Coordonnées du commerce</h2>
       <div className="flex flex-wrap gap-2">
@@ -167,6 +178,9 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
     </section>}
     {isMatchingRealPlace && <PublicListingHours weekly={place.hours_json} special={place.special_hours} />}
+    {mayLoadDirectorySections && <PublicListingAmenities id={id.toLowerCase()} credentials={result.credentials} />}
+    {mayLoadDirectorySections && place.menu_available === true &&
+      <PublicListingMenu place={id.toLowerCase()} credentials={result.credentials} />}
     {history && <section className="space-y-2" aria-label="Histoire du commerce">
       <h2 className="text-lg font-semibold">Histoire du commerce</h2>
       {history.foundingYear !== null && <p>Fondé en {history.foundingYear}</p>}

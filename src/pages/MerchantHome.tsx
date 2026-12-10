@@ -7,8 +7,6 @@ import MerchantBottomNav from "@/components/MerchantBottomNav";
 import HomeHeader from "@/components/merchant/home/HomeHeader";
 import RemindersSection from "@/components/merchant/home/RemindersSection";
 import AdPreviewSection from "@/components/merchant/home/AdPreviewSection";
-import PerformanceSection from "@/components/merchant/home/PerformanceSection";
-import ActivitySection from "@/components/merchant/home/ActivitySection";
 import UpgradePromoSection from "@/components/merchant/home/UpgradePromoSection";
 import QuickQuestionSection from "@/components/merchant/home/QuickQuestionSection";
 import InsightsSection from "@/components/merchant/home/InsightsSection";
@@ -20,47 +18,89 @@ import type { MenuItem } from "@/lib/menuItems";
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Tables } from "@/integrations/supabase/types";
+import type { User } from "@supabase/supabase-js";
+
+type Catalogue = { status: "loading" } | { status: "failed" } | { status: "empty" } | {
+  status: "ready";
+  business: Tables<"businesses">;
+  displayName: string;
+  menuItems: MenuItem[] | null;
+};
+
+const loadingCatalogue = () => (
+  <div className="min-h-screen bg-background flex items-center justify-center">
+    <p role="status" className="text-muted-foreground">Chargement...</p>
+  </div>
+);
 
 const MerchantHome = () => {
   const { user, loading: authLoading } = useAuth();
+  if (authLoading || !user) return loadingCatalogue();
+  // Never show the former account's successful read in the new account's
+  // first render, even before React runs effect cleanup.
+  return <MerchantHomeCatalogue key={user.id} user={user} />;
+};
+
+function MerchantHomeCatalogue({ user }: { user: Pick<User, "id" | "email"> }) {
   const navigate = useNavigate();
-  const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
-  const [displayName, setDisplayName] = useState("Professionnel");
-  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [catalogue, setCatalogue] = useState<Catalogue>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (authLoading || !user) return;
+    const request = new AbortController();
+    const { signal } = request;
     const fetchData = async () => {
-      const [{ data: owned }, { data: profile }] = await Promise.all([
-        supabase.from("businesses").select("*").eq("owner_user_id", user.id).order("name", { ascending: true }),
-        supabase.from("profiles").select("display_name").eq("id", user.id).maybeSingle(),
-      ]);
-      const biz = chooseMerchantBusiness(owned ?? [], getSavedMerchantBusinessId(user.id));
-      setBusiness(biz);
-      setMenuItems([]);
-      setDisplayName(profile?.display_name || user.email?.split("@")[0] || "Professionnel");
-      if (biz) {
-        const { data: menu } = await supabase
-          .from("business_menu_items")
-          .select("*")
-          .eq("business_id", biz.id);
-        setMenuItems((menu as MenuItem[]) ?? []);
-      }
-      setLoading(false);
-    };
-    fetchData();
-  }, [user, authLoading]);
+      try {
+        const { data: owned, error } = await supabase.from("businesses").select("*").eq("owner_user_id", user.id)
+          .order("name", { ascending: true }).abortSignal(signal);
+        if (signal.aborted) return;
+        if (error || !Array.isArray(owned) || owned.some(row => row?.owner_user_id !== user.id ||
+            typeof row.id !== "string" || !row.id.trim() || typeof row.name !== "string" || !row.name.trim())) {
+          setCatalogue({ status: "failed" });
+          return;
+        }
+        const business = chooseMerchantBusiness(owned, getSavedMerchantBusinessId(user.id));
+        if (!business) {
+          setCatalogue({ status: "empty" });
+          return;
+        }
 
-  if (authLoading || loading) {
+        const [profile, menu] = await Promise.allSettled([
+          supabase.from("profiles").select("display_name").eq("id", user.id).abortSignal(signal).maybeSingle(),
+          supabase.from("business_menu_items").select("id,business_id,name,is_available")
+            .eq("business_id", business.id).eq("is_available", true).abortSignal(signal),
+        ]);
+        if (signal.aborted) return;
+        const displayName = profile.status === "fulfilled" && !profile.value.error ? profile.value.data?.display_name : null;
+        const menuItems = menu.status === "fulfilled" && !menu.value.error && Array.isArray(menu.value.data) &&
+          menu.value.data.every(row => row?.business_id === business.id && typeof row.name === "string" &&
+            typeof row.is_available === "boolean") ? menu.value.data : null;
+        setCatalogue({ status: "ready", business,
+          displayName: displayName || user.email?.split("@")[0] || "Professionnel", menuItems });
+      } catch {
+        if (!signal.aborted) setCatalogue({ status: "failed" });
+      }
+    };
+    void fetchData();
+    return () => request.abort();
+  }, [user.id, user.email, attempt]);
+
+  if (catalogue.status === "loading") return loadingCatalogue();
+
+  if (catalogue.status === "failed") {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <p className="text-muted-foreground">Chargement...</p>
+      <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto flex flex-col items-center justify-center p-6 text-center">
+        <p role="alert" className="mb-4">Impossible de charger vos commerces.</p>
+        <Button type="button" variant="outline" onClick={() => {
+          setCatalogue({ status: "loading" });
+          setAttempt(value => value + 1);
+        }}>Réessayer de charger mes commerces</Button>
+        <MerchantBottomNav />
       </div>
     );
   }
 
-  if (!business) {
+  if (catalogue.status === "empty") {
     return (
       <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto flex flex-col items-center justify-center p-6 text-center">
         <Sparkles size={48} className="text-primary mb-4" />
@@ -72,6 +112,7 @@ const MerchantHome = () => {
     );
   }
 
+  const { business, displayName, menuItems } = catalogue;
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
       <HomeHeader business={business} displayName={displayName} />
@@ -81,8 +122,6 @@ const MerchantHome = () => {
         <AnalyticsCards businessId={business.id} />
         <RemindersSection />
         <AdPreviewSection business={business} />
-        <PerformanceSection reviewsCount={business.reviews_count} />
-        <ActivitySection hasActivity={business.reviews_count > 0} />
         <UpgradePromoSection />
         <QuickQuestionSection />
         <InsightsSection />
@@ -93,6 +132,6 @@ const MerchantHome = () => {
       <MerchantBottomNav />
     </div>
   );
-};
+}
 
 export default MerchantHome;

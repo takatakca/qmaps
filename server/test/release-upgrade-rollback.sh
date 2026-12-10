@@ -306,6 +306,15 @@ check_schema_grant 'the claim submission receipt EXECUTE grant' \
 check_schema_grant 'the exact claim submission receipt read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_place_claim_submission(uuid,uuid) from authenticated' \
   'grant execute on function public.qmaps_read_place_claim_submission(uuid,uuid) to authenticated'
+check_schema_grant 'the coded claim rejection EXECUTE grant' \
+  'revoke execute on function public.qmaps_reject_place_claim_with_code(uuid,text) from authenticated' \
+  'grant execute on function public.qmaps_reject_place_claim_with_code(uuid,text) to authenticated'
+check_schema_grant 'the exact applicant rejection code EXECUTE grant' \
+  'revoke execute on function public.qmaps_applicant_claim_rejection_code(uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_applicant_claim_rejection_code(uuid,uuid) to authenticated'
+check_schema_grant 'the admin rejection code receipt EXECUTE grant' \
+  'revoke execute on function public.qmaps_admin_claim_rejection_code(uuid) from authenticated' \
+  'grant execute on function public.qmaps_admin_claim_rejection_code(uuid) to authenticated'
 check_schema_grant 'the owner post receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owned_post(uuid,uuid) from authenticated' \
   'grant execute on function public.qmaps_read_owned_post(uuid,uuid) to authenticated'
@@ -318,6 +327,48 @@ check_schema_grant 'the owner post content read EXECUTE grant' \
 check_schema_grant 'the guarded owner post edit EXECUTE grant' \
   'revoke execute on function public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text) from authenticated' \
   'grant execute on function public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text) to authenticated'
+check_schema_grant 'the owner storefront action read EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_storefront_action(uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_storefront_action(uuid) to authenticated'
+check_schema_grant 'the guarded owner storefront action write EXECUTE grant' \
+  'revoke execute on function public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean) from authenticated' \
+  'grant execute on function public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean) to authenticated'
+check_schema_grant 'the owner menu draft receipt EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_menu_draft(uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_menu_draft(uuid,uuid) to authenticated'
+check_schema_grant 'the guarded owner menu draft creation EXECUTE grant' \
+  'revoke execute on function public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer) from authenticated' \
+  'grant execute on function public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer) to authenticated'
+check_schema_grant 'the exact owner menu draft content read EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_menu_draft_content(uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_menu_draft_content(uuid,uuid) to authenticated'
+check_schema_grant 'the same-administrator listing report receipt EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_listing_report_receipt(uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_listing_report_receipt(uuid) to authenticated'
+check_schema_grant 'the exact own review history EXECUTE grant' \
+  'revoke execute on function public.qmaps_own_review_history() from authenticated' \
+  'grant execute on function public.qmaps_own_review_history() to authenticated'
+check_schema_grant 'the guarded listing report moderation EXECUTE grant' \
+  'revoke execute on function public.qmaps_moderate_listing(uuid,text) from authenticated' \
+  'grant execute on function public.qmaps_moderate_listing(uuid,text) to authenticated'
+check_schema_grant 'the guarded owner menu draft content edit EXECUTE grant' \
+  'revoke execute on function public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean) from authenticated' \
+  'grant execute on function public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean) to authenticated'
+check_schema_grant 'the owner operating-status read EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_operating_status(uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_operating_status(uuid) to authenticated'
+check_schema_grant 'the guarded owner operating-status write EXECUTE grant' \
+  'revoke execute on function public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean) from authenticated' \
+  'grant execute on function public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean) to authenticated'
+check_schema_grant 'the owner menu list EXECUTE grant' \
+  'revoke execute on function public.qmaps_list_owned_menu(uuid,integer,uuid) from authenticated' \
+  'grant execute on function public.qmaps_list_owned_menu(uuid,integer,uuid) to authenticated'
+check_schema_grant 'the exact owner menu availability read EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_menu_availability(uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_menu_availability(uuid,uuid) to authenticated'
+check_schema_grant 'the guarded owner menu availability write EXECUTE grant' \
+  'revoke execute on function public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text) from authenticated' \
+  'grant execute on function public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text) to authenticated'
 check_schema_grant 'the owner transfer queue EXECUTE grant' \
   'revoke execute on function public.qmaps_pending_owner_transfers() from authenticated' \
   'grant execute on function public.qmaps_pending_owner_transfers() to authenticated'
@@ -327,6 +378,12 @@ check_schema_grant 'the exact owner transfer receipt EXECUTE grant' \
 check_schema_grant 'the guarded owner transfer decision EXECUTE grant' \
   'revoke execute on function public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text) from authenticated' \
   'grant execute on function public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text) to authenticated'
+check_schema_grant 'the owner transfer initiation receipt EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owner_transfer_initiation(uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owner_transfer_initiation(uuid) to authenticated'
+check_schema_grant 'the guarded owner transfer initiation EXECUTE grant' \
+  'revoke execute on function public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text) from authenticated' \
+  'grant execute on function public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text) to authenticated'
 printf '%s\n' 'QMAPS readiness covers guarded profile and claim submission receipt on both aliases.'
 check_schema_grant 'the owner subscription read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owned_place_subscription(uuid) from authenticated' \

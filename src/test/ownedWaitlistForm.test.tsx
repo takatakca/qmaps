@@ -41,19 +41,22 @@ afterEach(() => {
 async function mount(
   respond: () => Response | Promise<Response>,
   enabled: unknown = true,
-  readStatus: () => Response | Promise<Response> =
+  readStatus: (options: RequestInit) => Response | Promise<Response> =
     () => Response.json({ error: "Service de recette indisponible" }, { status: 404 }),
   url = "/compte?fiche=" + place,
+  cancellation?: { available?: boolean; change?: () => Response | Promise<Response> },
 ) {
   const post = vi.fn(async (_options: RequestInit) => respond());
+  const patch = vi.fn(async (_options: RequestInit) => cancellation?.change?.() ?? Response.json({ id: receiptId, status: "cancelled" }));
   const fetch = vi.fn(async (url: string, options: RequestInit) => {
-    if (url === api + "me") return Response.json(guest);
+    if (url === api + "me") return Response.json(cancellation?.available ? { ...guest, own_waitlist_cancellation_available: true } : guest);
     if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === endpoint) return Response.json({ id: place, name: "Café de recette", city: "Montréal" });
     if (url === endpoint + "/guest-settings") return Response.json({ waitlist: typeof enabled === "function" ? enabled() : enabled });
     if (url === endpoint + "/posts") return Response.json([]);
     if (url.split("?")[0] === endpoint + "/waitlist" && options.method === "POST") return post(options);
-    if (url === exactStatusPath && options.method === "GET") return readStatus();
+    if (url === exactStatusPath && options.method === "GET") return readStatus(options);
+    if (url === exactStatusPath && options.method === "PATCH") return patch(options);
     if (url.startsWith(api + "places?")) return Response.json([]);
     throw new Error("Requête de recette inattendue");
   });
@@ -63,7 +66,7 @@ async function mount(
       <OwnedWorkspace />
     </MemoryRouter>
   </QueryClientProvider>));
-  return { post, fetch };
+  return { post, fetch, patch };
 }
 
 const button = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Joindre la liste d’attente");
@@ -71,6 +74,8 @@ const verifyStatus = () => [...host.querySelectorAll("button")].find(b => b.text
 const prepareAnother = () => [...host.querySelectorAll("button")].find(b => b.textContent === "J’ai vérifié, préparer un nouvel envoi");
 
 const prepareCompleted = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Préparer une nouvelle demande");
+const startCancel = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Annuler ma demande");
+const confirmCancel = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Confirmer l’annulation");
 
 function fill(name: string, people: number) {
   const form = button()!.closest("form")!;
@@ -161,6 +166,140 @@ describe("QMAPS browser waitlist request confirmation", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : terminée."));
     expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath)).toHaveLength(2);
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the exact pending request only after a separate confirmation", async () => {
+    const { post, patch, fetch } = await mount(receipt, true, undefined, undefined, { available: true });
+    await joinWaitlist();
+    expect(startCancel()).toBeEnabled();
+    expect(confirmCancel()).toBeUndefined();
+    await act(async () => startCancel()!.click());
+    expect(confirmCancel()).toBeEnabled();
+    expect(patch).not.toHaveBeenCalled();
+    await act(async () => { const button = confirmCancel()!; button.click(); button.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : annulée."));
+    expect(startCancel()).toBeUndefined();
+    expect(prepareCompleted()).toBeEnabled();
+    expect(patch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      method: "PATCH", body: JSON.stringify({ from: "pending", to: "cancelled" }),
+    }));
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath).map(([, init]) => init.method)).toEqual(["PATCH"]);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("can cancel an accepted request after reload with new arrivals closed", async () => {
+    const original = await mount(receipt);
+    await joinWaitlist();
+    await closeWorkspace();
+    let confirmStatus!: (reply: Response) => void;
+    const status = new Promise<Response>(resolve => { confirmStatus = resolve; });
+    const { post, patch, fetch } = await mount(receipt, false, () => status, ownedListingWaitlistUrl(place), { available: true });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(exactStatusPath, expect.objectContaining({ method: "GET" })));
+    expect(startCancel()).toBeUndefined();
+    await act(async () => confirmStatus(Response.json({ id: receiptId, status: "accepted" })));
+    await vi.waitFor(() => expect(startCancel()).toBeEnabled());
+    await act(async () => startCancel()!.click());
+    await act(async () => confirmCancel()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : annulée."));
+    expect(patch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      method: "PATCH", body: JSON.stringify({ from: "accepted", to: "cancelled" }),
+    }));
+    expect(prepareCompleted()).toBeUndefined();
+    expect(original.post).toHaveBeenCalledTimes(1);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["lost response", () => Promise.reject(new TypeError("Réseau perdu"))],
+    ["wrong receipt", () => Response.json({ id: place, status: "cancelled" })],
+  ])("keeps cancellation read-only after %s and confirms only the exact current state", async (_kind, change) => {
+    let status = "pending";
+    const { post, patch, fetch } = await mount(receipt, true,
+      () => Response.json({ id: receiptId, status }), undefined, { available: true, change });
+    await joinWaitlist();
+    expect(startCancel()).toBeEnabled();
+    await act(async () => startCancel()!.click());
+    await act(async () => confirmCancel()!.click());
+    await vi.waitFor(() => expect(verifyStatus()).toBeEnabled());
+    expect(host).toHaveTextContent("L’annulation n’a pas été confirmée");
+    expect(startCancel()).toBeUndefined();
+    expect(confirmCancel()).toBeUndefined();
+    expect(prepareCompleted()).toBeUndefined();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath).map(([, init]) => init.method)).toEqual(["PATCH", "GET"]);
+    status = "cancelled";
+    await act(async () => verifyStatus()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : annulée."));
+    expect(host).not.toHaveTextContent("L’annulation n’a pas été confirmée");
+    expect(prepareCompleted()).toBeEnabled();
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath).map(([, init]) => init.method)).toEqual(["PATCH", "GET", "GET"]);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the legacy status read but offers no cancellation without the API capability", async () => {
+    const { patch, fetch } = await mount(receipt, true, () => Response.json({ id: receiptId, status: "accepted" }));
+    await joinWaitlist();
+    expect(startCancel()).toBeUndefined();
+    await act(async () => verifyStatus()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : acceptée."));
+    expect(startCancel()).toBeUndefined();
+    expect(patch).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath).map(([, init]) => init.method)).toEqual(["GET"]);
+  });
+
+  it("stops offering cancellation on an API route refusal and retains the read-only status check", async () => {
+    const { patch } = await mount(receipt, true, () => Response.json({ id: receiptId, status: "accepted" }), undefined,
+      { available: true, change: () => Response.json({ error: "Introuvable" }, { status: 404 }) });
+    await joinWaitlist();
+    await act(async () => startCancel()!.click());
+    await act(async () => confirmCancel()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("L’annulation n’est pas disponible"));
+    expect(startCancel()).toBeUndefined();
+    await act(async () => verifyStatus()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : acceptée."));
+    expect(startCancel()).toBeUndefined();
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires a new explicit confirmation after a definitive stale-state conflict", async () => {
+    let decisions = 0;
+    const { patch, fetch } = await mount(receipt, true, () => Response.json({ id: receiptId, status: "accepted" }), undefined,
+      { available: true, change: () => ++decisions === 1 ? Response.json({ error: "La demande a déjà changé" }, { status: 409 })
+        : Response.json({ id: receiptId, status: "cancelled" }) });
+    await joinWaitlist();
+    await act(async () => startCancel()!.click());
+    await act(async () => confirmCancel()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : acceptée."));
+    expect(host).toHaveTextContent("La demande a changé.");
+    expect(confirmCancel()).toBeUndefined();
+    expect(patch).toHaveBeenCalledTimes(1);
+    await act(async () => startCancel()!.click());
+    await act(async () => confirmCancel()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : annulée."));
+    expect(patch.mock.calls.map(([init]) => JSON.parse(String(init.body)).from)).toEqual(["pending", "accepted"]);
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath).map(([, init]) => init.method)).toEqual(["PATCH", "GET", "PATCH"]);
+  });
+
+  it("bounds the exact recovery read after a lost cancellation reply without rearming the write", async () => {
+    let readSignal: AbortSignal | null = null;
+    const { patch, fetch } = await mount(receipt, true, options => new Promise((_resolve, reject) => {
+      readSignal = options.signal ?? null;
+      readSignal?.addEventListener("abort", () => reject(readSignal?.reason), { once: true });
+    }), undefined, { available: true, change: () => Promise.reject(new TypeError("Réseau perdu")) });
+    await joinWaitlist();
+    await act(async () => startCancel()!.click());
+    vi.useFakeTimers();
+    try {
+      await act(async () => confirmCancel()!.click());
+      expect(host).toHaveTextContent("Vérification…");
+      await act(async () => vi.advanceTimersByTimeAsync(8_001));
+      expect(readSignal).toHaveProperty("aborted", true);
+      expect(host).toHaveTextContent("Impossible de vérifier l’état actuel de cette demande.");
+      expect(verifyStatus()).toBeEnabled();
+      expect(startCancel()).toBeUndefined();
+      expect(patch).toHaveBeenCalledTimes(1);
+      expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath).map(([, init]) => init.method)).toEqual(["PATCH", "GET"]);
+    } finally { vi.useRealTimers(); }
   });
 
   it.each([true, false])("restores the exact receipt after reload with arrivals enabled: %s", async open => {

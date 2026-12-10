@@ -8,18 +8,12 @@ import type { NotificationRecord } from "@/lib/social";
 
 const fake = vi.hoisted(() => ({
   fetch: vi.fn(),
-  user: { id: "owner-a" } as { id: string } | null,
+  user: { id: "owner-a", handle: "owner-a", roles: ["merchant"] } as { id: string; handle: string; roles: string[] } | null,
   authLoading: false,
 }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.user, loading: fake.authLoading }) }));
+vi.mock("@/hooks/useOwnedAccount", () => ({ useOwnedAccount: () => ({ user: fake.user, loading: fake.authLoading, refresh: vi.fn() }) }));
 vi.mock("@/components/MerchantBottomNav", () => ({ default: () => null }));
-vi.mock("@/integrations/supabase/client", async () => {
-  const { createClient } = await import("@supabase/supabase-js");
-  return { supabase: createClient("https://test.invalid", "test-key", {
-    auth: { persistSession: false },
-    global: { fetch: fake.fetch },
-  }) };
-});
+vi.mock("@/components/account/OwnedMessagingLogin", () => ({ default: () => <p>Connexion QMAPS indépendante</p> }));
 
 const alert = (id: string, owner: string, title: string, link: string | null = null): NotificationRecord => ({
   id, user_id: owner, title, link, body: "Information enregistrée du compte.", type: "system",
@@ -37,7 +31,7 @@ let cache: QueryClient;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  fake.user = { id: "owner-a" };
+  fake.user = { id: "owner-a", handle: "owner-a", roles: ["merchant"] };
   fake.authLoading = false;
   readDenied = false;
   writeMode = "allow";
@@ -53,31 +47,36 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   fake.fetch.mockReset().mockImplementation(async (raw: string, options: RequestInit) => {
-    const url = new URL(raw);
-    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
-      status, headers: { "content-type": "application/json" },
-    });
-    expect(url.pathname).toBe("/rest/v1/notifications");
-    const owner = url.searchParams.get("user_id");
-    if (!owner) throw new Error("Aucun filtre de compte");
-    const owned = rows.filter(item => owner === "eq." + item.user_id);
-    if (options.method === "GET") {
-      if (readDenied) return json({ code: "42501", message: "Denied" }, 403);
-      if (owner === "eq.owner-a" && readA) await readA;
-      return json(owned);
+    const url = new URL(raw, "https://qmaps.invalid");
+    expect(url.pathname.startsWith("/api/v1/browser/me/notifications")).toBe(true);
+    expect(options.credentials).toBe("same-origin");
+    expect(options.cache).toBe("no-store");
+    const account = url.searchParams.get("account");
+    if (!account) throw new Error("Aucun compte QMAPS");
+    const owned = rows.filter(item => item.user_id === account);
+    if ((options.method ?? "GET") === "GET") {
+      if (readDenied) return Response.json({ error: "Denied" }, { status: 403 });
+      if (account === "owner-a" && readA) await readA;
+      return Response.json(owned);
     }
     expect(options.method).toBe("PATCH");
-    expect(JSON.parse(String(options.body))).toEqual({ is_read: true });
     if (writeGate) await writeGate;
-    if (writeMode === "deny") return json({ code: "42501", message: "Denied" }, 403);
-    if (writeMode === "empty") return json([]);
-    expect(url.searchParams.get("select")).toBe("id");
-    const id = url.searchParams.get("id");
-    const changed = id ? owned.filter(item => id === "eq." + item.id)
-      : url.searchParams.get("is_read") === "eq.false" ? owned.filter(item => !item.is_read) : [];
-    for (const item of changed) item.is_read = true;
-    return json(changed.map(({ id: changedId }) => ({ id: changedId })));
+    if (writeMode === "deny") return Response.json({ error: "Denied" }, { status: 403 });
+    if (url.pathname === "/api/v1/browser/me/notifications/read") {
+      if (writeMode === "empty") return Response.json([]);
+      const changed = owned.filter(item => !item.is_read);
+      for (const item of changed) item.is_read = true;
+      return Response.json({ updatedCount: changed.length });
+    }
+    if (writeMode === "empty") return Response.json([]);
+    const match = url.pathname.match(/\/api\/v1\/browser\/me\/notifications\/([^/]+)\/read$/);
+    if (!match) throw new Error("Route de notification inattendue");
+    const target = owned.find(item => item.id === decodeURIComponent(match[1]));
+    if (!target) return Response.json({ error: "Introuvable" }, { status: 404 });
+    target.is_read = true;
+    return Response.json({ id: target.id, is_read: true });
   });
+  vi.stubGlobal("fetch", fake.fetch);
 });
 
 afterEach(async () => {
@@ -94,7 +93,6 @@ async function render() {
       <QueryClientProvider client={cache}>
         <Routes>
           <Route path="/merchant/notifications" element={<MerchantNotifications />} />
-          <Route path="/auth" element={<p>Page de connexion</p>} />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -141,7 +139,7 @@ describe("Notifications réelles du compte marchand", () => {
     await show("Chargement des notifications");
     expect(fake.fetch).toHaveBeenCalledTimes(1);
 
-    fake.user = { id: "owner-b" };
+    fake.user = { id: "owner-b", handle: "owner-b", roles: ["merchant"] };
     await render();
     await show("Notification de l’autre compte");
     await act(async () => finishA());
@@ -150,7 +148,7 @@ describe("Notifications réelles du compte marchand", () => {
 
     fake.user = null;
     await render();
-    await show("Page de connexion");
+    await show("Connexion QMAPS indépendante");
     expect(host).not.toHaveTextContent("Notification de l’autre compte");
     expect(fake.fetch).toHaveBeenCalledTimes(2);
   });

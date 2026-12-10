@@ -111,6 +111,13 @@ jobs:
           claims_other_admin_token_hash=$(printf '%s' "$QMAPS_TEST_CLAIMS_OTHER_ADMIN_TOKEN" | sha256sum | cut -d' ' -f1)
           compose exec -T qmaps-db psql -X -U postgres -d qmaps -v claims_admin_token_hash="$claims_admin_token_hash" -v claims_other_admin_token_hash="$claims_other_admin_token_hash" < server/test/claims.sql
           node server/test/claims-live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
+          compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/claim-decisions.sql
+          node server/test/claim-decisions-live.mjs
+          export QMAPS_TEST_CLAIM_WITHDRAWAL_APPLICANT_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
+          withdrawal_applicant_token_hash=$(printf '%s' "$QMAPS_TEST_CLAIM_WITHDRAWAL_APPLICANT_TOKEN" | sha256sum | cut -d' ' -f1)
+          compose exec -T qmaps-db psql -X -U postgres -d qmaps -v withdrawal_applicant_token_hash="$withdrawal_applicant_token_hash" < server/test/claim-withdrawal.sql
+          node server/test/claim-withdrawal-live.mjs
+          unset QMAPS_TEST_CLAIM_WITHDRAWAL_APPLICANT_TOKEN withdrawal_applicant_token_hash
           node server/test/closure-admin-account-live.mjs
           QMAPS_TEST_PHOTO_ADMIN_TOKEN="$QMAPS_TEST_CLAIMS_ADMIN_TOKEN" node server/test/photo-moderation-live.mjs
           unset QMAPS_TEST_CLAIMS_ADMIN_TOKEN QMAPS_TEST_CLAIMS_OTHER_ADMIN_TOKEN claims_admin_token_hash claims_other_admin_token_hash
@@ -134,6 +141,19 @@ jobs:
           compose exec -T qmaps-db sh /opt/qmaps/server/db/verify-backup.sh "$archive"
           node server/test/backup-restore-roundtrip.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" "$archive"
           node scripts/audit-migrations-registry.mjs --container "$(compose ps -q --no-trunc qmaps-db)"
+          (
+            new_token() { node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))'; }
+            hash_token() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+            export QMAPS_TEST_MENU_OWNER_TOKEN="$(new_token)"
+            export QMAPS_TEST_MENU_ADMIN_TOKEN="$(new_token)"
+            export QMAPS_TEST_MENU_BLOCKER_TOKEN="$(new_token)"
+            compose exec -T qmaps-db psql -X -U postgres -d qmaps \
+              -v menu_owner_token_hash="$(hash_token "$QMAPS_TEST_MENU_OWNER_TOKEN")" \
+              -v menu_admin_token_hash="$(hash_token "$QMAPS_TEST_MENU_ADMIN_TOKEN")" \
+              -v menu_blocker_token_hash="$(hash_token "$QMAPS_TEST_MENU_BLOCKER_TOKEN")" < server/test/public-menu.sql
+            compose exec -T qmaps-db psql -X -U postgres -d qmaps -v menu_permissions_only=1 < server/test/public-menu.sql
+            node server/test/public-menu-live.mjs
+          )
           compose exec -T qmaps-signing qmaps-upload-key init
           compose exec -T qmaps-signing qmaps-upload-key init
           compose exec -T qmaps-signing sh -ec '

@@ -13,6 +13,10 @@ import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPlaceHistory from "@/components/account/OwnedPlaceHistory";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
+import OwnedStorefrontAction from "@/components/account/OwnedStorefrontAction";
+import OwnedMenuDraft from "@/components/account/OwnedMenuDraft";
+import OwnedMenuAvailability from "@/components/account/OwnedMenuAvailability";
+import OwnedOperatingStatus from "@/components/account/OwnedOperatingStatus";
 import OwnedPlaceAddress, { type OwnedAddress } from "@/components/account/OwnedPlaceAddress";
 import OwnedPlaceCategories from "@/components/account/OwnedPlaceCategories";
 import OwnedPlaceHours from "@/components/account/OwnedPlaceHours";
@@ -23,6 +27,8 @@ import OwnedPublicListingLink from "@/components/account/OwnedPublicListingLink"
 import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
 import OwnClaimHistory from "@/components/account/OwnClaimHistory";
+import OwnedReviewHistory from "@/components/account/OwnedReviewHistory";
+import OwnedPublisherBlocks from "@/components/account/OwnedPublisherBlocks";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
 import { OwnedMerchantPosts, OwnedPostWithdrawalScope } from "@/components/account/OwnedPostWithdrawal";
@@ -40,8 +46,8 @@ import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
-  ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, wantsOwnedClaim, wantsOwnedFavoritesTab,
-  wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
+  ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, ownedPublisherBlocksUrl, ownedReviewHistoryUrl, wantsOwnedReviewHistory, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedPublisherBlocks, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
   ownedApi,
@@ -103,6 +109,10 @@ function Console({ userId, onVerifySession }: {
           media: number;
           database: string;
           owner_transfers_available?: boolean;
+          owner_transfer_create_available?: boolean;
+          claim_rejection_reason_available?: boolean;
+          claim_decision_history_available?: boolean;
+          listing_report_receipt_available?: boolean;
         }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
       } catch (error) {
         // A background refresh is not a verification of the browser account.
@@ -175,12 +185,16 @@ function Console({ userId, onVerifySession }: {
       </Button>
       <section id="moderation" aria-labelledby="moderation-title" tabIndex={-1} className="scroll-mt-4 space-y-5">
         <h2 id="moderation-title" className="text-2xl font-bold">Modération de l’annuaire QMAPS</h2>
-        <PublisherModeration key={"listing-reports:" + userId} userId={userId} onVerifySession={onVerifySession} />
+        <PublisherModeration key={"listing-reports:" + userId} userId={userId} onVerifySession={onVerifySession}
+          receiptAvailable={status.data.listing_report_receipt_available === true} />
         <PhotoModeration key={userId} userId={userId} onVerifySession={onVerifySession} />
       </section>
       <ClosureQueue userId={userId} onVerifySession={onVerifySession} />
-      <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession} />
-      {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession} />}
+      <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession}
+        rejectionReasonAvailable={status.data.claim_rejection_reason_available === true}
+        decisionHistoryAvailable={status.data.claim_decision_history_available === true} />
+      {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession}
+        creationAvailable={status.data.owner_transfer_create_available === true} />}
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
         <DashboardVersion userId={userId} component="web" />
         <DashboardVersion userId={userId} component="api" />
@@ -658,6 +672,17 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               viewer={user.id}
             />
           )}
+          {!selectedExampleTitle && managedPlace?.owner_operating_status_available === true &&
+            <OwnedOperatingStatus key={`operating:${user.id}:${managedPlace.id}`} place={managedPlace.id}
+              viewer={user.id} disabled={list.isFetching} />}
+          {!selectedExampleTitle && managedPlace?.owner_storefront_action_available === true &&
+            <OwnedStorefrontAction key={`storefront:${user.id}:${managedPlace.id}`} place={managedPlace.id}
+              viewer={user.id} disabled={list.isFetching} />}
+          {!selectedExampleTitle && managedPlace?.owner_menu_draft_available === true &&
+            <OwnedMenuDraft place={managedPlace.id} viewer={user.id} disabled={list.isFetching} />}
+          {!selectedExampleTitle && managedPlace?.owner_menu_availability_available === true &&
+            <OwnedMenuAvailability key={`menu-availability:${user.id}:${managedPlace.id}`} place={managedPlace.id}
+              viewer={user.id} disabled={list.isFetching} canEditDraft={managedPlace.owner_menu_draft_edit_available === true} />}
           {tab === "merchant" && !selectedExampleTitle && (
             <OwnedPlaceContact
               key={`contact:${user.id}:${selected.id}`}
@@ -728,7 +753,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             </Button>
           )}
           {tab !== "merchant" && !selectedExampleTitle &&
-            <OwnedWaitlistAvailability place={selected.id} viewer={user.id} />}
+            <OwnedWaitlistAvailability place={selected.id} viewer={user.id}
+              cancellationAvailable={user.own_waitlist_cancellation_available === true} />}
           {tab === "merchant" && draftKey && (
             <form
               key={draftKey}
@@ -956,7 +982,8 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
         <>
           <p className="font-medium">{example || listing.name}</p>
           {example ? <p>Une fiche d’exemple n’accepte pas de demandes.</p> : (
-            <OwnedWaitlistAvailability key={`${user.id}:${placeId}`} place={placeId} viewer={user.id} showDisabled />
+            <OwnedWaitlistAvailability key={`${user.id}:${placeId}`} place={placeId} viewer={user.id} showDisabled
+              cancellationAvailable={user.own_waitlist_cancellation_available === true} />
           )}
         </>
       )}
@@ -1075,6 +1102,8 @@ export default function OwnedWorkspace() {
   const merchantEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedMerchantTab(params);
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const claimHistoryEntry = pathname === ownedAccountUrl && wantsOwnedClaimHistory(params);
+  const reviewHistoryEntry = pathname === ownedAccountUrl && wantsOwnedReviewHistory(params);
+  const publisherBlocksEntry = pathname === ownedAccountUrl && wantsOwnedPublisherBlocks(params);
   const reviewManagementEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedListingReviewManagement(params);
   const managementEntry = reviewManagementEntry || (pathname === ownedAccountUrl && Boolean(placeId) &&
     params.getAll("fiche").length === 1 && wantsOwnedListingManagement(params));
@@ -1262,6 +1291,8 @@ export default function OwnedWorkspace() {
             {photoEntry && <p>Connectez-vous ou créez un compte QMAPS pour ajouter une photo à cette fiche.</p>}
             {waitlistEntry && <p>Connectez-vous à votre compte QMAPS pour rejoindre la liste d’attente de cette fiche.</p>}
             {claimHistoryEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos demandes de gestion.</p>}
+            {reviewHistoryEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos avis.</p>}
+            {publisherBlocksEntry && <p>Connectez-vous à votre compte QMAPS pour gérer vos éditeurs bloqués.</p>}
             {claimEntry && <p>Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche.</p>}
             <OwnedLogin
               key={loginEntryMode}
@@ -1284,11 +1315,20 @@ export default function OwnedWorkspace() {
             {claimHistoryEntry ? (
               <OwnClaimHistory key={user.id} viewer={user.id} available={user.claim_history_available === true}
                 onVerifySession={() => void refresh()} />
+            ) : reviewHistoryEntry ? (
+              <OwnedReviewHistory key={user.id} viewer={user.id} available={user.own_review_history_available === true} />
+            ) : publisherBlocksEntry ? (
+              <OwnedPublisherBlocks key={user.id} viewer={user.id} available={user.publisher_block_management_available === true}
+                onVerifySession={() => void refresh()} />
             ) : (
               <PostFeedbackScope key={user.id}>
                 {user.claim_history_available === true && <Link className="inline-block underline" to={ownedClaimHistoryUrl}>
                   Mes demandes de gestion
                 </Link>}
+                {!placeId && user.own_review_history_available === true &&
+                  <Link className="block underline" to={ownedReviewHistoryUrl}>Mes avis</Link>}
+                {!placeId && user.publisher_block_management_available === true &&
+                  <Link className="block underline" to={ownedPublisherBlocksUrl}>Éditeurs bloqués</Link>}
                 {!claimEntry && !waitlistEntry && !reviewManagementEntry && <PublicationTerms key={user.id} userId={user.id} />}
                 {placeId
                   ? managementEntry

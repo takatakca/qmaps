@@ -165,11 +165,31 @@ const AdminReviews = () => {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Supprimer définitivement cet avis ?")) return;
-    const { error } = await supabase.from("reviews").delete().eq("id", id);
-    if (error) toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    else { toast({ title: "Avis supprimé" }); void load(); }
+  const handleDelete = async (review: Review) => {
+    const reviewer = user?.id;
+    if (!reviewer || currentReviewer.current !== reviewer || visibilityWrites.current.has(review.id) ||
+        !confirm("Supprimer définitivement cet avis ?")) return;
+    // Serialize deletion with other visibility decisions on the same displayed review.
+    visibilityWrites.current.add(review.id);
+    setVisibilityPending(current => ({ ...current, [review.id]: true }));
+    try {
+      let confirmed = false;
+      try {
+        const { data, error } = await supabase.from("reviews").delete().eq("id", review.id)
+          .eq("updated_at", review.updated_at).select("id").maybeSingle();
+        confirmed = !error && data?.id === review.id;
+      } catch { /* An unanswered deletion cannot be confirmed or replayed. */ }
+      if (currentReviewer.current !== reviewer) return;
+      toast(confirmed ? { title: "Avis supprimé" } : {
+        title: "Suppression non confirmée",
+        description: "Vérifiez l’avis après sa relecture avant de réessayer.",
+        variant: "destructive",
+      });
+      await load();
+    } finally {
+      visibilityWrites.current.delete(review.id);
+      setVisibilityPending(({ [review.id]: _finished, ...current }) => current);
+    }
   };
 
   const currentRead = reviewRead?.scope === scope ? reviewRead : null;
@@ -241,7 +261,7 @@ const AdminReviews = () => {
                       <Button type="button" size="sm" variant="outline" disabled={visibilityPending[r.id]}
                         onClick={() => void recordExam(r, true)}>Relire l’examen</Button>
                     )}
-                    <Button size="sm" variant="ghost" disabled={visibilityPending[r.id]} onClick={() => handleDelete(r.id)}>Supprimer</Button>
+                    <Button size="sm" variant="ghost" disabled={visibilityPending[r.id]} onClick={() => void handleDelete(r)}>Supprimer</Button>
                   </div>
                 </div>
                 {r.body && <p className="mt-2 text-sm whitespace-pre-wrap">{r.body}</p>}

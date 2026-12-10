@@ -1,3 +1,29 @@
+## Addendum — résultat du CI post-fusion #369 — 10 décembre 2026 — 17:18 EST (22:18 UTC)
+
+- Le SHA de code fusionné #369 reste `1120eaaaaa0d18a0709f109bcfb47b9117101387`. Les commits de continuité ont ensuite avancé `main` jusqu'à `5bf12e72e8bd390b7c06bbf41df5d7af9facad63` (puis le présent addendum).
+- **CI #48660057631 : échec confirmé** au premier essai. `bun run go:no-go:json` a renvoyé `NO-GO`, 3/4 étapes réussies. Launch checks, build et snapshot de release sont passés; l'étape `Tests` interne a résumé l'échec comme `Vitest failed suites: src/test/ownedWaitlistForm.test.tsx`. Dans ce job, lint, TypeScript, le premier step Test, Chromium loopback et Chromium launch avaient tous réussi. Le test Go/No-Go relance une seconde fois `bun run test`; aucune assertion détaillée n'a été exposée par le résumé du script. Ce seul constat ne démontre pas un défaut causé par #369.
+- **Relance ciblée demandée :** `rerun_failed_workflow_run_jobs` a été acceptée. Au contrôle suivant, l'exécution #48660057631 était `queued`, sans résultat du nouvel essai. Ne pas marquer le CI comme vert avant son achèvement.
+- **Autres workflows post-fusion :** [API/PostgreSQL #48660057643](https://github.com/takatakca/qmaps/actions/runs/48660057643) `success` (jobs standalone et upgrade/rollback); [marchand/invité #48660057753](https://github.com/takatakca/qmaps/actions/runs/48660057753) `success`.
+- Les commits de notes sur `5bf12e7` ont eux-mêmes déclenché les runs push #48660790429 (CI), #48660790870 (API/PostgreSQL), #48660790358 (marchand/invité); tous étaient `queued` au dernier contrôle. Ils devront être relus sur leur SHA exact.
+- **Décision actuelle : NO-GO automatisé en attente de rejeu.** Aucun correctif de test n'a été apporté sans reproduction ni environnement de checkout local; l'accès réseau de l'environnement ne résout pas `github.com`. Priorité : inspecter le résultat du rejeu et les runs des notes; si la même suite échoue de nouveau, reproduire sur un environnement disponible avant de corriger. Aucun déploiement LIVE ni courriel de fin.
+
+---
+
+## Point de situation réconcilié — 10 décembre 2026 — 17:13 EST (22:13 UTC)
+
+**Décision : QMAPS n'est pas finalisé à 100 % et n'est pas déclaré LIVE-validé dans son ensemble.** Les travaux de code/CI ne remplacent pas les preuves de déploiement, de base, de comptes, de fournisseurs ou d'applications natives.
+
+- **HEAD `main` :** `1120eaaaaa0d18a0709f109bcfb47b9117101387`, fusion de #369 à 22:13:29 UTC; PR #369 ajoute l'historique privé des avis et la migration additive 048.
+- **Après fusion :** [CI #48660057631](https://github.com/takatakca/qmaps/actions/runs/48660057631) et [API/PostgreSQL #48660057643](https://github.com/takatakca/qmaps/actions/runs/48660057643) étaient `in_progress`; [parcours #48660057753](https://github.com/takatakca/qmaps/actions/runs/48660057753) était `success`. Les 127 tests Web ciblés/Chromium et essais PostgreSQL isolés décrits dans #369 sont les contrôles pré-fusion, pas la preuve d'un déploiement API.
+- **Parent immédiatement antérieur `f1ccf9d601c53299532e1fd45181831d12a77f2e` :** trois workflows CI/API/merchant-guest réussis (#48650926022, #48650925977, #48650926197), dont les contrôles PostgreSQL jetables et upgrade-rollback. Ils ne certifient pas le registre de production.
+- **Dernière observation publique consignée :** issue #17, commentaire [#7600900846](https://github.com/takatakca/qmaps/issues/17#issuecomment-7600900846), 2026-12-10 21:31:39 UTC (16:31:39 EST) : Web `f1ccf9d601c53299532e1fd45181831d12a77f2e` sur les deux domaines, API `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`; seules les lectures anonymes précises décrites dans le reçu ont été faites. L'API LIVE est donc antérieure à la fusion #369 selon le dernier reçu connu; migration 048 et nouvelles capacités ne sont pas attestées en production.
+- **Ouvert et non repris ici :** #349 (collections, draft) et #347 (avis du portail marchand, draft). Garder les consignes d'autorisation de Matt; aucune fusion/écriture effectuée dans cette reprise.
+- **Blocages actuels :** accès opérateur Coolify/Compose + shell DB et registre/sauvegarde-restauration LIVE; accès/secrets QA autorisés; compte et secrets Stripe Sandbox QMAPS et environnement de préproduction isolé; migration des autres consommateurs Classic (Auth/PostgREST/Storage/Functions) avant zéro-Supabase; clé Android QMAPS originale et chaîne iOS/boutiques/appareils réels; preuve de surveillance/SLA support et feu vert final du propriétaire. Google Drive non accessible via les connecteurs de cette session.
+- **Contrôle frais impossible ici :** manifeste et santé refusés comme URL inaccessibles par l'outil Web; requêtes HTTP de l'environnement bloquées dès la résolution DNS. Aucun dispatch du workflow manuel de vérification publique disponible. Cette note ne prétend donc pas que `1120e...` est servi.
+- **Effets de cette reprise :** réconciliation des scopes et mise à jour de la relève; pas de changement de production, de base, de secrets, de facturation ou de boutiques. Aucun achat/paiement. Pas de courriel de fin tant que toutes les preuves n'existent pas.
+
+---
+
 ## Point vérifié — 6 décembre 2026 (production et limites de recette)
 
 **Dernière publication contrôlée, 19:29:39–19:29:46 UTC :** les trois manifestes web servent `107485a1c57d08526eb2fdeda6958a30d523e11d`; l’API sert toujours `90e04de5c65450e5f9e55c6f43a79d50001c76dc`. Le module web reste `/assets/index-Czq4zQvb.js`. Ce nouveau SHA web n’est pas une livraison du backend.

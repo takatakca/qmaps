@@ -14,6 +14,10 @@ export type QmapsUser = {
   roles: string[];
   claim_history_available?: boolean;
   own_review_read_available?: boolean;
+  own_review_history_available?: boolean;
+  messaging_available?: boolean;
+  own_waitlist_cancellation_available?: boolean;
+  publisher_block_management_available?: boolean;
 };
 export type QmapsPlace = {
   id: string;
@@ -35,7 +39,14 @@ export type QmapsPlace = {
   owner_review_paging_available?: boolean;
   owner_post_withdrawal_available?: boolean;
   owner_post_edit_available?: boolean;
+  owner_storefront_action_available?: boolean;
+  owner_menu_draft_available?: boolean;
+  owner_menu_draft_edit_available?: boolean;
+  owner_menu_availability_available?: boolean;
+  owner_operating_status_available?: boolean;
+  operating_status?: unknown;
   storefront_action?: unknown;
+  menu_available?: boolean;
 };
 export async function ownedApi<T>(
   path: string,

@@ -24,6 +24,7 @@ const municipalImport = {
 };
 const placePath = (id: string) => "/api/v1/browser/places/" + id;
 const postsPath = (id: string) => placePath(id) + "/posts";
+const directoryPath = (id: string) => "/api/v1/browser/directory/" + id;
 const postsHeading = () => [...host.querySelectorAll("h2")]
   .find(heading => heading.textContent === "Actualités du commerce");
 const historySection = () => host.querySelector('section[aria-label="Histoire du commerce"]');
@@ -59,6 +60,23 @@ async function showPlace(id: string) {
 }
 
 describe("public QMAPS detail", () => {
+  it.each([["temporarily_closed", "Temporairement fermé"], ["seasonal", "Saisonnier / En pause"],
+    ["open", null], ["hidden", null], [undefined, null]] as const)("shows only a verified public operating status (%s)", async (status, copy) => {
+    const id = "e01de00e-6de9-5663-b09b-18284e356a83";
+    const requests = vi.fn(async (url: string, init: RequestInit) => {
+      expect(init.method).toBe("GET");
+      if (url === placePath(id)) return Response.json({ id, name: "Commerce de recette", city: "Montréal", operating_status: status });
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", requests);
+    await showPlace(id);
+    const banner = host.querySelector('[aria-label="État d’activité du commerce"]');
+    if (copy) expect(banner).toHaveTextContent(copy);
+    else expect(banner).toBeNull();
+    expect(host).not.toHaveTextContent("Ouvert maintenant");
+    expect(requests.mock.calls.some(([path]) => path.endsWith("/operating-status"))).toBe(false);
+  });
+
   it("uses only the exact public listing coordinates for a directions link", async () => {
     const id = "e01de00e-6de9-5663-b09b-18284e356a83";
     const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
@@ -132,7 +150,7 @@ describe("public QMAPS detail", () => {
     } else expect(siteLink).toBeNull();
     expect(section?.querySelectorAll("a")).toHaveLength(tel && web ? 2 : 1);
     expect(host).not.toHaveTextContent("Contact privé de recette");
-    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[placePath(id), "GET"], [postsPath(id), "GET"]]);
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[placePath(id), "GET"], [directoryPath(id), "GET"], [postsPath(id), "GET"]]);
   });
 
   it.each([
@@ -168,7 +186,7 @@ describe("public QMAPS detail", () => {
     expect(host.querySelector('a[href^="tel:"], a[href="https://shop.example.invalid/"]')).toBeNull();
   });
 
-  it("shows the exact listing’s weekly hours and sorted Québec civil-date exceptions without another request", async () => {
+  it("shows the exact listing’s weekly hours and sorted Québec civil-date exceptions without a separate hours request", async () => {
     // It is still January 1 in Québec even though the UTC date is January 2.
     vi.setSystemTime(new Date("2027-01-02T02:00:00Z"));
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
@@ -198,7 +216,7 @@ describe("public QMAPS detail", () => {
       "Fermé", "18:00 – 03:00 (lendemain)", "10:00 – 12:00, 13:00 – 17:00",
     ]);
     expect(host).not.toHaveTextContent(/ouvert maintenant|fermé maintenant|Note hebdomadaire non affichée|Note datée non affichée/i);
-    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[placePath(id), "GET"], [postsPath(id), "GET"]]);
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([[placePath(id), "GET"], [directoryPath(id), "GET"], [postsPath(id), "GET"]]);
   });
 
   it.each([
@@ -238,7 +256,7 @@ describe("public QMAPS detail", () => {
     expect(section?.textContent).toContain(story);
     expect(section?.querySelector('[data-preview="history"]')).toBeNull();
     expect(host).not.toHaveTextContent("Note privée de recette");
-    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), postsPath(id)]);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), directoryPath(id), postsPath(id)]);
   });
 
   it.each([
@@ -342,7 +360,7 @@ describe("public QMAPS detail", () => {
       expect(claim).toHaveTextContent("Demander la gestion de cette fiche");
       expect(host).toHaveTextContent("vérifier votre demande");
     } else expect(claim).toBeNull();
-    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), postsPath(id)]);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), directoryPath(id), postsPath(id)]);
     expect(host.querySelector('a[href*="onglet=avis"]')).not.toBeNull();
   });
 
@@ -453,6 +471,7 @@ describe("public QMAPS detail", () => {
     expect(request.mock.calls.map(([url, options]) => [url, options.method, options.credentials])).toEqual([
       [placePath(id), "GET", "same-origin"],
       [placePath(id), "GET", "omit"],
+      [directoryPath(id), "GET", "omit"],
       [postsPath(id), "GET", "omit"],
     ]);
     expect(postsHeading()).toBeDefined();
@@ -499,7 +518,7 @@ describe("public QMAPS detail", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(host).toHaveTextContent(action.body);
     expect(postsHeading()).toBeUndefined();
-    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), postsPath(id)]);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), directoryPath(id), postsPath(id)]);
   });
 
   it.each(["older API", "unsupported link", "example listing"])("does not render a storefront button for %s", async mode => {
@@ -537,7 +556,7 @@ describe("public QMAPS detail", () => {
     vi.stubGlobal("fetch", request);
     await showPlace(id);
 
-    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), postsPath(id)]);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), directoryPath(id), postsPath(id)]);
     expect(postsHeading()).toBeUndefined();
     expect(host).not.toHaveTextContent("Actualités du commerce indisponibles");
   });

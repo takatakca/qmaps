@@ -1,0 +1,190 @@
+import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OwnedClaim, OwnedClaimDraftScope, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
+import OwnClaimHistory from "@/components/account/OwnClaimHistory";
+
+const viewer = "58afa001-0000-4000-8000-000000000001";
+const place = { id: "58afa001-0000-4000-8000-000000000002", name: "Commerce de recette", city: "Montréal" };
+const claimId = "58afa001-0000-4000-8000-000000000003";
+const other = "58afa001-0000-4000-8000-000000000004";
+const api = "/api/v1/browser/";
+const claim = api + `places/${place.id}/claim?account=${viewer}`;
+const exact = api + `places/${place.id}/claim/withdrawals/${claimId}?account=${viewer}`;
+const receipt = { account: viewer, placeId: place.id, claimId, status: "withdrawn" };
+const pending = { status: "pending", claimId };
+const optedOut = { status: "rejected", reason: "withdrawn" };
+const begin = "Retirer ma demande";
+const confirm = "Confirmer le retrait";
+const recovery = "Vérifier le retrait";
+const positive = "Votre demande de gestion a été retirée.";
+const failed = (status: number, error: string) => Response.json({ error }, { status });
+let root: Root;
+let host: HTMLDivElement;
+let cache: QueryClient;
+const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label);
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => { act(callback); });
+});
+afterEach(() => {
+  act(() => root.unmount()); cache.clear(); host.remove();
+  notifyManager.setNotifyFunction(callback => { callback(); }); vi.unstubAllGlobals();
+});
+function requestWith(handler: (path: string, method: string, options: RequestInit) => Response | Promise<Response>) {
+  const request = vi.fn(async (path: string, options: RequestInit) => {
+    const method = options.method ?? "GET";
+    if (path === exact && method === "POST") expect(JSON.parse(String(options.body))).toEqual({ confirmed: true });
+    if (path === api + `places/${place.id}`) return Response.json({ ...place, claimable: true });
+    return handler(path, method, options);
+  });
+  vi.stubGlobal("fetch", request);
+  return request;
+}
+async function mount(surface: "detail" | "history" | "hidden" = "detail") {
+  await act(async () => root.render(<QueryClientProvider client={cache}><MemoryRouter
+    future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <OwnedClaimDraftScope>{surface === "history" ? <OwnClaimHistory viewer={viewer} available onVerifySession={vi.fn()} />
+      : surface === "hidden" ? <OwnedUnavailableClaimHistory userId={viewer} placeId={place.id}
+          unavailable={<p>Fiche introuvable.</p>} onVerifySession={vi.fn()} />
+      : <OwnedClaim userId={viewer} place={place} onVerifySession={vi.fn()} />}</OwnedClaimDraftScope>
+  </MemoryRouter></QueryClientProvider>));
+}
+async function click(label: string) {
+  await vi.waitFor(() => expect(button(label)).toBeEnabled());
+  await act(async () => button(label)!.click());
+}
+
+describe("independent claim withdrawal", () => {
+  it.each([{ status: "pending" }, { status: "pending", claimId: "unconfirmed" }, { status: "pending", claimId: claimId + "\n" }])("does not offer withdrawal without its exact pending ID (%j)", async response => {
+    const request = requestWith(() => Response.json(response));
+    await mount();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+    expect(button(begin)).toBeUndefined();
+    expect(request.mock.calls.map(([path]) => path)).toEqual([claim]);
+  });
+  it("sends once after confirmation and distinguishes a withdrawal from a refusal", async () => {
+    let withdrawn = false;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(withdrawn ? optedOut : pending);
+      if (path === exact && method === "POST") { withdrawn = true; return Response.json(receipt); }
+      throw new Error("Unexpected request");
+    });
+    await mount();
+    await click(begin);
+    expect(request.mock.calls.map(([path]) => path)).toEqual([claim]);
+    await click("Garder ma demande");
+    expect(button(confirm)).toBeUndefined();
+    await click(begin);
+    await act(async () => { button(confirm)!.click(); button(confirm)!.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(host).not.toHaveTextContent("Votre demande n’a pas été approuvée.");
+    expect(button(begin)).toBeUndefined();
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST"]);
+  });
+  it("does not acknowledge an unrelated, missing or still-pending receipt, and only rereads", async () => {
+    let reads = 0;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(reads < 3 ? pending : optedOut);
+      if (path === exact && method === "POST") return Response.json({ ...receipt, claimId: other });
+      if (path === exact) return ++reads === 1 ? failed(404, "Introuvable") : Response.json(reads === 2 ? { ...receipt, status: "pending" } : receipt);
+      throw new Error("Unexpected request");
+    });
+    await mount(); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(button(recovery)).toBeEnabled());
+    expect(host).not.toHaveTextContent(positive);
+    expect(button(begin)).toBeUndefined();
+    await click(recovery);
+    expect(host).not.toHaveTextContent(positive);
+    expect(button(begin)).toBeUndefined();
+    await click(recovery);
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST", "GET", "GET", "GET"]);
+  });
+  it("hides previous status and requires the original account before the private GET", async () => {
+    let identityReads = 0;
+    let withdrawn = false;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(withdrawn ? optedOut : pending);
+      if (path === api + "me") return Response.json({ id: ++identityReads === 1 ? other : viewer });
+      if (path === exact && method === "POST") return failed(409, "Session modifiée");
+      if (path === exact && method === "GET") { withdrawn = true; return Response.json(receipt); }
+      throw new Error("Unexpected request");
+    });
+    const flow = () => request.mock.calls.map(([path, options]) => [path, options.method]);
+    await mount(); await click(begin); await click(confirm);
+    const verify = "Vérifier ma connexion";
+    await vi.waitFor(() => expect(button(verify)).toBeEnabled());
+    expect(host).not.toHaveTextContent("Votre demande est en cours de vérification.");
+    await click(verify);
+    expect(flow()).toEqual([[claim, "GET"], [exact, "POST"], [api + "me", "GET"]]);
+    await click(verify);
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(flow().slice(0, 5)).toEqual([[claim, "GET"], [exact, "POST"], [api + "me", "GET"], [api + "me", "GET"], [exact, "GET"]]);
+    expect(flow().filter(([, method]) => method === "POST")).toEqual([[exact, "POST"]]);
+  });
+  it("does not attribute a competing approval to a withdrawal", async () => {
+    let processed = false;
+    requestWith((path, method) => {
+      if (path === claim) return Response.json(processed ? { status: "approved", managementAvailable: false } : pending);
+      if (path === exact && method === "POST") { processed = true; return failed(409, "La demande n’est plus en attente"); }
+      throw new Error("Unexpected request");
+    });
+    await mount(); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée."));
+    expect(host).not.toHaveTextContent(positive);
+    expect(button(begin)).toBeUndefined();
+  });
+  it("uses a different read deadline after the one POST times out", async () => {
+    let withdrawn = false;
+    const request = requestWith((path, method, options) => {
+      if (path === claim) return Response.json(withdrawn ? optedOut : pending);
+      if (path === exact && method === "POST") return new Promise((_resolve, reject) => {
+        options.signal!.addEventListener("abort", () => reject(new DOMException("Timeout", "AbortError")), { once: true });
+      });
+      if (path === exact) {
+        expect(options.signal?.aborted).toBe(false);
+        withdrawn = true; return Response.json(receipt);
+      }
+      throw new Error("Unexpected request");
+    });
+    await mount(); await click(begin);
+    vi.useFakeTimers();
+    try {
+      await act(async () => button(confirm)!.click());
+      await act(async () => vi.advanceTimersByTimeAsync(9_000));
+    } finally { vi.useRealTimers(); }
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST", "GET"]);
+  });
+  it("withdraws a pending request from the private fallback without loading or exposing its hidden listing", async () => {
+    let withdrawn = false;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(withdrawn ? optedOut : pending);
+      if (path === exact && method === "POST") { withdrawn = true; return Response.json(receipt); }
+      throw new Error("Unexpected request");
+    });
+    await mount("hidden"); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(host).not.toHaveTextContent(place.name);
+    expect(host.querySelector('a[href*="/business"], form')).toBeNull();
+    expect(request.mock.calls.map(([path]) => path).every(path => path === claim || path === exact)).toBe(true);
+  });
+  it("labels a voluntary withdrawal in the private list and detail", async () => {
+    requestWith(path => path === claim ? Response.json(optedOut) : Response.json({ items: [{
+      ...optedOut, placeId: place.id, name: place.name, createdAt: "2026-12-10T09:30:00Z",
+    }], nextAfter: null }));
+    await mount();
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(host).not.toHaveTextContent("Votre demande n’a pas été approuvée.");
+    await mount("history");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Retirée par vous"));
+    expect(host).not.toHaveTextContent("Non approuvée");
+  });
+});

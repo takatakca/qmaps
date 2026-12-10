@@ -7,10 +7,18 @@ import ErrorBoundary from "@/components/ErrorBoundary";
 
 const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const publishedPhoto = "87aa7cd1-24d5-4d0a-88d8-bfd0c4228fa0";
+const priorCover = "a7aa7cd1-24d5-4d0a-88d8-bfd0c4228fa0";
 const galleryPath = "/api/v1/browser/places/" + id + "/photos";
+const firstPage = galleryPath + "?offset=0&account=qa-gallery";
+const coverPath = "/api/v1/browser/photos/" + publishedPhoto + "/cover?account=qa-gallery";
 const failure = () => Response.json({ error: "Service indisponible" }, { status: 503 });
 const photo = (id: string) => ({ id, merchant_photo: false, mine: false, cover: false });
 const gallery = (ids: string[], next: number | null = null) => Response.json({ photos: ids.map(photo), next });
+const coverPage = (cover = priorCover, next: number | null = null) => Response.json({
+  photos: [cover, cover === priorCover ? publishedPhoto : priorCover].map(id => ({
+    id, mine: true, merchant_photo: true, cover: id === cover,
+  })), next,
+});
 let root: Root;
 let host: HTMLDivElement;
 let cache: QueryClient;
@@ -29,11 +37,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(readOnly = true) {
+async function mount(readOnly = true, place = id, viewer = "qa-gallery") {
   await act(async () => root.render(<QueryClientProvider client={cache}>
     <ErrorBoundary>
       <h1>Fiche de recette</h1>
-      <OwnedGallery place={id} viewer="qa-gallery" readOnly={readOnly} publicCredentials={readOnly ? "omit" : undefined} />
+      <OwnedGallery place={place} viewer={viewer} readOnly={readOnly} publicCredentials={readOnly ? "omit" : undefined} />
     </ErrorBoundary>
   </QueryClientProvider>));
 }
@@ -216,6 +224,94 @@ describe("QMAPS public and account gallery recovery", () => {
     expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
       [galleryPath + "?offset=0&account=qa-gallery", "GET"],
       ["/api/v1/browser/photos/" + publishedPhoto + action + "?account=qa-gallery", method],
+    ]);
+  });
+
+  it("confirms only the chosen current cover after a lost PUT, rereading only the account's first page", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage(priorCover, 24)).mockResolvedValueOnce(gallery(["next"]))
+      .mockResolvedValueOnce(failure()).mockResolvedValueOnce(coverPage(publishedPhoto, 24));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Voir plus de photos")).toBeEnabled());
+    await act(async () => button("Voir plus de photos")!.click());
+    await until(() => expect(urls()).toContain("/api/v1/photos/next"));
+    await act(async () => { button("Choisir comme couverture")!.click(); button("Choisir comme couverture")!.click(); });
+    await until(() => expect(host).toHaveTextContent("La photo choisie est actuellement en couverture."));
+    expect(host).not.toHaveTextContent("Couverture modifiée");
+    expect(urls()).toEqual(["/api/v1/photos/" + publishedPhoto, "/api/v1/photos/" + priorCover]);
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [firstPage, "GET"], [galleryPath + "?offset=24&account=qa-gallery", "GET"], [coverPath, "PUT"], [firstPage, "GET"],
+    ]);
+  });
+
+  it("keeps an inconclusive cover locked until a read-only retry, without attributing a different cover", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage()).mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(failure()).mockResolvedValueOnce(coverPage());
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(button("Vérifier la couverture")).toBeEnabled());
+    expect(button("Choisir comme couverture")).toBeDisabled();
+    expect(host).not.toHaveTextContent(/Couverture modifiée|est actuellement en couverture\./);
+    await act(async () => { button("Vérifier la couverture")!.click(); button("Vérifier la couverture")!.click(); });
+    await until(() => expect(host).toHaveTextContent("La couverture choisie n’a pas été confirmée."));
+    expect(button("Choisir comme couverture")).toBeEnabled();
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [firstPage, "GET"], [coverPath, "PUT"], [firstPage, "GET"], [firstPage, "GET"],
+    ]);
+  });
+
+  it("verifies the original session before reopening an uncertain private cover", async () => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage()).mockResolvedValueOnce(failure())
+      .mockResolvedValueOnce(Response.json({ error: "Session modifiée" }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ id: "another-account" }))
+      .mockResolvedValueOnce(Response.json({ id: "qa-gallery" }))
+      .mockResolvedValueOnce(coverPage(publishedPhoto));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(urls()).toEqual([]);
+    await act(async () => button("Vérifier ma connexion")!.click());
+    expect(urls()).toEqual([]);
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      firstPage, coverPath, firstPage, "/api/v1/browser/me",
+    ]);
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await until(() => expect(host).toHaveTextContent("La photo choisie est actuellement en couverture."));
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [firstPage, "GET"], [coverPath, "PUT"], [firstPage, "GET"],
+      ["/api/v1/browser/me", "GET"], ["/api/v1/browser/me", "GET"], [firstPage, "GET"],
+    ]);
+  });
+
+  it("cancels an old listing's ongoing cover read and does not apply it to the next account or place", async () => {
+    let finish!: (value: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const otherPlace = "7444a6d1-a00d-49b9-84b0-c480074e3f26";
+    const nextPage = `/api/v1/browser/places/${otherPlace}/photos?offset=0&account=other-viewer`;
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage()).mockResolvedValueOnce(failure())
+      .mockReturnValueOnce(pending).mockResolvedValueOnce(gallery(["updated-place"]));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(request).toHaveBeenCalledTimes(3));
+    const signal = request.mock.calls[2][1].signal;
+    expect(signal?.aborted).toBe(false);
+    await mount(false, otherPlace, "other-viewer");
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish(coverPage(publishedPhoto)));
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/updated-place"]));
+    expect(host).not.toHaveTextContent("La photo choisie est actuellement en couverture.");
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [firstPage, "GET"], [coverPath, "PUT"], [firstPage, "GET"], [nextPage, "GET"],
     ]);
   });
 

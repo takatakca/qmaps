@@ -25,7 +25,7 @@ async function request(path, { method = "GET", member, body, status = 200, brows
   assert.ok(allowed.includes(response.status), `${method} ${path}: expected ${allowed.join(" / ")}, got ${response.status}`);
   const cache = response.headers.get("cache-control")?.split(",").map((directive) => directive.trim());
   assert.ok(cache?.includes("no-store"));
-  if (path.includes("/waitlist/") && method === "GET") assert.ok(cache?.includes("private"));
+  if (path.includes("/waitlist/") && (method === "GET" || (method === "PATCH" && response.ok))) assert.ok(cache?.includes("private"));
   if (path.startsWith("/v1/browser/me/places?") && response.ok) assert.deepEqual(cache, ["no-store"]);
   return { status: response.status, data: response.status === 204 ? null : await response.json() };
 }
@@ -217,6 +217,39 @@ await request(baseQueue(sameOwnerListing) + "/" + waiting.id + accountQuery(owne
 assert.deepEqual(await listQueue(listing, owner), empty, "A status read must not change the queue");
 await transition(listing, waiting.id, owner, "accepted", "cancelled", { status: 409 });
 assert.deepEqual(await payload(settings(listing)), settingsOff);
+
+const cancellationTarget = differentOwnerListing;
+const cancelAsGuest = (item, from, status = 200) => payload(customerReceipt(cancellationTarget, item) + accountQuery(guest), {
+  method: "PATCH", member: guest, browser: true, body: { from, to: "cancelled" }, status,
+});
+const pendingCancellation = await sendGuest(guest, "Annulation avant accueil", 2, cancellationTarget);
+assert.deepEqual(await cancelAsGuest(pendingCancellation, "pending"), { id: pendingCancellation.id, status: "cancelled" });
+assert.equal((await payload("/v1/me" + accountQuery(guest), { member: guest, browser: true })).own_waitlist_cancellation_available, true);
+assert.deepEqual(await listQueue(cancellationTarget, other), empty);
+const acceptedCancellation = await sendGuest(guest, "Annulation après confirmation", 2, cancellationTarget);
+await transition(cancellationTarget, acceptedCancellation.id, other, "pending", "accepted");
+await request(settings(cancellationTarget), { method: "PUT", member: other, body: settingsOff, status: 204 });
+const cancelledFromAccepted = { from: "accepted", to: "cancelled" };
+await request(customerReceipt(cancellationTarget, acceptedCancellation) + accountQuery(guest), {
+  method: "PATCH", browser: true, body: cancelledFromAccepted, status: 401 });
+await request(customerReceipt(cancellationTarget, acceptedCancellation) + accountQuery(owner), {
+  method: "PATCH", member: owner, browser: true, body: cancelledFromAccepted, status: 404 });
+await request(customerReceipt(listing, acceptedCancellation) + accountQuery(guest), {
+  method: "PATCH", member: guest, browser: true, body: cancelledFromAccepted, status: 404 });
+assert.deepEqual(await payload(customerReceipt(cancellationTarget, acceptedCancellation) + accountQuery(guest), { member: guest, browser: true }),
+  { id: acceptedCancellation.id, status: "accepted" });
+await request(customerReceipt(cancellationTarget, acceptedCancellation), { method: "PATCH", member: guest, browser: true,
+  body: { from: "accepted", to: "cancelled" }, status: 400 });
+await request(customerReceipt(cancellationTarget, acceptedCancellation) + accountQuery(guest), { method: "PATCH", member: guest,
+  browser: true, body: { from: "accepted", to: "completed" }, status: 400 });
+await cancelAsGuest(acceptedCancellation, "pending", 409);
+assert.deepEqual(await cancelAsGuest(acceptedCancellation, "accepted"), { id: acceptedCancellation.id, status: "cancelled" });
+await cancelAsGuest(acceptedCancellation, "accepted", 409);
+assert.deepEqual(await payload(customerReceipt(cancellationTarget, acceptedCancellation) + accountQuery(guest), { member: guest, browser: true }),
+  { id: acceptedCancellation.id, status: "cancelled" });
+assert.deepEqual(await listQueue(cancellationTarget, other), empty);
+assert.deepEqual(await payload(settings(cancellationTarget)), settingsOff);
+console.log("QMAPS customer cancellation uses only the exact active request, checks account and listing isolation, and preserves receipts after admissions close.");
 
 await request(settings(sameOwnerListing), { method: "PUT", member: owner, body: settingsOn, status: 204 });
 const waitingIds = new Set();

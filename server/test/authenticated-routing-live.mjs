@@ -16,10 +16,20 @@ import { verifyOwnedCollections } from "./owned-collections-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 import { verifyOwnerReviewPaging } from "./owner-reviews-live.mjs";
 import { verifyOwnReviewRead } from "./own-review-live.mjs";
+import { verifyOwnReviewHistory } from "./own-review-history-live.mjs";
+import { verifyMessagingNotifications } from "./messaging-notifications-live.mjs";
 import { verifyPublicReviewTotals } from "./public-review-totals-live.mjs";
 import { verifyOwnedPostWithdrawal } from "./owned-post-withdrawal-live.mjs";
 import { verifyOwnedPostEdit } from "./owned-post-edit-live.mjs";
+import { verifyOwnedStorefrontAction } from "./owned-storefront-action-live.mjs";
+import { verifyOwnedMenuDraft } from "./owned-menu-draft-live.mjs";
+import { verifyOwnedMenuDraftContent } from "./owned-menu-draft-content-live.mjs";
+import { verifyOwnedOperatingStatus } from "./owned-operating-status-live.mjs";
+import { verifyOwnedMenu } from "./owned-menu-live.mjs";
 import { verifyOwnerTransfers } from "./owner-transfers-live.mjs";
+import { verifyOwnerTransferInitiation } from "./owner-transfer-initiation-live.mjs";
+import { verifyClaimRejectionCode } from "./claim-rejection-live.mjs";
+import { verifyListingReportReceipts } from "./listing-report-receipt-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
 assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
@@ -138,6 +148,36 @@ try {
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
     ], sql),
   });
+  await verifyOwnedStorefrontAction({ localApi, owner: created.MERCHANT, observer: created.OBSERVER,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyOwnedMenuDraft({ localApi, owner: created.CLIENT, observer: created.OBSERVER,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyOwnedMenuDraftContent({ localApi, owner: created.CLIENT, observer: created.OBSERVER,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyOwnedOperatingStatus({ localApi, owner: created.MERCHANT, observer: created.OBSERVER,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyOwnedMenu({ localApi, owner: created.MERCHANT, observer: created.OBSERVER,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
   docker([
     "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
     "-v", `first_place=${place.id}`, "-v", `first_owner=${created.MERCHANT.user_id}`,
@@ -234,9 +274,44 @@ try {
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
     ], sql),
   });
+  await verifyOwnerTransferInitiation({ localApi, owner: created.MERCHANT, successor: created.OBSERVER,
+    admin, otherAdmin: created.TRANSFER_ADMIN,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyClaimRejectionCode({ localApi, applicant: created.CLIENT, unrelated: created.OBSERVER,
+    admin, otherAdmin: created.TRANSFER_ADMIN,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyListingReportReceipts({ localApi, admin, otherAdmin: created.TRANSFER_ADMIN, reporter: created.CLIENT,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
   await verifyOwnReviewRead({ localApi, place: reviewPlace, otherPlace: place, reviewer,
     owner: created.MERCHANT, observer: created.OBSERVER, admin, oldestReview, reviewSql,
     publicIds: guest.map(row => row.id),
+  });
+  created.REVIEW_HISTORY_OWNER = await setup("/v1/accounts/register", { method: "POST", status: 201,
+    body: { handle: "qa-review-history-" + suffix, password: randomBytes(24).toString("base64url") } });
+  await verifyOwnReviewHistory({ localApi, viewer: created.REVIEW_HISTORY_OWNER, other: created.BILLING_OWNER, emptyViewer: admin,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyMessagingNotifications({
+    localApi, viewer: created.CLIENT, recipient: created.OBSERVER, outsider: created.MERCHANT,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
   });
   const path = "/v1/browser/console";
   const scopedOverview = `${path}?${new URLSearchParams({ account: admin.user_id })}`;
