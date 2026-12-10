@@ -148,7 +148,7 @@ describe("Notifications réelles du compte marchand", () => {
 
     fake.user = null;
     await render();
-    await show("Page de connexion");
+    await show("Connexion QMAPS indépendante");
     expect(host).not.toHaveTextContent("Notification de l’autre compte");
     expect(fake.fetch).toHaveBeenCalledTimes(2);
   });
