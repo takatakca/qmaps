@@ -150,7 +150,7 @@ describe("availability of existing menu items for the verified merchant", () => 
     await click("Confirmer la disponibilité");
     expect(panel()).toHaveTextContent("Publication suspendue");
     expect(panel()).toHaveTextContent(item.name);
-    expect(button("Vérifier ma connexion")).toBeUndefined();
+    expect(Array.from(panel()!.querySelectorAll("button")).some(candidate => candidate.textContent === "Vérifier ma connexion")).toBe(false);
     expect(reads()).toEqual([["GET", firstPage], ["PUT", base + "/" + secondId + context]]);
   });
   it("keeps menu articles private after a refused session and verifies the same account before the receipt", async () => {
