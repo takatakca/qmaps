@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-exact-claim-receipt | 153 tests ciblés, PostgreSQL jetable et Chromium verts | retrouver le reçu de la demande exacte quand la réponse à l’envoi se perd, sans second envoi ni divulgation des coordonnées | confirmer en CI et distinguer le SHA Web servi de l’API requise par la migration 031
+
 2026-12-10 | Codex | codex/qmaps-owner-review-pages | 157 tests ciblés, PostgreSQL jetable et Chromium verts | permettre au propriétaire de parcourir les avis plus anciens et de relire la réponse exacte, sans renvoi | confirmer en CI puis vérifier le Web séparément de l’API et conserver le parcours existant si l’API ne signale pas la pagination
 
 2026-12-10 | Codex | codex/qmaps-review-customer-recovery | 150 tests ciblés et Chromium verts | conserver l’avis visible du client dans la liste bornée et bloquer la répétition d’un envoi sans reçu | confirmer les règles de liste et de modération sur PostgreSQL jetable et vérifier le Web sans écriture en production

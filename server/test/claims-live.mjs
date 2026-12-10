@@ -21,6 +21,7 @@ const queuePath = "/v1/console/claims";
 const inAccount = (path, member) => `${path}?account=${member.user_id}`;
 const action = (id, decision) => `${queuePath}/${id}/${decision}`;
 const receiptPath = (id) => `${queuePath}/${id}`;
+const submissionReceipt = (suffix, member, requestId) => `${inAccount(claim(suffix) + "/receipt", member)}&requestId=${requestId}`;
 
 async function request(path, { method = "GET", member, data, browser = false,
   originHeader = "https://qmaps.ca", status = 200, } = {}) {
@@ -47,6 +48,9 @@ async function request(path, { method = "GET", member, data, browser = false,
   }
   if (method === "GET" && /^\/v1\/(?:browser\/)?me\/claims(?:\?|$)/.test(path)) {
     assert.ok(cacheDirectives.includes("private"), "Claim history must be private even on refusal");
+  }
+  if (method === "GET" && /^\/v1\/(?:browser\/)?places\/[a-f0-9-]{36}\/claim\/receipt(?:\?|$)/.test(path)) {
+    assert.ok(cacheDirectives.includes("private"), "Submission receipts must be private even on refusal");
   }
   return { status: response.status, data: await response.json() };
 }
@@ -330,6 +334,28 @@ const keyedAttempt = { ...rival, requestId };
 const receiptFor = (status, requestId) => ({ status, requestId });
 const pendingAt = async (suffix, email) => (await queue()).filter(row => row.placeId === fixture(suffix) && row.email === email);
 const sent = (await post(claim("0002"), second, keyedAttempt, { browser: true })).data;
+// The transaction has committed, but a claimant may not have received the POST
+// response. Read the exact attempt with no replay and no private form fields.
+assert.deepEqual(await data(submissionReceipt("0002", second, requestId), { member: second, browser: true }),
+  receiptFor("pending", requestId));
+assert.deepEqual(await data(submissionReceipt("0002", second, requestId.toUpperCase()), { member: second }),
+  receiptFor("pending", requestId));
+assert.deepEqual(await state("0002", second), { status: "pending" }, "The existing aggregate status remains unchanged");
+await request(submissionReceipt("0002", second, requestId), { browser: true, status: 401 });
+await request(submissionReceipt("0002", second, requestId), { member: first, browser: true, status: 409 });
+for (const [suffix, member, key] of [["0002", first, requestId], ["0002", admin, requestId],
+  ["0003", second, requestId], ["0099", second, requestId], ["0002", second, randomUUID()]]) {
+  assert.deepEqual(await data(submissionReceipt(suffix, member, key), { member, status: 404 }),
+    { error: "Demande introuvable" });
+}
+const submissionPath = claim("0002") + "/receipt";
+for (const path of [submissionPath, submissionPath + "?requestId=" + requestId,
+  submissionPath + "?account=invalid&requestId=" + requestId,
+  inAccount(submissionPath, second), submissionReceipt("0002", second, "incorrect"),
+  submissionReceipt("0002", second, requestId) + "&requestId=" + requestId,
+  submissionReceipt("0002", second, requestId) + "&account=" + second.user_id]) {
+  await request(path, { member: second, status: 400 });
+}
 const keyedQueue = await pendingAt("0002", rival.email);
 assert.equal(keyedQueue.length, 1);
 assert.deepEqual(Object.keys(keyedQueue[0]).sort(), fieldSet, "The admin queue must not expose the attempt key");
@@ -361,6 +387,8 @@ const nextQueue = await pendingAt("0002", rival.email);
 assert.equal(nextQueue.length, 1, "Concurrent native/browser deliveries must create one request");
 assert.notEqual(nextQueue[0].id, keyedQueue[0].id, "A deliberate new key is a new submission after refusal");
 assert.equal(nextQueue[0].message, newAttempt.message);
+assert.deepEqual(await data(submissionReceipt("0002", second, requestId), { member: second }), receiptFor("rejected", requestId));
+assert.deepEqual(await data(submissionReceipt("0002", second, newKey), { member: second }), receiptFor("pending", newKey));
 assert.deepEqual((await post(claim("0002"), second, keyedAttempt, { browser: true })).data, receiptFor("rejected", requestId));
 await post(claim("0002"), second, { ...newAttempt, requestId: randomUUID() }, { browser: true, status: 409 });
 assert.deepEqual(await state("0002", second, { browser: true }), { status: "pending" });
@@ -399,5 +427,13 @@ const adminHistory = await data(inAccount(ownHistory, admin), { member: admin })
 assert.ok(adminHistory.items.every(item => item.placeId === fixture("0003") || item.placeId === fixture("0004")),
   "An administrator sees only their own claims on the member endpoint");
 console.log("QMAPS account-scoped claim history: native/browser, cursor, private projection verified");
+
+await review(nextQueue[0].id, "approve");
+assert.deepEqual(await data(submissionReceipt("0002", second, newKey), { member: second }), receiptFor("approved", newKey));
+assert.deepEqual(await data(submissionReceipt("0002", second, requestId), { member: second }), receiptFor("rejected", requestId));
+assert.deepEqual(await data(submissionReceipt("0002", first, requestId), { member: first }),
+  { ...receiptFor("rejected", requestId), reason: "superseded" });
+assert.deepEqual(await data(submissionReceipt("0003", first, requestId), { member: first }), receiptFor("pending", requestId));
+console.log("QMAPS private exact submission receipts: no replay, native/browser, terminal states and scoped lookup verified");
 
 console.log("QMAPS native and browser claim authenticity, private decision receipts, concurrent approval and keyed rejection replay verified");
