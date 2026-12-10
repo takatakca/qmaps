@@ -1,3 +1,14 @@
+## Addendum — résultat du CI post-fusion #369 — 10 décembre 2026 — 17:18 EST (22:18 UTC)
+
+- Le SHA de code fusionné #369 reste `1120eaaaaa0d18a0709f109bcfb47b9117101387`. Les commits de continuité ont ensuite avancé `main` jusqu'à `5bf12e72e8bd390b7c06bbf41df5d7af9facad63` (puis le présent addendum).
+- **CI #48660057631 : échec confirmé** au premier essai. `bun run go:no-go:json` a renvoyé `NO-GO`, 3/4 étapes réussies. Launch checks, build et snapshot de release sont passés; l'étape `Tests` interne a résumé l'échec comme `Vitest failed suites: src/test/ownedWaitlistForm.test.tsx`. Dans ce job, lint, TypeScript, le premier step Test, Chromium loopback et Chromium launch avaient tous réussi. Le test Go/No-Go relance une seconde fois `bun run test`; aucune assertion détaillée n'a été exposée par le résumé du script. Ce seul constat ne démontre pas un défaut causé par #369.
+- **Relance ciblée demandée :** `rerun_failed_workflow_run_jobs` a été acceptée. Au contrôle suivant, l'exécution #48660057631 était `queued`, sans résultat du nouvel essai. Ne pas marquer le CI comme vert avant son achèvement.
+- **Autres workflows post-fusion :** [API/PostgreSQL #48660057643](https://github.com/takatakca/qmaps/actions/runs/48660057643) `success` (jobs standalone et upgrade/rollback); [marchand/invité #48660057753](https://github.com/takatakca/qmaps/actions/runs/48660057753) `success`.
+- Les commits de notes sur `5bf12e7` ont eux-mêmes déclenché les runs push #48660790429 (CI), #48660790870 (API/PostgreSQL), #48660790358 (marchand/invité); tous étaient `queued` au dernier contrôle. Ils devront être relus sur leur SHA exact.
+- **Décision actuelle : NO-GO automatisé en attente de rejeu.** Aucun correctif de test n'a été apporté sans reproduction ni environnement de checkout local; l'accès réseau de l'environnement ne résout pas `github.com`. Priorité : inspecter le résultat du rejeu et les runs des notes; si la même suite échoue de nouveau, reproduire sur un environnement disponible avant de corriger. Aucun déploiement LIVE ni courriel de fin.
+
+---
+
 ## Point de situation réconcilié — 10 décembre 2026 — 17:13 EST (22:13 UTC)
 
 **Décision : QMAPS n'est pas finalisé à 100 % et n'est pas déclaré LIVE-validé dans son ensemble.** Les travaux de code/CI ne remplacent pas les preuves de déploiement, de base, de comptes, de fournisseurs ou d'applications natives.
