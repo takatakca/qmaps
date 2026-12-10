@@ -460,6 +460,97 @@ describe("claiming a QMAPS listing", () => {
     ]);
   });
 
+  it.each(["exact", "other", "legacy then exact", "exact with status unavailable"])("uses only the exact private receipt after a lost submission (%s)", async mode => {
+    const posts: string[] = [];
+    const reads: string[] = [];
+    let receiptAvailable = mode !== "legacy then exact";
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        posts.push(JSON.parse(String(options.body)).requestId);
+        return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+      }
+      if (url === claimPath && options.method === "GET") {
+        if (posts.length && mode === "exact with status unavailable") return Response.json({ error: "Statut indisponible" }, { status: 503 });
+        return Response.json({ status: posts.length ? "pending" : "none" });
+      }
+      if (url.startsWith(placePath + "/claim/receipt?")) {
+        expect(options.method).toBe("GET");
+        expect(options.body).toBeUndefined();
+        reads.push(url);
+        if (!receiptAvailable) return Response.json({ error: "Introuvable" }, { status: 404 });
+        return Response.json({ status: "pending", requestId: mode === "other" ? otherRequestId : posts[0] });
+      }
+      throw new Error("Unexpected claim receipt request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    if (mode === "exact with status unavailable") {
+      await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+      expect(host).toHaveTextContent("Le reçu QMAPS confirme que votre envoi a été enregistré.");
+      expect(host).toHaveTextContent("Statut indisponible");
+    } else {
+      await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+      expect(host).toHaveTextContent("Votre demande est en cours de vérification.");
+    }
+    const receiptUrl = placePath + "/claim/receipt" + account + "&requestId=" + posts[0];
+    expect(posts).toHaveLength(1);
+    expect(reads).toEqual([receiptUrl]);
+    const warning = "Ce nouvel envoi n’a pas pu être confirmé.";
+    if (mode === "exact" || mode === "exact with status unavailable") expect(host).not.toHaveTextContent(warning);
+    else expect(host).toHaveTextContent(warning);
+    if (mode === "legacy then exact") {
+      receiptAvailable = true;
+      await act(async () => button("Actualiser le statut")!.click());
+      await vi.waitFor(() => expect(host).not.toHaveTextContent(warning));
+      expect(reads).toEqual([receiptUrl, receiptUrl]);
+      expect(posts).toHaveLength(1);
+    }
+  });
+
+  it.each(["rejected", "wrong account"])("keeps contact data after the scoped receipt reports %s", async result => {
+    let submitted: string | undefined;
+    let postCount = 0;
+    let claimReads = 0;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        postCount++;
+        submitted = JSON.parse(String(options.body)).requestId;
+        return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+      }
+      if (url === claimPath && options.method === "GET") {
+        claimReads++;
+        return Response.json({ status: submitted ? "rejected" : "none" });
+      }
+      if (url === placePath + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET") {
+        return result === "rejected" ? Response.json({ status: "rejected", requestId: submitted })
+          : Response.json({ error: "Session modifiée" }, { status: 409 });
+      }
+      throw new Error("Unexpected claim receipt request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    if (result === "rejected") {
+      await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+      expect(host.querySelector<HTMLInputElement>("#claim-email")?.value).toBe(claimContact.email);
+      expect(host).toHaveTextContent("Cette tentative n’a pas été approuvée.");
+      expect(claimReads).toBe(2);
+    } else {
+      await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+      expect(host).toHaveTextContent("Votre brouillon est conservé.");
+      expect(host.querySelector("form")).toBeNull();
+      expect(claimReads).toBe(1);
+    }
+    expect(postCount).toBe(1);
+  });
+
   it.each([false, true])("garde la clé seulement pour la même demande normalisée après un résultat incertain (modifiée: %s)", async edited => {
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const request = claimRequests((method, options) => {

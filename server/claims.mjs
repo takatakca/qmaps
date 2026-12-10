@@ -26,6 +26,12 @@ export function claimRequestId({ requestId }) {
   return requestId.toLowerCase();
 }
 
+export function claimReceiptRequestId(params) {
+  const requestIds = params.getAll("requestId");
+  if (requestIds.length !== 1) throw new ApiError(400, "Référence de demande invalide");
+  return claimRequestId({ requestId: requestIds[0] });
+}
+
 async function claimStatus(result, expected) {
   const { rows: [{ status }] } = await result;
   if (status === "not_found") throw new ApiError(404, "Fiche ou demande introuvable");
@@ -50,6 +56,13 @@ export async function submitClaim(db, placeId, input, requestId) {
     [placeId, ...input]), ["pending"]);
   const receipt = await claimStatus(db.query("SELECT public.qmaps_submit_place_claim_with_receipt($1,$2,$3,$4,$5) AS status",
     [placeId, ...input, requestId]), ["pending", "approved", "rejected", "superseded"]);
+  return { ...receipt, requestId };
+}
+
+export async function readClaimSubmission(db, placeId, requestId) {
+  const result = await db.query("SELECT public.qmaps_read_place_claim_submission($1,$2) AS status", [placeId, requestId]);
+  if (result.rows[0]?.status === null) throw new ApiError(404, "Demande introuvable");
+  const receipt = await claimStatus(result, ["pending", "approved", "rejected", "superseded"]);
   return { ...receipt, requestId };
 }
 

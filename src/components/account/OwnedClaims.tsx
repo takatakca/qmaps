@@ -44,12 +44,15 @@ const sameClaimContact = (a: ClaimContact, b: ClaimContact) =>
 type ClaimDraft = {
   draft: ClaimContact;
   submission: SubmissionAttempt | null;
-  outcome: "refused" | "unconfirmed" | null;
+  outcome: "refused" | "unconfirmed" | "rejected" | null;
   error: string;
   busy: boolean;
   sessionRequired: boolean;
+  deliveryConfirmed: boolean;
 };
-const emptyClaimDraft: ClaimDraft = { draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false, sessionRequired: false };
+const emptyClaimDraft: ClaimDraft = {
+  draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false, sessionRequired: false, deliveryConfirmed: false,
+};
 const claimSubmissionConflict = "La demande n’est plus disponible";
 type ClaimDrafts = {
   records: Record<string, ClaimDraft>;
@@ -224,7 +227,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   });
   const { records, sending, update, forget } = useClaimDrafts();
   const draftKey = userId + ":" + place.id;
-  const { draft, submission, outcome, busy, error, sessionRequired } = records[draftKey] ?? emptyClaimDraft;
+  const { draft, submission, outcome, busy, error, sessionRequired, deliveryConfirmed } = records[draftKey] ?? emptyClaimDraft;
   const patch = (changes: Partial<ClaimDraft>) =>
     update(draftKey, previous => ({ ...previous, ...changes }));
   const status = query.data?.status;
@@ -235,8 +238,8 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   const verifySession = needsSessionVerification(query.error);
   const resumingRejected = status === "rejected" && submission !== null && sameClaimContact(submission.contact, draft);
 
-  const verifiedClosed = query.isSuccess && !query.isFetching &&
-    ((status === "pending" && outcome === null) || status === "approved" ||
+  const verifiedClosed = query.isSuccess && !query.isFetching && outcome === null && submission === null &&
+    (status === "pending" || status === "approved" ||
       (query.data.reason === "superseded" && eligibility === "ineligible"));
   useEffect(() => {
     if (verifiedClosed && !busy && !sending.has(draftKey)) forget(draftKey);
@@ -244,6 +247,51 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
 
   function updateContact(field: keyof ClaimContact, value: string) {
     if (!sending.has(draftKey)) update(draftKey, previous => ({ ...previous, draft: { ...previous.draft, [field]: value } }));
+  }
+
+  async function findSubmission(requestId: string) {
+    const params = new URLSearchParams({ account: userId, requestId });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const receipt = await ownedApi<Partial<Status & { requestId: string }> | null>(
+        placePath + "/claim/receipt?" + params, "GET", undefined, controller.signal,
+      );
+      if (controller.signal.aborted) return false;
+      if (receipt?.requestId !== requestId) return false;
+      if (receipt.status === "pending" || receipt.status === "approved") {
+        patch({ submission: null, outcome: null, draft: emptyClaimContact, error: "", deliveryConfirmed: true });
+      } else if (receipt.status === "rejected") {
+        patch({ submission: null, outcome: "rejected",
+          error: "Cette tentative n’a pas été approuvée. Votre saisie est conservée pour une nouvelle demande." });
+      }
+    } catch (error) {
+      // A missing or unavailable receipt (including an old API) is not proof
+      // of failure. A different browser account must be verified before retry.
+      if (needsSessionVerification(error)) {
+        patch({ sessionRequired: true, error: "" });
+        return true;
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+    return false;
+  }
+
+  async function refreshStatus() {
+    if (sending.has(draftKey)) return;
+    if (!submission || outcome !== "unconfirmed") {
+      await query.refetch();
+      return;
+    }
+    sending.add(draftKey);
+    patch({ busy: true });
+    try {
+      if (!await findSubmission(submission.requestId)) await query.refetch();
+    } finally {
+      sending.delete(draftKey);
+      patch({ busy: false });
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -263,7 +311,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     // A generic rejected state is not the receipt of this exact submission.
     const requestId = submission && sameClaimContact(submission.contact, contact)
       ? submission.requestId : crypto.randomUUID();
-    patch({ submission: { requestId, contact }, draft: contact, outcome: null, busy: true, error: "" });
+    patch({ submission: { requestId, contact }, draft: contact, outcome: null, busy: true, error: "", deliveryConfirmed: false });
     try {
       const result = await ownedApi<Status & { requestId?: unknown }>(path, "POST", { ...contact, requestId });
       const exact = result?.requestId === requestId;
@@ -300,7 +348,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         // request. Only the explicit claim refusal says this body was not saved.
         const refused = refusal?.status === 409 && refusal.message === claimSubmissionConflict;
         patch({ outcome: refused ? "refused" : "unconfirmed", ...(refused ? { submission: null } : {}) });
-        await query.refetch(); // Read only. An unconfirmed attempt keeps its key.
+        if (refused || !await findSubmission(requestId)) await query.refetch();
       } else {
         patch({ submission: null });
       }
@@ -310,6 +358,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     }
   }
 
+  const submissionNotice = outcome === "refused" ? "Ce nouvel envoi n’a pas été enregistré."
+    : outcome === "unconfirmed" ? "Ce nouvel envoi n’a pas pu être confirmé."
+    : outcome === "rejected" ? "Le reçu confirme que ce nouvel envoi n’a pas été approuvé." : null;
   return <section aria-labelledby="qmaps-claim-title" className="space-y-3 rounded-lg border p-4">
     <h2 id="qmaps-claim-title" className="text-2xl font-bold">Gestion de la fiche · {place.name}</h2>
     {sessionRequired ? <div className="space-y-2">
@@ -320,10 +371,12 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         }}>Vérifier ma connexion</Button>
       </div> : query.isPending ? <p>Vérification de votre demande…</p>
       : query.isError ? <div className="space-y-2">
+        {!verifySession && deliveryConfirmed && <p role="status">Le reçu QMAPS confirme que votre envoi a été enregistré.</p>}
+        {!verifySession && outcome === "rejected" && <p role="status">{error}</p>}
         <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
         {verifySession ? (
           <Button variant="outline" onClick={onVerifySession} disabled={locked}>Vérifier ma connexion</Button>
-        ) : !missingRoute(query.error) && <Button variant="outline" onClick={() => void query.refetch()} disabled={locked}>Réessayer</Button>}
+        ) : !missingRoute(query.error) && <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>}
       </div>
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
@@ -331,14 +384,17 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
           <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>
         ) : query.data?.management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : <>
           <p role="alert">Impossible de vérifier l’accès à la gestion.</p>
-          <Button variant="outline" onClick={() => void query.refetch()} disabled={locked}>Vérifier l’accès</Button>
+          <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Vérifier l’accès</Button>
+        </>}
+        {outcome === "unconfirmed" && <>
+          <p role="alert">{submissionNotice} Votre saisie est conservée.</p>
+          <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
         </>}
       </div>
       : status === "pending" ? <div className="space-y-2">
         <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>
-        {outcome && <p role="alert">{outcome === "refused" ?
-          "Ce nouvel envoi n’a pas été enregistré." : "Ce nouvel envoi n’a pas pu être confirmé."} Votre saisie est conservée.</p>}
-        <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>Actualiser le statut</Button>
+        {submissionNotice && <p role="alert">{submissionNotice} Votre saisie est conservée.</p>}
+        <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
       </div>
       : <>
         {status === "rejected" && <p role="status">{query.data?.reason === "superseded"
@@ -346,7 +402,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
           : "Votre demande n’a pas été approuvée."}</p>}
         {eligibility === "unknown" ? <div className="space-y-2">
           <p role="alert">Impossible de vérifier si cette fiche accepte une nouvelle demande.</p>
-          <Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>Réessayer</Button>
+          <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>
         </div> : !showForm && <p>{status === "rejected"
           ? "Cette fiche n’accepte pas de nouvelle demande de gestion."
           : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>}
@@ -361,6 +417,8 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
             <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
           </div>
           {error && <p role="alert">{error}</p>}
+          {outcome === "unconfirmed" && <Button type="button" variant="outline" disabled={locked}
+            onClick={() => void refreshStatus()}>Actualiser le statut</Button>}
           {resumingRejected && <p className="text-sm text-muted-foreground">
             Cette reprise utilise la référence du dernier envoi. La demande peut être envoyée si cet envoi n’a pas été reçu.
           </p>}

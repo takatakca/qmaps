@@ -83,6 +83,8 @@ begin
     or has_function_privilege('public.qmaps_own_place_claim_history(uuid)','EXECUTE')
     or has_function_privilege('public.qmaps_place_claim_status(uuid)','EXECUTE')
     or has_function_privilege('public.qmaps_read_place_claim_decision(uuid)','EXECUTE')
+    or has_function_privilege('public.qmaps_read_place_claim_submission(uuid,uuid)','EXECUTE')
+    or has_function_privilege('qmaps_gateway','public.qmaps_read_place_claim_submission(uuid,uuid)','EXECUTE')
     or has_function_privilege('public.qmaps_submit_place_claim(uuid,text,text,text)','EXECUTE')
     or has_function_privilege('public.qmaps_pending_place_claims()','EXECUTE')
     or has_function_privilege('public.qmaps_pending_place_claims_with_availability()','EXECUTE')
@@ -174,6 +176,7 @@ reset role;
 
 do $test$
 declare target uuid := 'f3000000-0000-4000-8000-000000000001'; accepted_request uuid;
+  submission uuid := 'f3000000-0000-4000-8000-000000000100';
 begin
   if not exists (
     select 1 from public.business_claim_requests q join public.businesses b on b.id=q.business_id
@@ -202,11 +205,26 @@ begin
     where status='approved' and "decidedByViewer" and not "attributionConfirmed") then
     raise exception 'Receipt must not confirm an inactive assignment';
   end if;
+  update public.business_claim_requests set submission_id=submission where id=accepted_request;
+  perform set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000013',true);
+  if public.qmaps_read_place_claim_submission(target,submission) is distinct from 'approved' then
+    raise exception 'Claimant cannot read their exact receipt after hiding';
+  end if;
   update public.businesses set is_active=true,owner_user_id='f3000000-0000-4000-8000-000000000012' where id=target;
+  perform set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000012',true);
+  if public.qmaps_read_place_claim_submission(target,submission) is not null then
+    raise exception 'Current listing owner saw a different claimant''s receipt';
+  end if;
+  perform set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000010',true);
   if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
     where status='approved' and "decidedByViewer" and not "attributionConfirmed") then
     raise exception 'Receipt must not confirm an assignment that has changed owner';
   end if;
+  perform set_config('qmaps.user_id','',true);
+  begin
+    perform public.qmaps_read_place_claim_submission(target,submission);
+    raise exception 'Caller without an account read a receipt';
+  exception when insufficient_privilege then null; end;
 end
 $test$;
 rollback;

@@ -15,7 +15,7 @@ import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
-import { claimContact, claimQueue, claimRequestId, decideClaim, readClaim, readClaimDecision, submitClaim } from "./claims.mjs";
+import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, decideClaim, readClaim, readClaimDecision, readClaimSubmission, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
@@ -44,6 +44,7 @@ pool.on("error", () => console.error("QMAPS database connection closed"));
 const stripeBilling = createStripeBillingRouter({ pool });
 const release = { service: "QMAPS", component: "api", sha: readReleaseSha() };
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const uuidValue = new RegExp("^" + uuid + "$", "i");
 const placeRoute = new RegExp(
   "^/v1/places/(" +
     uuid +
@@ -53,6 +54,7 @@ const placeRoute = new RegExp(
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
+const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/receipt$", "i");
 const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
 const ownWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/(" + uuid + ")$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
@@ -222,6 +224,7 @@ async function route(req, res) {
             ('public.qmaps_place_claim_state(uuid)'),
             ('public.qmaps_submit_place_claim(uuid,text,text,text)'),
             ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
+            ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
             ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
@@ -321,6 +324,17 @@ async function route(req, res) {
     const after = ownClaimHistoryCursor(url.searchParams);
     checkExpectedAccount(url.searchParams, viewer);
     return reply(res, 200, await scoped(viewer, db => ownClaimHistory(db, after), { readOnly: true }));
+  }
+  const claimSubmission = placeClaimSubmissionRoute.exec(path);
+  if (claimSubmission && method === "GET") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
+    const accounts = url.searchParams.getAll("account");
+    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
+      throw new ApiError(400, "Compte de suivi invalide");
+    checkExpectedAccount(url.searchParams, viewer);
+    const requestId = claimReceiptRequestId(url.searchParams);
+    return reply(res, 200, await scoped(viewer, db => readClaimSubmission(db, claimSubmission[1], requestId), { readOnly: true }));
   }
   const placeClaim = placeClaimRoute.exec(path);
   if (placeClaim && ["GET", "POST"].includes(method)) {
