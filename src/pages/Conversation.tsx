@@ -20,7 +20,7 @@ function ThreadHeader({ title }: { title: string }) {
 }
 
 function ConfirmedThread({ conversationId, viewerId }: { conversationId: string; viewerId: string }) {
-  const { messages, participants, status, sendMessage, verifyMessage, reload } = useConversationThread(conversationId, viewerId);
+  const { messages, participants, hasOlderMessages, status, sendMessage, verifyMessage, reload } = useConversationThread(conversationId, viewerId);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -71,6 +71,9 @@ function ConfirmedThread({ conversationId, viewerId }: { conversationId: string;
     <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
       <ThreadHeader title={title} />
       <div className="px-4 py-4 space-y-3">
+        {status === "ready" && hasOlderMessages && (
+          <p role="note" className="text-xs text-muted-foreground text-center">Affichage des 500 messages les plus récents. Les messages plus anciens ne sont pas chargés dans cet écran.</p>
+        )}
         {status === "loading" ? (
           <p role="status" className="text-sm text-muted-foreground text-center py-10">Chargement…</p>
         ) : status === "failed" ? (
