@@ -460,7 +460,7 @@ describe("claiming a QMAPS listing", () => {
     ]);
   });
 
-  it.each(["exact", "other", "legacy then exact"])("uses only the exact private receipt after a lost submission (%s)", async mode => {
+  it.each(["exact", "other", "legacy then exact", "exact with status unavailable"])("uses only the exact private receipt after a lost submission (%s)", async mode => {
     const posts: string[] = [];
     const reads: string[] = [];
     let receiptAvailable = mode !== "legacy then exact";
@@ -471,7 +471,10 @@ describe("claiming a QMAPS listing", () => {
         posts.push(JSON.parse(String(options.body)).requestId);
         return Response.json({ error: "Réponse hors délai" }, { status: 408 });
       }
-      if (url === claimPath && options.method === "GET") return Response.json({ status: posts.length ? "pending" : "none" });
+      if (url === claimPath && options.method === "GET") {
+        if (posts.length && mode === "exact with status unavailable") return Response.json({ error: "Statut indisponible" }, { status: 503 });
+        return Response.json({ status: posts.length ? "pending" : "none" });
+      }
       if (url.startsWith(placePath + "/claim/receipt?")) {
         expect(options.method).toBe("GET");
         expect(options.body).toBeUndefined();
@@ -485,13 +488,19 @@ describe("claiming a QMAPS listing", () => {
     await open();
     await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
     await act(async () => claimForm()());
-    await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+    if (mode === "exact with status unavailable") {
+      await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+      expect(host).toHaveTextContent("Le reçu QMAPS confirme que votre envoi a été enregistré.");
+      expect(host).toHaveTextContent("Statut indisponible");
+    } else {
+      await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+      expect(host).toHaveTextContent("Votre demande est en cours de vérification.");
+    }
     const receiptUrl = placePath + "/claim/receipt" + account + "&requestId=" + posts[0];
     expect(posts).toHaveLength(1);
     expect(reads).toEqual([receiptUrl]);
-    expect(host).toHaveTextContent("Votre demande est en cours de vérification.");
     const warning = "Ce nouvel envoi n’a pas pu être confirmé.";
-    if (mode === "exact") expect(host).not.toHaveTextContent(warning);
+    if (mode === "exact" || mode === "exact with status unavailable") expect(host).not.toHaveTextContent(warning);
     else expect(host).toHaveTextContent(warning);
     if (mode === "legacy then exact") {
       receiptAvailable = true;

@@ -48,8 +48,11 @@ type ClaimDraft = {
   error: string;
   busy: boolean;
   sessionRequired: boolean;
+  deliveryConfirmed: boolean;
 };
-const emptyClaimDraft: ClaimDraft = { draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false, sessionRequired: false };
+const emptyClaimDraft: ClaimDraft = {
+  draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false, sessionRequired: false, deliveryConfirmed: false,
+};
 const claimSubmissionConflict = "La demande n’est plus disponible";
 type ClaimDrafts = {
   records: Record<string, ClaimDraft>;
@@ -224,7 +227,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   });
   const { records, sending, update, forget } = useClaimDrafts();
   const draftKey = userId + ":" + place.id;
-  const { draft, submission, outcome, busy, error, sessionRequired } = records[draftKey] ?? emptyClaimDraft;
+  const { draft, submission, outcome, busy, error, sessionRequired, deliveryConfirmed } = records[draftKey] ?? emptyClaimDraft;
   const patch = (changes: Partial<ClaimDraft>) =>
     update(draftKey, previous => ({ ...previous, ...changes }));
   const status = query.data?.status;
@@ -257,7 +260,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (controller.signal.aborted) return false;
       if (receipt?.requestId !== requestId) return false;
       if (receipt.status === "pending" || receipt.status === "approved") {
-        patch({ submission: null, outcome: null, draft: emptyClaimContact, error: "" });
+        patch({ submission: null, outcome: null, draft: emptyClaimContact, error: "", deliveryConfirmed: true });
       } else if (receipt.status === "rejected") {
         patch({ submission: null, outcome: "rejected",
           error: "Cette tentative n’a pas été approuvée. Votre saisie est conservée pour une nouvelle demande." });
@@ -308,7 +311,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     // A generic rejected state is not the receipt of this exact submission.
     const requestId = submission && sameClaimContact(submission.contact, contact)
       ? submission.requestId : crypto.randomUUID();
-    patch({ submission: { requestId, contact }, draft: contact, outcome: null, busy: true, error: "" });
+    patch({ submission: { requestId, contact }, draft: contact, outcome: null, busy: true, error: "", deliveryConfirmed: false });
     try {
       const result = await ownedApi<Status & { requestId?: unknown }>(path, "POST", { ...contact, requestId });
       const exact = result?.requestId === requestId;
@@ -368,6 +371,8 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         }}>Vérifier ma connexion</Button>
       </div> : query.isPending ? <p>Vérification de votre demande…</p>
       : query.isError ? <div className="space-y-2">
+        {!verifySession && deliveryConfirmed && <p role="status">Le reçu QMAPS confirme que votre envoi a été enregistré.</p>}
+        {!verifySession && outcome === "rejected" && <p role="status">{error}</p>}
         <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
         {verifySession ? (
           <Button variant="outline" onClick={onVerifySession} disabled={locked}>Vérifier ma connexion</Button>
