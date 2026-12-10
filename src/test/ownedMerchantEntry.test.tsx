@@ -139,6 +139,112 @@ describe("entry to the owned merchant catalogue", () => {
     expect(fetchOwned.mock.calls.some(([url]) => url.startsWith("/api/v1/browser/places?"))).toBe(false);
   });
 
+  it("rechecks an expired merchant catalogue session and restores the same merchant URL after login", async () => {
+    const identity = "/api/v1/browser/me";
+    const normal = apiMock([], [ownedPlace]);
+    const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent === label);
+    const address = () => host.querySelector("[data-workspace-location]")?.textContent;
+    const requests = () => fetchOwned.mock.calls.map(([path]) => path)
+      .filter(path => path === identity || path === ownedPlacesUrl);
+    signedIn = true;
+    let expired = false;
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => {
+      if (path === ownedPlacesUrl && !expired) {
+        expired = true;
+        signedIn = false;
+        return Response.json({ error: "Session expirée" }, { status: 401 });
+      }
+      return normal(path, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+
+    await open(ownedMerchantUrl, true);
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session expirée"));
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    expect(button("Réessayer de charger mes commerces")).toBeUndefined();
+    expect(host.querySelector("details form")).toBeNull();
+    expect(requests()).toEqual([identity, ownedPlacesUrl]);
+
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(button("Session de recette prête")).toBeEnabled());
+    expect(host.textContent).toContain("ajouter votre entreprise à l’annuaire");
+    expect(address()).toBe(ownedMerchantUrl);
+    expect(requests()).toEqual([identity, ownedPlacesUrl, identity]);
+
+    signedIn = true;
+    await act(async () => button("Session de recette prête")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(ownedPlace.name));
+    expect(address()).toBe(ownedMerchantUrl);
+    expect(requests()).toEqual([identity, ownedPlacesUrl, identity, identity, ownedPlacesUrl]);
+    expect(fetchOwned.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+  });
+
+  it("rechecks a changed merchant opened from the internal tab before loading only the new account’s listings", async () => {
+    const identity = "/api/v1/browser/me";
+    const otherCatalogue = "/api/v1/browser/me/places?account=qa-other";
+    const otherPlace = { id: "603be0b3-4f8d-4aa4-993b-1cacbb1878a9", name: "Commerce du nouveau compte", city: "Laval" };
+    const normal = apiMock();
+    let current = "qa-owner";
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => {
+      if (path === identity) return Response.json({ id: current, handle: current, roles: ["user"] });
+      if (path === ownedPlacesUrl) return current === "qa-owner" ? Response.json([ownedPlace])
+        : Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (path === otherCatalogue) return Response.json([otherPlace]);
+      return normal(path, options);
+    });
+    const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent === label);
+    const requests = () => fetchOwned.mock.calls.map(([path]) => path)
+      .filter(path => path === identity || path === ownedPlacesUrl || path === otherCatalogue);
+    vi.stubGlobal("fetch", fetchOwned);
+
+    await open(ownedAccountUrl, true);
+    await vi.waitFor(() => expect(button("Mon commerce")).toBeEnabled());
+    await act(async () => button("Mon commerce")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(ownedPlace.name));
+    current = "qa-other";
+    await act(async () => { await cache.refetchQueries({ queryKey: ["qmaps-owned-places", "qa-owner", "merchant"], exact: true }); });
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    expect(button("Réessayer de charger mes commerces")).toBeUndefined();
+    expect(host).not.toHaveTextContent(ownedPlace.name);
+    expect(host.querySelector("details form")).toBeNull();
+    expect(requests()).toEqual([identity, ownedPlacesUrl, ownedPlacesUrl]);
+
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(otherPlace.name));
+    expect(host.querySelector("[data-workspace-location]")?.textContent).toBe(ownedMerchantUrl);
+    expect(host.querySelector('nav[aria-label="Espace QMAPS"] [aria-pressed="true"]')).toHaveTextContent("Mon commerce");
+    expect(host).not.toHaveTextContent(ownedPlace.name);
+    expect(requests()).toEqual([identity, ownedPlacesUrl, ownedPlacesUrl, identity, otherCatalogue]);
+    expect(fetchOwned.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+  });
+
+  it.each([[409, "Catalogue à vérifier"], [503, "Catalogue indisponible"]] as const)(
+    "retries an ordinary catalogue read without rechecking the browser account (%s)", async (status, error) => {
+      const normal = apiMock([], [ownedPlace]);
+      signedIn = true;
+      let unavailable = true;
+      const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => {
+        if (path === ownedPlacesUrl && unavailable) {
+          unavailable = false;
+          return Response.json({ error }, { status });
+        }
+        return normal(path, options);
+      });
+      vi.stubGlobal("fetch", fetchOwned);
+      await open(ownedMerchantUrl);
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(error));
+      const controls = [...host.querySelectorAll("button")];
+      const retry = controls.find(item => item.textContent === "Réessayer de charger mes commerces");
+      expect(retry).toBeEnabled();
+      expect(controls.find(item => item.textContent === "Vérifier ma connexion")).toBeUndefined();
+      await act(async () => retry!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent(ownedPlace.name));
+      expect(fetchOwned.mock.calls.map(([path]) => path).filter(path => path === ownedPlacesUrl || path === "/api/v1/browser/me"))
+        .toEqual(["/api/v1/browser/me", ownedPlacesUrl, ownedPlacesUrl]);
+    },
+  );
+
   it.each([
     ["qa-new-viewer", "La session QMAPS a changé"],
     [null, "Votre session QMAPS a expiré"],
