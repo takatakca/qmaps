@@ -1,18 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, Search } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import BottomNav from "@/components/BottomNav";
-import OwnedMessagingLogin from "@/components/account/OwnedMessagingLogin";
-import { useOwnedAccount } from "@/hooks/useOwnedAccount";
 import { useConversations } from "@/hooks/useConversations";
-import { ownedApi } from "@/lib/ownedApi";
 import { initialsFromName } from "@/lib/social";
 
-type Profile = { id: string; display_name: string | null; avatar_url?: string | null };
+type Profile = { id: string; display_name: string | null };
 type RecipientQuery = { term: string };
 type Result = { search: RecipientQuery; profiles: Profile[] | null };
+
+function containsName(text: string) {
+  // PostgREST also treats * as a LIKE wildcard.
+  return "%" + text.replace(/[\\%_*]/g, "\\$&") + "%";
+}
 
 function RecipientSearch({ viewerId }: { viewerId: string }) {
   const navigate = useNavigate();
@@ -31,27 +35,19 @@ function RecipientSearch({ viewerId }: { viewerId: string }) {
   }, []);
 
   useEffect(() => {
-    const term = search.term.trim();
-    if (term.length < 2) {
-      setResult({ search, profiles: [] });
-      return;
-    }
     const controller = new AbortController();
     void (async () => {
       try {
-        const params = new URLSearchParams({ account: viewerId, q: search.term });
-        const profiles = await ownedApi<Profile[]>(
-          "me/message-recipients?" + params, "GET", undefined, controller.signal,
-        );
+        let query = supabase.from("profiles").select("id,display_name").neq("id", viewerId)
+          .order("display_name", { ascending: true }).order("id", { ascending: true }).limit(25);
+        if (search.term) query = query.ilike("display_name", containsName(search.term));
+        const { data, error } = await query.abortSignal(controller.signal);
         if (controller.signal.aborted) return;
-        if (!Array.isArray(profiles) || profiles.some(row =>
-          !row || typeof row.id !== "string" || row.id === viewerId ||
-          (row.display_name !== null && typeof row.display_name !== "string")
-        )) {
+        if (error || !Array.isArray(data) || data.some(row => !row?.id || row.id === viewerId)) {
           setResult({ search, profiles: null });
           return;
         }
-        setResult({ search, profiles });
+        setResult({ search, profiles: data });
       } catch {
         if (!controller.signal.aborted) setResult({ search, profiles: null });
       }
@@ -76,7 +72,7 @@ function RecipientSearch({ viewerId }: { viewerId: string }) {
     try {
       const id = await createConversation(targetId);
       if (typeof id !== "string" || !id.trim()) throw new Error("Fil non confirmé");
-      if (active.current) navigate("/messages/" + encodeURIComponent(id));
+      if (active.current) navigate(`/messages/${encodeURIComponent(id)}`);
     } catch {
       if (active.current) setWriteError(true);
     } finally {
@@ -103,8 +99,6 @@ function RecipientSearch({ viewerId }: { viewerId: string }) {
       )}
       {!current ? (
         <p role="status" className="px-4 py-4">Recherche des destinataires…</p>
-      ) : search.term.trim().length < 2 ? (
-        <p className="px-4 py-4 text-muted-foreground">Saisissez au moins deux caractères pour rechercher un destinataire.</p>
       ) : current.profiles === null ? (
         <div className="px-4 py-4 space-y-2">
           <p role="alert">Impossible de rechercher des destinataires.</p>
@@ -137,7 +131,7 @@ function RecipientSearch({ viewerId }: { viewerId: string }) {
 }
 
 export default function NewMessage() {
-  const { user, loading, refresh } = useOwnedAccount();
+  const { user, loading } = useAuth();
   return (
     <main className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
       <div className="sticky top-0 z-20 bg-card border-b border-border flex items-center gap-3 px-4 py-3">
@@ -146,8 +140,9 @@ export default function NewMessage() {
       </div>
       {loading ? <p role="status" className="px-4 py-4">Vérification de la connexion…</p> :
         user ? <RecipientSearch key={user.id} viewerId={user.id} /> : (
-          <div className="px-4 py-8">
-            <OwnedMessagingLogin onReady={() => { void refresh(); }} />
+          <div className="px-4 py-4 space-y-3">
+            <p>Connectez-vous pour rechercher un destinataire.</p>
+            <Button asChild><Link to="/auth?next=new-message">Se connecter</Link></Button>
           </div>
         )}
       <BottomNav />
