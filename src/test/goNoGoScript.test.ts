@@ -73,6 +73,42 @@ describe("scripts/go-no-go.mjs", () => {
     expect(error.length).toBeLessThanOrEqual(400);
   });
 
+  it("retains only the first exact source position of each failed suite", () => {
+    const waitlist = "src/test/ownedWaitlistForm.test.tsx";
+    const script = "src/test/goNoGoScript.test.ts";
+    const report = runFailedTests("", [
+      `\x1b[31m FAIL \x1b[39m ${waitlist} > SYNTHETIC_TITLE`,
+      "AssertionError: SYNTHETIC_ASSERTION_VALUE",
+      ` ❯ \x1b[36m${script}:8:3\x1b[39m`,
+      ` ❯ \x1b[36m${waitlist}:271:17\x1b[39m`,
+      ` ❯ ${waitlist}:275:7`,
+      ` FAIL ${script} > SYNTHETIC_SECOND_TITLE`,
+      ` ❯ ${script}:59`,
+      "  SYNTHETIC_RAW_SOURCE_LINE",
+    ].join("\n"), 1);
+    expect(report.decision).toBe("NO-GO");
+    expect(report.steps[0]).toMatchObject({ name: "Tests", ok: false,
+      error: `Vitest failed suites: ${waitlist}:271:17, ${script}:59` });
+    expect(JSON.stringify(report)).not.toMatch(/SYNTHETIC|275:7|:8:3/);
+  });
+
+  it("does not copy a fabricated path, an unrelated frame, a suffix, or arbitrary process error text", () => {
+    const waitlist = "src/test/ownedWaitlistForm.test.tsx";
+    const fake = "src/test/not-a-real-QMAPS-test.test.ts";
+    const report = runFailedTests(` ❯ ${waitlist}:12:34\n`, [
+      ` FAIL ${waitlist} > SYNTHETIC_FAILURE_DATA`,
+      ` ❯ ${waitlist}:4:2 SYNTHETIC_FRAME_SUFFIX`,
+      " ❯ /tmp/SYNTHETIC_EXTERNAL.test.ts:8:1",
+      " ❯ src/test/../../scripts/go-no-go.test.ts:3:1",
+      ` ❯ ${waitlist}:000:0`,
+      ` FAIL ${fake} > SYNTHETIC_FAKE_SUITE`,
+      ` ❯ ${waitlist}:77:1`,
+      " FAIL src/test/../../scripts/go-no-go.test.ts > SYNTHETIC_TRAVERSAL",
+    ].join("\n"), 1);
+    expect(report.steps[0].error).toBe(`Vitest failed suites: ${waitlist}`);
+    expect(JSON.stringify(report)).not.toMatch(/SYNTHETIC|not-a-real|12:34|77:1/);
+  });
+
   it("reports the test exit code if no suite was identified, without copying raw warnings", () => {
     const report = runFailedTests("", "SYNTHETIC_LOG_NOT_FOR_THE_REPORT\n", 7);
     expect(report.decision).toBe("NO-GO");
