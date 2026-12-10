@@ -13,8 +13,10 @@ export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer
         ...(data !== undefined && { "Content-Type": "application/json" }) },
       body: data === undefined ? undefined : JSON.stringify(data),
     });
-    assert.equal(response.status, status, `${method} history ${endpoint}`);
-    return status === 204 ? null : response.json();
+    const payload = await response.text();
+    assert.equal(response.status, status,
+      `${method} history ${endpoint}: received ${response.status}, expected ${status}; body=${payload.slice(0, 800)}`);
+    return status === 204 || !payload ? null : JSON.parse(payload);
   }
   const auth = { token: owner.token };
   const read = () => request(guarded, auth);
