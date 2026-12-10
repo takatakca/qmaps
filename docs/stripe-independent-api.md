@@ -73,6 +73,8 @@ Le workflow PostgreSQL/API vérifie les droits SQL avec les vrais rôles et exé
 
 Les vérifications portent sur l’identité et la propriété, les origines, le corps signé exact, la répétition d’un Checkout, l’échec atomique après insertion d’un reçu, son nouvel essai, la déduplication, la projection propriétaire, le portail et la révocation des sessions. Le test de faute SQL ajoute puis retire sa contrainte uniquement après identification des conteneurs jetables. Les tests Edge conservent leurs cas de compatibilité et leur vérification de signature hors réseau.
 
+Dans cette même recette sans fournisseur réel, un événement `customer.subscription.deleted` signé localement annule l’abonnement exact après le passage par le portail simulé. La projection propriétaire passe à `canceled`, PostgreSQL conserve un seul reçu terminal après rediffusion et le second marchand garde son abonnement actif. Ni la livraison terminale ni son rejeu ne font d’appel fournisseur.
+
 Avant le test avec fournisseur simulé, la CI vérifie aussi le routage dans le conteneur réel de l’API jetable. Six GET sans session, corps ni signature vérifient les refus JSON non mis en cache. Le webhook canonique et les routes Checkout et portail annoncent `405` et `Allow: POST`. L’alias navigateur du webhook reste introuvable. Ces GET ne déclenchent ni vérification de signature, ni Checkout, ni appel à Stripe.
 
 Ces preuves isolées ne remplacent pas un Checkout réel dans le Sandbox confirmé, une livraison signée par Stripe, le rapprochement du reçu persistant, le rejeu fournisseur, le portail et l’annulation. L’acceptation de ces étapes doit rester datée et séparée des résultats CI.

@@ -42,32 +42,41 @@ if (!internal) {
   const result = JSON.parse(output.trim().split("\n").at(-1));
   assert.equal(result.kind, "qmaps-stripe-http-disposable");
   assert.equal(result.sessionsRevoked, 4);
-  assert.equal(result.fixtures.length, 2);
+  assert.deepEqual(result.fixtures.map(fixture => fixture.plan), ["pro", "starter"]);
   for (const fixture of result.fixtures) {
     for (const key of ["placeId", "userId"]) assert.match(fixture[key], /^[0-9a-f-]{36}$/);
     for (const key of ["eventId", "subscriptionId"]) assert.match(fixture[key], /^[A-Za-z0-9_]+$/);
-    assert.ok(["pro", "starter"].includes(fixture.plan));
+    const canceled = fixture.plan === "pro";
+    const terminalEventId = canceled ? fixture.eventId + "_deleted" : "";
+    assert.equal(fixture.terminalEventId, terminalEventId || undefined);
     const receipt = JSON.parse(docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
       "-v", "ON_ERROR_STOP=1", "-v", `place_id=${fixture.placeId}`, "-v", `user_id=${fixture.userId}`,
       "-v", `event_id=${fixture.eventId}`, "-v", `subscription_id=${fixture.subscriptionId}`,
+      "-v", `terminal_event_id=${terminalEventId}`, "-v", `terminal_status=${canceled ? "canceled" : ""}`,
       "-v", `plan=${fixture.plan}`, "-f", "-",
     ], `select json_build_object(
       'receipts', (select count(*) from public.merchant_billing_events
         where business_id=:'place_id'::uuid and user_id=:'user_id'::uuid
           and provider='stripe' and provider_event_id=:'event_id'
           and event_type='checkout.session.completed'),
+      'terminalReceipts', (select count(*) from public.merchant_billing_events
+        where business_id=:'place_id'::uuid and user_id=:'user_id'::uuid
+          and provider='stripe' and event_type='customer.subscription.deleted'
+          and (:'terminal_event_id' = '' or provider_event_id=:'terminal_event_id')),
       'subscription', exists(select 1 from public.merchant_subscriptions
         where business_id=:'place_id'::uuid and user_id=:'user_id'::uuid
           and provider='stripe' and provider_subscription_id=:'subscription_id'
-          and plan=:'plan' and status='active'),
+          and plan=:'plan' and status=coalesce(nullif(:'terminal_status',''),'active')
+          and stripe_terminal_status is not distinct from nullif(:'terminal_status','')),
       'attempts', (select count(*) from qmaps_billing_private.checkout_attempts
         where business_id=:'place_id'::uuid and user_id=:'user_id'::uuid)
     );`));
-    assert.deepEqual(receipt, { receipts: 1, subscription: true, attempts: 1 },
-      "Each isolated owner must retain exactly one reservation, signed receipt and matching subscription");
+    assert.deepEqual(receipt, { receipts: 1, terminalReceipts: canceled ? 1 : 0, subscription: true, attempts: 1 },
+      "Each isolated owner must retain their reservation, exact signed receipts and matching subscription state");
   }
   console.log("QMAPS Stripe HTTP: real QMAPS sessions and PostgreSQL, native/browser isolation, raw signatures, transaction rollback, replay and four revoked sessions verified with an offline provider.");
+  console.log("QMAPS Stripe lifecycle: signed cancellation, one durable terminal receipt, canceled owner projection and idempotent replay verified with an offline provider.");
 } else {
   // This branch is streamed into the exact container already inspected above.
   const container = process.env.QMAPS_TEST_DISPOSABLE_API_ID;
@@ -236,14 +245,18 @@ if (!internal) {
     return result;
   }
 
-  async function ownSubscription(actor, expectedPlan) {
+  async function ownSubscription(actor, expectedPlan, expectedStatus = "active") {
     const { json } = await call(base, `/v1/places/${actor.placeId}/billing/subscription?account=${actor.userId}`, {
       method: "GET", token: actor.token,
     });
     assert.equal(json.placeId, actor.placeId);
     assert.equal(json.billingJourney, "qmaps-account-v1");
     if (expectedPlan === null) assert.equal(json.subscription, null);
-    else assert.equal(json.subscription.plan, expectedPlan);
+    else {
+      assert.equal(json.subscription.plan, expectedPlan);
+      assert.equal(json.subscription.status, expectedStatus);
+    }
+    return json.subscription;
   }
 
   function eventFor(actor, checkoutId) {
@@ -397,6 +410,21 @@ if (!internal) {
       assert.equal(portal.json.billingJourney, "qmaps-account-v1");
       assert.equal(portal.json.url, `https://billing.stripe.invalid/${actor.customer}`);
       assert.equal((await billing(actor, "checkout", { browser, status: 409 })).json.error, "subscription_exists");
+      if (index === 0) {
+        // The deletion snapshot travels through the same offline SDK signature
+        // verification and real PostgreSQL adapter as the Checkout event.
+        actor.terminalEventId = actor.eventId + "_deleted";
+        const snapshot = { ...subscriptions.get(actor.subscriptionId), object: "subscription", status: "canceled" };
+        const deletion = JSON.stringify({ id: actor.terminalEventId, object: "event", livemode: false,
+          type: "customer.subscription.deleted", data: { object: snapshot } });
+        const previousCalls = calls.length;
+        assert.deepEqual((await webhook(deletion)).json, { received: true });
+        const canceled = await ownSubscription(actor, actor.plan, "canceled");
+        assert.deepEqual((await webhook(deletion)).json, { received: true, duplicate: true });
+        assert.deepEqual(await ownSubscription(actor, actor.plan, "canceled"), canceled);
+        assert.ok(calls.slice(previousCalls).every(call => call === "client"),
+          "A terminal deletion and its replay must not invoke a Stripe provider operation");
+      }
     }
   } finally {
     const failures = [];
@@ -418,5 +446,7 @@ if (!internal) {
     assert.equal(failures.length, 0, "All local native/browser sessions must be revoked");
   }
   console.log(JSON.stringify({ kind: "qmaps-stripe-http-disposable", sessionsRevoked,
-    fixtures: fixtures.map(({ placeId, userId, plan, eventId, subscriptionId }) => ({ placeId, userId, plan, eventId, subscriptionId })) }));
+    fixtures: fixtures.map(({ placeId, userId, plan, eventId, subscriptionId, terminalEventId }) => ({
+      placeId, userId, plan, eventId, subscriptionId, terminalEventId,
+    })) }));
 }
