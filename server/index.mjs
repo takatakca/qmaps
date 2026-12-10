@@ -20,6 +20,7 @@ import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
 import { canonicalSpecialHours } from "./special-hours.mjs";
+import { canonicalAmenities, publicAmenities } from "./amenities.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
@@ -947,6 +948,46 @@ async function route(req, res) {
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
+      throw error;
+    }
+  }
+  // Owner-managed amenities. Only the three public structured groups and
+  // legacy mirror are writable; all other attributes keys remain server-owned.
+  const amenitiesRoute = new RegExp("^/v1/places/(" + uuid + ")/amenities$", "i").exec(path);
+  if (amenitiesRoute && (method === "GET" || method === "PUT")) {
+    const viewer = requireUser(id);
+    checkExpectedAccount(url.searchParams, viewer);
+    if (method === "GET") {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT id,attributes,amenities FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+        [amenitiesRoute[1], viewer],
+      ), { readOnly: true });
+      return reply(res, 200, publicAmenities(first(result)));
+    }
+    const data = await body(req, 16384);
+    const invalidAmenities = () => { throw new ApiError(400, "Commodités invalides"); };
+    const record = value => !!value && typeof value === "object" && !Array.isArray(value);
+    if (Object.keys(data).some(key => !["attributes", "amenities", "expected"].includes(key)) ||
+        !Object.hasOwn(data, "attributes") || !Object.hasOwn(data, "amenities") ||
+        !record(data.expected) || Object.keys(data.expected).some(key => !["attributes", "amenities"].includes(key)) ||
+        !record(data.expected.attributes) ||
+        Object.keys(data.expected.attributes).some(key => !["boolean", "single", "multi"].includes(key)) ||
+        !["boolean", "single", "multi"].every(key => record(data.expected.attributes[key])) ||
+        !Array.isArray(data.expected.amenities) ||
+        data.expected.amenities.some(value => typeof value !== "string" || value.length > 120)) invalidAmenities();
+    const next = canonicalAmenities(data.attributes, data.amenities);
+    if (!next) invalidAmenities();
+    try {
+      const result = await scoped(viewer, (db) => db.query(
+        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2::jsonb,$3::text[],$4::jsonb,$5::text[])",
+        [amenitiesRoute[1], JSON.stringify(next.attributes), next.amenities,
+          JSON.stringify(data.expected.attributes), data.expected.amenities],
+      ));
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, publicAmenities(first(result)));
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
