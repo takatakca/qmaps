@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,7 +52,7 @@ export default function OwnedPlaceSpecialHours({ place, viewer }: { place: strin
     setDirty(true); setNotice(null);
   };
   const addDate = () => {
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(newDate)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) {
       setNotice({ ok: false, text: "Date invalide. Utilisez le format AAAA-MM-JJ." }); return;
     }
     if (draft[newDate]) { setNotice({ ok: false, text: "Cette date existe déjà." }); return; }
