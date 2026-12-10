@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-classic-attributes-receipt | faux succès 204 reproduit, 23 tests ciblés et PostgreSQL jetable verts | conserver la saisie Classic si la fiche, le propriétaire ou les trois listes ne sont pas confirmés; proposer une relecture sans rejouer la sauvegarde | contrôler la CI et le Web servi, sans écriture de production
+
 2026-12-10 | Codex | codex/qmaps-classic-admin-review-delete-receipt | faux succès 204 reproduit, 25 tests ciblés et PostgreSQL jetable verts | annoncer la suppression Classic uniquement pour le reçu de l’avis exact et de la version affichée, sinon relire sans répéter le DELETE | confirmer les contrôles GitHub, puis le Web servi sans écriture de production
 
 2026-12-10 | Codex | codex/qmaps-go-no-go-test-position | 42 tests ciblés et rejeu d’une sortie Vitest réelle verts | conserver le premier emplacement du test en échec sans copier les valeurs, titres ni lignes source; décision NO-GO inchangée | confirmer la CI exacte et l’état Web par la voie automatique existante, sans toucher à l’hébergement
