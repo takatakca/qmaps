@@ -14,6 +14,8 @@ export const useUnreadCounts = () => {
     enabled: Boolean(userId),
     retry: false,
     staleTime: 0,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
     queryFn: ({ signal }) => ownedApi<Counts>(
       "me/unread-counts?" + accountQuery(userId!), "GET", undefined, signal,
     ),
