@@ -4,7 +4,8 @@ import { ArrowLeft, Send } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/hooks/useAuth";
+import { useOwnedAccount } from "@/hooks/useOwnedAccount";
+import OwnedMessagingLogin from "@/components/account/OwnedMessagingLogin";
 import { useConversationThread } from "@/hooks/useConversations";
 import { formatRelativeTime, initialsFromName } from "@/lib/social";
 
@@ -132,16 +133,24 @@ function ConfirmedThread({ conversationId, viewerId }: { conversationId: string;
 
 export default function Conversation() {
   const { id } = useParams();
-  const { user, loading } = useAuth();
-  if (user && id && !loading) return <ConfirmedThread key={user.id + ":" + id} conversationId={id} viewerId={user.id} />;
+  const { user, loading, refresh } = useOwnedAccount();
+  if (loading) return <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
+    <ThreadHeader title="Conversation" />
+    <p role="status" className="p-4">Vérification de la connexion…</p>
+    <BottomNav />
+  </div>;
+  if (!user) return <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
+    <ThreadHeader title="Conversation" />
+    <div className="p-4"><OwnedMessagingLogin onReady={() => { void refresh(); }} /></div>
+    <BottomNav />
+  </div>;
+  if (id) return <ConfirmedThread key={user.id + ":" + id} conversationId={id} viewerId={user.id} />;
   return <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
     <ThreadHeader title="Conversation" />
-    {loading ? <p role="status" className="p-4">Vérification de la connexion…</p> : (
-      <div className="p-4 space-y-2">
-        <p>Connectez-vous pour ouvrir la messagerie.</p>
-        <Button asChild><Link to="/auth?next=messages">Se connecter</Link></Button>
-      </div>
-    )}
+    <div className="p-4 space-y-2">
+      <p>Conversation introuvable.</p>
+      <Button asChild variant="outline"><Link to="/messages">Retour aux messages</Link></Button>
+    </div>
     <BottomNav />
   </div>;
 }
