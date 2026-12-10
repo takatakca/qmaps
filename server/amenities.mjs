@@ -55,9 +55,12 @@ export function canonicalAmenities(attributes, amenities) {
     ...Object.entries(boolean).filter(([, value]) => value).map(([key]) => key),
     ...Object.entries(single).map(([key, value]) => key + "::" + value),
     ...Object.entries(multi).flatMap(([key, values]) => values.map(value => key + "::" + value)),
-  ].sort((a, b) => a.localeCompare(b));
-  if (JSON.stringify(legacy) !== JSON.stringify(amenities)) return undefined;
-  return { attributes: groups, amenities: legacy };
+  ];
+  const stableSort = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  const legacySorted = legacy.sort(stableSort);
+  const submittedSorted = [...amenities].sort(stableSort);
+  if (JSON.stringify(legacySorted) !== JSON.stringify(submittedSorted)) return undefined;
+  return { attributes: groups, amenities: legacySorted };
 }
 
 export function publicAmenities(row) {
