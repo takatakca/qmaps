@@ -76,23 +76,60 @@ function DashboardVersion({ userId, component }: { userId: string; component: "w
   </div>;
 }
 
+const consoleSessionRefused = (error: unknown): error is QmapsRequestError => error instanceof QmapsRequestError &&
+  (error.status === 401 || error.status === 403 || (error.status === 409 && error.message === "Session modifiée"));
+
 function Console({ userId, onVerifySession }: {
   userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
 }) {
   const cache = useQueryClient();
+  const refusedAccess = useRef<QmapsRequestError | null>(null);
+  const sessionCheck = useRef<AbortController | null>(null);
+  const [verifyingSession, setVerifyingSession] = useState(false);
+  const [sessionCheckFailed, setSessionCheckFailed] = useState(false);
+  useEffect(() => () => sessionCheck.current?.abort(), []);
   const adminQueries = { queryKey: ownedAdminQueryKey(userId), type: "active" as const };
   const refreshing = useIsFetching(adminQueries) > 0;
   const status = useQuery({
     queryKey: [...adminQueries.queryKey, "overview"],
-    queryFn: () =>
-      ownedApi<{
-        places: number;
-        accounts: number;
-        media: number;
-        database: string;
-      }>("console"),
+    queryFn: async ({ signal }) => {
+      if (refusedAccess.current) throw refusedAccess.current;
+      try {
+        return await ownedApi<{
+          places: number;
+          accounts: number;
+          media: number;
+          database: string;
+        }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
+      } catch (error) {
+        // A background refresh is not a verification of the browser account.
+        if (!signal.aborted && consoleSessionRefused(error)) refusedAccess.current = error;
+        throw error;
+      }
+    },
+    refetchOnWindowFocus: query => !consoleSessionRefused(query.state.error),
+    refetchOnReconnect: query => !consoleSessionRefused(query.state.error),
+    gcTime: 0,
     retry: false,
   });
+  async function verifyAccess() {
+    if (sessionCheck.current) return;
+    const request = new AbortController();
+    sessionCheck.current = request;
+    setVerifyingSession(true);
+    setSessionCheckFailed(false);
+    try {
+      if (await onVerifySession(request.signal) && !request.signal.aborted) {
+        refusedAccess.current = null;
+        await status.refetch();
+      }
+    } catch {
+      if (!request.signal.aborted) setSessionCheckFailed(true);
+    } finally {
+      sessionCheck.current = null;
+      if (!request.signal.aborted) setVerifyingSession(false);
+    }
+  }
   if (status.isPending || (status.isError && status.isFetching)) {
     return <p role="status">Vérification des accès…</p>;
   }
@@ -100,7 +137,11 @@ function Console({ userId, onVerifySession }: {
     const code = status.error instanceof QmapsRequestError ? status.error.status : null;
     const retryable = code === null || code === 408 || code === 429 || code >= 500;
     return <section className="space-y-2">
-      <p role="alert">{status.error.message}</p>
+      <p role="alert">{sessionCheckFailed ? "Impossible de vérifier votre connexion." : status.error.message}</p>
+      {consoleSessionRefused(status.error) && <Button type="button" variant="outline" disabled={verifyingSession}
+        onClick={() => void verifyAccess()}>
+        Vérifier ma connexion
+      </Button>}
       {retryable && <Button type="button" variant="outline" onClick={() => void status.refetch()}>
         Réessayer de vérifier les accès
       </Button>}
