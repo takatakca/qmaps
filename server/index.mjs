@@ -965,9 +965,10 @@ async function route(req, res) {
         "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
         [historyRoute[1], viewer],
       ), { readOnly: true });
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 8192);
+    const data = await body(req, 32768);
     const invalidHistory = () => { throw new ApiError(400, "Historique invalide"); };
     if (Object.keys(data).some((key) => !["founding_year", "business_history", "expected"].includes(key)) ||
         !Object.hasOwn(data, "founding_year") || !Object.hasOwn(data, "business_history") ||
@@ -977,7 +978,7 @@ async function route(req, res) {
     const next = canonicalBusinessHistory(data.founding_year, data.business_history);
     const expected = canonicalBusinessHistory(data.expected.founding_year, data.expected.business_history);
     if (!next || !expected) invalidHistory();
-    const history = typeof next.business_history === "string" && next.business_history.trim() === ""
+    const history = next.business_history !== expected.business_history && typeof next.business_history === "string" && next.business_history.trim() === ""
       ? null : next.business_history;
     try {
       const result = await scoped(viewer, async (db) => {
