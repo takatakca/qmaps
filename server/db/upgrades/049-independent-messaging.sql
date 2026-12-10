@@ -13,6 +13,10 @@ create table qmaps_private.conversation_creation_receipts (
 );
 revoke all on table qmaps_private.conversation_creation_receipts from public,anon,authenticated,qmaps_gateway;
 
+-- SECURITY DEFINER owners may inspect only the account identity fields used by these functions.
+-- End-user roles receive no direct access to auth.users.
+grant select (id,raw_user_meta_data,deleted_at) on auth.users to qmaps_gateway;
+
 -- The browser gateway enters the authenticated role. Keep these public tables
 -- limited to the exact reads and writes used by the independent API routes.
 revoke all on public.conversations, public.conversation_participants, public.messages, public.notifications
