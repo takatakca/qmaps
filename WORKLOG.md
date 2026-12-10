@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-merchant-stats-tab | 16 tests ciblés, TypeScript et build verts | remplacer les chiffres et projections fictifs de l’onglet Stats par les événements de la fiche exacte | vérifier le code Web servi sans inventer de mesures ni écrire en production
+
 2026-12-10 | Codex | codex/qmaps-merchant-home-read | 28 tests marchands ciblés et 2 536 tests Web verts | distinguer erreur de lecture, changement de compte et liste vide confirmée dans l’accueil marchand | vérifier le code servi après CI sans écrire ni tenter de connexion en production
 
 2026-12-10 | Codex | codex/qmaps-merchant-measured-performance | 25 tests marchands ciblés verts, avec reproduction des métriques fictives | retirer les indicateurs de performance non mesurés et garder les événements réels sur 7 jours | confirmer en CI et vérifier le code servi sans simuler de trafic ni connecter un compte de production
