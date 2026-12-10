@@ -12,7 +12,7 @@ import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPlaceHistory from "@/components/account/OwnedPlaceHistory";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
-import OwnedPlaceAddress from "@/components/account/OwnedPlaceAddress";
+import OwnedPlaceAddress, { type OwnedAddress } from "@/components/account/OwnedPlaceAddress";
 import OwnedPlaceCategories from "@/components/account/OwnedPlaceCategories";
 import OwnedPlaceHours from "@/components/account/OwnedPlaceHours";
 import OwnedPlaceAmenities from "@/components/account/OwnedPlaceAmenities";
@@ -306,6 +306,13 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const [bookmarkPending, setBookmarkPending] = useState(false);
   const bookmarkSubmission = useRef(false);
   const selectionRevision = useRef(0);
+  const addressSelectionRevision = selectionRevision.current;
+  const updateSelectedAddress = useCallback((verified: OwnedAddress) => {
+    const city = verified.city ?? "";
+    const address = verified.address ?? undefined;
+    setSelected(current => addressSelectionRevision === selectionRevision.current && current?.id === verified.id &&
+      (current.city !== city || current.address !== address) ? { ...current, city, address } : current);
+  }, [addressSelectionRevision]);
   const catalogueVisit = useRef<{ id: string; request: AbortController } | null>(null);
   const stopCatalogueVisit = useCallback(() => {
     catalogueVisit.current?.request.abort();
@@ -611,10 +618,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           </button>
           <h2 className="text-2xl font-bold">{selectedExampleTitle || selected.name}</h2>
           {selectedExampleTitle && <p className="text-sm text-muted-foreground">Fiche d’exemple</p>}
-          <p>
-            {selected.city}
-            {selected.address ? " · " + selected.address : ""}
-          </p>
+          <p>{[selected.city, selected.address].filter(Boolean).join(" · ")}</p>
           {selected.description && <p>{selected.description}</p>}
           {followClaimFor === selected.id && !selectedExampleTitle &&
             <OwnedClaimStatusLink userId={user.id} placeId={selected.id} />}
@@ -662,6 +666,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`address:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onAddressVerified={updateSelectedAddress}
+              onSave={updateSelectedAddress}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (

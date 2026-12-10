@@ -223,15 +223,21 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
   );
 }
 
-export default function OwnedPlaceAddress({ place, viewer, onSave }: {
+export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, onSave }: {
   place: string;
   viewer: string;
+  onAddressVerified?: (address: OwnedAddress) => void;
   onSave?: (address: OwnedAddress) => void;
 }) {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/address?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-address", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
@@ -250,6 +256,12 @@ export default function OwnedPlaceAddress({ place, viewer, onSave }: {
     retry: false,
     gcTime: 0,
   });
+  // Observe the existing exact read and the editor's confirmed receipt in the
+  // same cache. Do not send an extra read or promote a pre-mount cache entry.
+  const verified = result.isSuccess && result.isFetchedAfterMount && !result.isFetching ? result.data : undefined;
+  useEffect(() => {
+    if (verified) onAddressVerified?.(verified);
+  }, [onAddressVerified, verified]);
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
   const sessionRejected = sessionRejectedError(result.error);
   if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
@@ -274,7 +286,10 @@ export default function OwnedPlaceAddress({ place, viewer, onSave }: {
       }
       return verifiedAddress(reply, place);
     }} confirm={async (updated) => {
+      // An editor reopened on the same listing may have read a newer address.
+      if (!mounted.current) return;
       await cache.cancelQueries({ queryKey, exact: true });
+      if (!mounted.current) return;
       cache.setQueryData(queryKey, updated);
       onSave?.(updated);
     }} />;
