@@ -16,6 +16,11 @@ export const ownedMerchantUrl = ownedAccountUrl + "?onglet=" + merchantTab;
 export const ownedFavoritesUrl = ownedAccountUrl + "?onglet=" + favoritesTab;
 export const ownedRecentDirectoryUrl = "/historique";
 export const ownedClaimHistoryUrl = ownedAccountUrl + "?onglet=" + claimHistoryTab;
+export const merchantReviewsUrl = "/merchant/reviews";
+
+export function isMerchantReviewsPath(pathname: string) {
+  return pathname.replace(/\/+$/, "").toLowerCase() === merchantReviewsUrl;
+}
 export const ownedReviewUrl = ownedAccountUrl + "?onglet=" + reviewIntent;
 
 export function wantsOwnedSignup(params: URLSearchParams) {

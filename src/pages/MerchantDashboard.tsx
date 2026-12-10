@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
+import { merchantReviewsUrl } from "@/lib/ownedRoutes";
 import { useToast } from "@/hooks/use-toast";
 import MerchantBottomNav from "@/components/MerchantBottomNav";
 import { ArrowLeft, Plus, Store, LayoutDashboard, BarChart3, Settings, MessageSquare, Sparkles } from "lucide-react";
@@ -13,7 +14,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 const MerchantOverview = lazy(() => import("@/components/merchant/MerchantOverview"));
 const MerchantPerformance = lazy(() => import("@/components/merchant/MerchantPerformance"));
 const MerchantEditForm = lazy(() => import("@/components/merchant/MerchantEditForm"));
-const MerchantReviews = lazy(() => import("@/components/merchant/MerchantReviews"));
 
 const PanelFallback = () => (
   <div className="space-y-3" role="status" aria-label="Chargement">
@@ -36,23 +36,24 @@ const MerchantDashboard = () => {
   const [businesses, setBusinesses] = useState<Tables<"businesses">[]>([]);
   const [selectedBiz, setSelectedBiz] = useState<Tables<"businesses"> | null>(null);
   const [reviews, setReviews] = useState<ReviewWithAuthor[]>([]);
-  const [reviewsLoading, setReviewsLoading] = useState(false);
   const [reviewsForBusinessId, setReviewsForBusinessId] = useState<string | null>(null);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [businessesOwnerId, setBusinessesOwnerId] = useState<string | null>(null);
   const [reloadReviews, setReloadReviews] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"overview" | "performance" | "edit" | "reviews">("overview");
+  const [tab, setTab] = useState<"overview" | "performance" | "edit">("overview");
   const deepLinkedTab = searchParams.get("tab");
   useEffect(() => {
-    if (deepLinkedTab === "reviews" || deepLinkedTab === "performance" || deepLinkedTab === "edit") {
+    if (deepLinkedTab === "performance" || deepLinkedTab === "edit") {
       setTab(deepLinkedTab);
     }
   }, [deepLinkedTab]);
   const { plan, isFree, status, loading: subscriptionLoading, error: subscriptionError, refresh: refreshSubscription } =
     useMerchantSubscription(selectedBiz?.id ?? null);
   const subscriptionInactive = status === "canceled";
+  const classicUserId = user?.id;
+  const overviewBusinessId = selectedBiz?.id;
 
   useEffect(() => {
     if (user && selectedBiz && businessesOwnerId === user.id) {
@@ -77,37 +78,24 @@ const MerchantDashboard = () => {
   }, [user?.id, authLoading, navigate]);
 
   useEffect(() => {
-    if (!selectedBiz) {
-      setReviews([]);
-      setReviewsForBusinessId(null);
-      setReviewsError(null);
-      setReviewsLoading(false);
-      return;
-    }
-    // Ignore responses for a business the user has already switched away from.
-    let cancelled = false;
     setReviews([]);
     setReviewsForBusinessId(null);
     setReviewsError(null);
-    setReviewsLoading(true);
-    void fetchReviewsWithAuthors(selectedBiz.id)
+    // The Classic summary is separate from the independent merchant review route.
+    if (tab !== "overview" || !overviewBusinessId || !classicUserId || businessesOwnerId !== classicUserId) return;
+    let cancelled = false;
+    void fetchReviewsWithAuthors(overviewBusinessId)
       .then((results) => {
         if (!cancelled) {
           setReviews(results);
-          setReviewsForBusinessId(selectedBiz.id);
+          setReviewsForBusinessId(overviewBusinessId);
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
-          setReviewsError(error instanceof Error ? error.message : "Veuillez réessayer.");
-          setReviewsForBusinessId(selectedBiz.id);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setReviewsLoading(false);
+        if (!cancelled) setReviewsError(error instanceof Error ? error.message : "Veuillez réessayer.");
       });
     return () => { cancelled = true; };
-  }, [selectedBiz?.id, reloadReviews]);
+  }, [tab, classicUserId, businessesOwnerId, overviewBusinessId, reloadReviews]);
 
   const fetchBusinesses = async () => {
     if (!user) return;
@@ -235,7 +223,7 @@ const MerchantDashboard = () => {
               {tabs.map(t => (
                 <button
                   key={t.key}
-                  onClick={() => setTab(t.key)}
+                  onClick={() => t.key === "reviews" ? navigate(merchantReviewsUrl) : setTab(t.key)}
                   className={`flex-1 flex items-center justify-center gap-1 py-2 rounded-full text-xs font-medium transition-colors ${
                     tab === t.key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
                   }`}
@@ -276,33 +264,20 @@ const MerchantDashboard = () => {
               )
             )}
 
-            {(reviewsLoading || reviewsForBusinessId !== selectedBiz?.id) && tab === "reviews" ? (
-              <PanelFallback />
-            ) : null}
             <Suspense fallback={<PanelFallback />}>
-              {selectedBiz && tab === "overview" && <MerchantOverview business={selectedBiz} reviews={reviewsForBusinessId === selectedBiz.id ? reviews : []} onRefresh={fetchBusinesses} />}
+              {selectedBiz && tab === "overview" && <>
+                {reviewsError && <div className="mb-4 space-y-2" role="alert">
+                  <p>Impossible de charger les avis de l’aperçu. {reviewsError}</p>
+                  <Button size="sm" variant="outline" onClick={() => setReloadReviews((v) => v + 1)}>
+                    Réessayer
+                  </Button>
+                </div>}
+                <MerchantOverview business={selectedBiz} reviews={reviewsForBusinessId === selectedBiz.id ? reviews : []} onRefresh={fetchBusinesses} />
+              </>}
               {selectedBiz && tab === "performance" && <MerchantPerformance business={selectedBiz} />}
               {user && selectedBiz && tab === "edit" && <MerchantEditForm
                 key={`${user.id}:${selectedBiz.id}`} business={selectedBiz} onSaved={fetchBusinesses} onDetailsSaved={applyConfirmedDetails}
               />}
-              {selectedBiz && tab === "reviews" && !reviewsLoading && reviewsForBusinessId === selectedBiz.id && reviewsError && (
-                <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
-                  <p className="text-sm text-destructive">Impossible de charger les avis : {reviewsError}</p>
-                  <Button className="mt-3" size="sm" variant="outline" onClick={() => setReloadReviews((v) => v + 1)}>
-                    Réessayer
-                  </Button>
-                </div>
-              )}
-              {selectedBiz && tab === "reviews" && !reviewsError && !reviewsLoading && reviewsForBusinessId === selectedBiz.id && (
-                <MerchantReviews
-                  key={selectedBiz.id}
-                  reviews={reviews}
-                  onReplySaved={() => {
-                    setReviewsForBusinessId(null);
-                    setReloadReviews((version) => version + 1);
-                  }}
-                />
-              )}
             </Suspense>
           </>
         )}

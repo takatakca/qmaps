@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-merchant-reviews-independent → PR #347 | PR #347 | raccorder les avis Classic à la session QMAPS et au moteur propriétaire indépendant, sans repli Supabase | contrôler la CI exacte, puis attendre l’accord de Matt et une recette distincte avant toute déclaration LIVE
+
 2026-12-10 | Codex | codex/qmaps-stripe-expired-owner-receipt | 118 tests ciblés et Node/PostgreSQL jetable verts | distinguer une expiration initiale Stripe vérifiée d’un abonnement simplement incomplet dans le reçu propriétaire | confirmer la migration 036 et le parcours signé simulé en CI, sans faux reçu Stripe Sandbox
 
 2026-12-10 | Codex | codex/qmaps-waitlist-status-reload | 124 tests ciblés et Chromium isolé verts | relire après rechargement le reçu exact de liste d’attente du même compte et de la même fiche sans renvoyer la demande | confirmer la CI puis vérifier le Web servi et le refus invité
