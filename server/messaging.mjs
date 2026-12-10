@@ -1,6 +1,6 @@
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const uuidValue = new RegExp("^" + uuid + "$", "i");
-const messagingReady = \`
+const messagingReady = `
   to_regclass('qmaps_private.conversation_creation_receipts') IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM (VALUES
@@ -9,7 +9,7 @@ const messagingReady = \`
       ('public.qmaps_mark_conversation_read(uuid)')
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )\`;
+  )`;
 
 function requireUser(id, ApiError) {
   if (!id) throw new ApiError(401, "Connexion requise");
