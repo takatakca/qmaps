@@ -3,179 +3,172 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Messages from "@/pages/Messages";
-import { useConversations } from "@/hooks/useConversations";
 
 const fake = vi.hoisted(() => ({
-  fetch: vi.fn(), user: { id: "client-a" } as { id: string } | null, authLoading: false,
+  fetch: vi.fn(),
+  user: { id: "client-a" } as { id: string } | null,
+  loading: false,
+  failed: false,
+  empty: false,
+  messageA: "Message privé A",
 }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.user, loading: fake.authLoading }) }));
+
+vi.mock("@/hooks/useOwnedAccount", () => ({
+  useOwnedAccount: () => ({ user: fake.user, loading: fake.loading, error: false, refresh: vi.fn() }),
+}));
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));
 vi.mock("@/components/business/BusinessMailbox", () => ({ BusinessInbox: () => null }));
-vi.mock("@/integrations/supabase/client", async () => {
-  const { createClient } = await import("@supabase/supabase-js");
-  return { supabase: createClient("https://recette.invalid", "factice", {
-    auth: { persistSession: false }, global: { fetch: fake.fetch },
-  }) };
-});
+vi.mock("@/components/account/OwnedMessagingLogin", () => ({
+  default: () => <p>Connexion QMAPS indépendante</p>,
+}));
 
-type Gate = { promise: Promise<void>; release: () => void };
-let profileGate: Gate | undefined;
-let failedStage: string | undefined;
-let empty: boolean;
-let messageA: string;
-let list: ReturnType<typeof useConversations>;
+type Gate = { promise: Promise<Response>; release: (response: Response) => void };
+let responseGate: Gate | undefined;
 let host: HTMLDivElement;
 let root: Root;
-const timestamp = "2026-12-06T12:00:00Z";
+const timestamp = "2026-12-10T12:00:00Z";
 
 function deferred(): Gate {
-  let release!: () => void;
-  const promise = new Promise<void>(resolve => { release = resolve; });
+  let release!: (response: Response) => void;
+  const promise = new Promise<Response>(resolve => { release = resolve; });
   return { promise, release };
+}
+
+function summary(account: string, message: string) {
+  const suffix = account.slice(-1).toUpperCase();
+  return [{
+    id: "thread-" + account,
+    created_at: timestamp,
+    updated_at: timestamp,
+    last_message: message,
+    last_message_at: timestamp,
+    unread_count: account === "client-b" ? 2 : 1,
+    participants: [{ id: "contact-" + account, display_name: "Contact " + suffix, avatar_url: null }],
+  }];
 }
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fake.user = { id: "client-a" };
-  fake.authLoading = false;
-  profileGate = undefined;
-  failedStage = undefined;
-  empty = false;
-  messageA = "Message privé A";
+  fake.loading = false;
+  fake.failed = false;
+  fake.empty = false;
+  fake.messageA = "Message privé A";
+  responseGate = undefined;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   fake.fetch.mockReset().mockImplementation(async (source: string, options: RequestInit) => {
-    const url = new URL(source);
-    expect(url.origin).toBe("https://recette.invalid");
-    expect(options.method).toBe("GET");
-    const table = url.pathname.split("/").at(-1);
-    const membership = table === "conversation_participants" && url.searchParams.has("user_id");
-    const stage = membership ? "membership" : table;
-    if (failedStage === stage) return Response.json({ message: "Lecture indisponible" }, { status: 503 });
-    const suffix = [...url.searchParams.values()].some(value => value.includes("client-b") || value.includes("fil-b")) ? "b" : "a";
-    if (membership) return Response.json(empty ? [] : [{ conversation_id: `fil-${suffix}` }]);
-    if (table === "conversations") return Response.json([{
-      id: `fil-${suffix}`, created_at: timestamp, updated_at: timestamp,
-    }]);
-    if (table === "conversation_participants") return Response.json([
-      { conversation_id: `fil-${suffix}`, user_id: `client-${suffix}` },
-      { conversation_id: `fil-${suffix}`, user_id: `contact-${suffix}` },
-    ]);
-    if (table === "messages") return Response.json([{
-      id: `message-${suffix}`, conversation_id: `fil-${suffix}`, sender_id: `contact-${suffix}`,
-      body: suffix === "a" ? messageA : "Message privé B", is_read: false, created_at: timestamp,
-    }]);
-    expect(table).toBe("profiles");
-    // Deliberately ignore cancellation here: even a response already in flight
-    // must not replace data from the account that is now on screen.
-    if (suffix === "a") await profileGate?.promise;
-    return Response.json([
-      { id: `client-${suffix}`, display_name: `Client ${suffix.toUpperCase()}` },
-      { id: `contact-${suffix}`, display_name: `Contact ${suffix.toUpperCase()}` },
-    ]);
+    const url = new URL(source, "https://qmaps.invalid");
+    expect(url.pathname).toBe("/api/v1/browser/me/conversations");
+    expect(options.method ?? "GET").toBe("GET");
+    expect(options.credentials).toBe("same-origin");
+    expect(options.cache).toBe("no-store");
+    expect(options.headers).toBeUndefined();
+    const account = url.searchParams.get("account");
+    expect(account).toBeTruthy();
+    if (fake.failed) return Response.json({ error: "Lecture indisponible" }, { status: 503 });
+    if (responseGate && account === "client-a") return responseGate.promise;
+    if (fake.empty) return Response.json([]);
+    const message = account === "client-a" ? fake.messageA : "Message privé B";
+    return Response.json(summary(account!, message));
   });
 });
 
 afterEach(async () => {
   await act(async () => {
     root.unmount();
-    profileGate?.release();
+    responseGate?.release(Response.json([]));
   });
   host.remove();
   vi.unstubAllGlobals();
 });
 
-function ReadList() {
-  list = useConversations();
-  return <p>{list.conversations.map(conversation => conversation.last_message).join(" ")}</p>;
-}
-
-async function render(readHook = false) {
+async function render() {
   await act(async () => root.render(
     <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-      {readHook ? <ReadList /> : <Messages />}
+      <Messages />
     </MemoryRouter>,
   ));
 }
 
-describe("liste des conversations liée à la session", () => {
-  it("affiche les aperçus du compte courant sans écrire de message ni de statut lu", async () => {
+describe("liste des conversations liée à la session QMAPS indépendante", () => {
+  it("affiche les aperçus du compte courant en lecture seule", async () => {
     await render();
     expect(host).toHaveTextContent("Contact A");
     expect(host).toHaveTextContent("Message privé A");
     expect(host).not.toHaveTextContent("Impossible de charger les conversations.");
-    expect(fake.fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    expect(fake.fetch).toHaveBeenCalledTimes(1);
+    expect(fake.fetch.mock.calls[0][0]).toContain("account=client-a");
+    expect(fake.fetch.mock.calls.every(([, options]) => (options as RequestInit).method === "GET")).toBe(true);
   });
 
   it("ignore l’aperçu tardif de A lorsque B a déjà chargé ses conversations", async () => {
-    profileGate = deferred();
+    responseGate = deferred();
     await render();
-    const held = fake.fetch.mock.calls.find(([source]) => new URL(source).pathname.endsWith("/profiles"));
-    expect(held).toBeDefined();
+    expect(fake.fetch).toHaveBeenCalledTimes(1);
+    const held = fake.fetch.mock.calls[0];
+    expect((held[1] as RequestInit).signal?.aborted).toBe(false);
+
     fake.user = { id: "client-b" };
     await render();
     expect(host).toHaveTextContent("Message privé B");
-    await act(async () => profileGate!.release());
+    await act(async () => responseGate!.release(Response.json(summary("client-a", fake.messageA))));
     expect(host).toHaveTextContent("Message privé B");
     expect(host).not.toHaveTextContent("Message privé A");
-    expect((held![1] as RequestInit).signal?.aborted).toBe(true);
+    expect((held[1] as RequestInit).signal?.aborted).toBe(true);
   });
 
-  it("ne réaffiche pas l’aperçu tardif après la déconnexion", async () => {
-    profileGate = deferred();
+  it("ne réaffiche pas l’aperçu après la déconnexion", async () => {
+    responseGate = deferred();
     await render();
     fake.user = null;
     await render();
+    expect(host).toHaveTextContent("Connexion QMAPS indépendante");
     expect(host).not.toHaveTextContent("Message privé A");
-    await act(async () => profileGate!.release());
+    await act(async () => responseGate!.release(Response.json(summary("client-a", fake.messageA))));
     expect(host).not.toHaveTextContent("Message privé A");
     expect(host).not.toHaveTextContent("Contact A");
   });
 
   it("garde la relecture la plus récente du même compte", async () => {
-    const firstRead = deferred();
-    profileGate = firstRead;
-    await render(true);
-    messageA = "Dernier aperçu confirmé";
-    profileGate = undefined;
-    await act(async () => list.refresh());
-    expect(host).toHaveTextContent(messageA);
-    await act(async () => firstRead.release());
-    expect(host).toHaveTextContent(messageA);
+    responseGate = deferred();
+    await render();
+    fake.messageA = "Dernier aperçu confirmé";
+    responseGate = undefined;
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(host).toHaveTextContent("Dernier aperçu confirmé");
     expect(host).not.toHaveTextContent("Message privé A");
   });
 
-  it("ne lit rien tant que l’identité est en cours de vérification", async () => {
-    fake.authLoading = true;
+  it("ne lit rien tant que la session indépendante est en cours de vérification", async () => {
+    fake.loading = true;
     await render();
     expect(fake.fetch).not.toHaveBeenCalled();
     expect(host).not.toHaveTextContent("Message privé A");
-    fake.authLoading = false;
+    fake.loading = false;
     await render();
     expect(host).toHaveTextContent("Message privé A");
-    fake.authLoading = true;
+    fake.loading = true;
     await render();
     expect(host).not.toHaveTextContent("Message privé A");
   });
 
-  it.each(["membership", "conversations", "conversation_participants", "messages", "profiles"])(
-    "une panne de %s ne devient pas une boîte vide et peut être relue", async stage => {
-      failedStage = stage;
-      await render();
-      expect(host).toHaveTextContent("Impossible de charger les conversations.");
-      expect(host).not.toHaveTextContent("Aucun message pour l'instant!");
-      expect(host).not.toHaveTextContent("Message privé A");
-      const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Relire les conversations");
-      expect(retry).toBeEnabled();
-      failedStage = undefined;
-      await act(async () => retry!.click());
-      expect(host).toHaveTextContent("Message privé A");
-      expect(host).not.toHaveTextContent("Impossible de charger les conversations.");
-    },
-  );
+  it("une panne de lecture ne devient pas une boîte vide et peut être relue", async () => {
+    fake.failed = true;
+    await render();
+    expect(host).toHaveTextContent("Impossible de charger les conversations.");
+    expect(host).not.toHaveTextContent("Aucun message pour l'instant!");
+    expect(host).not.toHaveTextContent("Message privé A");
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Relire les conversations");
+    expect(retry).toBeEnabled();
+    fake.failed = false;
+    await act(async () => retry!.click());
+    expect(host).toHaveTextContent("Message privé A");
+    expect(host).not.toHaveTextContent("Impossible de charger les conversations.");
+  });
 
   it("présente une liste vide seulement après une lecture réussie sans participation", async () => {
-    empty = true;
+    fake.empty = true;
     await render();
     expect(host).toHaveTextContent("Aucun message pour l'instant!");
     expect(host).not.toHaveTextContent("Impossible de charger les conversations.");
