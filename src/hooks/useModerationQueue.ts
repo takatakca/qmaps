@@ -8,13 +8,16 @@ export function isModerationAccessRefusal(error: unknown): error is QmapsRequest
     ([401, 403].includes(error.status) || (error.status === 409 && error.message === "Session modifiée"));
 }
 
-export function useModerationQueue<T>({ userId, name, read, onVerifySession, onRefused, onRecovered }: {
+export function useModerationQueue<T>({ userId, name, read, onVerifySession, onRefused, onRecovered,
+  readFailureMessage = "Impossible de vérifier la file de modération.",
+}: {
   userId: string;
-  name: "photo-reports" | "listing-reports";
+  name: "photo-reports" | "listing-reports" | "closures";
   read: (signal: AbortSignal) => Promise<T>;
   onVerifySession?: (signal: AbortSignal) => Promise<boolean>;
   onRefused: () => void;
-  onRecovered: () => void;
+  onRecovered?: () => void;
+  readFailureMessage?: string;
 }) {
   const cache = useQueryClient();
   const key = [...ownedAdminQueryKey(userId), name] as const;
@@ -69,11 +72,11 @@ export function useModerationQueue<T>({ userId, name, read, onVerifySession, onR
       cache.setQueryData(key, rows);
       refusedAccess.current = null;
       setRefusal(null);
-      onRecovered();
+      onRecovered?.();
     } catch (error) {
       if (signal.aborted) return;
       if (isModerationAccessRefusal(error)) refuse(error);
-      else setRecoveryError(sameAdmin ? "Impossible de vérifier la file de modération." : "Impossible de vérifier votre connexion.");
+      else setRecoveryError(sameAdmin ? readFailureMessage : "Impossible de vérifier votre connexion.");
     } finally {
       recovery.current = null;
       if (!signal.aborted) setVerifying(false);

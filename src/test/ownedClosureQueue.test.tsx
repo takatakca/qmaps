@@ -54,7 +54,7 @@ function fixture({ readAfterFinish, finishReply }: {
 
 async function mount(userId = firstAdmin) {
   await act(async () => root.render(
-    <QueryClientProvider client={cache}><ClosureQueue userId={userId} /></QueryClientProvider>,
+    <QueryClientProvider client={cache}><ClosureQueue userId={userId} onVerifySession={async () => false} /></QueryClientProvider>,
   ));
 }
 
@@ -102,10 +102,10 @@ describe("admin account closure review", () => {
     }
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
     expect(host.querySelector('[role="status"]')).toBeNull();
-    expect(start()).toBeDisabled();
-    expect(controls(1).input).toBeDisabled();
-    expect(controls(1).button).toBeDisabled();
-    await act(async () => start()!.click());
+    expect(start()).toBeUndefined();
+    expect(host.querySelector("details")).toBeNull();
+    expect(host).not.toHaveTextContent(second.user_id);
+    expect(host).not.toHaveTextContent(pending.user_id);
     expect(request.mock.calls.map(([url, options]) => [options.method, url])).toEqual([
       ["GET", scoped(queue)], ["POST", scoped(path)],
     ]);
@@ -123,7 +123,9 @@ describe("admin account closure review", () => {
     vi.stubGlobal("fetch", request);
     await mount();
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
-    expect(host.querySelector("button, details")).toBeNull();
+    expect(host.querySelector("details")).toBeNull();
+    expect(host.querySelectorAll("button")).toHaveLength(1);
+    expect(host.querySelector("button")).toHaveAccessibleName("Vérifier ma connexion pour les demandes de fermeture");
     expect(request).toHaveBeenCalledExactlyOnceWith(scoped(queue), expect.objectContaining({ method: "GET" }));
   });
 

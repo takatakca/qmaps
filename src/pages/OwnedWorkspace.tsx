@@ -176,7 +176,7 @@ function Console({ userId, onVerifySession }: {
         <PublisherModeration key={"listing-reports:" + userId} userId={userId} onVerifySession={onVerifySession} />
         <PhotoModeration key={userId} userId={userId} onVerifySession={onVerifySession} />
       </section>
-      <ClosureQueue userId={userId} />
+      <ClosureQueue userId={userId} onVerifySession={onVerifySession} />
       <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession} />
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
         <DashboardVersion userId={userId} component="web" />

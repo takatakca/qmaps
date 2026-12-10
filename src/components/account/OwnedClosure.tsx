@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
-import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
+import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import {
   DELETE_CONFIRMATION_TOKEN,
   STATUS_LABELS_FR,
@@ -147,30 +147,41 @@ function ClosureReview({ id, busy, onFinish }: { id: string; busy: boolean; onFi
   );
 }
 
-export function ClosureQueue({ userId }: { userId: string }) {
-  return <ScopedClosureQueue key={userId} userId={userId} />;
+type ClosureQueueProps = {
+  userId: string;
+  onVerifySession: (signal: AbortSignal) => Promise<boolean>;
+};
+
+export function ClosureQueue(props: ClosureQueueProps) {
+  return <ScopedClosureQueue key={props.userId} {...props} />;
 }
 
 const changedClosureSession = (error: unknown) => error instanceof QmapsRequestError &&
   error.status === 409 && error.message === "Session modifiée";
 
-function ScopedClosureQueue({ userId }: { userId: string }) {
+function ScopedClosureQueue({ userId, onVerifySession }: ClosureQueueProps) {
   const account = "?" + new URLSearchParams({ account: userId });
-  const list = useQuery({
-    queryKey: [...ownedAdminQueryKey(userId), "closures"],
-    queryFn: ({ signal }) =>
-      ownedApi<(Closure & { user_id: string })[]>("console/closures" + account, "GET", undefined, signal),
-    retry: false,
-  });
   const [busy, setBusy] = useState(false);
-  const [sessionChanged, setSessionChanged] = useState(false);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<{ userId: string; id: string; operation: "start" | "finish" } | null>(null);
   const processing = useRef(false);
-  const scopeBlocked = sessionChanged || changedClosureSession(list.error);
-  const locked = busy || scopeBlocked || list.fetchStatus !== "idle";
+  const readFailureMessage = "Impossible de vérifier la file des demandes de fermeture.";
+  const access = useModerationQueue({
+    userId, name: "closures", onVerifySession, readFailureMessage,
+    onRefused: () => setError(""),
+    read: async signal => {
+      const rows = await ownedApi<(Closure & { user_id: string })[]>("console/closures" + account, "GET", undefined, signal);
+      if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" || !row.id ||
+          typeof row.user_id !== "string" || !row.user_id || typeof row.requested_at !== "string" ||
+          (row.status !== "pending" && row.status !== "processing"))) throw new Error(readFailureMessage);
+      return rows;
+    },
+  });
+  const list = access.query;
+  const locked = busy || !!access.refusal || list.fetchStatus !== "idle";
   async function process(id: string, operation: "start" | "finish", confirmation?: string) {
-    if (processing.current || locked || !list.isSuccess ||
+    if (processing.current || locked || !list.isSuccess || !list.data.some(row => row.id === id &&
+        row.status === (operation === "start" ? "pending" : "processing")) ||
         (operation === "finish" && confirmation !== id)) return;
     processing.current = true;
     setBusy(true);
@@ -187,11 +198,10 @@ function ScopedClosureQueue({ userId }: { userId: string }) {
       if (response !== undefined) throw new Error("Le serveur n’a pas confirmé la demande.");
       setReceipt({ userId, id, operation });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Mise à jour impossible");
-      if (changedClosureSession(e)) {
-        setSessionChanged(true);
+      if (isModerationAccessRefusal(e)) {
+        access.refuse(e);
         refresh = false;
-      }
+      } else setError(e instanceof Error ? e.message : "Mise à jour impossible");
     } finally {
       if (refresh) await list.refetch();
       processing.current = false;
@@ -201,17 +211,22 @@ function ScopedClosureQueue({ userId }: { userId: string }) {
   return (
     <section className="space-y-2">
       <h3 className="text-xl font-semibold">Demandes de fermeture</h3>
-      {!scopeBlocked && receipt?.userId === userId && <p role="status">
+      {!access.refusal && receipt?.userId === userId && <p role="status">
         {receipt.operation === "finish" ? "Fermeture confirmée" : "Prise en charge confirmée"} pour la demande {receipt.id}.
       </p>}
-      {list.isPending ? (
+      {access.refusal ? <div className="space-y-2">
+        <p role="alert">{access.recoveryError || access.refusal.message}</p>
+        <Button type="button" variant="outline" disabled={busy || access.verifying}
+          aria-label="Vérifier ma connexion pour les demandes de fermeture"
+          onClick={() => void access.verifyAccess()}>Vérifier ma connexion</Button>
+      </div> : list.isPending ? (
         <p>Chargement…</p>
       ) : list.isError ? (
         <div className="space-y-2">
           <p role="alert">{list.error.message}</p>
-          {!scopeBlocked && <Button type="button" variant="outline" disabled={locked} onClick={() => void list.refetch()}>
+          <Button type="button" variant="outline" disabled={locked} onClick={() => void list.refetch()}>
             Réessayer de charger les demandes
-          </Button>}
+          </Button>
         </div>
       ) : list.data.length === 0 ? (
         <p>Aucune demande en attente de traitement.</p>
@@ -240,7 +255,7 @@ function ScopedClosureQueue({ userId }: { userId: string }) {
           ))}
         </ul>
       )}
-      {error && <p role="alert">{error}</p>}
+      {!access.refusal && error && <p role="alert">{error}</p>}
     </section>
   );
 }
