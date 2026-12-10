@@ -4,8 +4,7 @@ import { ArrowLeft, Send } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { useOwnedAccount } from "@/hooks/useOwnedAccount";
-import OwnedMessagingLogin from "@/components/account/OwnedMessagingLogin";
+import { useAuth } from "@/hooks/useAuth";
 import { useConversationThread } from "@/hooks/useConversations";
 import { formatRelativeTime, initialsFromName } from "@/lib/social";
 
@@ -20,7 +19,7 @@ function ThreadHeader({ title }: { title: string }) {
 }
 
 function ConfirmedThread({ conversationId, viewerId }: { conversationId: string; viewerId: string }) {
-  const { messages, participants, hasOlderMessages, status, sendMessage, verifyMessage, reload } = useConversationThread(conversationId, viewerId);
+  const { messages, participants, status, sendMessage, verifyMessage, reload } = useConversationThread(conversationId, viewerId);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -71,9 +70,6 @@ function ConfirmedThread({ conversationId, viewerId }: { conversationId: string;
     <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
       <ThreadHeader title={title} />
       <div className="px-4 py-4 space-y-3">
-        {status === "ready" && hasOlderMessages && (
-          <p role="note" className="text-xs text-muted-foreground text-center">Affichage des 500 messages les plus récents. Les messages plus anciens ne sont pas chargés dans cet écran.</p>
-        )}
         {status === "loading" ? (
           <p role="status" className="text-sm text-muted-foreground text-center py-10">Chargement…</p>
         ) : status === "failed" ? (
@@ -136,24 +132,16 @@ function ConfirmedThread({ conversationId, viewerId }: { conversationId: string;
 
 export default function Conversation() {
   const { id } = useParams();
-  const { user, loading, refresh } = useOwnedAccount();
-  if (loading) return <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
-    <ThreadHeader title="Conversation" />
-    <p role="status" className="p-4">Vérification de la connexion…</p>
-    <BottomNav />
-  </div>;
-  if (!user) return <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
-    <ThreadHeader title="Conversation" />
-    <div className="p-4"><OwnedMessagingLogin onReady={() => { void refresh(); }} /></div>
-    <BottomNav />
-  </div>;
-  if (id) return <ConfirmedThread key={user.id + ":" + id} conversationId={id} viewerId={user.id} />;
+  const { user, loading } = useAuth();
+  if (user && id && !loading) return <ConfirmedThread key={user.id + ":" + id} conversationId={id} viewerId={user.id} />;
   return <div className="min-h-screen bg-background pb-24 max-w-lg mx-auto">
     <ThreadHeader title="Conversation" />
-    <div className="p-4 space-y-2">
-      <p>Conversation introuvable.</p>
-      <Button asChild variant="outline"><Link to="/messages">Retour aux messages</Link></Button>
-    </div>
+    {loading ? <p role="status" className="p-4">Vérification de la connexion…</p> : (
+      <div className="p-4 space-y-2">
+        <p>Connectez-vous pour ouvrir la messagerie.</p>
+        <Button asChild><Link to="/auth?next=messages">Se connecter</Link></Button>
+      </div>
+    )}
     <BottomNav />
   </div>;
 }
