@@ -36,6 +36,21 @@ function publicStorefrontAction(value: unknown) {
   return { title, body: typeof body === "string" && body.length <= 2000 ? body : "", href };
 }
 
+function publicBusinessHistory(year: unknown, story: unknown) {
+  const foundingYear = typeof year === "number" && Number.isInteger(year) && year >= 1000 &&
+    year <= new Date().getFullYear() ? year : null;
+  let text: string | null = null;
+  if (typeof story === "string" && story.length <= 4000 && story.trim()) {
+    const characters = Array.from(story);
+    const hasForbiddenControls = characters.some(character => {
+      const code = character.charCodeAt(0);
+      return code !== 9 && code !== 10 && code !== 13 && (code <= 31 || (code >= 127 && code <= 159));
+    });
+    if (characters.length <= 2000 && !hasForbiddenControls) text = story;
+  }
+  return foundingYear === null && text === null ? null : { foundingYear, text };
+}
+
 export default function PublicOwnedListing({ id, legacyUnavailable = false, retryLegacy }: {
   id: string;
   legacyUnavailable?: boolean;
@@ -93,6 +108,7 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const isMatchingRealPlace = !exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id.toLowerCase();
   const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
   const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
+  const history = isMatchingRealPlace ? publicBusinessHistory(place.founding_year, place.business_history) : null;
   return <main className="mx-auto max-w-2xl space-y-6 px-5 py-6 pb-24">
     <Seo title={name + " · " + place.city + " | QMAPS"} description={place.description || name + " à " + place.city} canonicalPath={ownedListingUrl(id)} noindex={Boolean(exampleTitle)} />
     <DirectoryReturnLink className="text-sm underline" state={state} city={place.city} />
@@ -126,6 +142,11 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
     {!exampleTitle && place.claimable === true && <section className="space-y-2 rounded-lg border p-4" aria-label="Gestion de la fiche">
       <p>Vous représentez ce commerce? L’équipe QMAPS devra vérifier votre demande avant de vous donner accès à la fiche.</p>
       <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
+    </section>}
+    {history && <section className="space-y-2" aria-label="Histoire du commerce">
+      <h2 className="text-lg font-semibold">Histoire du commerce</h2>
+      {history.foundingYear !== null && <p>Fondé en {history.foundingYear}</p>}
+      {history.text !== null && <p className="whitespace-pre-wrap break-words">{history.text}</p>}
     </section>}
     {!exampleTitle && <PublicPlacePosts key={id + ":" + result.credentials} id={id} credentials={result.credentials} />}
     <OwnedGallery place={id} viewer={preview} publicCredentials={result.credentials} readOnly />

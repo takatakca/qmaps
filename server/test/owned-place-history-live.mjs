@@ -35,6 +35,11 @@ export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer
   const publicDetail = await request(`/v1/browser/directory/${place.id}`);
   assert.equal(publicDetail.founding_year, 1985);
   assert.equal(publicDetail.business_history, updated.business_history);
+  const canonicalDetail = `/v1/browser/places/${place.id}`;
+  const canonical = await request(canonicalDetail);
+  assert.equal(canonical.id, place.id);
+  assert.equal(canonical.founding_year, updated.founding_year);
+  assert.equal(canonical.business_history, updated.business_history);
 
   await save(2000, "Version périmée", baseline, 409);
   await request(`${path}?account=${observer.user_id}`, { ...auth, method: "PUT",
@@ -58,5 +63,10 @@ export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer
   assert.equal(cleared.founding_year, null);
   assert.equal(cleared.business_history, null);
   assert.deepEqual(await read(), cleared);
+  const clearedCanonical = await request(canonicalDetail);
+  assert.equal(clearedCanonical.id, place.id);
+  assert.equal(clearedCanonical.founding_year, null);
+  assert.equal(clearedCanonical.business_history, null);
+  console.log("Canonical public place history reflects an owner save and clear on the disposable API.");
   console.log("Owner business history: year/story pair, public projection, conflicts, isolation and validation verified.");
 }

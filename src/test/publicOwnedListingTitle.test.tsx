@@ -26,6 +26,7 @@ const placePath = (id: string) => "/api/v1/browser/places/" + id;
 const postsPath = (id: string) => placePath(id) + "/posts";
 const postsHeading = () => [...host.querySelectorAll("h2")]
   .find(heading => heading.textContent === "Actualités du commerce");
+const historySection = () => host.querySelector('section[aria-label="Histoire du commerce"]');
 const firstPostId = "ad427a44-0e91-4eb3-ae68-017b7380b7e5";
 const secondPostId = "d6abc6c3-cbba-4a69-9dd0-194f52552068";
 
@@ -99,12 +100,72 @@ describe("public QMAPS detail", () => {
     expect(host.querySelector('a[href*="google.com/maps/dir"]')).toBeNull();
   });
 
+  it("shows the matching public history as plain text with its founding year and no private fields", async () => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const opening = 'Notre histoire\n<b data-preview="history">Depuis Montréal</b> ';
+    const story = opening + "é".repeat(2000 - Array.from(opening).length - 1) + "🏪";
+    const request = vi.fn(async (url: string) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Commerce de recette", city: "Montréal", founding_year: 1985, business_history: story,
+        owner_notes: "Note privée de recette" }));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+
+    const section = historySection();
+    expect(section).not.toBeNull();
+    expect(section).toHaveTextContent("Fondé en 1985");
+    expect(section?.textContent).toContain(story);
+    expect(section?.querySelector('[data-preview="history"]')).toBeNull();
+    expect(host).not.toHaveTextContent("Note privée de recette");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), postsPath(id)]);
+  });
+
+  it.each([
+    ["year only", 1985, null, "Fondé en 1985"],
+    ["story only", null, "Une histoire locale.", "Une histoire locale."],
+  ] as const)("displays %s on the canonical public listing", async (_label, founding_year, business_history, visible) => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Commerce de recette", city: "Montréal", founding_year, business_history })));
+    await showPlace(id);
+
+    expect(historySection()).toHaveTextContent(visible);
+  });
+
+  it.each([
+    ["older responses without history", undefined, undefined],
+    ["blank history", null, " \n\t "],
+    ["incorrect types", "1985", ["Une histoire"]],
+    ["values outside the allowed range", new Date().getFullYear() + 1, "a".repeat(2001)],
+    ["control characters", 1985.5, "Texte\u0001non valable"],
+  ] as const)("does not render a history section for %s", async (_label, founding_year, business_history) => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === postsPath(id)
+      ? [] : { id, name: "Commerce de recette", city: "Montréal", founding_year, business_history })));
+    await showPlace(id);
+
+    expect(historySection()).toBeNull();
+  });
+
+  it.each([
+    ["a different listing", 200, "e01de00e-6de9-5663-b09b-18284e356a83"],
+    ["a private or missing listing", 404, "1944a6d1-a00d-49b9-84b0-c480074e3f26"],
+  ] as const)("does not display history for %s", async (_label, status, returnedId) => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url === postsPath(id)
+      ? Response.json([]) : Response.json({ id: returnedId, name: "Autre commerce", city: "Montréal",
+        founding_year: 1985, business_history: "Historique hors périmètre" }, { status })));
+    await showPlace(id);
+
+    expect(historySection()).toBeNull();
+    expect(host).not.toHaveTextContent("Historique hors périmètre");
+  });
+
   it("keeps the example identifiable without putting Démo in its title", async () => {
     const id = "a9bf0001-0000-4000-8000-000000000002";
     const fetchPlace = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
       ? [{ id: firstPostId, title: "Actualité de démonstration", body: "Ce texte ne doit pas apparaître." }]
       : { id, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true,
-        latitude: 45.4705921, longitude: -73.6353129 }));
+        latitude: 45.4705921, longitude: -73.6353129, founding_year: 1985, business_history: "Récit de démonstration" }));
     vi.stubGlobal("fetch", fetchPlace);
     await showPlace(id);
 
@@ -117,6 +178,7 @@ describe("public QMAPS detail", () => {
     expect(document.head.querySelector("meta[name='robots']")?.getAttribute("content")).toBe("noindex,follow");
     expect(postsHeading()).toBeUndefined();
     expect(host).not.toHaveTextContent("Actualité de démonstration");
+    expect(historySection()).toBeNull();
     expect(fetchPlace).toHaveBeenCalledExactlyOnceWith(placePath(id), expect.objectContaining({ method: "GET" }));
   });
 

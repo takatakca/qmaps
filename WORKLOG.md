@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-public-business-history | trois nouveaux cas échouent sur la base puis 101 tests ciblés verts | afficher le récit public et l’année de fondation de la fiche indépendante, sans ajouter de requête, et vérifier la lecture canonique après mise à jour ou retrait dans la pile jetable | en production ne vérifier que les lectures anonymes et l’omission si l’API servie ne fournit pas ces champs
+
 2026-12-10 | Codex | codex/qmaps-stripe-routing-smoke | six refus GET confirmés dans l’image API jetable en CI | isoler le test de reprise d’une publication de la lecture d’abonnement en arrière-plan qui a fait échouer la première CI Web | relancer les contrôles et distinguer ce routage du Checkout et du webhook du fournisseur Sandbox
 
 2026-12-10 | Codex | codex/qmaps-owner-review-entry | 84 tests ciblés verts | ouvrir les avis depuis chaque fiche du catalogue propriétaire indépendant | vérifier le Web livré et réserver la relecture connectée aux comptes autorisés
