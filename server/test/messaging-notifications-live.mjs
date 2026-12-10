@@ -28,9 +28,10 @@ export async function verifyMessagingNotifications({ localApi, viewer, recipient
   }, statement);
 
   sql([
-    "UPDATE public.profiles SET display_name=:'viewer_name' WHERE id=:'viewer';",
-    "UPDATE public.profiles SET display_name=:'recipient_name' WHERE id=:'recipient';",
-    "UPDATE public.profiles SET display_name=:'outsider_name' WHERE id=:'outsider';",
+    "DELETE FROM public.profiles WHERE id IN (:'viewer',:'recipient',:'outsider');",
+    "UPDATE auth.users SET raw_user_meta_data=raw_user_meta_data||jsonb_build_object('display_name',:'viewer_name') WHERE id=:'viewer';",
+    "UPDATE auth.users SET raw_user_meta_data=raw_user_meta_data||jsonb_build_object('display_name',:'recipient_name') WHERE id=:'recipient';",
+    "UPDATE auth.users SET raw_user_meta_data=raw_user_meta_data||jsonb_build_object('display_name',:'outsider_name') WHERE id=:'outsider';",
     "INSERT INTO public.notifications(id,user_id,type,title,body,link,is_read) VALUES",
     " (:'notification_unread',:'viewer','message','Notification privée','À lire','/messages',false),",
     " (:'notification_second',:'viewer','system','Deuxième notification','À lire aussi',null,false),",
@@ -57,6 +58,8 @@ export async function verifyMessagingNotifications({ localApi, viewer, recipient
   const recipients = await request(recipientSearchPath, { actor: viewer, privateCache: true });
   assert.deepEqual(recipients.map(row => row.id), [recipient.user_id]);
   assert.deepEqual(Object.keys(recipients[0]).sort(), ["avatar_url","display_name","id"]);
+  assert.equal(recipients[0].display_name, name + " recipient");
+  assert.equal(recipients[0].avatar_url, null);
   await request("me/message-recipients" + query(viewer), { status: 401, privateCache: true });
   await request("me/message-recipients" + query(viewer), { actor: recipient, status: 409 });
   const nativeRecipients = await request(recipientSearchPath, { actor: viewer, browser: false });
@@ -91,6 +94,7 @@ export async function verifyMessagingNotifications({ localApi, viewer, recipient
 
   const viewerThread = await request("me/conversations/" + created.id + query(viewer), { actor: viewer, privateCache: true });
   assert.deepEqual(viewerThread.participants.map(row => row.id).sort(), [viewer.user_id,recipient.user_id].sort());
+  assert.equal(viewerThread.participants.find(row => row.id === recipient.user_id).display_name, name + " recipient");
   assert.deepEqual(viewerThread.messages, []);
   const recipientThread = await request("me/conversations/" + created.id + query(recipient), { actor: recipient });
   assert.deepEqual(recipientThread.messages, []);
@@ -168,6 +172,8 @@ export async function verifyMessagingNotifications({ localApi, viewer, recipient
     "  IF NOT has_function_privilege('authenticated','public.qmaps_search_message_recipients(text)','EXECUTE')",
     "    OR NOT has_function_privilege('authenticated','public.qmaps_create_conversation(uuid,uuid)','EXECUTE')",
     "    OR NOT has_function_privilege('authenticated','public.qmaps_mark_conversation_read(uuid)','EXECUTE')",
+    "    OR NOT has_function_privilege('authenticated','public.qmaps_read_conversation_participants(uuid)','EXECUTE')",
+    "    OR has_function_privilege('anon','public.qmaps_read_conversation_participants(uuid)','EXECUTE')",
     "    OR has_function_privilege('anon','public.qmaps_search_message_recipients(text)','EXECUTE')",
     "    OR has_function_privilege('qmaps_gateway','public.qmaps_search_message_recipients(text)','EXECUTE')",
     "    OR has_table_privilege('authenticated','qmaps_private.conversation_creation_receipts','SELECT')",
