@@ -1251,6 +1251,8 @@ describe("deciding a claim in the QMAPS console", () => {
     const closurePath = api + "console/closures" + account;
     let current: typeof viewer | null = admin;
     let firstQueue = true;
+    let refuseFirstQueue!: (reply: Response) => void;
+    const firstReply = new Promise<Response>(resolve => { refuseFirstQueue = resolve; });
     const request = vi.fn(async (url: string, options?: RequestInit) => {
       expect(options?.method ?? "GET").toBe("GET");
       if (url === api + "me") return current ? Response.json(current)
@@ -1268,12 +1270,14 @@ describe("deciding a claim in the QMAPS console", () => {
       if (url === queuePath) {
         if (!firstQueue) return Response.json([pendingRow]);
         firstQueue = false;
-        return Response.json({ error: message }, { status: code });
+        return firstReply;
       }
       throw new Error("Unexpected console claim route");
     });
     vi.stubGlobal("fetch", request);
     await open("/console");
+    await vi.waitFor(() => expect(request.mock.calls.some(([url]) => url === queuePath)).toBe(true));
+    await act(async () => refuseFirstQueue(Response.json({ error: message }, { status: code })));
     const retry = code === 503 ? "Réessayer" : "Vérifier ma connexion";
     await vi.waitFor(() => expect(button(retry)).toBeEnabled());
     expect(button("Examiner la demande")).toBeUndefined();
@@ -1345,26 +1349,81 @@ describe("deciding a claim in the QMAPS console", () => {
       url === queuePath || url === detailPath || options?.method === "POST" ? [[options?.method, url]] : []);
   }
 
-  it("does not replace an unresolved decision with the initial session recovery", async () => {
-    let attempted = false;
+  it.each([
+    { code: 401, message: "Connexion requise" },
+    { code: 403, message: "Accès propriétaire requis" },
+  ])("rechecks the same admin and a fresh queue after a late HTTP $code read refusal", async ({ code, message }) => {
+    let reads = 0, identities = 0;
+    let finish!: (reply: Response) => void;
+    const freshQueue = new Promise<Response>(resolve => { finish = resolve; });
     const requests = await openApproval({
-      queue: () => attempted ? Response.json({ error: "Session modifiée" }, { status: 409 }) : Response.json([pendingRow]),
+      identity: () => { identities++; return Response.json({ ...viewer, roles: ["admin"] }); },
+      queue: () => ++reads === 1 ? Response.json([pendingRow]) : reads === 2
+        ? Response.json({ error: message }, { status: code }) : freshQueue,
+      post: () => { throw new Error("Unexpected decision"); },
+    });
+    expect(host).toHaveTextContent(pendingRow.email);
+    await act(async () => button("Actualiser")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(message));
+    expect(host).not.toHaveTextContent(pendingRow.email);
+    expect(button("Réessayer")).toBeUndefined();
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    expect(button(confirmLabel)).toBeUndefined();
+
+    await vi.waitFor(() => expect(button("Actualiser")).toBeEnabled());
+    await act(async () => button("Actualiser")!.click());
+    await vi.waitFor(() => expect(button("Actualiser")).toBeEnabled());
+    expect(identities).toBe(1);
+    expect(requests()).toEqual([["GET", queuePath], ["GET", queuePath]]);
+
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(requests()).toHaveLength(3));
+    expect(identities).toBe(2);
+    expect(button("Vérifier ma connexion")).toBeDisabled();
+    expect(button("Examiner la demande")).toBeUndefined();
+    await act(async () => finish(Response.json([pendingRow])));
+    await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
+    expect(host).not.toHaveTextContent(pendingRow.email);
+    expect(button(confirmLabel)).toBeUndefined();
+    await act(async () => button("Examiner la demande")!.click());
+    expect(button(confirmLabel)).toBeDisabled();
+    expect(requests()).toEqual([["GET", queuePath], ["GET", queuePath], ["GET", queuePath]]);
+  });
+
+  it("hides unresolved details during a queue refusal and preserves the exact decision read after verification", async () => {
+    let attempted = false;
+    let identities = 0;
+    const requests = await openApproval({
+      identity: () => { identities++; return Response.json({ ...viewer, roles: ["admin"] }); },
+      queue: () => attempted && identities === 1
+        ? Response.json({ error: "Session modifiée" }, { status: 409 }) : Response.json([pendingRow]),
       post: () => {
         attempted = true;
         return Response.json({ error: "Réponse indisponible" }, { status: 503 });
       },
-      detail: () => Response.json({ error: "Réponse indisponible" }, { status: 503 }),
+      detail: () => identities === 1
+        ? Response.json({ error: "Réponse indisponible" }, { status: 503 }) : Response.json(approvedDetail),
     });
     await act(async () => button(confirmLabel)!.click());
     await vi.waitFor(() => expect(host).toHaveTextContent("Session modifiée"));
-    expect(button("Vérifier ma connexion")).toBeUndefined();
-    expect(button(retryDecision)).toBeEnabled();
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    expect(host).not.toHaveTextContent(pendingRow.placeName);
+    expect(button(retryDecision)).toBeUndefined();
     expect(button(confirmLabel)).toBeUndefined();
-    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
+    const denied = [["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]];
+    expect(requests()).toEqual(denied);
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+    expect(button(confirmLabel)).toBeUndefined();
+    expect(requests()).toEqual([...denied, ["GET", queuePath]]);
+    await act(async () => button(retryDecision)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+    expect(requests()).toEqual([...denied, ["GET", queuePath], ["GET", detailPath], ["GET", queuePath]]);
   });
 
   it.each([
     { code: 401, message: "Session expirée", sameAdmin: true, identityOutage: true },
+    { code: 403, message: "Accès propriétaire requis", sameAdmin: true, identityOutage: false },
     { code: 409, message: "Session modifiée", sameAdmin: true, identityOutage: false },
     { code: 409, message: "Session modifiée", sameAdmin: false, identityOutage: false },
   ])("holds the uncertain decision when its receipt returns $code (same admin: $sameAdmin)", async ({ code, message, sameAdmin, identityOutage }) => {
@@ -1406,7 +1465,7 @@ describe("deciding a claim in the QMAPS console", () => {
 
     if (identityOutage) {
       await act(async () => recovery()!.click());
-      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier la session."));
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier votre connexion."));
       expect(recovery()).toBeEnabled();
       expect(button("Examiner la demande")).toBeUndefined();
       expect(requests()).toEqual(lost);
@@ -1677,17 +1736,32 @@ describe("deciding a claim in the QMAPS console", () => {
     },
   );
 
-  it("conserve un refus 403 explicite sans lancer de relecture automatique", async () => {
+  it.each([
+    { code: 401, message: "Connexion requise" },
+    { code: 403, message: "Accès administrateur requis" },
+    { code: 409, message: "Session modifiée" },
+  ])("ferme le dossier sur un refus de décision HTTP $code et ne reprend que la lecture après vérification", async ({ code, message }) => {
+    let identities = 0;
     const requests = await openApproval({
+      identity: () => { identities++; return Response.json({ ...viewer, roles: ["admin"] }); },
       queue: () => Response.json([pendingRow]),
-      post: () => Response.json({ error: "Accès administrateur requis" }, { status: 403 }),
+      post: () => Response.json({ error: message }, { status: code }),
     });
     await act(async () => button(confirmLabel)!.click());
-    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Accès administrateur requis"));
-    expect(host).not.toHaveTextContent("Le serveur n’a pas confirmé cette décision.");
-    expect(host.querySelector('input[type="checkbox"]')).not.toBeChecked();
-    expect(button(confirmLabel)).toBeDisabled();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(message));
+    expect(host).not.toHaveTextContent(unconfirmed);
+    expect(host).not.toHaveTextContent(pendingRow.email);
+    expect(host).not.toHaveTextContent(pendingRow.message);
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(button(confirmLabel)).toBeUndefined();
+    expect(identities).toBe(1);
     expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath]]);
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
+    expect(identities).toBe(2);
+    await act(async () => button("Examiner la demande")!.click());
+    expect(button(confirmLabel)).toBeDisabled();
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", queuePath]]);
   });
 
   it("préserve le conflit 409 explicite et ne relit que la file", async () => {

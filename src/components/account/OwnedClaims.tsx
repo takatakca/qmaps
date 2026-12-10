@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
-import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import { ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
@@ -434,53 +434,37 @@ export function ClaimQueue({ userId, onVerifySession }: {
   userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>;
 }) {
   const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
-  const receiptSession = unresolved.find(attempt => attempt.sessionRequired);
-  const query = useQuery({
-    queryKey: [...ownedAdminQueryKey(userId), "claims"],
-    queryFn: async ({ signal }) => {
-      const rows = await ownedApi<Claim[]>(forAccount("console/claims", userId), "GET", undefined, signal);
-      if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
-          typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string")) {
-        throw new Error("Impossible de vérifier la file de demandes.");
-      }
-      return rows;
-    },
-    enabled: !receiptSession,
-    staleTime: 0,
-    retry: false,
-    gcTime: 0,
-  });
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [decision, setDecision] = useState<Decision>("approve");
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [verifyingSession, setVerifyingSession] = useState(false);
-  const [sessionError, setSessionError] = useState(false);
   const deciding = useRef(false);
-  const sessionRead = useRef<AbortController | null>(null);
-  useEffect(() => () => sessionRead.current?.abort(), []);
-  const locked = busy || verifyingSession || query.fetchStatus !== "idle";
+  const receiptSession = unresolved.find(attempt => attempt.sessionRequired);
+  const readFailureMessage = "Impossible de vérifier la file de demandes.";
+  const access = useModerationQueue({
+    userId, name: "claims", readFailureMessage,
+    onVerifySession: async signal => {
+      if (!await onVerifySession(signal) || signal.aborted) return false;
+      // An unresolved write stays unresolved. If its exact read lost access,
+      // try that read before the fresh queue, never repeat the decision.
+      return !receiptSession || await readDecision(receiptSession, signal);
+    },
+    onRefused: () => { setReviewing(null); setConfirmed(false); },
+    read: async signal => {
+      const rows = await ownedApi<Claim[]>(forAccount("console/claims", userId), "GET", undefined, signal);
+      if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
+          typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string")) {
+        throw new Error(readFailureMessage);
+      }
+      return rows;
+    },
+  });
+  const query = access.query;
+  const locked = busy || !!access.refusal || query.fetchStatus !== "idle";
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
-  const initialSessionError = query.isLoadingError && needsSessionVerification(query.error);
-
-  async function recoverSession(recover: (signal: AbortSignal) => Promise<unknown>) {
-    if (locked || sessionRead.current) return;
-    const request = new AbortController();
-    sessionRead.current = request;
-    setVerifyingSession(true);
-    setSessionError(false);
-    try {
-      if (await onVerifySession(request.signal) && !request.signal.aborted) await recover(request.signal);
-    } catch {
-      if (!request.signal.aborted) setSessionError(true);
-    } finally {
-      sessionRead.current = null;
-      if (!request.signal.aborted) setVerifyingSession(false);
-    }
-  }
 
   function examine(id: string) {
     if (locked || query.isError || isUnresolved(id)) return;
@@ -494,7 +478,7 @@ export function ClaimQueue({ userId, onVerifySession }: {
   async function readDecision(attempt: DecisionAttempt, signal?: AbortSignal) {
     let retry = false;
     let note = "";
-    let sessionRequired = false;
+    let refusal: QmapsRequestError | null = null;
     try {
       const path = `console/claims/${encodeURIComponent(attempt.id)}`;
       const receipt = await ownedApi<unknown>(forAccount(path, userId), "GET", undefined, signal);
@@ -513,20 +497,22 @@ export function ClaimQueue({ userId, onVerifySession }: {
       }
       // The exact receipt may be temporarily unavailable after a lost POST.
       // A 404 and a still-pending queue cannot prove the first decision failed.
-      sessionRequired = needsSessionVerification(failure);
-      retry = sessionRequired || ambiguousResponse(failure) || (missingRoute(failure) && !attempt.statusReported);
+      if (isModerationAccessRefusal(failure)) refusal = failure;
+      retry = !!refusal || ambiguousResponse(failure) || (missingRoute(failure) && !attempt.statusReported);
     }
-    if (signal?.aborted) return;
+    if (signal?.aborted) return false;
+    if (refusal) access.refuse(refusal);
     if (note) setReviewing(current => current === attempt.id ? null : current);
     setStatus(note);
     setError(note ? "" : unconfirmed);
     setUnresolved(previous => {
       const others = previous.filter(item => item.id !== attempt.id);
-      return retry ? [...others, { ...attempt, sessionRequired }] : others;
+      return retry ? [...others, { ...attempt, sessionRequired: !!refusal }] : others;
     });
     // Refresh the list for triage, never use absence from it to infer a decision.
-    // Following session recovery, re-enabling the queue already triggers its read.
-    if (!sessionRequired && !attempt.sessionRequired) await query.refetch();
+    // The recovery flow reads the queue after this exact receipt check.
+    if (!refusal && !signal) await query.refetch();
+    return !refusal;
   }
 
   async function retryDecision(attempt: DecisionAttempt) {
@@ -558,22 +544,27 @@ export function ClaimQueue({ userId, onVerifySession }: {
       setConfirmed(false);
       await readDecision({ ...attempt, statusReported });
     } catch (failure) {
-      const ambiguous = ambiguousResponse(failure);
-      setError(ambiguous ? unconfirmed : failure.message);
       setConfirmed(false);
-      if (ambiguous) await readDecision(attempt);
-      else if (failure.status === 409) await query.refetch();
+      if (isModerationAccessRefusal(failure)) access.refuse(failure);
+      else if (ambiguousResponse(failure)) {
+        setError(unconfirmed);
+        await readDecision(attempt);
+      } else if (failure instanceof QmapsRequestError) {
+        setError(failure.message);
+        if (failure.status === 409) await query.refetch();
+      }
     } finally {
       deciding.current = false;
       setBusy(false);
     }
   }
 
-  if (receiptSession) return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
+  if (access.refusal) return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
     <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
-    <p role="alert">{unconfirmed} Vérifiez votre connexion avant de relire le reçu.</p>
-    {sessionError && <p role="alert">Impossible de vérifier la session.</p>}
-    <Button variant="outline" disabled={locked} onClick={() => void recoverSession(signal => readDecision(receiptSession, signal))}>
+    <p role="alert">{receiptSession ? `${unconfirmed} Vérifiez votre connexion avant de relire le reçu.` : access.refusal.message}</p>
+    {access.recoveryError && <p role="alert">{access.recoveryError}</p>}
+    <Button variant="outline" disabled={busy || access.verifying}
+      aria-label="Vérifier ma connexion pour les demandes de gestion des fiches" onClick={() => void access.verifyAccess()}>
       Vérifier ma connexion
     </Button>
   </section>;
@@ -589,12 +580,7 @@ export function ClaimQueue({ userId, onVerifySession }: {
     </div>)}
     {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
       <p role="alert">{query.error.message}</p>
-      {sessionError && <p role="alert">Impossible de vérifier la session.</p>}
-      {initialSessionError ? (
-        <Button variant="outline" disabled={locked} onClick={() => void recoverSession(() => query.refetch())}>
-          Vérifier ma connexion
-        </Button>
-      ) : <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>}
+      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>
     </div> : query.data.length === 0 ? <p>Aucune demande en attente.</p> : <ul className="space-y-2">
       {query.data.map(claim => {
         const approvalAvailable = allowsApproval(claim);
