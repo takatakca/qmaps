@@ -10,8 +10,14 @@ const internal = process.argv[2] === "--inside-disposable";
 if (!internal) {
   const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
   assert.equal(extra.length, 0, "Supply only the two disposable Docker container IDs");
-  const { verifyDisposableRoutingStack } = await import("./disposable-routing-stack.mjs");
-  const { docker } = verifyDisposableRoutingStack(apiContainer, dbContainer);
+  const [{ verifyDisposableRoutingStack }, { verifyStripeRouting }] = await Promise.all([
+    import("./disposable-routing-stack.mjs"), import("./stripe-routing-smoke.mjs"),
+  ]);
+  const { localApi, docker } = verifyDisposableRoutingStack(apiContainer, dbContainer);
+  // The signed fixture below starts an injected router. Separately prove that
+  // the running API image dispatches these paths without a provider operation.
+  await verifyStripeRouting(localApi);
+  console.log("QMAPS Stripe routing: six GET-only refusals verified on the running disposable API.");
   // Run beside the production modules and dependencies without publishing a
   // database port or adding a configurable fake provider to the application.
   const constraint = "qmaps_http_rollback_" + randomBytes(8).toString("hex");
