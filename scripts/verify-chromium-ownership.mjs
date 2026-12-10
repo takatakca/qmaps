@@ -51,9 +51,13 @@ const updatedName = `${name} — vérifiée`;
 const profilePath = `${api}places/${id}/profile`;
 const termsPath = api + "me/publication-terms";
 const postsPath = `${api}places/${id}/posts`;
+const ownedPlacesPath = api + "me/places";
 const settingsPath = `${api}places/${id}/guest-settings`;
 const postTitle = `Actualité de recette — ${id.slice(0, 8)}`;
 const postBody = "Première actualité publiée par le propriétaire de la fiche de recette.";
+let publishedId = null;
+let checkingWithdrawal = false;
+const postPath = () => publishedId && `${postsPath}/${publishedId}`;
 const writeRoutes = new Set([
   `POST ${api}accounts/login`, `POST ${api}accounts/logout`, `POST ${applicantClaimPath}`, `PUT ${profilePath}`,
   `PUT ${termsPath}`, `POST ${postsPath}`,
@@ -61,6 +65,7 @@ const writeRoutes = new Set([
 if (loseApprovalReceipt) writeRoutes.add(`PUT ${settingsPath}`);
 const approval = new RegExp(`^${api}console/claims/([0-9a-f-]{36})/approve$`, "i");
 const writable = (path, method) => writeRoutes.has(`${method} ${path}`) ||
+  (method === "DELETE" && checkingWithdrawal && path === postPath()) ||
   (method === "POST" && uuid.test(approval.exec(path)?.[1] ?? ""));
 const receipts = [];
 const usedSockets = new WeakSet();
@@ -86,11 +91,18 @@ let profileAttempts = 0;
 let lostProfileReceipt;
 let verifiedProfileAfterLoss = false;
 let acceptedTerms = false;
-let publishedId = null;
 let postAttempts = 0;
 let lostPostSession;
 let verifiedPostAfterLoss = false;
 let guestRead = false;
+let withdrawalOwnerSession;
+let withdrawalAttempts = 0;
+let committedWithdrawal = false;
+let lostWithdrawal;
+let verifiedWithdrawalAfterLoss = false;
+const withdrawalReply = Promise.withResolvers();
+let checkingGuestWithdrawal = false;
+let verifiedGuestWithdrawal = false;
 let settingsAttempts = 0;
 const settingsReceipts = [];
 let guestWaitlist = null;
@@ -114,9 +126,10 @@ const site = createServer(async (req, res) => {
     const freshSocket = !usedSockets.has(req.socket);
     usedSockets.add(req.socket);
     // Chromium transparently resends a 408 from a reused HTTP/1.1 socket.
-    // Use a fresh connection up to the synthetic 408 so JS sees the real
-    // status without the proxy swallowing or silently serving a second POST.
-    if (loseApprovalReceipt && !lostApplicantReceipt) res.setHeader("Connection", "close");
+    // Use a fresh connection up to each synthetic 408 so JS sees the status
+    // without the proxy swallowing it or silently serving a second write.
+    if (loseApprovalReceipt && (!lostApplicantReceipt || (checkingWithdrawal && !lostWithdrawal)))
+      res.setHeader("Connection", "close");
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
     const read = ["GET", "HEAD"].includes(req.method);
@@ -130,6 +143,9 @@ const site = createServer(async (req, res) => {
       const afterLostApproval = lostApproval;
       const afterLostProfile = lostProfileReceipt;
       const afterLostPost = lostPostSession;
+      const afterLostWithdrawal = lostWithdrawal;
+      const checkGuestWithdrawal = checkingGuestWithdrawal;
+      const exactPost = path === postPath();
       const previousSettings = settingsReceipts.at(-1);
       if (claimId) {
         if (claimId !== targetClaim?.id || url.search !== targetClaim.search) return refuse(res, 403);
@@ -138,6 +154,11 @@ const site = createServer(async (req, res) => {
       const headers = { origin: "https://qmaps.ca" }; // Local test adapter only, not a change to the production origin gate.
       for (const key of ["cookie", "content-type"]) if (req.headers[key]) headers[key] = req.headers[key];
       const body = read ? undefined : await collect(req, 128_000);
+      if (exactPost && req.method === "DELETE") {
+        withdrawalAttempts++;
+        if (!withdrawalOwnerSession || headers.cookie !== withdrawalOwnerSession || url.search !== applicantAccountQuery || body.length)
+          return refuse(res, 403);
+      }
       const applicantPost = path === applicantClaimPath && req.method === "POST";
       const applicantRead = path === applicantClaimPath && req.method === "GET" && afterLostApplicant &&
         headers.cookie === afterLostApplicant.session && url.search === afterLostApplicant.query;
@@ -258,7 +279,36 @@ const site = createServer(async (req, res) => {
       }
       if (path === postsPath && req.method === "GET" && publishedId && upstream.status === 200) {
         if (afterLostPost && headers.cookie === afterLostPost && hasPublishedPost(output)) verifiedPostAfterLoss = true;
-        if (!headers.cookie) guestRead = hasPublishedPost(output);
+        if (!headers.cookie) {
+          guestRead = hasPublishedPost(output);
+          if (checkGuestWithdrawal) {
+            const rows = parseFixtureJson(output);
+            verifiedGuestWithdrawal = Array.isArray(rows) && rows.every(row => row?.id !== publishedId);
+          }
+        }
+      }
+      if (checkingWithdrawal && path === ownedPlacesPath && req.method === "GET" && upstream.status === 200 &&
+          headers.cookie && url.search === applicantAccountQuery) {
+        const catalogue = parseFixtureJson(output);
+        if (Array.isArray(catalogue) && catalogue.some(row => row?.id === id && row.owner_post_withdrawal_available === true))
+          withdrawalOwnerSession = headers.cookie;
+      }
+      if (exactPost && upstream.status === 200) {
+        const receipt = parseFixtureJson(output);
+        if (receipt?.id === publishedId && receipt.placeId === id && receipt.status === "withdrawn") {
+          if (req.method === "DELETE") {
+            committedWithdrawal = true;
+            if (loseApprovalReceipt && !lostWithdrawal) {
+              lostWithdrawal = { session: headers.cookie, query: url.search, freshSocket };
+              return refuse(res, 408);
+            }
+          }
+          if (req.method === "GET" && afterLostWithdrawal && headers.cookie === afterLostWithdrawal.session &&
+              url.search === afterLostWithdrawal.query) {
+            verifiedWithdrawalAfterLoss = true;
+            await bounded(withdrawalReply.promise, "release the exact synthetic withdrawal receipt", 10_000);
+          }
+        }
       }
       if (setting && upstream.status === 204) settingsReceipts.push({
         waitlist: setting.waitlist, session: headers.cookie, readBack: false,
@@ -439,18 +489,48 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await logout();
   await goto(publicPath);
   await waitFor("guest reads the exact updated listing", () => evaluate(`document.querySelector('h1')?.textContent === ${literal(updatedName)}`));
-  await waitFor("guest reads the same published post without a session", async () => guestRead && await evaluate(`
-    [...document.querySelectorAll('article')].some(post => {
+  const guestPost = `([...document.querySelectorAll('article')].some(post => {
       const section = post.closest('section');
       return section?.querySelector('h2')?.textContent === 'Actualités du commerce' &&
         post.querySelector('h3')?.textContent === ${literal(postTitle)} &&
         post.querySelector('p')?.textContent === ${literal(postBody)};
-    })`));
+    }))`;
+  await waitFor("guest reads the same published post without a session", async () => guestRead && await evaluate(guestPost));
   if (loseApprovalReceipt) {
     await waitFor("a fresh guest read confirms the listing no longer offers waitlist intake", async () =>
       guestWaitlist === false && !(await exists(waitlistLink)));
     assert.equal(settingsAttempts, 2, "Only the two explicit waitlist changes may reach the synthetic API");
   }
+
+  checkingWithdrawal = true;
+  await goto(managePath);
+  await login(fixture.applicant);
+  await waitFor("the claimed listing advertises withdrawal for the exact account", () => withdrawalOwnerSession);
+  const ownerPost = `([...document.querySelectorAll('h3')].find(heading => heading.textContent === ${literal(postTitle)} &&
+    heading.parentElement.querySelector('p')?.textContent === ${literal(postBody)})?.parentElement ?? document.createElement('span'))`;
+  await click(button("Retirer l’actualité", ownerPost), "choose to withdraw the exact synthetic bulletin");
+  const withdrawalConfirm = button("Confirmer le retrait", ownerPost);
+  await waitFor("withdrawal requires a separate confirmation for the selected post", () => exists(withdrawalConfirm));
+  assert.equal(withdrawalAttempts, 0, "Opening confirmation must not send a withdrawal");
+  if (loseApprovalReceipt) site.closeIdleConnections();
+  await click(withdrawalConfirm, "explicitly confirm withdrawal of the exact synthetic bulletin");
+  const withdrawalMessage = "Actualité retirée de la fiche publique.";
+  if (loseApprovalReceipt) {
+    await waitFor("account-scoped exact post read confirms the withdrawal after a lost response", () => verifiedWithdrawalAfterLoss);
+    try {
+      assert.equal(lostWithdrawal?.freshSocket, true, "The injected withdrawal 408 must use a fresh Chromium connection");
+      assert.equal(await text(withdrawalMessage), false, "Withdrawal cannot be confirmed before its exact private receipt arrives");
+    } finally {
+      withdrawalReply.resolve();
+    }
+  }
+  await waitFor("the owner sees a confirmed withdrawal", async () => committedWithdrawal && await text(withdrawalMessage));
+  await logout();
+  checkingGuestWithdrawal = true;
+  await goto(publicPath);
+  await waitFor("a fresh anonymous feed no longer has the withdrawn bulletin while the listing remains public", async () =>
+    verifiedGuestWithdrawal && await evaluate(`document.querySelector('h1')?.textContent === ${literal(updatedName)} && !${guestPost}`));
+
   assert.equal(cdp.writes(), 0, "Unexpected browser write attempted");
   assert.equal(receipts.filter(event => event.path === applicantClaimPath && event.status === 200).length, 1);
   if (loseApprovalReceipt) assert.equal(applicantAttempts, 1, "Only one submission may reach the synthetic API");
@@ -463,6 +543,9 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   assert.deepEqual(receipts.filter(event => event.path === postsPath),
     [{ path: postsPath, method: "POST", status: 201 }]);
   if (loseApprovalReceipt) assert.equal(postAttempts, 1, "Only one publication request may reach the synthetic API");
+  assert.equal(withdrawalAttempts, 1, "Only one explicit withdrawal may reach the synthetic API");
+  assert.deepEqual(receipts.filter(event => event.path === postPath()),
+    [{ path: postPath(), method: "DELETE", status: 200 }]);
   console.log("Chromium ownership smoke passed: claimant, admin approval, exact owner editor and guest read");
   console.log("Chromium claimant management passed: current ownership confirmed before showing the exact management link");
   if (loseApprovalReceipt) console.log("Chromium claim submission recovery passed: private exact receipt and account-scoped pending read after 408 without replay");
@@ -470,5 +553,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   if (loseApprovalReceipt) console.log("Chromium profile recovery passed: exact account-scoped read after lost save receipt without replay");
   console.log("Chromium publication smoke passed: confirmed terms, first owner post, same post read as guest");
   if (loseApprovalReceipt) console.log("Chromium post recovery passed: matched publication UUID after lost receipt");
+  console.log("Chromium withdrawal passed: one owner withdrawal, same bulletin absent on a fresh guest read");
+  if (loseApprovalReceipt) console.log("Chromium withdrawal recovery passed: account-scoped exact receipt after 408 without replay");
   if (loseApprovalReceipt) console.log("Chromium waitlist intake passed: owner toggled intake, preserved reservations and verified the guest link");
 }, { writable });
