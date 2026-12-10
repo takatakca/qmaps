@@ -19,6 +19,7 @@ import { verifyPublicReviewTotals } from "./public-review-totals-live.mjs";
 import { verifyOwnedPostWithdrawal } from "./owned-post-withdrawal-live.mjs";
 import { verifyOwnedPostEdit } from "./owned-post-edit-live.mjs";
 import { verifyOwnedStorefrontAction } from "./owned-storefront-action-live.mjs";
+import { verifyOwnedMenuDraft } from "./owned-menu-draft-live.mjs";
 import { verifyOwnedOperatingStatus } from "./owned-operating-status-live.mjs";
 import { verifyOwnedMenu } from "./owned-menu-live.mjs";
 import { verifyOwnerTransfers } from "./owner-transfers-live.mjs";
@@ -143,6 +144,12 @@ try {
     ], sql),
   });
   await verifyOwnedStorefrontAction({ localApi, owner: created.MERCHANT, observer: created.OBSERVER,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyOwnedMenuDraft({ localApi, owner: created.CLIENT, observer: created.OBSERVER,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",

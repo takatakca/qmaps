@@ -333,6 +333,12 @@ check_schema_grant 'the owner storefront action read EXECUTE grant' \
 check_schema_grant 'the guarded owner storefront action write EXECUTE grant' \
   'revoke execute on function public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean) from authenticated' \
   'grant execute on function public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean) to authenticated'
+check_schema_grant 'the owner menu draft receipt EXECUTE grant' \
+  'revoke execute on function public.qmaps_read_owned_menu_draft(uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_owned_menu_draft(uuid,uuid) to authenticated'
+check_schema_grant 'the guarded owner menu draft creation EXECUTE grant' \
+  'revoke execute on function public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer) from authenticated' \
+  'grant execute on function public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer) to authenticated'
 check_schema_grant 'the owner operating-status read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owned_operating_status(uuid) from authenticated' \
   'grant execute on function public.qmaps_read_owned_operating_status(uuid) to authenticated'
