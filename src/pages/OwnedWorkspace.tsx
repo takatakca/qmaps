@@ -10,6 +10,7 @@ import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
+import OwnedPlaceHistory from "@/components/account/OwnedPlaceHistory";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
 import OwnedPlaceAddress from "@/components/account/OwnedPlaceAddress";
 import OwnedPlaceCategories from "@/components/account/OwnedPlaceCategories";
@@ -554,6 +555,13 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                   : current);
                 void list.refetch();
               }}
+            />
+          )}
+          {tab === "merchant" && !selectedExampleTitle && (
+            <OwnedPlaceHistory
+              key={`history:${user.id}:${selected.id}`}
+              place={selected.id}
+              viewer={user.id}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (

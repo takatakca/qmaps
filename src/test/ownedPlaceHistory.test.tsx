@@ -1,0 +1,99 @@
+import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedPlaceHistory from "@/components/account/OwnedPlaceHistory";
+import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
+import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+
+vi.mock("@/hooks/useDirectoryAccount", () => ({ currentDirectoryAccount: vi.fn() }));
+vi.mock("@/lib/ownedApi", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/ownedApi")>(),
+  ownedApi: vi.fn(),
+}));
+
+const api = vi.mocked(ownedApi);
+const account = vi.mocked(currentDirectoryAccount);
+const place = "a6000000-0000-4000-8000-000000000001";
+const viewer = "b6000000-0000-4000-8000-000000000002";
+const endpoint = `places/${place}/history?account=${viewer}`;
+const loaded = (founding_year: number | null, business_history: string | null) => ({
+  id: place, founding_year, business_history,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+let client: QueryClient;
+async function mount() {
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <OwnedPlaceHistory place={place} viewer={viewer} />
+  </QueryClientProvider>));
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="Modifier l’histoire du commerce"]')).not.toBeNull());
+}
+function setValue(selector: string, value: string) {
+  const input = host.querySelector(selector) as HTMLInputElement | HTMLTextAreaElement;
+  const prototype = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+function clickSave() {
+  const button = [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Enregistrer l’histoire")!;
+  button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+}
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => { act(callback); });
+  api.mockReset();
+  account.mockReset();
+  account.mockResolvedValue(viewer);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  client.clear();
+  notifyManager.setNotifyFunction(callback => { callback(); });
+  vi.unstubAllGlobals();
+});
+
+describe("histoire du commerce dans Mon commerce", () => {
+  it("enregistre année et histoire avec le reçu exact", async () => {
+    api.mockResolvedValueOnce(loaded(null, null)).mockImplementationOnce(async (_path, method, body) => {
+      if (method === "PUT") {
+        const data = body as { founding_year: number | null; business_history: string | null };
+        return loaded(data.founding_year, data.business_history);
+      }
+      return loaded(null, null);
+    });
+    await mount();
+    await act(async () => setValue('input[type="number"]', "1985"));
+    await act(async () => setValue("textarea", "Fondé à Montréal.\nUne histoire locale."));
+    await act(async () => clickSave());
+    await vi.waitFor(() => expect(host.textContent).toContain("Historique enregistré."));
+    const put = api.mock.calls.find(([, method]) => method === "PUT");
+    expect(put?.[0]).toBe(endpoint);
+    expect((put?.[2] as { expected: unknown }).expected).toEqual({ founding_year: null, business_history: null });
+    expect(put?.[2]).toMatchObject({ founding_year: 1985, business_history: "Fondé à Montréal.\nUne histoire locale." });
+  });
+
+  it("conserve le brouillon lors d’un conflit de version", async () => {
+    api.mockResolvedValueOnce(loaded(null, null))
+      .mockRejectedValueOnce(new QmapsRequestError(409, "La fiche a changé depuis sa lecture"));
+    await mount();
+    await act(async () => setValue('input[type="number"]', "1985"));
+    await act(async () => clickSave());
+    await vi.waitFor(() => expect(host.textContent).toContain("a changé depuis sa lecture"));
+    expect((host.querySelector('input[type="number"]') as HTMLInputElement).value).toBe("1985");
+  });
+
+  it("refuse une année hors plage", async () => {
+    api.mockResolvedValueOnce(loaded(null, null));
+    await mount();
+    await act(async () => setValue('input[type="number"]', "999"));
+    const button = [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Enregistrer l’histoire") as HTMLButtonElement;
+    expect(button).toBeDisabled();
+    expect(host.textContent).toContain("comprise entre 1000");
+  });
+});

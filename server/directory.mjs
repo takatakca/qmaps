@@ -15,6 +15,7 @@ export const directoryCategoryProjection = `coalesce((
 const columns = `b.id, b.name, b.city, b.address, b.region, b.postal_code, b.description, b.phone, b.website,
   b.latitude, b.longitude, b.avg_rating::float8 AS avg_rating, b.reviews_count,
   b.price_level, b.is_open, b.status, b.hours, b.hours_json, b.special_hours,
+  b.founding_year, b.business_history,
   b.amenities, b.attributes, b.image_url, b.photos, b.is_claimed, b.created_at,
   ${directoryCategoryProjection}`;
 

@@ -9,6 +9,7 @@ import { verifyOwnedPlaceAddress } from "./owned-place-address-live.mjs";
 import { verifyOwnedPlaceCategories } from "./owned-place-categories-live.mjs";
 import { verifyOwnedPlaceHours } from "./owned-place-hours-live.mjs";
 import { verifyOwnedPlaceSpecialHours } from "./owned-place-special-hours-live.mjs";
+import { verifyOwnedPlaceHistory } from "./owned-place-history-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
@@ -126,6 +127,7 @@ try {
   await verifyOwnedPlaceCategories({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceSpecialHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([
     "exec", dbContainer, "psql", "-X", "-U", "postgres", "-d", "qmaps",
