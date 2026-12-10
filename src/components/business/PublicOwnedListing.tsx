@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { recordDirectoryVisit } from "@/lib/directoryVisit";
 import { publicContentUrl } from "@/lib/businessContent";
+import { businessWebsite } from "@/lib/businessWebsite";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
@@ -34,6 +35,16 @@ function publicStorefrontAction(value: unknown) {
   const href = publicContentUrl(typeof link_url === "string" ? link_url : null);
   if (!href || typeof title !== "string" || !title.trim() || title.length > 100) return null;
   return { title, body: typeof body === "string" && body.length <= 2000 ? body : "", href };
+}
+
+function publicBusinessPhone(value: unknown) {
+  if (typeof value !== "string" || value.length > 40 || /\p{Cc}/u.test(value)) return null;
+  const label = value.trim();
+  // Remove visual separators only. Legacy text, extensions and dial commands
+  // are not usable as a simple telephone link.
+  if (!/^\+?[0-9(][0-9 ().\u00a0\u202f-]*[0-9)]$/u.test(label)) return null;
+  const number = label.replace(/\(([0-9]{1,6})\)/g, "$1").replace(/[ .\u00a0\u202f-]/gu, "");
+  return /^(?:\+[1-9][0-9]{6,14}|[0-9]{7,15})$/.test(number) ? { label, href: "tel:" + number } : null;
 }
 
 function publicBusinessHistory(year: unknown, story: unknown) {
@@ -108,6 +119,8 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const isMatchingRealPlace = !exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id.toLowerCase();
   const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
   const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
+  const phone = isMatchingRealPlace ? publicBusinessPhone(place.phone) : null;
+  const website = isMatchingRealPlace && typeof place.website === "string" ? businessWebsite(place.website) : null;
   const history = isMatchingRealPlace ? publicBusinessHistory(place.founding_year, place.business_history) : null;
   return <main className="mx-auto max-w-2xl space-y-6 px-5 py-6 pb-24">
     <Seo title={name + " · " + place.city + " | QMAPS"} description={place.description || name + " à " + place.city} canonicalPath={ownedListingUrl(id)} noindex={Boolean(exampleTitle)} />
@@ -118,6 +131,15 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <p>{[place.address, place.city].filter(Boolean).join(" · ")}</p>
       {place.description && <p>{place.description}</p>}
     </header>
+    {(phone || website) && <section className="space-y-2" aria-label="Coordonnées du commerce">
+      <h2 className="text-lg font-semibold">Coordonnées du commerce</h2>
+      <div className="flex flex-wrap gap-2">
+        {phone && <Button asChild variant="outline"><a href={phone.href}>Appeler le {phone.label}</a></Button>}
+        {website && <Button asChild variant="outline">
+          <a href={website} target="_blank" rel="noopener noreferrer">Visiter le site web</a>
+        </Button>}
+      </div>
+    </section>}
     {storefront && <section className="space-y-2" aria-label="Bouton d’action du commerce">
       {storefront.body && <p className="whitespace-pre-wrap break-words">{storefront.body}</p>}
       <Button asChild><a href={storefront.href} target="_blank" rel="noopener noreferrer">{storefront.title}</a></Button>

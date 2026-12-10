@@ -24,6 +24,10 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   const usingOwner = { token: owner.token };
   const read = () => request(guardedPath, usingOwner);
   const save = (data, status = 200) => request(guardedPath, { ...usingOwner, method: "PUT", data, status });
+  const readCanonicalContact = async () => {
+    const { id, phone, website } = await request(`/v1/browser/places/${place.id}`);
+    return { id, phone, website };
+  };
 
   // Lecture : propriétaire seulement. Un autre compte reçoit 404, un invité 401.
   assert.deepEqual(await read(), { id: place.id, phone: null, website: null });
@@ -42,6 +46,7 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   const publicDetail = await request(`/v1/browser/directory/${place.id}`);
   assert.equal(publicDetail.phone, saved.phone);
   assert.equal(publicDetail.website, saved.website);
+  assert.deepEqual(await readCanonicalContact(), saved);
 
   // Version périmée : 409 sans écraser. Mauvais contexte de compte : 409.
   await save({ phone: "418 555-0199", website: saved.website, expected: expectedEmpty }, 409);
@@ -76,5 +81,7 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   const cleared = await save({ phone: "", website: "", expected: { phone: kept.phone, website: kept.website } });
   assert.deepEqual(cleared, { id: place.id, phone: null, website: null });
   assert.deepEqual(await read(), cleared);
+  assert.deepEqual(await readCanonicalContact(), cleared);
   console.log("Owner contact section: guarded writes, verbatim legacy preservation and public projection verified.");
+  console.log("QMAPS canonical contact: public listing reflects the exact owner's save and clear.");
 }

@@ -1176,7 +1176,8 @@ async function route(req, res) {
     );
   if (!action && method === "GET") {
     const { directory_import, ...place } = first(await scoped(id, (db) => db.query(
-      `SELECT ${catalogue}, owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
+      `SELECT ${catalogue}, b.phone, b.website,
+          owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
           owner_user_id IS NULL AND NOT is_claimed AND NOT public.qmaps_is_demo_place(id,name) AS claimable,
           attributes->'qmaps_directory_import' AS directory_import,
           (SELECT json_build_object('title', c.title, 'body', c.body, 'link_url', c.link_url)
