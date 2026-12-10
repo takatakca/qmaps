@@ -1,4 +1,4 @@
-import { handleMessagingRoute } from "./messaging.mjs";
+import { handleMessagingRoute, messagingReady } from "./messaging.mjs";
 import { creationRequestId, createPlaceWithReceipt, readPlaceCreation } from "./place-creation.mjs";
 import {
   directoryCategories, directoryCategoryProjection, directoryDetail, directoryListedStatus, directoryNearby, directoryPreferences,
@@ -61,17 +61,6 @@ const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$"
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
 const ownReviewHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_review_history()'),'EXECUTE') IS TRUE`;
-const messagingReady = `
-  to_regclass('qmaps_private.conversation_creation_receipts') IS NOT NULL
-  AND NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_search_message_recipients(text)'),
-      ('public.qmaps_create_conversation(uuid,uuid)'),
-      ('public.qmaps_mark_conversation_read(uuid)'),
-      ('public.qmaps_read_conversation_participants(uuid)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
 const ownConversationThreadRoute = new RegExp('^/v1/me/conversations/(' + uuid + ')$', 'i');
 const ownConversationMessagesRoute = new RegExp('^/v1/me/conversations/(' + uuid + ')/messages$', 'i');
 const ownConversationMessageReceiptRoute = new RegExp('^/v1/me/conversations/(' + uuid + ')/messages/(' + uuid + ')$', 'i');

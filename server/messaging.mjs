@@ -1,7 +1,14 @@
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const uuidValue = new RegExp("^" + uuid + "$", "i");
-const messagingReady = `
-  to_regclass('qmaps_private.conversation_creation_receipts') IS NOT NULL
+// The receipt table is private. Capability checks run also under authenticated,
+// so inspect its existence without resolving or granting access to that schema.
+export const messagingReady = `
+  EXISTS (
+    SELECT 1 FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='qmaps_private' AND c.relname='conversation_creation_receipts'
+      AND c.relkind IN ('r','p')
+  )
   AND NOT EXISTS (
     SELECT 1 FROM (VALUES
       ('public.qmaps_search_message_recipients(text)'),

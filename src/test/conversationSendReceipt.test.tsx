@@ -205,7 +205,8 @@ describe("reçus de messagerie QMAPS indépendante", () => {
     await act(async () => send()!.click());
     await check();
     expect(field()).toHaveValue(body);
-    expect(host).toHaveTextContent("Vérifiez l’envoi");
+    expect(host).toHaveTextContent("La vérification est indisponible pour le moment.");
+    expect([...host.querySelectorAll("button")].find(el => el.textContent?.trim() === "Vérifier l’envoi")).toBeEnabled();
     expect(posted).toHaveLength(1);
   });
 

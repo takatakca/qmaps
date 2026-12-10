@@ -10,6 +10,7 @@ type ConversationListState = {
 };
 
 const accountQuery = (id: string) => "account=" + encodeURIComponent(id);
+type MessageReceiptScope = { accountId: string; conversationId: string };
 
 export const useConversations = () => {
   const { user, loading: authLoading } = useOwnedAccount();
@@ -159,13 +160,20 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
 
   useEffect(() => {
     const refresh = () => setRetry(value => value + 1);
+    const refreshOnMessagesUpdated = (event: Event) => {
+      const receipt = (event as CustomEvent<MessageReceiptScope | undefined>).detail;
+      // Counts and lists still refresh, but this thread already has the exact
+      // receipt. Its own event must not replace it with an older snapshot.
+      if (receipt?.accountId === viewerId && receipt.conversationId === conversationId) return;
+      refresh();
+    };
     const interval = window.setInterval(refresh, 30_000);
     window.addEventListener("focus", refresh);
-    window.addEventListener("qmaps:messages-updated", refresh);
+    window.addEventListener("qmaps:messages-updated", refreshOnMessagesUpdated);
     return () => {
       window.clearInterval(interval);
       window.removeEventListener("focus", refresh);
-      window.removeEventListener("qmaps:messages-updated", refresh);
+      window.removeEventListener("qmaps:messages-updated", refreshOnMessagesUpdated);
     };
   }, [conversationId, viewerId]);
 
@@ -174,7 +182,9 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
     if (!row || row.id !== id || row.conversation_id !== conversationId || row.sender_id !== viewerId || row.body !== body)
       throw new Error("Envoi non confirmé");
     setMessages(current => current.some(item => item.id === id) ? current : [...current, row]);
-    window.dispatchEvent(new CustomEvent("qmaps:messages-updated"));
+    window.dispatchEvent(new CustomEvent<MessageReceiptScope>("qmaps:messages-updated", {
+      detail: { accountId: viewerId, conversationId },
+    }));
     return true;
   };
 
@@ -185,6 +195,7 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
       "me/conversations/" + encodeURIComponent(conversationId) + "/messages?" + accountQuery(viewerId),
       "POST", { id, body }, signal,
     );
+    if (signal.aborted) throw new Error("Fil non confirmé");
     checkResult(row, id, body, false);
   };
 
@@ -197,6 +208,7 @@ export const useConversationThread = (conversationId: string, viewerId: string) 
           "?" + accountQuery(viewerId),
         "GET", undefined, signal,
       );
+      if (signal.aborted) throw new Error("Fil non confirmé");
       return checkResult(row, id, body, true);
     } catch (error) {
       if (error instanceof QmapsRequestError && error.status === 404) return false;
