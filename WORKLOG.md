@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-merchant-measured-performance | 25 tests marchands ciblés verts, avec reproduction des métriques fictives | retirer les indicateurs de performance non mesurés et garder les événements réels sur 7 jours | confirmer en CI et vérifier le code servi sans simuler de trafic ni connecter un compte de production
+
 2026-12-10 | Codex | codex/qmaps-correct-menu-draft | 166 tests Web ciblés, Chromium isolé et PostgreSQL jetable verts | corriger le contenu et le prix CAD d’un article encore masqué, sans le publier ni réémettre un enregistrement incertain | confirmer en CI puis vérifier séparément le Web servi et la capacité API 046
 
 2026-12-10 | Codex | codex/qmaps-owner-menu-draft | 158 tests Web ciblés, Chromium isolé et PostgreSQL jetable cumulés 043–045 verts | créer puis relire l’article exact d’un menu en brouillon, sans affichage public ni renvoi d’une demande incertaine | confirmer en CI puis distinguer le SHA Web servi de la capacité API et de l’état public
