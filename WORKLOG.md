@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-owner-operating-status | 206 tests ciblés, PostgreSQL jetable et Chromium verts | signaler une fermeture temporaire ou une pause saisonnière sur sa fiche déjà active, sans réactivation ni édition des horaires | confirmer en CI puis vérifier séparément le Web servi et la disponibilité de l’API 042
+
 2026-12-10 | Codex | codex/qmaps-applicant-claim-withdrawal | 209 tests Web ciblés, PostgreSQL jetable et Chromium verts | retirer sa revendication encore en attente sans supprimer le dossier, renvoyer la demande ni changer l’attribution | confirmer en CI la compatibilité avec 040 puis vérifier séparément le Web servi et l’API 041
 
 2026-12-10 | Codex | codex/qmaps-owner-storefront-action | 144 tests Web ciblés, PostgreSQL jetable et Chromium verts | gérer le bouton d’action de la Vitrine indépendante avec brouillon, publication explicite et relecture du bouton exact | confirmer en CI puis vérifier séparément le Web servi et l’API avec la migration 040

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { recordDirectoryVisit } from "@/lib/directoryVisit";
 import { publicContentUrl } from "@/lib/businessContent";
+import { STATUS_LABELS } from "@/lib/businessStatus";
 import { businessWebsite } from "@/lib/businessWebsite";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
@@ -119,6 +120,9 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const name = exampleTitle ?? place.name;
   const credit = exampleTitle ? null : flexsSourceCredit(place.attributes);
   const isMatchingRealPlace = !exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id.toLowerCase();
+  const operating = place.operating_status;
+  const activityNotice = isMatchingRealPlace && (operating === "temporarily_closed" || operating === "seasonal")
+    ? STATUS_LABELS[operating].label : null;
   const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
   const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
   const phone = isMatchingRealPlace ? publicBusinessPhone(place.phone) : null;
@@ -133,6 +137,9 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <p>{[place.address, place.city].filter(Boolean).join(" · ")}</p>
       {place.description && <p>{place.description}</p>}
     </header>
+    {activityNotice && <section aria-label="État d’activité du commerce" className="rounded-lg border p-3 text-sm font-medium">
+      <p>{activityNotice}</p>
+    </section>}
     {(phone || website) && <section className="space-y-2" aria-label="Coordonnées du commerce">
       <h2 className="text-lg font-semibold">Coordonnées du commerce</h2>
       <div className="flex flex-wrap gap-2">

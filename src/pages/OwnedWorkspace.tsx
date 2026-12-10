@@ -14,6 +14,7 @@ import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
 import OwnedPlaceHistory from "@/components/account/OwnedPlaceHistory";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
 import OwnedStorefrontAction from "@/components/account/OwnedStorefrontAction";
+import OwnedOperatingStatus from "@/components/account/OwnedOperatingStatus";
 import OwnedPlaceAddress, { type OwnedAddress } from "@/components/account/OwnedPlaceAddress";
 import OwnedPlaceCategories from "@/components/account/OwnedPlaceCategories";
 import OwnedPlaceHours from "@/components/account/OwnedPlaceHours";
@@ -666,6 +667,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               viewer={user.id}
             />
           )}
+          {!selectedExampleTitle && managedPlace?.owner_operating_status_available === true &&
+            <OwnedOperatingStatus key={`operating:${user.id}:${managedPlace.id}`} place={managedPlace.id}
+              viewer={user.id} disabled={list.isFetching} />}
           {!selectedExampleTitle && managedPlace?.owner_storefront_action_available === true &&
             <OwnedStorefrontAction key={`storefront:${user.id}:${managedPlace.id}`} place={managedPlace.id}
               viewer={user.id} disabled={list.isFetching} />}
