@@ -129,13 +129,13 @@ begin
   perform 1 from qmaps_private.accounts a
     join auth.users u on u.id=a.user_id
     where a.user_id=viewer and u.deleted_at is null
-    for key share of a,u;
+    for key share of a;
   if not found then raise insufficient_privilege; end if;
 
   perform 1 from qmaps_private.accounts a
     join auth.users u on u.id=a.user_id
     where a.user_id=p_target_user and u.deleted_at is null
-    for key share of a,u;
+    for key share of a;
   if not found then raise no_data_found; end if;
 
   -- Serialize retries by request ID, then concurrent attempts for the same pair.
