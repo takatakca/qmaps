@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-customer-waitlist-cancellation | 113 tests ciblés, PostgreSQL jetable et Chromium verts | permettre au demandeur d’annuler sa demande d’attente exacte encore active, sans renvoyer une annulation incertaine | confirmer les trois CI et distinguer le Web servi de la capacité API en ligne
+
 2026-12-10 | Codex | codex/qmaps-claim-rejection-reason | 165 tests Web ciblés, PostgreSQL jetable et Chromium verts | exposer un motif prédéfini de refus uniquement sur les reçus privés de la demande exacte, sans note interne ni renvoi | confirmer les trois CI puis vérifier séparément le Web et l’API en ligne
 
 2026-12-10 | Codex | codex/qmaps-stripe-expired-owner-receipt | 118 tests ciblés et Node/PostgreSQL jetable verts | distinguer une expiration initiale Stripe vérifiée d’un abonnement simplement incomplet dans le reçu propriétaire | confirmer la migration 036 et le parcours signé simulé en CI, sans faux reçu Stripe Sandbox
