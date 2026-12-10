@@ -173,6 +173,52 @@ describe("QMAPS live routing smoke", () => {
     });
   });
 
+  describe("owner editor route proof", () => {
+    const place = "b1230000-0000-4000-a000-000000000001";
+    const sha = "1234567890abcdef1234567890abcdef12345678";
+    const sections = ["profile", "contact", "address", "categories", "hours", "special-hours", "history", "amenities", "attributes"];
+    const bases = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"]
+      .map(origin => origin + "/api/v1/browser").concat("https://api.qmaps.ca/v1");
+
+    it.each(["ready", "older API", "malformed denial", "cached denial", "SPA fallback"])(
+      "requires each of the nine exact GETs on every origin (%s)", async scenario => {
+        const request = vi.fn(async (url: string, options: RequestInit) => {
+          if (url.endsWith("/release")) return Response.json({ service: "QMAPS", component: "api", sha },
+            { headers: { "Cache-Control": "no-store" } });
+          if (!url.includes("/places/")) return apiResponse(url);
+          expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
+          const headers = new Headers(options.headers);
+          expect(headers.has("authorization") || headers.has("cookie")).toBe(false);
+          const isTestFailure = url === bases[3] + "/places/" + place + "/special-hours";
+          if (isTestFailure && scenario === "older API") return Response.json({ error: "Introuvable" }, { status: 404 });
+          if (isTestFailure && scenario === "SPA fallback") return new Response("<html></html>", { headers: { "Content-Type": "text/html" } });
+          const body = isTestFailure && scenario === "malformed denial"
+            ? { error: "Connexion requise", data: {} } : { error: "Connexion requise" };
+          return Response.json(body, { status: 401, headers: {
+            "Cache-Control": isTestFailure && scenario === "cached denial" ? "public, no-store" : "no-store",
+          } });
+        });
+        const result = await runCli(["--api-sha", sha, "--owner-editor-routes", place], request);
+        const calls = request.mock.calls.map(([url]) => url);
+        expect(calls.filter(url => url.includes("/places/"))).toEqual(bases.flatMap(base =>
+          sections.map(section => base + "/places/" + place + "/" + section)));
+        expect(calls.slice(0, 4).every(url => url.endsWith("/release"))).toBe(true);
+        expect(calls.slice(-4)).toEqual(calls.slice(0, 4));
+        expect(result.filter(row => row.error).map(row => row.url)).toEqual(scenario === "ready" ? [] :
+          [bases[3] + "/places/[fiche-publique]/special-hours"]);
+        expect(JSON.stringify(result)).not.toContain(place);
+      },
+    );
+
+    it("requires an exact API SHA and a single complete UUID before any request", async () => {
+      const request = vi.fn();
+      await expect(runCli(["--owner-editor-routes", place], request)).rejects.toThrow("exige --api-sha");
+      await expect(runCli(["--api-sha", sha, "--owner-editor-routes", place + "\n"], request)).rejects.toThrow("UUID");
+      await expect(runCli(["--api-sha", sha, "--owner-editor-routes", place, "--owner-editor-routes", place], request)).rejects.toThrow("Usage");
+      expect(request).not.toHaveBeenCalled();
+    });
+  });
+
   describe("opt-in claim routes on public domains and the direct API", () => {
     const place = "b1230000-0000-4000-a000-000000000001";
 

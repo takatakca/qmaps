@@ -99,7 +99,7 @@ const pageMatches = (body) => Array.isArray(body?.items) && body.items.length > 
   (body.next === null || opaqueCursor(body.next));
 
 function requireListingId(placeId) {
-  if (typeof placeId !== "string" || !idShape.test(placeId))
+  if (typeof placeId !== "string" || placeId.length !== 36 || !idShape.test(placeId))
     throw new TypeError("Un UUID complet de fiche publique est requis pour vérifier la route.");
 }
 
@@ -122,17 +122,32 @@ export async function verifyClaimRouting(placeId, request = fetch) {
   })));
 }
 
+async function verifyGuestRefusal(url, request, requirePrivate = false) {
+  const { body, error, cacheControl } = await readJson(url, 401, request, 1024);
+  if (error) return error;
+  if (!needsSession(body) || Object.keys(body).length !== 1)
+    return "Le refus JSON QMAPS attendu est absent ou contient des champs supplémentaires";
+  const directives = (cacheControl ?? "").toLowerCase().split(",").map(value => value.trim());
+  const uncached = directives.includes("no-store") && !directives.includes("public");
+  if (uncached && (!requirePrivate || directives.includes("private"))) return null;
+  return requirePrivate ? "Le refus doit être privé et interdit de mise en cache" : "Le refus doit interdire la mise en cache";
+}
+
 async function verifySubscriptionRoute(placeId, request) {
   return Promise.all(privateApiBases.map(async base => {
     const url = `${base}/places/${placeId}/billing/subscription`;
-    const { body, error, cacheControl } = await readJson(url, 401, request, 1024);
-    if (error) return { url, error };
-    if (!needsSession(body) || Object.keys(body).length !== 1)
-      return { url, error: "Le refus JSON QMAPS attendu est absent ou contient des champs supplémentaires" };
-    const directives = (cacheControl ?? "").toLowerCase().split(",").map(value => value.trim());
-    const privateResponse = directives.includes("private") && directives.includes("no-store") && !directives.includes("public");
-    return { url, error: privateResponse ? null : "Le refus doit être privé et interdit de mise en cache" };
+    return { url, error: await verifyGuestRefusal(url, request, true) };
   }));
+}
+
+const ownerEditorSections = ["profile", "contact", "address", "categories", "hours", "special-hours", "history", "amenities", "attributes"];
+
+// This proves routing and the anonymous refusal, not a successful owner read or write.
+async function verifyOwnerEditorRoutes(placeId, request) {
+  return Promise.all(privateApiBases.flatMap(base => ownerEditorSections.map(async section => ({
+    url: `${base}/places/[fiche-publique]/${section}`,
+    error: await verifyGuestRefusal(`${base}/places/${placeId}/${section}`, request),
+  }))));
 }
 
 function requireMediaIds(placeId, photoId) {
@@ -231,16 +246,17 @@ export async function verifyApiRelease(expectedSha, request = fetch) {
 export async function runCli(args, request = fetch) {
   let pages = false;
   let sha;
-  let claimPlace, subscriptionPlace;
+  let claimPlace, subscriptionPlace, ownerEditorPlace;
   let mediaPlace, mediaPhoto;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--directory-pages" && !pages) pages = true;
     else if (args[i] === "--api-sha" && sha === undefined) sha = args[++i] ?? "";
     else if (args[i] === "--claim-routes" && claimPlace === undefined) claimPlace = args[++i] ?? "";
     else if (args[i] === "--subscription-route" && subscriptionPlace === undefined) subscriptionPlace = args[++i] ?? "";
+    else if (args[i] === "--owner-editor-routes" && ownerEditorPlace === undefined) ownerEditorPlace = args[++i] ?? "";
     else if (args[i] === "--media-place" && mediaPlace === undefined) mediaPlace = args[++i] ?? "";
     else if (args[i] === "--media-photo" && mediaPhoto === undefined) mediaPhoto = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--claim-routes UUID] [--subscription-route UUID] [--media-place UUID --media-photo UUID]");
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--claim-routes UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--media-place UUID --media-photo UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
@@ -249,6 +265,10 @@ export async function runCli(args, request = fetch) {
   if (subscriptionPlace !== undefined) {
     if (sha === undefined) throw new TypeError("La vérification de la route d’abonnement exige --api-sha.");
     requireListingId(subscriptionPlace);
+  }
+  if (ownerEditorPlace !== undefined) {
+    if (sha === undefined) throw new TypeError("La vérification des routes de gestion exige --api-sha.");
+    requireListingId(ownerEditorPlace);
   }
   const media = mediaPlace !== undefined || mediaPhoto !== undefined;
   if (media) {
@@ -269,6 +289,7 @@ export async function runCli(args, request = fetch) {
     pages ? verifyDirectoryPages(request) : [],
     claimPlace === undefined ? [] : verifyClaimRouting(claimPlace, request),
     subscriptionPlace === undefined ? [] : verifySubscriptionRoute(subscriptionPlace, request),
+    ownerEditorPlace === undefined ? [] : verifyOwnerEditorRoutes(ownerEditorPlace, request),
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
   ])).flat();
   const after = sha === undefined ? [] : await readRelease("après les contrôles");

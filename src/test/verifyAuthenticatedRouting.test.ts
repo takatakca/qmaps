@@ -80,6 +80,80 @@ function clientRequests(failRead = false, consoleReply: (origin: string) => Resp
   return { request, opened, closed, reads };
 }
 
+const ownerQaFixture = () => Object.fromEntries(Object.entries(fixture()).filter(([key]) =>
+  key.startsWith("QMAPS_QA_MERCHANT_") || key === "QMAPS_QA_PLACE_ID"));
+const ownerId = "451b0001-0000-4000-8000-000000000001";
+const ownerPlace = fixture().QMAPS_QA_PLACE_ID;
+const privateMarker = "fixture-private-editor-value";
+const ownerEditorRows = {
+  profile: { name: privateMarker, description: null },
+  contact: { phone: null, website: "https://example.test" },
+  address: { address: privateMarker, city: "Montréal", region: null, postal_code: null, latitude: 45.55, longitude: -73.54 },
+  categories: { category_ids: [ownerId], catalogue: [{ id: ownerId, slug: "test", name: "Test", icon: null }] },
+  hours: { hours_json: { monday: { closed: true } }, hours: null },
+  "special-hours": { special_hours: null },
+  history: { founding_year: 2000, business_history: privateMarker },
+  amenities: {
+    attributes: { boolean: { "Has ATM": true }, single: { alcohol: "No" }, multi: { parking: ["Street"] } },
+    expected: { boolean: { "Legacy value": "stored legacy type" }, single: {}, multi: {} },
+  },
+  attributes: { payment_methods: ["visa"], languages: ["fr"], accessibility: [] },
+};
+type OwnerSection = keyof typeof ownerEditorRows;
+function ownerEditorRequests(sectionReply: (origin: string, section: OwnerSection, row: object) => Response =
+  (_origin, _section, row) => Response.json(row), owned = true) {
+  const opened = new Map<string, string>();
+  const closed: string[] = [];
+  const reads: string[] = [];
+  let issued = 0;
+  const request = vi.fn(async (url: string, options: RequestInit) => {
+    const target = new URL(url);
+    const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+    const headers = new Headers(options.headers);
+    const cookie = headers.get("cookie");
+    expect(clientOrigins).toContain(target.origin);
+    expect(options.redirect).toBe("error");
+    if (options.method === "POST" && path === "/accounts/login") {
+      expect(headers.get("origin")).toBe(target.origin);
+      expect(cookie).toBeNull();
+      expect(JSON.parse(String(options.body)).handle).toBe("qa-merchant");
+      const session = "__Host-qmaps_session=" + String(++issued).padStart(43, "a");
+      opened.set(session, target.origin);
+      return Response.json({ user_id: ownerId }, { headers: {
+        "set-cookie": `${session}; Path=/; HttpOnly; Secure; SameSite=Strict`,
+      } });
+    }
+    if (!cookie) {
+      expect(options.method).toBe("GET");
+      expect(path).toBe("/me/places");
+      expect(target.search).toBe("");
+      return Response.json({ error: "Connexion requise" }, { status: 401 });
+    }
+    expect(opened.get(cookie)).toBe(target.origin);
+    if (options.method === "POST" && path === "/accounts/logout") {
+      expect(headers.get("origin")).toBe(target.origin);
+      expect(options.body).toBeUndefined();
+      closed.push(target.origin);
+      opened.delete(cookie);
+      return new Response(null, { status: 204 });
+    }
+    expect(options.method).toBe("GET");
+    expect(options.body).toBeUndefined();
+    if (path === "/me") return Response.json({ id: ownerId, handle: "qa-merchant", roles: ["user"] });
+    if (path === "/console") return consoleRefusal();
+    if (path === `/places/${ownerPlace}/profile` && target.searchParams.get("account") !== ownerId)
+      return Response.json({ error: "Session modifiée" }, { status: 409 });
+    expect([...target.searchParams]).toEqual([["account", ownerId]]);
+    if (path === "/me/places") return Response.json([{ id: owned ? ownerPlace : ownerId }]);
+    const segment = path.split("/").at(-1) as OwnerSection;
+    expect(path).toBe(`/places/${ownerPlace}/${segment}`);
+    if (!Object.prototype.hasOwnProperty.call(ownerEditorRows, segment)) throw new Error("Unexpected owner editor read");
+    reads.push(`${target.origin} ${segment}`);
+    return sectionReply(target.origin, segment, { id: ownerPlace, ...ownerEditorRows[segment] });
+  });
+  return { request, opened, closed, reads };
+}
+
 describe("QMAPS authenticated release verification", () => {
   beforeEach(() => vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal }));
   afterEach(() => vi.unstubAllGlobals());
@@ -117,6 +191,7 @@ describe("QMAPS authenticated release verification", () => {
     };
     expect(Object.keys(readQaFixture(env, "admin").accounts)).toEqual(["ADMIN"]);
     expect(() => readQaFixture(env, "merchant")).toThrow("QMAPS_QA_PLACE_ID");
+    expect(() => readQaFixture(env, "owner-editor")).toThrow("QMAPS_QA_PLACE_ID");
   });
 
   it("requires an exact approved-claim reference before opening an administrator session", async () => {
@@ -131,6 +206,7 @@ describe("QMAPS authenticated release verification", () => {
   it("requires a single explicit live role and cannot select the write-capable full scope from the CLI", () => {
     expect(readLiveQaScope(["--live-qa", "--client-only"])).toBe("client");
     expect(readLiveQaScope(["--live-qa", "--merchant-only"])).toBe("merchant");
+    expect(readLiveQaScope(["--live-qa", "--owner-editor-only"])).toBe("owner-editor");
     expect(readLiveQaScope(["--live-qa", "--admin-only"])).toBe("admin");
     expect(readLiveQaScope(["--live-qa", "--admin-approval-only"])).toBe("admin-approval");
     expect(readLiveQaScope(["--live-qa", "--approved-claim-only"])).toBe("approved-claim");
@@ -231,6 +307,53 @@ describe("QMAPS authenticated release verification", () => {
     expect(opened.size).toBe(0);
     expect(report).toHaveBeenCalledTimes(2);
     expect(report.mock.calls.flat().join(" ")).not.toContain("fixture-private-error");
+  });
+
+  it("reads all nine sections of one owned listing on each domain and closes each session without business writes", async () => {
+    const { request, opened, closed, reads } = ownerEditorRequests();
+    const report = vi.fn();
+    await verifyAuthenticatedRouting(ownerQaFixture(), request, report, "owner-editor");
+    expect(reads).toEqual(clientOrigins.flatMap(origin => Object.keys(ownerEditorRows).map(section => `${origin} ${section}`)));
+    expect(closed).toEqual(clientOrigins);
+    expect(opened.size).toBe(0);
+    expect(request.mock.calls.filter(([, options]) => options.method !== "GET").map(([url, options]) =>
+      `${options.method} ${new URL(url).pathname}`).sort()).toEqual([
+      ...clientOrigins.map(() => "POST /api/v1/browser/accounts/login"),
+      ...clientOrigins.map(() => "POST /api/v1/browser/accounts/logout"),
+    ]);
+    expect(report).toHaveBeenCalledTimes(3);
+    const messages = report.mock.calls.flat().join(" ");
+    expect(messages).toContain("neuf sections propriétaires relues sur la même fiche");
+    for (const secret of [ownerPlace, ownerId, privateMarker, "qa-merchant", "__Host-qmaps_session"])
+      expect(messages).not.toContain(secret);
+  });
+
+  it("cannot read a listing section without current proof the merchant owns that exact listing", async () => {
+    const { request, opened, closed, reads } = ownerEditorRequests(undefined, false);
+    await expect(verifyAuthenticatedRouting(ownerQaFixture(), request, vi.fn(), "owner-editor"))
+      .rejects.toThrow(/ne possède pas la fiche configurée/);
+    expect(reads).toEqual([]);
+    expect(closed).toEqual([clientOrigins[0]]);
+    expect(opened.size).toBe(0);
+  });
+
+  it.each([
+    ["wrong subject", "history", (row: object) => Response.json({ ...row, id: ownerId }), /section history/],
+    ["wrong shape", "attributes", (row: object) => Response.json({ ...row, languages: privateMarker }), /section attributes/],
+    ["extra field", "contact", (row: object) => Response.json({ ...row, marker: privateMarker }), /section contact/],
+    ["missing hours data", "special-hours", () => Response.json({ id: ownerPlace }), /section special-hours/],
+    ["legacy API", "hours", () => Response.json({ error: privateMarker }, { status: 404 }), /places\/\{id\}\/hours — HTTP 404/],
+  ] as const)("rejects %s, redacts diagnostics and logs out after failure on the last proxy", async (_name, section, reply, failure) => {
+    const { request, opened, closed } = ownerEditorRequests((origin, current, row) =>
+      origin === clientOrigins[2] && current === section ? reply(row) : Response.json(row));
+    const report = vi.fn();
+    const verification = verifyAuthenticatedRouting(ownerQaFixture(), request, report, "owner-editor");
+    await expect(verification).rejects.toThrow(failure);
+    const message = await verification.catch(error => error.message);
+    for (const secret of [ownerPlace, ownerId, privateMarker]) expect(message).not.toContain(secret);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(closed).toEqual(clientOrigins);
+    expect(opened.size).toBe(0);
   });
 
   it.each([
