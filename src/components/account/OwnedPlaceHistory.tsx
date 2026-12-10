@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,7 +13,7 @@ const currentYear = new Date().getFullYear();
 const same = (a: HistoryFields, b: HistoryFields) =>
   a.founding_year === b.founding_year && a.business_history === b.business_history;
 const countCharacters = (value: string) => Array.from(value).length;
-const forbiddenControls = /[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/u;
+const forbiddenControls = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
 
 function verified(value: unknown, place: string): OwnedHistory | null {
   if (!value || typeof value !== "object" || (value as { id?: unknown }).id !== place) return null;
@@ -44,8 +44,6 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => { if (loaded && !draft) setDraft(null); }, [loaded, draft]);
-
   if (result.isPending) return <p>Chargement de l’histoire du commerce…</p>;
   if (!loaded) return <div className="space-y-2"><p role="alert">Impossible de charger l’histoire du commerce.</p>
     <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button></div>;
@@ -59,7 +57,7 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
   };
   const baseline = draft?.baseline ?? current;
   const changed = !same(intended, current);
-  const yearValid = year === "" || (/^\\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
+  const yearValid = year === "" || (/^\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
     Number(year) >= 1000 && Number(year) <= currentYear);
   const storyValid = countCharacters(story) <= 2000 && !forbiddenControls.test(story);
   const stale = conflict || (draft !== null && !same(baseline, current));
