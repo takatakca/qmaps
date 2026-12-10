@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Notifications from "@/pages/Notifications";
 import type { NotificationRecord } from "@/lib/social";
@@ -84,7 +84,10 @@ async function render() {
   await act(async () => root.render(
     <MemoryRouter initialEntries={["/notifications"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <QueryClientProvider client={cache}>
-        <Notifications />
+        <Routes>
+          <Route path="/notifications" element={<Notifications />} />
+          <Route path="/projects/new" element={<p>Destination ouverte</p>} />
+        </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
   ));
