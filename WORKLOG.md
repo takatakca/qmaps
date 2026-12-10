@@ -1,3 +1,5 @@
+2026-12-10 | Codex | codex/qmaps-public-review-filter | 51 tests ciblés, 2 558 tests Web intégrés et Chromium isolé verts | filtrer par note les avis chargés de la fiche publique et développer les textes longs sans nouvelle requête | vérifier le code servi et lire les avis publics sans écriture de production
+
 2026-12-10 | Codex | codex/qmaps-listing-moderation-receipt | 190 tests Web ciblés, 2 555 tests Web et Chromium isolé verts | relire le reçu exact du même administrateur après modération de fiche ou d’éditeur, sans renvoyer la décision | vérifier séparément le Web servi et la migration API 047
 
 2026-12-10 | Codex | codex/qmaps-merchant-menu-completeness | 61 tests ciblés et 2 548 tests Web intégrés verts | compléter le menu seulement avec un article nommé et disponible de la fiche exacte, sans afficher de pourcentage si la lecture est incertaine | vérifier la présence du correctif Web en ligne sans lecture connectée ni écriture
