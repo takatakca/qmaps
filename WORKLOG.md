@@ -1,4 +1,4 @@
-2026-12-11 | Codex | codex/qmaps-classic-special-hours-receipt | faux succès reproduit et 37 tests ciblés verts | confirmer le calendrier exact des heures spéciales Classic pour la fiche et le propriétaire, avec relecture GET séparée | vérifier la CI et le Web servi, sans sauvegarde de production
+2026-12-11 | Codex | codex/qmaps-classic-special-hours-receipt | faux succès reproduit et 69 tests ciblés verts, dont la Vitrine | confirmer le calendrier exact des heures spéciales Classic pour la fiche et le propriétaire, avec relecture GET séparée | vérifier la CI et le Web servi, sans sauvegarde de production
 
 2026-12-11 | Codex | codex/qmaps-business-info-ownership | rouge confirmé et 39 tests ciblés verts | distinguer une lecture refusée ou indisponible d’une liste vide confirmée dans Informations de l’entreprise Classic et permettre de relire sans écriture | intégrer puis vérifier le SHA Web servi, sans revendiquer une recette connectée en production
 
