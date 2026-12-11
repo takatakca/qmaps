@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
@@ -18,14 +18,28 @@ interface BusinessMediaUploaderProps {
   onUploaded?: (urls: string[]) => void;
 }
 
-const BusinessMediaUploader = ({ businessId, userId, kind, reviewId, caption, onUploaded }: BusinessMediaUploaderProps) => {
+function BusinessMediaUploader(props: BusinessMediaUploaderProps) {
+  const key = JSON.stringify([props.userId, props.businessId, props.kind, props.reviewId]);
+  return <ScopedMediaUploader key={key} {...props} />;
+}
+
+function ScopedMediaUploader({ businessId, userId, kind, reviewId, caption, onUploaded }: BusinessMediaUploaderProps) {
   const [uploading, setUploading] = useState(false);
+  const active = useRef<{ inFlight: boolean } | null>(null);
   const { toast } = useToast();
 
-  const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files?.length) return;
+  useLayoutEffect(() => {
+    active.current = { inFlight: false };
+    return () => { active.current = null; };
+  }, []);
 
+  const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const files = input.files;
+    const scope = active.current;
+    if (!scope || scope.inFlight || !files?.length) return;
+
+    scope.inFlight = true;
     setUploading(true);
     const uploadedUrls: string[] = [];
 
@@ -64,17 +78,24 @@ const BusinessMediaUploader = ({ businessId, userId, kind, reviewId, caption, on
         uploadedUrls.push(data.publicUrl);
       }
 
+      // The original upload may finish after a change of listing or navigation.
+      // It must not act on the new editor, even if it targets the same listing.
+      if (active.current !== scope) return;
       onUploaded?.(uploadedUrls);
-      toast({ title: kind === "review" ? "Photos ajoutées" : "Photo publiée" });
+      if (active.current === scope) toast({ title: kind === "review" ? "Photos ajoutées" : "Photo publiée" });
     } catch (error) {
+      if (active.current !== scope) return;
       toast({
         title: uploadedUrls.length ? `${uploadedUrls.length} média(s) publié(s) avant l’interruption` : "Erreur d’envoi",
         description: error instanceof Error ? error.message : "Impossible de téléverser le média.",
         variant: "destructive",
       });
     } finally {
-      setUploading(false);
-      event.target.value = "";
+      if (active.current === scope) {
+        scope.inFlight = false;
+        setUploading(false);
+        input.value = "";
+      }
     }
   };
 
@@ -85,6 +106,6 @@ const BusinessMediaUploader = ({ businessId, userId, kind, reviewId, caption, on
       <input type="file" multiple accept={Object.keys(extensions).join(",")} onChange={handleUpload} disabled={uploading} className="absolute inset-0 cursor-pointer opacity-0" />
     </Button>
   );
-};
+}
 
 export default BusinessMediaUploader;
