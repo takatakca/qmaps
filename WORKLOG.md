@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-classic-basic-info-receipt | faux succès reproduit et 56 tests ciblés verts | confirmer le nom, le téléphone et le site Web Classic sur reçu exact, conserver la saisie et relire sans écriture | vérifier CI et Web servi, sans recette connectée en production
+
 2026-12-11 | Codex | codex/qmaps-exact-claim-rejection | reçu exact masqué reproduit, 176 tests ciblés verts et build vérifié | conserver le refus de cette tentative si le statut courant ne peut pas être relu, sans envoyer une nouvelle demande | intégrer et vérifier le Web servi séparément de la recette connectée locale
 
 2026-12-11 | Codex | codex/qmaps-classic-special-hours-receipt | faux succès reproduit et 69 tests ciblés verts, dont la Vitrine | confirmer le calendrier exact des heures spéciales Classic pour la fiche et le propriétaire, avec relecture GET séparée | vérifier la CI et le Web servi, sans sauvegarde de production
