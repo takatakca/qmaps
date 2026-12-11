@@ -28,3 +28,6 @@ Audit des workflows PR : CI loopback, PostgreSQL Compose jetable et parcours Cla
 
 ### Reprise — ChatGPT, 11 décembre 2026
 Recherche PR par branche : zéro résultat. Audit CI précédent relu. Nouvelle tentative de PR brouillon uniquement, sans fusion ni déploiement.
+
+### Pendant et clôture — ChatGPT, 11 décembre 2026
+PR brouillon #396 créée, ouverte, non fusionnée, SHA initial dab855c476a42d69a5fb43a01cfcf172e7485d19. Deux lectures des workflows PR ne retournent aucune exécution à ce stade. Test closure.sql relu : transaction rollback et UUID fictifs. Aucun résultat SQL/runtime nouveau. URL publique account-deletion-policy inaccessible depuis outil HTTP, sans preuve de panne. Prochaine étape : récupérer les runs de #396 au SHA courant, examiner les jobs et corriger les échecs sur la branche uniquement. Aucun merge, déploiement, achat, reset, déconnexion, signature de production ou courriel. NON FINALISÉ LIVE.
