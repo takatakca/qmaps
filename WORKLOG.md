@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-additions-honest-history | deux états trompeurs reproduits, 69 tests ciblés verts et build vérifié | ne pas inventer un compteur ni un historique des ajouts Classic; conserver les routes d’annuaire et de soumission ainsi que les reçus existants | vérifier le Web servi sans nouvelle écriture
+
 2026-12-11 | Codex | codex/qmaps-classic-basic-info-receipt | faux succès reproduit et 56 tests ciblés verts | confirmer le nom, le téléphone et le site Web Classic sur reçu exact, conserver la saisie et relire sans écriture | vérifier CI et Web servi, sans recette connectée en production
 
 2026-12-11 | Codex | codex/qmaps-exact-claim-rejection | reçu exact masqué reproduit, 176 tests ciblés verts et build vérifié | conserver le refus de cette tentative si le statut courant ne peut pas être relu, sans envoyer une nouvelle demande | intégrer et vérifier le Web servi séparément de la recette connectée locale
