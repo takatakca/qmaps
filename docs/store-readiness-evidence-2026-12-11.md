@@ -1,0 +1,1 @@
+QMAPS — 2026-12-11 — ouverture de tranche conformité boutiques. Notes WORKLOG et Drive relues. Inspection en lecture seule des politiques, fermeture de compte et candidats natifs. Aucun compte modifié, aucune soumission, aucun déploiement, aucune fusion. Preuves CI distinctes du LIVE.
