@@ -6,6 +6,11 @@ const insertColumns = [
   "latitude","longitude","budget_min","budget_max","urgency","preferred_contact_method",
 ];
 
+const selectColumns = [
+  ...insertColumns,
+  "status","created_at","updated_at",
+];
+
 export const projectRequestsReady = [
   "COALESCE(",
   "  to_regclass('public.project_requests') IS NOT NULL",
@@ -13,13 +18,19 @@ export const projectRequestsReady = [
   "    SELECT 1 FROM pg_catalog.pg_class c",
   "    WHERE c.oid=to_regclass('public.project_requests') AND c.relrowsecurity",
   "  )",
-  "  AND has_table_privilege('authenticated',to_regclass('public.project_requests'),'SELECT') IS TRUE",
+  "  AND has_function_privilege('authenticated',to_regprocedure('public.user_serves_category(uuid,uuid)'),'EXECUTE') IS TRUE",
+  "  AND NOT EXISTS (",
+  "    SELECT 1 FROM unnest(ARRAY[" + selectColumns.map(x => "'" + x + "'").join(",") + "]) AS required(column_name)",
+  "    WHERE has_column_privilege(",
+  "      'authenticated',to_regclass('public.project_requests'),required.column_name,'SELECT'",
+  "    ) IS DISTINCT FROM true",
+  "  )",
   "  AND NOT EXISTS (",
   "    SELECT 1 FROM unnest(ARRAY[" + insertColumns.map(x => "'" + x + "'").join(",") + "]) AS required(column_name)",
   "    WHERE has_column_privilege(",
   "      'authenticated',to_regclass('public.project_requests'),required.column_name,'INSERT'",
   "    ) IS DISTINCT FROM true",
-  "  ),",
+  "  ),"
   "  false",
   ")",
 ].join("\n");
