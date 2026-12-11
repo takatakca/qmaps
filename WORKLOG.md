@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-ci-disposable-ports | rouge puis vert avec ports TCP réels et CLI simulée | isoler les ports et l’identité du job Supabase local, propager PGPORT et arrêter seulement sa pile | confirmer le job complet GitHub, aucune configuration de production modifiée
+
 2026-12-11 | Codex | codex/qmaps-classic-new-review-receipt | faux succès reproduit et 64 tests ciblés verts | confirmer l’enregistrement Classic par reçu exact ou relecture du compte et de la fiche sans rejouer ni annoncer une publication | vérifier la CI et le Web servi sans publier d’avis en production
 
 2026-12-11 | Codex | codex/qmaps-owner-catalogue-column-readiness | double faux signal 200 reproduit, PostgreSQL jetable vert et 022 inchangé | lier la santé API au catalogue propriétaire et au profil réellement lisibles sous droits colonne | contrôler la CI sur le candidat puis distinguer la livraison API du Web
