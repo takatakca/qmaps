@@ -460,7 +460,8 @@ async function route(req, res) {
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND NOT EXISTS (
-          SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description')) AS needed(column_name)
+          SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description'),
+            ('is_active'), ('status')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
             AND attribute.attname=needed.column_name AND attribute.attnum>0 AND NOT attribute.attisdropped
           WHERE has_column_privilege('authenticated',businesses,attribute.attnum,'SELECT') IS DISTINCT FROM true
