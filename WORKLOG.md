@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-served-web-receipt | bascule incomplète reproduite en recette, 49 tests ciblés verts | relire le SHA avant et après l’HTML et les modules Web réellement servis sur les deux domaines | vérifier la CI et utiliser le contrôle public sans session ni écriture
+
 2026-12-11 | Codex | codex/qmaps-owner-transfer-conflict-recovery | blocage reproduit, 2 609 tests Web verts | relire la file après le refus métier exact d’un transfert, sans réarmer une décision incertaine ni rendre l’approbation indisponible possible | vérifier la CI exacte et distinguer le Web servi de l’API en production
 
 2026-12-11 | Codex | codex/qmaps-project-requests-api → #378 | deux régressions PostgreSQL reproduites et corrigées, API-only | canonicaliser les UUID et vérifier le reçu dans la transaction; migration 051 facultative en l’absence du schéma Classic | vérifier la CI exacte, garder le Web Classic et ne pas déclarer les historiques migrés
