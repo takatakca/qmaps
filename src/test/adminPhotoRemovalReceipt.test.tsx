@@ -3,8 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminPhotos from "@/pages/admin/AdminPhotos";
 
-const fake = vi.hoisted(() => ({ fetch: vi.fn(), toast: vi.fn() }));
+const fake = vi.hoisted(() => ({ fetch: vi.fn(), toast: vi.fn(), user: { id: "admin-recette" } }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: fake.toast }) }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: fake.user, loading: false }) }));
 vi.mock("@/components/admin/AdminLayout", () => ({
   default: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
@@ -21,20 +22,26 @@ const photo = (id: string) => ({
 const business = photo("qa-business-photo");
 const review = photo("qa-review-photo");
 const other = photo("qa-other-review-photo");
+type PhotoTable = "business_photos" | "review_photos";
+const initialPhotos = (table: PhotoTable) => table === "business_photos" ? [business] : [review, other];
 let host: HTMLDivElement;
 let root: Root;
 let reply: (row: typeof review) => Response | Promise<Response>;
+let read: (table: PhotoTable, init: RequestInit) => Response | Promise<Response>;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("confirm", vi.fn(() => true));
   fake.toast.mockReset();
+  fake.user = { id: "admin-recette" };
   reply = row => Response.json({ id: row.id });
+  read = table => Response.json(initialPhotos(table));
   fake.fetch.mockReset().mockImplementation(async (input: string, options: RequestInit) => {
     const url = new URL(input);
-    const rows = url.pathname === "/rest/v1/business_photos" ? [business] : [review, other];
     expect(["/rest/v1/business_photos", "/rest/v1/review_photos"]).toContain(url.pathname);
-    if (options.method === "GET") return Response.json(rows);
+    const table = url.pathname.split("/").at(-1) as PhotoTable;
+    if (options.method === "GET") return read(table, options);
+    const rows = initialPhotos(table);
     expect(options.method).toBe("DELETE");
     expect(url.searchParams.get("id")).toBe(`eq.${rows[0].id}`);
     return reply(rows[0]);
@@ -52,6 +59,14 @@ const mount = () => act(async () => root.render(<AdminPhotos />));
 const activeTab = () => host.querySelector('[role="tab"][aria-selected="true"]');
 const thumbnail = (row: typeof review) => host.querySelector(`img[src="${row.url}"]`);
 const deletions = () => fake.fetch.mock.calls.filter(([, options]) => options.method === "DELETE");
+const retry = () => [...host.querySelectorAll("button")].find(el => el.textContent?.trim() === "Réessayer la lecture");
+const reads = () => fake.fetch.mock.calls.map(([url, options]) => [new URL(url).pathname, options.method]);
+const get = (table: PhotoTable) => ["/rest/v1/" + table, "GET"];
+const bothReads = [get("business_photos"), get("review_photos")];
+async function selectTab(label: string) {
+  const tab = [...host.querySelectorAll('[role="tab"]')].find(el => el.textContent?.startsWith(label))!;
+  await act(async () => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+}
 async function deleteFirst() {
   const button = [...host.querySelectorAll("button")].find(el => el.textContent?.trim() === "Supprimer");
   expect(button).toBeEnabled();
@@ -108,5 +123,77 @@ describe("Classic admin gallery removal receipts", () => {
     const [[url]] = deletions();
     expect(new URL(url).pathname).toBe("/rest/v1/review_photos");
     expect(new URL(url).searchParams.get("select")).toBe("id");
+  });
+});
+
+describe("Classic admin gallery reads", () => {
+  it("keeps the healthy gallery usable and retries only the failed gallery without writing", async () => {
+    const upstream = "Détails internes de recette";
+    read = table => table === "business_photos" ? Response.json({ message: upstream }, { status: 503 }) : Response.json([review, other]);
+    await mount();
+    expect(host.querySelector("[role=alert]")).toHaveTextContent("Impossible de charger les photos.");
+    expect(activeTab()).toHaveTextContent(/^Entreprises$/);
+    expect(host).not.toHaveTextContent("Aucune photo.");
+    expect(host).not.toHaveTextContent(upstream);
+    expect(retry()).toBeEnabled();
+    expect(deletions()).toHaveLength(0);
+
+    await selectTab("Avis");
+    expect(activeTab()).toHaveTextContent("Avis (2)");
+    expect(thumbnail(review)).toBeInTheDocument();
+    expect(retry()).toBeUndefined();
+    await selectTab("Entreprises");
+    read = table => Response.json(initialPhotos(table));
+    await act(async () => retry()!.click());
+    expect(activeTab()).toHaveTextContent("Entreprises (1)");
+    expect(thumbnail(business)).toBeInTheDocument();
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(reads().slice(0, 2).sort()).toEqual(bothReads);
+    expect(reads().slice(2)).toEqual([get("business_photos")]);
+  });
+
+  it.each([
+    () => Response.json({ message: "Refus de recette" }, { status: 403 }),
+    () => Response.json({ rows: [] }),
+  ])("only displays zero for the gallery with a verified empty response", async unusable => {
+    read = table => table === "business_photos" ? Response.json([]) : unusable();
+    await mount();
+    expect(activeTab()).toHaveTextContent("Entreprises (0)");
+    expect(host).toHaveTextContent("Aucune photo.");
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    await selectTab("Avis");
+    expect(activeTab()).toHaveTextContent(/^Avis$/);
+    expect(retry()).toBeEnabled();
+    expect(host).not.toHaveTextContent("Aucune photo.");
+    expect(reads().sort()).toEqual(bothReads);
+  });
+
+  it("cancels the former account’s gallery read and ignores its delayed response", async () => {
+    const currentPhoto = photo("qa-current-admin-photo");
+    let oldSignal: AbortSignal | null | undefined;
+    let send!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { send = resolve; });
+    read = (table, init) => {
+      if (table === "review_photos") return Response.json([]);
+      if (fake.user.id === "admin-recette") {
+        oldSignal = init.signal;
+        return pending;
+      }
+      return Response.json([currentPhoto]);
+    };
+    await mount();
+    await vi.waitFor(() => expect(reads()).toHaveLength(2));
+    expect(host.querySelector("[role=status]")).toHaveTextContent("Chargement");
+    await selectTab("Avis");
+    expect(activeTab()).toHaveTextContent("Avis (0)");
+    fake.user = { id: "autre-admin-recette" };
+    await mount();
+    expect(oldSignal?.aborted).toBe(true);
+    await vi.waitFor(() => expect(thumbnail(currentPhoto)).toBeInTheDocument());
+    await act(async () => send(Response.json([business])));
+    expect(thumbnail(currentPhoto)).toBeInTheDocument();
+    expect(thumbnail(business)).not.toBeInTheDocument();
+    expect(reads().slice(0, 2).sort()).toEqual(bothReads);
+    expect(reads().slice(2).sort()).toEqual(bothReads);
   });
 });
