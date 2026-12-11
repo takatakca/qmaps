@@ -10,7 +10,7 @@ vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: api.toast }) }))
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 
 const claim = { id: "qa-claim", business_id: "qa-business", user_id: "qa-claimant", status: "pending", contact_name: "Demandeur de recette", business_email: "test@example.test", created_at: "2026-11-28", updated_at: "2026-11-29T10:10:10.123456+00:00" };
-const business = { id: claim.business_id, name: "Commerce de recette", city: "Laval", is_claimed: false, owner_user_id: claim.user_id };
+const business = { id: claim.business_id, name: "Commerce de recette", city: "Laval", is_active: true, is_claimed: false, owner_user_id: claim.user_id };
 let joinedBusiness: typeof business | null;
 let host: HTMLDivElement;
 let root: Root;
@@ -30,7 +30,7 @@ beforeEach(() => {
     return mutation;
   });
   const businessMutation = { eq: () => businessMutation, select: () => ({ maybeSingle: async () => ({
-    data: { id: business.id, is_claimed: true, owner_user_id: claim.user_id }, error: null,
+    data: { id: business.id, is_active: true, is_claimed: true, owner_user_id: claim.user_id }, error: null,
   }) }) };
   api.businessWrite.mockReturnValue(businessMutation);
   api.readBusiness.mockResolvedValue({ data: null, error: null });
@@ -77,7 +77,7 @@ describe("classic claim verification context", () => {
     api.readBusiness.mockResolvedValueOnce({ data: { ...business, id: "another-business" }, error: null });
     await open();
     await click("Relire la fiche");
-    expect(api.select).toHaveBeenCalledExactlyOnceWith("id,name,city,is_claimed,owner_user_id");
+    expect(api.select).toHaveBeenCalledExactlyOnceWith("id,name,city,is_active,is_claimed,owner_user_id");
     expect(api.ownerEq).toHaveBeenCalledExactlyOnceWith("id", claim.business_id);
     expect(button("Approuver")).toBeDisabled();
     expect(api.claimWrite).not.toHaveBeenCalled();

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ const claimUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const validWithdrawalClaim = (value: unknown): value is string =>
   typeof value === "string" && value.length === 36 && claimUuid.test(value);
 const withdrawnClaimMessage = "Votre demande de gestion a été retirée.";
+const confirmedDeliveryMessage = "Le reçu QMAPS confirme que votre envoi a été enregistré.";
 const rejectionReasons = {
   relationship_evidence_missing: ["Preuve du lien manquante", "Indiquez comment QMAPS peut vérifier votre lien avec le commerce."],
   contact_unverified: ["Coordonnées non confirmées", "Vérifiez vos coordonnées de contact avant de soumettre une nouvelle demande."],
@@ -80,6 +81,13 @@ type ClaimDraft = {
 const emptyClaimDraft: ClaimDraft = {
   draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false, sessionRequired: false, deliveryConfirmed: false,
 };
+function rejectedAttempt(reason: unknown, receivedCode?: unknown): Pick<ClaimDraft, "submission" | "outcome" | "error"> {
+  const withdrawn = reason === "withdrawn";
+  const code = withdrawn || reason === "superseded" ? undefined : rejectionCode(receivedCode);
+  return { submission: null, outcome: withdrawn ? "withdrawn" : "rejected",
+    error: (withdrawn ? "Cette tentative a été retirée." : "Cette tentative n’a pas été approuvée.") +
+      " Votre saisie est conservée." + (code ? ` ${rejectionReasons[code][1]}` : "") };
+}
 const claimSubmissionConflict = "La demande n’est plus disponible";
 type ClaimDrafts = {
   records: Record<string, ClaimDraft>;
@@ -254,6 +262,11 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   const queryKey = ["qmaps-own-claim", userId, place.id] as const;
   const { records, withdrawals, sending, update, forget, rememberWithdrawal } = useClaimDrafts();
   const draftKey = userId + ":" + place.id;
+  const activeClaimScope = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeClaimScope.current = draftKey;
+    return () => { activeClaimScope.current = null; };
+  }, [draftKey]);
   const withdrawal = withdrawals[draftKey];
   const query = useQuery<ClaimState>({
     queryKey,
@@ -261,6 +274,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       const { status, reason, claimId, managementAvailable, rejectionCode: receivedCode } = await ownedApi<(Partial<Status> & {
         reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
       }) | undefined>(path, "GET", undefined, signal) ?? {};
+      if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");
       if (status === "pending") return { status, ...(validWithdrawalClaim(claimId) ? { claimId } : {}) };
       if (status === "approved") {
         if (typeof managementAvailable === "boolean") return { status, management: managementAvailable ? "available" : "unavailable" };
@@ -306,7 +320,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     update(draftKey, previous => ({ ...previous, ...changes }));
   const status = query.data?.status;
   const eligibility = query.data?.eligibility;
-  const showForm = !withdrawal && !sessionRequired && !query.isError && eligibility === "eligible" && (status === "none" || status === "rejected");
+  const missingAfterReceipt = deliveryConfirmed && status === "none";
+  const showForm = !withdrawal && !sessionRequired && !query.isError && !missingAfterReceipt &&
+    eligibility === "eligible" && (status === "none" || status === "rejected");
   const canSubmit = showForm && !query.isFetching;
   const locked = busy || query.isFetching;
   const verifySession = needsSessionVerification(query.error);
@@ -336,11 +352,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (receipt.status === "pending" || receipt.status === "approved") {
         patch({ submission: null, outcome: null, draft: emptyClaimContact, error: "", deliveryConfirmed: true });
       } else if (receipt.status === "rejected") {
-        const code = receipt.reason === "superseded" || receipt.reason === "withdrawn" ? undefined : rejectionCode(receipt.rejectionCode);
-        patch({ submission: null, outcome: receipt.reason === "withdrawn" ? "withdrawn" : "rejected",
-          error: (receipt.reason === "withdrawn" ? "Cette tentative a été retirée."
-            : "Cette tentative n’a pas été approuvée.") + " Votre saisie est conservée pour une nouvelle demande." +
-            (code ? ` ${rejectionReasons[code][1]}` : "") });
+        patch(rejectedAttempt(receipt.reason, receipt.rejectionCode));
       }
     } catch (error) {
       // A missing or unavailable receipt (including an old API) is not proof
@@ -394,19 +406,23 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       const exact = result?.requestId === requestId;
       if (result?.status === "pending" && (exact || result.requestId === undefined)) {
         // A legacy server accepts the extra field but only returns pending.
+        patch({ submission: null, draft: emptyClaimContact, error: "", deliveryConfirmed: exact });
+        if (activeClaimScope.current !== draftKey) return;
         await cache.cancelQueries({ queryKey, exact: true });
+        if (activeClaimScope.current !== draftKey) return;
         cache.setQueryData<ClaimState>(queryKey, { status: "pending" });
-      } else if (exact && (result.status === "approved" || result.status === "rejected")) {
-        // A server can answer a retransmission after the admin processed it.
-        // Reread current status and eligibility rather than showing stale pending.
+        // Modern APIs can expose a distinct claim ID for withdrawal. Keep the
+        // accepted submission if its follow-up read fails, and never resend it.
+        if (exact) await query.refetch({ throwOnError: false });
+        return;
+      } else if (exact && result.status === "rejected") {
+        // The exact attempt is closed even if the ordinary status read fails.
+        // Its receipt neither confirms the current state nor enables a new claim.
+        patch(rejectedAttempt(result.reason));
+        if (activeClaimScope.current === draftKey) await query.refetch();
+        return;
+      } else if (exact && result.status === "approved") {
         await query.refetch();
-        if (result.status === "rejected") {
-          // The exact attempt is closed, so a later explicit action may use a
-          // new key. Keep the contact fields rather than silently clearing them.
-          patch({ submission: null, error: (result.reason === "withdrawn" ? "Cette tentative a été retirée."
-            : "Cette tentative n’a pas été approuvée.") + " Votre saisie est conservée pour une nouvelle demande." });
-          return;
-        }
       } else throw new Error("La demande n’a pas pu être confirmée.");
       patch({ submission: null, draft: emptyClaimContact, error: "" });
     } catch (failure) {
@@ -461,7 +477,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         }}>Vérifier ma connexion</Button>
       </div> : query.isPending ? <p>Vérification de votre demande…</p>
       : query.isError ? <div className="space-y-2">
-        {!verifySession && deliveryConfirmed && <p role="status">Le reçu QMAPS confirme que votre envoi a été enregistré.</p>}
+        {!verifySession && deliveryConfirmed && <p role="status">{confirmedDeliveryMessage}</p>}
         {!verifySession && (outcome === "rejected" || outcome === "withdrawn") && <p role="status">{error}</p>}
         <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
         {verifySession ? (
@@ -485,6 +501,11 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>
         {submissionNotice && <p role="alert">{submissionNotice} Votre saisie est conservée.</p>}
         {!withdrawal && <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>}
+      </div>
+      : missingAfterReceipt ? <div className="space-y-2">
+        <p role="status">{confirmedDeliveryMessage}</p>
+        <p role="alert">Impossible de vérifier l’état actuel de votre demande.</p>
+        <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
       </div>
       : <>
         {status === "rejected" && <p role="status">{rejectedMessage(query.data?.reason, query.data?.rejectionCode)}</p>}

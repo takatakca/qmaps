@@ -60,11 +60,19 @@ export async function readClaim(db, placeId, includeRejectionCode = false, inclu
   return claim.status === "approved" ? { ...claim, managementAvailable: result.rows[0].management_available === true } : claim;
 }
 
-export async function submitClaim(db, placeId, input, requestId) {
+export async function submitClaim(db, placeId, input, requestId, { withdrawalAvailable } = {}) {
   if (requestId === undefined) return claimStatus(db.query("SELECT public.qmaps_submit_place_claim($1,$2,$3,$4) AS status",
     [placeId, ...input]), ["pending"]);
   const receipt = await claimStatus(db.query("SELECT public.qmaps_submit_place_claim_with_receipt($1,$2,$3,$4,$5) AS status",
     [placeId, ...input, requestId]), ["pending", "approved", "rejected", "superseded"]);
+  // Withdrawal reuses the legacy rejected status. Only an exact, bound replay
+  // may use its private context, and a real rejection keeps its old receipt.
+  if (receipt.status === "rejected" && receipt.reason === undefined && await withdrawalAvailable?.()) {
+    const { rows: [context] } = await db.query(
+      "SELECT withdrawn FROM public.qmaps_applicant_claim_withdrawal_context($1,$2)", [placeId, requestId],
+    );
+    if (context?.withdrawn === true) return { ...receipt, reason: "withdrawn", requestId };
+  }
   return { ...receipt, requestId };
 }
 

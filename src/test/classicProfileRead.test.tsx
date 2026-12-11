@@ -1,9 +1,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Profile from "@/pages/Profile";
+import AddedBusinesses from "@/pages/AddedBusinesses";
 
 const fake = vi.hoisted(() => ({
   fetch: vi.fn(), user: null as { id: string } | null, loading: false, signOut: vi.fn(),
@@ -45,11 +46,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function render() {
+async function render(entry = "/profile") {
   await act(async () => root.render(
     <QueryClientProvider client={cache}>
-      <MemoryRouter initialEntries={["/profile"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <Profile />
+      <MemoryRouter initialEntries={[entry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/added-businesses" element={<AddedBusinesses />} />
+          <Route path="/search" element={<h1>Annuaire de recette</h1>} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   ));
@@ -71,6 +76,34 @@ function contributions() {
 }
 
 describe("lectures du profil client Classic", () => {
+  it("keeps the business-contribution entry without claiming a count nobody measured", async () => {
+    intercept((resource, account) => resource === "profiles" ? profile(account!, "Profil de recette") : tally(0));
+    await render();
+    await vi.waitFor(() => expect(contributions()).toHaveTextContent(/^Avis0$/));
+    const additions = [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith("Commerces ajoutés"));
+    expect(additions).toHaveTextContent(/^Commerces ajoutés$/);
+    await act(async () => additions!.click());
+    expect(host.querySelector("h1")).toHaveTextContent("Commerces ajoutés");
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Retour"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Profil de recette"));
+    expect(fake.fetch.mock.calls.every(([url]) => !String(url).includes("/businesses"))).toBe(true);
+  });
+
+  it("preserves the old URL and working actions without pretending no addition exists", async () => {
+    fake.user = null;
+    await render("/added-businesses");
+    expect(host.querySelector("h1")).toHaveTextContent("Commerces ajoutés");
+    expect(host.querySelector("h2")).toHaveTextContent("Historique des ajouts non disponible");
+    expect(host).not.toHaveTextContent("Aucun commerce ajouté");
+    expect(host).not.toHaveTextContent("quelques jours");
+    expect(host.querySelector('a[href="/add-business"]')).toHaveTextContent("Ajouter un commerce");
+    const directory = host.querySelector<HTMLAnchorElement>('a[href="/search"]');
+    expect(directory).toHaveTextContent("Chercher dans l’annuaire");
+    await act(async () => directory!.click());
+    expect(host.querySelector("h1")).toHaveTextContent("Annuaire de recette");
+    expect(fake.fetch).not.toHaveBeenCalled();
+  });
+
   it("retire aussitôt le profil du compte quitté, puis affiche le compte confirmé", async () => {
     let release!: () => void;
     const next = new Promise<void>(ready => { release = ready; });

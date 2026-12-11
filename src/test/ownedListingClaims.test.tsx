@@ -209,7 +209,7 @@ describe("claiming a QMAPS listing", () => {
         id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true,
       });
       if (url === placePath + "/claim?account=" + activeViewer.id && options.method === "GET")
-        return Response.json({ status: "none" });
+        return Response.json({ status: submissions.length > 1 ? "pending" : "none" });
       if (url === claimPath && options.method === "POST") {
         const payload = JSON.parse(String(options.body));
         expect(payload).toEqual(keyedClaim);
@@ -579,7 +579,7 @@ describe("claiming a QMAPS listing", () => {
   it.each([false, true])("garde la clé seulement pour la même demande normalisée après un résultat incertain (modifiée: %s)", async edited => {
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const request = claimRequests((method, options) => {
-      if (method === "GET") return Response.json({ status: "none" });
+      if (method === "GET") return Response.json({ status: posts.length > 1 ? "pending" : "none" });
       const body = JSON.parse(String(options.body));
       posts.push(body);
       return posts.length === 1
@@ -603,7 +603,7 @@ describe("claiming a QMAPS listing", () => {
     if (edited) expect(posts[1].requestId).not.toBe(posts[0].requestId);
     else expect(posts[1].requestId).toBe(posts[0].requestId);
     expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
-      "GET", "POST", "GET", "POST",
+      "GET", "POST", "GET", "POST", "GET",
     ]);
   });
 
@@ -612,7 +612,7 @@ describe("claiming a QMAPS listing", () => {
     const readback = new Promise<Response>(resolve => { finish = resolve; });
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const request = claimRequests((method, options) => {
-      if (method === "GET") return posts.length ? readback : Response.json({ status: "none" });
+      if (method === "GET") return posts.length === 1 ? readback : Response.json({ status: posts.length ? "pending" : "none" });
       const body = JSON.parse(String(options.body));
       posts.push(body);
       return Response.json({ status: posts.length === 1 ? status : "pending", requestId: body.requestId });
@@ -693,6 +693,94 @@ describe("claiming a QMAPS listing", () => {
     expect(posts).toEqual([keyedClaim, keyedClaim, keyedClaim]);
     expect(posts[2].requestId).not.toBe(posts[0].requestId);
     expect(savedAttempts.size).toBe(2);
+  });
+
+  it.each(["exact", "withdrawn replay", "wrong reference", "session changed"] as const)("retains a terminal replay only with the correct scope after a failed status read (%s)", async mode => {
+    const exact = mode !== "wrong reference";
+    const posts: Array<typeof claimContact & { requestId: string }> = [];
+    let canReadStatus = false;
+    const withdrawnReplay = mode === "withdrawn replay";
+    const terminalReceipt = withdrawnReplay ? "Cette tentative a été retirée." : "Cette tentative n’a pas été approuvée.";
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        const body = JSON.parse(String(options.body));
+        posts.push(body);
+        if (posts.length === 1) return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+        return Response.json({ status: "rejected", requestId: exact ? body.requestId : otherRequestId,
+          ...(withdrawnReplay ? { reason: "withdrawn" } : {}) });
+      }
+      if (url === claimPath && options.method === "GET") {
+        if (posts.length === 2 && !canReadStatus) {
+          if (mode === "session changed") return Response.json({ error: "Session modifiée" }, { status: 409 });
+          return Response.json({ error: "Statut indisponible" }, { status: 503 });
+        }
+        return Response.json({ status: posts.length ? "rejected" : "none" });
+      }
+      if (url === placePath + "/claim/receipt" + account + "&requestId=" + posts[0]?.requestId && options.method === "GET")
+        return Response.json({ error: "Reçu indisponible" }, { status: 503 });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(button("Reprendre l’envoi précédent")).toBeEnabled());
+    await act(async () => button("Reprendre l’envoi précédent")!.click());
+    const changedSession = mode === "session changed";
+    await vi.waitFor(() => expect(button(changedSession ? "Vérifier ma connexion" : "Réessayer")).toBeEnabled());
+    expect(host.querySelector("form")).toBeNull();
+    expect(host.querySelector("a[href*='mode=gestion']")).toBeNull();
+    if (exact && !changedSession) expect(host).toHaveTextContent(terminalReceipt);
+    else expect(host).not.toHaveTextContent(terminalReceipt);
+    if (withdrawnReplay) expect(host).not.toHaveTextContent("Cette tentative n’a pas été approuvée.");
+    expect(posts).toEqual([keyedClaim, keyedClaim]);
+    expect(posts[1].requestId).toBe(posts[0].requestId);
+    if (changedSession) {
+      expect(host).toHaveTextContent("Session modifiée");
+      expect(button("Réessayer")).toBeUndefined();
+      return;
+    }
+    expect(host).toHaveTextContent("Statut indisponible");
+
+    canReadStatus = true;
+    const beforeRetry = request.mock.calls.length;
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(button(exact ? "Soumettre une nouvelle demande" : "Reprendre l’envoi précédent")).toBeEnabled());
+    expect(host.querySelector<HTMLInputElement>("#claim-email")?.value).toBe(claimContact.email);
+    expect(posts).toHaveLength(2);
+    const retry = request.mock.calls.slice(beforeRetry);
+    expect(retry.map(([, options]) => options.method)).toEqual(exact ? ["GET", "GET"] : ["GET", "GET", "GET"]);
+    expect(retry.some(([url]) => url === claimPath)).toBe(true);
+  });
+
+  it("keeps an exact withdrawal from the private receipt distinct from a status error", async () => {
+    let submitted: string | undefined;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        submitted = JSON.parse(String(options.body)).requestId;
+        return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+      }
+      if (submitted && url === placePath + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET")
+        return Response.json({ status: "rejected", reason: "withdrawn", requestId: submitted });
+      if (url === claimPath && options.method === "GET") return submitted
+        ? Response.json({ error: "Statut indisponible" }, { status: 503 })
+        : Response.json({ status: "none" });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+    expect(host).toHaveTextContent("Cette tentative a été retirée.");
+    expect(host).toHaveTextContent("Statut indisponible");
+    expect(host).not.toHaveTextContent("Cette tentative n’a pas été approuvée.");
+    expect(host.querySelector("form")).toBeNull();
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
   });
 
   it.each(["after uncertainty", "during the original POST"])(
@@ -797,7 +885,7 @@ describe("claiming a QMAPS listing", () => {
   it("does not rotate the key when the generic rejection belongs to an older submission", async () => {
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const request = claimRequests((method, options) => {
-      if (method === "GET") return Response.json({ status: "rejected" });
+      if (method === "GET") return Response.json({ status: posts.length > 1 ? "pending" : "rejected" });
       const body = JSON.parse(String(options.body));
       posts.push(body);
       return posts.length === 1
@@ -1007,7 +1095,7 @@ describe("claiming a QMAPS listing", () => {
         id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true,
       });
       if (url === claimPath && options.method === "GET") return current.id === viewer.id
-        ? Response.json({ status: "none" }) : changed();
+        ? Response.json({ status: posts.length > 1 ? "pending" : "none" }) : changed();
       if (url === otherPath && options.method === "GET" && current.id === other.id) return Response.json({ status: "none" });
       if (url === claimPath && options.method === "POST") {
         const payload = JSON.parse(String(options.body));

@@ -65,11 +65,14 @@ async function run(request, file) {
       catch { throw new FixtureError("Invalid private fixture file"); }
       requireCheck(validFixture(fixture), "Invalid private fixture receipt");
     }
-    const guestError = (await request(preferences, 401, "Guest preference access")).data;
-    message(guestError, "Guest preference access", "Connexion requise");
+    const checkOwnerColumns = phase === "owner-columns";
+    if (!checkOwnerColumns) {
+      const guestError = (await request(preferences, 401, "Guest preference access")).data;
+      message(guestError, "Guest preference access", "Connexion requise");
+    }
 
     const sessions = {};
-    for (const role of names) {
+    for (const role of checkOwnerColumns ? ["client"] : names) {
       const actor = seed ? { password: randomBytes(24).toString("base64url") } : fixture.actors[role];
       const handle = accountHandle(role, fixture.seed);
       const action = seed ? "register" : "login";
@@ -85,6 +88,20 @@ async function run(request, file) {
       sessions[role] = { cookie, id: viewer.id };
     }
     const { client, observer, reviewer } = sessions;
+    if (checkOwnerColumns) {
+      const [first, second] = fixture.listings;
+      const account = new URLSearchParams({ account: client.id });
+      const name = editedListingName(fixture.seed);
+      const { data: rows } = await request(`/me/places?${account}`, 200, "Owner catalogue with exact column grants", client);
+      requireCheck(Array.isArray(rows) && rows.length === 2 &&
+        rows.some(row => row?.id === first && row.name === name && row.city === city && row.owner_operating_status_available === true) &&
+        rows.some(row => row?.id === second && row.name === listingName(1, fixture.seed) && row.city === city),
+        "The scoped owner catalogue and its capability flags must remain available with exact column grants");
+      const { data: profile } = await request(`/places/${first}/profile?${account}`, 200, "Owner profile with exact column grants", client);
+      requireCheck(profile?.id === first && profile.name === name && profile.description === null,
+        "The scoped owner profile must remain available with exact column grants");
+      return;
+    }
     requireCheck(new Set(names.map(role => sessions[role].id)).size === names.length,
       "The synthetic accounts must be distinct");
     const read = async (role, expected) => {
@@ -290,8 +307,8 @@ async function run(request, file) {
 }
 
 try {
-  requireCheck(["baseline", "candidate", "rollback"].includes(phase) && !extra.length && filename &&
-    isAbsolute(filename) && resolve(filename) === filename, "Usage: release-upgrade-fixture.mjs <baseline|candidate|rollback> <privateFile>");
+  requireCheck(["baseline", "candidate", "rollback", "owner-columns"].includes(phase) && !extra.length && filename &&
+    isAbsolute(filename) && resolve(filename) === filename, "Usage: release-upgrade-fixture.mjs <baseline|candidate|rollback|owner-columns> <privateFile>");
   const origin = process.env.QMAPS_TEST_ORIGIN ?? "";
   const port = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(origin)?.[1];
   requireCheck(port && Number(port) >= 1024 && Number(port) <= 65535 && origin.endsWith(`:${port}`), "Expected an explicit disposable loopback origin");
@@ -308,7 +325,8 @@ try {
   } finally {
     await file.close();
   }
-  console.log(`QMAPS release ${phase}: exact listings, isolated consultations and dismissals, and claim route verified`);
+  if (phase === "owner-columns") console.log("QMAPS catalogue, capability flags and exact profile verified under the owner column grants.");
+  else console.log(`QMAPS release ${phase}: exact listings, isolated consultations and dismissals, and claim route verified`);
   if (phase === "candidate") console.log("QMAPS upgraded volume: exact owner profile and isolated nonempty legacy claim history verified.");
   if (phase === "candidate") console.log("QMAPS upgraded volume: guarded owner profile edit and stale revision verified.");
   if (phase === "candidate") console.log("QMAPS migrated volume confirms claim approval and exact newly owned profile.");

@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { toJson } from "@/lib/json";
+import { hasOptionalConsent } from "@/lib/privacyConsent";
 
 export type BusinessEventType =
   | "profile_view"
@@ -22,7 +23,7 @@ export const trackBusinessEvent = (
   eventType: BusinessEventType,
   options?: { source?: string; metadata?: Record<string, unknown> }
 ): void => {
-  if (!businessId) return;
+  if (!businessId || !hasOptionalConsent("analytics")) return;
   void (async () => {
     try {
       const { data: { user } } = await supabase.auth.getUser();

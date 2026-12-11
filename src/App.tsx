@@ -9,6 +9,7 @@ import ProtectedMerchantRoute from "@/components/ProtectedMerchantRoute";
 import ProtectedAdminRoute from "@/components/ProtectedAdminRoute";
 import OfflineBanner from "@/components/OfflineBanner";
 import ErrorBoundary from "@/components/ErrorBoundary";
+import PrivacyConsentBanner from "@/components/PrivacyConsentBanner";
 
 // Eager: critical public pages
 import Index from "./pages/Index";
@@ -128,6 +129,7 @@ const App = () => (
         <Sonner />
         <OfflineBanner />
         <BrowserRouter>
+          <PrivacyConsentBanner />
           <Suspense fallback={<RouteFallback />}>
             <ErrorBoundary>
             <Routes>
@@ -194,7 +196,7 @@ const App = () => (
               <Route path="/merchant/optimization" element={<ProtectedMerchantRoute><MerchantOptimization /></ProtectedMerchantRoute>} />
               <Route path="/merchant/marketplace" element={<ProtectedMerchantRoute><MerchantMarketplace /></ProtectedMerchantRoute>} />
               <Route path="/merchant/messages" element={<ProtectedMerchantRoute><MerchantMessages /></ProtectedMerchantRoute>} />
-              <Route path="/merchant/notifications" element={<MerchantNotifications />} />
+              <Route path="/merchant/notifications" element={<ProtectedMerchantRoute><MerchantNotifications /></ProtectedMerchantRoute>} />
               <Route path="/merchant/more" element={<ProtectedMerchantRoute><MerchantMore /></ProtectedMerchantRoute>} />
               <Route path="/merchant/ads" element={<ProtectedMerchantRoute><MerchantAds /></ProtectedMerchantRoute>} />
               <Route path="/merchant/host" element={<ProtectedMerchantRoute><QmapsHost /></ProtectedMerchantRoute>} />

@@ -24,6 +24,8 @@ Après vérification du catalogue privé et du profil propriétaire, le panneau 
 
 Le web et l’API peuvent être publiés séparément. La lecture privée d’abonnement annonce `billingJourney: "qmaps-account-v1"` seulement dans le code serveur qui applique ces retours. Sans cette valeur exacte, le panneau conserve le statut lisible et masque Checkout/portail. Ce contrat ne dépend d’aucune variable d’environnement et ne signifie pas que Stripe est configuré.
 
+La même lecture ajoute `canOpenStripePortal` au reçu privé, sans exposer d’identifiant Stripe. Le bouton du portail exige `true`, qui signifie que la ligne de facturation de ce propriétaire contient une référence client admissible au portail. Un dossier manuel, l’absence de la fonction privée 022 ou une ancienne API sans cette valeur n’empêchent pas d’afficher le statut enregistré. Ce booléen ne confirme ni la configuration Stripe ni l’ouverture d’une session.
+
 Le nouveau consommateur envoie aussi `billingJourney: "qmaps-account-v1"` dans chaque POST. L’API actuelle le valide puis le retire avant le cœur; elle l’accepte de manière facultative pour préserver les clients API existants, mais refuse toute valeur différente. Une ancienne API dont le JSON est limité à `plan` ou `{}` refuse ce marqueur avant toute création fournisseur : aucun repli automatique sans marqueur n’est effectué. Le client vérifie enfin le même contrat dans la réponse Checkout/portail avant navigation, ce qui protège aussi contre une réponse de réplique incompatible.
 
 Le serveur choisit le contrat de retour; le navigateur ne fournit aucune URL. Les deux adaptateurs restent distincts :

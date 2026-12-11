@@ -390,21 +390,28 @@ check_schema_grant 'the owner subscription read EXECUTE grant' \
   'grant execute on function public.qmaps_read_owned_place_subscription(uuid) to authenticated'
 printf '%s\n' 'Both health aliases require the authenticated owner subscription read.'
 
-# The owned catalogue and profile issue SELECT as authenticated. Complete
-# column-level grants are sufficient; a missing profile column is not.
+# The owned catalogue and profile issue SELECT as authenticated. The exact
+# columns suffice for real owner reads, including the catalogue capability flags.
+owner_columns='id,name,city,owner_user_id,description,is_active,status'
 owner_columns_check=0
-profile_select_check=0
-execute_sql 'revoke select on public.businesses from authenticated;
-grant select (id,name,city,owner_user_id,description) on public.businesses to authenticated' >/dev/null
-node "$candidate/server/test/schema-readiness-live.mjs" ready || owner_columns_check=$?
-execute_sql 'revoke select (description) on public.businesses from authenticated' >/dev/null
-node "$candidate/server/test/schema-readiness-live.mjs" pending || profile_select_check=$?
-execute_sql 'revoke select (id,name,city,owner_user_id) on public.businesses from authenticated;
-grant select on public.businesses to authenticated' >/dev/null
-[[ $owner_columns_check == 0 ]] || fail 'The candidate rejected complete column grants for owner reads'
-[[ $profile_select_check == 0 ]] || fail 'The candidate advertised readiness without the owner profile description SELECT grant'
+missing_column_failures=()
+execute_sql "revoke select on public.businesses from authenticated;
+  grant select ($owner_columns) on public.businesses to authenticated" >/dev/null
+{
+  node "$candidate/server/test/schema-readiness-live.mjs" ready &&
+    node "$candidate/server/test/release-upgrade-fixture.mjs" owner-columns "$qa/fixture.json"
+} || owner_columns_check=$?
+for column in description is_active status; do
+  execute_sql "revoke select ($column) on public.businesses from authenticated" >/dev/null
+  if ! node "$candidate/server/test/schema-readiness-live.mjs" pending; then missing_column_failures+=("$column"); fi
+  execute_sql "grant select ($column) on public.businesses to authenticated" >/dev/null
+done
+execute_sql "revoke select ($owner_columns) on public.businesses from authenticated;
+  grant select on public.businesses to authenticated" >/dev/null
+[[ $owner_columns_check == 0 ]] || fail 'The candidate did not confirm owner catalogue and profile reads with complete column grants'
+[[ ${#missing_column_failures[@]} == 0 ]] || fail "The candidate advertised readiness without required owner SELECT columns: ${missing_column_failures[*]}"
 node "$candidate/server/test/schema-readiness-live.mjs" ready
-printf '%s\n' 'Both health aliases require the exact authenticated owner catalogue and profile SELECT columns.'
+printf '%s\n' 'Both health aliases require the exact owner catalogue and profile columns verified by authenticated reads.'
 
 compose_manifest="$baseline/compose.qmaps.yaml"
 export QMAPS_UPGRADE_API_CONTEXT="$baseline" QMAPS_UPGRADE_API_IMAGE="$old_image"

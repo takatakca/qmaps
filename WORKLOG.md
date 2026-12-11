@@ -1,4 +1,48 @@
+2026-12-11 | Claude | taktak/qmaps-classic-collections-20261210 → PR #349 | prouvé & remis à jour sur main #394 | collections (listes nommées) sur l'API indépendante (migration 050-collections-grants, identique au rebase ChatGPT; routes /v1/collections, /v1/me/collections[/:id][/items], /v1/me/collection-names; useCollections+CollectionContents via ownedApi) — PR rebasée sur main courant, conflit WORKLOG résolu | re-prouvé: migration 050 appliquée pile jetable (ledger), pilote live owned-collections vert, 2673 tests web, typecheck+build OK, launch 16/16 | API LIVE reste 8e6ffa9 → inerte jusqu'au déploiement API opérateur (Coolify)
+
 2026-12-10 | ChatGPT | taktak/qmaps-classic-collections-20261210 → PR #349 | reprise sur main, migration 050 | reprendre le port des collections nommées vers l’API indépendante sans écraser 037–049; routes propriétaire/publiques, RLS existante et reçus idempotents conservés | CI complète sur le nouveau head puis fusion seulement si verte; aucun SQL/LIVE avant registre + sauvegarde
+
+2026-12-11 | Codex | codex/qmaps-node-portal-eligibility | rouge puis vert Web et PostgreSQL jetable | conserver le vrai statut propriétaire Node et afficher le portail seulement si le reçu privé confirme une référence Stripe admissible, sans identifiants ni nouveaux droits | intégrer après P1/P2; vérifier la CI du candidat et déployer le contrat API compatible avant le Web, sans prétendre à une recette Stripe Sandbox
+
+2026-12-11 | Codex | codex/qmaps-ci-disposable-ports | rouge puis vert avec ports TCP réels et CLI simulée | isoler les ports et l’identité du job Supabase local, propager PGPORT et arrêter seulement sa pile | confirmer le job complet GitHub, aucune configuration de production modifiée
+
+2026-12-11 | Codex | codex/qmaps-classic-new-review-receipt | faux succès reproduit et 64 tests ciblés verts | confirmer l’enregistrement Classic par reçu exact ou relecture du compte et de la fiche sans rejouer ni annoncer une publication | vérifier la CI et le Web servi sans publier d’avis en production
+
+2026-12-11 | Codex | codex/qmaps-owner-catalogue-column-readiness | double faux signal 200 reproduit, PostgreSQL jetable vert et 022 inchangé | lier la santé API au catalogue propriétaire et au profil réellement lisibles sous droits colonne | contrôler la CI sur le candidat puis distinguer la livraison API du Web
+
+2026-12-11 | Codex | codex/qmaps-admin-photos-read | quatre régressions reproduites et 32 tests ciblés verts | distinguer par onglet les photos Classic chargées, vides et indisponibles, relancer en lecture seule et annuler l’ancienne lecture au changement de compte | vérifier CI et Web servi sans retirer de média en production
+
+2026-12-11 | Codex | codex/qmaps-exact-withdrawn-claim-replay | rouge puis vert PostgreSQL et 166 tests Web verts | garder le reçu exact de retrait lors du rejeu borné, sans changer le vrai refus ni le contrat 022 | confirmer la CI du candidat puis vérifier le SHA API séparément du Web
+
+2026-12-11 | Codex | codex/qmaps-customer-media-scope | effets tardifs reproduits et 16 tests ciblés verts, avec changement de compte | empêcher un ancien téléversement de changer l’écran ou le brouillon après navigation, sans modifier l’envoi déjà lancé | vérifier le Web servi sans envoyer de média en production
+
+2026-12-11 | Codex | codex/qmaps-additions-honest-history | deux états trompeurs reproduits, 69 tests ciblés verts et build vérifié | ne pas inventer un compteur ni un historique des ajouts Classic; conserver les routes d’annuaire et de soumission ainsi que les reçus existants | vérifier le Web servi sans nouvelle écriture
+
+2026-12-11 | Codex | codex/qmaps-classic-basic-info-receipt | faux succès reproduit et 56 tests ciblés verts | confirmer le nom, le téléphone et le site Web Classic sur reçu exact, conserver la saisie et relire sans écriture | vérifier CI et Web servi, sans recette connectée en production
+
+2026-12-11 | Codex | codex/qmaps-exact-claim-rejection | reçu exact masqué reproduit, 176 tests ciblés verts et build vérifié | conserver le refus de cette tentative si le statut courant ne peut pas être relu, sans envoyer une nouvelle demande | intégrer et vérifier le Web servi séparément de la recette connectée locale
+
+2026-12-11 | Codex | codex/qmaps-classic-special-hours-receipt | faux succès reproduit et 69 tests ciblés verts, dont la Vitrine | confirmer le calendrier exact des heures spéciales Classic pour la fiche et le propriétaire, avec relecture GET séparée | vérifier la CI et le Web servi, sans sauvegarde de production
+
+2026-12-11 | Codex | codex/qmaps-business-info-ownership | rouge confirmé et 39 tests ciblés verts | distinguer une lecture refusée ou indisponible d’une liste vide confirmée dans Informations de l’entreprise Classic et permettre de relire sans écriture | intégrer puis vérifier le SHA Web servi, sans revendiquer une recette connectée en production
+
+2026-12-11 | Codex | codex/qmaps-served-web-receipt | bascule incomplète reproduite en recette, 49 tests ciblés verts | relire le SHA avant et après l’HTML et les modules Web réellement servis sur les deux domaines | vérifier la CI et utiliser le contrôle public sans session ni écriture
+
+2026-12-11 | Codex | codex/qmaps-owner-transfer-conflict-recovery | blocage reproduit, 2 609 tests Web verts | relire la file après le refus métier exact d’un transfert, sans réarmer une décision incertaine ni rendre l’approbation indisponible possible | vérifier la CI exacte et distinguer le Web servi de l’API en production
+
+2026-12-11 | Codex | codex/qmaps-project-requests-api → #378 | deux régressions PostgreSQL reproduites et corrigées, API-only | canonicaliser les UUID et vérifier le reçu dans la transaction; migration 051 facultative en l’absence du schéma Classic | vérifier la CI exacte, garder le Web Classic et ne pas déclarer les historiques migrés
+
+2026-12-11 | Codex | codex/qmaps-claim-pending-withdrawal | cinq régressions reproduites et 177 tests ciblés verts, puis course de recette fermeture/reçu reproduite et corrigée (50 tests ciblés verts) | relire compte et fiche après le reçu exact afin de permettre le retrait volontaire sans rejouer l’envoi | vérifier la CI et les modules servis séparément de la lecture connectée
+
+2026-12-11 | Codex | codex/qmaps-consent-gate → #379 | smoke Chromium rouge puis vert, refus réel et aucun état de suivi optionnel | conserver le parcours invité après refus et l’appliquer à l’ancien build sans panneau | confirmer la CI exacte et le Web servi, sans validation juridique ni suivi de production
+
+2026-12-11 | Codex | codex/qmaps-classic-claim-active-listing | cinq régressions reproduites, 54 tests ciblés et PostgreSQL jetable verts | interdire l’approbation Classic quand la fiche n’est plus active à la relecture, garder le refus possible et ne pas annoncer d’attribution sans reçu | vérifier la CI et les modules servis, sans décision de production
+
+2026-12-10 | ChatGPT — QMAPS business_mail API | codex/qmaps-business-mail-api | active, API-only sans bascule Web | exposer l’Inbox Classic via l’API QMAPS indépendante avec capacité détectée, reçus d’envoi idempotents, isolation client/marchand et garde customer-first; conserver BusinessMailbox.tsx Classic tant que identité/import historique ne sont pas prouvés | CI PostgreSQL/API sur schéma Classic jetable, puis revue; aucun déploiement/SQL LIVE ni paiement
+
+2026-12-10 | Codex | codex/qmaps-classic-attributes-receipt | faux succès 204 reproduit, 23 tests ciblés et PostgreSQL jetable verts | conserver la saisie Classic si la fiche, le propriétaire ou les trois listes ne sont pas confirmés; proposer une relecture sans rejouer la sauvegarde | contrôler la CI et le Web servi, sans écriture de production
+
+2026-12-10 | Codex | codex/qmaps-keep-classic-messaging | cinq régressions reproduites, 55 tests ciblés verts | maintenir les routes, la session et les historiques Classic après la fusion #373, sans toucher l’API indépendante ni la migration 049 | vérifier la CI et le Web; réintroduire le client indépendant après un trajet de transition vérifié
 
 2026-12-10 | Codex | codex/qmaps-independent-messaging-notifications-rebased → #373 | 2 572 tests Web et parcours HTTP PostgreSQL jetable verts; CI exacte à relancer | préserver le reçu du fil sans relecture immédiate; lire la disponibilité 049 sous le rôle normal sans élargir les droits | contrôler le nouveau head, conserver le port en recette tant que le Web ne protège pas l’ancien parcours et que l’historique Classic n’est pas repris
 
