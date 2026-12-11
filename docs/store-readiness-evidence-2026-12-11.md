@@ -31,3 +31,6 @@ Recherche PR par branche : zéro résultat. Audit CI précédent relu. Nouvelle 
 
 ### Pendant et clôture — ChatGPT, 11 décembre 2026
 PR brouillon #396 créée, ouverte, non fusionnée, SHA initial dab855c476a42d69a5fb43a01cfcf172e7485d19. Deux lectures des workflows PR ne retournent aucune exécution à ce stade. Test closure.sql relu : transaction rollback et UUID fictifs. Aucun résultat SQL/runtime nouveau. URL publique account-deletion-policy inaccessible depuis outil HTTP, sans preuve de panne. Prochaine étape : récupérer les runs de #396 au SHA courant, examiner les jobs et corriger les échecs sur la branche uniquement. Aucun merge, déploiement, achat, reset, déconnexion, signature de production ou courriel. NON FINALISÉ LIVE.
+
+### Rectificatif CI — ChatGPT, 11 décembre 2026
+La seconde lecture a bien retourné trois runs en cours sur dab855c : 48898730818 PostgreSQL, 48898730820 merchant/guest, 48898730865 CI. La mention précédente de deux lectures vides est erronée. Aucun résultat terminal encore attesté. Le commit de notes suivant change le HEAD : contrôler aussi les runs du SHA courant avant certification.
