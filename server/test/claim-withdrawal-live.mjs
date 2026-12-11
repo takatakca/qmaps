@@ -89,9 +89,22 @@ if (mode !== "ready") {
   await withdraw(firstReceipt, { status: 409 });
   assert.deepEqual(await pending(1), newer);
   assert.deepEqual((await withdraw(withdrawal(1, newer.claimId))).data, receipt(1, newer.claimId, "withdrawn"));
-  assert.deepEqual(await data(scoped(claim(1) + "/receipt") + "&requestId=" + requestId, { member: applicant }),
-    { status: "rejected", reason: "withdrawn", requestId });
-  assert.deepEqual(await own(claim(1), { method: "POST", payload: { ...details, requestId } }), { status: "rejected", requestId });
+  const withdrawn = { status: "rejected", reason: "withdrawn", requestId };
+  assert.deepEqual(await data(scoped(claim(1) + "/receipt") + "&requestId=" + requestId, { member: applicant }), withdrawn);
+  assert.deepEqual(await own(claim(1), { method: "POST", payload: { ...details, requestId } }), withdrawn);
+  assert.deepEqual(await own(claim(1), { method: "POST", payload: { ...details, requestId }, native: true }), withdrawn);
+  assert.deepEqual(await data(claim(1), { method: "POST", member: applicant, payload: { ...details, requestId } }),
+    { status: "rejected", requestId }, "An account-unbound legacy replay keeps its original response");
+
+  const refusedSubmission = { ...details, requestId: randomUUID() };
+  assert.deepEqual(await own(claim(1), { method: "POST", payload: refusedSubmission }),
+    { status: "pending", requestId: refusedSubmission.requestId });
+  const refusedId = (await pending(1)).claimId;
+  assert.deepEqual(await data(scoped(`console/claims/${refusedId}/reject`, admin), {
+    member: admin, method: "POST", payload: body,
+  }), { status: "rejected" });
+  assert.deepEqual(await own(claim(1), { method: "POST", payload: refusedSubmission }),
+    { status: "rejected", requestId: refusedSubmission.requestId }, "An actual administrator refusal is not a withdrawal");
 
   assert.deepEqual(await pending(3), { status: "pending", claimId: fixture(103) });
   await request(place(3), { status: 404 });

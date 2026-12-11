@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-exact-withdrawn-claim-replay | rouge puis vert PostgreSQL et 166 tests Web verts | garder le reçu exact de retrait lors du rejeu borné, sans changer le vrai refus ni le contrat 022 | confirmer la CI du candidat puis vérifier le SHA API séparément du Web
+
 2026-12-11 | Codex | codex/qmaps-customer-media-scope | effets tardifs reproduits et 16 tests ciblés verts, avec changement de compte | empêcher un ancien téléversement de changer l’écran ou le brouillon après navigation, sans modifier l’envoi déjà lancé | vérifier le Web servi sans envoyer de média en production
 
 2026-12-11 | Codex | codex/qmaps-additions-honest-history | deux états trompeurs reproduits, 69 tests ciblés verts et build vérifié | ne pas inventer un compteur ni un historique des ajouts Classic; conserver les routes d’annuaire et de soumission ainsi que les reçus existants | vérifier le Web servi sans nouvelle écriture
