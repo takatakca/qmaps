@@ -209,7 +209,7 @@ describe("claiming a QMAPS listing", () => {
         id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true,
       });
       if (url === placePath + "/claim?account=" + activeViewer.id && options.method === "GET")
-        return Response.json({ status: "none" });
+        return Response.json({ status: submissions.length > 1 ? "pending" : "none" });
       if (url === claimPath && options.method === "POST") {
         const payload = JSON.parse(String(options.body));
         expect(payload).toEqual(keyedClaim);
@@ -579,7 +579,7 @@ describe("claiming a QMAPS listing", () => {
   it.each([false, true])("garde la clé seulement pour la même demande normalisée après un résultat incertain (modifiée: %s)", async edited => {
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const request = claimRequests((method, options) => {
-      if (method === "GET") return Response.json({ status: "none" });
+      if (method === "GET") return Response.json({ status: posts.length > 1 ? "pending" : "none" });
       const body = JSON.parse(String(options.body));
       posts.push(body);
       return posts.length === 1
@@ -603,7 +603,7 @@ describe("claiming a QMAPS listing", () => {
     if (edited) expect(posts[1].requestId).not.toBe(posts[0].requestId);
     else expect(posts[1].requestId).toBe(posts[0].requestId);
     expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
-      "GET", "POST", "GET", "POST",
+      "GET", "POST", "GET", "POST", "GET",
     ]);
   });
 
@@ -612,7 +612,7 @@ describe("claiming a QMAPS listing", () => {
     const readback = new Promise<Response>(resolve => { finish = resolve; });
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const request = claimRequests((method, options) => {
-      if (method === "GET") return posts.length ? readback : Response.json({ status: "none" });
+      if (method === "GET") return posts.length === 1 ? readback : Response.json({ status: posts.length ? "pending" : "none" });
       const body = JSON.parse(String(options.body));
       posts.push(body);
       return Response.json({ status: posts.length === 1 ? status : "pending", requestId: body.requestId });
@@ -797,7 +797,7 @@ describe("claiming a QMAPS listing", () => {
   it("does not rotate the key when the generic rejection belongs to an older submission", async () => {
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const request = claimRequests((method, options) => {
-      if (method === "GET") return Response.json({ status: "rejected" });
+      if (method === "GET") return Response.json({ status: posts.length > 1 ? "pending" : "rejected" });
       const body = JSON.parse(String(options.body));
       posts.push(body);
       return posts.length === 1
@@ -1007,7 +1007,7 @@ describe("claiming a QMAPS listing", () => {
         id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true,
       });
       if (url === claimPath && options.method === "GET") return current.id === viewer.id
-        ? Response.json({ status: "none" }) : changed();
+        ? Response.json({ status: posts.length > 1 ? "pending" : "none" }) : changed();
       if (url === otherPath && options.method === "GET" && current.id === other.id) return Response.json({ status: "none" });
       if (url === claimPath && options.method === "POST") {
         const payload = JSON.parse(String(options.body));
