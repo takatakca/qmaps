@@ -14,3 +14,6 @@ Migrations 003/017 et test server/test/closure.sql inspectés : fermeture indép
 
 ## Reprise 16:53 HNE — ChatGPT
 Tests de fermeture sur données fictives uniquement, garde Classic et conformité native. Aucun merge ni déploiement.
+
+### Point intermédiaire — ChatGPT
+Test synthétique de référence UUID ajouté ff9fd1e40b9d2b4719b6fd9bf76c9af04d485aa5 ; garde UI Classic 7fd17c5ff1a73620bea0b5c77bf032788754a25e. Non exécutés à ce stade. La garde UI ne protège pas les appels directs à la base ; une preuve serveur est encore nécessaire.
