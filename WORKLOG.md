@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-customer-media-scope | effets tardifs reproduits et 16 tests ciblés verts, avec changement de compte | empêcher un ancien téléversement de changer l’écran ou le brouillon après navigation, sans modifier l’envoi déjà lancé | vérifier le Web servi sans envoyer de média en production
+
 2026-12-11 | Codex | codex/qmaps-additions-honest-history | deux états trompeurs reproduits, 69 tests ciblés verts et build vérifié | ne pas inventer un compteur ni un historique des ajouts Classic; conserver les routes d’annuaire et de soumission ainsi que les reçus existants | vérifier le Web servi sans nouvelle écriture
 
 2026-12-11 | Codex | codex/qmaps-classic-basic-info-receipt | faux succès reproduit et 56 tests ciblés verts | confirmer le nom, le téléphone et le site Web Classic sur reçu exact, conserver la saisie et relire sans écriture | vérifier CI et Web servi, sans recette connectée en production
