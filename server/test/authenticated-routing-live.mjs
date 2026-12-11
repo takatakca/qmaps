@@ -18,6 +18,7 @@ import { verifyOwnReviewRead } from "./own-review-live.mjs";
 import { verifyOwnReviewHistory } from "./own-review-history-live.mjs";
 import { verifyMessagingNotifications } from "./messaging-notifications-live.mjs";
 import { verifyBusinessMail } from "./business-mail-live.mjs";
+import { verifyProjectRequests } from "./project-requests-live.mjs";
 import { verifyPublicReviewTotals } from "./public-review-totals-live.mjs";
 import { verifyOwnedPostWithdrawal } from "./owned-post-withdrawal-live.mjs";
 import { verifyOwnedPostEdit } from "./owned-post-edit-live.mjs";
@@ -317,6 +318,14 @@ try {
     fixtureSql: sql => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
       "-v", "ON_ERROR_STOP=1", "-f", "-",
+    ], sql),
+  });
+  await verifyProjectRequests({
+    localApi, owner: created.CLIENT, outsider: created.OBSERVER,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
     ], sql),
   });
   const path = "/v1/browser/console";
