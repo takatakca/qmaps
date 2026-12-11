@@ -34,3 +34,6 @@ PR brouillon #396 créée, ouverte, non fusionnée, SHA initial dab855c476a42d69
 
 ### Rectificatif CI — ChatGPT, 11 décembre 2026
 La seconde lecture a bien retourné trois runs en cours sur dab855c : 48898730818 PostgreSQL, 48898730820 merchant/guest, 48898730865 CI. La mention précédente de deux lectures vides est erronée. Aucun résultat terminal encore attesté. Le commit de notes suivant change le HEAD : contrôler aussi les runs du SHA courant avant certification.
+
+### Reprise CI — ChatGPT, 11 décembre 2026
+Deux séries terminales : PostgreSQL et merchant/guest réussis, CI générale échouée au test. Runs HEAD 0dd71c5 : 48899048732, 48899048720, 48899048713. Diagnostic en cours, sans fusion ni déploiement.
