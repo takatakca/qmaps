@@ -1,6 +1,6 @@
 2026-12-11 | Codex | codex/qmaps-project-requests-api → #378 | deux régressions PostgreSQL reproduites et corrigées, API-only | canonicaliser les UUID et vérifier le reçu dans la transaction; migration 051 facultative en l’absence du schéma Classic | vérifier la CI exacte, garder le Web Classic et ne pas déclarer les historiques migrés
 
-2026-12-11 | Codex | codex/qmaps-claim-pending-withdrawal | cinq régressions reproduites et 177 tests ciblés verts | relire compte et fiche après le reçu exact afin de permettre le retrait volontaire sans rejouer l’envoi | vérifier la CI et les modules servis séparément de la lecture connectée
+2026-12-11 | Codex | codex/qmaps-claim-pending-withdrawal | cinq régressions reproduites et 177 tests ciblés verts, puis course de recette fermeture/reçu reproduite et corrigée (50 tests ciblés verts) | relire compte et fiche après le reçu exact afin de permettre le retrait volontaire sans rejouer l’envoi | vérifier la CI et les modules servis séparément de la lecture connectée
 
 2026-12-11 | Codex | codex/qmaps-consent-gate → #379 | smoke Chromium rouge puis vert, refus réel et aucun état de suivi optionnel | conserver le parcours invité après refus et l’appliquer à l’ancien build sans panneau | confirmer la CI exacte et le Web servi, sans validation juridique ni suivi de production
 
