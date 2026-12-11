@@ -141,20 +141,32 @@ describe("Classic administrator account deletion history", () => {
     expect(api.insert).not.toHaveBeenCalled();
   });
 
+  it("does not offer unverified completion but displays a previously completed receipt", async () => {
+    await open();
+    expect([...row(first)!.querySelectorAll("button")].some(button => button.textContent?.trim() === "Complétée")).toBe(false);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.insert).not.toHaveBeenCalled();
+    refreshedRows = [{ ...first, status: "completed" }, second];
+    await act(async () => { admin.id = "qa-admin-b"; root.render(<AdminAccountDeletions />); });
+    expect(row(first)?.querySelector(".items-start")).toHaveTextContent("Complétée");
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.insert).not.toHaveBeenCalled();
+  });
+
   it("holds stale queue actions until a successful read without withdrawing or repeating the exact status receipt", async () => {
     statusReply("exact");
     api.insert.mockResolvedValue({ error: null });
     await open();
     loadQueue = async () => ({ data: null, error: { message: "Service de recette indisponible" } });
-    await click(row(first), "Complétée");
-    expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Mis à jour", description: "Statut : Complétée" }));
+    await click(row(first), "Refusée");
+    expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Mis à jour", description: "Statut : Refusée" }));
     expect(host).toHaveTextContent(queueUnavailable);
     expect(row(first)).toBeNull();
     expect(row(second)).toBeNull();
     expect(host).not.toHaveTextContent("Aucune demande pour le moment.");
-    loadQueue = async () => ({ data: [{ ...first, status: "completed", updated_at: "2026-12-02T09:01:00+00:00" }], error: null });
+    loadQueue = async () => ({ data: [{ ...first, status: "rejected", updated_at: "2026-12-02T09:01:00+00:00" }], error: null });
     await click(host, retryQueue);
-    expect(row(first)?.querySelector(".items-start")).toHaveTextContent("Complétée");
+    expect(row(first)?.querySelector(".items-start")).toHaveTextContent("Refusée");
     expect(host).not.toHaveTextContent(queueUnavailable);
     expect(requests).toBe(3);
     expect(api.update).toHaveBeenCalledOnce();
@@ -212,7 +224,7 @@ describe("Classic administrator account deletion history", () => {
     await open();
     await click(row(first), /Afficher l'historique/);
     expect(row(first)).toHaveTextContent(noEvents);
-    await click(row(first), "Complétée");
+    await click(row(first), "Refusée");
     expect(row(first)).toHaveTextContent(past.note);
     expect(scopes.map(scope => scope.ids)).toEqual([[first.id], [first.id]]);
     expect(api.update).toHaveBeenCalledOnce();
@@ -228,12 +240,12 @@ describe("Classic administrator account deletion history", () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "Note de recette conservée");
       note.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await click(row(first), "Complétée");
+    await click(row(first), "Refusée");
     expect(api.insert).not.toHaveBeenCalled();
     expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Mis à jour" }));
     expect(row(first)?.querySelector('[role="alert"]')).toHaveTextContent("Le changement de statut n’a pas été confirmé.");
     expect(row(first)?.querySelector("textarea")).toHaveValue("Note de recette conservée");
-    const blocked = [...(row(first)?.querySelectorAll("button") ?? [])].find(node => node.textContent === "Complétée");
+    const blocked = [...(row(first)?.querySelectorAll("button") ?? [])].find(node => node.textContent === "Refusée");
     expect(blocked).toBeDisabled();
     expect(filters).toEqual([["id", first.id], ["status", first.status], ["updated_at", first.updated_at]]);
 
@@ -251,7 +263,7 @@ describe("Classic administrator account deletion history", () => {
     statusReply("exact");
     api.insert.mockResolvedValue({ error: { message: "Historique indisponible" } });
     await open();
-    await click(row(first), "Complétée");
+    await click(row(first), "Refusée");
     expect(api.update).toHaveBeenCalledOnce();
     expect(api.insert).toHaveBeenCalledOnce();
     expect(api.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Mis à jour" }));
