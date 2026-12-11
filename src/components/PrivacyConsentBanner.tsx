@@ -81,7 +81,7 @@ export default function PrivacyConsentBanner() {
 
   return (
     <section
-      className="fixed inset-x-3 bottom-3 z-[100] mx-auto max-w-lg rounded-2xl border border-border bg-background p-4 shadow-2xl"
+      className="relative z-[100] mx-auto mt-3 max-w-lg rounded-2xl border border-border bg-background p-4 shadow-lg"
       aria-labelledby="privacy-consent-title"
       role="region"
     >
