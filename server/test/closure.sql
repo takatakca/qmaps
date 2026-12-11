@@ -51,6 +51,18 @@ begin
   update public.reports set reporter_user_id=gen_random_uuid() where id=flag;
   if not public.qmaps_start_closure(merchant_case) or not public.qmaps_start_closure(case_id) then raise exception 'Cases not claimed'; end if;
   if public.qmaps_finish_closure(merchant_case) <> 'review_required' then raise exception 'Merchant data not held'; end if;
+  -- Synthetic linked records must block erasure without altering identity or audit state.
+  create table public.qmaps_qa_closure_link_fixture (participant_id uuid not null);
+  insert into public.qmaps_qa_closure_link_fixture values(client_id);
+  if public.qmaps_finish_closure(case_id) <> 'review_required' then
+    raise exception 'Linked participant data did not block closure';
+  end if;
+  if not exists(select 1 from auth.users where id=client_id)
+     or not exists(select 1 from qmaps_private.sessions where user_id=client_id)
+     or not exists(select 1 from public.account_deletion_requests where id=case_id and status='processing') then
+    raise exception 'Blocked closure altered identity, access or status';
+  end if;
+  delete from public.qmaps_qa_closure_link_fixture where participant_id=client_id;
   -- A removed listing keeps a tombstone against replay, but the account’s
   -- verified erasure must remove that receipt without manual action.
   insert into qmaps_private.place_creation_requests(user_id,request_id,payload_hash,name,city)
