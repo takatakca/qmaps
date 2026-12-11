@@ -81,6 +81,13 @@ type ClaimDraft = {
 const emptyClaimDraft: ClaimDraft = {
   draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false, sessionRequired: false, deliveryConfirmed: false,
 };
+function rejectedAttempt(reason: unknown, receivedCode?: unknown): Pick<ClaimDraft, "submission" | "outcome" | "error"> {
+  const withdrawn = reason === "withdrawn";
+  const code = withdrawn || reason === "superseded" ? undefined : rejectionCode(receivedCode);
+  return { submission: null, outcome: withdrawn ? "withdrawn" : "rejected",
+    error: (withdrawn ? "Cette tentative a été retirée." : "Cette tentative n’a pas été approuvée.") +
+      " Votre saisie est conservée." + (code ? ` ${rejectionReasons[code][1]}` : "") };
+}
 const claimSubmissionConflict = "La demande n’est plus disponible";
 type ClaimDrafts = {
   records: Record<string, ClaimDraft>;
@@ -345,11 +352,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (receipt.status === "pending" || receipt.status === "approved") {
         patch({ submission: null, outcome: null, draft: emptyClaimContact, error: "", deliveryConfirmed: true });
       } else if (receipt.status === "rejected") {
-        const code = receipt.reason === "superseded" || receipt.reason === "withdrawn" ? undefined : rejectionCode(receipt.rejectionCode);
-        patch({ submission: null, outcome: receipt.reason === "withdrawn" ? "withdrawn" : "rejected",
-          error: (receipt.reason === "withdrawn" ? "Cette tentative a été retirée."
-            : "Cette tentative n’a pas été approuvée.") + " Votre saisie est conservée pour une nouvelle demande." +
-            (code ? ` ${rejectionReasons[code][1]}` : "") });
+        patch(rejectedAttempt(receipt.reason, receipt.rejectionCode));
       }
     } catch (error) {
       // A missing or unavailable receipt (including an old API) is not proof
@@ -412,17 +415,14 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         // accepted submission if its follow-up read fails, and never resend it.
         if (exact) await query.refetch({ throwOnError: false });
         return;
-      } else if (exact && (result.status === "approved" || result.status === "rejected")) {
-        // A server can answer a retransmission after the admin processed it.
-        // Reread current status and eligibility rather than showing stale pending.
+      } else if (exact && result.status === "rejected") {
+        // The exact attempt is closed even if the ordinary status read fails.
+        // Its receipt neither confirms the current state nor enables a new claim.
+        patch(rejectedAttempt(result.reason));
+        if (activeClaimScope.current === draftKey) await query.refetch();
+        return;
+      } else if (exact && result.status === "approved") {
         await query.refetch();
-        if (result.status === "rejected") {
-          // The exact attempt is closed, so a later explicit action may use a
-          // new key. Keep the contact fields rather than silently clearing them.
-          patch({ submission: null, error: (result.reason === "withdrawn" ? "Cette tentative a été retirée."
-            : "Cette tentative n’a pas été approuvée.") + " Votre saisie est conservée pour une nouvelle demande." });
-          return;
-        }
       } else throw new Error("La demande n’a pas pu être confirmée.");
       patch({ submission: null, draft: emptyClaimContact, error: "" });
     } catch (failure) {

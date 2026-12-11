@@ -695,6 +695,91 @@ describe("claiming a QMAPS listing", () => {
     expect(savedAttempts.size).toBe(2);
   });
 
+  it.each(["exact", "wrong reference", "session changed"] as const)("retains a terminal replay only with the correct scope after a failed status read (%s)", async mode => {
+    const exact = mode !== "wrong reference";
+    const posts: Array<typeof claimContact & { requestId: string }> = [];
+    let canReadStatus = false;
+    const terminalReceipt = "Cette tentative n’a pas été approuvée.";
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        const body = JSON.parse(String(options.body));
+        posts.push(body);
+        if (posts.length === 1) return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+        return Response.json({ status: "rejected", requestId: exact ? body.requestId : otherRequestId });
+      }
+      if (url === claimPath && options.method === "GET") {
+        if (posts.length === 2 && !canReadStatus) {
+          if (mode === "session changed") return Response.json({ error: "Session modifiée" }, { status: 409 });
+          return Response.json({ error: "Statut indisponible" }, { status: 503 });
+        }
+        return Response.json({ status: posts.length ? "rejected" : "none" });
+      }
+      if (url === placePath + "/claim/receipt" + account + "&requestId=" + posts[0]?.requestId && options.method === "GET")
+        return Response.json({ error: "Reçu indisponible" }, { status: 503 });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(button("Reprendre l’envoi précédent")).toBeEnabled());
+    await act(async () => button("Reprendre l’envoi précédent")!.click());
+    const changedSession = mode === "session changed";
+    await vi.waitFor(() => expect(button(changedSession ? "Vérifier ma connexion" : "Réessayer")).toBeEnabled());
+    expect(host.querySelector("form")).toBeNull();
+    expect(host.querySelector("a[href*='mode=gestion']")).toBeNull();
+    if (exact && !changedSession) expect(host).toHaveTextContent(terminalReceipt);
+    else expect(host).not.toHaveTextContent(terminalReceipt);
+    expect(posts).toEqual([keyedClaim, keyedClaim]);
+    expect(posts[1].requestId).toBe(posts[0].requestId);
+    if (changedSession) {
+      expect(host).toHaveTextContent("Session modifiée");
+      expect(button("Réessayer")).toBeUndefined();
+      return;
+    }
+    expect(host).toHaveTextContent("Statut indisponible");
+
+    canReadStatus = true;
+    const beforeRetry = request.mock.calls.length;
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(button(exact ? "Soumettre une nouvelle demande" : "Reprendre l’envoi précédent")).toBeEnabled());
+    expect(host.querySelector<HTMLInputElement>("#claim-email")?.value).toBe(claimContact.email);
+    expect(posts).toHaveLength(2);
+    const retry = request.mock.calls.slice(beforeRetry);
+    expect(retry.map(([, options]) => options.method)).toEqual(exact ? ["GET", "GET"] : ["GET", "GET", "GET"]);
+    expect(retry.some(([url]) => url === claimPath)).toBe(true);
+  });
+
+  it("keeps an exact withdrawal from the private receipt distinct from a status error", async () => {
+    let submitted: string | undefined;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        submitted = JSON.parse(String(options.body)).requestId;
+        return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+      }
+      if (submitted && url === placePath + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET")
+        return Response.json({ status: "rejected", reason: "withdrawn", requestId: submitted });
+      if (url === claimPath && options.method === "GET") return submitted
+        ? Response.json({ error: "Statut indisponible" }, { status: 503 })
+        : Response.json({ status: "none" });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+    expect(host).toHaveTextContent("Cette tentative a été retirée.");
+    expect(host).toHaveTextContent("Statut indisponible");
+    expect(host).not.toHaveTextContent("Cette tentative n’a pas été approuvée.");
+    expect(host.querySelector("form")).toBeNull();
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+  });
+
   it.each(["after uncertainty", "during the original POST"])(
     "reopens the same attempt after checking private history without exposing it on another listing (%s)", async timing => {
     const secondId = "a2000000-0000-4000-8000-000000000002";
