@@ -470,19 +470,23 @@ describe("QMAPS browser waitlist request confirmation", () => {
 
   it("keeps a confirmed request readable after the merchant closes new arrivals", async () => {
     let open = true;
-    const { post } = await mount(receipt, () => open, () => Response.json({ id: receiptId, status: "completed" }));
+    const { post, fetch } = await mount(receipt, () => open,
+      () => Response.json({ id: receiptId, status: "completed" }), ownedListingWaitlistUrl(place));
     await vi.waitFor(() => expect(button()).toBeEnabled());
     await act(async () => { fill("Accueil recette", 2)(); });
     await vi.waitFor(() => expect(verifyStatus()).toBeEnabled());
     open = false;
     await act(async () => {
-      await cache.invalidateQueries({ queryKey: ["qmaps-owned-waitlist-availability"] });
+      await cache.invalidateQueries({ queryKey: ["qmaps-owned-waitlist-availability", "account", guest.id, place], exact: true });
     });
+    // The existing receipt hides the join button even before React renders the merchant's closure.
+    await vi.waitFor(() => expect(host).toHaveTextContent("Ce commerce ne propose pas de liste d’attente en ce moment."));
     expect(verifyStatus()).toBeEnabled();
     expect(button()).toBeUndefined();
     await act(async () => { verifyStatus()!.click(); });
     await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : terminée."));
     expect(prepareCompleted()).toBeUndefined();
+    expect(fetch.mock.calls.filter(([url]) => url === exactStatusPath).map(([, options]) => options.method)).toEqual(["GET"]);
     expect(post).toHaveBeenCalledTimes(1);
   });
 
