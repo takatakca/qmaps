@@ -12,6 +12,7 @@ import { verifyOwnedPlaceAmenities } from "./owned-place-amenities-live.mjs";
 import { verifyOwnedPlaceAttributes } from "./owned-place-attributes-live.mjs";
 import { verifyOwnedPlaceSpecialHours } from "./owned-place-special-hours-live.mjs";
 import { verifyOwnedPlaceHistory } from "./owned-place-history-live.mjs";
+import { verifyOwnedCollections } from "./owned-collections-live.mjs";
 import { verifyBillingSubscriptionReads } from "./billing-subscription-live.mjs";
 import { verifyOwnerReviewPaging } from "./owner-reviews-live.mjs";
 import { verifyOwnReviewRead } from "./own-review-live.mjs";
@@ -261,6 +262,7 @@ try {
   await verifyOwnedPlaceSpecialHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceAttributes({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedCollections({ localApi, owner: created.MERCHANT, observer: created.OBSERVER, itemA: place, itemB: otherPlace });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([
     "exec", dbContainer, "psql", "-X", "-U", "postgres", "-d", "qmaps",
