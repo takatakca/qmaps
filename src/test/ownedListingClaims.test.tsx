@@ -695,11 +695,12 @@ describe("claiming a QMAPS listing", () => {
     expect(savedAttempts.size).toBe(2);
   });
 
-  it.each(["exact", "wrong reference", "session changed"] as const)("retains a terminal replay only with the correct scope after a failed status read (%s)", async mode => {
+  it.each(["exact", "withdrawn replay", "wrong reference", "session changed"] as const)("retains a terminal replay only with the correct scope after a failed status read (%s)", async mode => {
     const exact = mode !== "wrong reference";
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     let canReadStatus = false;
-    const terminalReceipt = "Cette tentative n’a pas été approuvée.";
+    const withdrawnReplay = mode === "withdrawn replay";
+    const terminalReceipt = withdrawnReplay ? "Cette tentative a été retirée." : "Cette tentative n’a pas été approuvée.";
     const request = vi.fn(async (url: string, options: RequestInit) => {
       if (url === api + "me") return Response.json(viewer);
       if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
@@ -707,7 +708,8 @@ describe("claiming a QMAPS listing", () => {
         const body = JSON.parse(String(options.body));
         posts.push(body);
         if (posts.length === 1) return Response.json({ error: "Réponse hors délai" }, { status: 408 });
-        return Response.json({ status: "rejected", requestId: exact ? body.requestId : otherRequestId });
+        return Response.json({ status: "rejected", requestId: exact ? body.requestId : otherRequestId,
+          ...(withdrawnReplay ? { reason: "withdrawn" } : {}) });
       }
       if (url === claimPath && options.method === "GET") {
         if (posts.length === 2 && !canReadStatus) {
@@ -732,6 +734,7 @@ describe("claiming a QMAPS listing", () => {
     expect(host.querySelector("a[href*='mode=gestion']")).toBeNull();
     if (exact && !changedSession) expect(host).toHaveTextContent(terminalReceipt);
     else expect(host).not.toHaveTextContent(terminalReceipt);
+    if (withdrawnReplay) expect(host).not.toHaveTextContent("Cette tentative n’a pas été approuvée.");
     expect(posts).toEqual([keyedClaim, keyedClaim]);
     expect(posts[1].requestId).toBe(posts[0].requestId);
     if (changedSession) {

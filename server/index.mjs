@@ -872,15 +872,17 @@ async function route(req, res) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
     const placeId = placeClaim[1];
+    const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
-      const bound = hasExactAccount(url.searchParams, id);
       return reply(res, 200, await scoped(id, async db =>
         readClaim(db, placeId, bound, bound && await claimWithdrawalAvailable(db)), { readOnly: true }));
     }
     const input = await body(req);
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
-    return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId)));
+    return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {
+      withdrawalAvailable: bound ? () => claimWithdrawalAvailable(db) : undefined,
+    })));
   }
   if (claimDecisionHistory && method === "GET") {
     const viewer = requireUser(id);
