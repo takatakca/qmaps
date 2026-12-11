@@ -25,3 +25,6 @@ Test SQL et garde UI committés, aucun workflow push retourné pour 7fd17c5, auc
 
 ## Reprise — ChatGPT, 11 décembre 2026
 Audit des workflows PR : CI loopback, PostgreSQL Compose jetable et parcours Classic sur runner isolé. Le workflow natif est filtré par chemins et ne signe pas en PR ; la CI indépendante contient un essai cryptographique de fixture locale, sans clé de distribution. Vérifier déclencheur déploiement avant ouverture PR. Aucun compte réel.
+
+### Reprise — ChatGPT, 11 décembre 2026
+Recherche PR par branche : zéro résultat. Audit CI précédent relu. Nouvelle tentative de PR brouillon uniquement, sans fusion ni déploiement.
