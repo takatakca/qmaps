@@ -1,4 +1,4 @@
-2026-12-10 | ChatGPT — QMAPS project_requests API | codex/qmaps-project-requests-api | active, API-only sans bascule Web | porter liste/création/relecture exacte des projets client vers l’API QMAPS indépendante avec capacité détectée, reçu idempotent et isolation par compte; laisser update/delete, médias Storage, devis et leads dans des lots séparés | CI PostgreSQL/API sur pile jetable; aucun SQL/deploy LIVE, aucune migration de données ni paiement
+2026-12-11 | Codex | codex/qmaps-project-requests-api → #378 | deux régressions PostgreSQL reproduites et corrigées, API-only | canonicaliser les UUID et vérifier le reçu dans la transaction; migration 051 facultative en l’absence du schéma Classic | vérifier la CI exacte, garder le Web Classic et ne pas déclarer les historiques migrés
 
 2026-12-11 | Codex | codex/qmaps-classic-claim-active-listing | cinq régressions reproduites, 54 tests ciblés et PostgreSQL jetable verts | interdire l’approbation Classic quand la fiche n’est plus active à la relecture, garder le refus possible et ne pas annoncer d’attribution sans reçu | vérifier la CI et les modules servis, sans décision de production
 

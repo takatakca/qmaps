@@ -25,8 +25,9 @@ async function request(localApi, path, {
 export async function verifyProjectRequests({
   localApi, owner, outsider, fixtureSql,
 }) {
-  const categoryId = randomUUID();
-  const requestId = randomUUID();
+  // Both IDs have letters that unambiguously exercise UUID canonicalization.
+  const categoryId = "ac" + randomUUID().slice(2);
+  const requestId = "df" + randomUUID().slice(2);
   const slug = "qa-project-" + requestId.slice(0, 8);
   fixtureSql({ category: categoryId, slug }, [
     "INSERT INTO public.categories(id,slug,name)",
@@ -38,8 +39,8 @@ export async function verifyProjectRequests({
     assert.equal(me.project_requests_available, true);
 
     const payload = {
-      id: requestId,
-      categoryId,
+      id: requestId.toUpperCase(),
+      categoryId: categoryId.toUpperCase(),
       title: "Réparer une entrée commerciale",
       description: "Projet de recette indépendant.",
       city: "Montréal",
@@ -78,6 +79,12 @@ export async function verifyProjectRequests({
       { token: owner.token, method: "POST", status: 201, data: payload },
     );
     assert.deepEqual(replay, created, "la même publication doit rejouer le reçu exact");
+    const canonicalReplay = await request(
+      localApi,
+      bound("/v1/me/project-requests", owner),
+      { token: owner.token, method: "POST", status: 201, data: { ...payload, id: requestId, categoryId } },
+    );
+    assert.deepEqual(canonicalReplay, created, "la casse des UUID ne change pas le reçu exact");
 
     await request(
       localApi,

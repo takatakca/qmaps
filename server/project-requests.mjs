@@ -112,7 +112,8 @@ function createFields(data, ApiError) {
     throw new ApiError(400, "Préférences du projet invalides");
 
   return {
-    id: data.id, categoryId: data.categoryId, title, description, city, region, postalCode,
+    // Match PostgreSQL's canonical UUID text in all receipt comparisons.
+    id: data.id.toLowerCase(), categoryId: data.categoryId.toLowerCase(), title, description, city, region, postalCode,
     latitude, longitude, budgetMin, budgetMax, urgency, preferredContactMethod,
   };
 }
@@ -174,7 +175,12 @@ export async function handleProjectRequestsRoute({
         input.id,viewer,input.categoryId,input.title,input.description,input.city,input.region,input.postalCode,
         input.latitude,input.longitude,input.budgetMin,input.budgetMax,input.urgency,input.preferredContactMethod,
       ]);
-      if (inserted.rowCount === 1) return inserted.rows[0];
+      if (inserted.rowCount === 1) {
+        const [receipt] = inserted.rows;
+        // An unconfirmed insert must roll back, not report failure after commit.
+        if (!exactReceipt(receipt, input, viewer)) throw new ApiError(500, "Publication non confirmée");
+        return receipt;
+      }
       const prior = await db.query(
         "SELECT " + projection + " FROM public.project_requests WHERE id=$1 AND user_id=$2 LIMIT 2",
         [input.id,viewer],
@@ -183,7 +189,6 @@ export async function handleProjectRequestsRoute({
         throw new ApiError(409, "Identifiant de projet déjà utilisé");
       return prior.rows[0];
     });
-    if (!exactReceipt(result, input, viewer)) throw new ApiError(500, "Publication non confirmée");
     reply(res, 201, result);
     return true;
   }
