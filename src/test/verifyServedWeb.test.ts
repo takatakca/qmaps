@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runCli } from "../../scripts/verify-live-routing.mjs";
+
+const sites = ["https://qmaps.ca", "https://www.qmaps.ca"];
+const sha = "4157b634b1b582ba4cd935eb44765b235a2bb5c3";
+const prior = "82c3afaadbbf23615210ed558be284161a7c6234";
+const manifest = "/qmaps-release.json";
+const entry = "/assets/index-DqEWR2Ix.js";
+const owned = "/assets/OwnedWorkspace-Bcmpl-NO.js";
+const html = `<!doctype html><script src='${entry}' crossorigin type='module'></script>`;
+const js = 'const load = () => import("./OwnedWorkspace-Bcmpl-NO.js"); export { load };';
+
+function response(body: string, type: string, status = 200) {
+  return new Response(body, { status, headers: { "Content-Type": type } });
+}
+
+function serve(
+  override?: (origin: string, path: string, count: number) => Response | undefined,
+) {
+  const counts = new Map<string, number>();
+  return vi.fn(async (raw: string, options: RequestInit) => {
+    const { origin, pathname } = new URL(raw);
+    expect(sites).toContain(origin);
+    expect(options.method).toBe("GET");
+    expect(options.credentials).toBe("omit");
+    expect(options.redirect).toBe("manual");
+    const count = (counts.get(raw) ?? 0) + 1;
+    counts.set(raw, count);
+    const changed = override?.(origin, pathname, count);
+    if (changed) return changed;
+    if (pathname === manifest) return Response.json({ sha });
+    if (pathname === "/" || pathname === "/compte") return response(html, "text/html; charset=UTF-8");
+    if (pathname === entry) return response(js, "application/javascript");
+    if (pathname === owned) return response("export default function Workspace() {}", "text/javascript");
+    throw new Error("Requête de recette inattendue");
+  });
+}
+
+const check = (request: ReturnType<typeof serve>) => runCli(["--web-sha", sha], request);
+
+describe("public Web revision receipt", () => {
+  beforeEach(() => vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("only checks the two public sites, with both manifests surrounding the HTML and JS", async () => {
+    const request = serve();
+    expect((await check(request)).every(result => result.error === null)).toBe(true);
+    const urls = request.mock.calls.map(([url]) => url);
+    expect(urls.slice(0, 2)).toEqual(sites.map(site => site + manifest));
+    expect(urls.slice(-2)).toEqual(sites.map(site => site + manifest));
+    for (const site of sites) {
+      expect(urls.filter(url => url.startsWith(site))).toEqual([
+        site + manifest, site + "/", site + "/compte", site + entry, site + owned, site + manifest,
+      ]);
+    }
+  });
+
+  it("does not report success if matching manifests refer to a missing JavaScript entry", async () => {
+    const request = serve((origin, path) => origin === sites[1] && path === entry
+      ? response("Not found", "text/plain", 404) : undefined);
+    const rows = await check(request);
+    const failed = rows.filter(result => result.error);
+    expect(failed).toHaveLength(1);
+    expect(failed[0].url).toBe(sites[1] + entry);
+    expect(failed[0].error).toContain("404");
+  });
+
+  it("does not confuse a 200 HTML fallback with the lazy account bundle", async () => {
+    const request = serve((origin, path) => origin === sites[0] && path === owned
+      ? response("<!doctype html><html>SPA</html>", "text/html") : undefined);
+    const failed = (await check(request)).filter(result => result.error);
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({ url: sites[0] + owned });
+  });
+
+  it("rejects changing manifests even when all HTML and assets were healthy", async () => {
+    const request = serve((origin, path, count) =>
+      origin === sites[1] && path === manifest && count === 2 ? Response.json({ sha: prior }) : undefined);
+    const failed = (await check(request)).filter(result => result.error);
+    expect(failed).toHaveLength(1);
+    expect(failed[0].phase).toContain("après");
+    expect(failed[0].error).toContain(prior);
+  });
+
+  it("does not follow an external script or fetch assets after an initially mismatching manifest", async () => {
+    const untrusted = serve((origin, path) => origin === sites[1] && path === "/compte"
+      ? response('<script type="module" src="https://elsewhere.invalid/assets/index-Abcd1234.js"></script>', "text/html")
+      : undefined);
+    expect((await check(untrusted)).some(result => result.error)).toBe(true);
+    expect(untrusted.mock.calls.map(([url]) => url).some(url => url.includes("elsewhere.invalid"))).toBe(false);
+    const mismatch = serve((origin, path) =>
+      origin === sites[0] && path === manifest ? Response.json({ sha: prior }) : undefined);
+    expect((await check(mismatch)).some(result => result.error)).toBe(true);
+    expect(mismatch.mock.calls.map(([url]) => url)).toEqual(sites.map(site => site + manifest));
+  });
+
+  it("keeps Web and API SHA expectations distinct when both are requested", async () => {
+    const web = serve();
+    const otherApi = vi.fn(async (raw: string) => {
+      if (raw.endsWith("/release")) return Response.json(
+        { service: "QMAPS", component: "api", sha: prior }, { headers: { "Cache-Control": "no-store" } },
+      );
+      if (raw.endsWith("/health")) return Response.json({ service: "QMAPS", database: "PostgreSQL" });
+      if (raw.includes("/directory?")) return Response.json({ items: [], next: null });
+      return Response.json({ error: "Connexion requise" }, { status: 401 });
+    });
+    const rows = await runCli(["--web-sha", sha, "--api-sha", prior], (url: string, options: RequestInit) =>
+      (url.includes("/api/") || url.startsWith("https://api.qmaps.ca/")) ? otherApi(url) : web(url, options));
+    expect(rows.every(result => result.error === null)).toBe(true);
+    expect(web).toHaveBeenCalledTimes(12);
+    expect(otherApi.mock.calls.filter(([url]) => url.endsWith("/release"))).toHaveLength(8);
+  });
+
+  it("does not accept different main entries on the homepage and account route", async () => {
+    const request = serve((origin, path) => origin === sites[1] && path === "/compte"
+      ? response(html.replace("DqEWR2Ix", "Older123"), "text/html")
+      : undefined);
+    expect((await check(request)).some(result => result.error)).toBe(true);
+    expect(request.mock.calls.some(([url]) => url.includes("Older123"))).toBe(false);
+  });
+
+  it("requires a complete SHA and refuses ambiguous arguments without making requests", async () => {
+    const request = serve();
+    await expect(runCli(["--web-sha", "4157b63"], request)).rejects.toThrow();
+    await expect(runCli(["--web-sha", sha, "--web-sha", prior], request)).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+  });
+});

@@ -225,6 +225,78 @@ export async function verifyDirectoryPages(request = fetch) {
 }
 
 const fullGitSha = /^[0-9a-f]{40}$/;
+const javascriptTypes = ["text/javascript", "application/javascript", "application/x-javascript"];
+const webEntry = /^\/assets\/index-[\w-]+\.js$/;
+const accountImport = /\bimport\s*\(\s*["']\.\/(OwnedWorkspace-[\w-]+\.js)["']\s*\)/g;
+
+function entryIn(html) {
+  const sources = [...html.matchAll(/<script\b[^>]*>/gi)]
+    .filter(([tag]) => /\s+type\s*=\s*(["'])module\1/i.test(tag))
+    .map(([tag]) => /\s+src\s*=\s*(["'])([^"'\s<>]+)\1/i.exec(tag)?.[2])
+    .filter(Boolean);
+  return sources.length === 1 && webEntry.test(sources[0]) ? sources[0] : null;
+}
+
+async function readWebText(url, request, types, limit) {
+  try {
+    const response = await guestGet(url, request, types.join(", "));
+    const type = responseType(response);
+    if (response.status !== 200 || !types.includes(type)) {
+      await response.body?.cancel();
+      return { error: `HTTP ${response.status}, ${type || "type absent"} (attendu HTTP 200 ${types[0]})` };
+    }
+    const bytes = await readBounded(response, limit);
+    if (bytes === null) return { error: "Le fichier Web dépasse la taille attendue" };
+    const content = bytes.toString("utf8").trim();
+    if (!content) return { error: "Le fichier Web est vide" };
+    if (types === javascriptTypes && content.startsWith("<"))
+      return { error: "Le fichier annoncé comme JavaScript contient du balisage" };
+    return { content, error: null };
+  } catch {
+    return { error: "La requête ou la lecture du fichier Web a échoué" };
+  }
+}
+
+async function verifyWebAssets(origin, request) {
+  const pages = await Promise.all(["/", "/compte"].map(async path => {
+    const url = origin + path;
+    const { content, error } = await readWebText(url, request, ["text/html"], 1024 * 1024);
+    const entry = error ? null : entryIn(content);
+    return { url, entry, error: error ?? (entry ? null : "Entrée JavaScript locale absente du HTML") };
+  }));
+  if (!pages.some(page => page.error) && pages[0].entry !== pages[1].entry)
+    pages[1].error = "L’accueil et /compte référencent des entrées Web différentes";
+  const rows = pages.map(({ url, error }) => ({ url, error }));
+  if (rows.some(row => row.error)) return rows;
+
+  const url = origin + pages[0].entry;
+  const bundle = await readWebText(url, request, javascriptTypes, 4 * 1024 * 1024);
+  if (bundle.error) return [...rows, { url, error: bundle.error }];
+  const modules = new Set([...bundle.content.matchAll(accountImport)].map(match => match[1]));
+  if (modules.size !== 1) return [...rows, { url, error: "Le module JavaScript de /compte n’est pas identifiable" }];
+  const accountUrl = origin + "/assets/" + [...modules][0];
+  const { error } = await readWebText(accountUrl, request, javascriptTypes, 4 * 1024 * 1024);
+  return [...rows, { url, error: null }, { url: accountUrl, error }];
+}
+
+// Read public code, without executing it or assuming an authenticated route.
+export async function verifyWebRelease(expectedSha, request = fetch) {
+  if (typeof expectedSha !== "string" || !fullGitSha.test(expectedSha))
+    throw new TypeError("Un SHA Git Web complet de 40 caractères hexadécimaux minuscules est requis.");
+  const releases = phase => Promise.all(publicOrigins.map(async origin => {
+    const url = origin + "/qmaps-release.json";
+    const { body, error } = await readJson(url, 200, request, 1024);
+    const received = typeof body?.sha === "string" && fullGitSha.test(body.sha) ? body.sha : null;
+    return { url, phase, error: error ??
+      (received === expectedSha ? null : received
+        ? `SHA Web reçu ${received} (attendu ${expectedSha})`
+        : "Le JSON ne prouve pas la révision Web QMAPS") };
+  }));
+  const before = await releases("avant les fichiers Web");
+  if (before.some(row => row.error)) return before;
+  const assets = (await Promise.all(publicOrigins.map(origin => verifyWebAssets(origin, request)))).flat();
+  return [...before, ...assets, ...await releases("après les fichiers Web")];
+}
 
 export async function verifyApiRelease(expectedSha, request = fetch) {
   if (typeof expectedSha !== "string" || !fullGitSha.test(expectedSha))
@@ -245,22 +317,25 @@ export async function verifyApiRelease(expectedSha, request = fetch) {
 
 export async function runCli(args, request = fetch) {
   let pages = false;
-  let sha;
+  let sha, webSha;
   let claimPlace, subscriptionPlace, ownerEditorPlace;
   let mediaPlace, mediaPhoto;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--directory-pages" && !pages) pages = true;
     else if (args[i] === "--api-sha" && sha === undefined) sha = args[++i] ?? "";
+    else if (args[i] === "--web-sha" && webSha === undefined) webSha = args[++i] ?? "";
     else if (args[i] === "--claim-routes" && claimPlace === undefined) claimPlace = args[++i] ?? "";
     else if (args[i] === "--subscription-route" && subscriptionPlace === undefined) subscriptionPlace = args[++i] ?? "";
     else if (args[i] === "--owner-editor-routes" && ownerEditorPlace === undefined) ownerEditorPlace = args[++i] ?? "";
     else if (args[i] === "--media-place" && mediaPlace === undefined) mediaPlace = args[++i] ?? "";
     else if (args[i] === "--media-photo" && mediaPhoto === undefined) mediaPhoto = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--claim-routes UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--media-place UUID --media-photo UUID]");
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--media-place UUID --media-photo UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
     throw new TypeError("Un SHA Git API complet de 40 caractères hexadécimaux minuscules est requis.");
+  if (webSha !== undefined && !fullGitSha.test(webSha))
+    throw new TypeError("Un SHA Git Web complet de 40 caractères hexadécimaux minuscules est requis.");
   if (claimPlace !== undefined) requireListingId(claimPlace);
   if (subscriptionPlace !== undefined) {
     if (sha === undefined) throw new TypeError("La vérification de la route d’abonnement exige --api-sha.");
@@ -275,6 +350,10 @@ export async function runCli(args, request = fetch) {
     if (sha === undefined) throw new TypeError("La vérification des médias exige --api-sha.");
     requireMediaIds(mediaPlace, mediaPhoto);
   }
+  // A Web publication is useful evidence even when the independent API has a
+  // different release. With no API option, probe the Web only.
+  if (webSha !== undefined && !pages && sha === undefined && claimPlace === undefined &&
+      subscriptionPlace === undefined && ownerEditorPlace === undefined && !media) return verifyWebRelease(webSha, request);
   const readRelease = async phase => (await verifyApiRelease(sha, request))
     .map(result => ({ ...result, phase }));
   // A manifest fetched alongside the route probes can still show the previous
@@ -291,6 +370,7 @@ export async function runCli(args, request = fetch) {
     subscriptionPlace === undefined ? [] : verifySubscriptionRoute(subscriptionPlace, request),
     ownerEditorPlace === undefined ? [] : verifyOwnerEditorRoutes(ownerEditorPlace, request),
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
+    webSha === undefined ? [] : verifyWebRelease(webSha, request),
   ])).flat();
   const after = sha === undefined ? [] : await readRelease("après les contrôles");
   return [...before, ...routes, ...after];
