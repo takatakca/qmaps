@@ -147,7 +147,7 @@ describe("independent owner billing journey", () => {
   });
 
   it("offers portal management for an existing subscription without starting another Checkout", async () => {
-    read.mockResolvedValue(Response.json({ placeId: placeA, subscription, billingJourney }));
+    read.mockResolvedValue(Response.json({ placeId: placeA, subscription, billingJourney, canOpenStripePortal: true }));
     post.mockResolvedValueOnce(Response.json({ url: portal, billingJourney }));
     await mount();
     await vi.waitFor(() => expect(button("Gérer l’abonnement dans Stripe")).toBeEnabled());
@@ -161,14 +161,25 @@ describe("independent owner billing journey", () => {
     expect(redirect).toHaveBeenCalledExactlyOnceWith(portal);
   });
 
+  it.each([false, undefined, "true"])("keeps the confirmed plan visible without a confirmed Stripe portal (%s)", async canOpenStripePortal => {
+    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription, billingJourney, canOpenStripePortal }));
+    await mount();
+    await vi.waitFor(() => expect(host).toHaveTextContent("active"));
+    expect(host).toHaveTextContent("pro");
+    expect(button("Gérer l’abonnement dans Stripe")).toBeUndefined();
+    expect(button("Continuer vers Stripe")).toBeUndefined();
+    expect(button("Actualiser le statut")).toBeEnabled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("offers a new Checkout only after the exact owner read confirms that the initial subscription expired", async () => {
-    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription: { ...subscription, status: "incomplete" }, billingJourney }));
+    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription: { ...subscription, status: "incomplete" }, billingJourney, canOpenStripePortal: true }));
     await mount();
     await vi.waitFor(() => expect(button("Gérer l’abonnement dans Stripe")).toBeEnabled());
     expect(button("Continuer vers Stripe")).toBeUndefined();
     expect(post).not.toHaveBeenCalled();
 
-    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription: { ...subscription, status: "incomplete_expired" }, billingJourney }));
+    read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription: { ...subscription, status: "incomplete_expired" }, billingJourney, canOpenStripePortal: true }));
     await click("Actualiser le statut");
     await ready();
     expect(post).not.toHaveBeenCalled();

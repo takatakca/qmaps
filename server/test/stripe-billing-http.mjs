@@ -252,9 +252,10 @@ if (!internal) {
       method: "GET", ...(browser ? { cookie: actor.cookie } : { token: actor.token }),
     });
     assert.match(response.headers.get("cache-control"), /\bprivate, no-store\b/);
-    assert.deepEqual(Object.keys(json).sort(), ["billingJourney", "placeId", "subscription"]);
+    assert.deepEqual(Object.keys(json).sort(), ["billingJourney", "canOpenStripePortal", "placeId", "subscription"]);
     assert.equal(json.placeId, actor.placeId, "Billing projection must be for the exact owned listing");
     assert.equal(json.billingJourney, "qmaps-account-v1");
+    assert.equal(json.canOpenStripePortal, expectedPlan !== null);
     if (expectedPlan === null) assert.equal(json.subscription, null);
     else {
       assert.deepEqual(Object.keys(json.subscription).sort(),
