@@ -1,4 +1,4 @@
-2026-12-10 | ChatGPT — consentement Loi 25 | codex/qmaps-consent-gate | active, tracking optionnel bloqué par défaut | ajouter panneau FR/EN accepter/refuser/personnaliser, retrait via Paramètres > Confidentialité, bloquer business analytics/recommandations/mesure sponsorisée et identifiants optionnels avant consentement, mettre /cookies à jour | CI + tests comportementaux; aucune auth nécessaire bloquée, aucun tracking tiers ajouté, aucun LIVE/paiement
+2026-12-11 | Codex | codex/qmaps-consent-gate → #379 | smoke Chromium rouge puis vert, refus réel et aucun état de suivi optionnel | conserver le parcours invité après refus et l’appliquer à l’ancien build sans panneau | confirmer la CI exacte et le Web servi, sans validation juridique ni suivi de production
 
 2026-12-11 | Codex | codex/qmaps-classic-claim-active-listing | cinq régressions reproduites, 54 tests ciblés et PostgreSQL jetable verts | interdire l’approbation Classic quand la fiche n’est plus active à la relecture, garder le refus possible et ne pas annoncer d’attribution sans reçu | vérifier la CI et les modules servis, sans décision de production
 
