@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-classic-new-review-receipt | faux succès reproduit et 64 tests ciblés verts | confirmer l’enregistrement Classic par reçu exact ou relecture du compte et de la fiche sans rejouer ni annoncer une publication | vérifier la CI et le Web servi sans publier d’avis en production
+
 2026-12-11 | Codex | codex/qmaps-owner-catalogue-column-readiness | double faux signal 200 reproduit, PostgreSQL jetable vert et 022 inchangé | lier la santé API au catalogue propriétaire et au profil réellement lisibles sous droits colonne | contrôler la CI sur le candidat puis distinguer la livraison API du Web
 
 2026-12-11 | Codex | codex/qmaps-admin-photos-read | quatre régressions reproduites et 32 tests ciblés verts | distinguer par onglet les photos Classic chargées, vides et indisponibles, relancer en lecture seule et annuler l’ancienne lecture au changement de compte | vérifier CI et Web servi sans retirer de média en production
