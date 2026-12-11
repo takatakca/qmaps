@@ -14,6 +14,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 const validTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
 const publicFailure = "Impossible de vérifier la file des transferts.";
 const awaitingReceipt = "Le reçu du transfert reste à vérifier. Aucune décision n’est renvoyée.";
+const staleDecision = "La demande ou le propriétaire a changé.";
 
 type Identity = { id: string; placeId: string; currentOwnerId: string; requestedOwnerId: string };
 type Transfer = Identity & { placeName: string; reason: string | null; createdAt: string; approvalAvailable: boolean };
@@ -144,7 +145,10 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
       } catch (failure) {
         if (signal.aborted) return;
         if (isModerationAccessRefusal(failure)) { setPending(null); access.refuse(failure); return; }
-        if (failure instanceof QmapsRequestError && [400, 404, 422].includes(failure.status)) {
+        // The decision API emits this exact conflict when its transaction
+        // rejects the current draft. An ambiguous response still needs a receipt.
+        if (failure instanceof QmapsRequestError && ([400, 404, 422].includes(failure.status) ||
+            (failure.status === 409 && failure.message === staleDecision))) {
           setPending(null);
           setError(failure.message);
           await query.refetch();

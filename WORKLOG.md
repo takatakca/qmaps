@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-owner-transfer-conflict-recovery | blocage reproduit, 2 609 tests Web verts | relire la file après le refus métier exact d’un transfert, sans réarmer une décision incertaine ni rendre l’approbation indisponible possible | vérifier la CI exacte et distinguer le Web servi de l’API en production
+
 2026-12-11 | Codex | codex/qmaps-project-requests-api → #378 | deux régressions PostgreSQL reproduites et corrigées, API-only | canonicaliser les UUID et vérifier le reçu dans la transaction; migration 051 facultative en l’absence du schéma Classic | vérifier la CI exacte, garder le Web Classic et ne pas déclarer les historiques migrés
 
 2026-12-11 | Codex | codex/qmaps-claim-pending-withdrawal | cinq régressions reproduites et 177 tests ciblés verts, puis course de recette fermeture/reçu reproduite et corrigée (50 tests ciblés verts) | relire compte et fiche après le reçu exact afin de permettre le retrait volontaire sans rejouer l’envoi | vérifier la CI et les modules servis séparément de la lecture connectée
