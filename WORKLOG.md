@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-consent-gate → #379 | smoke Chromium rouge puis vert, refus réel et aucun état de suivi optionnel | conserver le parcours invité après refus et l’appliquer à l’ancien build sans panneau | confirmer la CI exacte et le Web servi, sans validation juridique ni suivi de production
+
 2026-12-11 | Codex | codex/qmaps-classic-claim-active-listing | cinq régressions reproduites, 54 tests ciblés et PostgreSQL jetable verts | interdire l’approbation Classic quand la fiche n’est plus active à la relecture, garder le refus possible et ne pas annoncer d’attribution sans reçu | vérifier la CI et les modules servis, sans décision de production
 
 2026-12-10 | ChatGPT — QMAPS business_mail API | codex/qmaps-business-mail-api | active, API-only sans bascule Web | exposer l’Inbox Classic via l’API QMAPS indépendante avec capacité détectée, reçus d’envoi idempotents, isolation client/marchand et garde customer-first; conserver BusinessMailbox.tsx Classic tant que identité/import historique ne sont pas prouvés | CI PostgreSQL/API sur schéma Classic jetable, puis revue; aucun déploiement/SQL LIVE ni paiement
