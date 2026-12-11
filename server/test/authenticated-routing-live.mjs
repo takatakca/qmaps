@@ -188,6 +188,9 @@ try {
       BEGIN
         IF NOT has_function_privilege('authenticated', 'public.qmaps_read_owned_place_subscription(uuid)', 'EXECUTE')
           OR has_function_privilege('anon', 'public.qmaps_read_owned_place_subscription(uuid)', 'EXECUTE')
+          OR has_function_privilege('authenticated', 'qmaps_private.billing_read_subscription(uuid,uuid)', 'EXECUTE')
+          OR has_function_privilege('anon', 'qmaps_private.billing_read_subscription(uuid,uuid)', 'EXECUTE')
+          OR NOT has_function_privilege('qmaps_gateway', 'qmaps_private.billing_read_subscription(uuid,uuid)', 'EXECUTE')
           OR has_any_column_privilege('authenticated', 'public.merchant_subscriptions', 'SELECT') THEN
           RAISE EXCEPTION 'Native billing subscription read has incorrect privileges';
         END IF;
@@ -196,7 +199,7 @@ try {
       INSERT INTO public.merchant_subscriptions (business_id,user_id,plan,status,provider,provider_customer_id,
         provider_subscription_id,current_period_start,current_period_end,cancel_at_period_end) VALUES
       (:'first_place',:'first_owner','pro','active','stripe','cus_fixture_a','sub_fixture_a','2026-11-01T00:00:00Z','2026-12-01T00:00:00Z',true),
-      (:'second_place',:'second_owner','starter','incomplete','stripe','cus_fixture_b','sub_fixture_b',null,null,false),
+      (:'second_place',:'second_owner','starter','incomplete','manual','cus_fixture_b','manual_fixture_b',null,null,false),
       (:'transferred_place',:'second_owner','premium','active','stripe','cus_fixture_b','sub_fixture_old',null,null,false);`);
   await verifyBillingSubscriptionReads({ localApi, owner: created.MERCHANT, otherOwner: otherBillingOwner,
     nonOwner: created.CLIENT, first: place, second: otherPlace, empty: legacyPlace, transferred: transferredPlace });

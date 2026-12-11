@@ -8,8 +8,8 @@ import { ownedListingManageUrl } from "@/lib/ownedRoutes";
 import { OWNED_BILLING_JOURNEY, billingSessionRejected, openStripeBilling, ownedBillingEndpoint, ownedBillingError,
   ownedBillingReturn, verifiedStripeSessionUrl, type OwnedBillingOperation, type OwnedBillingPlan } from "@/lib/ownedBilling";
 
-function BillingControls({ place, viewer, subscription, refresh }: {
-  place: string; viewer: string; subscription: OwnedSubscription | null; refresh: () => void;
+function BillingControls({ place, viewer, subscription, canOpenStripePortal, refresh }: {
+  place: string; viewer: string; subscription: OwnedSubscription | null; canOpenStripePortal: boolean; refresh: () => void;
 }) {
   const [plan, setPlan] = useState<OwnedBillingPlan>("starter");
   const [state, setState] = useState<{ place: string; viewer: string; busy: boolean; error?: string; blocked?: boolean } | null>(null);
@@ -71,7 +71,7 @@ function BillingControls({ place, viewer, subscription, refresh }: {
         </label>
         <Button type="button" disabled={busy} onClick={() => void launch("checkout")}>Continuer vers Stripe</Button>
       </div>}
-      {subscription && <Button type="button" variant="outline" disabled={busy} onClick={() => void launch("portal")}>
+      {subscription && canOpenStripePortal && <Button type="button" variant="outline" disabled={busy} onClick={() => void launch("portal")}>
         Gérer l’abonnement dans Stripe
       </Button>}
     </>}
@@ -87,8 +87,8 @@ export default function OwnedBilling({ place, viewer }: { place: string; viewer:
     {returned && <p role="status">Vous êtes de retour à la facturation de ce commerce.
       {" "}Ce retour ne confirme ni paiement ni modification. Consultez le statut enregistré et actualisez-le au besoin.</p>}
     <OwnedSubscriptionStatus place={place} viewer={viewer}>
-      {(subscription, refresh) => <BillingControls key={`${viewer}:${place}`} place={place} viewer={viewer}
-        subscription={subscription} refresh={refresh} />}
+      {(subscription, refresh, canOpenStripePortal) => <BillingControls key={`${viewer}:${place}`} place={place} viewer={viewer}
+        subscription={subscription} canOpenStripePortal={canOpenStripePortal} refresh={refresh} />}
     </OwnedSubscriptionStatus>
   </div>;
 }

@@ -21,16 +21,18 @@ export async function verifyBillingSubscriptionReads({ localApi, owner, otherOwn
     }
 
     assert.deepEqual(await read(first.id, { member: owner }), {
-      placeId: first.id, billingJourney: "qmaps-account-v1",
+      placeId: first.id, billingJourney: "qmaps-account-v1", canOpenStripePortal: true,
       subscription: { plan: "pro", status: "active", cancelAtPeriodEnd: true,
         currentPeriodStart: "2026-11-01T00:00:00.000Z", currentPeriodEnd: "2026-12-01T00:00:00.000Z" },
     });
     assert.deepEqual(await read(second.id, { member: otherOwner }), {
-      placeId: second.id, billingJourney: "qmaps-account-v1",
+      placeId: second.id, billingJourney: "qmaps-account-v1", canOpenStripePortal: false,
       subscription: { plan: "starter", status: "incomplete", cancelAtPeriodEnd: false,
         currentPeriodStart: null, currentPeriodEnd: null },
     });
-    assert.deepEqual(await read(empty.id, { member: owner }), { placeId: empty.id, subscription: null, billingJourney: "qmaps-account-v1" });
+    assert.deepEqual(await read(empty.id, { member: owner }), {
+      placeId: empty.id, subscription: null, billingJourney: "qmaps-account-v1", canOpenStripePortal: false,
+    });
     assert.deepEqual(await read(transferred.id, { member: owner, status: 409 }), { error: "Facturation à vérifier pour cette fiche" });
     assert.deepEqual(await read(transferred.id, { member: otherOwner, status: 404 }), { error: "Introuvable" });
     assert.deepEqual(await read(second.id, { member: owner, status: 404 }), { error: "Introuvable" });
@@ -40,5 +42,5 @@ export async function verifyBillingSubscriptionReads({ localApi, owner, otherOwn
     assert.deepEqual(await read(first.id, { member: owner, account: otherOwner.user_id, status: 409 }),
       { error: "Session modifiée" });
   }
-  console.log("QMAPS billing subscription: native/browser owner reads, empty state, minimal projection and separate accounts verified.");
+  console.log("QMAPS billing subscription: native/browser owner reads, qualified portal option, empty state and separate accounts verified.");
 }

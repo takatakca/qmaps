@@ -32,6 +32,7 @@ import { storefrontActionUpdate } from "./storefront-action.mjs";
 import { menuDraftContentInput, menuDraftInput } from "./menu-draft.mjs";
 import { encodeOwnerMenuCursor, ownerMenuAvailabilityFields, ownerMenuCursor } from "./owner-menu.mjs";
 import { createStripeBillingRouter, QMAPS_BILLING_JOURNEY } from "./stripe-billing-http.mjs";
+import { createPgStripeBillingStore } from "./stripe-billing-pg.mjs";
 import { decideWaitlist, ownerWaitlist, ownerWaitlistStatus, waitlistCursor, waitlistTransition } from "./waitlist-owner.mjs";
 import {
   account,
@@ -1318,11 +1319,18 @@ async function route(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
-    const result = await scoped(viewer, (db) => db.query(
-      "SELECT * FROM public.qmaps_read_owned_place_subscription($1)", [ownerSubscription[1]],
-    ), { readOnly: true });
-    const row = first(result);
-    if (row.requires_review) throw new ApiError(409, "Facturation à vérifier pour cette fiche");
+    const { row, canOpenStripePortal } = await scoped(viewer, async (db) => {
+      const row = first(await db.query(
+        "SELECT * FROM public.qmaps_read_owned_place_subscription($1)", [ownerSubscription[1]],
+      ));
+      if (row.requires_review) throw new ApiError(409, "Facturation à vérifier pour cette fiche");
+      if (row.plan === null) return { row, canOpenStripePortal: false };
+      // The owner projection and the existing gateway-only Stripe read share
+      // this read-only snapshot. Reset only this transaction's temporary role.
+      await db.query("SET LOCAL ROLE NONE");
+      const canOpenStripePortal = await createPgStripeBillingStore(db).canOpenStripePortal({ userId: viewer }, row.place_id);
+      return { row, canOpenStripePortal };
+    }, { readOnly: true });
     const subscription = row.plan === null ? null : {
       plan: row.plan,
       status: row.status,
@@ -1330,7 +1338,7 @@ async function route(req, res) {
       currentPeriodEnd: row.current_period_end,
       cancelAtPeriodEnd: row.cancel_at_period_end,
     };
-    return reply(res, 200, { placeId: row.place_id, subscription, billingJourney: QMAPS_BILLING_JOURNEY });
+    return reply(res, 200, { placeId: row.place_id, subscription, billingJourney: QMAPS_BILLING_JOURNEY, canOpenStripePortal });
   }
   const profileRoute = new RegExp("^/v1/places/(" + uuid + ")/profile$", "i").exec(path);
   if (profileRoute && (method === "GET" || method === "PUT")) {
