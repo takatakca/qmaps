@@ -1,5 +1,6 @@
 import { handleMessagingRoute, messagingReady } from "./messaging.mjs";
 import { businessMailReady, handleBusinessMailRoute } from "./business-mail.mjs";
+import { handleProjectRequestsRoute, projectRequestsReady } from "./project-requests.mjs";
 import { creationRequestId, createPlaceWithReceipt, readPlaceCreation } from "./place-creation.mjs";
 import {
   directoryCategories, directoryCategoryProjection, directoryDetail, directoryListedStatus, directoryNearby, directoryPreferences,
@@ -537,6 +538,7 @@ async function route(req, res) {
   const id = await userFor(pool, authorization);
   if (await handleMessagingRoute({ req, res, url, path, method, id, pool, body, ApiError, reply, scoped })) return;
   if (await handleBusinessMailRoute({ req, res, url, path, method, id, body, ApiError, reply, scoped })) return;
+  if (await handleProjectRequestsRoute({ req, res, url, path, method, id, body, ApiError, reply, scoped })) return;
   if (ownerMenuDraftEdit && (method === "GET" || method === "PUT")) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
@@ -1210,7 +1212,8 @@ async function route(req, res) {
     const result = await pool.query(
       `SELECT handle, (${ownReviewHistoryReady}) AS own_review_history_available,
         (${messagingReady}) AS messaging_available,
-        (${businessMailReady}) AS business_mail_available
+        (${businessMailReady}) AS business_mail_available,
+        (${projectRequestsReady}) AS project_requests_available
         FROM qmaps_private.accounts WHERE user_id=$1`,
       [id],
     );
@@ -1227,6 +1230,7 @@ async function route(req, res) {
       own_review_history_available: first(result).own_review_history_available,
       messaging_available: first(result).messaging_available,
       business_mail_available: first(result).business_mail_available,
+      project_requests_available: first(result).project_requests_available,
       own_waitlist_cancellation_available: true,
       publisher_block_management_available: true,
     });
