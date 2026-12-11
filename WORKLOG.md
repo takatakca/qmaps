@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-classic-claim-active-listing | cinq régressions reproduites, 54 tests ciblés et PostgreSQL jetable verts | interdire l’approbation Classic quand la fiche n’est plus active à la relecture, garder le refus possible et ne pas annoncer d’attribution sans reçu | vérifier la CI et les modules servis, sans décision de production
+
 2026-12-10 | Codex | codex/qmaps-classic-attributes-receipt | faux succès 204 reproduit, 23 tests ciblés et PostgreSQL jetable verts | conserver la saisie Classic si la fiche, le propriétaire ou les trois listes ne sont pas confirmés; proposer une relecture sans rejouer la sauvegarde | contrôler la CI et le Web servi, sans écriture de production
 
 2026-12-10 | Codex | codex/qmaps-keep-classic-messaging | cinq régressions reproduites, 55 tests ciblés verts | maintenir les routes, la session et les historiques Classic après la fusion #373, sans toucher l’API indépendante ni la migration 049 | vérifier la CI et le Web; réintroduire le client indépendant après un trajet de transition vérifié
