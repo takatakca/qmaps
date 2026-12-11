@@ -9,6 +9,7 @@ export type PrivacyConsent = {
 
 const CONSENT_KEY = "qmaps:privacy-consent:v1";
 export const CONSENT_EVENT = "qmaps:privacy-consent-changed";
+let volatileConsent: PrivacyConsent | null = null;
 
 const valid = (value: unknown): value is PrivacyConsent => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -25,9 +26,13 @@ export function readPrivacyConsent(): PrivacyConsent | null {
     const raw = window.localStorage.getItem(CONSENT_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    return valid(parsed) ? parsed : null;
+    if (valid(parsed)) {
+      volatileConsent = parsed;
+      return parsed;
+    }
+    return volatileConsent;
   } catch {
-    return null;
+    return volatileConsent;
   }
 }
 
@@ -44,6 +49,7 @@ export function savePrivacyConsent(
     marketing: choice.marketing,
     savedAt: new Date().toISOString(),
   };
+  volatileConsent = value;
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(CONSENT_KEY, JSON.stringify(value));
@@ -56,6 +62,7 @@ export function savePrivacyConsent(
 }
 
 export function clearPrivacyConsent(): void {
+  volatileConsent = null;
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(CONSENT_KEY);
