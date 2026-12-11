@@ -85,6 +85,39 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     ${input(cityField)}?.getAttribute('aria-invalid') === 'true' &&
     document.body.innerText.includes('Corrigez la recherche ou la ville')`));
   assert.equal(searchReads.length, 0, "over-length URL must not send a directory read");
+
+  // Exercise the real choice when this build includes the optional consent UI.
+  // Older builds still run the same guest checks without a consent prompt.
+  const privacyRegion = `document.querySelector(${browserValue('[aria-labelledby="privacy-consent-title"]')})`;
+  const privacyState = `(() => {
+    const value = JSON.parse(localStorage.getItem('qmaps:privacy-consent:v1') ?? 'null');
+    return {
+      choice: value ? { version: value.version, analytics: value.analytics, marketing: value.marketing } : null,
+      recommendationId: localStorage.getItem('qmaps:rec:session_id') !== null,
+      impressionDedupe: sessionStorage.getItem('qmaps:sponsored:impressions') !== null,
+    };
+  })()`;
+  const consentExercised = await evaluate(`Boolean(${privacyRegion})`);
+  if (consentExercised) {
+    assert.deepEqual(await evaluate(privacyState),
+      { choice: null, recommendationId: false, impressionDedupe: false }, "No tracking state before the guest chooses");
+    assert.equal(cdp.writes(), 0, "No guest write before choosing optional consent");
+    const reject = await evaluate(`(() => {
+      const control = [...${privacyRegion}.querySelectorAll('button')]
+        .find(node => ['Refuser les optionnels', 'Reject optional'].includes(node.textContent.trim()));
+      if (!control || control.disabled) return null;
+      const rect = control.getBoundingClientRect();
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      return { x, y, reachable: control.contains(document.elementFromPoint(x, y)) };
+    })()`);
+    assert.equal(reject?.reachable, true, "Guest must be able to reject optional measurement");
+    await cdp.call("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, x: reject.x, y: reject.y });
+    await cdp.call("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: reject.x, y: reject.y });
+    await waitFor("consent panel closes after optional refusal", () => evaluate(`!${privacyRegion}`));
+    assert.deepEqual(await evaluate(privacyState),
+      { choice: { version: 1, analytics: false, marketing: false }, recommendationId: false, impressionDedupe: false },
+      "Rejecting optional measurement must persist refusal without tracking state");
+  }
   await type(textField, " café ");
   await type(cityField, "Montreal");
   assert.equal(searchReads.length, 0, "typing the correction must not submit the search");
@@ -198,5 +231,12 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   assert.ok(searchReads.slice(beforeTrade).some(params => params.get("category") === tradeCategory.slug &&
     params.get("city") === tradeCity && !params.get("q")), "Trade click must read the directory for the suggested category and city");
   assert.equal(cdp.writes(), 0, "A guest browser must not attempt a write");
+  if (consentExercised) {
+    assert.equal(await evaluate(`Boolean(${privacyRegion})`), false, "Optional refusal must survive navigation");
+    assert.deepEqual(await evaluate(privacyState),
+      { choice: { version: 1, analytics: false, marketing: false }, recommendationId: false, impressionDedupe: false },
+      "Guest discovery must not create optional tracking state after refusal");
+    console.log("Chromium privacy smoke passed: real optional refusal, no tracking state before or after, guest navigation intact");
+  }
   console.log("Chromium launch smoke passed: invalid search, corrected filters/map, exact public listing and return, canonical QR sharing, private profile and clickable homepage trade suggestion");
 });
