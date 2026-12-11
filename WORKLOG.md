@@ -1,3 +1,5 @@
+2026-12-11 | Codex | codex/qmaps-business-info-ownership | rouge confirmé et 39 tests ciblés verts | distinguer une lecture refusée ou indisponible d’une liste vide confirmée dans Informations de l’entreprise Classic et permettre de relire sans écriture | intégrer puis vérifier le SHA Web servi, sans revendiquer une recette connectée en production
+
 2026-12-11 | Codex | codex/qmaps-served-web-receipt | bascule incomplète reproduite en recette, 49 tests ciblés verts | relire le SHA avant et après l’HTML et les modules Web réellement servis sur les deux domaines | vérifier la CI et utiliser le contrôle public sans session ni écriture
 
 2026-12-11 | Codex | codex/qmaps-owner-transfer-conflict-recovery | blocage reproduit, 2 609 tests Web verts | relire la file après le refus métier exact d’un transfert, sans réarmer une décision incertaine ni rendre l’approbation indisponible possible | vérifier la CI exacte et distinguer le Web servi de l’API en production
