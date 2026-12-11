@@ -1,3 +1,5 @@
+2026-12-10 | ChatGPT — QMAPS business_mail API | codex/qmaps-business-mail-api | active, API-only sans bascule Web | exposer l’Inbox Classic via l’API QMAPS indépendante avec capacité détectée, reçus d’envoi idempotents, isolation client/marchand et garde customer-first; conserver BusinessMailbox.tsx Classic tant que identité/import historique ne sont pas prouvés | CI PostgreSQL/API sur schéma Classic jetable, puis revue; aucun déploiement/SQL LIVE ni paiement
+
 2026-12-10 | Codex | codex/qmaps-classic-attributes-receipt | faux succès 204 reproduit, 23 tests ciblés et PostgreSQL jetable verts | conserver la saisie Classic si la fiche, le propriétaire ou les trois listes ne sont pas confirmés; proposer une relecture sans rejouer la sauvegarde | contrôler la CI et le Web servi, sans écriture de production
 
 2026-12-10 | Codex | codex/qmaps-keep-classic-messaging | cinq régressions reproduites, 55 tests ciblés verts | maintenir les routes, la session et les historiques Classic après la fusion #373, sans toucher l’API indépendante ni la migration 049 | vérifier la CI et le Web; réintroduire le client indépendant après un trajet de transition vérifié
