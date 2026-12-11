@@ -27,7 +27,7 @@ export default function PrivacySettings() {
 
       <section className="space-y-2 border-t border-border px-4 py-5" aria-labelledby="privacy-options">
         <h2 id="privacy-options" className="font-heading text-base font-bold">Autres réglages non disponibles</h2>
-        <p className="text-sm text-muted-foreground">Ces choix ne sont pas présentés comme modifiables tant qu’un contrôle réel n’existe pas.</p>
+        <p className="text-sm text-muted-foreground">Vous ne pouvez pas modifier ces choix depuis cette page. Ils ne sont pas présentés comme modifiables tant qu’un contrôle réel n’existe pas.</p>
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
           <li>La recherche de votre profil et la visibilité de vos favoris</li>
           <li>Le contact par les commerces</li>
