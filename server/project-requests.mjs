@@ -30,7 +30,7 @@ export const projectRequestsReady = [
   "    WHERE has_column_privilege(",
   "      'authenticated',to_regclass('public.project_requests'),required.column_name,'INSERT'",
   "    ) IS DISTINCT FROM true",
-  "  ),"
+  "  ),",
   "  false",
   ")",
 ].join("\n");
