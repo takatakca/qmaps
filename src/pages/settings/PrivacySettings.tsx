@@ -1,6 +1,8 @@
 import { Link } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import BottomNav from "@/components/BottomNav";
+import { Button } from "@/components/ui/button";
+import { clearPrivacyConsent } from "@/lib/privacyConsent";
 
 export default function PrivacySettings() {
   return (
@@ -12,13 +14,23 @@ export default function PrivacySettings() {
         <h1 className="font-heading text-lg font-bold">Paramètres de confidentialité</h1>
       </header>
 
-      <section className="space-y-2 px-4 py-5" aria-labelledby="privacy-options">
-        <h2 id="privacy-options" className="font-heading text-base font-bold">Réglages non disponibles</h2>
-        <p className="text-sm text-muted-foreground">Vous ne pouvez pas modifier ces choix depuis cette page.</p>
+      <section className="space-y-3 px-4 py-5" aria-labelledby="privacy-consent">
+        <h2 id="privacy-consent" className="font-heading text-base font-bold">Consentement optionnel</h2>
+        <p className="text-sm text-muted-foreground">
+          Vous pouvez revoir en tout temps vos choix pour la mesure d’utilisation et les placements sponsorisés.
+          Les fonctions nécessaires de connexion et de sécurité restent actives.
+        </p>
+        <Button type="button" variant="outline" onClick={clearPrivacyConsent}>
+          Modifier mes choix de consentement
+        </Button>
+      </section>
+
+      <section className="space-y-2 border-t border-border px-4 py-5" aria-labelledby="privacy-options">
+        <h2 id="privacy-options" className="font-heading text-base font-bold">Autres réglages non disponibles</h2>
+        <p className="text-sm text-muted-foreground">Ces choix ne sont pas présentés comme modifiables tant qu’un contrôle réel n’existe pas.</p>
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
           <li>La recherche de votre profil et la visibilité de vos favoris</li>
           <li>Le contact par les commerces</li>
-          <li>Le ciblage de publicités hors QMAPS</li>
           <li>Les informations affichées aux commerces</li>
         </ul>
       </section>
