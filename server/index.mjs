@@ -26,7 +26,7 @@ import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
 import { parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
 import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
-import { canonicalSpecialHours } from "./special-hours.mjs";
+import { canonicalSpecialHours, specialHoursBodyLimit } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
 import { storefrontActionUpdate } from "./storefront-action.mjs";
 import { menuDraftContentInput, menuDraftInput } from "./menu-draft.mjs";
@@ -1602,7 +1602,7 @@ async function route(req, res) {
       ), { readOnly: true });
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 32768);
+    const data = await body(req, specialHoursBodyLimit);
     const invalidSpecialHours = () => { throw new ApiError(400, "Heures spéciales invalides"); };
     if (Object.keys(data).some((key) => !["special_hours", "expected"].includes(key)) ||
         !Object.hasOwn(data, "special_hours") || !Object.hasOwn(data, "expected")) invalidSpecialHours();

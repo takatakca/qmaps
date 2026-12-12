@@ -57,7 +57,8 @@ const AdminBusinesses = () => {
   const linkWrites = useRef(new Set<string>());
   const [visibility, setVisibility] = useState<Record<string, "pending" | "unconfirmed">>({});
   const visibilityChecks = useRef(new Set<string>());
-  const [loading, setLoading] = useState(true);
+  const [businessList, setBusinessList] = useState<"loading" | "ready" | "unavailable">("loading");
+  const businessRead = useRef(0);
   const { toast } = useToast();
 
   const loadClaims = useCallback(async () => {
@@ -74,17 +75,26 @@ const AdminBusinesses = () => {
   }, []);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const read = ++businessRead.current;
+    setBusinessList("loading");
     try {
-      const { data } = await supabase.from("businesses").select("id,name,city,is_active,is_claimed,owner_user_id,takatak_client_id,created_at")
+      const { data, error } = await supabase.from("businesses").select("id,name,city,is_active,is_claimed,owner_user_id,takatak_client_id,created_at")
         .order("created_at", { ascending: false }).limit(100);
-      setBusinesses(data || []);
-    } finally {
-      setLoading(false);
+      if (read !== businessRead.current) return;
+      if (error || !Array.isArray(data)) throw new Error("Liste non confirmée");
+      setBusinesses(data);
+      setBusinessList("ready");
+    } catch {
+      if (read === businessRead.current) setBusinessList("unavailable");
     }
   }, []);
 
-  useEffect(() => { void load(); void loadClaims(); }, [load, loadClaims]);
+  useEffect(() => {
+    const readVersion = businessRead;
+    void load();
+    void loadClaims();
+    return () => { readVersion.current++; };
+  }, [load, loadClaims]);
 
   const withClaimAction = async (id: string, action: () => Promise<void>) => {
     if (claimAction.current) return;
@@ -277,8 +287,13 @@ const AdminBusinesses = () => {
         </TabsList>
 
         <TabsContent value="businesses" className="space-y-3 mt-4">
-          {loading ? <p className="text-muted-foreground">Chargement...</p> :
-            businesses.length === 0 ? <Card className="p-8 text-center"><p className="text-muted-foreground">Aucune entreprise.</p></Card> :
+          {businessList === "loading" ? <p role="status" className="text-muted-foreground">Chargement des entreprises…</p> :
+            businessList === "unavailable" ? (
+              <Card className="space-y-2 p-4">
+                <p role="alert">Impossible de lire les entreprises.</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Réessayer la lecture des entreprises</Button>
+              </Card>
+            ) : businesses.length === 0 ? <Card className="p-8 text-center"><p className="text-muted-foreground">Aucune entreprise.</p></Card> :
             businesses.map(b => (
               <Card key={b.id} className="p-4 flex items-center justify-between gap-3 flex-wrap">
                 <div className="min-w-0">

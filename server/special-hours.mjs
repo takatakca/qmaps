@@ -3,6 +3,12 @@
 // entire Québec civil day, and an earlier close means the following day.
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MAX_DATES = 366;
+const MAX_NOTE_LENGTH = 100;
+// The PUT carries both the new calendar and its exact prior snapshot. Each
+// compact date entry fits its key, two periods and separators in 128 bytes
+// plus up to six JSON escape bytes per UTF-16 unit of the note.
+export const specialHoursBodyLimit = 2 * MAX_DATES * (128 + 6 * MAX_NOTE_LENGTH) + 64;
 const record = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 const validDate = (key) => {
   const match = DATE.exec(key);
@@ -23,7 +29,7 @@ const validBlock = (block) => record(block) && Object.keys(block).every(k => ["o
  */
 export function canonicalSpecialHours(raw) {
   if (raw === null) return null;
-  if (!record(raw) || Object.keys(raw).length > 366) return undefined;
+  if (!record(raw) || Object.keys(raw).length > MAX_DATES) return undefined;
   const dates = Object.keys(raw).sort();
   const out = {};
   for (const date of dates) {
@@ -32,7 +38,7 @@ export function canonicalSpecialHours(raw) {
         Object.keys(day).some(k => !["closed", "blocks", "note"].includes(k)) ||
         typeof day.closed !== "boolean" || !Array.isArray(day.blocks) || day.blocks.length > 2) return undefined;
     if (day.note !== undefined && day.note !== null &&
-        (typeof day.note !== "string" || day.note.length > 100 || /\p{Cc}/u.test(day.note))) return undefined;
+        (typeof day.note !== "string" || day.note.length > MAX_NOTE_LENGTH || /\p{Cc}/u.test(day.note))) return undefined;
     if (day.closed && day.blocks.length !== 0) return undefined;
     if (!day.closed && day.blocks.length === 0) return undefined;
     if (!day.blocks.every(validBlock)) return undefined;

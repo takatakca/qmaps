@@ -1,3 +1,5 @@
+2026-12-12 | Codex | codex/qmaps-owner-calendar-admin-read | défauts reproduits, PostgreSQL jetable et 81 tests Web verts | accepter les deux calendriers des heures spéciales, relire une liste Classic indisponible et vérifier le contrat Node avant Checkout Sandbox | contrôler la CI exacte et les fichiers Web servis, puis vérifier l’API et le Sandbox via les voies autorisées
+
 2026-12-12 | Codex | codex/qmaps-node-sandbox-order | ordre incohérent reproduit et vérifié contre les tests HTTP | vérifier la concurrence Checkout avant paiement de test, puis terminer cette session et rapprocher la rediffusion du webhook | confirmer CI et garder la recette fournisseur sur préproduction Sandbox autorisée
 
 2026-12-12 | Codex | codex/qmaps-profile-name-revision | conflit entre onglets reproduit et 62 tests ciblés verts | conserver le nom du profil modifié entre-temps et permettre la relecture du dernier état sans perdre le brouillon | confirmer CI et le module Web servi
