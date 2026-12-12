@@ -1,3 +1,5 @@
+2026-12-12 | Taktak | codex/qmaps-347-reverification | done | deux blocages reproduits puis corrigés après retrait d’un avis, 2 921 tests Web et Chromium verts | confirmer la CI PostgreSQL puis le refus invité de la route owner-reviews après livraison API autorisée
+
 2026-12-12 | Codex | codex/qmaps-verified-claims-and-journeys | faux indicateurs reproduits et corrigés sur PostgreSQL jetable | annoncer séparément la correction et le retrait des actualités selon leurs droits de lecture et d’écriture | confirmer la CI et le SHA de l’API après livraison autorisée
 
 2026-12-12 | Codex | codex/qmaps-verified-claims-and-journeys | limite reproduite dans les deux galeries, 28 tests Web ciblés verts | atteindre les anciennes photos Classic avec un curseur stable et conserver les photos déjà chargées | confirmer le module de modération servi et la CI exacte

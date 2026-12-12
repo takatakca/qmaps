@@ -171,6 +171,35 @@ describe("merchant portal independent reviews", () => {
       url === scoped(base + "/owner-reviews") + "&review=" + review && req.method === "GET")).toBe(true);
   });
 
+  it.each([503, 404])("unlocks other reviews if the selected review disappears during a reply (%i)", async status => {
+    const list = scoped("places/" + first + "/owner-reviews");
+    const older = list + "&after=older";
+    const exact = list + "&review=" + review;
+    const other = { ...row, id: "2155ce85-5e7d-4df4-a0ea-000000000002", body: "Autre avis" };
+    const fetcher = await open(route(first), (url, req) => {
+      if (url === list) return Response.json({ items: [{ ...row, id: "2155ce85-5e7d-4df4-a0ea-000000000003", body: "Avis récent" }], nextAfter: "older" });
+      if (url === older) return page([{ ...row, body: "Avis retiré" }, other]);
+      if (req.method === "PUT") return Response.json({ error: status === 404 ? "Avis introuvable" : "Indisponible" }, { status });
+      if (url === exact) return page([]);
+    });
+    await click(await findRole("button", "Avis plus anciens"));
+    await findText("Avis retiré");
+    const draft = host.querySelectorAll<HTMLTextAreaElement>("textarea[name=reply]")[1];
+    draft.value = "Réponse en cours";
+    await submitReply();
+    await findText(status === 404 ? "Avis introuvable" : "La modification de l’avis n’a pas été confirmée.");
+    expect(byText("Avis retiré")).toBeUndefined();
+    expect(byText("Réponse publiée")).toBeUndefined();
+    expect(byRole("button", "Réessayer la lecture des avis")).toBeUndefined();
+    expect(byText("Autre avis")).toBeInTheDocument();
+    expect(byRole("textbox", "Votre réponse")).toHaveValue("Réponse en cours");
+    expect(byRole("button", "Publier la réponse")).toBeEnabled();
+    await click(byRole("button", "Avis plus récents")!);
+    await findText("Avis récent");
+    expect(fetcher.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+    expect(fetcher.mock.calls.filter(([url]) => url === exact)).toHaveLength(status === 503 ? 1 : 0);
+  });
+
   it.each([
     { status: 409, message: "Session modifiée", account: another },
     { status: 403, message: "Accès refusé", account: owner },

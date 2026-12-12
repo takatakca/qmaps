@@ -155,6 +155,15 @@ function ScopedReviews({
   const actionsDisabled = exactAuthor
     ? busy || scopeBlocked || needsRead || !authored.isSuccess || authored.isFetching
     : navigationLocked || !reviews.isSuccess;
+  async function dropUnavailableReview(id: string, notice: string) {
+    // A background page read started before the removal must not restore its editor.
+    await cache.cancelQueries({ queryKey: reviewQueryKey, exact: true });
+    cache.setQueryData<ReviewPage>(reviewQueryKey, previous => previous && ({
+      ...previous, items: previous.items.filter(row => row.id !== id),
+    }));
+    setPendingReply(null);
+    setMessage(notice);
+  }
   function finishReplyCheck(attempt: ReplyAttempt, matchingSubject: Review[]) {
     if (matchingSubject.length !== 1) {
       setMessage("Impossible de vérifier si votre réponse a été publiée.");
@@ -171,6 +180,12 @@ function ScopedReviews({
       try {
         const receipt = await readOwnerPage({ review: attempt.id }, request.signal);
         if (request.signal.aborted) return;
+        // Only a successful lookup by review ID can establish absence. An
+        // unrelated receipt, failed read or incomplete public page cannot.
+        if (receipt.nextAfter === null && receipt.items.length === 0) {
+          await dropUnavailableReview(attempt.id, unconfirmed);
+          return;
+        }
         const exact = receipt.nextAfter === null && receipt.items.length === 1 && receipt.items[0].id === attempt.id
           ? receipt.items : [];
         if (exact.length) cache.setQueryData<ReviewPage>(reviewQueryKey, previous => previous && ({
@@ -239,7 +254,9 @@ function ScopedReviews({
         ...(exactAuthor ? [authored.refetch({ throwOnError: false })] : []),
       ]);
     } catch (error) {
-      if (portalOwner && error instanceof QmapsRequestError && error.status === 403 && error.message === "Accès refusé") {
+      if (reply && error instanceof QmapsRequestError && error.status === 404 && error.message === "Avis introuvable") {
+        await dropUnavailableReview(reply.id, error.message);
+      } else if (portalOwner && error instanceof QmapsRequestError && error.status === 403 && error.message === "Accès refusé") {
         // An ownership refusal is distinct from the explicit publication-terms requirement.
         setSessionChanged(true);
         setMessage("Vérifiez de nouveau votre accès à ce commerce.");

@@ -23,6 +23,10 @@ const listing = `/business/${place.id}?annuaire=qmaps`;
 const searchReads = [];
 let listingReads = 0;
 const storefront = `/api/v1/browser/places/${place.id}`;
+// The merchant smoke replaces only GET responses on this loopback server.
+// No account, session cookie, login, logout or review submission is needed.
+const reviewReads = new Set();
+let reviewFixture;
 const json = (res, status, value) => {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   res.end(JSON.stringify(value));
@@ -35,6 +39,13 @@ const site = createServer(async (req, res) => {
     if (!["GET", "HEAD"].includes(req.method)) return json(res, 405, { error: "Recette de lecture seulement" });
     const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname;
+    if (reviewFixture && path.startsWith("/api/")) {
+      const route = path + url.search;
+      reviewReads.add(route);
+      const result = reviewFixture.get(route);
+      if (!result) return json(res, 404, { error: "Introuvable" });
+      return json(res, result.status, result.body);
+    }
     if (path === "/api/v1/browser/directory/categories") return json(res, 200, { items: [tradeCategory], next: null });
     if (path === "/api/v1/browser/directory/results") {
       const params = new URLSearchParams(url.search);
@@ -50,7 +61,7 @@ const site = createServer(async (req, res) => {
     if (path === storefront + "/posts" || path === storefront + "/reviews") return json(res, 200, []);
     if (path === "/api/v1/browser/me") return json(res, 401, { error: "Connexion requise" });
     if (path.startsWith("/api/")) return json(res, 404, { error: "Introuvable" });
-    const spa = ["/", "/search", `/business/${place.id}`, "/qr-code", "/profile"].includes(path);
+    const spa = ["/", "/search", `/business/${place.id}`, "/qr-code", "/profile", "/merchant", "/merchant/reviews"].includes(path);
     const candidate = spa ? join(dist, "index.html") : resolve(dist, "." + decodeURIComponent(path));
     if (!candidate.startsWith(dist + sep)) return json(res, 404, { error: "Introuvable" });
     const file = await realpath(candidate);
@@ -239,4 +250,84 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     console.log("Chromium privacy smoke passed: real optional refusal, no tracking state before or after, guest navigation intact");
   }
   console.log("Chromium launch smoke passed: invalid search, corrected filters/map, exact public listing and return, canonical QR sharing, private profile and clickable homepage trade suggestion");
+
+  const me = "/api/v1/browser/me";
+  const owner = { id: "a41eaa8b-a792-48e1-a349-952ba07e7701", handle: "qa-merchant", roles: ["user"] };
+  const account = `?account=${owner.id}`;
+  const catalogue = me + "/places" + account;
+  const portal = "/merchant/reviews";
+  const bookmark = `/merchant?tab=reviews&fiche=${tradePlace.id}`;
+  const selection = portal + "?fiche=" + place.id;
+  const ok = body => ({ status: 200, body });
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    id: "2155ce85-5e7d-4df4-a0ea-" + String(i + 1).padStart(12, "0"),
+    author: "Visiteur de recette", body: `Avis de recette nº ${i + 1}.`, rating: 4, owner_reply: null, mine: false,
+  }));
+  const replyFields = `document.querySelectorAll('textarea[name="reply"]').length`;
+  const checkReads = () => {
+    assert.deepEqual(reviewReads, new Set(reviewFixture.keys()), "Only the expected account and listing reads are allowed");
+    assert.equal(cdp.writes(), 0, "Merchant review navigation must not attempt any write");
+    reviewReads.clear();
+  };
+
+  reviewFixture = new Map([[me, { status: 401, body: { error: "Connexion requise" } }]]);
+  await cdp.call("Page.navigate", { url: origin + bookmark });
+  await waitFor("guest bookmark opens the QMAPS sign-in form without selecting a Classic listing", () => evaluate(`
+    location.pathname + location.search === ${browserValue(portal)} &&
+    document.querySelector("h1")?.textContent.trim() === "Avis de mon commerce" &&
+    Boolean(document.querySelector("#q-handle") && document.querySelector("#q-pass"))`));
+  checkReads();
+
+  // An older independent API omits the capability. Its bounded list stays readable.
+  reviewFixture = new Map([[me, ok(owner)], [catalogue, ok([tradePlace, place])]]);
+  await cdp.call("Page.navigate", { url: origin + bookmark });
+  const pick = `document.querySelector(${browserValue(`a[href="${selection}"]`)})`;
+  await waitFor("the merchant explicitly selects a listing", () => evaluate(`
+    location.pathname + location.search === ${browserValue(portal)} && Boolean(${pick})`));
+  checkReads();
+  reviewFixture.delete(me);
+  reviewFixture.set(storefront + "/reviews" + account, ok(rows.slice(0, 100)));
+  await evaluate(`${pick}.click()`);
+  await waitFor("legacy reviews remain read-only in the merchant portal", () => evaluate(`
+    location.pathname + location.search === ${browserValue(selection)} &&
+    document.querySelector("#merchant-reviews-place")?.textContent === ${browserValue(place.name)} &&
+    document.body.innerText.includes(${browserValue(rows[99].body)}) &&
+    document.body.innerText.includes("La réponse aux avis est indisponible pour le moment.")`));
+  assert.equal(await evaluate(replyFields), 0);
+  assert.equal(await evaluate(`Boolean(document.querySelector('nav[aria-label="Pages d’avis"]'))`), false);
+  checkReads();
+
+  // Reload the same URL with explicit owner capability and traverse the 100-row boundary.
+  const scoped = storefront + "/owner-reviews" + account;
+  reviewFixture = new Map([
+    [me, ok(owner)], [catalogue, ok([{ ...place, owner_review_paging_available: true }])],
+    [me + "/publication-terms" + account, ok({ accepted: true, version: "recette" })],
+    [scoped, ok({ items: rows.slice(0, 100), nextAfter: "page_2" })],
+    [scoped + "&after=page_2", ok({ items: rows.slice(100), nextAfter: null })],
+  ]);
+  await cdp.call("Page.navigate", { url: origin + selection });
+  await waitFor("first scoped review page", () => evaluate(`
+    ${replyFields} === 100 && document.body.innerText.includes(${browserValue(rows[99].body)}) &&
+    !document.body.innerText.includes(${browserValue(rows[100].body)})`));
+  assert.equal(reviewReads.has(scoped + "&after=page_2"), false);
+  await waitFor("older reviews control", () => click("Avis plus anciens"));
+  await waitFor("101st review replaces the first page", () => evaluate(`
+    ${replyFields} === 1 && document.body.innerText.includes(${browserValue(rows[100].body)}) &&
+    !document.body.innerText.includes(${browserValue(rows[99].body)})`));
+  await waitFor("newer reviews control", () => click("Avis plus récents"));
+  await waitFor("return to the first scoped review page", () => evaluate(`
+    ${replyFields} === 100 && document.body.innerText.includes(${browserValue(rows[0].body)}) &&
+    !document.body.innerText.includes(${browserValue(rows[100].body)})`));
+  checkReads();
+
+  // An explicit owner refusal must not be mistaken for a missing capability.
+  reviewFixture.delete(scoped + "&after=page_2");
+  reviewFixture.set(scoped, { status: 404, body: { error: "Avis introuvables" } });
+  await cdp.call("Page.navigate", { url: origin + selection });
+  await waitFor("a private review refusal requires a new access check", () => evaluate(`
+    document.querySelector('[role="alert"]')?.textContent === "Avis introuvables" &&
+    document.body.innerText.includes("Vérifier ma connexion")`));
+  assert.equal(await evaluate(replyFields), 0);
+  checkReads();
+  console.log("Chromium merchant reviews passed: guest bookmark, explicit listing, read-only legacy API, scoped 101st review and no fallback on refusal, without writes");
 });
