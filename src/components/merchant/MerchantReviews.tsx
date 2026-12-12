@@ -1,176 +1,90 @@
-import { useState } from "react";
-import { Star } from "lucide-react";
-import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router-dom";
+import OwnedReviews from "@/components/account/OwnedReviews";
+import { PublicationTerms } from "@/components/account/PublisherModeration";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { supabase } from "@/integrations/supabase/client";
-import { useToast } from "@/hooks/use-toast";
-import StarRating from "@/components/StarRating";
-import type { ReviewWithAuthor } from "@/lib/reviewsWithAuthors";
+import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
+import { exampleListingTitle } from "@/lib/exampleListing";
+import { merchantReviewsUrl, ownedListingManageUrl, ownedMerchantUrl } from "@/lib/ownedRoutes";
 
-interface Props {
-  reviews: ReviewWithAuthor[];
-  onReplySaved?: () => void;
+const placeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export default function MerchantReviews({ viewer, onVerifySession }: { viewer: string; onVerifySession: () => void }) {
+  const [params] = useSearchParams();
+  const requested = params.get("fiche");
+  const invalid = params.getAll("fiche").length > 1 || (requested !== null && !placeId.test(requested));
+  const catalogue = useQuery({
+    queryKey: ["qmaps-owned-places", viewer, "merchant-review-portal", requested],
+    queryFn: async ({ signal }) => {
+      const places = await ownedApi<QmapsPlace[]>("me/places?" + new URLSearchParams({ account: viewer }),
+        "GET", undefined, signal);
+      if (!Array.isArray(places) || places.some(place =>
+        !place || typeof place.id !== "string" || !placeId.test(place.id) || typeof place.name !== "string" || !place.name.trim()) ||
+        new Set(places.map(place => place.id)).size !== places.length) {
+        throw new Error("Impossible de vérifier vos commerces.");
+      }
+      return places.filter(place => !exampleListingTitle(place));
+    },
+    gcTime: 0,
+    refetchOnMount: "always",
+    retry: false,
+    enabled: !invalid,
+  });
+
+  if (invalid) return <div className="space-y-2">
+    <p role="alert">Le lien vers ce commerce est invalide.</p>
+    <Link className="underline" to={merchantReviewsUrl}>Choisir un commerce</Link>
+  </div>;
+  // An old listing cache does not prove the current session still owns the place.
+  if (catalogue.isPending || !catalogue.isFetchedAfterMount)
+    return <p role="status">Vérification de vos commerces…</p>;
+  if (catalogue.isError) {
+    const sessionRefused = catalogue.error instanceof QmapsRequestError &&
+      (catalogue.error.status === 401 || catalogue.error.status === 403 ||
+        (catalogue.error.status === 409 && catalogue.error.message === "Session modifiée"));
+    return <div className="space-y-2">
+      <p role="alert">{sessionRefused ? "Impossible de confirmer cette session QMAPS." : "Impossible de vérifier vos commerces."}</p>
+      {sessionRefused
+        ? <Button type="button" variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
+        : <Button type="button" variant="outline" disabled={catalogue.isFetching}
+          onClick={() => void catalogue.refetch()}>Réessayer</Button>}
+    </div>;
+  }
+  // Even with one result, the merchant chooses a confirmed QMAPS place rather
+  // than implicitly acting on the business last selected in Classic.
+  const selected = requested === null ? undefined : catalogue.data.find(place => place.id === requested);
+  if (requested !== null && !selected) return <div className="space-y-2">
+    <p role="alert">Cette fiche ne fait pas partie des commerces que vous pouvez gérer.</p>
+    <Link className="underline" to={merchantReviewsUrl}>Choisir un commerce</Link>
+  </div>;
+  if (!selected) return <section className="space-y-3">
+    <h2 className="font-heading text-xl font-semibold">Choisir un commerce</h2>
+    {catalogue.data.length === 0 ? <p>Aucun commerce à gérer avec ce compte QMAPS.</p> : (
+      <ul className="space-y-2">
+        {catalogue.data.map(place => <li key={place.id}>
+          <Link className="underline" to={merchantReviewsUrl + "?" + new URLSearchParams({ fiche: place.id })}>
+            {place.name}{place.city ? " — " + place.city : ""}
+          </Link>
+        </li>)}
+      </ul>
+    )}
+    <Link className="inline-block underline" to={ownedMerchantUrl}>Mon commerce sur QMAPS</Link>
+  </section>;
+  return <section className="space-y-4" aria-labelledby="merchant-reviews-place">
+    <h2 id="merchant-reviews-place" className="font-heading text-xl font-semibold">{selected.name}</h2>
+    <nav aria-label="Gestion de ce commerce" className="flex flex-wrap gap-3">
+      <Link className="underline" to={merchantReviewsUrl}>Choisir un autre commerce</Link>
+      <Link className="underline" to={ownedListingManageUrl(selected.id)}>Gérer la fiche</Link>
+    </nav>
+    {selected.owner_review_paging_available === false ? (
+      <p>Les avis sont disponibles seulement pour les fiches publiées.</p>
+    ) : (
+      <>
+        <PublicationTerms key={viewer} userId={viewer} />
+        <OwnedReviews place={selected.id} viewer={viewer} owner
+          ownerPaging={selected.owner_review_paging_available === true}
+          onVerifyOwnerSession={onVerifySession} />
+      </>
+    )}
+  </section>;
 }
-
-const MerchantReviews = ({ reviews, onReplySaved }: Props) => {
-  const { toast } = useToast();
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [replyDraft, setReplyDraft] = useState("");
-  const [savingId, setSavingId] = useState<string | null>(null);
-  const [savedReplies, setSavedReplies] = useState<Record<string, string>>({});
-
-  const saveReply = async (reviewId: string) => {
-    const body = replyDraft.trim().replace(/\s+/g, " ");
-    if (!body || body.length > 2000) {
-      toast({ title: "Réponse invalide", description: "Écrivez une réponse de 1 à 2000 caractères.", variant: "destructive" });
-      return;
-    }
-
-    setSavingId(reviewId);
-    try {
-      const { data, error } = await supabase.functions.invoke("merchant-reply-review", {
-        body: { reviewId, body },
-      });
-      if (error || data?.ok !== true) throw new Error(error?.message || "Enregistrement impossible.");
-      setSavedReplies((current) => ({ ...current, [reviewId]: body }));
-      setEditingId(null);
-      setReplyDraft("");
-      toast({ title: "Réponse publiée" });
-      onReplySaved?.();
-    } catch (error) {
-      toast({
-        title: "Impossible d'enregistrer la réponse",
-        description: error instanceof Error ? error.message : "Réessayez après la configuration du service.",
-        variant: "destructive",
-      });
-    } finally {
-      setSavingId(null);
-    }
-  };
-
-  return (
-    <div className="space-y-5">
-      <h2 className="font-heading text-2xl font-bold text-foreground">Avis</h2>
-
-      <p className="text-sm text-muted-foreground">
-        Consultez les avis disponibles pour votre commerce et répondez-y publiquement.
-      </p>
-
-      {/* Empty state */}
-      {reviews.length === 0 ? (
-        <div className="space-y-6">
-          {/* Illustration placeholder */}
-          <div className="flex justify-center py-6">
-            <div className="w-64 h-40 bg-muted rounded-2xl flex items-center justify-center">
-              <div className="text-center">
-                <div className="flex justify-center gap-1 mb-2">
-                  {[1, 2, 3, 4, 5].map(i => (
-                    <Star key={i} size={24} className={i <= 3 ? "fill-star text-star" : "text-muted-foreground/30"} />
-                  ))}
-                </div>
-                <p className="text-muted-foreground text-sm">Pas encore d'avis</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="text-center">
-            <h3 className="font-heading text-lg font-bold text-foreground">Aucun avis disponible pour le moment</h3>
-            <p className="text-sm text-muted-foreground mt-1">
-              Les avis apparaîtront ici lorsqu'ils seront disponibles pour votre entreprise.
-            </p>
-          </div>
-
-          <div className="bg-card border border-border rounded-xl p-5 space-y-3">
-            <h3 className="font-heading text-lg font-bold text-foreground">
-              Préparer votre fiche QMAPS
-            </h3>
-            <p className="text-sm text-muted-foreground">
-              Vérifiez vos coordonnées, vos horaires et les photos de votre commerce pour aider les visiteurs à le découvrir.
-            </p>
-            <Link
-              to="/merchant/business-info"
-              className="inline-flex items-center text-sm text-primary font-medium hover:underline"
-            >
-              Compléter les informations de mon commerce
-            </Link>
-          </div>
-        </div>
-      ) : (
-        /* Review list */
-        <div className="space-y-3">
-          {reviews.map((review) => (
-            <div key={review.id} className="bg-card rounded-xl border border-border p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-foreground">
-                  {review.profiles?.display_name || "Utilisateur"}
-                </p>
-                <StarRating rating={review.rating} size={12} />
-              </div>
-              {review.body ? (
-                <p className="text-sm text-foreground mt-2">{review.body}</p>
-              ) : (
-                <p className="text-sm text-muted-foreground mt-2">Note attribuée sans commentaire.</p>
-              )}
-              {(savedReplies[review.id] || review.owner_reply) && (
-                <p className="text-sm text-foreground mt-2">
-                  <span className="font-medium">Réponse de l'entreprise. </span>
-                  {savedReplies[review.id] || review.owner_reply}
-                </p>
-              )}
-
-              {editingId === review.id ? (
-                <div className="mt-3 space-y-2">
-                  <Textarea
-                    aria-label={`Réponse au commentaire de ${review.profiles?.display_name || "Utilisateur"}`}
-                    value={replyDraft}
-                    onChange={(e) => setReplyDraft(e.target.value)}
-                    maxLength={2000}
-                    placeholder="Merci pour votre avis..."
-                    rows={3}
-                    disabled={savingId === review.id}
-                  />
-                  <p className="text-xs text-muted-foreground">{replyDraft.length}/2000 caractères</p>
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => void saveReply(review.id)}
-                      disabled={savingId === review.id || !replyDraft.trim()}
-                    >
-                      {savingId === review.id ? "Enregistrement..." : "Publier la réponse"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => { setEditingId(null); setReplyDraft(""); }}
-                      disabled={savingId === review.id}
-                    >
-                      Annuler
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <Button
-                  className="mt-3"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setEditingId(review.id);
-                    setReplyDraft(savedReplies[review.id] || review.owner_reply || "");
-                  }}
-                >
-                  {savedReplies[review.id] || review.owner_reply ? "Modifier votre réponse" : "Répondre à cet avis"}
-                </Button>
-              )}
-              <p className="text-xs text-muted-foreground mt-2">
-                {new Date(review.created_at).toLocaleDateString("fr-CA")}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
-
-export default MerchantReviews;

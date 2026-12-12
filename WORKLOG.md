@@ -1,3 +1,5 @@
+2026-12-12 | Taktak | codex/qmaps-merchant-reviews-independent → PR #347 | PR #347 | réconcilier le raccordement des avis avec main sans retirer les garde-fous existants | CI combinée, publication par la voie existante et preuves LIVE distinctes
+
 2026-12-12 | Codex | codex/qmaps-classic-account-receipt | écrasement reproduit puis corrigé, PostgreSQL jetable et 74 tests Web ciblés verts | ouvrir depuis l’aperçu Classic la galerie de la fiche exacte et préserver les photos ajoutées ailleurs | vérifier la CI et le module Web servi
 
 2026-12-12 | Codex | codex/qmaps-owner-integrity-429 | faux reçu reproduit puis refus vérifié sur PostgreSQL jetable | préserver les coordonnées privées et publiques lorsque le texte ou la révision de contact est mal formé | confirmer la CI puis le SHA de l’API livrée
