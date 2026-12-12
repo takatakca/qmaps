@@ -5,6 +5,20 @@ export const OWNED_BILLING_JOURNEY = "qmaps-account-v1" as const;
 export type OwnedBillingPlan = "starter" | "pro" | "premium";
 export type OwnedBillingOperation = "checkout" | "portal";
 
+const ownedCheckoutPlanKey = (place: string, viewer: string) => `qmaps:owned-checkout-plan:${viewer}:${place}`;
+
+export function saveOwnedCheckoutPlan(place: string, viewer: string, plan: OwnedBillingPlan) {
+  try { sessionStorage.setItem(ownedCheckoutPlanKey(place, viewer), plan); }
+  catch { /* Checkout can still open when browser storage is unavailable. */ }
+}
+
+export function readOwnedCheckoutPlan(place: string, viewer: string): OwnedBillingPlan | null {
+  try {
+    const plan = sessionStorage.getItem(ownedCheckoutPlanKey(place, viewer));
+    return plan === "starter" || plan === "pro" || plan === "premium" ? plan : null;
+  } catch { return null; }
+}
+
 export function ownedBillingEndpoint(place: string, viewer: string, operation: OwnedBillingOperation) {
   return "places/" + encodeURIComponent(place) + "/billing/" + operation + "?" +
     new URLSearchParams({ account: viewer });

@@ -88,8 +88,29 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
     expected: { phone: legacyPhone, website: "ftp://ancien-site-herite" } });
   assert.deepEqual(kept, { id: place.id, phone: legacyPhone, website: "https://exemple-qmaps.ca/menu" });
 
+  // Classic accepted a URL within its input limit before percent-encoding it.
+  // An unchanged copy can exceed the standalone API's current field limit.
+  const urlPrefix = "https://commerce.example.invalid/catalogue?q=";
+  const classicInput = urlPrefix + "河".repeat(2048 - urlPrefix.length);
+  const classicWebsite = new URL(classicInput).href;
+  await seedContact("514 555-0100", classicWebsite);
+  const longContact = await read();
+  assert.deepEqual(longContact, { id: place.id, phone: "514 555-0100", website: classicWebsite });
+  const phoneEdit = { phone: "514 555-0199", website: classicWebsite,
+    expected: { phone: longContact.phone, website: classicWebsite } };
+  assert.ok(Buffer.byteLength(JSON.stringify(phoneEdit)) > 32 * 1024);
+  await save({ ...phoneEdit, expected: { ...phoneEdit.expected, phone: "514 555-0111" } }, 409);
+  assert.deepEqual(await read(), longContact);
+  const withNewPhone = await save(phoneEdit);
+  assert.deepEqual(withNewPhone, { ...longContact, phone: phoneEdit.phone });
+  assert.deepEqual(await read(), withNewPhone);
+  const refreshed = { phone: withNewPhone.phone, website: withNewPhone.website };
+  await save({ ...refreshed, website: classicInput.replace("catalogue", "produits"), expected: refreshed }, 400);
+  await save({ ...refreshed, website: "a".repeat(48 * 1024), expected: refreshed }, 413);
+  assert.deepEqual(await read(), withNewPhone);
+
   // Effacement : champ vide → null, reçu exact.
-  const cleared = await save({ phone: "", website: "", expected: { phone: kept.phone, website: kept.website } });
+  const cleared = await save({ phone: "", website: "", expected: refreshed });
   assert.deepEqual(cleared, { id: place.id, phone: null, website: null });
   assert.deepEqual(await read(), cleared);
   assert.deepEqual(await readCanonicalContact(), cleared);

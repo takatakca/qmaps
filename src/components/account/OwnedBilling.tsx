@@ -6,7 +6,8 @@ import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedListingManageUrl } from "@/lib/ownedRoutes";
 import { OWNED_BILLING_JOURNEY, billingSessionRejected, openStripeBilling, ownedBillingEndpoint, ownedBillingError,
-  ownedBillingReturn, verifiedStripeSessionUrl, type OwnedBillingOperation, type OwnedBillingPlan } from "@/lib/ownedBilling";
+  ownedBillingReturn, readOwnedCheckoutPlan, saveOwnedCheckoutPlan, verifiedStripeSessionUrl,
+  type OwnedBillingOperation, type OwnedBillingPlan } from "@/lib/ownedBilling";
 
 function BillingControls({ place, viewer, subscription, canOpenStripePortal, refresh, plan, setPlan }: {
   place: string; viewer: string; subscription: OwnedSubscription | null; canOpenStripePortal: boolean; refresh: () => void;
@@ -56,6 +57,7 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
       const after = await currentDirectoryAccount(request.signal);
       if (!isCurrent()) return;
       if (after !== viewer) throw new QmapsRequestError(409, "session_changed");
+      if (operation === "checkout") saveOwnedCheckoutPlan(place, viewer, plan);
       openStripeBilling(url);
       handedOff = true;
     } catch (error) {
@@ -95,9 +97,12 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
 export default function OwnedBilling({ place, viewer }: { place: string; viewer: string }) {
   const { pathname, search } = useLocation();
   const returned = ownedBillingReturn(pathname, search, place);
+  const checkoutCanceled = returned === "cancel";
   // The controls remount while the private subscription is rechecked on return.
   const [plan, setPlan] = useState<OwnedBillingPlan>("starter");
-  useLayoutEffect(() => setPlan("starter"), [place, viewer]);
+  useLayoutEffect(() => {
+    setPlan((checkoutCanceled ? readOwnedCheckoutPlan(place, viewer) : null) ?? "starter");
+  }, [place, viewer, checkoutCanceled]);
   return <div className="space-y-3">
     {returned && <p role="status">Vous êtes de retour à la facturation de ce commerce.
       {" "}Ce retour ne confirme ni paiement ni modification. Consultez le statut enregistré et actualisez-le au besoin.</p>}

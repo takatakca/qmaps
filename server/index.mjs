@@ -1415,7 +1415,10 @@ async function route(req, res) {
       ));
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 8192);
+    // Classic could percent-encode a 2,048-unit website after validating its
+    // input length. Each UTF-16 unit can expand to nine bytes. Allow both
+    // copies of that legacy URL in the revision envelope, plus the phone fields.
+    const data = await body(req, 48 * 1024);
     const invalidContact = () => { throw new ApiError(400, "Coordonnées du commerce invalides"); };
     if (Object.keys(data).some((key) => !["phone", "website", "expected"].includes(key)) ||
         !Object.hasOwn(data, "phone") || !Object.hasOwn(data, "website")) invalidContact();

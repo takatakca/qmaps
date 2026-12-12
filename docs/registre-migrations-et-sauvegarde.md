@@ -84,6 +84,9 @@ du conteneur **`qmaps-db` actif**. La ligne
 à cet emplacement. Un écart affiche `registry_pending_or_unknown` et son diff.
 Ce résultat est informatif. Le rapport d’audit exécuté depuis le checkout
 épinglé fournit la liste de référence du candidat.
+Le contrôle des droits de la copie restaurée vérifie aussi les permissions
+accordées colonne par colonne sur les comptes privés pour `anon` et
+`authenticated`.
 
 ## Application du reliquat, puis preuve
 

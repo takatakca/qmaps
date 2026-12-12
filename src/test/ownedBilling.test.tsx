@@ -74,6 +74,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   cache.clear(); host.remove(); redirect.mockReset();
+  sessionStorage.clear();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
 });
@@ -350,6 +351,49 @@ describe("independent owner billing journey", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("active"));
     expect(post).not.toHaveBeenCalled();
     expect(button("Continuer vers Stripe")).toBeUndefined();
+  });
+
+  it("restores the last handed-off plan when the hosted cancel link opens a fresh billing document", async () => {
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "pro"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("Continuer vers Stripe");
+    expect(redirect).toHaveBeenCalledExactlyOnceWith(checkout);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount(ownerA, placeA, ownedListingManageUrl(placeA) + "&facturation=cancel");
+    await ready();
+    expect(host.querySelector("select")).toHaveValue("pro");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(host).toHaveTextContent("Ce retour ne confirme ni paiement ni modification");
+
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1].body).toBe(post.mock.calls[0][1].body);
+    expect(redirect.mock.calls).toEqual([[checkout], [checkout]]);
+  });
+
+  it.each([
+    [ownerB, placeA, "cancel"], [ownerA, placeB, "cancel"], [ownerA, placeA, "success"],
+  ])("keeps the default plan outside the matching cancel return (%s, %s, %s)", async (viewer, place, result) => {
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "premium"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("Continuer vers Stripe");
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount(viewer, place, `${ownedListingManageUrl(place)}&facturation=${result}`);
+    await ready();
+    expect(host.querySelector("select")).toHaveValue("starter");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
   });
 
   it.each([["missing", undefined], ["different", "cs_test_other"]])("refuses a Checkout destination with a %s receipt ID", async (_reason, id) => {
