@@ -24,6 +24,7 @@ const PanelFallback = () => (
 import type { Tables } from "@/integrations/supabase/types";
 import type { MerchantAddress } from "@/components/merchant/info/EditAddressModal";
 import type { MerchantWeeklyHours } from "@/components/merchant/info/EditHoursModal";
+import type { MerchantSummaryDetails } from "@/components/merchant/MerchantEditForm";
 import { useMerchantSubscription } from "@/hooks/useMerchantSubscription";
 import { planLabel } from "@/lib/billing";
 import { Badge } from "@/components/ui/badge";
@@ -141,7 +142,7 @@ const MerchantDashboard = () => {
     setSelectedBiz(owned);
   };
 
-  const applyConfirmedDetails = (details: MerchantAddress | MerchantWeeklyHours) => {
+  const applyConfirmedDetails = (details: MerchantAddress | MerchantWeeklyHours | MerchantSummaryDetails) => {
     const update = (place: Tables<"businesses">) => place.id === details.id && place.owner_user_id === user?.id
       ? { ...place, ...details } : place;
     setBusinesses(current => current.map(update));
@@ -282,8 +283,8 @@ const MerchantDashboard = () => {
             <Suspense fallback={<PanelFallback />}>
               {selectedBiz && tab === "overview" && <MerchantOverview business={selectedBiz} reviews={reviewsForBusinessId === selectedBiz.id ? reviews : []} onRefresh={fetchBusinesses} />}
               {selectedBiz && tab === "performance" && <MerchantPerformance business={selectedBiz} />}
-              {user && selectedBiz && tab === "edit" && <MerchantEditForm
-                key={`${user.id}:${selectedBiz.id}`} business={selectedBiz} onSaved={fetchBusinesses} onDetailsSaved={applyConfirmedDetails}
+              {user && selectedBiz?.owner_user_id === user.id && tab === "edit" && <MerchantEditForm
+                key={`${user.id}:${selectedBiz.id}`} business={selectedBiz} ownerId={user.id} onDetailsSaved={applyConfirmedDetails}
               />}
               {selectedBiz && tab === "reviews" && !reviewsLoading && reviewsForBusinessId === selectedBiz.id && reviewsError && (
                 <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">

@@ -32,7 +32,12 @@ const isNullableRecord = value => value === null || isRecord(value);
 const isProfile = (row, placeId) => row?.id === placeId &&
   typeof row.name === "string" && row.name.trim().length > 0 && isNullableText(row.description);
 const amenityGroups = ["boolean", "single", "multi"];
-const hasAmenityGroups = value => exactFields(value, amenityGroups) && amenityGroups.every(group => isRecord(value[group]));
+const hasAmenityGroups = (value, fields = amenityGroups) =>
+  exactFields(value, fields) && amenityGroups.every(group => isRecord(value[group]));
+const hasAmenityRevision = value => hasAmenityGroups(value) || (
+  hasAmenityGroups(value, [...amenityGroups, "legacyAmenities"]) &&
+  (value.legacyAmenities === null || (Array.isArray(value.legacyAmenities) && value.legacyAmenities.every(isNullableText)))
+);
 const ownerSections = [
   ["profile", ["name", "description"], (row, placeId) => isProfile(row, placeId)],
   ["contact", ["phone", "website"], row => isNullableText(row.phone) && isNullableText(row.website)],
@@ -48,7 +53,7 @@ const ownerSections = [
   ["history", ["founding_year", "business_history"], row =>
     (row.founding_year === null || Number.isInteger(row.founding_year)) && isNullableText(row.business_history)],
   ["amenities", ["attributes", "expected"], row =>
-    hasAmenityGroups(row.expected) && hasAmenityGroups(row.attributes) &&
+    hasAmenityRevision(row.expected) && hasAmenityGroups(row.attributes) &&
     Object.values(row.attributes.boolean).every(value => typeof value === "boolean") &&
     Object.values(row.attributes.single).every(value => typeof value === "string") &&
     Object.values(row.attributes.multi).every(isTextList)],
@@ -148,6 +153,15 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       Array.isArray(me.roles) && me.roles.includes("admin") === (role === "ADMIN"),
       `${origin} — identité ou rôle de recette inattendu (${role}).`);
     return { origin, cookie, id: me.id };
+  }
+
+  async function revokeSession({ origin, cookie }) {
+    await call(origin, "/accounts/logout", 204, { method: "POST", cookie });
+    const response = await call(origin, "/me", 401, { cookie });
+    const noStore = response.headers.get("cache-control")?.split(",")
+      .some(directive => directive.trim().toLowerCase() === "no-store");
+    must(noStore && (await json(response))?.error === "Session expirée",
+      "Refus QMAPS non confirmé après la déconnexion.");
   }
 
   const get = async (session, path, status = 200) =>
@@ -269,11 +283,10 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     }
     completed = true;
   } finally {
-    const cleanup = await Promise.allSettled(opened.map(({ origin, cookie }) =>
-      call(origin, "/accounts/logout", 204, { method: "POST", cookie })));
+    const cleanup = await Promise.allSettled(opened.map(revokeSession));
     const failures = cleanup.filter(result => result.status === "rejected").length;
     if (failures) {
-      const message = `Impossible de fermer ${failures} session(s) de recette.`;
+      const message = `Révocation non confirmée pour ${failures} session(s) de recette.`;
       if (completed) throw new Error(message);
       report(message);
     }
