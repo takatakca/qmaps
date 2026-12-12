@@ -40,3 +40,6 @@ Deux séries terminales : PostgreSQL et merchant/guest réussis, CI générale �
 
 ### Correction CI — ChatGPT, 11 décembre 2026
 Deux séries PostgreSQL et merchant/guest réussies ; CI générale 251 fichiers réussis, un fichier échoué, cinq scénarios Classic utilisaient encore le bouton Complétée retiré. Correction 3ac91cbd7757dd33a33da1637d3c61b8d6b25b31 : transition Refusée pour les tests de reçus, nouveau test absence de finalisation non vérifiée et affichage historique. Résultat correctif non encore certifié. Prochaine étape : contrôler CI du correctif et du HEAD documentaire, vérifier garde serveur Classic. Aucun merge, déploiement, achat, reset, déconnexion ou courriel. NON FINALISÉ LIVE.
+
+### Reprise 19:18 HNE — ChatGPT, 11 décembre 2026
+CI correctif 48901932226 réussie, HEAD 3cfe062 trois workflows réussis 48903368922, 48903369029, 48903368868. Audit garde serveur Classic à suivre, sans fusion ni déploiement.
