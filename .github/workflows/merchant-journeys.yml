@@ -126,6 +126,12 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 \
             -f scripts/testdb/owner-transfer-receipts.sql \
             -f scripts/testdb/business-visibility-receipts.sql
+      - name: Verify Classic closure attestation
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/testdb/classic-closure-attestation.sql
       - name: Exercise Auth, Data API and Storage
         run: node scripts/testdb/supabase-stack.mjs "$QMAPS_CI_STACK_DIR/connection.json"
       - name: Remove this job's disposable stack
