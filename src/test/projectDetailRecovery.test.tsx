@@ -10,7 +10,7 @@ const fixture = vi.hoisted(() => ({
   read: vi.fn(),
   quotes: {
     quotes: [] as ProjectQuote[], loading: false, error: null as string | null,
-    refresh: vi.fn(), sendQuoteMessage: vi.fn(), fetchQuoteMessages: vi.fn(),
+    refresh: vi.fn(), sendQuoteMessage: vi.fn(), readQuoteMessage: vi.fn(), fetchQuoteMessages: vi.fn(),
   },
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "qa-customer" }, loading: false }) }));
@@ -50,6 +50,7 @@ beforeEach(() => {
   fixture.quotes.error = null;
   fixture.quotes.refresh.mockReset();
   fixture.quotes.sendQuoteMessage.mockReset();
+  fixture.quotes.readQuoteMessage.mockReset();
   fixture.quotes.fetchQuoteMessages.mockReset();
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -207,8 +208,10 @@ describe("project quote discussions", () => {
     const reply = "Merci pour ce devis.";
     const pending = new Promise(resolve => { settle = resolve; });
     fixture.quotes.fetchQuoteMessages.mockResolvedValue({ data: [], error: null });
-    fixture.quotes.sendQuoteMessage.mockReturnValueOnce(pending)
-      .mockResolvedValueOnce({ data: { ...message("offer-a", reply), sender_user_id: "qa-customer" }, error: null });
+    fixture.quotes.sendQuoteMessage.mockReturnValueOnce(pending);
+    fixture.quotes.readQuoteMessage.mockImplementation(async (quote: string, id: string) => ({
+      data: [{ ...message(quote, reply), id, sender_user_id: "qa-customer" }], error: null, status: 200,
+    }));
     await mount();
     await text("Entreprise A déneigement");
     await click("Discussion");
@@ -216,13 +219,16 @@ describe("project quote discussions", () => {
     await writeDraft(reply);
     const send = buttons("Envoyer")[0];
     await act(async () => { send.click(); send.click(); });
-    expect(fixture.quotes.sendQuoteMessage.mock.calls).toEqual([["offer-a", reply]]);
-    await act(async () => settle({ data: { ...message("offer-b", reply), sender_user_id: "qa-customer" }, error: null }));
+    expect(fixture.quotes.sendQuoteMessage).toHaveBeenCalledExactlyOnceWith("offer-a", expect.any(String), reply, expect.any(AbortSignal));
+    const id = fixture.quotes.sendQuoteMessage.mock.calls[0][1];
+    await act(async () => settle({ data: [{ ...message("offer-b", reply), id, sender_user_id: "qa-customer" }], error: null, status: 201 }));
     expect(host.querySelector("textarea")).toHaveValue(reply);
     expect(fixture.quotes.fetchQuoteMessages).toHaveBeenCalledTimes(1);
-    await click("Envoyer");
+    expect(buttons("Envoyer")[0]).toBeDisabled();
+    await click("Vérifier l’envoi");
     await vi.waitFor(() => expect(host.querySelector("textarea")).toHaveValue(""));
     expect(fixture.quotes.fetchQuoteMessages.mock.calls.map(([quote]) => quote)).toEqual(["offer-a", "offer-a"]);
-    expect(fixture.quotes.sendQuoteMessage).toHaveBeenCalledTimes(2);
+    expect(fixture.quotes.sendQuoteMessage).toHaveBeenCalledTimes(1);
+    expect(fixture.quotes.readQuoteMessage).toHaveBeenCalledExactlyOnceWith("offer-a", id, expect.any(AbortSignal));
   });
 });

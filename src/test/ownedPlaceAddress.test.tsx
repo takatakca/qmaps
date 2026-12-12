@@ -64,6 +64,27 @@ describe("adresse dans Mon commerce", () => {
     });
   });
 
+  it("enregistre le complément d’unité seul sans avertissement de déplacement", async () => {
+    const saved = { ...base, address: "1 rue A, Ste 200" };
+    api.mockResolvedValueOnce(base).mockResolvedValueOnce(saved);
+    await mount();
+    await act(async () => type("#owned-address-line2", "Ste 200"));
+    expect(host).not.toHaveTextContent("L’ancien repère sera retiré");
+    await submit();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Adresse enregistrée."));
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      address: "1 rue A, Ste 200", city: base.city, region: base.region, postal_code: base.postal_code,
+      expected: { address: base.address, city: base.city, region: base.region, postal_code: base.postal_code },
+    });
+  });
+
+  it("traite un complément non reconnu comme un changement d’adresse", async () => {
+    api.mockResolvedValueOnce(base);
+    await mount();
+    await act(async () => type("#owned-address-line2", "2 rue B"));
+    expect(host).toHaveTextContent("L’ancien repère sera retiré");
+  });
+
   it("avertit que le repère sera retiré lors d’un déplacement réel", async () => {
     api.mockResolvedValueOnce(base);
     await mount();
