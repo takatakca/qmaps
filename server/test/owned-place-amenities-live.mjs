@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 // des commodités (boolean/single/multi) PRÉSERVE qmaps_directory_import et toute
 // autre clé d'attributes hors périmètre, contrairement au défaut Classic.
 // `seedAttributes` injecte un document attributes brut (provenance incluse).
-export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observer, seedAttributes, readAttributes }) {
+export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observer, seedAttributes, seedLegacyAmenities, readAttributes }) {
   const origin = new URL(localApi);
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/amenities`;
@@ -35,8 +35,9 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
   // Lecture propriétaire : commodités vides, projection attendue vide.
   const start = await read();
   assert.equal(start.id, place.id);
-  assert.deepEqual(start.attributes, { boolean: {}, single: {}, multi: {} });
-  assert.deepEqual(start.expected, { boolean: {}, single: {}, multi: {} });
+  const empty = { boolean: {}, single: {}, multi: {} };
+  assert.deepEqual(start.attributes, empty);
+  assert.deepEqual(start.expected, { ...empty, legacyAmenities: [] });
   await request(path, { token: observer.token, status: 404 });
   await request(path, { status: 401 });
 
@@ -83,9 +84,34 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
     "Rejected writes must not change the private metadata or accepted amenities.");
 
   // Tout retirer : commodités vides, provenance toujours là.
-  const cleared = await save({ boolean: {}, single: {}, multi: {} }, sanitizedSave.expected);
-  assert.deepEqual(cleared.attributes, { boolean: {}, single: {}, multi: {} });
+  const cleared = await save(empty, sanitizedSave.expected);
+  assert.deepEqual(cleared.attributes, empty);
   assert.deepEqual(await readAttributes(), { ...privateAttributes, boolean: {}, single: {}, multi: {} },
     "Clearing amenities must preserve all private source metadata.");
-  console.log("Owner amenities section: guarded edit, schema sanitisation, provenance preserved and public projection verified.");
+
+  // A legacy edit can change the only visible amenities without updating JSON.
+  const uneditable = "Commodité historique hors catalogue";
+  await seedLegacyAmenities(["Wheelchair Accessible", uneditable]);
+  const firstLegacy = await read();
+  assert.equal(firstLegacy.attributes.boolean["Wheelchair Accessible"], true);
+  assert.deepEqual(firstLegacy.expected, { ...empty, legacyAmenities: ["Wheelchair Accessible", uneditable] });
+  await seedLegacyAmenities([uneditable, "Has TV"]);
+  await save(empty, firstLegacy.expected, 409);
+  const newLegacy = await read();
+  assert.deepEqual(newLegacy.attributes.boolean, { [uneditable]: true, "Has TV": true });
+  assert.deepEqual(newLegacy.expected.legacyAmenities, [uneditable, "Has TV"]);
+  await save(empty, { ...newLegacy.expected, legacyAmenities: false }, 400);
+
+  const removedLegacy = await save(empty, newLegacy.expected);
+  assert.deepEqual(removedLegacy, { id: place.id, attributes: { ...empty, boolean: { [uneditable]: true } },
+    expected: { ...empty, legacyAmenities: [uneditable] } });
+  assert.deepEqual(await read(), removedLegacy);
+  assert.deepEqual((await request(`/v1/browser/directory/${place.id}`)).amenities, [uneditable]);
+  assert.deepEqual(await readAttributes(), { ...privateAttributes, ...empty });
+
+  // Old clients still accept the structured revision, and their writes retain
+  // labels they cannot edit even without a legacy snapshot in the request.
+  await seedLegacyAmenities(["Has TV", uneditable]);
+  assert.deepEqual(await save(empty, empty), removedLegacy);
+  console.log("Owner amenities section: guarded structured and legacy edits, exact receipts, provenance and public projection verified.");
 }

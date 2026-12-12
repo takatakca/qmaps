@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
-  ALL_GROUPS, BOOLEAN_GROUPS, CHOICE_GROUPS, emptyAttributes, parseAttributes, sanitizeAttributes,
+  ALL_GROUPS, BOOLEAN_GROUPS, CHOICE_GROUPS, emptyAttributes, parseAttributes, sanitizeAttributes, toLegacyAmenities,
   type StructuredAttributes,
 } from "@/lib/businessAttributes";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
@@ -12,11 +12,15 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 // Section « commodités » de la fiche du propriétaire. Édite boolean/single/multi
 // avec les mêmes mécanismes que les autres sections (brouillon, version attendue,
 // conflit 409, reçu exact, relecture après réponse ambiguë, garde de session).
-// La version attendue envoyée est la projection brute lue (comparée en jsonb) ;
-// toute autre clé d'attributes (provenance) est préservée côté serveur.
-type AmenityProjection = { boolean: Record<string, boolean>; single: Record<string, string>; multi: Record<string, string[]> };
+// La version contient la projection brute et le tableau utilisé en repli.
+type AmenityProjection = {
+  boolean: Record<string, boolean>;
+  single: Record<string, string>;
+  multi: Record<string, string[]>;
+  legacyAmenities?: (string | null)[] | null;
+};
 type OwnedAmenities = { id: string; attributes: StructuredAttributes; expected: AmenityProjection };
-const canonical = (a: StructuredAttributes) => JSON.stringify(sanitizeAttributes(a));
+const canonical = (a: StructuredAttributes) => JSON.stringify([...new Set(toLegacyAmenities(sanitizeAttributes(a)))]);
 const cloneAttrs = (a: StructuredAttributes): StructuredAttributes =>
   ({ boolean: { ...a.boolean }, single: { ...a.single }, multi: Object.fromEntries(Object.entries(a.multi).map(([k, v]) => [k, [...v]])) });
 const uncertainReceipt = "Les commodités n’ont pas été entièrement confirmées. Votre saisie est conservée.";
@@ -31,10 +35,12 @@ function verifiedAmenities(value: unknown, place: string): OwnedAmenities | null
   const expectedRaw = (value as { expected?: unknown }).expected;
   if (!attrsRaw || typeof attrsRaw !== "object" || !expectedRaw || typeof expectedRaw !== "object") return null;
   const attributes = parseAttributes({ attributes: attrsRaw });
+  const { boolean = {}, single = {}, multi = {}, legacyAmenities } = expectedRaw as AmenityProjection;
+  if (legacyAmenities !== undefined && legacyAmenities !== null &&
+      (!Array.isArray(legacyAmenities) || !legacyAmenities.every(value => value === null || typeof value === "string"))) return null;
   const expected: AmenityProjection = {
-    boolean: (expectedRaw as AmenityProjection).boolean ?? {},
-    single: (expectedRaw as AmenityProjection).single ?? {},
-    multi: (expectedRaw as AmenityProjection).multi ?? {},
+    boolean: boolean ?? {}, single: single ?? {}, multi: multi ?? {},
+    ...(legacyAmenities === undefined ? {} : { legacyAmenities }),
   };
   return { id: place, attributes, expected };
 }
