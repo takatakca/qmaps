@@ -28,6 +28,9 @@ let failing: string | undefined;
 let nextPageUnavailable: boolean;
 let open: boolean;
 let areas: typeof area[];
+let ownerRows: { id: string; owner_user_id: string }[];
+let quoteRows: { business_id: string; project_request_id: string }[] | undefined;
+let quoteCount: number | null | undefined;
 let requests: (Omit<typeof request, "city" | "region" | "postal_code"> & {
   city: string | null; region: string | null; postal_code: string | null;
 })[];
@@ -42,6 +45,9 @@ beforeEach(() => {
   nextPageUnavailable = false;
   open = true;
   areas = [area];
+  ownerRows = [{ id: area.business_id, owner_user_id: fake.owner.id }];
+  quoteRows = undefined;
+  quoteCount = undefined;
   requests = [request];
   fake.fetch.mockReset().mockImplementation(async (input: string, options: RequestInit) => {
     const url = new URL(input);
@@ -50,13 +56,26 @@ beforeEach(() => {
     if (table === failing) return Response.json({ message: "Service temporairement indisponible" }, { status: 503 });
     if (table === "businesses") {
       expect(url.searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
-      return Response.json([{ id: "commerce-de-recette" }]);
+      expect(url.searchParams.get("select")).toBe("id,owner_user_id");
+      return Response.json(ownerRows);
     }
-    if (table === "merchant_service_areas" || table === "project_quotes") {
+    if (table === "merchant_service_areas") {
       expect(url.searchParams.get("business_id")).toBe("in.(commerce-de-recette)");
-      return Response.json(table === "merchant_service_areas"
-        ? areas
-        : [{ project_request_id: request.id }]);
+      return Response.json(areas);
+    }
+    if (table === "project_quotes") {
+      expect(url.searchParams.get("business_id")).toBe("in.(commerce-de-recette)");
+      expect(url.searchParams.get("select")).toBe("business_id,project_request_id");
+      expect(new Headers(options.headers).get("Prefer")).toContain("count=exact");
+      expect(options.signal).toBeInstanceOf(AbortSignal);
+      const projectScope = url.searchParams.get("project_request_id");
+      expect(projectScope).toMatch(/^in\.\(.+\)$/);
+      const projects = projectScope!.slice(4, -1).split(",");
+      const rows = quoteRows ?? (projects.includes(request.id)
+        ? [{ business_id: area.business_id, project_request_id: request.id }] : []);
+      const count = quoteCount === undefined ? rows.length : quoteCount;
+      if (count === null) return Response.json(rows);
+      return Response.json(rows, { headers: { "Content-Range": rows.length ? `0-${rows.length - 1}/${count}` : `*/${count}` } });
     }
     if (table === "project_requests") {
       expect(url.searchParams.get("user_id")).toBe("neq." + fake.owner.id);
@@ -93,7 +112,7 @@ it.each(["businesses", "merchant_service_areas", "project_quotes", "project_requ
     expect(host).not.toHaveTextContent("Aucune demande pour le moment.");
     expect(host).not.toHaveTextContent(request.title);
     expect(button("Envoyer un devis")).toBeUndefined();
-    if (table !== "project_requests")
+    if (table === "businesses" || table === "merchant_service_areas")
       expect(fake.fetch.mock.calls.some(([input]) => new URL(String(input)).pathname.endsWith("/project_requests"))).toBe(false);
 
     failing = undefined;
@@ -110,6 +129,40 @@ it("affiche l’état vide après une lecture de demandes réussie mais sans ré
   await render();
   await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande pour le moment."));
   expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(fake.fetch.mock.calls.some(([input]) => new URL(String(input)).pathname.endsWith("/project_quotes"))).toBe(false);
+});
+
+it.each([
+  { label: "un total absent", count: null, rows: undefined },
+  { label: "des lignes tronquées", count: 2, rows: undefined },
+  { label: "un commerce tiers", count: 1, rows: [{ business_id: "commerce-tiers", project_request_id: request.id }] },
+  { label: "une demande hors du lot", count: 1, rows: [{ business_id: area.business_id, project_request_id: "autre-demande" }] },
+])("masque les actions si les devis renvoient $label", async ({ count, rows }) => {
+  quoteCount = count;
+  quoteRows = rows;
+  await render();
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger les demandes de projet."));
+  expect(button("Envoyer un devis")).toBeUndefined();
+  expect(button("Devis envoyé")).toBeUndefined();
+});
+
+it("écarte un commerce retourné avec un autre propriétaire avant toute lecture de demandes", async () => {
+  ownerRows = [{ id: area.business_id, owner_user_id: "un-autre-proprietaire" }];
+  await render();
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de charger les demandes de projet."));
+  expect(fake.fetch.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual(["/rest/v1/businesses"]);
+});
+
+it("lit les paires de devis par lot de 50 demandes visibles et exclut les demandes hors zone", async () => {
+  const visible = [request, ...Array.from({ length: 100 }, (_, index) => ({ ...request, id: `demande-locale-${index}` }))];
+  requests = [...visible, { ...request, id: "demande-hors-zone", city: "Laval" }];
+  await render();
+  await vi.waitFor(() => expect(button("Devis envoyé")).toBeDisabled());
+  const groupedProjects = fake.fetch.mock.calls.map(([input]) => new URL(String(input)))
+    .filter(url => url.pathname.endsWith("/project_quotes"))
+    .map(url => url.searchParams.get("project_request_id")!.slice(4, -1).split(","));
+  expect(groupedProjects.map(group => group.length).sort((a, b) => a - b)).toEqual([1, 50, 50]);
+  expect(groupedProjects.flat().sort()).toEqual(visible.map(project => project.id).sort());
 });
 
 it("permet de retrouver une demande locale après 200 demandes hors zone sans écrire", async () => {
