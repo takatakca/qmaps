@@ -123,7 +123,7 @@ describe("historique réel des consultations", () => {
     await waitForText("Aucune consultation à afficher");
     expect(host.querySelector("output")).toBeNull();
     expect(request.mock.calls.map(([path]) => path)).toEqual([
-      prefix + "me", write, prefix + "me", preferencePath + "?account=" + accountA,
+      prefix + "me", write, prefix + "me", preferencePath + "?account=" + accountA, prefix + "me",
     ]);
   });
 
@@ -248,6 +248,7 @@ describe("historique réel des consultations", () => {
     const request = mockFetch(path => {
       if (path === prefix + "me") {
         if (account === accountA) return userResponse(accountA);
+        if (refreshStarted) return userResponse(accountB);
         refreshStarted = true;
         return new Promise(resolve => { finish = resolve; });
       }
@@ -315,6 +316,31 @@ describe("historique réel des consultations", () => {
     await open();
     await waitForText("Impossible de charger vos consultations");
     expect(host).not.toHaveTextContent("Ne doit pas apparaître");
+  });
+
+  it("does not present a late empty history as the replacement account’s history", async () => {
+    let viewer = accountA;
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const request = mockFetch(path => {
+      if (path === prefix + "me") return userResponse(viewer);
+      if (path === preferencePath + "?account=" + accountA) return pending;
+      if (path === preferencePath + "?account=" + accountB) return Response.json([row(2)]);
+      if (path === placePath + place(2)) return detail(place(2), "Consultation du second compte");
+      throw new Error("Unexpected request");
+    });
+    await open();
+    expect(request).toHaveBeenCalledWith(preferencePath + "?account=" + accountA, expect.objectContaining({ method: "GET" }));
+
+    viewer = accountB;
+    await act(async () => finish(Response.json([{ ...row(1), dismissed: true }])));
+    await waitForText("Impossible de charger vos consultations");
+    expect(host).not.toHaveTextContent("Aucune consultation à afficher pour ce compte.");
+    await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer")!.click());
+    await waitForText("Consultation du second compte");
+    expect(request.mock.calls.filter(([path]) => path.startsWith(preferencePath + "?")).map(([path]) => path)).toEqual([
+      preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountB,
+    ]);
   });
 
   it("bounds the number of public lookups and does not load summaries of demo listings", async () => {
