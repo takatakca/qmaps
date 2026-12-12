@@ -33,7 +33,7 @@ beforeEach(() => {
     if (table !== "businesses") throw new Error("Unexpected table " + table);
     return { update: api.update, select: (columns: string) => columns === "id,is_active"
       ? { eq: api.readFilter }
-      : { order: () => ({ limit: async () => ({ data: [business] }) }) } };
+      : { order: () => ({ order: () => ({ limit: async () => ({ data: [business] }) }) }) } };
   });
 });
 afterEach(() => {

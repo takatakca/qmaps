@@ -7,12 +7,13 @@ export async function verifyOwnedPlaceSpecialHours({ localApi, place, owner, obs
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/special-hours`;
   const guarded = `${path}?account=${owner.user_id}`;
-  async function request(endpoint, { token, method = "GET", data, status = 200 } = {}) {
+  async function request(endpoint, { token, method = "GET", data,
+    json = data === undefined ? undefined : JSON.stringify(data), status = 200 } = {}) {
     const response = await fetch(new URL(endpoint, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(10_000),
       headers: { Origin: "https://qmaps.ca", ...(token && { Cookie: `__Host-qmaps_session=${token}` }),
-        ...(data !== undefined && { "Content-Type": "application/json" }) },
-      body: data === undefined ? undefined : JSON.stringify(data),
+        ...(json !== undefined && { "Content-Type": "application/json" }) },
+      body: json,
     });
     assert.equal(response.status, status, `${method} special hours ${endpoint}`);
     return status === 204 ? null : response.json();
@@ -64,5 +65,33 @@ export async function verifyOwnedPlaceSpecialHours({ localApi, place, owner, obs
   const cleared = await save(null, first.special_hours);
   assert.equal(cleared.special_hours, null);
   assert.equal((await read()).special_hours, null);
+
+  const dateAt = (index) => new Date(Date.UTC(2027, 0, index + 1)).toISOString().slice(0, 10);
+  const note = "Changement d’horaire prévu pendant la saison. ".repeat(2).trim();
+  const season = Object.fromEntries(Array.from({ length: 96 }, (_, i) => [dateAt(i), open("09:00", "17:00", note)]));
+  const seasonReceipt = await save(season, null);
+  assert.deepEqual(seasonReceipt.special_hours, season);
+  const adjusted = { ...season, [dateAt(0)]: open("10:00", "17:00", note) };
+  const exact = await save(adjusted, seasonReceipt.special_hours);
+  assert.deepEqual(exact.special_hours, adjusted);
+  await save(season, seasonReceipt.special_hours, 409);
+  assert.deepEqual((await read()).special_hours, adjusted);
+
+  const twoPeriods = { closed: false, blocks: [{ open: "09:00", close: "12:00" }, { open: "13:00", close: "17:00" }],
+    note: "é".repeat(100) };
+  const complete = Object.fromEntries(Array.from({ length: 366 }, (_, i) => [dateAt(i), twoPeriods]));
+  const completeReceipt = await save(complete, adjusted);
+  assert.deepEqual(completeReceipt.special_hours, complete);
+  const lastDay = { ...twoPeriods, blocks: [{ open: "10:00", close: "12:00" }, twoPeriods.blocks[1]] };
+  const updated = { ...complete, [dateAt(365)]: lastDay };
+  const escaped = JSON.stringify({ special_hours: updated, expected: completeReceipt.special_hours }).replaceAll("é", "\\u00e9");
+  const largeReceipt = await request(guarded, { ...auth, method: "PUT", json: escaped });
+  assert.deepEqual(largeReceipt.special_hours, updated);
+  assert.deepEqual((await read()).special_hours, updated);
+  await save({ ...updated, [dateAt(366)]: closed }, updated, 400);
+  await request(guarded, { ...auth, method: "PUT", json: escaped + " ".repeat(64 * 1024), status: 413 });
+  assert.deepEqual((await read()).special_hours, updated);
+  assert.equal((await save(null, updated)).special_hours, null);
+  console.log(`Owner special hours body: 366 dates verified with ${Buffer.byteLength(escaped)} escaped bytes, stale 409 and oversized 413.`);
   console.log("Owner special hours: date exceptions, closed day, two periods, overnight, version and isolation verified.");
 }

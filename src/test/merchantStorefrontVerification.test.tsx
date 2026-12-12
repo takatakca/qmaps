@@ -24,6 +24,7 @@ const listing = {
   id: "commerce-de-recette", name: "Café de recette", city: "Montréal", address: "12 rue de recette",
   owner_user_id: fake.owner.id, avg_rating: 0, reviews_count: 0, is_active: true, is_open: true,
   photos: [], amenities: [], is_claimed: false, image_url: "https://photos.invalid/couverture-initiale.jpg",
+  updated_at: "2026-12-12T08:00:00.123456+00:00",
 };
 const newCoverPath = "https://test.invalid/storage/v1/object/public/photos/business-covers/";
 const logoUrl = "https://photos.invalid/logo-commerce.png";
@@ -43,7 +44,7 @@ beforeEach(() => {
   claimed = false;
   fake.owner = { id: listing.owner_user_id };
   readBusinesses = () => Response.json([{ ...listing, is_claimed: claimed }]);
-  readLogo = () => Response.json({ logo_url: logoUrl, profile_highlights: [] });
+  readLogo = () => Response.json({ id: listing.id, logo_url: logoUrl, profile_highlights: [] });
   coverReply = image => Response.json({ ...listing, image_url: image });
   specialtiesReply = () => { throw new Error("Écriture de description inattendue"); };
   specialHoursReply = () => { throw new Error("Écriture d’heures inattendue"); };
@@ -66,7 +67,7 @@ beforeEach(() => {
     expect(options.method).toBe("GET");
     if (url.pathname === "/rest/v1/businesses") {
       expect(url.searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
-      if (url.searchParams.get("select") === "logo_url,profile_highlights") return readLogo(url.searchParams.get("id") ?? "");
+      if (url.searchParams.get("select") === "id,logo_url,profile_highlights") return readLogo(url.searchParams.get("id") ?? "");
       return readBusinesses(fake.owner.id);
     }
     return Response.json([]);
@@ -262,7 +263,7 @@ it("ouvre le véritable éditeur de logo sur la fiche affichée dans la Vitrine"
   readBusinesses = () => Response.json([{ ...listing, id: "autre-commerce" }, listing]);
   readLogo = id => {
     expect(id).toBe(`eq.${listing.id}`);
-    return Response.json({ logo_url: logoUrl, profile_highlights: [] });
+    return Response.json({ id: listing.id, logo_url: logoUrl, profile_highlights: [] });
   };
   await clickStorefrontLogo();
   expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/highlights$/);
@@ -276,7 +277,7 @@ it("n’ouvre aucun formulaire de logo pour une autre fiche si la fiche ciblée 
   await clickStorefrontLogo();
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Cette fiche n’est plus disponible."));
   expect(host.querySelector('input[type="url"]')).toBeNull();
-  expect(fake.fetch.mock.calls.some(([input]) => new URL(String(input)).searchParams.get("select") === "logo_url,profile_highlights")).toBe(false);
+  expect(fake.fetch.mock.calls.some(([input]) => new URL(String(input)).searchParams.get("select") === "id,logo_url,profile_highlights")).toBe(false);
 });
 
 function storefrontHighlights() {
@@ -295,7 +296,7 @@ it("affiche les points forts enregistrés et ouvre leur éditeur pour la même f
   readBusinesses = () => Response.json([{ ...listing, id: "autre-commerce" }, listing]);
   readLogo = id => {
     expect(id).toBe(`eq.${listing.id}`);
-    return Response.json({ logo_url: logoUrl, profile_highlights: ["eco", "gift"] });
+    return Response.json({ id: listing.id, logo_url: logoUrl, profile_highlights: ["eco", "gift"] });
   };
   await clickButton("Modifier les points forts");
   expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/highlights$/);

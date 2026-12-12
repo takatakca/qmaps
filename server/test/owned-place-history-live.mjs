@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Owner-only founding year and business story; the pair is one guarded revision.
-export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer }) {
+export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer, seedLegacyHistory }) {
   const origin = new URL(localApi);
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/history`;
@@ -67,6 +67,24 @@ export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer
   assert.equal(clearedCanonical.id, place.id);
   assert.equal(clearedCanonical.founding_year, null);
   assert.equal(clearedCanonical.business_history, null);
+
+  const inheritedStory = "Récit hérité\u0001 de recette";
+  seedLegacyHistory();
+  const legacy = await read();
+  assert.deepEqual(legacy, { id: place.id, founding_year: 9999, business_history: inheritedStory });
+  const correctedYear = await save(1985, inheritedStory, legacy);
+  assert.deepEqual(correctedYear, { ...legacy, founding_year: 1985 });
+  await save(1985, inheritedStory + " modifié", correctedYear, 400);
+  await save(1985, "Version périmée", legacy, 409);
+  assert.deepEqual(await read(), correctedYear);
+
+  seedLegacyHistory();
+  const correctedStory = await save(9999, "Récit corrigé", await read());
+  assert.deepEqual(correctedStory, { ...legacy, business_history: "Récit corrigé" });
+  await save(9998, correctedStory.business_history, correctedStory, 400);
+  assert.deepEqual(await read(), correctedStory);
+  assert.deepEqual(await save(null, null, correctedStory), cleared);
+  console.log("Owner business history legacy revision: corrections preserve unchanged stored fields; stale 409 and new invalid values 400.");
   console.log("Canonical public place history reflects an owner save and clear on the disposable API.");
   console.log("Owner business history: year/story pair, public projection, conflicts, isolation and validation verified.");
 }

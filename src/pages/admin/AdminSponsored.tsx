@@ -124,15 +124,15 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
       status: SponsoredStatus;
       reviewed_at: string;
       reviewed_by: string | null;
-      admin_note?: string;
+      admin_note?: string | null;
     } = {
       status,
       reviewed_at: new Date().toISOString(),
       reviewed_by: reviewer,
     };
     if (status === "rejected") patch.admin_note = rejectionNote;
-    else if (draftNote) patch.admin_note = draftNote;
-    const expectedNote = patch.admin_note ?? row.admin_note ?? null;
+    else if (draftNote !== undefined) patch.admin_note = draftNote.trim() ? draftNote : null;
+    const expectedNote = patch.admin_note === undefined ? row.admin_note ?? null : patch.admin_note;
     deciding.current = true;
     setWorking(row.id);
     try {
@@ -160,7 +160,16 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
       if (active.current) setWorking(null);
     }
     if (!active.current) return;
-    toast({ title: `Campagne ${SPONSORED_STATUS_LABELS[status].toLowerCase()}` });
+    if (draftNote !== undefined) {
+      setNotes(current => {
+        if (current[id] !== draftNote) return current;
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
+    }
+    const title = `Campagne ${SPONSORED_STATUS_LABELS[status].toLowerCase()}`;
+    toast(patch.admin_note === null && row.admin_note !== null ? { title, description: "Note administrative effacée." } : { title });
     setAttempt(value => value + 1);
   };
 
@@ -248,9 +257,10 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
                   placeholder="Note admin (optionnel)"
                   disabled={working === r.id}
                   value={notes[r.id] ?? r.admin_note ?? ""}
-                  onChange={(e) =>
-                    setNotes({ ...notes, [r.id]: e.target.value })
-                  }
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setNotes(current => ({ ...current, [r.id]: value }));
+                  }}
                   rows={2}
                 />
 

@@ -5,6 +5,20 @@ export const OWNED_BILLING_JOURNEY = "qmaps-account-v1" as const;
 export type OwnedBillingPlan = "starter" | "pro" | "premium";
 export type OwnedBillingOperation = "checkout" | "portal";
 
+const ownedCheckoutPlanKey = (place: string, viewer: string) => `qmaps:owned-checkout-plan:${viewer}:${place}`;
+
+export function saveOwnedCheckoutPlan(place: string, viewer: string, plan: OwnedBillingPlan) {
+  try { sessionStorage.setItem(ownedCheckoutPlanKey(place, viewer), plan); }
+  catch { /* Checkout can still open when browser storage is unavailable. */ }
+}
+
+export function readOwnedCheckoutPlan(place: string, viewer: string): OwnedBillingPlan | null {
+  try {
+    const plan = sessionStorage.getItem(ownedCheckoutPlanKey(place, viewer));
+    return plan === "starter" || plan === "pro" || plan === "premium" ? plan : null;
+  } catch { return null; }
+}
+
 export function ownedBillingEndpoint(place: string, viewer: string, operation: OwnedBillingOperation) {
   return "places/" + encodeURIComponent(place) + "/billing/" + operation + "?" +
     new URLSearchParams({ account: viewer });
@@ -26,9 +40,12 @@ export function verifiedStripeSessionUrl(receipt: unknown, operation: OwnedBilli
     throw new Error("Session de facturation non confirmée.");
   const url = new URL(receipt.url);
   const expectedHost = operation === "checkout" ? "checkout.stripe.com" : "billing.stripe.com";
-  const expectedPath = operation === "checkout" ? /^\/(?:c\/)?pay\/[^/]+/ : /^\/p\/session\/[^/]+/;
+  const confirmedPath = operation === "checkout"
+    ? "id" in receipt && typeof receipt.id === "string" &&
+      /^\/(?:c\/)?pay\/(cs_[A-Za-z0-9_]+)\/?$/.exec(url.pathname)?.[1] === receipt.id
+    : /^\/p\/session\/[^/]+/.test(url.pathname);
   if (url.protocol !== "https:" || url.hostname !== expectedHost || url.username || url.password || url.port ||
-      !expectedPath.test(url.pathname)) throw new Error("Destination de facturation non confirmée.");
+      !confirmedPath) throw new Error("Destination de facturation non confirmée.");
   return url.href;
 }
 
@@ -53,7 +70,7 @@ export function ownedBillingError(error: unknown) {
       billing_owner_mismatch: "La facturation de cette fiche doit être vérifiée par l’assistance QMAPS.",
       subscription_unverified: "Impossible de confirmer l’abonnement existant. Actualisez le statut avant de continuer.",
       checkout_pending: "Une tentative de paiement doit être vérifiée. Consultez le statut puis contactez l’assistance QMAPS si son résultat reste inconnu.",
-      checkout_in_progress: "Une tentative est déjà ouverte pour cette fiche. Reprenez le même forfait ou attendez son expiration.",
+      checkout_in_progress: "Une tentative est en cours pour cette fiche. Reprenez le même forfait sur la même adresse ou attendez son expiration.",
       no_customer: "Aucun compte Stripe ne peut être géré pour cette fiche.",
       return_origin_not_allowed: "Cette adresse n’est pas autorisée pour la facturation QMAPS.",
     };

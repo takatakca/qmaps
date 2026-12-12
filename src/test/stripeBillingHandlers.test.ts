@@ -1202,8 +1202,11 @@ describe("Stripe webhook acknowledgement", () => {
   });
 
   it("keeps the current plan when an earlier Checkout is received after an update", async () => {
-    const { deliver, retrieve, rpc } = webhookFixture();
-    const updated = await deliver("customer.subscription.updated", subscription(), "evt_newer_plan");
+    const { deliver, lookup, retrieve, rpc } = webhookFixture();
+    const previous = { ...subscription(), metadata: { ...subscription().metadata, plan: "starter" } };
+    const current = { ...previous, items: { has_more: false, data: [{ price: { id: "price_test_pro" } }] } };
+    retrieve.mockResolvedValue(current);
+    const updated = await deliver("customer.subscription.updated", current, "evt_newer_plan");
     expect(updated.status).toBe(200);
 
     const earlierSession = { ...checkoutSession, metadata: { ...checkoutSession.metadata, plan: "starter" } };
@@ -1212,6 +1215,10 @@ describe("Stripe webhook acknowledgement", () => {
     expect(earlier.status).toBe(200);
     expect(retrieve.mock.calls).toEqual([["sub_mock"], ["sub_mock"]]);
     expect(rpc.mock.calls.map(([, { p_subscription }]) => p_subscription.plan)).toEqual(["pro", "pro"]);
+    expect(rpc).toHaveBeenNthCalledWith(1, "qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_event_id: "evt_newer_plan",
+      p_metadata: { raw_type: "customer.subscription.updated", plan: "pro" },
+    }));
     // The receipt describes what this Checkout asked for, not the current entitlement.
     expect(rpc).toHaveBeenLastCalledWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
       p_event_id: "evt_earlier_checkout",
@@ -1219,6 +1226,28 @@ describe("Stripe webhook acknowledgement", () => {
       p_user_id: userId,
       p_metadata: { raw_type: "checkout.session.completed", plan: "starter" },
       p_subscription: expect.objectContaining({ plan: "pro", status: "active", provider_subscription_id: "sub_mock" }),
+    }));
+
+    lookup.mockResolvedValueOnce({ data: { id: "saved-earlier-checkout" }, error: null });
+    const replay = await deliver("checkout.session.completed", earlierSession, "evt_earlier_checkout");
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ received: true, duplicate: true });
+    expect(retrieve).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["historical price", { has_more: false, data: [{ price: { id: "price_retired" } }] }, {}],
+    ["partial item list", { has_more: true, data: [{ price: { id: "price_test_starter" } }] }, {}],
+    ["multiple items", { has_more: false, data: [{ price: { id: "price_test_starter" } }, { price: { id: "price_retired" } }] }, {}],
+    ["price shared by two plans", { has_more: false, data: [{ price: { id: "price_test_starter" } }] }, { STRIPE_PREMIUM_PRICE_ID: "price_test_starter" }],
+  ] as const)("keeps the subscription's plan metadata when Stripe reports %s", async (_reason, items, overrides) => {
+    const { deliver, retrieve, rpc } = webhookFixture(undefined, false, overrides);
+    retrieve.mockResolvedValueOnce({ ...subscription(), items });
+
+    expect((await deliver()).status).toBe(200);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("qmaps_apply_stripe_billing_event", expect.objectContaining({
+      p_subscription: expect.objectContaining({ plan: "pro" }),
     }));
   });
 
@@ -1229,7 +1258,7 @@ describe("Stripe webhook acknowledgement", () => {
     ["plan metadata", { ...subscription(), metadata: { ...subscription().metadata, plan: "" } }],
   ])("does not acknowledge Checkout as recorded when the current %s cannot be verified", async (_reason, result) => {
     const { deliver, retrieve, rpc } = webhookFixture();
-    retrieve.mockResolvedValueOnce(result);
+    retrieve.mockResolvedValueOnce({ ...result, items: { has_more: false, data: [{ price: { id: "price_test_pro" } }] } });
 
     const response = await deliver("checkout.session.completed", checkoutSession);
 

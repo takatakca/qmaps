@@ -22,6 +22,11 @@ interface TransferRow {
   business?: { name: string; city: string | null } | null;
 }
 
+type TransferCursor = Pick<TransferRow, "id" | "created_at">;
+const PAGE_SIZE = 100;
+const TRANSFER_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const TRANSFER_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+
 type TransferDecision = "approved" | "rejected";
 type TransferAttempt = Pick<TransferRow, "id" | "business_id"> & { decision: TransferDecision; note: string | null };
 const confirmedTitle = (decision: TransferDecision) => decision === "approved" ? "Transfert approuvé" : "Transfert rejeté";
@@ -31,6 +36,9 @@ function OwnerTransferQueue({ userId }: { userId: string }) {
   const [rows, setRows] = useState<TransferRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<OwnerTransferStatus | "all">("pending");
+  const [pages, setPages] = useState<TransferCursor[]>([]);
+  const [next, setNext] = useState<TransferCursor | null>(null);
+  const after = pages.at(-1);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [working, setWorking] = useState<string | null>(null);
   const [unresolved, setUnresolved] = useState<Record<string, TransferAttempt>>({});
@@ -42,23 +50,35 @@ function OwnerTransferQueue({ userId }: { userId: string }) {
 
   const [readFailed, setReadFailed] = useState(false);
   const readTicket = useRef(0);
+  const reading = useRef(false);
   const writing = useRef(false);
   const invalidateReads = useCallback(() => { readTicket.current++; }, []);
 
   const load = useCallback(async () => {
     if (!current.current) return;
     const ticket = ++readTicket.current;
+    reading.current = true;
     setLoading(true);
     setReadFailed(false);
+    setNext(null);
     try {
       let query = supabase.from("business_owner_transfer_requests")
         .select("id,business_id,claim_request_id,current_owner_user_id,requested_owner_user_id,status,reason,admin_note,created_at")
-        .order("created_at", { ascending: false }).limit(100);
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE + 1);
+      if (after) {
+        const { created_at: time, id } = after;
+        query = query.or(`created_at.lt.${time},and(created_at.eq.${time},id.lt.${id})`);
+      }
       if (filter !== "all") query = query.eq("status", filter);
       const { data, error } = await query;
-      if (error || !data) throw new Error("Transfer list unavailable");
+      if (error || !Array.isArray(data)) throw new Error("Transfer list unavailable");
       if (readTicket.current !== ticket) return;
-      const transfers = data as TransferRow[];
+      const transfers = data.slice(0, PAGE_SIZE) as TransferRow[];
+      const last = data.length > PAGE_SIZE ? transfers.at(-1) : undefined;
+      if (last && (!TRANSFER_ID.test(last.id) || !TRANSFER_TIME.test(last.created_at) ||
+          !Number.isFinite(Date.parse(last.created_at)) || last.id === after?.id)) {
+        throw new Error("Transfer cursor unavailable");
+      }
       const ids = [...new Set(transfers.map(row => row.business_id))];
       // The transfer table has no PostgREST relationship to businesses.
       const { data: businesses, error: businessError } = ids.length
@@ -69,18 +89,40 @@ function OwnerTransferQueue({ userId }: { userId: string }) {
       for (const row of businesses) byId.set(row.id, { name: row.name, city: row.city });
       if (readTicket.current === ticket) {
         setRows(transfers.map(row => ({ ...row, business: byId.get(row.business_id) ?? null })));
+        setNext(last ? { id: last.id, created_at: last.created_at } : null);
       }
     } catch {
       if (readTicket.current === ticket) setReadFailed(true);
     } finally {
-      if (readTicket.current === ticket) setLoading(false);
+      if (readTicket.current === ticket) {
+        reading.current = false;
+        setLoading(false);
+      }
     }
-  }, [filter]);
+  }, [after, filter]);
 
   useEffect(() => {
     void load();
     return invalidateReads;
   }, [load, invalidateReads]);
+
+  function changeFilter(value: typeof filter) {
+    if (writing.current || value === filter) return;
+    invalidateReads();
+    reading.current = true;
+    setLoading(true);
+    setNext(null);
+    setPages([]);
+    setFilter(value);
+  }
+
+  function movePage(cursors: TransferCursor[]) {
+    if (writing.current || reading.current) return;
+    invalidateReads();
+    reading.current = true;
+    setLoading(true);
+    setPages(cursors);
+  }
 
   async function recoverDecision(attempt: TransferAttempt) {
     if (!current.current) return;
@@ -115,7 +157,7 @@ function OwnerTransferQueue({ userId }: { userId: string }) {
   }
 
   const decide = async (row: TransferRow, decision: TransferDecision) => {
-    if (writing.current || unresolved[row.id] || !confirm(decision === "approved" ? "Approuver le transfert?" : "Rejeter le transfert?")) return;
+    if (writing.current || reading.current || unresolved[row.id] || !confirm(decision === "approved" ? "Approuver le transfert?" : "Rejeter le transfert?")) return;
     writing.current = true;
     setWorking(row.id);
     const adminNote = (notes[row.id] ?? row.admin_note ?? "").trim() || null;
@@ -159,7 +201,7 @@ function OwnerTransferQueue({ userId }: { userId: string }) {
           <button
             key={f}
             disabled={working !== null}
-            onClick={() => setFilter(f)}
+            onClick={() => changeFilter(f)}
             className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
               filter === f ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground"
             }`}
@@ -177,7 +219,7 @@ function OwnerTransferQueue({ userId }: { userId: string }) {
           <Button type="button" variant="outline" onClick={() => void load()}>Réessayer</Button>
         </div>
       ) : rows.length === 0 ? (
-        <p className="text-muted-foreground">Aucune demande.</p>
+        <p className="text-muted-foreground">{after ? "Aucune demande sur cette page." : "Aucune demande."}</p>
       ) : (
         <div className="space-y-3">
           {rows.map((row) => (
@@ -227,6 +269,15 @@ function OwnerTransferQueue({ userId }: { userId: string }) {
             </Card>
           ))}
         </div>
+      )}
+      {(pages.length > 0 || next) && (
+        <nav aria-label="Pages des transferts" className="mt-4 flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" disabled={!after || loading || working !== null}
+            onClick={() => movePage(pages.slice(0, -1))}>Transferts plus récents</Button>
+          <span className="text-sm text-muted-foreground">Page {pages.length + 1}</span>
+          <Button type="button" variant="outline" disabled={!next || loading || working !== null}
+            onClick={() => { if (next) movePage([...pages, next]); }}>Transferts plus anciens</Button>
+        </nav>
       )}
     </>
   );

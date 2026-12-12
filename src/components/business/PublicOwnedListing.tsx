@@ -66,11 +66,13 @@ function publicBusinessHistory(year: unknown, story: unknown) {
   return foundingYear === null && text === null ? null : { foundingYear, text };
 }
 
-export default function PublicOwnedListing({ id, legacyUnavailable = false, retryLegacy }: {
+export default function PublicOwnedListing({ id: requestedId, legacyUnavailable = false, retryLegacy }: {
   id: string;
   legacyUnavailable?: boolean;
   retryLegacy?: () => Promise<void>;
 }) {
+  // The API accepts either spelling of a UUID and PostgreSQL returns lowercase.
+  const id = requestedId.toLowerCase();
   const [loaded, setLoaded] = useState<{ id: string; result: Result } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const { state } = useLocation();
@@ -120,12 +122,12 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
   const exampleTitle = exampleListingTitle(place);
   const name = exampleTitle ?? place.name;
   const credit = exampleTitle ? null : flexsSourceCredit(place.attributes);
-  const isMatchingRealPlace = !exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id.toLowerCase();
+  const isMatchingRealPlace = !exampleTitle && typeof place.id === "string" && place.id.toLowerCase() === id;
   const operating = place.operating_status;
   const activityNotice = isMatchingRealPlace && (operating === "temporarily_closed" || operating === "seasonal")
     ? STATUS_LABELS[operating].label : null;
   const mayLoadDirectorySections = isMatchingRealPlace && typeof place.name === "string" && place.name.trim() &&
-    !exampleListingTitle({ id: id.toLowerCase(), name: place.name });
+    !exampleListingTitle({ id, name: place.name });
   const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
   const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
   const phone = isMatchingRealPlace ? publicBusinessPhone(place.phone) : null;
@@ -178,9 +180,9 @@ export default function PublicOwnedListing({ id, legacyUnavailable = false, retr
       <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
     </section>}
     {isMatchingRealPlace && <PublicListingHours weekly={place.hours_json} special={place.special_hours} />}
-    {mayLoadDirectorySections && <PublicListingAmenities id={id.toLowerCase()} credentials={result.credentials} />}
+    {mayLoadDirectorySections && <PublicListingAmenities id={id} credentials={result.credentials} />}
     {mayLoadDirectorySections && place.menu_available === true &&
-      <PublicListingMenu place={id.toLowerCase()} credentials={result.credentials} />}
+      <PublicListingMenu place={id} credentials={result.credentials} />}
     {history && <section className="space-y-2" aria-label="Histoire du commerce">
       <h2 className="text-lg font-semibold">Histoire du commerce</h2>
       {history.foundingYear !== null && <p>Fondé en {history.foundingYear}</p>}

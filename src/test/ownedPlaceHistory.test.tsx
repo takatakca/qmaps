@@ -17,6 +17,8 @@ const account = vi.mocked(currentDirectoryAccount);
 const place = "a6000000-0000-4000-8000-000000000001";
 const viewer = "b6000000-0000-4000-8000-000000000002";
 const endpoint = `places/${place}/history?account=${viewer}`;
+const legacyYear = 9999;
+const legacyStory = "  Récit Classic\u0085\r\nSeconde ligne.  ";
 const loaded = (founding_year: number | null, business_history: string | null) => ({
   id: place, founding_year, business_history,
 });
@@ -37,8 +39,10 @@ function setValue(selector: string, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 function clickSave() {
-  const button = [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Enregistrer l’histoire")!;
-  button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  saveButton().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+}
+function saveButton() {
+  return [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Enregistrer l’histoire")!;
 }
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -88,12 +92,59 @@ describe("histoire du commerce dans Mon commerce", () => {
     expect((host.querySelector('input[type="number"]') as HTMLInputElement).value).toBe("1985");
   });
 
-  it("refuse une année hors plage", async () => {
+  it.each([1980, legacyYear])("corrige l’année enregistrée (%i) en conservant le récit historique exact", async previousYear => {
+    api.mockResolvedValueOnce(loaded(previousYear, legacyStory))
+      .mockResolvedValueOnce(loaded(1985, legacyStory));
+    await mount();
+    expect(host.querySelector('input[type="number"]')).toHaveValue(previousYear);
+    expect(saveButton()).toBeDisabled();
+
+    await act(async () => setValue('input[type="number"]', "1985"));
+    expect(saveButton()).toBeEnabled();
+    await act(async () => clickSave());
+
+    expect(api).toHaveBeenLastCalledWith(endpoint, "PUT", {
+      founding_year: 1985,
+      business_history: legacyStory,
+      expected: { founding_year: previousYear, business_history: legacyStory },
+    });
+    expect(host.textContent).toContain("Historique enregistré.");
+  });
+
+  it("modifie le récit en conservant l’année future enregistrée", async () => {
+    api.mockResolvedValueOnce(loaded(legacyYear, legacyStory))
+      .mockResolvedValueOnce(loaded(legacyYear, "Récit corrigé."));
+    await mount();
+    await act(async () => setValue("textarea", "  Récit corrigé.  "));
+    expect(saveButton()).toBeEnabled();
+    await act(async () => clickSave());
+
+    expect(api).toHaveBeenLastCalledWith(endpoint, "PUT", {
+      founding_year: legacyYear,
+      business_history: "Récit corrigé.",
+      expected: { founding_year: legacyYear, business_history: legacyStory },
+    });
+    expect(host.textContent).toContain("Historique enregistré.");
+  });
+
+  it.each(["999", String(legacyYear)])("refuse une nouvelle année hors plage (%s)", async value => {
     api.mockResolvedValueOnce(loaded(null, null));
     await mount();
-    await act(async () => setValue('input[type="number"]', "999"));
-    const button = [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Enregistrer l’histoire") as HTMLButtonElement;
-    expect(button).toBeDisabled();
+    await act(async () => setValue('input[type="number"]', value));
+    expect(saveButton()).toBeDisabled();
     expect(host.textContent).toContain("comprise entre 1000");
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["avec un caractère de contrôle interdit", "Nouveau récit\u0085."],
+    ["de plus de 2000 caractères", "é".repeat(2001)],
+  ])("refuse un nouveau récit %s", async (_label, value) => {
+    api.mockResolvedValueOnce(loaded(1985, legacyStory));
+    await mount();
+    await act(async () => setValue("textarea", value));
+    expect(saveButton()).toBeDisabled();
+    expect(host.textContent).toContain("au maximum 2000 caractères");
+    expect(api).toHaveBeenCalledTimes(1);
   });
 });

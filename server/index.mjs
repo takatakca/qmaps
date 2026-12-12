@@ -11,6 +11,7 @@ import {
   publishingTerms,
   termsVersion,
 } from "./publishers.mjs";
+import { isUtf8 } from "node:buffer";
 import { createServer } from "node:http";
 import { listVisibleReviews, readOwnReview } from "./review-list.mjs";
 import { randomUUID } from "node:crypto";
@@ -20,13 +21,13 @@ import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
-import { ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
+import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
-import { parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
+import { editableLegacyAmenities, parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
 import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
-import { canonicalSpecialHours } from "./special-hours.mjs";
+import { canonicalSpecialHours, specialHoursBodyLimit } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
 import { storefrontActionUpdate } from "./storefront-action.mjs";
 import { menuDraftContentInput, menuDraftInput } from "./menu-draft.mjs";
@@ -217,12 +218,14 @@ async function read(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-async function body(req, limit = 16384) {
+async function body(req, limit = 16384, { strictUtf8 = false } = {}) {
   if (req.headers["content-type"]?.split(";")[0] !== "application/json")
     throw new ApiError(415, "JSON requis");
   let obj;
   try {
-    obj = JSON.parse((await read(req, limit)).toString());
+    const payload = await read(req, limit);
+    if (strictUtf8 && !isUtf8(payload)) throw new ApiError(400, "JSON invalide");
+    obj = JSON.parse(payload.toString("utf8"));
   } catch (e) {
     if (e instanceof ApiError) throw e;
     throw new ApiError(400, "JSON invalide");
@@ -330,6 +333,14 @@ async function claimWithdrawalAvailable(db) {
   const { rows: [{ available }] } = await db.query(`SELECT (${claimWithdrawalReady}) AS available`);
   return available === true;
 }
+async function rejectedClaimReplayCapabilities(db) {
+  const { rows: [capabilities] } = await db.query(
+    `SELECT has_function_privilege('authenticated',
+        to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE AS "includeRejectionCode",
+      (${claimWithdrawalReady}) AS "includeWithdrawal"`,
+  );
+  return capabilities;
+}
 async function publicPlaceMenuAvailable(db) {
   const { rows: [{ ready }] } = await db.query(`SELECT has_function_privilege(
     current_user, to_regprocedure('${publicMenuSignature}'), 'EXECUTE') IS TRUE AS ready`);
@@ -416,7 +427,7 @@ async function route(req, res) {
       ownerTransfer || ownReview || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
       ownNotificationsReadAll || ownUnreadCounts || ownConversationThread || ownConversationMessages ||
       ownConversationMessageReceipt || ownConversationRead || ownNotificationRead ||
-      (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
+      placeClaim || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
       place?.[2]?.toLowerCase() === "menu")
     res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
@@ -466,6 +477,7 @@ async function route(req, res) {
         AND (${ownerMenuDraftEditReady})
         AND (${ownerTransferReady})
         AND (${ownerTransferInitiationReady})
+        AND (${ownerReviewsReady})
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
         AND (${listingReportReceiptReady})
@@ -475,8 +487,12 @@ async function route(req, res) {
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND NOT EXISTS (
+          -- The scoped owner catalogue and direct editor reads use column grants.
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description'),
-            ('is_active'), ('status')) AS needed(column_name)
+            ('is_active'), ('status'), ('phone'), ('website'), ('address'), ('region'),
+            ('postal_code'), ('latitude'), ('longitude'), ('hours_json'), ('hours'), ('special_hours'),
+            ('founding_year'), ('business_history'), ('attributes'), ('amenities'), ('payment_methods'),
+            ('languages'), ('accessibility')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
             AND attribute.attname=needed.column_name AND attribute.attnum>0 AND NOT attribute.attisdropped
           WHERE has_column_privilege('authenticated',businesses,attribute.attnum,'SELECT') IS DISTINCT FROM true
@@ -498,6 +514,14 @@ async function route(req, res) {
             ('public.qmaps_edit_owned_place_profile(uuid,text,text)'),
             ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)'),
             ('public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text)'),
+            ('public.qmaps_edit_owned_place_contact_guarded(uuid,text,text,text,text)'),
+            ('public.qmaps_edit_owned_place_address_guarded(uuid,text,text,text,text,text,text,text,text)'),
+            ('public.qmaps_set_owned_place_categories_guarded(uuid,uuid[],uuid[])'),
+            ('public.qmaps_set_owned_place_hours_guarded(uuid,jsonb,text,jsonb)'),
+            ('public.qmaps_set_owned_place_special_hours_guarded(uuid,jsonb,jsonb)'),
+            ('public.qmaps_set_owned_place_history_guarded(uuid,integer,text,integer,text)'),
+            ('public.qmaps_set_owned_place_attributes_guarded(uuid,text[],text[],text[],text[],text[],text[])'),
+            ('public.qmaps_set_owned_place_amenities_guarded(uuid,jsonb,text[],jsonb,jsonb,text[])'),
             ('public.qmaps_read_owned_place_subscription(uuid)')
           ) AS required(signature)
           WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
@@ -893,11 +917,11 @@ async function route(req, res) {
       return reply(res, 200, await scoped(id, async db =>
         readClaim(db, placeId, bound, bound && await claimWithdrawalAvailable(db)), { readOnly: true }));
     }
-    const input = await body(req);
+    const input = await body(req, undefined, { strictUtf8: true });
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {
-      withdrawalAvailable: bound ? () => claimWithdrawalAvailable(db) : undefined,
+      rejectedReplayCapabilities: bound ? () => rejectedClaimReplayCapabilities(db) : undefined,
     })));
   }
   if (claimDecisionHistory && method === "GET") {
@@ -1354,8 +1378,11 @@ async function route(req, res) {
       (
         await scoped(id, (db) =>
           db.query(
-            `SELECT id,name,city,true AS waitlist_queue_available,true AS waitlist_settings_available,
-                is_active AS owner_review_paging_available, is_active AS owner_post_withdrawal_available,
+            `SELECT id,name,city,true AS waitlist_queue_available,
+                is_active IS TRUE AS waitlist_settings_available,
+                CASE WHEN is_active IS FALSE THEN false WHEN is_active AND (${ownerReviewsReady}) THEN true END
+                  AS owner_review_paging_available,
+                is_active AS owner_post_withdrawal_available,
                 is_active AS owner_post_edit_available,
                 (is_active AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
                   AND (${ownerStorefrontActionReady})) AS owner_storefront_action_available,
@@ -1466,24 +1493,29 @@ async function route(req, res) {
       ));
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 8192);
+    // Classic could percent-encode a 2,048-unit website after validating its
+    // input length. Each UTF-16 unit can expand to nine bytes. Allow both
+    // copies of that legacy URL in the revision envelope, plus the phone fields.
+    const data = await body(req, 48 * 1024, { strictUtf8: true });
     const invalidContact = () => { throw new ApiError(400, "Coordonnées du commerce invalides"); };
+    // Keep the values compared by PostgreSQL identical to the decoded text.
+    const contactText = (value) => value === null ||
+      (typeof value === "string" && value.isWellFormed() && !value.includes("\0"));
     if (Object.keys(data).some((key) => !["phone", "website", "expected"].includes(key)) ||
         !Object.hasOwn(data, "phone") || !Object.hasOwn(data, "website")) invalidContact();
     const { expected } = data;
     if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         !Object.hasOwn(expected, "phone") || !Object.hasOwn(expected, "website") ||
         Object.keys(expected).some((key) => !["phone", "website"].includes(key)) ||
-        ![expected.phone, expected.website].every((value) =>
-          value === null || (typeof value === "string" && !value.includes("\0")))) {
+        ![expected.phone, expected.website].every(contactText)) {
       throw new ApiError(400, "Version de la fiche invalide");
     }
+    if (!contactText(data.phone) || !contactText(data.website)) invalidContact();
     // The guarded function preserves a verbatim legacy value the client
     // resubmits unchanged (including NULL or text outside current limits).
     const keepPhone = data.phone === expected.phone;
     let phone = data.phone;
     if (!keepPhone) {
-      if (phone !== null && typeof phone !== "string") invalidContact();
       phone = typeof phone === "string" ? phone.trim() : null;
       if (phone === "") phone = null;
       if (phone !== null && (codePointLength(phone) > 40 || /\p{Cc}/u.test(phone))) invalidContact();
@@ -1491,7 +1523,6 @@ async function route(req, res) {
     const keepWebsite = data.website === expected.website;
     let website = data.website;
     if (!keepWebsite) {
-      if (website !== null && typeof website !== "string") invalidContact();
       website = typeof website === "string" ? normalizeBusinessWebsite(website) : null;
       if (typeof data.website === "string" && data.website.trim() && website === null) invalidContact();
     }
@@ -1590,16 +1621,20 @@ async function route(req, res) {
     if (Object.keys(data).some((key) => !["category_ids", "expected"].includes(key)) ||
         !isUuidList(data.category_ids) || !isUuidList(data.expected)) invalidCategories();
     try {
-      // The guarded function returns an empty set both for "not owned" and for
-      // "owner cleared all categories", so ownership is checked explicitly.
       const result = await scoped(viewer, async (db) => {
-        const owned = await db.query(
-          "SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=$2", [categoriesRoute[1], viewer]);
-        if (!owned.rowCount) return null;
         const written = await db.query(
           "SELECT * FROM public.qmaps_set_owned_place_categories_guarded($1,$2,$3)",
           [categoriesRoute[1], data.category_ids, data.expected]);
-        return written.rows.map((r) => r.category_id);
+        if (written.rowCount) return written.rows.map((r) => r.category_id);
+        // The same empty set can mean an actual clear or loss of ownership
+        // while waiting for the lock. Confirm the empty result after the
+        // guarded call, which keeps the listing locked on success.
+        const { rows: [listing] } = await db.query(
+          `SELECT NOT EXISTS (SELECT 1 FROM public.business_categories bc WHERE bc.business_id=b.id) AS empty
+           FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2`, [categoriesRoute[1], viewer]);
+        if (!listing) return null;
+        if (!listing.empty || data.category_ids.length) throw new ApiError(409, "La fiche a changé depuis sa lecture");
+        return [];
       });
       if (!result) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, { id: categoriesRoute[1], category_ids: result });
@@ -1658,7 +1693,7 @@ async function route(req, res) {
       ), { readOnly: true });
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 32768);
+    const data = await body(req, specialHoursBodyLimit);
     const invalidSpecialHours = () => { throw new ApiError(400, "Heures spéciales invalides"); };
     if (Object.keys(data).some((key) => !["special_hours", "expected"].includes(key)) ||
         !Object.hasOwn(data, "special_hours") || !Object.hasOwn(data, "expected")) invalidSpecialHours();
@@ -1699,9 +1734,9 @@ async function route(req, res) {
         !data.expected || typeof data.expected !== "object" || Array.isArray(data.expected) ||
         Object.keys(data.expected).some((key) => !["founding_year", "business_history"].includes(key)) ||
         !Object.hasOwn(data.expected, "founding_year") || !Object.hasOwn(data.expected, "business_history")) invalidHistory();
-    const next = canonicalBusinessHistory(data.founding_year, data.business_history);
-    const expected = canonicalBusinessHistory(data.expected.founding_year, data.expected.business_history);
-    if (!next || !expected) invalidHistory();
+    const { expected } = data;
+    const next = canonicalBusinessHistory(data.founding_year, data.business_history, expected);
+    if (!next) invalidHistory();
     const history = next.business_history !== expected.business_history && typeof next.business_history === "string" && next.business_history.trim() === ""
       ? null : next.business_history;
     try {
@@ -1734,9 +1769,9 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const projectRow = (row) => ({
       id: row.id,
-      // Display model with legacy fallback; expected is the raw stored projection.
+      // The legacy fallback is visible to the owner and part of the revision.
       attributes: parseAttributes({ attributes: row.attributes, amenities: row.amenities }),
-      expected: rawAmenityProjection(row.attributes),
+      expected: { ...rawAmenityProjection(row.attributes), legacyAmenities: row.amenities },
     });
     if (method === "GET") {
       const result = await scoped(viewer, (db) => db.query(
@@ -1756,10 +1791,16 @@ async function route(req, res) {
     const amenityJson = JSON.stringify({ boolean: sanitized.boolean, single: sanitized.single, multi: sanitized.multi });
     const legacy = toLegacyAmenities(sanitized);
     const expected = rawAmenityProjection(data.expected);
+    // Older clients can still send the structured revision on its own.
+    const expectedLegacy = data.expected?.legacyAmenities;
+    if (expectedLegacy !== undefined && expectedLegacy !== null &&
+        (!Array.isArray(expectedLegacy) || !expectedLegacy.every(value =>
+          value === null || (typeof value === "string" && value.isWellFormed() && !value.includes("\0"))))) invalidAmenities();
     try {
       const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4)",
-        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected)],
+        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
+        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected),
+          expectedLegacy === undefined ? null : JSON.stringify(expectedLegacy), editableLegacyAmenities],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, projectRow(first(result)));
@@ -1793,11 +1834,17 @@ async function route(req, res) {
         !keys.every((key) => Object.hasOwn(data.expected, key))) invalidAttrs();
     const next = {}, expected = {};
     for (const key of keys) {
-      const value = sanitizeAttributeList(data[key], ATTRIBUTE_LISTS[key]);
-      const exp = sanitizeAttributeList(data.expected[key], ATTRIBUTE_LISTS[key]);
-      if (!value || !exp) invalidAttrs();
-      next[key] = value;
-      expected[key] = exp;
+      const allowed = ATTRIBUTE_LISTS[key];
+      const value = sanitizeAttributeList(data[key], allowed);
+      const snapshot = data.expected[key];
+      if (!value || !Array.isArray(snapshot) || !snapshot.every(item =>
+        item === null || (typeof item === "string" && item.isWellFormed() && !item.includes("\0")))) invalidAttrs();
+      // The guarded SQL update validates the entire snapshot against the
+      // stored row under lock. Keep existing legacy choices, including nulls,
+      // from that snapshot and accept edits only to current options.
+      const legacy = new Set(snapshot.filter(item => !allowed.includes(item)));
+      next[key] = [...value, ...legacy];
+      expected[key] = snapshot;
     }
     try {
       const result = await scoped(viewer, (db) => db.query(

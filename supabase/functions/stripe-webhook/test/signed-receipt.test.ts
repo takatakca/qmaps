@@ -10,6 +10,7 @@ Deno.test("the pinned Stripe SDK verifies the exact Checkout payload before any 
   const timestamp = 1_800_000_000;
   const eventId = "evt_qmaps_signed_fixture";
   const subscriptionId = "sub_qmaps_signed_fixture";
+  const currentPrice = "price_qmaps_signed_starter";
   const metadata = { business_id: "local-listing", user_id: "local-merchant", plan: "pro" };
   const payload = JSON.stringify({
     id: eventId, object: "event", type: "checkout.session.completed", livemode: false,
@@ -28,6 +29,7 @@ Deno.test("the pinned Stripe SDK verifies the exact Checkout payload before any 
   const syntheticEnv: Record<string, string> = {
     STRIPE_SECRET_KEY: "rk_test_qmaps_local_fixture",
     STRIPE_WEBHOOK_SECRET: signingFixture,
+    STRIPE_STARTER_PRICE_ID: currentPrice,
     QMAPS_STRIPE_SANDBOX_ONLY: "true",
     SUPABASE_URL: origin,
     SUPABASE_SERVICE_ROLE_KEY: "qmaps-local-role-fixture",
@@ -49,6 +51,7 @@ Deno.test("the pinned Stripe SDK verifies the exact Checkout payload before any 
       lookupsAtStripe++;
       return Promise.resolve(Response.json({
         id: subscriptionId, customer: "cus_qmaps_signed_fixture", status: "active", metadata,
+        items: { has_more: false, data: [{ price: { id: currentPrice } }] },
       }));
     };
 
@@ -88,10 +91,12 @@ Deno.test("the pinned Stripe SDK verifies the exact Checkout payload before any 
       receiptFixture.receipts.length === 1, "Incorrect verified receipt count");
     const [record] = receiptFixture.receipts;
     const state = record.p_subscription as Record<string, unknown> | null;
+    const receipt = record.p_metadata as Record<string, unknown>;
     check(record.p_event_id === eventId && record.p_event_type === "checkout.session.completed" &&
       record.p_business_id === metadata.business_id && record.p_user_id === metadata.user_id &&
-      state?.provider_subscription_id === subscriptionId && state?.plan === metadata.plan,
+      state?.provider_subscription_id === subscriptionId && receipt.plan === metadata.plan,
     "Signed Checkout receipt did not retain the exact scope");
+    check(state?.plan === "starter", "The current Stripe price did not determine the subscription plan");
   } finally {
     Deno.serve = real.serve;
     Deno.env.get = real.get;

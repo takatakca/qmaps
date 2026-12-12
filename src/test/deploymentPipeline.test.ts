@@ -35,3 +35,27 @@ describe("QMAPS deployment pipeline contract", () => {
     expect(yaml).toContain("StrictHostKeyChecking=yes");
   });
 });
+
+describe("QMAPS read-only production verification", () => {
+  const workflow = readFileSync(
+    resolve(process.cwd(), ".github/workflows/qmaps-production-readonly.yml"),
+    "utf8",
+  );
+  const steps = workflow.split(/^ {6}- name: /m);
+  const initialCheck = steps.findIndex(step => step.startsWith("Verify independent API, proxy routes"));
+  const finalCheck = steps.findIndex(step => step.startsWith("Recheck the independent API revision"));
+
+  it("checks the expected API SHA before and after successful authenticated reads", () => {
+    expect(initialCheck).toBeGreaterThan(-1);
+    expect(finalCheck).toBeGreaterThan(initialCheck);
+    for (const role of ["client", "merchant", "admin"]) {
+      const roleCheck = steps.findIndex(step => step.startsWith("Verify dedicated " + role + " QA"));
+      expect(roleCheck).toBeGreaterThan(initialCheck);
+      expect(roleCheck).toBeLessThan(finalCheck);
+    }
+
+    expect(steps[finalCheck]).toContain("if: success() && inputs.qa_scope != 'public'");
+    expect(steps[finalCheck]).toContain("EXPECTED_API_SHA: ${{ inputs.api_sha }}");
+    expect(steps[finalCheck]).toContain('run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"');
+  });
+});

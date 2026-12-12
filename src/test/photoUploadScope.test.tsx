@@ -26,7 +26,10 @@ let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
 let paths: string[];
-let receivedRows: unknown[];
+type Photo = { id: string; business_id: string; user_id: string; url: string; media_type: string; caption: string | null };
+let receivedRows: Photo[];
+let readReceipt: () => Response;
+let reads: URL[];
 let finish: (response: Response) => void;
 let write: Promise<Response>;
 
@@ -41,10 +44,17 @@ beforeEach(() => {
   fixture.nearby.mockReturnValue({ businesses: [alpha, bravo], loading: false, error: null, refresh: vi.fn() });
   paths = [];
   receivedRows = [];
+  reads = [];
+  readReceipt = () => Response.json([]);
   write = new Promise(resolve => { finish = resolve; });
   fixture.fetch.mockReset().mockImplementation(async (input: string, init: RequestInit) => {
     const url = new URL(input);
     expect(url.origin).toBe("https://recette.invalid");
+    if (init.method === "GET") {
+      expect(url.pathname).toBe("/rest/v1/business_photos");
+      reads.push(url);
+      return readReceipt();
+    }
     expect(init.method).toBe("POST");
     paths.push(url.pathname);
     if (url.pathname.startsWith("/storage/v1/object/photos/"))
@@ -108,12 +118,14 @@ async function submitAlpha() {
     "/rest/v1/business_photos",
   ]);
   expect(receivedRows).toEqual([{
+    id: expect.stringMatching(/^[a-f0-9-]{36}$/),
     business_id: alpha.id, user_id: fixture.viewer.id, caption: "Légende du commerce Alpha",
     url: expect.stringContaining(publicAsset), media_type: "photo",
   }]);
+  expect(receivedRows[0].url).toBe(publicAsset + receivedRows[0].id + ".png");
 }
 
-const success = () => new Response(null, { status: 201 });
+const success = () => Response.json(receivedRows[0], { status: 201 });
 const failure = () => Response.json({ message: "Échec de recette" }, { status: 503 });
 
 describe("confirmation de média Classic limitée au brouillon actuel", () => {
@@ -175,6 +187,46 @@ describe("confirmation de média Classic limitée au brouillon actuel", () => {
     await act(async () => finish(success()));
     await vi.waitFor(() => expect(heading()).toHaveTextContent("Fiche publique fiche-alpha"));
     expect(fixture.toast).toHaveBeenCalledExactlyOnceWith({ title: "Photo publiée" });
+    expect(paths).toHaveLength(2);
+  });
+
+  it("keeps the selected listing and caption when a gallery write has no receipt", async () => {
+    await open();
+    await submitAlpha();
+    await act(async () => finish(new Response(null, { status: 204 })));
+    expect(heading()).toHaveTextContent("Ajouter photo ou vidéo");
+    expect(inputCaption()).toHaveValue("Légende du commerce Alpha");
+    expect(fixture.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Photo publiée" }));
+    expect(paths).toHaveLength(2);
+    expect(reads).toHaveLength(1);
+  });
+
+  it("reads the exact attempt once after a lost receipt and does not replay either write", async () => {
+    await open();
+    await submitAlpha();
+    readReceipt = () => Response.json([receivedRows[0]]);
+    await act(async () => finish(failure()));
+    await vi.waitFor(() => expect(heading()).toHaveTextContent("Fiche publique fiche-alpha"));
+    expect(fixture.toast).toHaveBeenCalledExactlyOnceWith({ title: "Photo publiée" });
+    expect(paths).toHaveLength(2);
+    expect(reads).toHaveLength(1);
+    expect(Object.fromEntries(reads[0].searchParams)).toEqual({
+      select: "id,business_id,user_id,url,media_type,caption",
+      id: `eq.${receivedRows[0].id}`, business_id: `eq.${alpha.id}`, user_id: `eq.${fixture.viewer.id}`,
+    });
+  });
+
+  it("does not confirm a mismatching insert receipt or a row for another account", async () => {
+    await open();
+    await submitAlpha();
+    readReceipt = () => Response.json([{ ...receivedRows[0], user_id: "autre-compte" }]);
+    await act(async () => finish(Response.json({ ...receivedRows[0], url: "https://recette.invalid/ancienne.png" }, { status: 201 })));
+    expect(heading()).toHaveTextContent("Ajouter photo ou vidéo");
+    expect(inputCaption()).toHaveValue("Légende du commerce Alpha");
+    expect(fixture.toast).toHaveBeenCalledOnce();
+    expect(fixture.toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: expect.stringContaining("publication du média n’a pas été confirmée"),
+    }));
     expect(paths).toHaveLength(2);
   });
 });

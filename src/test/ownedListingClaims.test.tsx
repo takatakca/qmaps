@@ -695,7 +695,7 @@ describe("claiming a QMAPS listing", () => {
     expect(savedAttempts.size).toBe(2);
   });
 
-  it.each(["exact", "withdrawn replay", "wrong reference", "session changed"] as const)("retains a terminal replay only with the correct scope after a failed status read (%s)", async mode => {
+  it.each(["exact", "coded replay", "withdrawn replay", "wrong reference", "session changed"] as const)("retains a terminal replay only with the correct scope after a failed status read (%s)", async mode => {
     const exact = mode !== "wrong reference";
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     let canReadStatus = false;
@@ -709,7 +709,8 @@ describe("claiming a QMAPS listing", () => {
         posts.push(body);
         if (posts.length === 1) return Response.json({ error: "Réponse hors délai" }, { status: 408 });
         return Response.json({ status: "rejected", requestId: exact ? body.requestId : otherRequestId,
-          ...(withdrawnReplay ? { reason: "withdrawn" } : {}) });
+          ...(withdrawnReplay ? { reason: "withdrawn" } : {}),
+          ...(mode !== "exact" ? { rejectionCode: "contact_unverified" } : {}) });
       }
       if (url === claimPath && options.method === "GET") {
         if (posts.length === 2 && !canReadStatus) {
@@ -735,6 +736,9 @@ describe("claiming a QMAPS listing", () => {
     if (exact && !changedSession) expect(host).toHaveTextContent(terminalReceipt);
     else expect(host).not.toHaveTextContent(terminalReceipt);
     if (withdrawnReplay) expect(host).not.toHaveTextContent("Cette tentative n’a pas été approuvée.");
+    const contactReason = "Vérifiez vos coordonnées de contact avant de soumettre une nouvelle demande.";
+    if (mode === "coded replay") expect(host).toHaveTextContent(contactReason);
+    else expect(host).not.toHaveTextContent(contactReason);
     expect(posts).toEqual([keyedClaim, keyedClaim]);
     expect(posts[1].requestId).toBe(posts[0].requestId);
     if (changedSession) {
@@ -753,6 +757,34 @@ describe("claiming a QMAPS listing", () => {
     const retry = request.mock.calls.slice(beforeRetry);
     expect(retry.map(([, options]) => options.method)).toEqual(exact ? ["GET", "GET"] : ["GET", "GET", "GET"]);
     expect(retry.some(([url]) => url === claimPath)).toBe(true);
+  });
+
+  it("keeps the refusal reason from an exact private receipt after a lost response", async () => {
+    let submitted: string | undefined;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        submitted = JSON.parse(String(options.body)).requestId;
+        return Response.json({ error: "Réponse hors délai" }, { status: 408 });
+      }
+      if (submitted && url === placePath + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET")
+        return Response.json({ status: "rejected", rejectionCode: "contact_unverified", requestId: submitted });
+      if (url === claimPath && options.method === "GET") return submitted
+        ? Response.json({ error: "Statut indisponible" }, { status: 503 })
+        : Response.json({ status: "none" });
+      throw new Error("Unexpected claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+    expect(host).toHaveTextContent("Cette tentative n’a pas été approuvée.");
+    expect(host).toHaveTextContent("Vérifiez vos coordonnées de contact avant de soumettre une nouvelle demande.");
+    expect(host).toHaveTextContent("Statut indisponible");
+    expect(host.querySelector("form")).toBeNull();
+    expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
   });
 
   it("keeps an exact withdrawal from the private receipt distinct from a status error", async () => {
