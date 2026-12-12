@@ -40,7 +40,7 @@ Le mode `owner-editor` vérifie les neuf sections de gestion de la fiche (profil
 
 Le deuxième contrôle utilise le compte marchand de recette déjà autorisé. Il relit les neuf sections de la fiche de recette rattachée à ce compte (`QMAPS_QA_PLACE_ID`) avec la même identité, sans publier les valeurs lues ni l’identifiant de la fiche de recette. Il referme les sessions et le workflow relit le SHA servi. Un refus anonyme seul ne démontre ni cette lecture connectée ni la persistance d’une modification. Les écritures restent réservées à la CI isolée.
 
-Le mode client accepte les listes vides et vérifie le format des préférences et favoris retournés. Il n’ajoute ni ne modifie de données pour remplir les listes.
+Le mode client accepte les listes vides et vérifie le format des préférences et favoris retournés. Une préférence doit contenir exactement `id`, `city`, `dismissed` et `category_ids`. Une fiche retirée doit avoir une ville nulle et une liste de catégories vide. Le contrôle laisse les données du compte intactes.
 
 Pour chaque session ouverte, le vérificateur envoie la déconnexion, puis relit `GET /api/v1/browser/me` avec le même cookie sur le même domaine. La révocation exige un `401` JSON QMAPS « Session expirée » et `Cache-Control: no-store`. Le contrôle s’applique aussi aux sessions ouvertes avant un échec de lecture.
 

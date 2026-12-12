@@ -1,5 +1,28 @@
 import { ApiError } from "./accounts.mjs";
 
+// The merchant workflow reads the paged feed, publishes a reply, then reads
+// that exact review again. Only advertise it when those permissions exist.
+export const ownerReviewsReady = `
+  NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('public.reviews', 'id'), ('public.reviews', 'rating'), ('public.reviews', 'body'),
+      ('public.reviews', 'owner_reply'), ('public.reviews', 'owner_replied_at'),
+      ('public.reviews', 'created_at'), ('public.reviews', 'user_id'),
+      ('public.reviews', 'business_id'), ('public.reviews', 'moderation_status'),
+      ('public.profiles', 'id'), ('public.profiles', 'display_name')
+    ) AS required(relation_name, column_name)
+    LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=to_regclass(required.relation_name)
+      AND attribute.attname=required.column_name AND attribute.attnum>0 AND NOT attribute.attisdropped
+    WHERE has_column_privilege('authenticated',attribute.attrelid,attribute.attnum,'SELECT') IS DISTINCT FROM true
+  ) AND NOT EXISTS (
+    SELECT 1 FROM (VALUES
+      ('auth.uid()'),
+      ('public.qmaps_can_see_publisher(uuid)'),
+      ('public.qmaps_publish_owner_reply(uuid,uuid,text)')
+    ) AS required(signature)
+    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
+  )`;
+
 const pageSize = 100;
 const cursorId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const cursorTime = /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;

@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-classic-review-receipt-432 | boucle et faux reçu reproduits, 57 tests Web ciblés verts | ouvrir l’onglet Avis et confirmer l’avis de la fiche Classic sans rejouer l’envoi | confirmer PostgreSQL jetable, la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-private-read-receipts | disponibilité erronée reproduite et corrigée sur PostgreSQL jetable | vérifier les droits avant d’annoncer la gestion des avis et confirmer la réponse par relecture exacte | confirmer la CI et le SHA de l’API après livraison autorisée
+
+2026-12-12 | Codex | codex/qmaps-private-read-receipts | trois faux reçus reproduits, 67 tests et PostgreSQL jetable verts | exiger la projection exacte des préférences #35 et l’absence de ville et de catégories après retrait | confirmer la CI et les vérifications en ligne
+
 2026-12-12 | Codex | codex/qmaps-merchant-review-compatibility | PUT inattendu reproduit, 70 tests ciblés verts | garder les avis marchands en lecture seule sans capacité propriétaire confirmée et préserver la réponse dans Mon espace | confirmer la CI, le SHA Web et la relecture de la capacité API
 
 2026-12-12 | Codex | codex/qmaps-owner-integrity-430 | 17 faux états de disponibilité reproduits puis corrigés sur PostgreSQL jetable | exiger les droits de lecture des colonnes pour les sections de gestion de fiche | confirmer la CI et le SHA de l’API après livraison autorisée

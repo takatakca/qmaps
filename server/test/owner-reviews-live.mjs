@@ -34,8 +34,11 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
       CASE WHEN f.n=103 THEN 'hidden' WHEN f.n=104 THEN 'needs_review' ELSE 'visible' END
     FROM fixtures f JOIN authors ON authors.id=f.author;`);
 
-  const list = await request(`/v1/browser/me/places?${new URLSearchParams(scope(owner))}`, { member: owner });
-  assert.equal(list.find((item) => item.id === place.id)?.owner_review_paging_available, true);
+  const catalogue = async () => {
+    const list = await request(`/v1/browser/me/places?${new URLSearchParams(scope(owner))}`, { member: owner });
+    return Object.fromEntries(list.map(item => [item.id, item.owner_review_paging_available]));
+  };
+  assert.equal((await catalogue())[place.id], true);
   const publicDetail = await request(`/v1/browser/places/${place.id}`);
   assert.ok(!("owner_review_paging_available" in publicDetail));
   assert.deepEqual(await request(route(place, scope(owner)), { status: 401 }), { error: "Connexion requise" });
@@ -95,5 +98,39 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
   assert.equal(exact.items[0].owner_reply, body.body);
   assert.equal(exact.nextAfter, null);
   assert.deepEqual(ids(await request(route(place, { ...scope(owner), after: first.nextAfter }), { member: owner })), ids(next));
+
+  // Exercise the capability through both the catalogue and health rather
+  // than mistaking a healthy, active listing for a working scoped workflow.
+  const setSecondActive = active => seed(`UPDATE public.businesses SET is_active=${active} WHERE id=:'second_place';`);
+  await setSecondActive(false);
+  try {
+    const permissions = [
+      ["SELECT (owner_reply) ON public.reviews", route(place, scope(owner))],
+      ["SELECT (display_name) ON public.profiles", route(place, scope(owner))],
+      ["EXECUTE ON FUNCTION public.qmaps_can_see_publisher(uuid)", route(place, scope(owner))],
+      ["EXECUTE ON FUNCTION public.qmaps_publish_owner_reply(uuid,uuid,text)", reply],
+    ];
+    for (const [permission, path] of permissions) {
+      await seed(`REVOKE ${permission} FROM authenticated;`);
+      try {
+        const capabilities = await catalogue();
+        assert.equal(capabilities[place.id], null, permission);
+        assert.equal(capabilities[second.id], false);
+        for (const health of ["/v1/health", "/v1/browser/health"]) {
+          assert.deepEqual(await request(health, { status: 503 }), { error: "Service temporairement indisponible" });
+        }
+        const operation = path === reply ? { method: "PUT", body } : {};
+        assert.deepEqual(await request(path, { member: owner, status: 403, ...operation }), { error: "Accès refusé" });
+      } finally {
+        await seed(`GRANT ${permission} TO authenticated;`);
+      }
+      assert.equal((await catalogue())[place.id], true);
+      assert.deepEqual(await exactReview(older), exact);
+    }
+  } finally {
+    await setSecondActive(true);
+  }
+  for (const health of ["/v1/health", "/v1/browser/health"]) await request(health);
   console.log("Owner reviews: 102 visible rows, stable microsecond tie, old public array, scoped older reply and exact receipt verified.");
+  console.log("Owner reviews: missing read or publication privileges remove the active capability and readiness until restored.");
 }

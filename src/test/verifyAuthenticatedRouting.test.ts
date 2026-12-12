@@ -321,6 +321,9 @@ describe("QMAPS authenticated release verification", () => {
   it.each([
     ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: "false", category_ids: [] }]],
     ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: true, category_ids: ["invalid"] }]],
+    ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: false, category_ids: [], fixtureAccount: privateMarker }]],
+    ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: "Montréal", dismissed: true, category_ids: [] }]],
+    ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: true, category_ids: [ownerId] }]],
     ["/me/bookmarks", [null]],
     ["/me/bookmarks", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: "Montréal" }]],
   ] as const)("does not certify an incompatible %s row and still closes every session", async (brokenPath, brokenData) => {
@@ -330,6 +333,7 @@ describe("QMAPS authenticated release verification", () => {
     await expect(verifyAuthenticatedRouting(clientFixture(), request, report, "client"))
       .rejects.toThrow(`liste inattendue (${brokenPath})`);
     expect(report).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls.flat().join(" ")).not.toContain(privateMarker);
     expect(opened.size).toBe(0);
     expect(closed).toHaveLength(6);
   });
