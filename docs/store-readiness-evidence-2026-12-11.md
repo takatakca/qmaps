@@ -61,3 +61,6 @@ Migration 051 8619b4b : standalone et merchant réussis (48926406010, 4892640590
 
 ### Reprise — ChatGPT, 11 décembre 2026
 8619b4b : trois workflows réussis. 3de9e48 et ed32fd9 : CI et standalone réussis, merchant échoué. Diagnostic et tests isolés uniquement.
+
+### Pendant et clôture — ChatGPT, 11 décembre 2026
+CI #1086 et trois workflows 8619b4b réussis ; 3de9e48 et ed32fd9 merchant échoué syntaxe dollar quoting ligne 14, autres réussis. Correctif cddbbf5cca4869bcbca6f3382b81e282dc846847 ; reçu standalone explicite 6e196ab733c48f91bfb59dab4ebffa31143675dc ; vrai scénario historique CI 59b19019c7c85e697ec030fe1c451f664c950007 installe prédécesseur fa6ec47 puis insère dossier fictif et applique migrations sur même pile jetable. Résultats nouveaux non certifiés. Prochaine étape : contrôler trois workflows du SHA 59b1901 et HEAD documentaire, corriger éventuels échecs. Aucun merge, déploiement, achat, reset, courriel ou compte réel. NON FINALISÉ LIVE.
