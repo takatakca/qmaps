@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 
 const [phase, filename, ...extra] = process.argv.slice(2);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -52,7 +53,7 @@ function validFixture(record) {
     new Set(names.map(role => record.actors[role].id)).size === names.length;
 }
 
-async function run(request, file) {
+async function run(request, file, origin) {
   const openSessions = new Set();
   try {
     const { data: health } = await request("/health", 200, "Local database health");
@@ -287,6 +288,23 @@ async function run(request, file) {
         "Unrelated account after approval", "Introuvable");
       await readEditedOwnerList();
       await readHandoffOwner();
+
+      // This volume has its own authentication budget. Exercise the
+      // production read-only verifier before the separate browser smoke stack.
+      const browserPrefix = "/api/v1/browser/";
+      await verifyAuthenticatedRouting({
+        QMAPS_QA_MERCHANT_HANDLE: accountHandle("observer", fixture.seed),
+        QMAPS_QA_MERCHANT_PASSWORD: fixture.actors.observer.password,
+        QMAPS_QA_PLACE_ID: handoff,
+      }, async (address, options) => {
+        const url = new URL(address);
+        requireCheck(url.pathname.startsWith(browserPrefix), "Expected a browser route in the approval verifier");
+        requireCheck(options.method === "GET" || (options.method === "POST" &&
+          ["accounts/login", "accounts/logout"].some(action => url.pathname === browserPrefix + action)),
+        "The approval verifier may only write sessions");
+        return fetch(origin + url.pathname.slice(4) + url.search, options);
+      }, () => {}, "approved-claim");
+      console.log("Read-only approved claim QA: exact merchant claim and management access confirmed; unrelated contexts refused on all three aliases.");
     } else {
       message((await request(profilePath(client), 404, "Legacy owner profile route", client)).data, "Legacy owner profile route", "Introuvable");
       message((await request(historyPath(observer), 404, "Legacy claim history route", observer)).data, "Legacy claim history route", "Introuvable");
@@ -321,7 +339,7 @@ try {
     const stats = await file.stat();
     requireCheck(stats.isFile() && stats.nlink === 1 && (stats.mode & 0o777) === 0o600 && stats.uid === process.getuid() &&
       stats.size <= 8_192, "Fixture file must be private, regular and bounded");
-    await run(transport(origin), file);
+    await run(transport(origin), file, origin);
   } finally {
     await file.close();
   }

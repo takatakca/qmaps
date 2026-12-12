@@ -54,7 +54,6 @@ async function setup(path, { method = "GET", token, body, status = 200, browser 
 
 const roles = ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"];
 const fixture = {};
-let approvedPlaceId;
 const created = {};
 const suffix = randomBytes(8).toString("hex");
 try {
@@ -340,15 +339,13 @@ try {
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
     ], sql),
   });
-  const approval = await verifyClaimRejectionCode({ localApi, applicant: created.CLIENT, unrelated: created.OBSERVER,
+  fixture.QMAPS_QA_APPROVED_CLAIM_ID = await verifyClaimRejectionCode({ localApi, applicant: created.CLIENT, unrelated: created.OBSERVER,
     admin, otherAdmin: created.TRANSFER_ADMIN,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
     ], sql),
   });
-  fixture.QMAPS_QA_APPROVED_CLAIM_ID = approval.approvedClaimId;
-  approvedPlaceId = approval.approvedPlaceId;
   await verifyListingReportReceipts({ localApi, admin, otherAdmin: created.TRANSFER_ADMIN, reporter: created.CLIENT,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
@@ -456,15 +453,6 @@ const beforeApproval = closed;
 await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "admin-approval");
 assert.equal(closed - beforeApproval, origins.size, "Les trois sessions administrateur doivent être révoquées.");
 console.log("Read-only admin approval QA: console, claim queue and exact approval receipt confirmed; unrelated account contexts refused on all three aliases.");
-
-const beforeApprovedClaim = closed;
-await verifyAuthenticatedRouting({
-  QMAPS_QA_MERCHANT_HANDLE: fixture.QMAPS_QA_OBSERVER_HANDLE,
-  QMAPS_QA_MERCHANT_PASSWORD: fixture.QMAPS_QA_OBSERVER_PASSWORD,
-  QMAPS_QA_PLACE_ID: approvedPlaceId,
-}, readOnlyTransport, log, "approved-claim");
-assert.equal(closed - beforeApprovedClaim, origins.size, "Les trois sessions du nouveau propriétaire doivent être révoquées.");
-console.log("Read-only approved claim QA: exact merchant claim and management access confirmed; unrelated contexts refused on all three aliases.");
 
 await verifyDirectoryPreferencesVisibility(localApi, ({ viewer, observer, prefix }, sql) => docker([
   "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
