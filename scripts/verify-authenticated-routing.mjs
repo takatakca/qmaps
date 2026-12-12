@@ -14,6 +14,8 @@ const preferences = "/me/directory-preferences";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const isUuid = value => typeof value === "string" && value.length === 36 && uuid.test(value);
+const unrelatedAccount = id => id === "00000000-0000-4000-8000-000000000001"
+  ? "00000000-0000-4000-8000-000000000002" : "00000000-0000-4000-8000-000000000001";
 const isNullableText = value => value === null || typeof value === "string";
 const isCity = isNullableText;
 const isPreference = row => isUuid(row?.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
@@ -209,9 +211,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           const profile = await get(merchant, scopedProfile(merchant.id));
           must(isProfile(profile, placeId), `${origin} — le profil exact de la fiche de recette n’a pas été confirmé.`);
         }
-        const unrelated = "00000000-0000-4000-8000-000000000001";
-        const otherAccount = merchant.id === unrelated ? "00000000-0000-4000-8000-000000000002" : unrelated;
-        const refusal = await get(merchant, scopedProfile(otherAccount), 409);
+        const refusal = await get(merchant, scopedProfile(unrelatedAccount(merchant.id)), 409);
         must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
         if (scope === "approved-claim") {
           const claim = await get(merchant, `/places/${placeId}/claim?` + query);
@@ -221,17 +221,27 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         await verifyConsoleRefusal(merchant);
       }
       if (admin) {
-        const adminConsole = await get(admin, "/console");
+        const account = new URLSearchParams({ account: admin.id });
+        const otherAccount = new URLSearchParams({ account: unrelatedAccount(admin.id) });
+        const consolePath = "/console";
+        const queuePath = "/console/claims";
+        const receiptPath = approvedClaimId ? `${queuePath}/${approvedClaimId}` : null;
+        const adminConsole = await get(admin, `${consolePath}?${account}`);
         must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
           [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
           `${origin} — console QMAPS inattendue.`);
-        const query = new URLSearchParams({ account: admin.id });
-        await list(admin, "/console/claims?" + query, isClaimQueueRow);
-        if (approvedClaimId) {
-          const receipt = await get(admin, `/console/claims/${approvedClaimId}?` + query);
+        await list(admin, `${queuePath}?${account}`, isClaimQueueRow);
+        if (receiptPath) {
+          const receipt = await get(admin, `${receiptPath}?${account}`);
           must(receipt?.id === approvedClaimId && receipt.status === "approved" &&
             receipt.decidedByViewer === true && receipt.attributionConfirmed === true && Object.keys(receipt).length === 4,
             `${origin} — reçu exact, décision de cet administrateur et attribution actuelle non confirmés.`);
+        }
+        const protectedReads = receiptPath ? [consolePath, queuePath, receiptPath] : [consolePath, queuePath];
+        for (const path of protectedReads) {
+          const refusal = await get(admin, `${path}?${otherAccount}`, 409);
+          must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+            `${origin} — la console ne confirme pas le refus du contexte de compte différent.`);
         }
       }
       if (scope === "client") {

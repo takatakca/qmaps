@@ -78,9 +78,45 @@ describe("adresse dans Mon commerce", () => {
     });
   });
 
-  it("traite un complément non reconnu comme un changement d’adresse", async () => {
-    api.mockResolvedValueOnce(base);
+  it("remplace le complément d’unité enregistré sans doubler l’adresse ni retirer son repère", async () => {
+    const initial = { ...base, address: "1 rue A, Ste 200" };
+    const saved = { ...base, address: "1 rue A, Unité #12-B" };
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
     await mount();
+    await act(async () => type("#owned-address-line2", "Unité #12-B"));
+    expect(host).not.toHaveTextContent("L’ancien repère sera retiré");
+    await submit();
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      address: saved.address, city: base.city, region: base.region, postal_code: base.postal_code,
+      expected: { address: initial.address, city: base.city, region: base.region, postal_code: base.postal_code },
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Adresse enregistrée."));
+    expect(host.querySelector("#owned-address-line1")).toHaveValue("1 rue A");
+    expect(host.querySelector("#owned-address-line2")).toHaveValue("Unité #12-B");
+    expect(host).not.toHaveTextContent("L’ancien repère sera retiré");
+  });
+
+  it("conserve l’adresse héritée verbatim quand le complément affiché reste inchangé", async () => {
+    const initial = { ...base, address: "1  rue A,  STE.  200" };
+    const saved = { ...initial, city: "Laval", latitude: null, longitude: null };
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
+    await mount();
+    expect(host.querySelector("#owned-address-line1")).toHaveValue("1  rue A");
+    expect(host.querySelector("#owned-address-line2")).toHaveValue("STE.  200");
+    await act(async () => type("#owned-address-city", "Laval"));
+    await submit();
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      address: initial.address, city: saved.city, region: base.region, postal_code: base.postal_code,
+      expected: { address: initial.address, city: base.city, region: base.region, postal_code: base.postal_code },
+    });
+  });
+
+  it("traite un complément non reconnu comme un changement d’adresse", async () => {
+    const initial = { ...base, address: "1 rue A, entrée nord" };
+    api.mockResolvedValueOnce(initial);
+    await mount();
+    expect(host.querySelector("#owned-address-line1")).toHaveValue(initial.address);
+    expect(host.querySelector("#owned-address-line2")).toHaveValue("");
     await act(async () => type("#owned-address-line2", "2 rue B"));
     expect(host).toHaveTextContent("L’ancien repère sera retiré");
   });

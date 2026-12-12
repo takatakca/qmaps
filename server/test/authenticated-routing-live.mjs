@@ -339,7 +339,7 @@ try {
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
     ], sql),
   });
-  await verifyClaimRejectionCode({ localApi, applicant: created.CLIENT, unrelated: created.OBSERVER,
+  fixture.QMAPS_QA_APPROVED_CLAIM_ID = await verifyClaimRejectionCode({ localApi, applicant: created.CLIENT, unrelated: created.OBSERVER,
     admin, otherAdmin: created.TRANSFER_ADMIN,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
@@ -448,6 +448,11 @@ const beforeOwner = closed;
 await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "owner-editor");
 assert.equal(closed - beforeOwner, origins.size, "Les trois sessions propriétaire doivent être révoquées.");
 console.log("Read-only owner editor QA: nine exact sections and revocation verified on all three browser aliases.");
+
+const beforeApproval = closed;
+await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "admin-approval");
+assert.equal(closed - beforeApproval, origins.size, "Les trois sessions administrateur doivent être révoquées.");
+console.log("Read-only admin approval QA: console, claim queue and exact approval receipt confirmed; unrelated account contexts refused on all three aliases.");
 
 await verifyDirectoryPreferencesVisibility(localApi, ({ viewer, observer, prefix }, sql) => docker([
   "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",

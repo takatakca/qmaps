@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-admin-read-context | doublon et perte du repère reproduits puis corrigés | remplacer le complément d’adresse reconnu dans Mon commerce en conservant le repère et la révision brute | confirmer la CI, le module Web servi et la lecture marchande autorisée
+
+2026-12-12 | Codex | codex/qmaps-admin-read-context | omission reproduite en PostgreSQL et 37 tests ciblés verts | retrouver toutes les catégories Classic avec un curseur UUID quand l’ordre d’affichage change | vérifier la CI, le module Web servi et la lecture administrateur autorisée
+
+2026-12-12 | Codex | codex/qmaps-admin-read-context | quatre faux succès reproduits et 103 tests ciblés verts | exiger le refus du contexte différent pour la console, la file et le reçu administrateur | confirmer la CI en lecture seule et les révocations sur les trois alias
+
 2026-12-12 | Codex | codex/qmaps-owner-release-readiness | deux défauts reproduits avec le SDK Classic et 63 tests ciblés verts | préserver les prix et la visibilité modifiés ailleurs et reprendre le brouillon sur la révision relue | confirmer la CI, le module Web servi et la lecture marchande autorisée
 
 2026-12-12 | Codex | codex/qmaps-owner-release-readiness | sept faux états de disponibilité reproduits et corrigés sur PostgreSQL jetable | exiger les droits d’exécution des sept sections de gestion de fiche dans le contrôle de livraison | confirmer la CI puis le SHA de l’API livrée par la voie autorisée

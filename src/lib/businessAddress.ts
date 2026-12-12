@@ -5,6 +5,17 @@
 const collapse = (value: string) => value.trim().replace(/\s+/g, " ");
 export const addressComparable = (value: string | null) => collapse(value ?? "").normalize("NFC").toLocaleLowerCase("fr-CA");
 const unitSuffix = /, *(?:(?:app|appartement|apt|bureau|local|ste|suite|unit[eé]?)[.]? +#? *|# *)[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+/** Split only a recognized trailing unit for the owner's two address inputs. */
+export function splitAddressUnit(value: string | null): [string, string] {
+  const address = value ?? "";
+  const comma = address.lastIndexOf(",");
+  if (comma > 0 && address.slice(0, comma).trim() && unitSuffix.test(addressComparable(address.slice(comma)))) {
+    return [address.slice(0, comma).trimEnd(), address.slice(comma + 1).trim()];
+  }
+  return [address, ""];
+}
+
 const entranceComparable = (value: string | null) => {
   const wholeAddress = addressComparable(value);
   return wholeAddress.replace(unitSuffix, "").trim() || wholeAddress;

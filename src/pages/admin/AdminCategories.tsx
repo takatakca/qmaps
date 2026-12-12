@@ -69,25 +69,23 @@ function CategoryAdmin({ adminId }: { adminId: string }) {
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
-    // Paginated fetch — DB holds 1100+ categories; Supabase caps each query at 1000 rows.
-    const pageSize = 1000;
+    const pageSize = 1000; // PostgREST caps each read at 1,000 rows.
     const all: Row[] = [];
-    let from = 0;
-    // Safety cap: 20 pages = 20k rows
+    let after: string | undefined;
+    // Display order can change while the catalogue is loading. Page by its immutable ID.
     try {
       for (let i = 0; i < 20; i++) {
-        const { data, error } = await supabase
-          .from("categories")
-          .select(categoryColumns)
-          .order("sort_order", { ascending: true })
-          .range(from, from + pageSize - 1);
+        let query = supabase.from("categories").select(categoryColumns)
+          .order("id", { ascending: true }).limit(pageSize);
+        if (after) query = query.gt("id", after);
+        const { data, error } = await query;
         if (error) throw error;
-        const batch = (data as Row[]) ?? [];
-        all.push(...batch);
-        if (batch.length < pageSize) break;
-        from += pageSize;
+        if (!Array.isArray(data)) throw new Error("Catégories indisponibles");
+        all.push(...data);
+        if (data.length < pageSize) break;
+        after = data[data.length - 1].id;
       }
-      setRows(all);
+      setRows(sortCategories(all));
     } catch (error: unknown) {
       setLoadError(errorMessage(error));
     } finally {
