@@ -48,6 +48,9 @@ Le champ `missing` nomme les migrations du candidat absentes du registre.
 Toute entrée `unknown` nécessite une explication avant de poursuivre.
 `ok: true` confirme que le registre correspond au jeu candidat. Le script
 renvoie `1` pour un écart et `2` si la lecture a échoué.
+Les champs `firstApplied` et `lastApplied` sont les bornes chronologiques des
+reçus calculées par PostgreSQL, indépendamment de l’ordre des noms de fichiers
+et du décalage horaire affiché.
 
 Ne jamais réappliquer une migration déjà inscrite : `apply-upgrades.sh` saute
 de lui-même tout fichier présent dans le registre et n'applique que le reste.

@@ -1,3 +1,11 @@
+2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | PostgreSQL jetable et rollback vérifiés | garder le repère lorsque le propriétaire corrige un complément d’unité reconnu | vérifier la CI de la migration 058 et la livraison autorisée de l’API
+
+2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | chronologie erronée reproduite avec PostgreSQL et 13 tests verts | calculer les dates de première et dernière application dans la base | vérifier l’audit dans la CI du candidat
+
+2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | doublon reproduit avec le SDK et 84 tests ciblés verts | confirmer une réponse à un devis par référence exacte et relire un envoi ambigu en GET | vérifier le module Web servi puis reprendre la lecture connectée autorisée
+
+2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | retour vers une autre fiche reproduit et corrigé dans Chromium local | confirmer la fiche du retour Checkout Classic dans les commerces du compte et proposer la facturation ordinaire si elle est absente | vérifier le module Web servi puis la recette Stripe Sandbox autorisée
+
 2026-12-12 | Codex | codex/qmaps-web-origin-consistency | PostgreSQL jetable et rollback vérifiés | réparer le résumé public d’une semaine inchangée et confirmer la paire dans le reçu propriétaire | vérifier la CI de la migration 056 et la livraison autorisée de l’API
 
 2026-12-12 | Codex | codex/qmaps-web-origin-consistency | trois faux reçus reproduits et 107 tests ciblés verts | comparer les chemins et octets de l’entrée Web et du module de compte sur les deux domaines | vérifier le SHA et les fichiers en ligne

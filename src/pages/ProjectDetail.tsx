@@ -37,6 +37,7 @@ function ProjectReadStatus() {
 const discussionKey = (viewer: string | undefined, quoteId: string | null) =>
   ["classic-project-quote-thread", viewer, quoteId] as const;
 const discussionLoadError = "Impossible de charger la discussion.";
+type PendingReply = { id: string; body: string; canRetry: boolean };
 
 function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
   const { toast } = useToast();
@@ -59,11 +60,13 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
   const request = !project.isError ? project.data : null;
   const [categoryName, setCategoryName] = useState<string | null>(null);
   const [businesses, setBusinesses] = useState<Record<string, BusinessLite>>({});
-  const { quotes, loading, error: quotesError, refresh, sendQuoteMessage, fetchQuoteMessages } = useProjectQuotes(request?.id);
+  const { quotes, loading, error: quotesError, refresh, sendQuoteMessage, readQuoteMessage, fetchQuoteMessages } = useProjectQuotes(request?.id);
   const [openQuoteId, setOpenQuoteId] = useState<string | null>(null);
   const selectedQuoteId = !loading && !quotesError && quotes.some(quote => quote.id === openQuoteId) ? openQuoteId : null;
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [pendingReplies, setPendingReplies] = useState<Record<string, PendingReply | undefined>>({});
   const inFlight = useRef(new Set<string>());
+  const replyScope = useRef<AbortController | null>(null);
   const [sendingQuotes, setSendingQuotes] = useState<Record<string, boolean>>({});
   const thread = useQuery({
     queryKey: discussionKey(viewer, selectedQuoteId),
@@ -76,6 +79,12 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
       return data;
     },
   });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    replyScope.current = controller;
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (!request?.category_id) {
@@ -107,24 +116,43 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
     setOpenQuoteId(current => current === quoteId ? null : quoteId);
   };
 
-  const sendReply = async (quoteId: string) => {
-    const body = (drafts[quoteId] ?? "").trim();
-    if (!viewer || selectedQuoteId !== quoteId || !thread.isSuccess || thread.isFetching || !body ||
-        inFlight.current.has(quoteId)) return;
+  const submitReply = async (quoteId: string, verify: boolean) => {
+    const pending = pendingReplies[quoteId];
+    const body = pending?.body ?? (drafts[quoteId] ?? "").trim();
+    const signal = replyScope.current?.signal;
+    if (!viewer || !signal || signal.aborted || selectedQuoteId !== quoteId || !body || inFlight.current.has(quoteId)) return;
+    if (verify && !pending) return;
+    if (!verify && (!thread.isSuccess || thread.isFetching || (pending && !pending.canRetry))) return;
+    const attempt = pending ?? { id: crypto.randomUUID(), body, canRetry: false };
     inFlight.current.add(quoteId);
     setSendingQuotes(current => ({ ...current, [quoteId]: true }));
     try {
-      const { data, error } = await sendQuoteMessage(quoteId, body);
-      if (error || !data?.id || data.quote_id !== quoteId || data.sender_user_id !== viewer || data.body !== body) {
-        throw new Error(error || "L’envoi du message n’a pas été confirmé.");
+      const { data, error, status } = verify
+        ? await readQuoteMessage(quoteId, attempt.id, signal)
+        : await sendQuoteMessage(quoteId, attempt.id, body, signal);
+      if (signal.aborted) return;
+      if (!verify && !pending && status >= 400 && status < 500 && error &&
+          (/^2[23]/.test(error.code) || error.code === "42501")) {
+        toast({ title: "Erreur", description: error.message, variant: "destructive" });
+        return;
       }
+      if (error || status !== (verify ? 200 : 201) || !Array.isArray(data)) throw new Error("Envoi non confirmé");
+      if (verify && data.length === 0) {
+        setPendingReplies(current => ({ ...current, [quoteId]: { ...attempt, canRetry: true } }));
+        return;
+      }
+      const row = data.length === 1 ? data[0] : null;
+      if (row?.id !== attempt.id || row.quote_id !== quoteId || row.sender_user_id !== viewer || row.body !== body) {
+        throw new Error("Envoi non confirmé");
+      }
+      setPendingReplies(current => ({ ...current, [quoteId]: undefined }));
       setDrafts(current => current[quoteId]?.trim() === body ? { ...current, [quoteId]: "" } : current);
       void cache.invalidateQueries({ queryKey: discussionKey(viewer, quoteId), exact: true });
-    } catch (error) {
-      toast({ title: "Erreur", description: error instanceof Error ? error.message : "Envoi indisponible", variant: "destructive" });
+    } catch {
+      if (!signal.aborted) setPendingReplies(current => ({ ...current, [quoteId]: { ...attempt, canRetry: false } }));
     } finally {
       inFlight.current.delete(quoteId);
-      setSendingQuotes(current => ({ ...current, [quoteId]: false }));
+      if (!signal.aborted) setSendingQuotes(current => ({ ...current, [quoteId]: false }));
     }
   };
 
@@ -232,7 +260,9 @@ function ProjectRecord({ id, viewer }: { id?: string; viewer?: string }) {
                 onRetryThread={() => void thread.refetch({ cancelRefetch: false })}
                 reply={drafts[q.id] ?? ""}
                 onReplyChange={value => setDrafts(current => ({ ...current, [q.id]: value }))}
-                onSendReply={() => void sendReply(q.id)}
+                onSendReply={() => void submitReply(q.id, false)}
+                onVerifyReply={() => void submitReply(q.id, true)}
+                pendingReply={pendingReplies[q.id]}
                 sending={Boolean(sendingQuotes[q.id])}
               />
             ))}
@@ -256,10 +286,12 @@ interface QuoteCardProps {
   reply: string;
   onReplyChange: (v: string) => void;
   onSendReply: () => void;
+  onVerifyReply: () => void;
+  pendingReply?: PendingReply;
   sending: boolean;
 }
 
-const QuoteCard = ({ quote, business, currentUserId, onOpenThread, expanded, thread, discussionState, onRetryThread, reply, onReplyChange, onSendReply, sending }: QuoteCardProps) => (
+const QuoteCard = ({ quote, business, currentUserId, onOpenThread, expanded, thread, discussionState, onRetryThread, reply, onReplyChange, onSendReply, onVerifyReply, pendingReply, sending }: QuoteCardProps) => (
   <Card className="p-3">
     <div className="flex items-start gap-3">
       <div className="w-10 h-10 rounded-lg bg-muted overflow-hidden shrink-0">
@@ -308,6 +340,14 @@ const QuoteCard = ({ quote, business, currentUserId, onOpenThread, expanded, thr
                 );
               })
             )}
+            {pendingReply && (
+              <div className="space-y-2">
+                <p role="alert" className="text-xs text-muted-foreground">{pendingReply.canRetry
+                  ? "Aucun message correspondant trouvé. Vous pouvez renvoyer le même message."
+                  : "Envoi non confirmé. Vérifiez si le message a été reçu."}</p>
+                <Button type="button" size="sm" variant="outline" disabled={sending} onClick={onVerifyReply}>Vérifier l’envoi</Button>
+              </div>
+            )}
             <div className="flex gap-2 mt-2">
               <Textarea
                 value={reply}
@@ -316,9 +356,10 @@ const QuoteCard = ({ quote, business, currentUserId, onOpenThread, expanded, thr
                 placeholder="Votre message..."
                 className="text-xs"
                 maxLength={1000}
+                disabled={sending || !!pendingReply}
               />
-              <Button size="sm" onClick={onSendReply} disabled={discussionState !== "ready" || !currentUserId || !reply.trim() || sending}>
-                {sending ? "..." : "Envoyer"}
+              <Button size="sm" onClick={onSendReply} disabled={discussionState !== "ready" || !currentUserId || !reply.trim() || sending || (pendingReply && !pendingReply.canRetry)}>
+                {sending ? "..." : pendingReply?.canRetry ? "Renvoyer" : "Envoyer"}
               </Button>
             </div>
           </div>

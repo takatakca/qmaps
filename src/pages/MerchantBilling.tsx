@@ -65,12 +65,18 @@ async function readHistoryPage(businessId: string, previous?: BillingEvent) {
 
 const MerchantBilling = () => {
   const { user } = useAuth();
-  return <MerchantBillingForViewer key={user?.id ?? "guest"} user={user} />;
+  const [searchParams] = useSearchParams();
+  const returnedFromCheckout = searchParams.get("checkout") === "success";
+  return <MerchantBillingForViewer key={`${user?.id ?? "guest"}:${returnedFromCheckout}`}
+    user={user} returnedFromCheckout={returnedFromCheckout} />;
 };
 
-const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["user"] }) => {
+const MerchantBillingForViewer = ({ user, returnedFromCheckout }: {
+  user: ReturnType<typeof useAuth>["user"];
+  returnedFromCheckout: boolean;
+}) => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const ownerId = user?.id;
   const { toast } = useToast();
   const [portalLoading, setPortalLoading] = useState(false);
   const portalRequest = useRef<AbortController | null>(null);
@@ -87,31 +93,34 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
   const currentBusinessRead = businessRead?.attempt === businessAttempt ? businessRead : null;
   const businessId = currentBusinessRead?.state === "ready" ? currentBusinessRead.businessId : null;
   const businessLoading = Boolean(user && !currentBusinessRead);
+  const checkoutBusinessUnavailable = returnedFromCheckout && currentBusinessRead?.state === "ready" && !businessId;
   const [history, setHistory] = useState<BillingHistoryRead | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const currentHistory = history?.businessId === businessId && history.attempt === historyAttempt ? history : null;
   const { subscription, plan, status, isFree, loading: subLoading, error: subscriptionError, refresh: refreshSubscription } = useMerchantSubscription(businessId);
 
   useEffect(() => {
-    if (!user) return;
+    if (!ownerId) return;
     let cancelled = false;
     void (async () => {
       try {
         const { data, error } = await supabase
           .from("businesses")
           .select("id")
-          .eq("owner_user_id", user.id)
+          .eq("owner_user_id", ownerId)
           .order("name", { ascending: true });
         if (cancelled) return;
         if (error || !Array.isArray(data)) throw new Error("Lecture des commerces non confirmée");
-        const selected = chooseMerchantBusiness(data, getSavedMerchantBusinessId(user.id));
+        const savedBusinessId = getSavedMerchantBusinessId(ownerId);
+        const selected = returnedFromCheckout ? data.find(business => business.id === savedBusinessId)
+          : chooseMerchantBusiness(data, savedBusinessId);
         setBusinessRead({ attempt: businessAttempt, state: "ready", businessId: selected?.id ?? null });
       } catch {
         if (!cancelled) setBusinessRead({ attempt: businessAttempt, state: "error" });
       }
     })();
     return () => { cancelled = true; };
-  }, [user?.id, businessAttempt]);
+  }, [ownerId, businessAttempt, returnedFromCheckout]);
 
   useEffect(() => {
     if (!businessId) return;
@@ -165,8 +174,6 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
     ? new Date(subscription.current_period_end).toLocaleDateString("fr-CA")
     : null;
   const subscriptionInactive = status === "canceled";
-  // A return URL is not payment proof. Only a recorded Stripe subscription can end the pending display.
-  const returnedFromCheckout = searchParams.get("checkout") === "success";
   // A transferred listing can still have the Stripe row of its previous billing owner.
   const selectedSubscription = businessId !== null && subscription?.business_id === businessId;
   const confirmedBillingOwner = selectedSubscription && Boolean(user?.id && subscription?.user_id === user.id);
@@ -175,6 +182,7 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
   const hasRecordedStripeSubscription = confirmedBillingOwner &&
     subscription?.provider === "stripe" && Boolean(subscription.provider_subscription_id) &&
     (status === "active" || status === "trialing");
+  // The subscription read determines whether the Checkout return is still pending.
   const awaitingCheckout = returnedFromCheckout && !hasRecordedStripeSubscription;
   const canOpenPortal = Boolean(confirmedBillingOwner && !subLoading && !subscriptionError && !isFree && portalCustomer);
 
@@ -244,7 +252,7 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
       <MerchantPageHeader title="Facturation" subtitle="Paiements sécurisés par Stripe" back={-1} />
 
       <div className="p-4 space-y-4">
-        {returnedFromCheckout && (
+        {returnedFromCheckout && !checkoutBusinessUnavailable && (
           <section aria-labelledby="checkout-return-title" className="space-y-2 rounded-xl border border-primary/30 bg-card p-4">
             <h2 id="checkout-return-title" className="font-heading font-semibold">
               {awaitingCheckout ? "Confirmation de l’abonnement en attente" : "Retour de Checkout"}
@@ -279,6 +287,13 @@ const MerchantBillingForViewer = ({ user }: { user: ReturnType<typeof useAuth>["
                 <p>Impossible de vérifier vos commerces.</p>
                 <Button type="button" variant="outline" size="sm" onClick={() => setBusinessAttempt(attempt => attempt + 1)}>
                   Réessayer les commerces
+                </Button>
+              </div>
+            ) : checkoutBusinessUnavailable ? (
+              <div className="space-y-2 text-sm">
+                <p role="alert">Impossible de confirmer la fiche de ce retour Checkout.</p>
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/merchant/billing">Voir la facturation de mes commerces</Link>
                 </Button>
               </div>
             ) : !businessId ? (
