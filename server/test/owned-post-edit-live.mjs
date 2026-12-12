@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 
 export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observer, noTermsOwner, otherListing, fixtureSql }) {
   const origin = new URL(localApi);
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use a disposable loopback API");
   async function request(path, { member, method = "GET", data, status = 200, privateReceipt = false,
-    browser = true, browserOrigin = "https://qmaps.ca", token = member?.token } = {}) {
+    browser = true, browserOrigin = "https://qmaps.ca", token = member?.token, signal = AbortSignal.timeout(10_000) } = {}) {
     const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${path}`, origin), {
-      method, redirect: "error", signal: AbortSignal.timeout(10_000),
+      method, redirect: "error", signal,
       headers: {
         ...(browser && { Origin: browserOrigin }),
         ...(token && (browser ? { Cookie: `__Host-qmaps_session=${token}` } : { Authorization: `Bearer ${token}` })),
@@ -162,34 +163,62 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
   assert.deepEqual(rows(), afterWithdrawal);
   assert.deepEqual((await request(feed)).map(row => row.id), [first.requestId]);
 
-  // Prove that changing the current owner takes precedence over an edit that
-  // begins while the administrator still holds the listing row lock.
-  async function waitForActivity(where) {
-    for (let attempt = 0; attempt < 40; attempt++) {
-      if (sql(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ${where});`).trim() === "t") return true;
+  // Keep the listing locked until PostgreSQL confirms that the edit is waiting
+  // on this exact transfer. Slow scheduling must not release the lock early.
+  async function waitForActivity(check) {
+    const deadline = performance.now() + 7_000;
+    while (performance.now() < deadline) {
+      const result = check();
+      if (result) return result;
       await delay(50);
     }
-    return false;
+    return null;
   }
-  const transfer = new Promise(resolve => {
-    const child = execFile("docker", ["exec", "-i", "-e", "PGAPPNAME=qmaps_post_edit_transfer_qa", dbContainer,
-      "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1", "-v", `listing=${place.id}`,
-      "-v", `next_owner=${noTermsOwner.user_id}`, "-f", "-"], { timeout: 10_000 }, resolve);
-    child.stdin.end(`BEGIN;
-      UPDATE public.businesses SET owner_user_id=:'next_owner' WHERE id=:'listing';
-      SELECT pg_sleep(3);
-      COMMIT;
-    `);
-  });
-  assert.ok(await waitForActivity("application_name='qmaps_post_edit_transfer_qa' AND wait_event='PgSleep'"));
+  const transferName = "qmaps_post_edit_transfer_" + randomUUID().replaceAll("-", "");
+  const transfer = promisify(execFile)("docker", [
+    "exec", "-i", "-e", `PGAPPNAME=${transferName}`, dbContainer,
+    "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1", "-v", `listing=${place.id}`,
+    "-v", `next_owner=${noTermsOwner.user_id}`, "-f", "-",
+  ], { timeout: 25_000 });
+  const transferResult = transfer.then(() => null, error => error);
+  const { stdin } = transfer.child;
+  let inputError;
+  stdin.on("error", error => { inputError = error; });
+  const editController = new AbortController();
   const firstContent = { title: first.title, body: first.body };
-  const formerOwner = update(first.requestId, { ...next, expected: firstContent }, owner, { status: 404 })
-    .then(() => null, error => error);
-  const waited = await waitForActivity("wait_event_type='Lock' AND query LIKE 'SELECT * FROM public.qmaps_edit_owned_post_content_guarded(%'");
-  const [transferError, editError] = await Promise.all([transfer, formerOwner]);
-  assert.ifError(transferError);
-  assert.ifError(editError);
-  assert.ok(waited, "Edit must wait for the listing lock before confirming the current owner");
+  let formerOwner;
+  let commit = false;
+  try {
+    stdin.write(
+      "BEGIN;\nSET LOCAL lock_timeout='7s';\nSET LOCAL idle_in_transaction_session_timeout='12s';\n" +
+      "UPDATE public.businesses SET owner_user_id=:'next_owner' WHERE id=:'listing';\n",
+    );
+    const transferPid = await waitForActivity(() => Number(sql(`
+      SELECT pid FROM pg_stat_activity
+      WHERE application_name='${transferName}' AND state='idle in transaction'
+        AND query LIKE 'UPDATE public.businesses SET owner_user_id=%';`).trim()));
+    assert.ok(Number.isSafeInteger(transferPid) && transferPid > 0, "Transfer must hold the listing lock");
+
+    formerOwner = update(first.requestId, { ...next, expected: firstContent }, owner, {
+      status: 404, signal: AbortSignal.any([editController.signal, AbortSignal.timeout(10_000)]),
+    }).then(() => null, error => error);
+    const blocked = await waitForActivity(() => sql(`
+      SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+      WHERE wait_event_type='Lock'
+        AND query LIKE 'SELECT * FROM public.qmaps_edit_owned_post_content_guarded(%'
+        AND ${transferPid} = ANY (pg_blocking_pids(pid)));`).trim() === "t");
+    assert.ok(blocked, "Edit must wait for the listing lock before confirming the current owner");
+    commit = true;
+  } finally {
+    if (!commit) editController.abort();
+    stdin.end(commit ? "COMMIT;\n" : "ROLLBACK;\n");
+    const [transferError, editError] = await Promise.all([transferResult, formerOwner]);
+    if (commit) {
+      assert.ifError(inputError);
+      assert.ifError(transferError);
+      assert.ifError(editError);
+    }
+  }
   await exact(first.requestId, owner, { status: 404 });
   assert.equal((await catalogue(owner)).some(row => row.id === place.id), false);
   assert.equal((await catalogue(noTermsOwner)).find(row => row.id === place.id)?.owner_post_edit_available, true);
