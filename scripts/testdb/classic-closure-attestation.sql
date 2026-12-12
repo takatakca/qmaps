@@ -1,5 +1,19 @@
 -- Disposable Classic stack only. All fixtures rolled back.
 begin;
+-- Simulate a row predating the guard inside this rolled-back fixture only.
+alter table public.account_deletion_requests disable trigger trg_guard_classic_closure_completion;
+insert into public.account_deletion_requests(id,user_id,status) values
+ ('e2222222-2222-4222-8222-222222222223','e1111111-1111-4111-8111-111111111114','completed');
+alter table public.account_deletion_requests enable trigger trg_guard_classic_closure_completion;
+update public.account_deletion_requests set internal_note='historical fixture preserved'
+ where id='e2222222-2222-4222-8222-222222222223';
+do $
+begin
+  if not exists(select 1 from public.account_deletion_requests where id='e2222222-2222-4222-8222-222222222223' and status='completed' and internal_note='historical fixture preserved')
+     or exists(select 1 from qmaps_closure_private.erasure_attestations where request_id='e2222222-2222-4222-8222-222222222223') then
+    raise exception 'Historical completion not preserved';
+  end if;
+end $;
 insert into auth.users(id) values ('e1111111-1111-4111-8111-111111111111');
 insert into public.account_deletion_requests(id,user_id,status) values
  ('e2222222-2222-4222-8222-222222222221','e1111111-1111-4111-8111-111111111111','processing'),
