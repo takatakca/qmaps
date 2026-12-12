@@ -52,3 +52,6 @@ Migration additive cd1ac71c5b4f58824575246297de2127eb7f7096 ; tests transactionn
 
 ### Reprise — ChatGPT, 11 décembre 2026
 HEAD b655e09 : Classic attestation réussie 48914443309, CI réussie 48914443290, standalone échoué 48914443257 (upgrade rollback réussi). Diagnostic et renforcement des tests sur PR 396 uniquement.
+
+### Reprise compatibilité — ChatGPT, 11 décembre 2026
+Écritures interrompues absentes. Correction additive standalone et tests isolés uniquement.
