@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 // langues, accessibilité (colonnes text[] dédiées, listes fermées). Version
 // attendue comparée comme des ensembles, nettoyage au référentiel, projection
 // publique.
-export async function verifyOwnedPlaceAttributes({ localApi, place, owner, observer }) {
+export async function verifyOwnedPlaceAttributes({ localApi, place, owner, observer, seedLegacyPayment }) {
   const origin = new URL(localApi);
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/attributes`;
@@ -78,5 +78,19 @@ export async function verifyOwnedPlaceAttributes({ localApi, place, owner, obser
   assert.deepEqual((await save(expectedFrom(second), expectedFrom(second))).payment_methods, second.payment_methods);
   const cleared = await save({ payment_methods: [], languages: [], accessibility: [] }, expectedFrom(second));
   assert.deepEqual(cleared, { id: place.id, payment_methods: [], languages: [], accessibility: [] });
-  console.log("Owner attributes section: closed-list sanitisation, set-version guard and public projection verified.");
+
+  seedLegacyPayment("Mode historique");
+  const legacy = await read();
+  assert.deepEqual(legacy.payment_methods, ["Espèces", "Mode historique"]);
+  const requested = { ...expectedFrom(legacy), payment_methods: ["Espèces", "Interac"] };
+  const saved = await save(requested, expectedFrom(legacy));
+  assert.deepEqual(saved.payment_methods, ["Espèces", "Interac", "Mode historique"]);
+  assert.deepEqual(await read(), saved);
+  assert.deepEqual((await request(`/v1/browser/directory/${place.id}`)).payment_methods, saved.payment_methods);
+
+  // An intervening legacy change must invalidate the whole expected snapshot.
+  seedLegacyPayment("Ancienne carte");
+  await save(requested, expectedFrom(saved), 409);
+  assert.deepEqual((await read()).payment_methods, ["Espèces", "Ancienne carte"]);
+  console.log("Owner attributes section: closed-list sanitisation, legacy preservation, set-version guard and public projection verified.");
 }
