@@ -56,6 +56,11 @@ beforeEach(() => {
     expect(opts.method).toBe("PATCH");
     const { display_name } = JSON.parse(String(opts.body));
     await writeGate;
+    const revision = url.searchParams.get("display_name");
+    const storedName = profiles[id].display_name;
+    if (revision !== null && revision !== (storedName === null ? "is.null" : `eq.${storedName}`)) {
+      return Response.json([]);
+    }
     if (actuallyPersist) profiles[id] = { id, display_name };
     return Response.json(writeRows ?? [{ id, display_name }]);
   });
@@ -180,6 +185,43 @@ describe("édition du profil client", () => {
     expect(input()).toHaveValue("Nouveau nom");
     expect(methods()).toEqual(["GET", "PATCH", "GET", "GET"]);
     expect(fake.toast).not.toHaveBeenCalled();
+  });
+
+  it.each(["Ancien nom", null])(
+    "préserve un nom enregistré après la lecture du formulaire (%s)", async previousName => {
+      actuallyPersist = true;
+      profiles["compte-a"].display_name = previousName;
+      await render();
+      await edit();
+
+      profiles["compte-a"].display_name = "Nom enregistré par l’autre onglet";
+      await press("Enregistrer");
+      expect(profiles["compte-a"].display_name).toBe("Nom enregistré par l’autre onglet");
+      expect(input()).toHaveValue("Nouveau nom");
+      expect(fake.toast).not.toHaveBeenCalled();
+
+      await press("Vérifier mon profil");
+      expect(methods()).toEqual(["GET", "PATCH", "GET"]);
+      expect(profiles["compte-a"].display_name).toBe("Nom enregistré par l’autre onglet");
+      expect(input()).toHaveValue("Nouveau nom");
+      await press("Enregistrer");
+      expect(methods()).toEqual(["GET", "PATCH", "GET", "PATCH"]);
+      expect(profiles["compte-a"].display_name).toBe("Nouveau nom");
+      expect(host).toHaveTextContent("Page de votre profil");
+    },
+  );
+
+  it("enregistre le premier nom quand le profil n’en contient aucun", async () => {
+    actuallyPersist = true;
+    profiles["compte-a"].display_name = null;
+    await render();
+    expect(input()).toHaveValue("");
+    await edit();
+    await press("Enregistrer");
+    expect(profiles["compte-a"].display_name).toBe("Nouveau nom");
+    const [patch] = fake.fetch.mock.calls[1];
+    expect(new URL(patch).searchParams.get("display_name")).toBe("is.null");
+    expect(host).toHaveTextContent("Page de votre profil");
   });
 
   it("ignore un reçu tardif après un changement de compte", async () => {

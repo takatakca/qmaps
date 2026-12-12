@@ -19,13 +19,14 @@ function profileFor(data: unknown, accountId: string): ProfileReceipt | null {
 function ProfileEditor({ accountId }: { accountId: string }) {
   const navigate = useNavigate();
   const [readState, setReadState] = useState<"loading" | "ready" | "failed">("loading");
-  const [savedName, setSavedName] = useState("");
+  const [savedName, setSavedName] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
   const [saving, setSaving] = useState(false);
   const [unconfirmedName, setUnconfirmedName] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState("");
   const activeRequest = useRef<AbortController | null>(null);
+  const hasChanges = draftName !== (savedName ?? "");
 
   const confirmSave = useCallback(() => {
     toast({ title: "Profil mis à jour" });
@@ -46,12 +47,12 @@ function ProfileEditor({ accountId }: { accountId: string }) {
       if (!row) throw new Error("Profil non confirmé");
       if (expectedName === undefined) {
         setReadState("ready");
-        setSavedName(row.display_name ?? "");
+        setSavedName(row.display_name);
         setDraftName(row.display_name ?? "");
       } else if (row.display_name === expectedName) {
         confirmSave();
       } else {
-        setSavedName(row.display_name ?? "");
+        setSavedName(row.display_name);
         setUnconfirmedName(null);
         setNotice("Le nom enregistré ne correspond pas encore. Votre saisie est conservée.");
       }
@@ -77,15 +78,16 @@ function ProfileEditor({ accountId }: { accountId: string }) {
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (activeRequest.current || readState !== "ready" || unconfirmedName !== null || draftName === savedName) return;
+    if (activeRequest.current || readState !== "ready" || unconfirmedName !== null || !hasChanges) return;
     const name = draftName;
     const controller = new AbortController();
     activeRequest.current = controller;
     setSaving(true);
     setNotice("");
     try {
-      const { data, error } = await supabase.from("profiles").update({ display_name: name })
-        .eq("id", accountId).select("id,display_name").abortSignal(controller.signal);
+      const update = supabase.from("profiles").update({ display_name: name }).eq("id", accountId);
+      const matchingName = savedName === null ? update.is("display_name", null) : update.eq("display_name", savedName);
+      const { data, error } = await matchingName.select("id,display_name").abortSignal(controller.signal);
       if (controller.signal.aborted) return;
       if (!error && profileFor(data, accountId)?.display_name === name) confirmSave();
       else setUnconfirmedName(name);
@@ -128,7 +130,7 @@ function ProfileEditor({ accountId }: { accountId: string }) {
           </div>
         )}
         {notice && <p role="status" className="text-muted-foreground">{notice}</p>}
-        <Button type="submit" disabled={saving || unconfirmedName !== null || draftName === savedName} className="w-full rounded-full">
+        <Button type="submit" disabled={saving || unconfirmedName !== null || !hasChanges} className="w-full rounded-full">
           {saving ? "Enregistrement…" : "Enregistrer"}
         </Button>
       </form>
