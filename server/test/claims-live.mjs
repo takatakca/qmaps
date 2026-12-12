@@ -37,7 +37,7 @@ async function request(path, { method = "GET", member, data, browser = false,
   if (data !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(new URL(path, origin), {
     method, headers, redirect: "error", signal: AbortSignal.timeout(12_000),
-    body: data === undefined ? undefined : JSON.stringify(data),
+    body: data === undefined || Buffer.isBuffer(data) ? data : JSON.stringify(data),
   });
   const expected = Array.isArray(status) ? status : [status];
   assert.ok(expected.includes(response.status), `${method} ${path}: expected ${expected.join(" / ")}, got ${response.status}`);
@@ -87,8 +87,8 @@ const second = await data("/v1/accounts/register", {
   method: "POST", data: { handle: `${handle}-b`, password }, status: 201,
 });
 const primary = {
-  contactName: "QA claimant A", email: "qa-claimant-a@example.invalid",
-  message: "Private claim verification details A",
+  contactName: "Élodie de recette", email: "qa-claimant-a@example.invalid",
+  message: "Private claim verification details A, avec 🧰",
 };
 const rival = {
   contactName: "QA claimant B", email: "qa-claimant-b@example.invalid",
@@ -113,6 +113,23 @@ await request(inAccount(queuePath, first), { member: admin, status: 409 });
 await request(inAccount(claim("0001"), first), { member: second, status: 409 });
 await request(inAccount(claim("0001"), first), { method: "POST", member: second, data: rival, status: 409 });
 assert.deepEqual(await state("0001", first), { status: "none" });
+
+const [wireStart, wireEnd] = JSON.stringify({ ...primary, message: "Private verification details �" }).split("�");
+const invalidWireClaim = Buffer.concat([Buffer.from(wireStart), Buffer.from([0xff]), Buffer.from(wireEnd)]);
+for (const browser of [false, true]) {
+  const invalidRequestId = randomUUID();
+  for (const [field, value] of Object.entries({
+    contactName: "Élodie\uD800", email: "recette\uDFFF@example.invalid",
+    message: "Private verification details \uD800",
+  })) {
+    assert.deepEqual((await post(claim("0001"), first, {
+      ...primary, [field]: value, requestId: invalidRequestId,
+    }, { browser, status: 400 })).data, { error: "Champ invalide: " + field });
+  }
+  assert.deepEqual((await post(claim("0001"), first, invalidWireClaim, { browser, status: 400 })).data,
+    { error: "JSON invalide" });
+  await request(submissionReceipt("0001", first, invalidRequestId), { member: first, browser, status: 404 });
+}
 
 for (const invalid of [
   { contactName: "   " }, { contactName: "a".repeat(121) }, { contactName: "A\0B" }, { email: "not.an.email" },
@@ -334,10 +351,15 @@ assert.deepEqual(losingClaimEvidence, {
 }, "The competing claimant must get a terminal result and no longer be waiting in the admin queue");
 
 const requestId = randomUUID();
-const keyedAttempt = { ...rival, requestId };
+const keyedAttempt = { ...rival, message: `${rival.message} — reçu �`, requestId };
 const receiptFor = (status, requestId) => ({ status, requestId });
 const pendingAt = async (suffix, email) => (await queue()).filter(row => row.placeId === fixture(suffix) && row.email === email);
 const sent = (await post(claim("0002"), second, keyedAttempt, { browser: true })).data;
+// PostgreSQL would serialize an unpaired surrogate as the same literal
+// replacement character. A malformed replay must never confirm this attempt.
+const malformedReplay = { ...keyedAttempt, message: keyedAttempt.message.replace("�", "\uD800") };
+assert.deepEqual((await post(claim("0002"), second, malformedReplay, { status: 400 })).data,
+  { error: "Champ invalide: message" });
 // The transaction has committed, but a claimant may not have received the POST
 // response. Read the exact attempt with no replay and no private form fields.
 assert.deepEqual(await data(submissionReceipt("0002", second, requestId), { member: second, browser: true }),
@@ -363,6 +385,8 @@ for (const path of [submissionPath, submissionPath + "?requestId=" + requestId,
 const keyedQueue = await pendingAt("0002", rival.email);
 assert.equal(keyedQueue.length, 1);
 assert.deepEqual(Object.keys(keyedQueue[0]).sort(), fieldSet, "The admin queue must not expose the attempt key");
+assert.equal(keyedQueue[0].message, keyedAttempt.message);
+console.log("QMAPS claim receipts: malformed Unicode is refused without a receipt and valid Unicode is preserved exactly.");
 await review(keyedQueue[0].id, "reject");
 await receipt(keyedQueue[0].id, rejectedReceipt);
 

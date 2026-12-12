@@ -9,7 +9,7 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
 
   const base = "/v1/browser";
   const preferences = "/me/directory-preferences";
-  const prefix = randomBytes(4).toString("hex") + "-0000-4000-8000-";
+  const prefix = "a" + randomBytes(4).toString("hex").slice(1) + "-0000-4000-8000-";
   const place = number => prefix + String(number).padStart(12, "0");
   const opened = new Set();
 
@@ -108,14 +108,23 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
     assert.deepEqual([mostRecent.id, next.id], [place(26), place(27)],
       "A consultation with an older transaction timestamp must not lower the latest stored visit.");
 
+    const listing = await (await send("/places/" + place(56).toUpperCase(), 200, { cookie: viewer.cookie })).json();
+    assert.equal(listing.id, place(56), "A direct link with uppercase UUID returns the canonical ID.");
+    const mark = action => send(preferences + "/" + listing.id, 204, { cookie: viewer.cookie, method: "PUT",
+      body: { accountId: viewer.id, action } });
+    await mark("view");
+    assert.ok((await read(viewer)).some(row => row.id === listing.id && !row.dismissed));
+    await mark("dismiss");
+
     await logout(viewer.cookie);
     const renewed = await login("login", firstLogin);
     assert.equal(renewed.id, viewer.id);
     assert.ok(renewed.cookie !== viewer.cookie, "Reconnect must issue a new session.");
-    assert.deepEqual(await read(renewed), rows);
+    assert.deepEqual(await read(renewed), [...rows, { id: listing.id, city: null, dismissed: true, category_ids: [] }]);
     assert.deepEqual(await read(observer), observerBefore);
   } finally {
     await Promise.all([...opened].map(logout));
   }
   console.log("25 visible consultations preserve monotonic recency across older writes, reconnect and isolated observer.");
+  console.log("A direct link with uppercase UUID records the canonical consultation and keeps its dismissal after reconnect.");
 }

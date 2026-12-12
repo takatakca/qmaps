@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-owner-contact-receipt | faux reçu reproduit et refus confirmé sur PostgreSQL jetable | préserver la saisie Unicode exacte des revendications en refusant les octets et les champs mal formés | vérifier la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-classic-transfer-pages | limite reproduite avec le SDK Classic et 30 tests ciblés verts | retrouver la 101e demande de transfert à date égale et relire la même page après échec ou décision | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-verified-receipts | omission reproduite, 162 tests ciblés et PostgreSQL jetable verts | enregistrer la consultation #35 ouverte par un lien direct dont l’UUID contient des majuscules | confirmer la CI et le Web servi
+
 2026-12-12 | Codex | codex/qmaps-consultation-order | republication reproduite, 28 tests ciblés et PostgreSQL jetable verts | confirmer la version du contenu Classic lors de la modification et conserver le brouillon si elle a changé | confirmer la CI et les lectures commerçantes autorisées
 
 2026-12-12 | Codex | codex/qmaps-consultation-order | perte du repère reproduite, PostgreSQL jetable et 13 tests ciblés verts | conserver le repère lors d’une correction d’espaces dans la ville ou la province héritée | vérifier la CI et le SHA de l’API livrée par la voie autorisée
