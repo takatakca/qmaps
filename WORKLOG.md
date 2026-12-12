@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-classic-account-receipt | écrasement reproduit puis corrigé, PostgreSQL jetable et 74 tests Web ciblés verts | ouvrir depuis l’aperçu Classic la galerie de la fiche exacte et préserver les photos ajoutées ailleurs | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-owner-integrity-429 | faux reçu reproduit puis refus vérifié sur PostgreSQL jetable | préserver les coordonnées privées et publiques lorsque le texte ou la révision de contact est mal formé | confirmer la CI puis le SHA de l’API livrée
+
+2026-12-12 | Codex | codex/qmaps-confirmed-evidence | faux reçu reproduit, 62 tests ciblés verts | confirmer les entrées et modules des parcours client, commerçant et administrateur malgré les caches de route | vérifier la CI et la preuve sur les deux domaines
+
 2026-12-12 | Codex | codex/qmaps-classic-project-reports | limite reproduite, 29 tests ciblés et PostgreSQL jetable verts | atteindre la 101e fiche du catalogue Classic à date égale et relire le même curseur sans toucher aux revendications | confirmer la CI et le module Web servi
 
 2026-12-12 | Codex | codex/qmaps-owner-fields-428 | blocage reproduit et corrigé sur PostgreSQL jetable, 18 tests Web ciblés verts | garder les éléments NULL hérités des attributs dans la version et le reçu propriétaire | vérifier la CI, le Web servi et le SHA de l’API livrée par la voie autorisée

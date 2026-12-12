@@ -228,7 +228,14 @@ export async function verifyDirectoryPages(request = fetch) {
 const fullGitSha = /^[0-9a-f]{40}$/;
 const javascriptTypes = ["text/javascript", "application/javascript", "application/x-javascript"];
 const webEntry = /^\/assets\/index-[\w-]+\.js$/;
-const accountImport = /\bimport\s*\(\s*["']\.\/(OwnedWorkspace-[\w-]+\.js)["']\s*\)/g;
+const webModules = new Map([
+  ["/compte", "OwnedWorkspace"],
+  ["/historique", "RecentDirectory"],
+  ["/merchant", "MerchantDashboard"],
+  ["/merchant/guest-manager", "MerchantGuestManager"],
+  ["/admin/businesses", "AdminBusinesses"],
+]);
+const localImport = /\bimport\s*\(\s*["']\.\/([\w-]+\.js)["']\s*\)/g;
 
 function entryIn(html) {
   const sources = [...html.matchAll(/<script\b[^>]*>/gi)]
@@ -260,30 +267,33 @@ async function readWebText(url, request, types, limit) {
 }
 
 async function verifyWebAssets(origin, request) {
-  const pages = await Promise.all(["/", "/compte"].map(async path => {
+  const pages = await Promise.all(["/", ...webModules.keys()].map(async path => {
     const url = origin + path;
     const { content, error } = await readWebText(url, request, ["text/html"], 1024 * 1024);
     const entry = error ? null : entryIn(content);
     return { url, entry, error: error ?? (entry ? null : "Entrée JavaScript locale absente du HTML") };
   }));
-  if (!pages.some(page => page.error) && pages[0].entry !== pages[1].entry)
-    pages[1].error = "L’accueil et /compte référencent des entrées Web différentes";
+  const entry = pages[0].entry;
+  for (const page of pages.slice(1)) {
+    if (entry && !page.error && page.entry !== entry)
+      page.error = "L’accueil et cette page référencent des entrées Web différentes";
+  }
   const rows = pages.map(({ url, error }) => ({ url, error }));
   if (rows.some(row => row.error)) return rows;
 
-  const entry = pages[0].entry;
   const url = origin + entry;
   const bundle = await readWebText(url, request, javascriptTypes, 4 * 1024 * 1024);
   if (bundle.error) return [...rows, { url, error: bundle.error }];
-  const modules = new Set([...bundle.content.matchAll(accountImport)].map(match => match[1]));
-  if (modules.size !== 1) return [...rows, { url, error: "Le module JavaScript de /compte n’est pas identifiable" }];
-  const accountPath = "/assets/" + [...modules][0];
-  const accountUrl = origin + accountPath;
-  const { error, digest } = await readWebText(accountUrl, request, javascriptTypes, 4 * 1024 * 1024);
-  return [...rows,
-    { url, error: null, identity: `${entry}:${bundle.digest}` },
-    { url: accountUrl, error, identity: error ? null : `${accountPath}:${digest}` },
-  ];
+  const imports = [...new Set([...bundle.content.matchAll(localImport)].map(match => match[1]))];
+  const modules = await Promise.all([...webModules].map(async ([page, module]) => {
+    const matches = imports.filter(filename => filename.startsWith(module + "-"));
+    if (matches.length !== 1) return { url: origin + page, error: "Le module JavaScript de cette page n’est pas identifiable" };
+    const asset = "/assets/" + matches[0];
+    const url = origin + asset;
+    const { error, digest } = await readWebText(url, request, javascriptTypes, 4 * 1024 * 1024);
+    return { url, error, key: page, identity: error ? null : `${asset}:${digest}` };
+  }));
+  return [...rows, { url, error: null, key: "/", identity: `${entry}:${bundle.digest}` }, ...modules];
 }
 
 // Read public code, without executing it or assuming an authenticated route.
@@ -303,8 +313,9 @@ export async function verifyWebRelease(expectedSha, request = fetch) {
   if (before.some(row => row.error)) return before;
   const sites = await Promise.all(publicOrigins.map(origin => verifyWebAssets(origin, request)));
   const [primary, mirror] = sites.map(rows => rows.filter(row => row.identity));
-  for (const [index, asset] of mirror.entries()) {
-    if (primary[index] && asset.identity !== primary[index].identity)
+  const primaryIdentities = new Map(primary.map(asset => [asset.key, asset.identity]));
+  for (const asset of mirror) {
+    if (primaryIdentities.has(asset.key) && asset.identity !== primaryIdentities.get(asset.key))
       asset.error = "Les fichiers JavaScript servis par les deux domaines sont différents";
   }
   const assets = sites.flat().map(({ url, error }) => ({ url, error }));

@@ -1429,24 +1429,26 @@ async function route(req, res) {
     // Classic could percent-encode a 2,048-unit website after validating its
     // input length. Each UTF-16 unit can expand to nine bytes. Allow both
     // copies of that legacy URL in the revision envelope, plus the phone fields.
-    const data = await body(req, 48 * 1024);
+    const data = await body(req, 48 * 1024, { strictUtf8: true });
     const invalidContact = () => { throw new ApiError(400, "Coordonnées du commerce invalides"); };
+    // Keep the values compared by PostgreSQL identical to the decoded text.
+    const contactText = (value) => value === null ||
+      (typeof value === "string" && value.isWellFormed() && !value.includes("\0"));
     if (Object.keys(data).some((key) => !["phone", "website", "expected"].includes(key)) ||
         !Object.hasOwn(data, "phone") || !Object.hasOwn(data, "website")) invalidContact();
     const { expected } = data;
     if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         !Object.hasOwn(expected, "phone") || !Object.hasOwn(expected, "website") ||
         Object.keys(expected).some((key) => !["phone", "website"].includes(key)) ||
-        ![expected.phone, expected.website].every((value) =>
-          value === null || (typeof value === "string" && !value.includes("\0")))) {
+        ![expected.phone, expected.website].every(contactText)) {
       throw new ApiError(400, "Version de la fiche invalide");
     }
+    if (!contactText(data.phone) || !contactText(data.website)) invalidContact();
     // The guarded function preserves a verbatim legacy value the client
     // resubmits unchanged (including NULL or text outside current limits).
     const keepPhone = data.phone === expected.phone;
     let phone = data.phone;
     if (!keepPhone) {
-      if (phone !== null && typeof phone !== "string") invalidContact();
       phone = typeof phone === "string" ? phone.trim() : null;
       if (phone === "") phone = null;
       if (phone !== null && (codePointLength(phone) > 40 || /\p{Cc}/u.test(phone))) invalidContact();
@@ -1454,7 +1456,6 @@ async function route(req, res) {
     const keepWebsite = data.website === expected.website;
     let website = data.website;
     if (!keepWebsite) {
-      if (website !== null && typeof website !== "string") invalidContact();
       website = typeof website === "string" ? normalizeBusinessWebsite(website) : null;
       if (typeof data.website === "string" && data.website.trim() && website === null) invalidContact();
     }

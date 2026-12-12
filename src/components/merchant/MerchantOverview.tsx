@@ -1,9 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Tables } from "@/integrations/supabase/types";
 import type { ReviewWithAuthor } from "@/lib/reviewsWithAuthors";
 import { supabase } from "@/integrations/supabase/client";
-import { useToast } from "@/hooks/use-toast";
 import StarRating from "@/components/StarRating";
 import {
   Camera, FileText, Phone, Pencil, MapPin, Globe, Clock,
@@ -11,7 +10,7 @@ import {
   MousePointerClick, CalendarCheck, Building, Inbox, Receipt,
   Wifi, Car, Utensils, CreditCard, Accessibility, Baby,
   Wind, PartyPopper, ChefHat, Truck, Wine, Coffee,
-  ArrowUpCircle, ImageIcon, Plus, Loader2,
+  ArrowUpCircle, ImageIcon, Plus,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,17 +19,13 @@ import { DAYS, DAY_LABELS_FR, parseWeeklyHours, formatDayHours } from "@/lib/bus
 interface Props {
   business: Tables<"businesses">;
   reviews: ReviewWithAuthor[];
-  onRefresh?: () => void;
 }
 
-const MerchantOverview = ({ business, reviews, onRefresh }: Props) => {
+const MerchantOverview = ({ business, reviews }: Props) => {
   const navigate = useNavigate();
-  const { toast } = useToast();
-  const fileRef = useRef<HTMLInputElement>(null);
   const [showAllAmenities, setShowAllAmenities] = useState(false);
   const [showAllHours, setShowAllHours] = useState(false);
   const [categories, setCategories] = useState<Tables<"categories">[]>([]);
-  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
     const fetchCategories = async () => {
@@ -52,35 +47,12 @@ const MerchantOverview = ({ business, reviews, onRefresh }: Props) => {
     fetchCategories();
   }, [business.id]);
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.length) return;
-    setUploading(true);
-    const file = e.target.files[0];
-    const ext = file.name.split(".").pop();
-    const path = `business-photos/${business.id}/${Date.now()}.${ext}`;
-
-    const { error: uploadErr } = await supabase.storage.from("photos").upload(path, file);
-    if (uploadErr) {
-      toast({ title: "Erreur d'envoi", description: uploadErr.message, variant: "destructive" });
-      setUploading(false);
-      return;
-    }
-
-    const { data: urlData } = supabase.storage.from("photos").getPublicUrl(path);
-    const newPhotos = [...(business.photos || []), urlData.publicUrl];
-
-    const { error } = await supabase.from("businesses").update({ photos: newPhotos }).eq("id", business.id);
-    if (error) {
-      toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    } else {
-      toast({ title: "Photo ajoutée!" });
-      onRefresh?.();
-    }
-    setUploading(false);
-  };
+  const openPhotoGallery = () => navigate("/merchant/photos", {
+    state: { merchantGallery: { ownerId: business.owner_user_id, businessId: business.id } },
+  });
 
   const actionButtons = [
-    { icon: Camera, label: "Ajouter photo", action: () => navigate("/merchant/photos") },
+    { icon: Camera, label: "Ajouter photo", action: openPhotoGallery },
     { icon: FileText, label: "Description", action: () => navigate("/merchant/business-info") },
     {
       icon: Phone,
@@ -323,10 +295,9 @@ const MerchantOverview = ({ business, reviews, onRefresh }: Props) => {
 
       {/* Photos and videos */}
       <div className="bg-card rounded-xl border border-border p-4">
-        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} />
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-heading font-bold text-foreground">Photos et vidéos</h3>
-          <button onClick={() => navigate("/merchant/photos")} className="text-sm text-primary font-medium">
+          <button onClick={openPhotoGallery} className="text-sm text-primary font-medium">
             Voir tout →
           </button>
         </div>
@@ -338,11 +309,12 @@ const MerchantOverview = ({ business, reviews, onRefresh }: Props) => {
             <img key={i} src={p} alt="" className="w-20 h-20 rounded-lg object-cover shrink-0" />
           ))}
           <button
-            onClick={() => fileRef.current?.click()}
-            disabled={uploading}
+            type="button"
+            aria-label="Ajouter une photo à la galerie"
+            onClick={openPhotoGallery}
             className="w-20 h-20 rounded-lg border-2 border-dashed border-border flex items-center justify-center shrink-0 hover:border-primary/40 transition-colors"
           >
-            {uploading ? <Loader2 size={20} className="text-muted-foreground animate-spin" /> : <Plus size={20} className="text-muted-foreground" />}
+            <Plus size={20} className="text-muted-foreground" />
           </button>
         </div>
       </div>
@@ -354,7 +326,7 @@ const MerchantOverview = ({ business, reviews, onRefresh }: Props) => {
           Créez un diaporama avec vos meilleures photos pour impressionner les visiteurs de votre page.
         </p>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" className="rounded-full text-xs gap-1" onClick={() => navigate("/merchant/photos")}>
+          <Button variant="outline" size="sm" className="rounded-full text-xs gap-1" onClick={openPhotoGallery}>
             <ImageIcon size={14} /> Gérer les photos
           </Button>
         </div>
@@ -380,7 +352,7 @@ const MerchantOverview = ({ business, reviews, onRefresh }: Props) => {
         {products.map((p, i) => (
           <button
             key={i}
-            onClick={() => navigate(p.route)}
+            onClick={() => p.route === "/merchant/photos" ? openPhotoGallery() : navigate(p.route)}
             className="w-full bg-card rounded-xl border border-border p-4 flex items-center gap-3 text-left hover:border-primary/40 transition-colors"
           >
             <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">{p.icon}</div>
