@@ -1,3 +1,5 @@
+2026-12-12 | Codex | codex/qmaps-node-sandbox-order | ordre incohérent reproduit et vérifié contre les tests HTTP | vérifier la concurrence Checkout avant paiement de test, puis terminer cette session et rapprocher la rediffusion du webhook | confirmer CI et garder la recette fournisseur sur préproduction Sandbox autorisée
+
 2026-12-12 | Codex | codex/qmaps-profile-name-revision | conflit entre onglets reproduit et 62 tests ciblés verts | conserver le nom du profil modifié entre-temps et permettre la relecture du dernier état sans perdre le brouillon | confirmer CI et le module Web servi
 
 2026-12-12 | Codex | codex/qmaps-profile-name-revision | faux reçu d’ajout de zone et retrait silencieux reproduits | confirmer les ajouts et retraits de zones et catégories pour la fiche sélectionnée, offrir une relecture GET | confirmer CI et le module Mes services servi
