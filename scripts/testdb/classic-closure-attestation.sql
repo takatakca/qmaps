@@ -71,6 +71,6 @@ begin
       and status='completed' and internal_note='synthetic administrator note') then
     raise exception 'Completed request note was not saved by authenticated administrator';
   end if;
-end $;
+end $$;
 reset role;
 rollback;
