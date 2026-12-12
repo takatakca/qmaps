@@ -267,6 +267,12 @@ check_database
 [[ $(execute_sql "select count(*) from qmaps_private.schema_migrations where filename='052-closure-erasure-attestation.sql'") == 1 ]] || fail "Missing 052 migration receipt"
 [[ $(execute_sql "select count(*) from public.account_deletion_requests where id='e2222222-2222-4222-8222-222222222229' and status='completed'") == 1 ]] || fail "Historical closure was lost"
 [[ $(execute_sql "select count(*) from qmaps_closure_private.erasure_attestations where request_id='e2222222-2222-4222-8222-222222222229'") == 0 ]] || fail "Historical closure was falsely attested"
+execute_sql "update public.account_deletion_requests set internal_note='synthetic historical note' where id='e2222222-2222-4222-8222-222222222229'" >/dev/null
+if execute_sql "update public.account_deletion_requests set status='processing' where id='e2222222-2222-4222-8222-222222222229'" >/dev/null; then
+  fail "Historical completed closure was reopened"
+fi
+grep -Fq 'Completed closure receipt is immutable' "$qa/command.log" || fail "Historical closure failed for an unexpected reason"
+[[ $(execute_sql "select count(*) from public.account_deletion_requests where id='e2222222-2222-4222-8222-222222222229' and status='completed' and internal_note='synthetic historical note'") == 1 ]] || fail "Historical closure note was not preserved"
 run "Verify closure attestation on retained PostgreSQL volume" compose exec -T qmaps-db psql -X -U postgres -d qmaps < "$candidate/server/test/closure.sql"
 check_database
 printf '%s\n' 'QMAPS migration 011 and its receipt roll back together, then retry exactly once.'

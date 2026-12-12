@@ -54,6 +54,23 @@ begin
     perform qmaps_closure_private.attest_erasure('e2222222-2222-4222-8222-222222222221','forged');
     raise exception 'Direct attestation accepted';
   exception when insufficient_privilege then null; end;
-end $$;
+  begin
+    update public.account_deletion_requests set status='processing'
+      where id='e2222222-2222-4222-8222-222222222222';
+    raise exception 'Authenticated administrator reopened completed request';
+  exception when check_violation then null; end;
+  begin
+    update public.account_deletion_requests set processed_by=auth.uid()
+      where id='e2222222-2222-4222-8222-222222222222';
+    raise exception 'Authenticated administrator changed completed receipt actor';
+  exception when check_violation then null; end;
+  update public.account_deletion_requests set internal_note='synthetic administrator note'
+    where id='e2222222-2222-4222-8222-222222222222';
+  if not exists (select 1 from public.account_deletion_requests
+    where id='e2222222-2222-4222-8222-222222222222'
+      and status='completed' and internal_note='synthetic administrator note') then
+    raise exception 'Completed request note was not saved by authenticated administrator';
+  end if;
+end $;
 reset role;
 rollback;

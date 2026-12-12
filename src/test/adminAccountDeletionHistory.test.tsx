@@ -106,14 +106,14 @@ async function writeNote(request: typeof first, value: string) {
 
 const saveNote = "Ajouter note seulement";
 
-function statusReply(outcome: "exact" | "missing" | "other") {
+function statusReply(outcome: "exact" | "missing" | "other", base: typeof first = first) {
   const filters: Array<[string, string]> = [];
   api.update.mockImplementation((patch: Record<string, unknown>) => {
     const result = {
       eq: (field: string, value: string) => { filters.push([field, value]); return result; },
       select: () => result,
       maybeSingle: async () => ({
-        data: outcome === "missing" ? null : { ...first, ...patch, id: outcome === "other" ? second.id : first.id },
+        data: outcome === "missing" ? null : { ...base, ...patch, id: outcome === "other" ? second.id : base.id },
         error: null,
       }),
       // Old REST calls without a projection return no rows, even when there is no exception.
@@ -152,6 +152,26 @@ describe("Classic administrator account deletion history", () => {
     expect([...row(first)!.querySelectorAll("button")].some(button => ["En attente", "En traitement", "Refusée", "Annulée"].includes(button.textContent?.trim() ?? ""))).toBe(false);
     expect(api.update).not.toHaveBeenCalled();
     expect(api.insert).not.toHaveBeenCalled();
+  });
+
+  it("permits only note and history controls on a completed request and confirms a note-only receipt", async () => {
+    const completed = { ...first, status: "completed" };
+    refreshedRows = [completed, second];
+    const filters = statusReply("exact", completed);
+    api.insert.mockImplementation(payload => ({ select: () => ({ maybeSingle: async () => ({
+      data: payload, error: null,
+    }) }) }));
+    await open();
+    expect([...row(completed)!.querySelectorAll("button")].map(button => button.textContent?.trim()))
+      .toEqual([saveNote, "Afficher l'historique"]);
+    const draft = "Note de suivi après clôture";
+    await writeNote(completed, draft);
+    await click(row(completed), saveNote);
+    expect(api.update).toHaveBeenCalledExactlyOnceWith({ internal_note: draft });
+    expect(filters).toEqual([["id", first.id], ["status", "completed"], ["updated_at", first.updated_at]]);
+    expect(api.insert).toHaveBeenCalledExactlyOnceWith({ request_id: first.id, actor_user_id: admin.id,
+      event_type: "note_added", previous_status: "completed", new_status: "completed", note: draft });
+    expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Note ajoutée" }));
   });
 
   it("holds stale queue actions until a successful read without withdrawing or repeating the exact status receipt", async () => {

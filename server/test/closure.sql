@@ -89,7 +89,7 @@ begin
     raise exception 'Completed standalone receipt actor changed';
   exception when check_violation then null; end;
   update public.account_deletion_requests set internal_note='synthetic note after completion' where id=case_id;
-  if not exists(select 1 from public.account_deletion_requests where id=case_id and status='completed') or
+  if not exists(select 1 from public.account_deletion_requests where id=case_id and status='completed' and internal_note='synthetic note after completion') or
     (select count(*) from public.account_deletion_request_events where request_id=case_id) <> 3 then raise exception 'Missing audit history'; end if;
 end
 $$;
