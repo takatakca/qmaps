@@ -13,7 +13,7 @@ create table if not exists qmaps_closure_private.erasure_attestations (
 revoke all on qmaps_closure_private.erasure_attestations from public, anon, authenticated, service_role;
 
 create or replace function qmaps_closure_private.guard_completion()
-returns trigger language plpgsql security definer set search_path = pg_catalog as $
+returns trigger language plpgsql security definer set search_path = pg_catalog as $$
 begin
   if tg_op = 'UPDATE' then
     if new.id is distinct from old.id or new.user_id is distinct from old.user_id then
@@ -40,7 +40,7 @@ begin
   end if;
   return new;
 end;
-$;
+$$;
 revoke all on function qmaps_closure_private.guard_completion() from public, anon, authenticated, service_role;
 drop trigger if exists trg_guard_classic_closure_completion on public.account_deletion_requests;
 create trigger trg_guard_classic_closure_completion
@@ -50,7 +50,7 @@ for each row execute function qmaps_closure_private.guard_completion();
 -- Privileged operator records evidence only after independently verifying all
 -- required erasure steps. Auth absence alone is not evidence of full erasure.
 create or replace function qmaps_closure_private.attest_erasure(p_request uuid, p_evidence_ref text)
-returns void language plpgsql set search_path = pg_catalog as $
+returns void language plpgsql set search_path = pg_catalog as $$
 declare subject uuid;
 begin
   select user_id into strict subject from public.account_deletion_requests
@@ -61,7 +61,7 @@ begin
   insert into qmaps_closure_private.erasure_attestations(request_id,user_id,evidence_ref)
     values(p_request,subject,p_evidence_ref);
 end;
-$;
+$$;
 revoke all on function qmaps_closure_private.attest_erasure(uuid,text) from public, anon, authenticated, service_role;
 
 -- Standalone transactional erasure receipt.
