@@ -119,6 +119,29 @@ export async function verifyOwnedPlaceAddress({ localApi, place, owner, observer
   await save({ address: moved.address, city: moved.city, region: moved.region, postal_code: moved.postal_code, autre: 1, expected: expectedFrom(moved) }, 400);
   assert.deepEqual(await read(), moved);
 
+  // Fold imported whitespace before comparing the location. Changing one of
+  // these labels should preserve the existing pin and its public projection.
+  const pin = { latitude: 45.5, longitude: -73.57 };
+  for (const [field, inherited, normalized] of [
+    ["region", "\tQC\t", "Québec"],
+    ["region", "\t ", "Québec"],
+    ["city", "\tLaval\t", "Laval"],
+  ]) {
+    await seed({ [field]: inherited, ...pin });
+    const before = await read();
+    assert.equal(before[field], inherited);
+    const corrected = await save({ ...expectedFrom(before), [field]: normalized, expected: expectedFrom(before) });
+    const label = `Formatting correction for inherited ${field} ${JSON.stringify(inherited)}`;
+    assert.equal(corrected[field], normalized, label);
+    assert.deepEqual({ latitude: corrected.latitude, longitude: corrected.longitude }, pin, label);
+    assert.deepEqual(await read(), corrected);
+    const publicAddress = await request(`/v1/browser/directory/${place.id}`);
+    assert.equal(publicAddress[field], normalized, label);
+    assert.equal(publicAddress.latitude, pin.latitude, label);
+    assert.equal(publicAddress.longitude, pin.longitude, label);
+  }
+  console.log("Owner address preserves the public pin after whitespace-only corrections to inherited city and province labels.");
+
   // Valeur héritée hors limites, semée par la fixture : lecture verbatim, et un
   // changement d'un autre champ la préserve sans la revalider.
   const legacyRegion = "Province héritée dont le nom dépasse de beaucoup la limite actuelle fixée par le contrat serveur";
