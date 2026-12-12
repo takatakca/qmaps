@@ -76,6 +76,10 @@ begin
      or exists(select 1 from qmaps_private.sessions where user_id=client_id) or exists(select 1 from public.profiles where id=client_id)
      or exists(select 1 from qmaps_private.place_creation_requests where user_id=client_id)
      then raise exception 'Identity or access survived deletion'; end if;
+  if (select count(*) from qmaps_closure_private.erasure_attestations where request_id=case_id and user_id=client_id and evidence_ref='standalone:qmaps_finish_closure') <> 1
+     or exists(select 1 from qmaps_closure_private.erasure_attestations where request_id=merchant_case) then
+    raise exception 'Missing, duplicate or premature standalone attestation';
+  end if;
   if not exists(select 1 from public.account_deletion_requests where id=case_id and status='completed') or
     (select count(*) from public.account_deletion_request_events where request_id=case_id) <> 3 then raise exception 'Missing audit history'; end if;
 end
