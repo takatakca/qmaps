@@ -93,8 +93,8 @@ jobs:
           QMAPS_QA_ADMIN_HANDLE: ${{ secrets.QMAPS_QA_ADMIN_HANDLE }}
           QMAPS_QA_ADMIN_PASSWORD: ${{ secrets.QMAPS_QA_ADMIN_PASSWORD }}
         run: node scripts/verify-authenticated-routing.mjs --live-qa "--${QA_SCOPE}-only"
-      - name: Recheck the independent API revision after reading the approved claim or owner editor
-        if: inputs.qa_scope == 'approved-claim' || inputs.qa_scope == 'admin-approval' || inputs.qa_scope == 'owner-editor'
+      - name: Recheck the independent API revision after authenticated reads
+        if: success() && inputs.qa_scope != 'public'
         env:
           EXPECTED_API_SHA: ${{ inputs.api_sha }}
         run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"

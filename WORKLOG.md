@@ -1,3 +1,7 @@
+2026-12-12 | Codex | codex/qmaps-qa-release-recheck | bascule simulée reproduite et six scopes contrôlés | revérifier le SHA après les lectures connectées client, commerçant et administrateur | contrôler la CI et attendre les preuves des comptes QA autorisés
+
+2026-12-12 | Codex | codex/qmaps-qa-release-recheck | perte du brouillon Classic reproduite et 68 tests ciblés verts | confirmer le même compte, la même fiche et le contenu de la demande, puis proposer une relecture GET si le reçu est incertain | contrôler la CI et le Web servi
+
 2026-12-12 | Codex | codex/qmaps-owner-legacy-attributes | conflit reproduit sur PostgreSQL jetable et 63 tests Web ciblés verts | conserver les paiements, langues et éléments d’accessibilité historiques du propriétaire après contrôle de la version | vérifier la CI exacte et le Web servi, puis le SHA de l’API candidate si la voie de livraison existante aboutit
 
 2026-12-12 | Codex | codex/qmaps-admin-category-edit-receipt | trois faux succès reproduits et 20 tests ciblés verts | confirmer la catégorie et tous les champs édités avant d’annoncer et journaliser la modification Classic | vérifier CI et module Web servi
