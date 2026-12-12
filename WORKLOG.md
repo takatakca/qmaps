@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-approved-claim-qa | écrasement de la révision reproduit et 23 tests ciblés verts | conserver la révision brute des heures pendant une relecture du brouillon | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-approved-claim-qa | omission reproduite avec le SDK et 26 tests ciblés verts | retrouver et traiter les avis Classic après les 150 premiers avec une pagination date et UUID | confirmer la CI, le module Web servi et la lecture administrateur autorisée
+
+2026-12-12 | Codex | codex/qmaps-approved-claim-qa | trois faux succès reproduits, 106 tests ciblés verts et PostgreSQL jetable vérifié | confirmer le reçu exact de revendication et le refus d’un autre contexte pour le nouveau propriétaire | vérifier la CI en lecture seule et les révocations sur les trois alias
+
 2026-12-12 | Codex | codex/qmaps-admin-read-context | doublon et perte du repère reproduits puis corrigés | remplacer le complément d’adresse reconnu dans Mon commerce en conservant le repère et la révision brute | confirmer la CI, le module Web servi et la lecture marchande autorisée
 
 2026-12-12 | Codex | codex/qmaps-admin-read-context | omission reproduite en PostgreSQL et 37 tests ciblés verts | retrouver toutes les catégories Classic avec un curseur UUID quand l’ordre d’affichage change | vérifier la CI, le module Web servi et la lecture administrateur autorisée
