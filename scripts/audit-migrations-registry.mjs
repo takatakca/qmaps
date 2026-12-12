@@ -15,14 +15,11 @@ import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 
 const args = process.argv.slice(2);
-let container;
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === "--container" && container === undefined) container = args[++i];
-  else {
-    console.error("Usage: node scripts/audit-migrations-registry.mjs [--container <id>]");
-    process.exit(2);
-  }
+if (args.length !== 0 && (args.length !== 2 || args[0] !== "--container")) {
+  console.error("Usage: node scripts/audit-migrations-registry.mjs [--container <id>]");
+  process.exit(2);
 }
+const container = args[1];
 if (container !== undefined && !/^[a-f0-9]{12,64}$/.test(container)) {
   console.error("Identifiant de conteneur Docker invalide.");
   process.exit(2);

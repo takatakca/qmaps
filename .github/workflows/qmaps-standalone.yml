@@ -140,6 +140,7 @@ jobs:
           archive=$(compose exec -T qmaps-db sh /opt/qmaps/server/db/backup.sh)
           compose exec -T qmaps-db sh /opt/qmaps/server/db/verify-backup.sh "$archive"
           node server/test/backup-restore-roundtrip.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" "$archive"
+          node --test scripts/audit-migrations-registry.test.mjs
           node scripts/audit-migrations-registry.mjs --container "$(compose ps -q --no-trunc qmaps-db)"
           (
             new_token() { node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))'; }
