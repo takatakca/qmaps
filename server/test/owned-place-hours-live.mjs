@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 // Section « horaires » de la fiche du propriétaire : hours_json structuré et
 // son résumé texte, calculé par le serveur, règle du passage à minuit, version
 // attendue comparée en jsonb, projection publique.
-export async function verifyOwnedPlaceHours({ localApi, place, owner, observer }) {
+export async function verifyOwnedPlaceHours({ localApi, place, owner, observer, fixtureSql }) {
   const origin = new URL(localApi);
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/hours`;
@@ -52,6 +52,28 @@ export async function verifyOwnedPlaceHours({ localApi, place, owner, observer }
   assert.equal(detail.hours_json.monday.blocks[0].close, "17:00");
   assert.equal(detail.hours, first.hours);
 
+  // A text-only legacy edit leaves the structured schedule intact. A stale
+  // writer cannot repair it, but resaving the current week repairs the summary.
+  const sql = (statement, vars = {}) => fixtureSql({ place: place.id, ...vars }, statement).trim();
+  const oldSummary = "Lundi: 07:00 – 12:00";
+  const specialHours = { "2026-12-25": closed };
+  sql("UPDATE public.businesses SET hours=:'summary',special_hours=:'special'::jsonb WHERE id=:'place';",
+    { summary: oldSummary, special: JSON.stringify(specialHours) });
+  try {
+    assert.deepEqual(await read(), { ...first, hours: oldSummary });
+    await save(first.hours_json, null, 409);
+    assert.equal((await read()).hours, oldSummary);
+    assert.deepEqual(await save(first.hours_json, first.hours_json), first);
+    assert.deepEqual(await read(), first);
+    const repairedDetail = await request("/v1/browser/directory/" + place.id);
+    assert.equal(repairedDetail.hours, first.hours);
+    assert.deepEqual(repairedDetail.hours_json, first.hours_json);
+    assert.deepEqual(repairedDetail.special_hours, specialHours);
+  } finally {
+    sql("UPDATE public.businesses SET special_hours=NULLIF(:'special'::jsonb,'null'::jsonb) WHERE id=:'place';",
+      { special: JSON.stringify(detail.special_hours) });
+  }
+
   // Deux plages (pause) et passage à minuit accepté (fermeture < ouverture).
   const withBreak = fullWeek({
     monday: { closed: false, blocks: [{ open: "09:00", close: "12:00" }, { open: "13:00", close: "17:00" }] },
@@ -80,8 +102,10 @@ export async function verifyOwnedPlaceHours({ localApi, place, owner, observer }
   assert.deepEqual((await read()).hours_json, second.hours_json);
 
   // Idempotence : resoumettre la même semaine ne change rien.
-  const again = await save(second.hours_json, second.hours_json);
-  assert.deepEqual(again.hours_json, second.hours_json);
+  const rowVersion = () => sql("SELECT xmin::text FROM public.businesses WHERE id=:'place';");
+  const untouched = rowVersion();
+  assert.deepEqual(await save(second.hours_json, second.hours_json), second);
+  assert.equal(rowVersion(), untouched);
 
   // Tout fermer : semaine entièrement fermée, résumé « Fermé » partout.
   const allClosed = Object.fromEntries(Object.keys(fullWeek()).map(k => [k, closed]));

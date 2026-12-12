@@ -41,9 +41,11 @@ const empty: CategoryInput = { name: "", slug: "", icon: "", parent_id: null, is
 
 type LevelFilter = "all" | "root" | "child";
 type TypeFilter = "all" | string;
+type PendingCreation = { payload: Row; canRetry: boolean; rejection?: string };
+const categoryColumns = "id,name,slug,icon,parent_id,is_active,sort_order,category_type";
 const PAGE_SIZE_UI = 50;
 
-const AdminCategories = () => {
+function CategoryAdmin({ adminId }: { adminId: string }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -54,13 +56,15 @@ const AdminCategories = () => {
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
+  const [creation, setCreation] = useState<PendingCreation | null>(null);
   const [form, setForm] = useState<CategoryInput>(empty);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const creationId = useRef<string | null>(null);
+  const creationScope = useRef<AbortController | null>(null);
   const [changingVisibility, setChangingVisibility] = useState(false);
   const changingVisibilityRef = useRef(false);
   const { toast } = useToast();
-  const { user } = useAuth();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -74,7 +78,7 @@ const AdminCategories = () => {
       for (let i = 0; i < 20; i++) {
         const { data, error } = await supabase
           .from("categories")
-          .select("id,name,slug,icon,parent_id,is_active,sort_order,category_type")
+          .select(categoryColumns)
           .order("sort_order", { ascending: true })
           .range(from, from + pageSize - 1);
         if (error) throw error;
@@ -91,50 +95,118 @@ const AdminCategories = () => {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    creationScope.current = controller;
+    void load();
+    return () => controller.abort();
+  }, [load]);
 
-  const audit = async (action: AdminAuditAction, targetId: string, metadata: Record<string, unknown> = {}) => {
-    if (!user) return;
-    await supabase.from("admin_audit_logs").insert(
-      buildAdminAuditLogPayload({ adminUserId: user.id, action, targetType: "category", targetId, metadata }),
+  const audit = async (action: AdminAuditAction, targetId: string, metadata: Record<string, unknown>, signal?: AbortSignal) => {
+    const query = supabase.from("admin_audit_logs").insert(
+      buildAdminAuditLogPayload({ adminUserId: adminId, action, targetType: "category", targetId, metadata }),
     );
+    await (signal ? query.abortSignal(signal) : query);
   };
 
-  const openCreate = () => { setEditing(null); setForm(empty); setOpen(true); };
+  const openCreate = () => {
+    creationId.current = null;
+    setEditing(null);
+    setCreation(null);
+    setForm(empty);
+    setOpen(true);
+  };
   const openEdit = (r: Row) => {
     setEditing(r);
+    setCreation(null);
     setForm({ name: r.name, slug: r.slug, icon: r.icon ?? "", parent_id: r.parent_id, is_active: r.is_active, sort_order: r.sort_order });
     setOpen(true);
   };
 
-  const submit = async () => {
-    if (submittingRef.current) return;
-    const normalized = normalizeCategoryInput(form);
-    const v = validateCategoryInput(normalized, { id: editing?.id });
-    if (!v.ok) { toast({ title: "Validation", description: v.errors.join(" "), variant: "destructive" }); return; }
+  const resolveCreation = async (payload: Row, mode: "create" | "verify" | "retry") => {
+    const signal = creationScope.current?.signal;
+    if (submittingRef.current || !signal || signal.aborted) return;
+    const reading = mode === "verify";
+    const pending: PendingCreation = { payload, canRetry: false, rejection: reading ? creation?.rejection : undefined };
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      if (editing) {
-        // The form edits category details and preserves the stored taxonomy type.
-        const { category_type: _type, ...changes } = normalized;
-        const { data, error } = await supabase.from("categories").update(changes).eq("id", editing.id)
-          .select("id,name,slug,icon,parent_id,is_active,sort_order").maybeSingle();
-        if (error) throw error;
-        const matchingReceipt = data?.id === editing.id && Object.entries(changes)
-          .every(([field, value]) => data[field as keyof typeof changes] === value);
-        if (!matchingReceipt) {
-          toast({ title: "Modification non confirmée", description: "Votre saisie est conservée.", variant: "destructive" });
-          return;
+      const query = reading
+        ? supabase.from("categories").select(categoryColumns).eq("id", payload.id)
+        : supabase.from("categories").insert(payload).select(categoryColumns);
+      const { data, error, status } = await query.abortSignal(signal);
+      if (signal.aborted) return;
+      if (!reading && status >= 400 && status < 500 && error &&
+          (/^2[23]/.test(error.code) || error.code === "42501")) {
+        const rejection = errorMessage(error);
+        if (mode === "create") {
+          creationId.current = null;
+          toast({ title: "Erreur", description: rejection, variant: "destructive" });
+        } else {
+          setCreation({ ...pending, rejection });
         }
-        await audit("category_updated", editing.id, { changes });
-        toast({ title: "Catégorie mise à jour" });
-      } else {
-        const { data, error } = await supabase.from("categories").insert(normalized).select("id").single();
-        if (error) throw error;
-        await audit("category_created", data.id, { name: normalized.name, slug: normalized.slug });
-        toast({ title: "Catégorie créée" });
+        return;
       }
+      if (error || status !== (reading ? 200 : 201) || !Array.isArray(data)) {
+        setCreation(pending);
+        return;
+      }
+      if (reading && data.length === 0) {
+        if (pending.rejection) {
+          setCreation(null);
+          toast({ title: "Création refusée", description: pending.rejection, variant: "destructive" });
+        } else {
+          setCreation({ ...pending, canRetry: true });
+        }
+        return;
+      }
+      const receipt = data.length === 1 ? data[0] : null;
+      if (!receipt || !Object.entries(payload).every(([field, value]) => receipt[field as keyof Row] === value)) {
+        setCreation(pending);
+        return;
+      }
+      await audit("category_created", payload.id, { name: payload.name, slug: payload.slug }, signal).catch(() => undefined);
+      if (signal.aborted) return;
+      setCreation(null);
+      setOpen(false);
+      toast({ title: "Catégorie créée" });
+      void load();
+    } catch {
+      if (!signal.aborted) setCreation(pending);
+    } finally {
+      submittingRef.current = false;
+      if (!signal.aborted) setSubmitting(false);
+    }
+  };
+
+  const submit = async () => {
+    if (submittingRef.current || creation) return;
+    const normalized = normalizeCategoryInput(form);
+    const v = validateCategoryInput(normalized, { id: editing?.id });
+    if (!v.ok) { toast({ title: "Validation", description: v.errors.join(" "), variant: "destructive" }); return; }
+    if (!editing) {
+      const existingId = creationId.current;
+      const id = existingId ?? crypto.randomUUID();
+      creationId.current = id;
+      await resolveCreation({ ...normalized, id }, existingId ? "retry" : "create");
+      return;
+    }
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      // The form edits category details and preserves the stored taxonomy type.
+      const { category_type: _type, ...changes } = normalized;
+      const { data, error } = await supabase.from("categories").update(changes).eq("id", editing.id)
+        .select("id,name,slug,icon,parent_id,is_active,sort_order").maybeSingle();
+      if (error) throw error;
+      const matchingReceipt = data?.id === editing.id && Object.entries(changes)
+        .every(([field, value]) => data[field as keyof typeof changes] === value);
+      if (!matchingReceipt) {
+        toast({ title: "Modification non confirmée", description: "Votre saisie est conservée.", variant: "destructive" });
+        return;
+      }
+      await audit("category_updated", editing.id, { changes });
+      toast({ title: "Catégorie mise à jour" });
       setOpen(false);
       void load();
     } catch (error) {
@@ -305,7 +377,7 @@ const AdminCategories = () => {
               {editing ? "Le type de catégorie existant est conservé." : "La nouvelle catégorie sera de type commerce."}
             </DialogDescription>
           </DialogHeader>
-          <fieldset disabled={submitting} className="space-y-3">
+          <fieldset disabled={submitting || !!creation} className="space-y-3">
             <div>
               <Label>Nom</Label>
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value, slug: form.slug || slugifyCategoryName(e.target.value) })} />
@@ -338,14 +410,25 @@ const AdminCategories = () => {
               Active
             </label>
           </fieldset>
+          {creation && <p role="alert" className="text-sm text-muted-foreground">{creation.canRetry
+            ? "La catégorie est introuvable. Vous pouvez réessayer avec la même référence."
+            : "Création non confirmée. Vérifiez la catégorie pour retrouver le résultat de l’envoi."}</p>}
           <DialogFooter>
             <Button variant="ghost" disabled={submitting} onClick={() => setOpen(false)}>Annuler</Button>
-            <Button disabled={submitting} onClick={submit}>{editing ? "Enregistrer" : "Créer"}</Button>
+            {creation ? <>
+              <Button variant={creation.canRetry ? "outline" : "default"} disabled={submitting}
+                onClick={() => void resolveCreation(creation.payload, "verify")}>Vérifier la création</Button>
+              {creation.canRetry && <Button disabled={submitting}
+                onClick={() => void resolveCreation(creation.payload, "retry")}>Réessayer la création</Button>}
+            </> : <Button disabled={submitting} onClick={submit}>{editing ? "Enregistrer" : "Créer"}</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </AdminLayout>
   );
-};
+}
 
-export default AdminCategories;
+export default function AdminCategories() {
+  const { user, loading } = useAuth();
+  return user && !loading ? <CategoryAdmin key={user.id} adminId={user.id} /> : null;
+}

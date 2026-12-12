@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
-  DAYS, DAY_LABELS_FR, defaultWeeklyHours, formatDayHours, isValidBlock, parseWeeklyHours,
+  DAYS, DAY_LABELS_FR, defaultWeeklyHours, formatDayHours, isValidBlock, parseWeeklyHours, summarizeWeeklyHours,
   type DayKey, type WeeklyHours,
 } from "@/lib/businessHours";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
@@ -17,7 +17,19 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 // semaine éditée est validée et canonisée par le serveur.
 type OwnedHours = { id: string; hours_json: unknown; hours: string | null };
 const canonical = (week: WeeklyHours | null | undefined) => JSON.stringify(parseWeeklyHours(week) ?? null);
-const canonicalRaw = (raw: unknown) => JSON.stringify(parseWeeklyHours(raw) ?? null);
+// PostgreSQL can reorder object keys and the API omits an empty optional note.
+function weekReceipt(week: unknown) {
+  const fields = week && typeof week === "object" ? week as Record<string, unknown> : {};
+  const days = new Set(DAYS.map(day => fields[day]));
+  return JSON.stringify(week, (_key, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const keys = Object.keys(value).sort();
+    const optionalNote = days.has(value) && value.note === null;
+    return Object.fromEntries(keys.filter(key => !optionalNote || key !== "note").map(key => [key, value[key]]));
+  });
+}
+const matchesSavedHours = (receipt: OwnedHours, week: WeeklyHours) =>
+  weekReceipt(receipt.hours_json) === weekReceipt(week) && receipt.hours === summarizeWeeklyHours(week);
 const cloneWeek = (week: WeeklyHours): WeeklyHours =>
   DAYS.reduce((acc, d) => { acc[d] = { closed: week[d].closed, blocks: week[d].blocks.map(b => ({ ...b })), note: week[d].note ?? null }; return acc; }, {} as WeeklyHours);
 const allBlocksValid = (week: WeeklyHours) => DAYS.every(d => week[d].closed || (week[d].blocks.length > 0 && week[d].blocks.every(isValidBlock)));
@@ -44,7 +56,17 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
   save: (week: WeeklyHours, expected: unknown) => Promise<OwnedHours | null>;
   confirm: (hours: OwnedHours) => Promise<void>;
 }) {
-  const storedWeek = useMemo(() => parseWeeklyHours(loaded.hours_json) ?? defaultWeeklyHours(), [loaded.hours_json]);
+  const { storedWeek, needsSummaryRepair } = useMemo(() => {
+    const parsed = parseWeeklyHours(loaded.hours_json);
+    return {
+      storedWeek: parsed ?? defaultWeeklyHours(),
+      needsSummaryRepair: parsed !== null && weekReceipt(parsed) === weekReceipt(loaded.hours_json) &&
+        DAYS.every(day => {
+          const { blocks, note } = parsed[day];
+          return blocks.length <= 2 && (note == null || (note.length <= 300 && !/\p{Cc}/u.test(note)));
+        }) && loaded.hours !== summarizeWeeklyHours(parsed),
+    };
+  }, [loaded.hours_json, loaded.hours]);
   const storedCanonical = useMemo(() => canonical(storedWeek), [storedWeek]);
   const [draft, setDraft] = useState<{ week: WeeklyHours; baseline: string } | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -64,7 +86,7 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
   const conflict = draft !== null && draft.baseline !== storedCanonical;
   const dirty = draft !== null && canonical(week) !== storedCanonical;
   const valid = allBlocksValid(week);
-  const canSave = dirty && valid && !conflict && !busy && !refreshing && !failedRefresh && !awaitingRead
+  const canSave = (dirty || needsSummaryRepair) && valid && !conflict && !busy && !refreshing && !failedRefresh && !awaitingRead
     && !sessionRejected && !accountChanged;
 
   function mutate(fn: (w: WeeklyHours) => void) {
@@ -100,17 +122,17 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
     const actual = await reload(Boolean(verifiedSession));
     if (!actual || verifiedSession?.aborted) return;
     setAwaitingRead(null);
-    if (canonicalRaw(actual.hours_json) === canonical(submitted)) await saved(actual);
+    if (matchesSavedHours(actual, submitted)) await saved(actual);
     else setStatus({ ok: false, text: uncertainReceipt });
   }
   async function submit() {
-    if (!draft || !canSave) return;
+    if (!canSave) return;
     const submitted = cloneWeek(week);
     await run(async () => {
       setStatus(null);
       try {
         const receipt = await save(submitted, loaded.hours_json);
-        if (receipt && canonicalRaw(receipt.hours_json) === canonical(submitted)) await saved(receipt);
+        if (receipt && matchesSavedHours(receipt, submitted)) await saved(receipt);
         else { setAwaitingRead(submitted); await reconcile(submitted); }
       } catch (error) {
         if (revisionConflict(error)) await reload();
@@ -184,6 +206,7 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
         <p role="alert">Les heures ont changé pendant votre modification. Notez votre saisie au besoin avant de charger la version actuelle.</p>
         <Button type="button" variant="outline" disabled={busy || refreshing} onClick={() => { setDraft(null); setStatus(null); }}>Charger la version actuelle</Button>
       </div>}
+      {needsSummaryRepair && !dirty && <p>Le résumé public ne correspond pas aux heures enregistrées.</p>}
       <Button type="button" disabled={!canSave} onClick={submit}>Enregistrer les heures</Button>
       {status && !conflict && !failedRefresh && !awaitingRead && <p role={status.ok ? "status" : "alert"}>{status.text}</p>}
     </section>

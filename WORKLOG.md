@@ -1,3 +1,11 @@
+2026-12-12 | Codex | codex/qmaps-web-origin-consistency | PostgreSQL jetable et rollback vérifiés | réparer le résumé public d’une semaine inchangée et confirmer la paire dans le reçu propriétaire | vérifier la CI de la migration 056 et la livraison autorisée de l’API
+
+2026-12-12 | Codex | codex/qmaps-web-origin-consistency | trois faux reçus reproduits et 107 tests ciblés verts | comparer les chemins et octets de l’entrée Web et du module de compte sur les deux domaines | vérifier le SHA et les fichiers en ligne
+
+2026-12-12 | Codex | codex/qmaps-web-origin-consistency | réponse perdue reproduite avec le SDK et 89 tests ciblés verts | garder la référence de catégorie et confirmer les champs exacts avec une relecture GET | vérifier le module Web servi et reprendre le parcours administrateur autorisé
+
+2026-12-12 | Codex | codex/qmaps-web-origin-consistency | événement signé simulé reproduit et transactions concurrentes vérifiées | garder le reçu Stripe d’un événement tardif et préserver l’abonnement de remplacement | vérifier la CI de la migration 057 et exercer la recette fournisseur uniquement en préproduction Sandbox autorisée
+
 2026-12-12 | Codex | codex/qmaps-api-receipt-gate | PostgreSQL jetable et rollback vérifiés | confirmer l’attribution actuelle d’une revendication approuvée seulement pour un compte QMAPS actif et garder la décision historique | vérifier la CI de la migration 055 et la livraison autorisée de l’API
 
 2026-12-12 | Codex | codex/qmaps-api-receipt-gate | faux succès du contrôle reproduit et 104 tests ciblés verts | vérifier le refus anonyme de la route de reçu entre deux lectures exactes du SHA de l’API | utiliser le mode claim-receipt lors de la livraison autorisée

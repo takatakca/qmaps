@@ -250,9 +250,10 @@ async function readWebText(url, request, types, limit) {
     if (bytes === null) return { error: "Le fichier Web dépasse la taille attendue" };
     const content = bytes.toString("utf8").trim();
     if (!content) return { error: "Le fichier Web est vide" };
-    if (types === javascriptTypes && content.startsWith("<"))
+    const javascript = types === javascriptTypes;
+    if (javascript && content.startsWith("<"))
       return { error: "Le fichier annoncé comme JavaScript contient du balisage" };
-    return { content, error: null };
+    return { content, error: null, digest: javascript ? createHash("sha256").update(bytes).digest("hex") : null };
   } catch {
     return { error: "La requête ou la lecture du fichier Web a échoué" };
   }
@@ -270,14 +271,19 @@ async function verifyWebAssets(origin, request) {
   const rows = pages.map(({ url, error }) => ({ url, error }));
   if (rows.some(row => row.error)) return rows;
 
-  const url = origin + pages[0].entry;
+  const entry = pages[0].entry;
+  const url = origin + entry;
   const bundle = await readWebText(url, request, javascriptTypes, 4 * 1024 * 1024);
   if (bundle.error) return [...rows, { url, error: bundle.error }];
   const modules = new Set([...bundle.content.matchAll(accountImport)].map(match => match[1]));
   if (modules.size !== 1) return [...rows, { url, error: "Le module JavaScript de /compte n’est pas identifiable" }];
-  const accountUrl = origin + "/assets/" + [...modules][0];
-  const { error } = await readWebText(accountUrl, request, javascriptTypes, 4 * 1024 * 1024);
-  return [...rows, { url, error: null }, { url: accountUrl, error }];
+  const accountPath = "/assets/" + [...modules][0];
+  const accountUrl = origin + accountPath;
+  const { error, digest } = await readWebText(accountUrl, request, javascriptTypes, 4 * 1024 * 1024);
+  return [...rows,
+    { url, error: null, identity: `${entry}:${bundle.digest}` },
+    { url: accountUrl, error, identity: error ? null : `${accountPath}:${digest}` },
+  ];
 }
 
 // Read public code, without executing it or assuming an authenticated route.
@@ -295,7 +301,13 @@ export async function verifyWebRelease(expectedSha, request = fetch) {
   }));
   const before = await releases("avant les fichiers Web");
   if (before.some(row => row.error)) return before;
-  const assets = (await Promise.all(publicOrigins.map(origin => verifyWebAssets(origin, request)))).flat();
+  const sites = await Promise.all(publicOrigins.map(origin => verifyWebAssets(origin, request)));
+  const [primary, mirror] = sites.map(rows => rows.filter(row => row.identity));
+  for (const [index, asset] of mirror.entries()) {
+    if (primary[index] && asset.identity !== primary[index].identity)
+      asset.error = "Les fichiers JavaScript servis par les deux domaines sont différents";
+  }
+  const assets = sites.flat().map(({ url, error }) => ({ url, error }));
   return [...before, ...assets, ...await releases("après les fichiers Web")];
 }
 
