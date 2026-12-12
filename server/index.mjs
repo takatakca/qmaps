@@ -144,15 +144,13 @@ const claimRejectionReady = `(${applicantClaimRejectionCodeReady}) AND (${adminC
     to_regprocedure('public.qmaps_reject_place_claim_with_code(uuid,text)'),'EXECUTE') IS TRUE`;
 const claimDecisionHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_recent_place_claim_decisions()'),'EXECUTE') IS TRUE`;
-const claimWithdrawalReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),
-      ('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),
-      ('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+const claimWithdrawalContextReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const claimWithdrawalReceiptReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const claimWithdrawalReady = `(${claimWithdrawalContextReady}) AND (${claimWithdrawalReceiptReady})
+  AND has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)'),'EXECUTE') IS TRUE`;
 const listingReportReceiptRoute = new RegExp("^/v1/console/listing-reports/(" + uuid + ")/receipt$", "i");
 const listingReportReceiptReady = `
   EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -320,14 +318,11 @@ function scoped(id, fn, options) {
   }, options);
 }
 
-async function claimWithdrawalAvailable(db) {
-  const { rows: [{ available }] } = await db.query(`SELECT (${claimWithdrawalReady}) AS available`);
-  return available === true;
-}
 async function applicantClaimCapabilities(db) {
   const { rows: [capabilities] } = await db.query(
     `SELECT (${applicantClaimRejectionCodeReady}) AS "includeRejectionCode",
-      (${claimWithdrawalReady}) AS "includeWithdrawal"`,
+      (${claimWithdrawalContextReady}) AS "includeWithdrawal",
+      (${claimWithdrawalReady}) AS "canWithdraw"`,
   );
   return capabilities;
 }
@@ -866,8 +861,10 @@ async function route(req, res) {
     const viewer = requireUser(id);
     const after = ownClaimHistoryCursor(url.searchParams);
     checkExpectedAccount(url.searchParams, viewer);
-    return reply(res, 200, await scoped(viewer, async db =>
-      ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && await claimWithdrawalAvailable(db)), { readOnly: true }));
+    return reply(res, 200, await scoped(viewer, async db => {
+      const { rows: [capability] } = await db.query(`SELECT (${claimWithdrawalContextReady}) AS available`);
+      return ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && capability.available);
+    }, { readOnly: true }));
   }
   if (placeClaimWithdrawal && ["GET", "POST"].includes(method)) {
     const viewer = requireUser(id);
@@ -877,7 +874,9 @@ async function route(req, res) {
     const subject = { account: viewer, placeId: place.toLowerCase(), claimId: claim.toLowerCase() };
     const write = method === "POST";
     return reply(res, 200, await scoped(viewer, async db => {
-      if (!await claimWithdrawalAvailable(db)) throw new ApiError(404, "Retrait des demandes indisponible");
+      const readiness = write ? claimWithdrawalReady : claimWithdrawalReceiptReady;
+      const { rows: [capability] } = await db.query(`SELECT (${readiness}) AS available`);
+      if (!capability.available) throw new ApiError(404, "Retrait des demandes indisponible");
       if (write) {
         const data = await body(req, 1024);
         if (Object.keys(data).length !== 1 || data.confirmed !== true)
