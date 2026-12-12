@@ -26,9 +26,12 @@ export function verifiedStripeSessionUrl(receipt: unknown, operation: OwnedBilli
     throw new Error("Session de facturation non confirmée.");
   const url = new URL(receipt.url);
   const expectedHost = operation === "checkout" ? "checkout.stripe.com" : "billing.stripe.com";
-  const expectedPath = operation === "checkout" ? /^\/(?:c\/)?pay\/[^/]+/ : /^\/p\/session\/[^/]+/;
+  const confirmedPath = operation === "checkout"
+    ? "id" in receipt && typeof receipt.id === "string" &&
+      /^\/(?:c\/)?pay\/(cs_[A-Za-z0-9_]+)\/?$/.exec(url.pathname)?.[1] === receipt.id
+    : /^\/p\/session\/[^/]+/.test(url.pathname);
   if (url.protocol !== "https:" || url.hostname !== expectedHost || url.username || url.password || url.port ||
-      !expectedPath.test(url.pathname)) throw new Error("Destination de facturation non confirmée.");
+      !confirmedPath) throw new Error("Destination de facturation non confirmée.");
   return url.href;
 }
 

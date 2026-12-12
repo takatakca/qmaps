@@ -134,9 +134,9 @@ async function verifyGuestRefusal(url, request, requirePrivate = false) {
   return requirePrivate ? "Le refus doit être privé et interdit de mise en cache" : "Le refus doit interdire la mise en cache";
 }
 
-async function verifySubscriptionRoute(placeId, request) {
+async function verifyPrivateListingRoute(placeId, suffix, request) {
   return Promise.all(privateApiBases.map(async base => {
-    const url = `${base}/places/${placeId}/billing/subscription`;
+    const url = `${base}/places/${placeId}/${suffix}`;
     return { url, error: await verifyGuestRefusal(url, request, true) };
   }));
 }
@@ -319,18 +319,19 @@ export async function verifyApiRelease(expectedSha, request = fetch) {
 export async function runCli(args, request = fetch) {
   let pages = false;
   let sha, webSha;
-  let claimPlace, subscriptionPlace, ownerEditorPlace;
+  let claimPlace, claimReceiptPlace, subscriptionPlace, ownerEditorPlace;
   let mediaPlace, mediaPhoto;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--directory-pages" && !pages) pages = true;
     else if (args[i] === "--api-sha" && sha === undefined) sha = args[++i] ?? "";
     else if (args[i] === "--web-sha" && webSha === undefined) webSha = args[++i] ?? "";
     else if (args[i] === "--claim-routes" && claimPlace === undefined) claimPlace = args[++i] ?? "";
+    else if (args[i] === "--claim-receipt-route" && claimReceiptPlace === undefined) claimReceiptPlace = args[++i] ?? "";
     else if (args[i] === "--subscription-route" && subscriptionPlace === undefined) subscriptionPlace = args[++i] ?? "";
     else if (args[i] === "--owner-editor-routes" && ownerEditorPlace === undefined) ownerEditorPlace = args[++i] ?? "";
     else if (args[i] === "--media-place" && mediaPlace === undefined) mediaPlace = args[++i] ?? "";
     else if (args[i] === "--media-photo" && mediaPhoto === undefined) mediaPhoto = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--media-place UUID --media-photo UUID]");
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--claim-receipt-route UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--media-place UUID --media-photo UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
@@ -338,6 +339,10 @@ export async function runCli(args, request = fetch) {
   if (webSha !== undefined && !fullGitSha.test(webSha))
     throw new TypeError("Un SHA Git Web complet de 40 caractères hexadécimaux minuscules est requis.");
   if (claimPlace !== undefined) requireListingId(claimPlace);
+  if (claimReceiptPlace !== undefined) {
+    if (sha === undefined) throw new TypeError("La vérification de la route de reçu exige --api-sha.");
+    requireListingId(claimReceiptPlace);
+  }
   if (subscriptionPlace !== undefined) {
     if (sha === undefined) throw new TypeError("La vérification de la route d’abonnement exige --api-sha.");
     requireListingId(subscriptionPlace);
@@ -368,7 +373,8 @@ export async function runCli(args, request = fetch) {
       .then(error => [{ url: directApiHealth, error }]),
     pages ? verifyDirectoryPages(request) : [],
     claimPlace === undefined ? [] : verifyClaimRouting(claimPlace, request),
-    subscriptionPlace === undefined ? [] : verifySubscriptionRoute(subscriptionPlace, request),
+    claimReceiptPlace === undefined ? [] : verifyPrivateListingRoute(claimReceiptPlace, "claim/receipt", request),
+    subscriptionPlace === undefined ? [] : verifyPrivateListingRoute(subscriptionPlace, "billing/subscription", request),
     ownerEditorPlace === undefined ? [] : verifyOwnerEditorRoutes(ownerEditorPlace, request),
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
     webSha === undefined ? [] : verifyWebRelease(webSha, request),

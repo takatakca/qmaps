@@ -12,6 +12,8 @@ node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --claim-route
 
 Un `404` sur cette route signale que la disponibilité attendue reste à confirmer. Le reçu privé du propriétaire se vérifie séparément.
 
+Pour une révision qui livre le reçu exact de revendication, le mode `claim-receipt` du workflow vérifie aussi `GET /places/{fiche}/claim/receipt` sur l’API directe et ses alias navigateur. Le refus doit être un `401` JSON QMAPS avec `Cache-Control: private, no-store`. Utiliser le SHA de la révision et un UUID de fiche publique existante. Le contrôle s’exécute sans session ni écriture. La relecture du contenu du reçu reste un contrôle connecté séparé.
+
 ## Vérifier un rôle en production, en lecture seule
 
 Les cinq modes peuvent être exécutés indépendamment avec Node 22 ou plus récent. Ils ouvrent et ferment les sessions des comptes dédiés. Aucune fiche, préférence, publication, décision de modération ou donnée d’abonnement n’est écrite.

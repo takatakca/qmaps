@@ -176,6 +176,7 @@ reset role;
 
 do $test$
 declare target uuid := 'f3000000-0000-4000-8000-000000000001'; accepted_request uuid;
+  applicant uuid := 'f3000000-0000-4000-8000-000000000013';
   submission uuid := 'f3000000-0000-4000-8000-000000000100';
 begin
   if not exists (
@@ -200,6 +201,16 @@ begin
     where status='approved' and "decidedByViewer" and "attributionConfirmed") then
     raise exception 'Receipt should confirm an active assignment by the current reviewer';
   end if;
+  update auth.users set deleted_at=now() where id=applicant;
+  if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
+    where status='approved' and "decidedByViewer" and not "attributionConfirmed") then
+    raise exception 'Receipt must keep the decision without confirming a disabled owner';
+  end if;
+  update auth.users set deleted_at=null where id=applicant;
+  if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
+    where status='approved' and "decidedByViewer" and "attributionConfirmed") then
+    raise exception 'Receipt should confirm the assignment when its account is active again';
+  end if;
   update public.businesses set is_active=false where id=target;
   if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
     where status='approved' and "decidedByViewer" and not "attributionConfirmed") then
@@ -219,6 +230,12 @@ begin
   if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
     where status='approved' and "decidedByViewer" and not "attributionConfirmed") then
     raise exception 'Receipt must not confirm an assignment that has changed owner';
+  end if;
+  update public.businesses set owner_user_id=applicant where id=target;
+  delete from qmaps_private.accounts where user_id=applicant;
+  if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
+    where status='approved' and "decidedByViewer" and not "attributionConfirmed") then
+    raise exception 'Receipt must not confirm an assignment without an independent account';
   end if;
   perform set_config('qmaps.user_id','',true);
   begin

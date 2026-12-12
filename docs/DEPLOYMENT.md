@@ -65,10 +65,10 @@ Le site web et l’API PostgreSQL sont deux ressources distinctes. Utiliser l’
 2. **Déployer et contrôler l’API.** Sur la ressource Compose déjà en place, faire fournir le commit source par Coolify au build. Contrôler le résultat de `qmaps-migrate`, puis la santé et le SHA de l’image sur l’API directe et les domaines web. Le contrôle ci-dessous exige aussi deux pages distinctes et le `401` JSON des préférences sans session.
 
    ```sh
-   node scripts/verify-live-routing.mjs --api-sha "$QMAPS_APPROVED_API_SHA" --directory-pages --claim-routes "$QMAPS_PUBLIC_LISTING_ID"
+   node scripts/verify-live-routing.mjs --api-sha "$QMAPS_APPROVED_API_SHA" --directory-pages --claim-routes "$QMAPS_PUBLIC_LISTING_ID" --claim-receipt-route "$QMAPS_PUBLIC_LISTING_ID"
    ```
 
-   Remplacer la variable par le SHA complet approuvé pour l’API ou la renseigner dans le shell. Ce n’est pas un secret. Le contrôle relit le SHA API des quatre points d’accès avant et après ses requêtes GET. Entre les deux, il exige aussi la santé PostgreSQL JSON de l’API directe. Un manifeste correct ne suffit pas si `api.qmaps.ca/v1/health` répond `503`. L’API de revendication considère aussi le schéma indisponible si ses fonctions de gestion ou de reçu ne sont pas prêtes. Si une lecture manque ou change, la preuve échoue même si les routes ont répondu comme prévu. Un `404` sur la pagination ne confirme pas un annuaire vide et bloque sa bascule.
+   Remplacer la variable par le SHA complet approuvé pour l’API ou la renseigner dans le shell. Ce n’est pas un secret. Le contrôle relit le SHA API des quatre points d’accès avant et après ses requêtes GET. Entre les deux, il exige aussi la santé PostgreSQL JSON de l’API directe et le refus `401` JSON privé sans cache sur la route de reçu de revendication. Un `503` de `api.qmaps.ca/v1/health` ou un `404` sur le reçu bloque la preuve. L’API de revendication considère aussi le schéma indisponible si ses fonctions de gestion ou de reçu ne sont pas prêtes. Si une lecture manque ou change, la preuve échoue même si les routes ont répondu comme prévu. Un `404` sur la pagination ne confirme pas un annuaire vide et bloque sa bascule.
 3. **Vérifier le web séparément.** Le contrôle public sur `qmaps.ca` et `www.qmaps.ca` relit le manifeste avant et après l’accueil, `/compte` et leurs fichiers JavaScript. Un manifeste au bon SHA ne suffit pas si une ressource répond 404, sert du HTML ou change de version pendant la lecture.
 
    ```sh
