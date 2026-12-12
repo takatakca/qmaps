@@ -153,6 +153,57 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   assert.deepEqual(await readExact(legacyPlace, legacy.requestId, unrelated), legacyReceipt);
   assert.deepEqual(await send(scoped(latest(legacyPlace), unrelated), { member: unrelated, method: "POST",
     data: { ...contact, requestId: legacy.requestId } }), legacyReceipt);
+  const pending = await submit(legacyPlace, unrelated);
+  const pendingId = await findClaim(legacyPlace);
+  const current = { status: "rejected", rejectionCode: candidates[winner].code };
+  const latestDecision = { id: followupId, ...current, decidedByViewer: true, attributionConfirmed: false };
+  const decisionMaker = candidates[winner].member;
+  const optional = [
+    { applicant: true, routine: "qmaps_applicant_claim_rejection_code", signature: "uuid,uuid" },
+    { applicant: false, routine: "qmaps_admin_claim_rejection_code", signature: "uuid" },
+  ];
+  for (const { applicant: applicantCode, routine, signature } of optional) {
+    const original = `public.${routine}(${signature})`;
+    const unavailable = `public.${routine}_fixture_unavailable(${signature})`;
+    for (const [disable, restore] of [
+      [`REVOKE EXECUTE ON FUNCTION ${original} FROM authenticated`, `GRANT EXECUTE ON FUNCTION ${original} TO authenticated`],
+      [`ALTER FUNCTION ${original} RENAME TO ${routine}_fixture_unavailable`, `ALTER FUNCTION ${unavailable} RENAME TO ${routine}`],
+    ]) {
+      sql(disable);
+      try {
+        assert.equal((await send(scoped("console", admin), { member: admin })).claim_rejection_reason_available, false);
+        const base = { status: "rejected" };
+        const state = applicantCode ? base : current;
+        assert.deepEqual(await readState(place), state);
+        assert.deepEqual(await readExact(place, followup.requestId, applicant, { browser: false }),
+          { ...state, requestId: followup.requestId });
+        assert.deepEqual(await send(latest(place), { member: applicant, privateCache: true }), base);
+        assert.deepEqual(await readDecision(followupId, decisionMaker), applicantCode ? latestDecision :
+          { id: followupId, ...base, decidedByViewer: true, attributionConfirmed: false });
+        assert.deepEqual(await readState(legacyPlace, unrelated), { status: "pending", claimId: pendingId });
+        await readExact(place, followup.requestId, unrelated, { status: 404 });
+        await readDecision(followupId, unrelated, { status: 403 });
+        await decide(pendingId, "reject-with-reason", codeBody, admin, { status: 404 });
+        assert.deepEqual(await readExact(legacyPlace, pending.requestId, unrelated),
+          { status: "pending", requestId: pending.requestId });
+      } finally {
+        sql(restore);
+      }
+      assert.deepEqual(await readExact(place, followup.requestId), { ...current, requestId: followup.requestId });
+      assert.deepEqual(await readDecision(followupId, decisionMaker), latestDecision);
+    }
+  }
+  sql("REVOKE EXECUTE ON FUNCTION public.qmaps_admin_claim_rejection_code(uuid) FROM authenticated");
+  try {
+    assert.deepEqual(await decide(pendingId, "reject", { confirmed: true }), { status: "rejected" });
+    assert.deepEqual(await readDecision(pendingId), {
+      id: pendingId, status: "rejected", decidedByViewer: true, attributionConfirmed: false,
+    });
+  } finally {
+    sql("GRANT EXECUTE ON FUNCTION public.qmaps_admin_claim_rejection_code(uuid) TO authenticated");
+  }
+  console.log("QMAPS claim receipts remain readable without optional reason routines; coded rejection stays unavailable until both readers are restored.");
+
   const rival = await submit(rivalPlace, applicant);
   const winnerContact = { ...contact, email: "another@example.invalid" };
   await submit(rivalPlace, unrelated, winnerContact);
