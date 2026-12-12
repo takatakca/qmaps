@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 // Section « catégories » de la fiche du propriétaire : remplacement atomique
 // de l'ensemble des associations, version attendue comparée comme un ensemble,
@@ -99,4 +101,91 @@ export async function verifyOwnedPlaceCategories({ localApi, place, owner, obser
     setCategoryActive(b.id, true);
   }
   console.log("Owner categories section: atomic set replacement, inactive assignment retention, exact version and public projection verified.");
+}
+
+export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, successor, admin, fixtureSql, startSql }) {
+  const origin = new URL(localApi);
+  assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
+  async function request(path, member, { method = "GET", data, status = 200,
+    signal = AbortSignal.timeout(12_000) } = {}) {
+    const response = await fetch(new URL(`/v1/browser/${path}`, origin), {
+      method, signal, redirect: "error", headers: {
+        Origin: "https://qmaps.ca", Cookie: `__Host-qmaps_session=${member.token}`,
+        ...(data && { "Content-Type": "application/json" }),
+      }, body: data && JSON.stringify(data),
+    });
+    const receipt = await response.json();
+    assert.equal(response.status, status, `${method} ${path} returned ${JSON.stringify(receipt)}`);
+    return receipt;
+  }
+  const place = await request("places", owner, { method: "POST", status: 201,
+    data: { name: "Commerce de transfert de catégories", city: "Québec", address: "Adresse de recette" } });
+  const path = member => `places/${place.id}/categories?account=${member.user_id}`;
+  const write = (member, category_ids, expected, options = {}) =>
+    request(path(member), member, { method: "PUT", data: { category_ids, expected }, ...options });
+  const { catalogue: [category] } = await request(path(owner), owner);
+  assert.deepEqual(await write(owner, [category.id], []), { id: place.id, category_ids: [category.id] });
+
+  const variables = { transfer: randomUUID(), place: place.id, owner: owner.user_id,
+    successor: successor.user_id, admin: admin.user_id };
+  fixtureSql(variables, `INSERT INTO public.business_owner_transfer_requests
+    (id,business_id,current_owner_user_id,requested_owner_user_id,status)
+    VALUES (:'transfer',:'place',:'owner',:'successor','pending');`);
+  const application = `qmaps_category_transfer_${randomUUID().replaceAll("-", "")}`;
+  const operation = startSql(application, variables);
+  const transfer = operation.then(result => ({ result }), error => ({ error }));
+  const { stdin } = operation.child;
+  let inputError;
+  stdin.on("error", error => { inputError = error; });
+  const controller = new AbortController();
+  let oldOwner;
+  let commit = false;
+  async function waitFor(check) {
+    const deadline = performance.now() + 7_000;
+    while (performance.now() < deadline) {
+      const result = check();
+      if (result) return result;
+      await delay(50);
+    }
+  }
+  try {
+    stdin.write(`BEGIN;
+      SET LOCAL lock_timeout='7s';
+      SET LOCAL idle_in_transaction_session_timeout='15s';
+      SET LOCAL ROLE authenticated;
+      SELECT set_config('qmaps.user_id',:'admin',true);
+      SELECT status FROM public.qmaps_decide_standalone_owner_transfer(
+        :'transfer',:'place',:'owner',:'successor','approved','Contrôle de recette');\n`);
+    const pid = await waitFor(() => Number(fixtureSql({ application }, `SELECT pid FROM pg_stat_activity
+      WHERE application_name=:'application' AND state='idle in transaction'
+        AND query LIKE 'SELECT status FROM public.qmaps_decide_standalone_owner_transfer(%';`).trim()));
+    assert.ok(Number.isSafeInteger(pid) && pid > 0, "The approved transfer must hold the listing lock");
+    oldOwner = write(owner, [], [category.id], { status: 404,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
+      .then(receipt => ({ receipt }), error => ({ error }));
+    assert.ok(await waitFor(() => fixtureSql({ pid }, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+      WHERE wait_event_type='Lock' AND query LIKE 'SELECT * FROM public.qmaps_set_owned_place_categories_guarded(%'
+        AND :'pid'::int=ANY(pg_blocking_pids(pid)));`).trim() === "t"),
+    "The category edit must wait on this exact transfer before returning a receipt");
+    commit = true;
+  } finally {
+    if (!commit) controller.abort();
+    stdin.end(commit ? "COMMIT;\n" : "ROLLBACK;\n");
+    const [decision, edit] = await Promise.all([transfer, oldOwner]);
+    if (commit) {
+      assert.ifError(inputError);
+      assert.ifError(decision.error);
+      assert.match(decision.result.stdout, /^approved$/m);
+      assert.ifError(edit.error);
+      assert.deepEqual(edit.receipt, { error: "Fiche introuvable" });
+    }
+  }
+  await request(path(owner), owner, { status: 404 });
+  assert.deepEqual((await request(path(successor), successor)).category_ids, [category.id]);
+  const empty = { id: place.id, category_ids: [] };
+  assert.deepEqual(await write(successor, [], [category.id]), empty);
+  assert.deepEqual(await write(successor, [], []), empty);
+  await write(successor, [], [category.id], { status: 409 });
+  assert.deepEqual((await request(path(successor), successor)).category_ids, []);
+  console.log("Owner categories: genuine empty receipt, conflict and replay after an exact ownership transfer.");
 }

@@ -1530,16 +1530,20 @@ async function route(req, res) {
     if (Object.keys(data).some((key) => !["category_ids", "expected"].includes(key)) ||
         !isUuidList(data.category_ids) || !isUuidList(data.expected)) invalidCategories();
     try {
-      // The guarded function returns an empty set both for "not owned" and for
-      // "owner cleared all categories", so ownership is checked explicitly.
       const result = await scoped(viewer, async (db) => {
-        const owned = await db.query(
-          "SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=$2", [categoriesRoute[1], viewer]);
-        if (!owned.rowCount) return null;
         const written = await db.query(
           "SELECT * FROM public.qmaps_set_owned_place_categories_guarded($1,$2,$3)",
           [categoriesRoute[1], data.category_ids, data.expected]);
-        return written.rows.map((r) => r.category_id);
+        if (written.rowCount) return written.rows.map((r) => r.category_id);
+        // The same empty set can mean an actual clear or loss of ownership
+        // while waiting for the lock. Confirm the empty result after the
+        // guarded call, which keeps the listing locked on success.
+        const { rows: [listing] } = await db.query(
+          `SELECT NOT EXISTS (SELECT 1 FROM public.business_categories bc WHERE bc.business_id=b.id) AS empty
+           FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2`, [categoriesRoute[1], viewer]);
+        if (!listing) return null;
+        if (!listing.empty || data.category_ids.length) throw new ApiError(409, "La fiche a changé depuis sa lecture");
+        return [];
       });
       if (!result) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, { id: categoriesRoute[1], category_ids: result });

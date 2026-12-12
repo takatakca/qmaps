@@ -1,3 +1,5 @@
+2026-12-12 | Codex | codex/qmaps-owner-category-transfer-receipt | faux reçu vide reproduit dans PostgreSQL jetable et 51 tests ciblés verts | relire la propriété et l’ensemble vide dans la transaction après l’appel de retrait gardé | confirmer CI, vérifier le SHA public de l’API lorsque sa livraison autorisée aboutit
+
 2026-12-12 | Codex | codex/qmaps-moderation-note-receipt | faux reçu 204 reproduit et 113 tests ciblés verts | conserver la note de modération jusqu’au reçu exact, relire le même identifiant et conserver cet identifiant en cas de nouvel envoi volontaire | vérifier la CI et le module Web servi
 
 2026-12-12 | Codex | codex/qmaps-moderation-note-receipt | faux reçu 204 reproduit avec le SDK Classic | vérifier le reçu d’histoire de la même fiche et permettre une relecture GET en gardant la saisie | vérifier la CI et les entrées Informations et Vitrine
