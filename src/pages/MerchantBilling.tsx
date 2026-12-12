@@ -76,7 +76,7 @@ const MerchantBillingForViewer = ({ user, returnedFromCheckout }: {
   returnedFromCheckout: boolean;
 }) => {
   const navigate = useNavigate();
-  const userId = user?.id;
+  const ownerId = user?.id;
   const { toast } = useToast();
   const [portalLoading, setPortalLoading] = useState(false);
   const portalRequest = useRef<AbortController | null>(null);
@@ -100,18 +100,18 @@ const MerchantBillingForViewer = ({ user, returnedFromCheckout }: {
   const { subscription, plan, status, isFree, loading: subLoading, error: subscriptionError, refresh: refreshSubscription } = useMerchantSubscription(businessId);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!ownerId) return;
     let cancelled = false;
     void (async () => {
       try {
         const { data, error } = await supabase
           .from("businesses")
           .select("id")
-          .eq("owner_user_id", userId)
+          .eq("owner_user_id", ownerId)
           .order("name", { ascending: true });
         if (cancelled) return;
         if (error || !Array.isArray(data)) throw new Error("Lecture des commerces non confirmée");
-        const savedBusinessId = getSavedMerchantBusinessId(userId);
+        const savedBusinessId = getSavedMerchantBusinessId(ownerId);
         const selected = returnedFromCheckout ? data.find(business => business.id === savedBusinessId)
           : chooseMerchantBusiness(data, savedBusinessId);
         setBusinessRead({ attempt: businessAttempt, state: "ready", businessId: selected?.id ?? null });
@@ -120,7 +120,7 @@ const MerchantBillingForViewer = ({ user, returnedFromCheckout }: {
       }
     })();
     return () => { cancelled = true; };
-  }, [userId, businessAttempt, returnedFromCheckout]);
+  }, [ownerId, businessAttempt, returnedFromCheckout]);
 
   useEffect(() => {
     if (!businessId) return;
