@@ -316,6 +316,14 @@ async function claimWithdrawalAvailable(db) {
   const { rows: [{ available }] } = await db.query(`SELECT (${claimWithdrawalReady}) AS available`);
   return available === true;
 }
+async function rejectedClaimReplayCapabilities(db) {
+  const { rows: [capabilities] } = await db.query(
+    `SELECT has_function_privilege('authenticated',
+        to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE AS "includeRejectionCode",
+      (${claimWithdrawalReady}) AS "includeWithdrawal"`,
+  );
+  return capabilities;
+}
 async function publicPlaceMenuAvailable(db) {
   const { rows: [{ ready }] } = await db.query(`SELECT has_function_privilege(
     current_user, to_regprocedure('${publicMenuSignature}'), 'EXECUTE') IS TRUE AS ready`);
@@ -402,7 +410,7 @@ async function route(req, res) {
       ownerTransfer || ownReview || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
       ownNotificationsReadAll || ownUnreadCounts || ownConversationThread || ownConversationMessages ||
       ownConversationMessageReceipt || ownConversationRead || ownNotificationRead ||
-      (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
+      placeClaim || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
       place?.[2]?.toLowerCase() === "menu")
     res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
@@ -884,7 +892,7 @@ async function route(req, res) {
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {
-      withdrawalAvailable: bound ? () => claimWithdrawalAvailable(db) : undefined,
+      rejectedReplayCapabilities: bound ? () => rejectedClaimReplayCapabilities(db) : undefined,
     })));
   }
   if (claimDecisionHistory && method === "GET") {

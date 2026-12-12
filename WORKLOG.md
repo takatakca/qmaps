@@ -1,3 +1,11 @@
+2026-12-12 | Codex | codex/qmaps-public-refusal-proof | PostgreSQL jetable et reprise Web vérifiés | conserver le motif exact du refus de revendication lors du rejeu lié au même compte et à la même demande | confirmer la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-public-refusal-proof | défaut reproduit avec le SDK Classic et test vert | paginer les projets par date et identifiant, reprendre la lecture de la même page et isoler les comptes | vérifier le module Web servi puis la lecture du compte administrateur autorisé
+
+2026-12-12 | Codex | codex/qmaps-public-refusal-proof | retour arrière reproduit dans Chromium en boucle locale | libérer les commandes de facturation et garder le forfait pendant la relecture du statut | vérifier le Web servi et réserver Checkout et webhook au Sandbox autorisé
+
+2026-12-12 | Codex | codex/qmaps-public-refusal-proof | deux faux reçus reproduits et 43 tests ciblés verts | exiger le JSON exact du refus et une réponse sans cache sur les routes de session et de revendication | vérifier le refus anonyme sur les deux domaines
+
 2026-12-12 | Codex | codex/qmaps-qa-session-revocation | PostgreSQL jetable rouge puis vert | retirer la dernière commodité éditable héritée et garder la révision, les libellés hors catalogue et la provenance | vérifier la CI de la migration 054 et le SHA de l’API livrée
 
 2026-12-12 | Codex | codex/qmaps-qa-session-revocation | faux reçu 204 reproduit avec le SDK Classic | confirmer la fiche, le propriétaire et les champs édités dans le tableau de bord, relire le résultat en gardant le brouillon | vérifier la CI et le module Web servi

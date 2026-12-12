@@ -22,8 +22,8 @@ const checks = [
     matches: (body) => Array.isArray(body?.items) &&
       (body.next === null || typeof body.next === "string"),
   },
-  { path: "/api/v1/browser/me", status: 401, matches: needsSession },
-  { path: "/api/v1/browser/me/directory-preferences", status: 401, matches: needsSession },
+  { path: "/api/v1/browser/me", status: 401 },
+  { path: "/api/v1/browser/me/directory-preferences", status: 401 },
 ];
 
 const responseType = response => response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
@@ -76,6 +76,7 @@ async function readJson(url, status, request, maxBytes) {
 }
 
 async function verify(url, check, request) {
+  if (check.status === 401) return verifyGuestRefusal(url, request);
   const { body, error } = await readJson(url, check.status, request);
   return error ?? (check.matches(body) ? null : "Le JSON ne correspond pas au contrat de l’API");
 }
@@ -118,7 +119,7 @@ export async function verifyClaimRouting(placeId, request = fetch) {
   ];
   return Promise.all(privateApiBases.flatMap(base => protectedPaths.map(async path => {
     const url = base + path;
-    return { url, error: await verify(url, { status: 401, matches: needsSession }, request) };
+    return { url, error: await verifyGuestRefusal(url, request) };
   })));
 }
 

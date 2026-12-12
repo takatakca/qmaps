@@ -41,6 +41,9 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     const requestId = randomUUID();
     return send(scoped(latest(id), member), { member, method: "POST", data: { ...details, requestId } });
   };
+  const replay = (id, requestId, options = {}) => send(scoped(latest(id), applicant), {
+    member: applicant, method: "POST", data: { ...contact, requestId }, privateCache: true, ...options,
+  });
   const readState = (id, member = applicant, options = {}) =>
     send(scoped(latest(id), member), { member, privateCache: true, ...options });
   const readExact = (id, requestId, member = applicant, options = {}) =>
@@ -85,6 +88,13 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   assert.deepEqual(await readExact(place, initial.requestId), { ...rejected, requestId: initial.requestId });
   assert.deepEqual(await readExact(place, initial.requestId, applicant, { browser: false }),
     { ...rejected, requestId: initial.requestId });
+  assert.deepEqual(await replay(place, initial.requestId), { ...rejected, requestId: initial.requestId });
+  assert.deepEqual(await replay(place, initial.requestId, { browser: false }), { ...rejected, requestId: initial.requestId });
+  assert.deepEqual(await send(latest(place), { member: applicant, method: "POST",
+    data: { ...contact, requestId: initial.requestId } }), { status: "rejected", requestId: initial.requestId });
+  await replay(place, initial.requestId, { status: 409,
+    data: { ...contact, requestId: initial.requestId, email: "different@example.invalid" } });
+  await replay(place, initial.requestId, { member: unrelated, status: 409 });
   assert.deepEqual(await send(latest(place), { member: applicant, privateCache: true }), { status: "rejected" });
   assert.deepEqual(await readState(place, unrelated), { status: "none" });
   await send(scoped(latest(place), applicant), { member: unrelated, status: 409, privateCache: true });
@@ -129,11 +139,20 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   });
   assert.deepEqual(await readExact(place, initial.requestId), { ...rejected, requestId: initial.requestId });
 
+  assert.deepEqual(await replay(place, initial.requestId), { ...rejected, requestId: initial.requestId },
+    "A replay must not project the code of the newer rejection");
+  assert.deepEqual(await replay(place, followup.requestId), {
+    status: "rejected", rejectionCode: candidates[winner].code, requestId: followup.requestId,
+  });
+
   const legacy = await submit(legacyPlace, unrelated);
   const legacyId = await findClaim(legacyPlace);
   assert.deepEqual(await decide(legacyId, "reject", { confirmed: true }), { status: "rejected" });
   await decide(legacyId, "reject-with-reason", codeBody, admin, { status: 409 });
-  assert.deepEqual(await readExact(legacyPlace, legacy.requestId, unrelated), { status: "rejected", requestId: legacy.requestId });
+  const legacyReceipt = { status: "rejected", requestId: legacy.requestId };
+  assert.deepEqual(await readExact(legacyPlace, legacy.requestId, unrelated), legacyReceipt);
+  assert.deepEqual(await send(scoped(latest(legacyPlace), unrelated), { member: unrelated, method: "POST",
+    data: { ...contact, requestId: legacy.requestId } }), legacyReceipt);
   const rival = await submit(rivalPlace, applicant);
   const winnerContact = { ...contact, email: "another@example.invalid" };
   await submit(rivalPlace, unrelated, winnerContact);
@@ -144,6 +163,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   const superseded = { status: "rejected", reason: "superseded" };
   assert.deepEqual(await readState(rivalPlace), superseded);
   assert.deepEqual(await readExact(rivalPlace, rival.requestId), { ...superseded, requestId: rival.requestId });
+  assert.deepEqual(await replay(rivalPlace, rival.requestId), { ...superseded, requestId: rival.requestId });
   sql(`DO $grants$
        DECLARE signature text;
        BEGIN

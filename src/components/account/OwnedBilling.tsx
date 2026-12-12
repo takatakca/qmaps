@@ -8,15 +8,27 @@ import { ownedListingManageUrl } from "@/lib/ownedRoutes";
 import { OWNED_BILLING_JOURNEY, billingSessionRejected, openStripeBilling, ownedBillingEndpoint, ownedBillingError,
   ownedBillingReturn, verifiedStripeSessionUrl, type OwnedBillingOperation, type OwnedBillingPlan } from "@/lib/ownedBilling";
 
-function BillingControls({ place, viewer, subscription, canOpenStripePortal, refresh }: {
+function BillingControls({ place, viewer, subscription, canOpenStripePortal, refresh, plan, setPlan }: {
   place: string; viewer: string; subscription: OwnedSubscription | null; canOpenStripePortal: boolean; refresh: () => void;
+  plan: OwnedBillingPlan; setPlan: (plan: OwnedBillingPlan) => void;
 }) {
-  const [plan, setPlan] = useState<OwnedBillingPlan>("starter");
   const [state, setState] = useState<{ place: string; viewer: string; busy: boolean; error?: string; blocked?: boolean } | null>(null);
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
-    setPlan("starter");
-    return () => { pending.current?.abort(); pending.current = null; };
+    function restoreBillingControls(event: PageTransitionEvent) {
+      if (!event.persisted || !pending.current) return;
+      // Browser Back can restore the mounted page and its in-progress handoff.
+      pending.current.abort();
+      pending.current = null;
+      setState(current => current?.place === place && current.viewer === viewer
+        ? { ...current, busy: false } : current);
+    }
+    window.addEventListener("pageshow", restoreBillingControls);
+    return () => {
+      window.removeEventListener("pageshow", restoreBillingControls);
+      pending.current?.abort();
+      pending.current = null;
+    };
   }, [place, viewer]);
   const currentState = state?.place === place && state.viewer === viewer ? state : null;
   const busy = currentState?.busy === true;
@@ -83,12 +95,15 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
 export default function OwnedBilling({ place, viewer }: { place: string; viewer: string }) {
   const { pathname, search } = useLocation();
   const returned = ownedBillingReturn(pathname, search, place);
+  // The controls remount while the private subscription is rechecked on return.
+  const [plan, setPlan] = useState<OwnedBillingPlan>("starter");
+  useLayoutEffect(() => setPlan("starter"), [place, viewer]);
   return <div className="space-y-3">
     {returned && <p role="status">Vous êtes de retour à la facturation de ce commerce.
       {" "}Ce retour ne confirme ni paiement ni modification. Consultez le statut enregistré et actualisez-le au besoin.</p>}
     <OwnedSubscriptionStatus place={place} viewer={viewer}>
       {(subscription, refresh, canOpenStripePortal) => <BillingControls key={`${viewer}:${place}`} place={place} viewer={viewer}
-        subscription={subscription} canOpenStripePortal={canOpenStripePortal} refresh={refresh} />}
+        subscription={subscription} canOpenStripePortal={canOpenStripePortal} refresh={refresh} plan={plan} setPlan={setPlan} />}
     </OwnedSubscriptionStatus>
   </div>;
 }
