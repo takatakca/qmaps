@@ -7,8 +7,11 @@ const prior = "82c3afaadbbf23615210ed558be284161a7c6234";
 const manifest = "/qmaps-release.json";
 const entry = "/assets/index-DqEWR2Ix.js";
 const owned = "/assets/OwnedWorkspace-Bcmpl-NO.js";
+const admin = "/assets/AdminBusinesses-YCm5a.js";
+const assets = [owned, "/assets/RecentDirectory-Fq9W7.js", "/assets/MerchantDashboard-bv6Ps.js", "/assets/MerchantGuestManager-pLG1p.js", admin];
+const pages = ["/", "/compte", "/historique", "/merchant", "/merchant/guest-manager", "/admin/businesses"];
 const html = `<!doctype html><script src='${entry}' crossorigin type='module'></script>`;
-const js = 'const load = () => import("./OwnedWorkspace-Bcmpl-NO.js"); export { load };';
+const js = `export const load = [${assets.map(asset => `() => import("./${asset.slice(8)}")`).join(",")}];`;
 
 function response(body: string, type: string, status = 200) {
   return new Response(body, { status, headers: { "Content-Type": type } });
@@ -29,9 +32,9 @@ function serve(
     const changed = override?.(origin, pathname, count);
     if (changed) return changed;
     if (pathname === manifest) return Response.json({ sha });
-    if (pathname === "/" || pathname === "/compte") return response(html, "text/html; charset=UTF-8");
+    if (pages.includes(pathname)) return response(html, "text/html; charset=UTF-8");
     if (pathname === entry) return response(js, "application/javascript");
-    if (pathname === owned) return response("export default function Workspace() {}", "text/javascript");
+    if (assets.includes(pathname)) return response("export default function Workspace() {}", "text/javascript");
     throw new Error("Requête de recette inattendue");
   });
 }
@@ -50,7 +53,7 @@ describe("public Web revision receipt", () => {
     expect(urls.slice(-2)).toEqual(sites.map(site => site + manifest));
     for (const site of sites) {
       expect(urls.filter(url => url.startsWith(site))).toEqual([
-        site + manifest, site + "/", site + "/compte", site + entry, site + owned, site + manifest,
+        site + manifest, ...pages.map(page => site + page), site + entry, ...assets.map(asset => site + asset), site + manifest,
       ]);
     }
   });
@@ -77,7 +80,7 @@ describe("public Web revision receipt", () => {
     const alternate = "/assets/index-Older123.js";
     const request = serve((origin, path) => {
       if (origin !== sites[1]) return;
-      if (path === "/" || path === "/compte") return response(html.replace(entry, alternate), "text/html");
+      if (pages.includes(path)) return response(html.replace(entry, alternate), "text/html");
       if (path === alternate) return response(js, "application/javascript");
     });
     expect((await check(request)).filter(row => row.error)).toEqual([
@@ -85,7 +88,7 @@ describe("public Web revision receipt", () => {
     ]);
   });
 
-  it.each([entry, owned])("rejects different JavaScript bytes at the same asset path %s", async asset => {
+  it.each([entry, owned, admin])("rejects different JavaScript bytes at the same asset path %s", async asset => {
     const request = serve((origin, path) => {
       if (origin === sites[1] && path === asset) {
         const body = asset === entry ? js : "export default function Workspace() {}";
@@ -131,7 +134,7 @@ describe("public Web revision receipt", () => {
     const rows = await runCli(["--web-sha", sha, "--api-sha", prior], (url: string, options: RequestInit) =>
       (url.includes("/api/") || url.startsWith("https://api.qmaps.ca/")) ? otherApi(url) : web(url, options));
     expect(rows.every(result => result.error === null)).toBe(true);
-    expect(web).toHaveBeenCalledTimes(12);
+    expect(web).toHaveBeenCalledTimes(28);
     expect(otherApi.mock.calls.filter(([url]) => url.endsWith("/release"))).toHaveLength(8);
   });
 
@@ -141,6 +144,28 @@ describe("public Web revision receipt", () => {
       : undefined);
     expect((await check(request)).some(result => result.error)).toBe(true);
     expect(request.mock.calls.some(([url]) => url.includes("Older123"))).toBe(false);
+  });
+
+  it("rejects an older merchant entry when the manifests and other routes agree", async () => {
+    const merchant = "/merchant/guest-manager";
+    const request = serve((origin, path) => origin === sites[0] && path === merchant
+      ? response(html.replace("DqEWR2Ix", "Older123"), "text/html")
+      : undefined);
+    const findings = (await check(request)).filter(result => result.error);
+    expect(findings).toEqual([{ url: sites[0] + merchant, error: expect.stringContaining("différentes") }]);
+    expect(request.mock.calls.some(([url]) => url.includes("Older123"))).toBe(false);
+  });
+
+  it("keeps the other module comparisons aligned when the history asset is missing", async () => {
+    const history = assets[1];
+    const request = serve((origin, path) => {
+      if (origin === sites[0] && path === history) return response("Introuvable", "text/plain", 404);
+      if (origin === sites[1] && path === admin) return response("export const other = true;", "text/javascript");
+    });
+    expect((await check(request)).filter(row => row.error)).toEqual([
+      { url: sites[0] + history, error: expect.stringContaining("404") },
+      { url: sites[1] + admin, error: expect.stringContaining("différents") },
+    ]);
   });
 
   it("requires a complete SHA and refuses ambiguous arguments without making requests", async () => {

@@ -16,7 +16,7 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
         ...(token && { Cookie: `__Host-qmaps_session=${token}` }),
         ...(data !== undefined && { "Content-Type": "application/json" }),
       },
-      body: data === undefined ? undefined : JSON.stringify(data),
+      body: data === undefined || Buffer.isBuffer(data) ? data : JSON.stringify(data),
     });
     assert.equal(response.status, status, `${method} contact ${endpoint} (${JSON.stringify(data) ?? "sans corps"})`);
     return response.status === 204 ? null : response.json();
@@ -37,8 +37,8 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   // Écriture intentionnelle : téléphone taillé, site normalisé comme l'éditeur
   // Classic (domaine nu accepté), reçu exact puis relecture identique.
   const expectedEmpty = { phone: null, website: null };
-  const saved = await save({ phone: " 514 555-0123 ", website: "exemple-qmaps.ca", expected: expectedEmpty });
-  assert.deepEqual(saved, { id: place.id, phone: "514 555-0123", website: "https://exemple-qmaps.ca/" });
+  const saved = await save({ phone: " 514 555-0123 ", website: "exemple-qmaps.ca/🍁", expected: expectedEmpty });
+  assert.deepEqual(saved, { id: place.id, phone: "514 555-0123", website: "https://exemple-qmaps.ca/%F0%9F%8D%81" });
   assert.deepEqual(await read(), saved);
   const current = { phone: saved.phone, website: saved.website };
 
@@ -72,14 +72,24 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   // Nouvelles valeurs invalides : refusées avant toute écriture.
   await save({ phone: "x".repeat(41), website: saved.website, expected: current }, 400);
   await save({ phone: saved.phone, website: "pas une adresse", expected: current }, 400);
+  assert.deepEqual(await save({ ...current, phone: "514\uD800555-0123", expected: current }, 400),
+    { error: "Coordonnées du commerce invalides" });
+  assert.deepEqual(await save({ ...current, website: "https://exemple-qmaps.ca/\uD800", expected: current }, 400),
+    { error: "Coordonnées du commerce invalides" });
+  assert.deepEqual(await save({ ...current, expected: { ...current, website: "https://exemple-qmaps.ca/\uD800" } }, 400),
+    { error: "Version de la fiche invalide" });
+  const [prefix, suffix] = JSON.stringify({ ...current, phone: "514\uFFFD555-0123", expected: current }).split("\uFFFD");
+  const invalidWire = Buffer.concat([Buffer.from(prefix), Buffer.from([0xff]), Buffer.from(suffix)]);
+  assert.deepEqual(await save(invalidWire, 400), { error: "JSON invalide" });
   await save({ phone: saved.phone, website: saved.website, autre: true, expected: current }, 400);
   await save({ phone: saved.phone, website: saved.website }, 400);
   assert.deepEqual(await read(), saved);
+  assert.deepEqual(await readCanonicalContact(), saved);
 
   // Valeurs héritées hors limites, semées par la fixture : la lecture les
   // retourne verbatim et une écriture qui les resoumet inchangées les préserve,
   // pendant qu'un seul champ change réellement.
-  const legacyPhone = "  Ancien numéro hérité de recette qui dépasse largement la limite actuelle  ";
+  const legacyPhone = "  Ancien numéro hérité de recette � qui dépasse largement la limite actuelle  ";
   await seedContact(legacyPhone, "ftp://ancien-site-herite");
   const legacy = await read();
   assert.equal(legacy.phone, legacyPhone);
@@ -114,6 +124,7 @@ export async function verifyOwnedPlaceContact({ localApi, place, owner, observer
   assert.deepEqual(cleared, { id: place.id, phone: null, website: null });
   assert.deepEqual(await read(), cleared);
   assert.deepEqual(await readCanonicalContact(), cleared);
+  console.log("Owner contact rejects malformed wire and field text without altering private or public details.");
   console.log("Owner contact section: guarded writes, verbatim legacy preservation and public projection verified.");
   console.log("QMAPS canonical contact: exact owner save and clear, with no contacts outside directory visibility.");
 }

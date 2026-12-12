@@ -281,7 +281,7 @@ const MerchantDashboard = () => {
               <PanelFallback />
             ) : null}
             <Suspense fallback={<PanelFallback />}>
-              {selectedBiz && tab === "overview" && <MerchantOverview business={selectedBiz} reviews={reviewsForBusinessId === selectedBiz.id ? reviews : []} onRefresh={fetchBusinesses} />}
+              {selectedBiz && tab === "overview" && <MerchantOverview business={selectedBiz} reviews={reviewsForBusinessId === selectedBiz.id ? reviews : []} />}
               {selectedBiz && tab === "performance" && <MerchantPerformance business={selectedBiz} />}
               {user && selectedBiz?.owner_user_id === user.id && tab === "edit" && <MerchantEditForm
                 key={`${user.id}:${selectedBiz.id}`} business={selectedBiz} ownerId={user.id} onDetailsSaved={applyConfirmedDetails}
