@@ -492,6 +492,13 @@ async function route(req, res) {
             ('public.qmaps_edit_owned_place_profile(uuid,text,text)'),
             ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)'),
             ('public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text)'),
+            ('public.qmaps_edit_owned_place_contact_guarded(uuid,text,text,text,text)'),
+            ('public.qmaps_edit_owned_place_address_guarded(uuid,text,text,text,text,text,text,text,text)'),
+            ('public.qmaps_set_owned_place_categories_guarded(uuid,uuid[],uuid[])'),
+            ('public.qmaps_set_owned_place_hours_guarded(uuid,jsonb,text,jsonb)'),
+            ('public.qmaps_set_owned_place_special_hours_guarded(uuid,jsonb,jsonb)'),
+            ('public.qmaps_set_owned_place_history_guarded(uuid,integer,text,integer,text)'),
+            ('public.qmaps_set_owned_place_attributes_guarded(uuid,text[],text[],text[],text[],text[],text[])'),
             ('public.qmaps_set_owned_place_amenities_guarded(uuid,jsonb,text[],jsonb,jsonb,text[])'),
             ('public.qmaps_read_owned_place_subscription(uuid)')
           ) AS required(signature)

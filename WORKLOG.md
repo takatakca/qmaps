@@ -1,3 +1,7 @@
+2026-12-12 | Codex | codex/qmaps-owner-release-readiness | deux défauts reproduits avec le SDK Classic et 63 tests ciblés verts | préserver les prix et la visibilité modifiés ailleurs et reprendre le brouillon sur la révision relue | confirmer la CI, le module Web servi et la lecture marchande autorisée
+
+2026-12-12 | Codex | codex/qmaps-owner-release-readiness | sept faux états de disponibilité reproduits et corrigés sur PostgreSQL jetable | exiger les droits d’exécution des sept sections de gestion de fiche dans le contrôle de livraison | confirmer la CI puis le SHA de l’API livrée par la voie autorisée
+
 2026-12-12 | Codex | codex/qmaps-qa-client-context | PostgreSQL jetable vérifié | annoncer les réglages d’attente pour les fiches actives et garder la file privée accessible pour les autres | vérifier la CI et le SHA de l’API livrée par la voie autorisée
 
 2026-12-12 | Codex | codex/qmaps-qa-client-context | faux succès reproduit et 110 tests ciblés verts | confirmer le refus du contexte différent sur les favoris et préférences de chaque compte de recette | vérifier le parcours client en CI sur l’API isolée

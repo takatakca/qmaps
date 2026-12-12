@@ -300,6 +300,23 @@ check_schema_grant 'the guarded profile EXECUTE grant' \
 check_schema_grant 'the exact description edit EXECUTE grant' \
   'revoke execute on function public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text) from authenticated' \
   'grant execute on function public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text) to authenticated'
+
+# A profile alone does not cover the owner editor. Remove each remaining
+# section's grant independently and confirm both readiness aliases fail.
+for signature in \
+  'public.qmaps_edit_owned_place_contact_guarded(uuid,text,text,text,text)' \
+  'public.qmaps_edit_owned_place_address_guarded(uuid,text,text,text,text,text,text,text,text)' \
+  'public.qmaps_set_owned_place_categories_guarded(uuid,uuid[],uuid[])' \
+  'public.qmaps_set_owned_place_hours_guarded(uuid,jsonb,text,jsonb)' \
+  'public.qmaps_set_owned_place_special_hours_guarded(uuid,jsonb,jsonb)' \
+  'public.qmaps_set_owned_place_history_guarded(uuid,integer,text,integer,text)' \
+  'public.qmaps_set_owned_place_attributes_guarded(uuid,text[],text[],text[],text[],text[],text[])'
+do
+  check_schema_grant "the guarded listing section $signature EXECUTE grant" \
+    "revoke execute on function $signature from authenticated" \
+    "grant execute on function $signature to authenticated"
+done
+printf '%s\n' 'Both health aliases require all seven guarded owner editor section grants.'
 check_schema_grant 'the claim submission receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) from authenticated' \
   'grant execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) to authenticated'

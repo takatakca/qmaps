@@ -24,8 +24,9 @@ const bearerMatches = (headers: HeadersInit | undefined, id: string) =>
 const originalItem = {
   id: "local-menu-item", business_id: "selected-shop", name: "Article d’origine",
   description: null, price_cents: 1250, currency: "CAD", category: "Plat",
-  is_available: true, sort_order: 0, photo_url: null,
+  is_available: true, sort_order: 0, photo_url: null, updated_at: "2026-12-12T10:00:00.123456+00:00",
 };
+const concurrentRevision = "2026-12-12T10:00:00.123457+00:00";
 let items: typeof originalItem[];
 let writes: { method: string; url: URL; returned: boolean; priceCents?: number | null; itemId?: string }[];
 let applyWrite: boolean;
@@ -33,6 +34,7 @@ let loseWriteReceipt: boolean;
 let businessesUnavailable: boolean;
 let itemsUnavailable: boolean;
 let exactReadMissingBody: boolean;
+let returnPreviousItem: boolean;
 let uploadPending: Promise<Response> | undefined;
 let writePending: Promise<void> | undefined;
 let host: HTMLDivElement;
@@ -51,6 +53,7 @@ beforeEach(() => {
   businessesUnavailable = false;
   itemsUnavailable = false;
   exactReadMissingBody = false;
+  returnPreviousItem = false;
   uploadPending = undefined;
   writePending = undefined;
   saveMerchantBusinessId(fake.owner.id, "selected-shop");
@@ -93,11 +96,14 @@ beforeEach(() => {
         : new Response(null, { status: 204 });
     }
     const id = url.searchParams.get("id")?.slice(3);
-    const target = items.find(item => item.id === id);
+    const expectedRevision = url.searchParams.get("updated_at");
+    const target = items.find(item => item.id === id && (!expectedRevision || expectedRevision === "eq." + item.updated_at));
     let written: typeof originalItem | undefined;
     if (method === "PATCH" && target) {
-      Object.assign(target, fields);
-      written = target;
+      const previous = { ...target };
+      const microseconds = writes.length.toString().padStart(6, "0");
+      Object.assign(target, fields, { updated_at: `2026-12-12T10:00:01.${microseconds}+00:00` });
+      written = returnPreviousItem ? previous : target;
     } else if (method === "DELETE" && target) {
       items = items.filter(item => item.id !== id);
       written = target;
@@ -109,7 +115,7 @@ beforeEach(() => {
     }
     if (!returned || loseWriteReceipt) return new Response(null, { status: 204 });
     if (!written) return json({ code: "PGRST116", details: "The result contains 0 rows" }, 406);
-    return json(method === "POST" ? written : { id: written.id, business_id: written.business_id }, method === "POST" ? 201 : 200);
+    return json(method === "DELETE" ? { id: written.id, business_id: written.business_id } : written, method === "POST" ? 201 : 200);
   });
 });
 
@@ -516,6 +522,42 @@ async function enterPrice(price: string) {
     target?.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+
+it("préserve le prix et la visibilité modifiés dans un autre onglet avant un renommage", async () => {
+  applyWrite = true;
+  await open();
+  await click("Modifier");
+  await enterName("Nom saisi dans le premier onglet");
+  items[0] = { ...items[0], updated_at: concurrentRevision, price_cents: 2100, is_available: false };
+  await click("Sauvegarder");
+
+  expect(items[0]).toMatchObject({ name: originalItem.name, price_cents: 2100, is_available: false });
+  expect(writes[0].url.searchParams.get("updated_at")).toBe("eq." + originalItem.updated_at);
+  expect(nameField()).toHaveValue("Nom saisi dans le premier onglet");
+  expect(button("Sauvegarder")).toBeDisabled();
+  expect(fake.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Article mis à jour" }));
+  await click("Reprendre avec la version relue");
+  expect(writes).toHaveLength(1);
+  expect(nameField()).toHaveValue("Nom saisi dans le premier onglet");
+  expect(priceField()).toHaveValue("21,00");
+  await click("Sauvegarder");
+  expect(writes[1].url.searchParams.get("updated_at")).toBe("eq." + concurrentRevision);
+  expect(items[0]).toMatchObject({ name: "Nom saisi dans le premier onglet", price_cents: 2100, is_available: false });
+  expect(nameField()).toBeNull();
+});
+
+it("conserve un article en saisie quand le reçu renvoie son ancienne version", async () => {
+  applyWrite = true;
+  returnPreviousItem = true;
+  await open();
+  await click("Modifier");
+  await enterPrice("23,75");
+  await click("Sauvegarder");
+
+  expect(priceField()).toHaveValue("23,75");
+  expect(fake.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Article mis à jour" }));
+  expect(writes).toHaveLength(1);
+});
 
 it.each([
   ["12,50", 1250],
