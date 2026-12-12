@@ -23,6 +23,7 @@ async function request(path, method = "GET", token, body, status = 200) {
     redirect: "error",
   });
   assert.equal(r.status, status, method + " " + path);
+  if (path.startsWith("/v1/browser/me/publisher-blocks")) assert.equal(r.headers.get("cache-control"), "private, no-store");
   return r.status === 204 ? null : r.json();
 }
 const password = randomBytes(24).toString("base64url"),
@@ -259,6 +260,25 @@ await request(
   204,
 );
 await request(safety, "GET", customer.token);
+await request(safety + "/block-publisher", "PUT", customer.token, undefined, 204);
+const webBlocks = "/v1/browser/me/publisher-blocks";
+const webScope = "?account=" + customer.user_id;
+const webReceipt = await request(webBlocks + webScope, "GET", customer.token);
+assert.equal(webReceipt.account, customer.user_id);
+assert.equal(webReceipt.items.length, 1);
+const webBlock = webReceipt.items[0];
+assert.deepEqual(Object.keys(webBlock).sort(), ["id", "label"]);
+assert.equal((await request("/v1/browser/me", "GET", customer.token)).publisher_block_management_available, true);
+await request(webBlocks, "GET", null, undefined, 401);
+await request(webBlocks, "GET", customer.token, undefined, 400);
+await request(webBlocks + webScope + webScope.replace("?", "&"), "GET", customer.token, undefined, 400);
+await request(webBlocks + webScope, "GET", owner.token, undefined, 409);
+assert.deepEqual(await request(webBlocks + "/" + webBlock.id + webScope, "DELETE", customer.token),
+  { account: customer.user_id, id: webBlock.id, status: "unblocked" });
+await request(webBlocks + "/" + webBlock.id + webScope, "DELETE", customer.token, undefined, 404);
+assert.deepEqual(await request(webBlocks + webScope, "GET", customer.token), { account: customer.user_id, items: [] });
+await request(safety, "GET", customer.token);
+console.log("Native blocked-publisher compatibility and account-bound Web unblock receipts verified against disposable PostgreSQL.");
 await request(
   "/v1/console/listing-reports",
   "GET",

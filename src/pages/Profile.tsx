@@ -48,7 +48,7 @@ function ProfileAccount({ accountId, signOut }: { accountId: string; signOut: ()
 
   const contributionItems = [
     { label: "Avis", count: reviewCount, icon: Star, path: "/my-reviews" },
-    { label: "Commerces ajoutés", count: 0, icon: Store, path: "/added-businesses" },
+    { label: "Commerces ajoutés", count: null, icon: Store, path: "/added-businesses" },
   ];
 
   const communityItems = [
@@ -192,7 +192,7 @@ function ProfileAccount({ accountId, signOut }: { accountId: string; signOut: ()
             <div className="flex items-center gap-3">
               <item.icon size={18} className="text-muted-foreground" />
               <span className="text-sm text-foreground">{item.label}</span>
-              <span className="text-sm font-semibold text-foreground">{item.count}</span>
+              {item.count !== null && <span className="text-sm font-semibold text-foreground">{item.count}</span>}
             </div>
             <ChevronRight size={16} className="text-muted-foreground" />
           </button>

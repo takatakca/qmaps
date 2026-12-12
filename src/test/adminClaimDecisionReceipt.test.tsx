@@ -14,10 +14,10 @@ vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "qa-admin" } }
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: api.toast }) }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 
-const claim = { id: "qa-claim", business_id: "qa-business", user_id: "qa-claimant", status: "pending", contact_name: "Demandeur de recette", business_email: "test@example.test", created_at: "2026-11-28", updated_at: "2026-11-29T10:10:10.123456+00:00", business: { id: "qa-business", name: "Commerce de recette", city: "Laval", is_claimed: true, owner_user_id: "owner-other" as string | null } };
+const claim = { id: "qa-claim", business_id: "qa-business", user_id: "qa-claimant", status: "pending", contact_name: "Demandeur de recette", business_email: "test@example.test", created_at: "2026-11-28", updated_at: "2026-11-29T10:10:10.123456+00:00", business: { id: "qa-business", name: "Commerce de recette", city: "Laval", is_active: true, is_claimed: true, owner_user_id: "owner-other" as string | null } };
 const note = "Note de recette à conserver";
 const receipt = { id: claim.id, status: "rejected", reviewed_by: "qa-admin", admin_note: note };
-const businessReceipt = { id: claim.business_id, is_claimed: true, owner_user_id: claim.user_id };
+const businessReceipt = { id: claim.business_id, is_active: true, is_claimed: true, owner_user_id: claim.user_id };
 const transferReceipt = {
   id: "d6933cdf-6c46-405e-8957-57a50dcd210c", business_id: claim.business_id,
   claim_request_id: claim.id, requested_owner_user_id: claim.user_id,
@@ -158,7 +158,7 @@ describe("Classic claim decision receipt", () => {
     api.readBusiness.mockResolvedValue({ data, error: null });
     await openDraft();
     await click("Approuver");
-    expect(api.readFields).toHaveBeenCalledExactlyOnceWith("id,name,city,is_claimed,owner_user_id");
+    expect(api.readFields).toHaveBeenCalledExactlyOnceWith("id,name,city,is_active,is_claimed,owner_user_id");
     expect(api.readId).toHaveBeenCalledExactlyOnceWith("id", claim.business_id);
     expect(api.toast).toHaveBeenCalledWith(expect.objectContaining({
       title: data?.id === claim.business_id ? "La fiche a changé" : "Fiche non vérifiée",
@@ -185,10 +185,11 @@ describe("Classic claim decision receipt", () => {
     expect(api.write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "approved" }));
     expect(api.readBusiness.mock.invocationCallOrder[0]).toBeLessThan(api.write.mock.invocationCallOrder[0]);
     expect(api.changeBusiness).toHaveBeenCalledExactlyOnceWith({ is_claimed: true, owner_user_id: claim.user_id });
+    expect(api.businessEq).toHaveBeenCalledWith("is_active", true);
     expect(api.businessEq).toHaveBeenCalledWith("id", claim.business_id);
     expect(api.businessEq).toHaveBeenCalledWith("is_claimed", false);
     expect(api.businessIs).toHaveBeenCalledWith("owner_user_id", null);
-    expect(api.businessReturn).toHaveBeenCalledExactlyOnceWith("id,is_claimed,owner_user_id");
+    expect(api.businessReturn).toHaveBeenCalledExactlyOnceWith("id,is_active,is_claimed,owner_user_id");
     assertFollowupUnconfirmed();
   });
 

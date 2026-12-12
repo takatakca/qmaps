@@ -15,7 +15,7 @@ const place = "a6000000-0000-4000-8000-000000000001";
 const viewer = "b6000000-0000-4000-8000-000000000002";
 const endpoint = `places/${place}/amenities?account=${viewer}`;
 const empty = { boolean: {}, single: {}, multi: {} };
-const loaded = (attributes = empty, expected = empty) => ({ id: place, attributes, expected });
+const loaded = (attributes = empty, expected: unknown = empty) => ({ id: place, attributes, expected });
 
 let host: HTMLDivElement;
 let root: Root;
@@ -78,6 +78,33 @@ describe("commodités dans Mon commerce", () => {
     expect((api.mock.calls.find(([, m]) => m === "PUT")![2] as { attributes: unknown }).attributes).toEqual(empty);
   });
 
+  it("envoie la version héritée et retire seulement la dernière commodité éditable", async () => {
+    const historic = "Commodité de l’ancien catalogue";
+    const attributes = { ...empty, boolean: { "Has TV": true, [historic]: true } };
+    const expected = { ...empty, legacyAmenities: [historic, "Has TV"] };
+    const savedExpected = { ...empty, legacyAmenities: [historic] };
+    api.mockResolvedValueOnce(loaded(attributes, expected))
+      .mockResolvedValueOnce(loaded({ ...empty, boolean: { [historic]: true } }, savedExpected));
+    await mount();
+    await act(async () => toggle("Has TV"));
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Commodités enregistrées."));
+    expect(api.mock.calls.find(([, method]) => method === "PUT")?.[2]).toEqual({
+      attributes: { ...empty, boolean: { [historic]: true } }, expected,
+    });
+  });
+
+  it("confirme les mêmes cases dans l’ordre de restitution PostgreSQL", async () => {
+    const saved = loaded({ ...empty, boolean: { "Has TV": true, "Wheelchair Accessible": true } });
+    api.mockResolvedValueOnce(loaded()).mockResolvedValue(saved);
+    await mount();
+    await act(async () => toggle("Wheelchair Accessible"));
+    await act(async () => toggle("Has TV"));
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Commodités enregistrées."));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+  });
+
   it("recharge après un conflit de version en conservant la saisie", async () => {
     api.mockResolvedValueOnce(loaded())
       .mockRejectedValueOnce(new QmapsRequestError(409, "La fiche a changé depuis sa lecture"))
@@ -90,6 +117,42 @@ describe("commodités dans Mon commerce", () => {
     const sw = [...host.querySelectorAll("[role=switch]")].find(s => s.getAttribute("aria-label") === "Wheelchair Accessible")!;
     expect(sw.getAttribute("aria-checked")).toBe("true");
     expect(api.mock.calls.map(([, m]) => m)).toEqual(["GET", "PUT", "GET"]);
+  });
+
+  it("conserve le brouillon si la relecture change une commodité héritée hors des cases affichées", async () => {
+    const historic = { ...empty, boolean: { "Caractéristique héritée": "saisie ailleurs" }, legacyAmenities: [] };
+    api.mockResolvedValueOnce(loaded(empty, { ...empty, legacyAmenities: [] }))
+      .mockResolvedValueOnce(loaded(empty, historic))
+      .mockResolvedValueOnce(loaded({ ...empty, boolean: { "Wheelchair Accessible": true } }));
+    await mount();
+    await act(async () => toggle("Wheelchair Accessible"));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["qmaps-owned-place-amenities", viewer, place] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await save();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "GET"]);
+    expect(host).toHaveTextContent("Les commodités ont changé pendant votre modification.");
+    expect(host.querySelector('[aria-label="Wheelchair Accessible"]')).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("accepte la même révision quand l’ordre des clés JSON change", async () => {
+    const expected = { ...empty, boolean: { "Has TV": true, "Has ATM": true }, legacyAmenities: ["Has TV", "Has ATM"] };
+    const reordered = { ...expected, boolean: { "Has ATM": true, "Has TV": true } };
+    const edited = { ...empty, boolean: { ...expected.boolean, "Wheelchair Accessible": true } };
+    api.mockResolvedValueOnce(loaded(expected, expected))
+      .mockResolvedValueOnce(loaded(expected, reordered))
+      .mockResolvedValueOnce(loaded(edited));
+    await mount();
+    await act(async () => toggle("Wheelchair Accessible"));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["qmaps-owned-place-amenities", viewer, place] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(saveBtn()).toBeEnabled();
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Commodités enregistrées."));
+    expect(api.mock.calls[2][2]).toMatchObject({ expected });
   });
 
   it("relit après une réponse perdue et ne confirme que ce qui est réellement enregistré", async () => {

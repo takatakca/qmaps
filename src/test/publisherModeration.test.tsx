@@ -317,3 +317,75 @@ describe("admin moderation of listing reports", () => {
     expect(requests()).toEqual([["GET", queue], ["GET", queue]]);
   });
 });
+
+describe("private receipt of my listing moderation decision", () => {
+  const reportReceipt = `${base}/${listing.id}/receipt${accountHint}`;
+  const dismiss = `${base}/${listing.id}/dismiss${accountHint}`;
+  const recorded = { account: "qa-admin", reportId: listing.id, decision: "dismiss", reviewedAt: "2026-12-10T20:58:00.000Z" };
+  const feature = <PublisherModeration userId="qa-admin" receiptAvailable />;
+  const failure = (status: number, error: string) => Response.json({ error }, { status });
+
+  it.each([204, 503])("confirms only by an exact GET and never replays the POST (status %i)", async status => {
+    let committed = false;
+    const requests = await mount(async (url, options) => {
+      if (url === queue && options.method === "GET") return Response.json(committed ? [publisher] : [listing, publisher]);
+      if (url === dismiss && options.method === "POST") {
+        committed = true;
+        return status === 204 ? new Response(null, { status }) : failure(status, "Réponse perdue");
+      }
+      if (url === reportReceipt && options.method === "GET") return Response.json(recorded);
+      throw new Error("Unexpected moderation request");
+    }, feature);
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    await click("Classer sans action");
+    await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent("Classement confirmé par le reçu."));
+    expect(host).not.toHaveTextContent(listing.details);
+    expect(host).toHaveTextContent(publisher.details);
+    expect(requests()).toEqual([["GET", queue], ["POST", dismiss], ["GET", reportReceipt], ["GET", queue]]);
+  });
+
+  it.each([{ ...recorded, account: "qa-other" }, { ...recorded, reportId: publisher.id },
+    { ...recorded, decision: "hide" }, { ...recorded, reviewedAt: "invalide" }])(
+    "does not confirm a mismatched or malformed receipt (%j)", async wrong => {
+      let committed = false;
+      let read = 0;
+      const requests = await mount(async (url, options) => {
+        if (url === queue && options.method === "GET") return Response.json(committed ? [] : [listing]);
+        if (url === dismiss && options.method === "POST") { committed = true; return failure(503, "Réponse perdue"); }
+        if (url === reportReceipt && options.method === "GET") return Response.json(++read === 1 ? wrong : recorded);
+        throw new Error("Unexpected moderation request");
+      }, feature);
+      await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+      await click("Classer sans action");
+      expect(host).toHaveTextContent("La décision n’a pas été confirmée.");
+      expect(host).not.toHaveTextContent("Classement confirmé");
+      await click("Relire le reçu du signalement");
+      expect(host).toHaveTextContent("Classement confirmé par le reçu.");
+      expect(requests().filter(([method]) => method === "POST")).toEqual([["POST", dismiss]]);
+      expect(requests().filter(([, url]) => url === reportReceipt)).toEqual([["GET", reportReceipt], ["GET", reportReceipt]]);
+    });
+
+  it("keeps the receipt private until the same admin has verified a session refusal", async () => {
+    let committed = false;
+    let receiptReads = 0;
+    const verify = vi.fn<(signal: AbortSignal) => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const requests = await mount(async (url, options) => {
+      if (url === queue && options.method === "GET") return Response.json(committed ? [] : [listing]);
+      if (url === dismiss && options.method === "POST") { committed = true; return failure(503, "Réponse perdue"); }
+      if (url === reportReceipt && options.method === "GET")
+        return ++receiptReads === 1 ? failure(409, "Session modifiée") : Response.json(recorded);
+      throw new Error("Unexpected moderation request");
+    }, <PublisherModeration userId="qa-admin" receiptAvailable onVerifySession={verify} />);
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    await click("Classer sans action");
+    expect(host).toHaveTextContent("Session modifiée");
+    expect(host).not.toHaveTextContent(listing.details);
+    expect(host).not.toHaveTextContent("Relire le reçu du signalement");
+    await click("Vérifier ma connexion");
+    expect(receiptReads).toBe(1);
+    await click("Vérifier ma connexion");
+    await click("Relire le reçu du signalement");
+    expect(host).toHaveTextContent("Classement confirmé par le reçu.");
+    expect(requests().filter(([method]) => method === "POST")).toEqual([["POST", dismiss]]);
+  });
+});

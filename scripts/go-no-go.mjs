@@ -16,7 +16,7 @@
  * Exits 0 (GO) only if all steps pass.
  */
 import { execSync } from "node:child_process";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,14 +57,52 @@ function envForStep(name) {
   return env;
 }
 
+const suitePath = String.raw`src/test/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:test|spec)\.[cm]?[jt]sx?`;
+const failureHeading = new RegExp(String.raw`^[\t ]*FAIL[\t ]+(${suitePath})(?=[\t >\r]|$)`);
+const sourceFrame = new RegExp(String.raw`^[\t ]*❯[\t ]+(${suitePath}):([1-9][0-9]{0,5})(?::([1-9][0-9]{0,5}))?[\t ]*\r?$`);
+
+function repositoryTest(path) {
+  const file = resolve(ROOT, path);
+  try {
+    return realpathSync(file) === file && statSync(file).isFile();
+  } catch { return false; }
+}
+
+function failedTestSources(stdout, stderr) {
+  const suites = new Map();
+  // Keep the association with one Vitest failure heading in one stream.
+  // Never infer a source position from an assertion, a warning or another suite.
+  for (const stream of [stderr, stdout]) {
+    let current = null;
+    for (const line of stream.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").split("\n")) {
+      if (/^[\t ]*FAIL(?:[\t ]|$)/.test(line)) {
+        const path = failureHeading.exec(line)?.[1];
+        current = path && (suites.has(path) || repositoryTest(path)) ? path : null;
+        if (current && !suites.has(current)) suites.set(current, "");
+      } else if (current && !suites.get(current)) {
+        const frame = sourceFrame.exec(line);
+        if (frame && frame[1] === current) suites.set(current, ":" + frame[2] + (frame[3] ? ":" + frame[3] : ""));
+      }
+    }
+  }
+  const prefix = "Vitest failed suites: ";
+  const items = [];
+  let length = prefix.length;
+  for (const [path, position] of suites) {
+    const item = path + position;
+    const added = item.length + (items.length ? 2 : 0);
+    if (length + added > 400) break;
+    items.push(item);
+    length += added;
+  }
+  return items.length ? prefix + items.join(", ") : null;
+}
+
 function testFailure(e, stdout, stderr) {
-  // Vitest may emit pages of warnings before its failed-suite headings. Only
-  // expose repository test paths and process metadata, never assertion values.
-  const logs = (stderr + "\n" + stdout).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
-  const paths = [...new Set(Array.from(logs.matchAll(
-    /^[\t ]*FAIL[\t ]+(src\/test\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:test|spec)\.[cm]?[jt]sx?)(?=[\t >\r\n]|$)/gm,
-  ), match => match[1]))];
-  if (paths.length) return ("Vitest failed suites: " + paths.join(", ")).slice(0, 400);
+  // Report only a known test path and a numeric source frame, never a test
+  // title, an assertion value, a source excerpt, or arbitrary output.
+  const sources = failedTestSources(stdout, stderr);
+  if (sources) return sources;
   if (/^SIG[A-Z0-9]+$/.test(e?.signal ?? "")) return `Vitest terminated by ${e.signal}. No failing suite identified.`;
   if (Number.isInteger(e?.status)) return `Vitest exit code ${e.status}. No failing suite identified.`;
   if (/^E[A-Z0-9]+$/.test(e?.code ?? "")) return `Vitest process error ${e.code}. No failing suite identified.`;

@@ -26,7 +26,7 @@ vi.mock("@/integrations/supabase/client", async () => {
 });
 
 const draft = {
-  id: "commerce-de-recette", is_active: false, name: "Marché de recette",
+  id: "commerce-de-recette", owner_user_id: fake.owner.id, is_active: false, name: "Marché de recette",
   description: "Démo locale", address: "12 rue de recette", city: "Montréal", country: "CA",
 };
 let host: HTMLDivElement;

@@ -9,6 +9,7 @@ import ProtectedMerchantRoute from "@/components/ProtectedMerchantRoute";
 import ProtectedAdminRoute from "@/components/ProtectedAdminRoute";
 import OfflineBanner from "@/components/OfflineBanner";
 import ErrorBoundary from "@/components/ErrorBoundary";
+import PrivacyConsentBanner from "@/components/PrivacyConsentBanner";
 import { isMerchantReviewsPath, merchantReviewsUrl } from "@/lib/ownedRoutes";
 
 // Eager: critical public pages
@@ -146,6 +147,7 @@ const App = () => (
       <Sonner />
       <OfflineBanner />
       <BrowserRouter>
+        <PrivacyConsentBanner />
         <ClassicAuthScope>
           <Suspense fallback={<RouteFallback />}>
             <ErrorBoundary>

@@ -51,20 +51,66 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 3.2.0
-      - name: Apply the complete QMAPS migration history on an isolated stack
+      - name: Start a disposable stack with isolated host ports
         run: |
           umask 077
-          mkdir -p "$RUNNER_TEMP/qmaps-clean/supabase"
-          cp supabase/config.toml "$RUNNER_TEMP/qmaps-clean/supabase/config.toml"
-          # Keep the local email catcher, on a test-only port separate from the
-          # runner's default local Supabase port.
-          printf '\n[local_smtp]\nport = 25491\n' >> "$RUNNER_TEMP/qmaps-clean/supabase/config.toml"
-          supabase start --workdir "$RUNNER_TEMP/qmaps-clean" --exclude realtime,imgproxy,studio,postgres-meta,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/qmaps-start.log"
-          supabase status --workdir "$RUNNER_TEMP/qmaps-clean" -o json > "$RUNNER_TEMP/qmaps-ephemeral.json"
+          stack_dir=$(mktemp -d "$RUNNER_TEMP/qmaps-journeys.XXXXXXXX")
+          printf 'QMAPS_CI_STACK_DIR=%s\n' "$stack_dir" >> "$GITHUB_ENV"
+          mkdir "$stack_dir/supabase"
+          pgport=$(python3 - "$stack_dir/supabase/config.toml" <<'PY'
+          import errno
+          import random
+          import re
+          import socket
+          import sys
+          import tomllib
+          import uuid
+          from contextlib import ExitStack
+          from pathlib import Path
+
+          source = Path("supabase/config.toml").read_text()
+          project = "qmaps-ci-" + uuid.uuid4().hex
+          config, count = re.subn(r'^project_id\s*=\s*"[^"\n]+"$', f'project_id = "{project}"', source, flags=re.M)
+          if count != 1:
+              raise SystemExit("Expected exactly one Supabase project ID in the tracked config")
+
+          # Use unprivileged, non-default ports outside Linux's usual outbound
+          # ephemeral range. Reserve them together so no component reuses one.
+          family, host = (socket.AF_INET6, "::") if socket.has_ipv6 else (socket.AF_INET, "0.0.0.0")
+          with ExitStack() as reservations:
+              ports = []
+              for candidate in random.SystemRandom().sample(range(26000, 32000), 96):
+                  with ExitStack() as attempt:
+                      sock = attempt.enter_context(socket.socket(family, socket.SOCK_STREAM))
+                      if family == socket.AF_INET6:
+                          sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                      try:
+                          sock.bind((host, candidate))
+                      except OSError as error:
+                          if error.errno == errno.EADDRINUSE:
+                              continue
+                          raise
+                      reservations.enter_context(attempt.pop_all())
+                      ports.append(candidate)
+                  if len(ports) == 4:
+                      break
+              if len(ports) != 4:
+                  raise SystemExit("Could not reserve four free CI host ports")
+
+              api, db, shadow, smtp = ports
+              config += f"\n[api]\nport = {api}\n[db]\nport = {db}\nshadow_port = {shadow}\n[local_smtp]\nport = {smtp}\n"
+              tomllib.loads(config)
+              with Path(sys.argv[1]).open("x") as output:
+                  output.write(config)
+              print(db)
+          PY
+          )
+          printf 'PGPORT=%s\n' "$pgport" >> "$GITHUB_ENV"
+          supabase start --workdir "$stack_dir" --exclude realtime,imgproxy,studio,postgres-meta,edge-runtime,logflare,vector,supavisor > "$stack_dir/start.log"
+          supabase status --workdir "$stack_dir" -o json > "$stack_dir/connection.json"
       - name: Rebuild QMAPS and verify that a second installation keeps existing rows
         env:
           PGHOST: 127.0.0.1
-          PGPORT: 54322
           PGUSER: postgres
           PGPASSWORD: postgres
         run: |
@@ -74,7 +120,6 @@ jobs:
       - name: Verify Classic admin ownership and visibility receipts
         env:
           PGHOST: 127.0.0.1
-          PGPORT: 54322
           PGUSER: postgres
           PGPASSWORD: postgres
         run: |
@@ -82,4 +127,15 @@ jobs:
             -f scripts/testdb/owner-transfer-receipts.sql \
             -f scripts/testdb/business-visibility-receipts.sql
       - name: Exercise Auth, Data API and Storage
-        run: node scripts/testdb/supabase-stack.mjs "$RUNNER_TEMP/qmaps-ephemeral.json"
+        run: node scripts/testdb/supabase-stack.mjs "$QMAPS_CI_STACK_DIR/connection.json"
+      - name: Remove this job's disposable stack
+        if: always()
+        run: |
+          stack_dir="${QMAPS_CI_STACK_DIR:-}"
+          if [[ -z "$stack_dir" ]]; then exit 0; fi
+          [[ "${stack_dir%/*}" == "$RUNNER_TEMP" && "${stack_dir##*/}" =~ ^qmaps-journeys\.[a-zA-Z0-9]{8}$ ]]
+          trap 'rm -rf -- "$stack_dir"' EXIT
+          config="$stack_dir/supabase/config.toml"
+          if [[ -f "$config" ]] && grep -Eq '^project_id = "qmaps-ci-[a-f0-9]{32}"$' "$config"; then
+            supabase stop --workdir "$stack_dir" --no-backup
+          fi

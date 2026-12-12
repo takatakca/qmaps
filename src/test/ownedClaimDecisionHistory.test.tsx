@@ -1,0 +1,147 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
+
+const api = "/api/v1/browser/";
+const admin = { id: "85cfae67-c5ab-415c-aec0-d9afd4e46d72", handle: "admin-recette", roles: ["admin"] };
+const other = "2e36299b-65d3-454f-84a5-1ab5c8932114";
+const approval = { id: "e203f15d-9c92-4b92-8d9b-9faf6c991ab1", placeId: "70cfdb5f-7532-40a7-97e0-32f99bd66076",
+  placeName: "Commerce approuvé en recette", status: "approved", reviewedAt: "2026-12-10T13:05:00Z" };
+const rejection = { id: "506af76e-4d66-4fe9-996d-f4fc3d45eb11", placeId: null, placeName: null,
+  status: "rejected", reviewedAt: "2026-12-10T12:10:00Z" };
+const scope = "?account=" + admin.id;
+const overview = api + "console" + scope;
+const queue = api + "console/claims" + scope;
+const history = api + "console/claim-decisions" + scope;
+const rx = (id: string) => api + "console/claims/" + id + scope;
+const list = () => ({ account: admin.id, items: [approval, rejection] });
+const receipt = { id: approval.id, status: "approved", decidedByViewer: true, attributionConfirmed: false };
+const byName = (name: string) => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === name);
+const panel = () => host.querySelector('[aria-label="Mes décisions récentes"]');
+const result = () => host.querySelector('[aria-label="Reçu de décision"]');
+let host: HTMLDivElement;
+let root: Root;
+let cache: QueryClient;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  notifyManager.setNotifyFunction(callback => { act(callback); });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  cache.clear();
+  notifyManager.setNotifyFunction(callback => { callback(); });
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function render() {
+  await act(async () => root.render(<QueryClientProvider client={cache}>
+    <MemoryRouter initialEntries={["/console"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <OwnedWorkspace />
+    </MemoryRouter>
+  </QueryClientProvider>));
+}
+async function open(handler: (url: string) => Response | Promise<Response> | undefined, flag = true) {
+  const dispatch = vi.fn(async (url: string, req?: RequestInit) => {
+    expect(req?.method ?? "GET").toBe("GET");
+    const override = handler(url);
+    if (override) return override;
+    if (url === api + "me") return Response.json(admin);
+    if (url === overview) return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL",
+      ...(flag ? { claim_decision_history_available: true } : {}) });
+    if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
+    if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
+    if (url === queue || /\/console\/(?:closures|listing-reports|photo-reports)\?account=/.test(url)) return Response.json([]);
+    throw new Error("Requête inattendue " + url);
+  });
+  vi.stubGlobal("fetch", dispatch);
+  await render();
+  await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+  return () => dispatch.mock.calls.map(([u]) => u).filter(u => u === history || u.startsWith(api + "console/claims/"));
+}
+async function click(text: string, position = 0) {
+  const button = () => [...host.querySelectorAll("button")].filter(b => b.textContent?.trim() === text)[position];
+  await vi.waitFor(() => expect(button()).toBeEnabled());
+  await act(async () => button().click());
+}
+
+describe("recent claim decisions from the administrator's account", () => {
+  it("opens an archived decision after a fresh console load without treating it as current ownership", async () => {
+    const reads = await open(url => url === history ? Response.json(list()) : url === rx(approval.id) ? Response.json(receipt)
+      : url === rx(rejection.id) ? Response.json({ id: rejection.id, status: "rejected", decidedByViewer: true,
+        attributionConfirmed: false, rejectionCode: "contact_unverified" }) : undefined);
+    expect(reads()).toEqual([]);
+    await click("Décisions récentes");
+    expect(panel()).toHaveTextContent(approval.placeName);
+    expect(panel()).toHaveTextContent("Fiche non disponible");
+    expect(panel()).not.toHaveTextContent("Coordonnées non confirmées");
+    expect(reads()).toEqual([history]);
+    await click("Relire le reçu");
+    expect(result()).toHaveTextContent("Demande approuvée");
+    expect(result()).toHaveTextContent("L’attribution actuelle n’est pas confirmée par ce reçu.");
+    expect(reads()).toEqual([history, rx(approval.id)]);
+    await click("Relire le reçu", 1);
+    expect(result()).toHaveTextContent("Coordonnées non confirmées");
+    expect(reads()).toEqual([history, rx(approval.id), rx(rejection.id)]);
+  });
+  it.each(["foreign account", "duplicate", "pending", "unbounded"])("never renders a malformed list (%s)", async mode => {
+    const invalid = mode === "foreign account" ? { ...list(), account: other }
+      : mode === "duplicate" ? { ...list(), items: [approval, approval] }
+      : mode === "pending" ? { ...list(), items: [{ ...approval, status: "pending" }] }
+      : { ...list(), items: Array.from({ length: 26 }, () => approval) };
+    const reads = await open(url => url === history ? Response.json(invalid) : undefined);
+    await click("Décisions récentes");
+    expect(panel()).toHaveTextContent("Impossible de vérifier les décisions récentes.");
+    expect(panel()).not.toHaveTextContent(approval.placeName);
+    expect(byName("Relire le reçu")).toBeUndefined();
+    expect(reads()).toEqual([history]);
+  });
+  it.each(["item", "author", "status"])("requires the settled exact receipt (%s)", async mode => {
+    let valid = false;
+    const bad = mode === "item" ? { ...receipt, id: rejection.id }
+      : mode === "author" ? { ...receipt, decidedByViewer: false } : { ...receipt, status: "rejected" };
+    const reads = await open(url => url === history ? Response.json(list())
+      : url === rx(approval.id) ? Response.json(valid ? receipt : bad) : undefined);
+    await click("Décisions récentes");
+    await click("Relire le reçu");
+    expect(result()).toBeNull();
+    expect(panel()).toHaveTextContent("Impossible de vérifier le reçu de cette décision.");
+    valid = true;
+    await click("Relire le reçu");
+    expect(result()).toHaveTextContent("Demande approuvée");
+    expect(reads()).toEqual([history, rx(approval.id), rx(approval.id)]);
+  });
+  it("hides private rows after a refused receipt until the same admin and history are reread", async () => {
+    const reads = await open(url => url === history ? Response.json(list()) : url === rx(approval.id)
+      ? Response.json({ error: "Session modifiée" }, { status: 409 }) : undefined);
+    await click("Décisions récentes");
+    await click("Relire le reçu");
+    expect(host).not.toHaveTextContent(approval.placeName);
+    expect(panel()).toBeNull();
+    await click("Vérifier ma connexion");
+    expect(panel()).toBeNull();
+    expect(reads()).toEqual([history, rx(approval.id)]);
+    await click("Décisions récentes");
+    expect(panel()).toHaveTextContent(approval.placeName);
+    expect(reads()).toEqual([history, rx(approval.id), history]);
+  });
+  it("does not read private history on an older API without the capability", async () => {
+    const reads = await open(() => undefined, false);
+    expect(byName("Décisions récentes")).toBeUndefined();
+    expect(reads()).toEqual([]);
+  });
+  it("leaves the pending queue usable if a rolling API returns a 404 for the new history", async () => {
+    const reads = await open(url => url === history ? Response.json({ error: "Introuvable" }, { status: 404 }) : undefined);
+    await click("Décisions récentes");
+    expect(panel()).toHaveTextContent("L’historique des décisions n’est pas disponible sur ce serveur.");
+    expect(host).toHaveTextContent("Aucune demande en attente.");
+    expect(reads()).toEqual([history]);
+  });
+});

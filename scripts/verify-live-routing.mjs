@@ -22,8 +22,8 @@ const checks = [
     matches: (body) => Array.isArray(body?.items) &&
       (body.next === null || typeof body.next === "string"),
   },
-  { path: "/api/v1/browser/me", status: 401, matches: needsSession },
-  { path: "/api/v1/browser/me/directory-preferences", status: 401, matches: needsSession },
+  { path: "/api/v1/browser/me", status: 401 },
+  { path: "/api/v1/browser/me/directory-preferences", status: 401 },
 ];
 
 const responseType = response => response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
@@ -76,6 +76,7 @@ async function readJson(url, status, request, maxBytes) {
 }
 
 async function verify(url, check, request) {
+  if (check.status === 401) return verifyGuestRefusal(url, request);
   const { body, error } = await readJson(url, check.status, request);
   return error ?? (check.matches(body) ? null : "Le JSON ne correspond pas au contrat de l’API");
 }
@@ -118,7 +119,7 @@ export async function verifyClaimRouting(placeId, request = fetch) {
   ];
   return Promise.all(privateApiBases.flatMap(base => protectedPaths.map(async path => {
     const url = base + path;
-    return { url, error: await verify(url, { status: 401, matches: needsSession }, request) };
+    return { url, error: await verifyGuestRefusal(url, request) };
   })));
 }
 
@@ -133,9 +134,9 @@ async function verifyGuestRefusal(url, request, requirePrivate = false) {
   return requirePrivate ? "Le refus doit être privé et interdit de mise en cache" : "Le refus doit interdire la mise en cache";
 }
 
-async function verifySubscriptionRoute(placeId, request) {
+async function verifyPrivateListingRoute(placeId, suffix, request) {
   return Promise.all(privateApiBases.map(async base => {
-    const url = `${base}/places/${placeId}/billing/subscription`;
+    const url = `${base}/places/${placeId}/${suffix}`;
     return { url, error: await verifyGuestRefusal(url, request, true) };
   }));
 }
@@ -225,6 +226,101 @@ export async function verifyDirectoryPages(request = fetch) {
 }
 
 const fullGitSha = /^[0-9a-f]{40}$/;
+const javascriptTypes = ["text/javascript", "application/javascript", "application/x-javascript"];
+const webEntry = /^\/assets\/index-[\w-]+\.js$/;
+const webModules = new Map([
+  ["/compte", "OwnedWorkspace"],
+  ["/historique", "RecentDirectory"],
+  ["/merchant", "MerchantDashboard"],
+  ["/merchant/guest-manager", "MerchantGuestManager"],
+  ["/admin/businesses", "AdminBusinesses"],
+]);
+const localImport = /\bimport\s*\(\s*["']\.\/([\w-]+\.js)["']\s*\)/g;
+
+function entryIn(html) {
+  const sources = [...html.matchAll(/<script\b[^>]*>/gi)]
+    .filter(([tag]) => /\s+type\s*=\s*(["'])module\1/i.test(tag))
+    .map(([tag]) => /\s+src\s*=\s*(["'])([^"'\s<>]+)\1/i.exec(tag)?.[2])
+    .filter(Boolean);
+  return sources.length === 1 && webEntry.test(sources[0]) ? sources[0] : null;
+}
+
+async function readWebText(url, request, types, limit) {
+  try {
+    const response = await guestGet(url, request, types.join(", "));
+    const type = responseType(response);
+    if (response.status !== 200 || !types.includes(type)) {
+      await response.body?.cancel();
+      return { error: `HTTP ${response.status}, ${type || "type absent"} (attendu HTTP 200 ${types[0]})` };
+    }
+    const bytes = await readBounded(response, limit);
+    if (bytes === null) return { error: "Le fichier Web dépasse la taille attendue" };
+    const content = bytes.toString("utf8").trim();
+    if (!content) return { error: "Le fichier Web est vide" };
+    const javascript = types === javascriptTypes;
+    if (javascript && content.startsWith("<"))
+      return { error: "Le fichier annoncé comme JavaScript contient du balisage" };
+    return { content, error: null, digest: javascript ? createHash("sha256").update(bytes).digest("hex") : null };
+  } catch {
+    return { error: "La requête ou la lecture du fichier Web a échoué" };
+  }
+}
+
+async function verifyWebAssets(origin, request) {
+  const pages = await Promise.all(["/", ...webModules.keys()].map(async path => {
+    const url = origin + path;
+    const { content, error } = await readWebText(url, request, ["text/html"], 1024 * 1024);
+    const entry = error ? null : entryIn(content);
+    return { url, entry, error: error ?? (entry ? null : "Entrée JavaScript locale absente du HTML") };
+  }));
+  const entry = pages[0].entry;
+  for (const page of pages.slice(1)) {
+    if (entry && !page.error && page.entry !== entry)
+      page.error = "L’accueil et cette page référencent des entrées Web différentes";
+  }
+  const rows = pages.map(({ url, error }) => ({ url, error }));
+  if (rows.some(row => row.error)) return rows;
+
+  const url = origin + entry;
+  const bundle = await readWebText(url, request, javascriptTypes, 4 * 1024 * 1024);
+  if (bundle.error) return [...rows, { url, error: bundle.error }];
+  const imports = [...new Set([...bundle.content.matchAll(localImport)].map(match => match[1]))];
+  const modules = await Promise.all([...webModules].map(async ([page, module]) => {
+    const matches = imports.filter(filename => filename.startsWith(module + "-"));
+    if (matches.length !== 1) return { url: origin + page, error: "Le module JavaScript de cette page n’est pas identifiable" };
+    const asset = "/assets/" + matches[0];
+    const url = origin + asset;
+    const { error, digest } = await readWebText(url, request, javascriptTypes, 4 * 1024 * 1024);
+    return { url, error, key: page, identity: error ? null : `${asset}:${digest}` };
+  }));
+  return [...rows, { url, error: null, key: "/", identity: `${entry}:${bundle.digest}` }, ...modules];
+}
+
+// Read public code, without executing it or assuming an authenticated route.
+export async function verifyWebRelease(expectedSha, request = fetch) {
+  if (typeof expectedSha !== "string" || !fullGitSha.test(expectedSha))
+    throw new TypeError("Un SHA Git Web complet de 40 caractères hexadécimaux minuscules est requis.");
+  const releases = phase => Promise.all(publicOrigins.map(async origin => {
+    const url = origin + "/qmaps-release.json";
+    const { body, error } = await readJson(url, 200, request, 1024);
+    const received = typeof body?.sha === "string" && fullGitSha.test(body.sha) ? body.sha : null;
+    return { url, phase, error: error ??
+      (received === expectedSha ? null : received
+        ? `SHA Web reçu ${received} (attendu ${expectedSha})`
+        : "Le JSON ne prouve pas la révision Web QMAPS") };
+  }));
+  const before = await releases("avant les fichiers Web");
+  if (before.some(row => row.error)) return before;
+  const sites = await Promise.all(publicOrigins.map(origin => verifyWebAssets(origin, request)));
+  const [primary, mirror] = sites.map(rows => rows.filter(row => row.identity));
+  const primaryIdentities = new Map(primary.map(asset => [asset.key, asset.identity]));
+  for (const asset of mirror) {
+    if (primaryIdentities.has(asset.key) && asset.identity !== primaryIdentities.get(asset.key))
+      asset.error = "Les fichiers JavaScript servis par les deux domaines sont différents";
+  }
+  const assets = sites.flat().map(({ url, error }) => ({ url, error }));
+  return [...before, ...assets, ...await releases("après les fichiers Web")];
+}
 
 export async function verifyApiRelease(expectedSha, request = fetch) {
   if (typeof expectedSha !== "string" || !fullGitSha.test(expectedSha))
@@ -245,23 +341,31 @@ export async function verifyApiRelease(expectedSha, request = fetch) {
 
 export async function runCli(args, request = fetch) {
   let pages = false;
-  let sha;
-  let claimPlace, subscriptionPlace, ownerEditorPlace;
+  let sha, webSha;
+  let claimPlace, claimReceiptPlace, subscriptionPlace, ownerEditorPlace;
   let mediaPlace, mediaPhoto;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--directory-pages" && !pages) pages = true;
     else if (args[i] === "--api-sha" && sha === undefined) sha = args[++i] ?? "";
+    else if (args[i] === "--web-sha" && webSha === undefined) webSha = args[++i] ?? "";
     else if (args[i] === "--claim-routes" && claimPlace === undefined) claimPlace = args[++i] ?? "";
+    else if (args[i] === "--claim-receipt-route" && claimReceiptPlace === undefined) claimReceiptPlace = args[++i] ?? "";
     else if (args[i] === "--subscription-route" && subscriptionPlace === undefined) subscriptionPlace = args[++i] ?? "";
     else if (args[i] === "--owner-editor-routes" && ownerEditorPlace === undefined) ownerEditorPlace = args[++i] ?? "";
     else if (args[i] === "--media-place" && mediaPlace === undefined) mediaPlace = args[++i] ?? "";
     else if (args[i] === "--media-photo" && mediaPhoto === undefined) mediaPhoto = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--claim-routes UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--media-place UUID --media-photo UUID]");
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--claim-receipt-route UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--media-place UUID --media-photo UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
     throw new TypeError("Un SHA Git API complet de 40 caractères hexadécimaux minuscules est requis.");
+  if (webSha !== undefined && !fullGitSha.test(webSha))
+    throw new TypeError("Un SHA Git Web complet de 40 caractères hexadécimaux minuscules est requis.");
   if (claimPlace !== undefined) requireListingId(claimPlace);
+  if (claimReceiptPlace !== undefined) {
+    if (sha === undefined) throw new TypeError("La vérification de la route de reçu exige --api-sha.");
+    requireListingId(claimReceiptPlace);
+  }
   if (subscriptionPlace !== undefined) {
     if (sha === undefined) throw new TypeError("La vérification de la route d’abonnement exige --api-sha.");
     requireListingId(subscriptionPlace);
@@ -275,6 +379,10 @@ export async function runCli(args, request = fetch) {
     if (sha === undefined) throw new TypeError("La vérification des médias exige --api-sha.");
     requireMediaIds(mediaPlace, mediaPhoto);
   }
+  // A Web publication is useful evidence even when the independent API has a
+  // different release. With no API option, probe the Web only.
+  if (webSha !== undefined && !pages && sha === undefined && claimPlace === undefined &&
+      subscriptionPlace === undefined && ownerEditorPlace === undefined && !media) return verifyWebRelease(webSha, request);
   const readRelease = async phase => (await verifyApiRelease(sha, request))
     .map(result => ({ ...result, phase }));
   // A manifest fetched alongside the route probes can still show the previous
@@ -288,9 +396,11 @@ export async function runCli(args, request = fetch) {
       .then(error => [{ url: directApiHealth, error }]),
     pages ? verifyDirectoryPages(request) : [],
     claimPlace === undefined ? [] : verifyClaimRouting(claimPlace, request),
-    subscriptionPlace === undefined ? [] : verifySubscriptionRoute(subscriptionPlace, request),
+    claimReceiptPlace === undefined ? [] : verifyPrivateListingRoute(claimReceiptPlace, "claim/receipt", request),
+    subscriptionPlace === undefined ? [] : verifyPrivateListingRoute(subscriptionPlace, "billing/subscription", request),
     ownerEditorPlace === undefined ? [] : verifyOwnerEditorRoutes(ownerEditorPlace, request),
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
+    webSha === undefined ? [] : verifyWebRelease(webSha, request),
   ])).flat();
   const after = sha === undefined ? [] : await readRelease("après les contrôles");
   return [...before, ...routes, ...after];

@@ -42,7 +42,7 @@ export const getBusinessCompleteness = (
     ["contact", has(b.phone) || has(b.website)],
     ["hours", !!week || has(b.hours)],
     ["photos", Array.isArray(b.photos) && b.photos.length > 0],
-    ["menu", menuItems.length > 0],
+    ["menu", menuItems.some(item => item.is_available === true && has(item.name))],
     ["amenities", Array.isArray(b.amenities) && b.amenities.length > 0],
     ["payment_methods", Array.isArray(b.payment_methods) && b.payment_methods.length > 0],
     ["languages", Array.isArray(b.languages) && b.languages.length > 0],

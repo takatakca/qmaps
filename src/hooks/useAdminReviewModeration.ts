@@ -18,7 +18,7 @@ const DECISION_STATUS = {
   mark_needs_review: "needs_review", mark_trusted: "trusted", hide_review: "hidden", restore_review: "restored", dismiss_flags: "dismissed",
 } as const satisfies Record<string, ReviewModerationStatus>;
 export type ReviewDecisionAction = keyof typeof DECISION_STATUS;
-type DecisionAudit = Required<Pick<Tables<"review_moderation_actions">,
+export type DecisionAudit = Required<Pick<Tables<"review_moderation_actions">,
   "id" | "review_id" | "actor_user_id" | "action" | "reason" | "previous_status" | "new_status"
 >>;
 export type ReviewDecisionIssue = { stage: "session" | "score" | "visibility" } |
@@ -288,19 +288,22 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
   );
 
   const addNote = useCallback(
-    async (reviewId: string, note: string) => {
-      const { data: { user }, error: authError } = await supabase.auth.getUser();
-      if (authError || !user) throw new Error("Session administrateur non confirmée");
-      const { error } = await supabase.from("review_moderation_actions").insert({
-        review_id: reviewId,
-        actor_user_id: user.id,
-        action: "add_note",
-        reason: note,
-        metadata: {},
-      });
-      if (error) throw error;
+    async (reviewId: string, note: string, retry?: DecisionAudit): Promise<DecisionAudit | null> => {
+      const session = await decisionSession();
+      if (!session?.current()) throw new Error("Session administrateur non confirmée");
+      const audit: DecisionAudit = {
+        id: retry?.id ?? crypto.randomUUID(), review_id: reviewId, actor_user_id: session.actor,
+        action: "add_note", reason: note, previous_status: null, new_status: null,
+      };
+      if (retry && !exactAudit(retry, audit)) throw new Error("Note en attente différente");
+      const request = supabase.from("review_moderation_actions").insert({ ...audit, metadata: {} })
+        .select(AUDIT_RECEIPT).setHeader("Authorization", session.authorization).maybeSingle();
+      const result = await Promise.resolve(request).catch(() => null);
+      if (!result || !session.current()) return audit;
+      if (result.error && [400, 401, 403, 422].includes(result.status)) throw result.error;
+      return !result.error && exactAudit(result.data, audit) ? null : audit;
     },
-    []
+    [decisionSession]
   );
 
   const current = read?.request === request ? read : null;

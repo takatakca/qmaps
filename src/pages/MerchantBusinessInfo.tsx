@@ -1,13 +1,12 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, ChevronRight, Clock, MapPin, Tag, Sparkles, BookOpen, List, CreditCard, PenLine, Camera, Utensils, CalendarDays } from "lucide-react";
+import { ChevronRight, Clock, MapPin, Tag, Sparkles, BookOpen, List, CreditCard, PenLine, Camera, Utensils, CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/merchantSelection";
-import type { Tables } from "@/integrations/supabase/types";
 
 import EditCategoryModal from "@/components/merchant/info/EditCategoryModal";
 import EditHoursModal from "@/components/merchant/info/EditHoursModal";
@@ -19,12 +18,44 @@ import EditBasicInfoModal from "@/components/merchant/info/EditBasicInfoModal";
 import EditAttributesModal from "@/components/merchant/info/EditAttributesModal";
 import EditSpecialHoursModal from "@/components/merchant/info/EditSpecialHoursModal";
 
+const loadingBusiness = () => (
+  <div className="min-h-screen flex items-center justify-center">
+    <p role="status" className="text-muted-foreground">Chargement...</p>
+  </div>
+);
+
 const MerchantBusinessInfo = () => {
+  const { user, loading } = useAuth();
+  if (loading || !user) return loadingBusiness();
+  return <MerchantBusinessInfoForOwner key={user.id} user={user} />;
+};
+
+function MerchantBusinessInfoForOwner({ user }: { user: { id: string } }) {
   const navigate = useNavigate();
-  const { toast } = useToast();
-  const { user } = useAuth();
-  const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cache = useQueryClient();
+  const queryKey = ["classic-merchant-business-info", user.id];
+  const ownership = useQuery({
+    queryKey,
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: async ({ signal }) => {
+      const { data, error, status } = await supabase
+        .from("businesses")
+        .select("*")
+        .eq("owner_user_id", user.id)
+        .order("name", { ascending: true })
+        .abortSignal(signal);
+      if (error || !Array.isArray(data) || (status !== 200 && !(status === 206 && data.length > 0)) ||
+        data.some(row => row?.owner_user_id !== user.id ||
+          typeof row.id !== "string" || !row.id.trim() || typeof row.name !== "string" || !row.name.trim())) {
+        throw new Error("Impossible de vérifier vos entreprises.");
+      }
+      return chooseMerchantBusiness(data, getSavedMerchantBusinessId(user.id));
+    },
+  });
 
   // Modal states
   const [showCategory, setShowCategory] = useState(false);
@@ -38,20 +69,22 @@ const MerchantBusinessInfo = () => {
   const [showSpecialHours, setShowSpecialHours] = useState(false);
 
   const fetchBusiness = async () => {
-    if (!user) return;
-    const { data, error } = await supabase
-      .from("businesses")
-      .select("*")
-      .eq("owner_user_id", user.id)
-      .order("name", { ascending: true });
-    if (error) toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    setBusiness(chooseMerchantBusiness(data ?? [], getSavedMerchantBusinessId(user.id)));
-    setLoading(false);
+    // A receipt from an editor that has closed must not fetch for a former account.
+    await cache.invalidateQueries({ queryKey, exact: true, refetchType: "active" });
   };
 
-  useEffect(() => { fetchBusiness(); }, [user]);
-
-  if (loading) return <div className="min-h-screen flex items-center justify-center"><p className="text-muted-foreground">Chargement...</p></div>;
+  if (ownership.isPending) return loadingBusiness();
+  if (ownership.isError) return (
+    <div className="min-h-screen bg-background max-w-lg mx-auto">
+      <MerchantPageHeader title="Informations de l'entreprise" back="/merchant" />
+      <div className="flex flex-col items-center gap-4 p-8 text-center">
+        <p role="alert">Impossible de vérifier vos entreprises.</p>
+        <Button type="button" variant="outline" disabled={ownership.isFetching}
+          onClick={() => void ownership.refetch({ cancelRefetch: false })}>Réessayer</Button>
+      </div>
+    </div>
+  );
+  const business = ownership.data;
   if (!business) return <div className="min-h-screen flex items-center justify-center"><p className="text-muted-foreground">Aucune entreprise trouvée.</p></div>;
 
   const specialCount = Object.keys(((business).special_hours as Record<string, unknown>) ?? {}).length;
@@ -107,6 +140,6 @@ const MerchantBusinessInfo = () => {
       <EditSpecialHoursModal open={showSpecialHours} onClose={() => setShowSpecialHours(false)} business={business} onSaved={fetchBusiness} />
     </div>
   );
-};
+}
 
 export default MerchantBusinessInfo;

@@ -32,13 +32,27 @@ const STATUS_OPTIONS = ["all", "visible", "hidden"] as const;
 const AUDIT_FIELDS = "id,admin_user_id,action,target_type,target_id";
 type ExamReceipt = { id: string; state: "pending" | "unconfirmed" | "confirmed" };
 const examKey = (actor: string, review: string) => `${actor}:${review}`;
-type ReviewRead = { scope: string; rows: Review[] | null };
+type ReviewCursor = Pick<Review, "created_at" | "id">;
+type ReviewRead = { scope: string; rows: Review[] | null; next: ReviewCursor | null };
+const PAGE_SIZE = 150;
+const FIRST_PAGE = [null];
+const REVIEW_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const REVIEW_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 
+function reviewCursor({ id, created_at }: Review): ReviewCursor {
+  if (typeof id !== "string" || id.length !== 36 || !REVIEW_ID.test(id) ||
+      typeof created_at !== "string" || created_at.trim() !== created_at ||
+      !REVIEW_TIME.test(created_at) || !Number.isFinite(Date.parse(created_at))) {
+    throw new Error("Review cursor unavailable");
+  }
+  return { id, created_at };
+}
 
 const AdminReviews = () => {
   const [reviewRead, setReviewRead] = useState<ReviewRead | null>(null);
   const [statusFilter, setStatusFilter] = useState<(typeof STATUS_OPTIONS)[number]>("all");
   const [search, setSearch] = useState("");
+  const [navigation, setNavigation] = useState<{ scope: string; pages: (ReviewCursor | null)[] } | null>(null);
   const [visibilityPending, setVisibilityPending] = useState<Record<string, boolean>>({});
   const [hideReasons, setHideReasons] = useState<Record<string, string>>({});
   const visibilityWrites = useRef(new Set<string>());
@@ -53,33 +67,45 @@ const AdminReviews = () => {
   }, [user?.id]);
 
   const scope = user?.id ? `${user.id}:${statusFilter}` : null;
+  const pages = navigation && navigation.scope === scope ? navigation.pages : FIRST_PAGE;
+  const after = pages[pages.length - 1];
+  const pageScope = scope && after ? `${scope}:${after.created_at}:${after.id}` : scope;
+  useLayoutEffect(() => { setNavigation(null); }, [scope]);
   const activeRead = useRef<{ scope: string; sequence: number } | null>(null);
   useLayoutEffect(() => {
-    activeRead.current = scope ? { scope, sequence: 0 } : null;
+    activeRead.current = pageScope ? { scope: pageScope, sequence: 0 } : null;
     return () => { activeRead.current = null; };
-  }, [scope]);
+  }, [pageScope]);
 
   const load = useCallback(async () => {
     const read = activeRead.current;
-    // A write that finishes after navigation must not reload the old filter.
-    if (!read || read.scope !== scope) return;
+    // A write that finishes after navigation must not reload the old page.
+    if (!read || read.scope !== pageScope) return;
     const sequence = ++read.sequence;
     setReviewRead(null);
     let rows: Review[] | null = null;
+    let next: ReviewCursor | null = null;
     try {
       let q = supabase.from("reviews")
         .select("id,rating,body,created_at,updated_at,business_id,user_id,moderation_status,hidden_reason")
-        .order("created_at", { ascending: false }).limit(150);
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE + 1);
+      if (after) {
+        const { created_at: time, id } = after;
+        q = q.or(`created_at.lt.${time},and(created_at.eq.${time},id.lt.${id})`);
+      }
       // Match the existing public review policy: `trusted` and `needs_review` are not hidden.
       if (statusFilter === "visible") q = q.neq("moderation_status", "hidden");
       if (statusFilter === "hidden") q = q.eq("moderation_status", "hidden");
       const { data, error } = await q;
-      if (!error && Array.isArray(data)) rows = data;
+      if (!error && Array.isArray(data)) {
+        next = data.length > PAGE_SIZE ? reviewCursor(data[PAGE_SIZE - 1]) : null;
+        rows = data.slice(0, PAGE_SIZE);
+      }
     } catch { /* The same unavailable state covers thrown failures. */ }
     if (activeRead.current === read && read.sequence === sequence) {
-      setReviewRead({ scope: read.scope, rows });
+      setReviewRead({ scope: read.scope, rows, next });
     }
-  }, [scope, statusFilter]);
+  }, [after, pageScope, statusFilter]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -165,14 +191,35 @@ const AdminReviews = () => {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Supprimer définitivement cet avis ?")) return;
-    const { error } = await supabase.from("reviews").delete().eq("id", id);
-    if (error) toast({ title: "Erreur", description: error.message, variant: "destructive" });
-    else { toast({ title: "Avis supprimé" }); void load(); }
+  const handleDelete = async (review: Review) => {
+    const reviewer = user?.id;
+    if (!reviewer || currentReviewer.current !== reviewer || visibilityWrites.current.has(review.id) ||
+        !confirm("Supprimer définitivement cet avis ?")) return;
+    // Serialize deletion with other visibility decisions on the same displayed review.
+    visibilityWrites.current.add(review.id);
+    setVisibilityPending(current => ({ ...current, [review.id]: true }));
+    try {
+      let confirmed = false;
+      try {
+        const { data, error } = await supabase.from("reviews").delete().eq("id", review.id)
+          .eq("updated_at", review.updated_at).select("id").maybeSingle();
+        confirmed = !error && data?.id === review.id;
+      } catch { /* An unanswered deletion cannot be confirmed or replayed. */ }
+      if (currentReviewer.current !== reviewer) return;
+      toast(confirmed ? { title: "Avis supprimé" } : {
+        title: "Suppression non confirmée",
+        description: "Vérifiez l’avis après sa relecture avant de réessayer.",
+        variant: "destructive",
+      });
+      await load();
+    } finally {
+      visibilityWrites.current.delete(review.id);
+      setVisibilityPending(({ [review.id]: _finished, ...current }) => current);
+    }
   };
 
-  const currentRead = reviewRead?.scope === scope ? reviewRead : null;
+  const currentRead = reviewRead?.scope === pageScope ? reviewRead : null;
+  const next = currentRead?.next;
   const filtered = (currentRead?.rows ?? []).filter((r) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
@@ -190,7 +237,7 @@ const AdminReviews = () => {
             {STATUS_OPTIONS.map((s) => <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Rechercher…" className="flex-1 min-w-[200px]" />
+        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Rechercher sur cette page…" className="flex-1 min-w-[200px]" />
       </div>
 
       {!currentRead ? <p role="status" className="text-muted-foreground">Chargement…</p> :
@@ -198,7 +245,9 @@ const AdminReviews = () => {
           <p role="alert">Impossible de lire les avis.</p>
           <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Réessayer</Button>
         </Card> :
-        filtered.length === 0 ? <Card className="p-8 text-center"><p className="text-muted-foreground">Aucun avis.</p></Card> :
+        filtered.length === 0 ? <Card className="p-8 text-center">
+          <p className="text-muted-foreground">{search.trim() ? "Aucun résultat sur cette page." : "Aucun avis."}</p>
+        </Card> :
         <div className="space-y-3">
           {filtered.map(r => {
             const signals = getReviewModerationSignals(r);
@@ -241,7 +290,7 @@ const AdminReviews = () => {
                       <Button type="button" size="sm" variant="outline" disabled={visibilityPending[r.id]}
                         onClick={() => void recordExam(r, true)}>Relire l’examen</Button>
                     )}
-                    <Button size="sm" variant="ghost" disabled={visibilityPending[r.id]} onClick={() => handleDelete(r.id)}>Supprimer</Button>
+                    <Button size="sm" variant="ghost" disabled={visibilityPending[r.id]} onClick={() => void handleDelete(r)}>Supprimer</Button>
                   </div>
                 </div>
                 {r.body && <p className="mt-2 text-sm whitespace-pre-wrap">{r.body}</p>}
@@ -261,6 +310,15 @@ const AdminReviews = () => {
           })}
         </div>
       }
+      {scope && (pages.length > 1 || next) && (
+        <nav aria-label="Pages des avis" className="mt-4 flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" disabled={pages.length === 1}
+            onClick={() => setNavigation({ scope, pages: pages.slice(0, -1) })}>Avis plus récents</Button>
+          <span className="text-sm text-muted-foreground">Page {pages.length}</span>
+          <Button type="button" variant="outline" disabled={!next}
+            onClick={() => { if (next) setNavigation({ scope, pages: [...pages, next] }); }}>Avis plus anciens</Button>
+        </nav>
+      )}
     </AdminLayout>
   );
 };

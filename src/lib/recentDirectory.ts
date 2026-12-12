@@ -22,6 +22,12 @@ async function readPublicDetail(id: string, signal: AbortSignal): Promise<Histor
   return { id, name: place.name, city: place.city, address: typeof place.address === "string" ? place.address : undefined };
 }
 
+async function historySessionStillActive(account: string, signal: AbortSignal) {
+  const current = await currentDirectoryAccount(signal);
+  if (current && current !== account) throw new QmapsRequestError(409, "Session modifiée");
+  return current === account;
+}
+
 export async function recentDirectory(signal: AbortSignal): Promise<History> {
   const account = await currentDirectoryAccount(signal);
   if (!account) return null;
@@ -30,7 +36,7 @@ export async function recentDirectory(signal: AbortSignal): Promise<History> {
   try {
     preferences = await ownedApi("me/directory-preferences?" + params, "GET", undefined, signal);
   } catch (error) {
-    if (error instanceof QmapsRequestError && error.status === 401) return null;
+    if (error instanceof QmapsRequestError && error.status === 401 && !await historySessionStillActive(account, signal)) return null;
     throw error;
   }
   if (!Array.isArray(preferences)) throw new Error("Réponse de l’historique invalide.");
@@ -38,13 +44,8 @@ export async function recentDirectory(signal: AbortSignal): Promise<History> {
     row?.dismissed === false && typeof row.id === "string" && uuid.test(row.id) ? [row.id] : [],
   ))].slice(0, recentPlaceLimit);
   const details = await Promise.all(ids.map(id => readPublicDetail(id, signal)));
-  // A slow detail fan-out must not publish the first account’s history after a
-  // logout or account change in another tab.
+  // The preferences read or public detail reads can finish after a session change.
+  // An empty history belongs to the original account too.
   const places = details.filter((item): item is HistoryPlace => item !== null);
-  if (places.length > 0) {
-    const current = await currentDirectoryAccount(signal);
-    if (!current) return null;
-    if (current !== account) throw new QmapsRequestError(409, "Session modifiée");
-  }
-  return { places };
+  return await historySessionStillActive(account, signal) ? { places } : null;
 }

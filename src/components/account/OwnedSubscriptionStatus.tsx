@@ -65,7 +65,7 @@ function errorMessage(error: unknown) {
 export default function OwnedSubscriptionStatus({ place, viewer, children }: {
   place: string;
   viewer: string;
-  children?: (subscription: OwnedSubscription | null, refresh: () => void) => ReactNode;
+  children?: (subscription: OwnedSubscription | null, refresh: () => void, canOpenStripePortal: boolean) => ReactNode;
 }) {
   const result = useQuery({
     queryKey: ["qmaps-owned-subscription", viewer, place, "journey-v1"] as const,
@@ -76,7 +76,9 @@ export default function OwnedSubscriptionStatus({ place, viewer, children }: {
       const subscription = verifiedSubscription(receipt, place);
       const billingJourney = receipt && typeof receipt === "object" && "billingJourney" in receipt &&
         receipt.billingJourney === OWNED_BILLING_JOURNEY ? OWNED_BILLING_JOURNEY : null;
-      return { subscription, billingJourney };
+      const canOpenStripePortal = typeof receipt === "object" && receipt !== null &&
+        "canOpenStripePortal" in receipt && receipt.canOpenStripePortal === true;
+      return { subscription, billingJourney, canOpenStripePortal };
     },
     retry: false,
     staleTime: 0,
@@ -114,7 +116,7 @@ export default function OwnedSubscriptionStatus({ place, viewer, children }: {
         </p>}
       </dl>}
     {result.isSuccess && !result.isFetching && children && (result.data.billingJourney === OWNED_BILLING_JOURNEY
-      ? children(result.data.subscription, () => { void result.refetch(); })
+      ? children(result.data.subscription, () => { void result.refetch(); }, result.data.canOpenStripePortal)
       : <div className="space-y-2 border-t pt-3">
         <p role="status">La gestion de la facturation Stripe n’est pas disponible pour le moment.</p>
         <Button type="button" variant="outline" onClick={() => void result.refetch()}>Actualiser le statut</Button>

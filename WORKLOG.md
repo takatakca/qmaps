@@ -1,4 +1,244 @@
-2026-12-10 | Codex | codex/qmaps-merchant-reviews-independent → PR #347 | PR #347 | raccorder les avis Classic à la session QMAPS et au moteur propriétaire indépendant, sans repli Supabase | contrôler la CI exacte, puis attendre l’accord de Matt et une recette distincte avant toute déclaration LIVE
+2026-12-12 | Taktak | codex/qmaps-merchant-reviews-independent → PR #347 | PR #347 | réconcilier le raccordement des avis avec main sans retirer les garde-fous existants | CI combinée, publication par la voie existante et preuves LIVE distinctes
+
+2026-12-12 | Codex | codex/qmaps-classic-account-receipt | écrasement reproduit puis corrigé, PostgreSQL jetable et 74 tests Web ciblés verts | ouvrir depuis l’aperçu Classic la galerie de la fiche exacte et préserver les photos ajoutées ailleurs | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-owner-integrity-429 | faux reçu reproduit puis refus vérifié sur PostgreSQL jetable | préserver les coordonnées privées et publiques lorsque le texte ou la révision de contact est mal formé | confirmer la CI puis le SHA de l’API livrée
+
+2026-12-12 | Codex | codex/qmaps-confirmed-evidence | faux reçu reproduit, 62 tests ciblés verts | confirmer les entrées et modules des parcours client, commerçant et administrateur malgré les caches de route | vérifier la CI et la preuve sur les deux domaines
+
+2026-12-12 | Codex | codex/qmaps-classic-project-reports | limite reproduite, 29 tests ciblés et PostgreSQL jetable verts | atteindre la 101e fiche du catalogue Classic à date égale et relire le même curseur sans toucher aux revendications | confirmer la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-owner-fields-428 | blocage reproduit et corrigé sur PostgreSQL jetable, 18 tests Web ciblés verts | garder les éléments NULL hérités des attributs dans la version et le reçu propriétaire | vérifier la CI, le Web servi et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-confirmed-account | faux formulaire reproduit, 52 tests ciblés et Chromium sur PostgreSQL jetable verts | vérifier le compte courant après un 401 d’une ancienne session de l’historique #35 | confirmer la CI et le Web servi
+
+2026-12-12 | Codex | codex/qmaps-owner-receipts-427 | fermeture involontaire reproduite puis refusée sur PostgreSQL jetable | préserver les horaires hebdomadaires et le résumé public quand le type d’une plage ou du statut de fermeture est invalide | confirmer la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-classic-appointments | omission reproduite avec le SDK Classic, 14 tests ciblés verts | garder les demandes en cours après une annulation entre deux pages et relire la même page après une transition incertaine | confirmer la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-private-results | historique vide erroné reproduit, 50 tests ciblés verts | vérifier le compte après la lecture de l’historique #35 même si toutes les fiches sont retirées | confirmer la recette Chromium, PostgreSQL et le Web servi
+
+2026-12-12 | Codex | codex/qmaps-owner-contact-receipt | faux reçu reproduit et refus confirmé sur PostgreSQL jetable | préserver la saisie Unicode exacte des revendications en refusant les octets et les champs mal formés | vérifier la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-classic-transfer-pages | limite reproduite avec le SDK Classic et 30 tests ciblés verts | retrouver la 101e demande de transfert à date égale et relire la même page après échec ou décision | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-verified-receipts | omission reproduite, 162 tests ciblés et PostgreSQL jetable verts | enregistrer la consultation #35 ouverte par un lien direct dont l’UUID contient des majuscules | confirmer la CI et le Web servi
+
+2026-12-12 | Codex | codex/qmaps-consultation-order | republication reproduite, 28 tests ciblés et PostgreSQL jetable verts | confirmer la version du contenu Classic lors de la modification et conserver le brouillon si elle a changé | confirmer la CI et les lectures commerçantes autorisées
+
+2026-12-12 | Codex | codex/qmaps-consultation-order | perte du repère reproduite, PostgreSQL jetable et 13 tests ciblés verts | conserver le repère lors d’une correction d’espaces dans la ville ou la province héritée | vérifier la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-consultation-order | ordre erroné reproduit et corrigé sur PostgreSQL jetable | préserver la date la plus récente si une consultation plus ancienne se termine après | confirmer l’ordre, le retrait et l’isolation après reconnexion en CI
+
+2026-12-12 | Codex | codex/qmaps-native-receipts | écrasement reproduit avec le SDK et 18 tests ciblés verts | enregistrer et contrôler seulement les champs modifiés du logo et des points forts | vérifier la CI et les lectures autorisées du module Classic
+
+2026-12-12 | Codex | codex/qmaps-native-receipts | écrasement reproduit, 30 tests ciblés et PostgreSQL jetable verts | conserver la révision brute des commodités et le brouillon lors d’une relecture | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-native-receipts | artefacts et étapes GitHub vérifiés | consigner le run natif #66, son archive iOS non signée et l’échec de signature Android | confirmer les paquets signés via le coffre autorisé
+
+2026-12-12 | Codex | codex/qmaps-approved-claim-qa | écrasement de la révision reproduit et 23 tests ciblés verts | conserver la révision brute des heures pendant une relecture du brouillon | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-approved-claim-qa | omission reproduite avec le SDK et 26 tests ciblés verts | retrouver et traiter les avis Classic après les 150 premiers avec une pagination date et UUID | confirmer la CI, le module Web servi et la lecture administrateur autorisée
+
+2026-12-12 | Codex | codex/qmaps-approved-claim-qa | trois faux succès reproduits, 106 tests ciblés verts et PostgreSQL jetable vérifié | confirmer le reçu exact de revendication et le refus d’un autre contexte pour le nouveau propriétaire | vérifier la CI en lecture seule et les révocations sur les trois alias
+
+2026-12-12 | Codex | codex/qmaps-admin-read-context | doublon et perte du repère reproduits puis corrigés | remplacer le complément d’adresse reconnu dans Mon commerce en conservant le repère et la révision brute | confirmer la CI, le module Web servi et la lecture marchande autorisée
+
+2026-12-12 | Codex | codex/qmaps-admin-read-context | omission reproduite en PostgreSQL et 37 tests ciblés verts | retrouver toutes les catégories Classic avec un curseur UUID quand l’ordre d’affichage change | vérifier la CI, le module Web servi et la lecture administrateur autorisée
+
+2026-12-12 | Codex | codex/qmaps-admin-read-context | quatre faux succès reproduits et 103 tests ciblés verts | exiger le refus du contexte différent pour la console, la file et le reçu administrateur | confirmer la CI en lecture seule et les révocations sur les trois alias
+
+2026-12-12 | Codex | codex/qmaps-owner-release-readiness | deux défauts reproduits avec le SDK Classic et 63 tests ciblés verts | préserver les prix et la visibilité modifiés ailleurs et reprendre le brouillon sur la révision relue | confirmer la CI, le module Web servi et la lecture marchande autorisée
+
+2026-12-12 | Codex | codex/qmaps-owner-release-readiness | sept faux états de disponibilité reproduits et corrigés sur PostgreSQL jetable | exiger les droits d’exécution des sept sections de gestion de fiche dans le contrôle de livraison | confirmer la CI puis le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-qa-client-context | PostgreSQL jetable vérifié | annoncer les réglages d’attente pour les fiches actives et garder la file privée accessible pour les autres | vérifier la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-qa-client-context | faux succès reproduit et 110 tests ciblés verts | confirmer le refus du contexte différent sur les favoris et préférences de chaque compte de recette | vérifier le parcours client en CI sur l’API isolée
+
+2026-12-12 | Codex | codex/qmaps-qa-client-context | écrasement concurrent reproduit avec le SDK et 108 tests ciblés verts | enregistrer les photos depuis la dernière révision et proposer la relecture de la même fiche | vérifier le module Web servi et la lecture marchande autorisée
+
+2026-12-12 | Codex | codex/qmaps-restore-column-proof | requête 413 reproduite puis corrigée dans PostgreSQL jetable | accepter le corps de révision borné pour garder le site hérité intact lors d’une correction de téléphone | vérifier le SHA et la livraison API autorisée
+
+2026-12-12 | Codex | codex/qmaps-restore-column-proof | faux reçu reproduit sur PostgreSQL jetable | vérifier les droits de lecture même limités à une colonne sur les comptes de la copie restaurée | vérifier le scénario de sauvegarde et restauration en CI
+
+2026-12-12 | Codex | codex/qmaps-restore-column-proof | échec reproduit avec le SDK Classic et 98 tests ciblés verts | confirmer l’effacement d’une note facultative après relecture du reçu de modération | vérifier le module Web servi puis la lecture administrateur autorisée
+
+2026-12-12 | Codex | codex/qmaps-restore-column-proof | retour Checkout en nouveau document reproduit puis validé dans Chromium local | retrouver le forfait confirmé pour le compte et la fiche dans le même onglet | vérifier le module Web servi et reprendre la recette Stripe Sandbox autorisée
+
+2026-12-12 | Codex | codex/qmaps-audit-ci-dedup | appel redondant identifié dans les logs CI | garder une seule exécution des tests d’audit du registre par job PostgreSQL | confirmer le job exact et le SHA Web associé
+
+2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | PostgreSQL jetable et rollback vérifiés | garder le repère lorsque le propriétaire corrige un complément d’unité reconnu | vérifier la CI de la migration 058 et la livraison autorisée de l’API
+
+2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | chronologie erronée reproduite avec PostgreSQL et 13 tests verts | calculer les dates de première et dernière application dans la base | vérifier l’audit dans la CI du candidat
+
+2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | doublon reproduit avec le SDK et 84 tests ciblés verts | confirmer une réponse à un devis par référence exacte et relire un envoi ambigu en GET | vérifier le module Web servi puis reprendre la lecture connectée autorisée
+
+2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | retour vers une autre fiche reproduit et corrigé dans Chromium local | confirmer la fiche du retour Checkout Classic dans les commerces du compte et proposer la facturation ordinaire si elle est absente | vérifier le module Web servi puis la recette Stripe Sandbox autorisée
+
+2026-12-12 | Codex | codex/qmaps-web-origin-consistency | PostgreSQL jetable et rollback vérifiés | réparer le résumé public d’une semaine inchangée et confirmer la paire dans le reçu propriétaire | vérifier la CI de la migration 056 et la livraison autorisée de l’API
+
+2026-12-12 | Codex | codex/qmaps-web-origin-consistency | trois faux reçus reproduits et 107 tests ciblés verts | comparer les chemins et octets de l’entrée Web et du module de compte sur les deux domaines | vérifier le SHA et les fichiers en ligne
+
+2026-12-12 | Codex | codex/qmaps-web-origin-consistency | réponse perdue reproduite avec le SDK et 89 tests ciblés verts | garder la référence de catégorie et confirmer les champs exacts avec une relecture GET | vérifier le module Web servi et reprendre le parcours administrateur autorisé
+
+2026-12-12 | Codex | codex/qmaps-web-origin-consistency | événement signé simulé reproduit et transactions concurrentes vérifiées | garder le reçu Stripe d’un événement tardif et préserver l’abonnement de remplacement | vérifier la CI de la migration 057 et exercer la recette fournisseur uniquement en préproduction Sandbox autorisée
+
+2026-12-12 | Codex | codex/qmaps-api-receipt-gate | PostgreSQL jetable et rollback vérifiés | confirmer l’attribution actuelle d’une revendication approuvée seulement pour un compte QMAPS actif et garder la décision historique | vérifier la CI de la migration 055 et la livraison autorisée de l’API
+
+2026-12-12 | Codex | codex/qmaps-api-receipt-gate | faux succès du contrôle reproduit et 104 tests ciblés verts | vérifier le refus anonyme de la route de reçu entre deux lectures exactes du SHA de l’API | utiliser le mode claim-receipt lors de la livraison autorisée
+
+2026-12-12 | Codex | codex/qmaps-api-receipt-gate | lecture Classic différée reproduite et 77 tests ciblés verts | isoler Mon activité par compte, annuler les anciennes lectures et permettre de relire les avis | vérifier le module Web servi et reprendre la lecture connectée autorisée
+
+2026-12-12 | Codex | codex/qmaps-api-receipt-gate | réponse discordante reproduite et corrigée dans Chromium en boucle locale | comparer l’identifiant du reçu à la session de l’adresse Checkout avant le transfert | vérifier le Web servi puis Checkout et webhook dans la préproduction Sandbox autorisée
+
+2026-12-12 | Codex | codex/qmaps-public-refusal-proof | PostgreSQL jetable et reprise Web vérifiés | conserver le motif exact du refus de revendication lors du rejeu lié au même compte et à la même demande | confirmer la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-public-refusal-proof | défaut reproduit avec le SDK Classic et test vert | paginer les projets par date et identifiant, reprendre la lecture de la même page et isoler les comptes | vérifier le module Web servi puis la lecture du compte administrateur autorisé
+
+2026-12-12 | Codex | codex/qmaps-public-refusal-proof | retour arrière reproduit dans Chromium en boucle locale | libérer les commandes de facturation et garder le forfait pendant la relecture du statut | vérifier le Web servi et réserver Checkout et webhook au Sandbox autorisé
+
+2026-12-12 | Codex | codex/qmaps-public-refusal-proof | deux faux reçus reproduits et 43 tests ciblés verts | exiger le JSON exact du refus et une réponse sans cache sur les routes de session et de revendication | vérifier le refus anonyme sur les deux domaines
+
+2026-12-12 | Codex | codex/qmaps-qa-session-revocation | PostgreSQL jetable rouge puis vert | retirer la dernière commodité éditable héritée et garder la révision, les libellés hors catalogue et la provenance | vérifier la CI de la migration 054 et le SHA de l’API livrée
+
+2026-12-12 | Codex | codex/qmaps-qa-session-revocation | faux reçu 204 reproduit avec le SDK Classic | confirmer la fiche, le propriétaire et les champs édités dans le tableau de bord, relire le résultat en gardant le brouillon | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-qa-session-revocation | six révocations et faux 204 vérifiés sur PostgreSQL jetable | relire l’ancien cookie de chaque session connectée sur son domaine avant de certifier la révocation | vérifier la CI et reprendre les parcours connectés avec les comptes autorisés
+
+2026-12-12 | Codex | codex/qmaps-qa-session-revocation | changement de tarif reproduit et reçu signé hors réseau vert | projeter le forfait Stripe actuel et garder le forfait d’origine du reçu Checkout | vérifier la CI Edge exacte et la recette du fournisseur en préproduction Sandbox autorisée
+
+2026-12-12 | Codex | codex/qmaps-history-revision | PostgreSQL jetable et 373 tests ciblés verts | rétablir la correction de l’histoire avec une révision héritée exacte et reprendre le même Checkout après un conflit Stripe en cours | contrôler la CI exacte et le Web servi, puis vérifier le serveur et Stripe Sandbox via les voies autorisées
+
+2026-12-12 | Codex | codex/qmaps-owner-calendar-admin-read | défauts reproduits, PostgreSQL jetable et 81 tests Web verts | accepter les deux calendriers des heures spéciales, relire une liste Classic indisponible et vérifier le contrat Node avant Checkout Sandbox | contrôler la CI exacte et les fichiers Web servis, puis vérifier l’API et le Sandbox via les voies autorisées
+
+2026-12-12 | Codex | codex/qmaps-node-sandbox-order | ordre incohérent reproduit et vérifié contre les tests HTTP | vérifier la concurrence Checkout avant paiement de test, puis terminer cette session et rapprocher la rediffusion du webhook | confirmer CI et garder la recette fournisseur sur préproduction Sandbox autorisée
+
+2026-12-12 | Codex | codex/qmaps-profile-name-revision | conflit entre onglets reproduit et 62 tests ciblés verts | conserver le nom du profil modifié entre-temps et permettre la relecture du dernier état sans perdre le brouillon | confirmer CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-profile-name-revision | faux reçu d’ajout de zone et retrait silencieux reproduits | confirmer les ajouts et retraits de zones et catégories pour la fiche sélectionnée, offrir une relecture GET | confirmer CI et le module Mes services servi
+
+2026-12-12 | Codex | codex/qmaps-owner-category-transfer-receipt | faux reçu vide reproduit dans PostgreSQL jetable et 51 tests ciblés verts | relire la propriété et l’ensemble vide dans la transaction après l’appel de retrait gardé | confirmer CI, vérifier le SHA public de l’API lorsque sa livraison autorisée aboutit
+
+2026-12-12 | Codex | codex/qmaps-moderation-note-receipt | faux reçu 204 reproduit et 113 tests ciblés verts | conserver la note de modération jusqu’au reçu exact, relire le même identifiant et conserver cet identifiant en cas de nouvel envoi volontaire | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-moderation-note-receipt | faux reçu 204 reproduit avec le SDK Classic | vérifier le reçu d’histoire de la même fiche et permettre une relecture GET en gardant la saisie | vérifier la CI et les entrées Informations et Vitrine
+
+2026-12-12 | Codex | codex/qmaps-owned-edit-barrier | faux échec reproduit avec 3,5 secondes de latence et scénario PostgreSQL jetable corrigé | attendre que le PID du transfert bloque réellement l’édition avant de valider la transaction | confirmer la CI du test sur le commit et le Web servi
+
+2026-12-12 | Codex | codex/qmaps-owner-inactive-categories | 400 reproduit puis passage à 200 sur le même PostgreSQL de recette | préserver ou retirer les associations inactives existantes, contrôler l’activité des nouveaux liens et la version de la fiche | confirmer CI, puis vérifier la migration 053 et le SHA de l’API servie par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-qa-release-recheck | bascule simulée reproduite et six scopes contrôlés | revérifier le SHA après les lectures connectées client, commerçant et administrateur | contrôler la CI et attendre les preuves des comptes QA autorisés
+
+2026-12-12 | Codex | codex/qmaps-qa-release-recheck | perte du brouillon Classic reproduite et 68 tests ciblés verts | confirmer le même compte, la même fiche et le contenu de la demande, puis proposer une relecture GET si le reçu est incertain | contrôler la CI et le Web servi
+
+2026-12-12 | Codex | codex/qmaps-owner-legacy-attributes | conflit reproduit sur PostgreSQL jetable et 63 tests Web ciblés verts | conserver les paiements, langues et éléments d’accessibilité historiques du propriétaire après contrôle de la version | vérifier la CI exacte et le Web servi, puis le SHA de l’API candidate si la voie de livraison existante aboutit
+
+2026-12-12 | Codex | codex/qmaps-admin-category-edit-receipt | trois faux succès reproduits et 20 tests ciblés verts | confirmer la catégorie et tous les champs édités avant d’annoncer et journaliser la modification Classic | vérifier CI et module Web servi
+
+2026-12-12 | Codex | codex/qmaps-onboarding-resume-read | quatre échecs reproduits et 42 tests ciblés verts | attendre le brouillon et les catégories confirmés avant d’ouvrir la reprise du portail marchand Classic, garder la création sur un vide confirmé | vérifier CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-audit-release-candidate | écart de révision reproduit sur PostgreSQL jetable et 11 tests CLI verts | auditer la base ciblée avec les fichiers du candidat, vérifier le registre restauré avec son script et utiliser le migrateur Compose existant | confirmer la CI avant le précontrôle opérateur
+
+2026-12-12 | Codex | codex/qmaps-quotes-per-business | blocage multifiches reproduit et 31 tests ciblés verts | vérifier par commerce les réponses à un projet Classic et conserver le brouillon après un reçu incertain | vérifier CI et Web servi avant recette connectée
+
+2026-12-12 | Codex | codex/qmaps-backup-migration-receipts | archive divergente reproduite puis refusée sur PostgreSQL jetable | confirmer les instants d’application du registre à la microseconde, indépendamment du fuseau | vérifier la CI du candidat avant utilisation du vérificateur opérateur
+
+2026-12-11 | Codex | codex/qmaps-node-portal-eligibility | rouge puis vert Web et PostgreSQL jetable | conserver le vrai statut propriétaire Node et afficher le portail seulement si le reçu privé confirme une référence Stripe admissible, sans identifiants ni nouveaux droits | intégrer après P1/P2; vérifier la CI du candidat et déployer le contrat API compatible avant le Web, sans prétendre à une recette Stripe Sandbox
+
+2026-12-11 | Codex | codex/qmaps-ci-disposable-ports | rouge puis vert avec ports TCP réels et CLI simulée | isoler les ports et l’identité du job Supabase local, propager PGPORT et arrêter seulement sa pile | confirmer le job complet GitHub, aucune configuration de production modifiée
+
+2026-12-11 | Codex | codex/qmaps-classic-new-review-receipt | faux succès reproduit et 64 tests ciblés verts | confirmer l’enregistrement Classic par reçu exact ou relecture du compte et de la fiche sans rejouer ni annoncer une publication | vérifier la CI et le Web servi sans publier d’avis en production
+
+2026-12-11 | Codex | codex/qmaps-owner-catalogue-column-readiness | double faux signal 200 reproduit, PostgreSQL jetable vert et 022 inchangé | lier la santé API au catalogue propriétaire et au profil réellement lisibles sous droits colonne | contrôler la CI sur le candidat puis distinguer la livraison API du Web
+
+2026-12-11 | Codex | codex/qmaps-admin-photos-read | quatre régressions reproduites et 32 tests ciblés verts | distinguer par onglet les photos Classic chargées, vides et indisponibles, relancer en lecture seule et annuler l’ancienne lecture au changement de compte | vérifier CI et Web servi sans retirer de média en production
+
+2026-12-11 | Codex | codex/qmaps-exact-withdrawn-claim-replay | rouge puis vert PostgreSQL et 166 tests Web verts | garder le reçu exact de retrait lors du rejeu borné, sans changer le vrai refus ni le contrat 022 | confirmer la CI du candidat puis vérifier le SHA API séparément du Web
+
+2026-12-11 | Codex | codex/qmaps-customer-media-scope | effets tardifs reproduits et 16 tests ciblés verts, avec changement de compte | empêcher un ancien téléversement de changer l’écran ou le brouillon après navigation, sans modifier l’envoi déjà lancé | vérifier le Web servi sans envoyer de média en production
+
+2026-12-11 | Codex | codex/qmaps-additions-honest-history | deux états trompeurs reproduits, 69 tests ciblés verts et build vérifié | ne pas inventer un compteur ni un historique des ajouts Classic; conserver les routes d’annuaire et de soumission ainsi que les reçus existants | vérifier le Web servi sans nouvelle écriture
+
+2026-12-11 | Codex | codex/qmaps-classic-basic-info-receipt | faux succès reproduit et 56 tests ciblés verts | confirmer le nom, le téléphone et le site Web Classic sur reçu exact, conserver la saisie et relire sans écriture | vérifier CI et Web servi, sans recette connectée en production
+
+2026-12-11 | Codex | codex/qmaps-exact-claim-rejection | reçu exact masqué reproduit, 176 tests ciblés verts et build vérifié | conserver le refus de cette tentative si le statut courant ne peut pas être relu, sans envoyer une nouvelle demande | intégrer et vérifier le Web servi séparément de la recette connectée locale
+
+2026-12-11 | Codex | codex/qmaps-classic-special-hours-receipt | faux succès reproduit et 69 tests ciblés verts, dont la Vitrine | confirmer le calendrier exact des heures spéciales Classic pour la fiche et le propriétaire, avec relecture GET séparée | vérifier la CI et le Web servi, sans sauvegarde de production
+
+2026-12-11 | Codex | codex/qmaps-business-info-ownership | rouge confirmé et 39 tests ciblés verts | distinguer une lecture refusée ou indisponible d’une liste vide confirmée dans Informations de l’entreprise Classic et permettre de relire sans écriture | intégrer puis vérifier le SHA Web servi, sans revendiquer une recette connectée en production
+
+2026-12-11 | Codex | codex/qmaps-served-web-receipt | bascule incomplète reproduite en recette, 49 tests ciblés verts | relire le SHA avant et après l’HTML et les modules Web réellement servis sur les deux domaines | vérifier la CI et utiliser le contrôle public sans session ni écriture
+
+2026-12-11 | Codex | codex/qmaps-owner-transfer-conflict-recovery | blocage reproduit, 2 609 tests Web verts | relire la file après le refus métier exact d’un transfert, sans réarmer une décision incertaine ni rendre l’approbation indisponible possible | vérifier la CI exacte et distinguer le Web servi de l’API en production
+
+2026-12-11 | Codex | codex/qmaps-project-requests-api → #378 | deux régressions PostgreSQL reproduites et corrigées, API-only | canonicaliser les UUID et vérifier le reçu dans la transaction; migration 051 facultative en l’absence du schéma Classic | vérifier la CI exacte, garder le Web Classic et ne pas déclarer les historiques migrés
+
+2026-12-11 | Codex | codex/qmaps-claim-pending-withdrawal | cinq régressions reproduites et 177 tests ciblés verts, puis course de recette fermeture/reçu reproduite et corrigée (50 tests ciblés verts) | relire compte et fiche après le reçu exact afin de permettre le retrait volontaire sans rejouer l’envoi | vérifier la CI et les modules servis séparément de la lecture connectée
+
+2026-12-11 | Codex | codex/qmaps-consent-gate → #379 | smoke Chromium rouge puis vert, refus réel et aucun état de suivi optionnel | conserver le parcours invité après refus et l’appliquer à l’ancien build sans panneau | confirmer la CI exacte et le Web servi, sans validation juridique ni suivi de production
+
+2026-12-11 | Codex | codex/qmaps-classic-claim-active-listing | cinq régressions reproduites, 54 tests ciblés et PostgreSQL jetable verts | interdire l’approbation Classic quand la fiche n’est plus active à la relecture, garder le refus possible et ne pas annoncer d’attribution sans reçu | vérifier la CI et les modules servis, sans décision de production
+
+2026-12-10 | ChatGPT — QMAPS business_mail API | codex/qmaps-business-mail-api | active, API-only sans bascule Web | exposer l’Inbox Classic via l’API QMAPS indépendante avec capacité détectée, reçus d’envoi idempotents, isolation client/marchand et garde customer-first; conserver BusinessMailbox.tsx Classic tant que identité/import historique ne sont pas prouvés | CI PostgreSQL/API sur schéma Classic jetable, puis revue; aucun déploiement/SQL LIVE ni paiement
+
+2026-12-10 | Codex | codex/qmaps-classic-attributes-receipt | faux succès 204 reproduit, 23 tests ciblés et PostgreSQL jetable verts | conserver la saisie Classic si la fiche, le propriétaire ou les trois listes ne sont pas confirmés; proposer une relecture sans rejouer la sauvegarde | contrôler la CI et le Web servi, sans écriture de production
+
+2026-12-10 | Codex | codex/qmaps-keep-classic-messaging | cinq régressions reproduites, 55 tests ciblés verts | maintenir les routes, la session et les historiques Classic après la fusion #373, sans toucher l’API indépendante ni la migration 049 | vérifier la CI et le Web; réintroduire le client indépendant après un trajet de transition vérifié
+
+2026-12-10 | Codex | codex/qmaps-independent-messaging-notifications-rebased → #373 | 2 572 tests Web et parcours HTTP PostgreSQL jetable verts; CI exacte à relancer | préserver le reçu du fil sans relecture immédiate; lire la disponibilité 049 sous le rôle normal sans élargir les droits | contrôler le nouveau head, conserver le port en recette tant que le Web ne protège pas l’ancien parcours et que l’historique Classic n’est pas repris
+
+2026-12-10 | ChatGPT — QMAPS conversations/notifications | codex/qmaps-independent-messaging-notifications-rebased → PR à ouvrir | active | Port client Messages + Notifications/compteurs à l'API QMAPS indépendante; migration 049, routes account-bound, reçus idempotents, privilèges SQL minimaux, tests PostgreSQL/API et UI; polling 30s, historique des 500 messages récents signalé. Rebasé sur main après #371; scope exclut business_mail/BusinessInbox Classic. Identité Classic→QMAPS, import/parité des conversations et notifications historiques non démontrés; zéro Supabase global non atteint. Aucun SQL/déploiement LIVE, aucun paiement. | next: ouvrir PR depuis branche rebased et vérifier CI; obtenir plan opérateur d'import et provisioning identités; backup/registre avant migration et vérification live
+
+2026-12-10 | Codex | codex/qmaps-classic-admin-review-delete-receipt | faux succès 204 reproduit, 25 tests ciblés et PostgreSQL jetable verts | annoncer la suppression Classic uniquement pour le reçu de l’avis exact et de la version affichée, sinon relire sans répéter le DELETE | confirmer les contrôles GitHub, puis le Web servi sans écriture de production
+
+2026-12-10 | Codex | codex/qmaps-go-no-go-test-position | 42 tests ciblés et rejeu d’une sortie Vitest réelle verts | conserver le premier emplacement du test en échec sans copier les valeurs, titres ni lignes source; décision NO-GO inchangée | confirmer la CI exacte et l’état Web par la voie automatique existante, sans toucher à l’hébergement
+
+2026-12-10 | ChatGPT — QMAPS CI post-fusion | code #369 1120eaaaaa0d18a0709f109bcfb47b9117101387; main notes 5bf12e72e8bd390b7c06bbf41df5d7af9facad63 → issue #17 | blocked: CI GO/NO-GO en attente de rejeu | CI #48660057631 a échoué au step go:no-go:json (NO-GO, 3/4; Tests interne: Vitest failed suites src/test/ownedWaitlistForm.test.tsx); lint, TypeScript, premier Test, Chromium, Launch checks, build et snapshot sont passés. Le script a relancé bun run test et ne révèle que le chemin de la suite. Relance failed jobs acceptée; run encore queued au dernier contrôle. API #48660057643 et parcours #48660057753 success. CI docs push #48660790429, API #48660790870 et parcours #48660790358 queued. Pas de correction sans reproduction; pas de LIVE/deploy/paiement. | next: confirmer le rejeu #48660057631 et les runs docs; diagnostiquer la suite si elle échoue encore; garder le statut NO-GO jusqu'à toutes les vérifications
+
+2026-12-10 | ChatGPT — checkpoint finalisation QMAPS | main 1120eaaaaa0d18a0709f109bcfb47b9117101387 → issue #17 | blocked: LIVE finalization / accès opérateur | Réconciliation du HEAD et scopes: #369 fusionnée; CI #48660057631 + API/PostgreSQL #48660057643 encore in_progress au relevé, parcours #48660057753 success. Les trois workflows du parent f1ccf9d (48650926022, 48650925977, 48650926197) sont verts. Dernier reçu live disponible #17 comment 7600900846 (2026-12-10 21:31:39Z): web f1ccf9d sur qmaps.ca/www, API 8e6ffa9, contrôles anonymes bornés; aucune nouvelle validation publique dans cette session. Accès Coolify/Compose, shell DB, registre et backup/restore absents; workflow manual non dispatchable; QA secrets, Stripe Sandbox, signatures natives, magasins et SLA propriétaires non disponibles; Drive non accessible. Aucun paiement, SQL/déploiement LIVE, secret, écriture métier, signature ou soumission. Notes handoff/status/task queue actualisées; aucune PR #349/#347 ni scope parallèle modifié. | next: confirmer les runs post-merge #369; demander l'accès opérateur qmaps-api-postgresql, lire registre + backup restauré, déployer SHA approuvé et rejouer contrôle public/QA; achever zéro-Supabase, Stripe Sandbox isolé, signature/distribution native, support/SLA et signoff; email « TERMINÉ — QMAPS » seulement après preuve complète
+
+2026-12-10 | Codex | codex/qmaps-own-review-history | 127 tests Web ciblés, Chromium et PostgreSQL jetable verts | relire ses avis depuis le compte QMAPS indépendant, sans révéler les fiches inaccessibles ni ouvrir une écriture | vérifier le Web servi séparément de la migration API 048
+
+2026-12-10 | Codex | codex/qmaps-public-review-filter | 51 tests ciblés, 2 558 tests Web intégrés et Chromium isolé verts | filtrer par note les avis chargés de la fiche publique et développer les textes longs sans nouvelle requête | vérifier le code servi et lire les avis publics sans écriture de production
+
+2026-12-10 | Codex | codex/qmaps-listing-moderation-receipt | 190 tests Web ciblés, 2 555 tests Web et Chromium isolé verts | relire le reçu exact du même administrateur après modération de fiche ou d’éditeur, sans renvoyer la décision | vérifier séparément le Web servi et la migration API 047
+
+2026-12-10 | Codex | codex/qmaps-merchant-menu-completeness | 61 tests ciblés et 2 548 tests Web intégrés verts | compléter le menu seulement avec un article nommé et disponible de la fiche exacte, sans afficher de pourcentage si la lecture est incertaine | vérifier la présence du correctif Web en ligne sans lecture connectée ni écriture
+
+2026-12-10 | Codex | codex/qmaps-merchant-stats-tab | 16 tests ciblés, TypeScript et build verts | remplacer les chiffres et projections fictifs de l’onglet Stats par les événements de la fiche exacte | vérifier le code Web servi sans inventer de mesures ni écrire en production
+
+2026-12-10 | Codex | codex/qmaps-merchant-home-read | 28 tests marchands ciblés et 2 536 tests Web verts | distinguer erreur de lecture, changement de compte et liste vide confirmée dans l’accueil marchand | vérifier le code servi après CI sans écrire ni tenter de connexion en production
+
+2026-12-10 | Codex | codex/qmaps-merchant-measured-performance | 25 tests marchands ciblés verts, avec reproduction des métriques fictives | retirer les indicateurs de performance non mesurés et garder les événements réels sur 7 jours | confirmer en CI et vérifier le code servi sans simuler de trafic ni connecter un compte de production
+
+2026-12-10 | Codex | codex/qmaps-correct-menu-draft | 166 tests Web ciblés, Chromium isolé et PostgreSQL jetable verts | corriger le contenu et le prix CAD d’un article encore masqué, sans le publier ni réémettre un enregistrement incertain | confirmer en CI puis vérifier séparément le Web servi et la capacité API 046
+
+2026-12-10 | Codex | codex/qmaps-owner-menu-draft | 158 tests Web ciblés, Chromium isolé et PostgreSQL jetable cumulés 043–045 verts | créer puis relire l’article exact d’un menu en brouillon, sans affichage public ni renvoi d’une demande incertaine | confirmer en CI puis distinguer le SHA Web servi de la capacité API et de l’état public
+
+2026-12-10 | Codex | codex/qmaps-owner-menu-availability | PostgreSQL jetable, Chromium isolé et Web ciblé verts | masquer ou remettre en ligne un article existant de sa propre fiche, sans modifier les champs ni rejouer l’écriture après une réponse incertaine | vérifier séparément le SHA Web servi et la capacité de l’API avec la migration 044
+
+2026-12-10 | Codex | codex/qmaps-public-place-menu | 167 tests Web ciblés, PostgreSQL jetable et Chromium verts | afficher le menu public de la fiche indépendante en lecture seule, avec articles disponibles et prix réels | confirmer en CI le cumul 042–043 puis vérifier séparément Web, révision API et lecture menu
+
+2026-12-10 | Codex | codex/qmaps-owner-operating-status | 206 tests ciblés, PostgreSQL jetable et Chromium verts | signaler une fermeture temporaire ou une pause saisonnière sur sa fiche déjà active, sans réactivation ni édition des horaires | confirmer en CI puis vérifier séparément le Web servi et la disponibilité de l’API 042
+
+2026-12-10 | Codex | codex/qmaps-applicant-claim-withdrawal | 209 tests Web ciblés, PostgreSQL jetable et Chromium verts | retirer sa revendication encore en attente sans supprimer le dossier, renvoyer la demande ni changer l’attribution | confirmer en CI la compatibilité avec 040 puis vérifier séparément le Web servi et l’API 041
+
+2026-12-10 | Codex | codex/qmaps-owner-storefront-action | 144 tests Web ciblés, PostgreSQL jetable et Chromium verts | gérer le bouton d’action de la Vitrine indépendante avec brouillon, publication explicite et relecture du bouton exact | confirmer en CI puis vérifier séparément le Web servi et l’API avec la migration 040
+
+2026-12-10 | Codex | codex/qmaps-owner-gallery-cover-receipt | 2 448 tests Web et Chromium isolé verts | relire la couverture actuelle de la même galerie après une réponse incertaine sans renvoyer la sélection | vérifier le compte, la relecture de la première page et le Web servi sans écrire en production
+
+2026-12-10 | Codex | codex/qmaps-admin-claim-decision-history | 171 tests Web ciblés, PostgreSQL jetable et Chromium verts | retrouver dans la console les décisions de revendication du même administrateur et relire le reçu exact sans écrire | confirmer en CI puis vérifier séparément le Web servi et la capacité de l’API avec la migration 039
+
+2026-12-10 | Codex | codex/qmaps-public-listing-amenities | 242 tests Web ciblés et Chromium verts | afficher sur la fiche publique indépendante les commodités positives confirmées de la fiche exacte | vérifier le Web servi et distinguer l’affichage de recette des valeurs effectivement présentes en ligne
+
+2026-12-10 | Codex | codex/qmaps-account-publisher-blocks | 178 tests Web ciblés, Node/PostgreSQL jetable et Chromium verts | gérer les éditeurs bloqués du compte Web indépendant avec confirmation et reçu exact, sans renvoyer de déblocage incertain | vérifier le nouveau parcours en recette et séparer SHA Web et disponibilité API en production
+
+2026-12-10 | Codex | codex/qmaps-owner-transfer-initiation | 170 tests ciblés, PostgreSQL jetable et Chromium verts | créer dans la console indépendante une demande de transfert distincte pour une fiche et deux comptes vérifiés, sans changer l’attribution | confirmer en CI puis vérifier séparément le Web servi et la capacité de l’API avec la migration 038
+
+2026-12-10 | Codex | codex/qmaps-customer-waitlist-cancellation | 113 tests ciblés, PostgreSQL jetable et Chromium verts | permettre au demandeur d’annuler sa demande d’attente exacte encore active, sans renvoyer une annulation incertaine | confirmer les trois CI et distinguer le Web servi de la capacité API en ligne
+
+2026-12-10 | Codex | codex/qmaps-claim-rejection-reason | 165 tests Web ciblés, PostgreSQL jetable et Chromium verts | exposer un motif prédéfini de refus uniquement sur les reçus privés de la demande exacte, sans note interne ni renvoi | confirmer les trois CI puis vérifier séparément le Web et l’API en ligne
 
 2026-12-10 | Codex | codex/qmaps-stripe-expired-owner-receipt | 118 tests ciblés et Node/PostgreSQL jetable verts | distinguer une expiration initiale Stripe vérifiée d’un abonnement simplement incomplet dans le reçu propriétaire | confirmer la migration 036 et le parcours signé simulé en CI, sans faux reçu Stripe Sandbox
 

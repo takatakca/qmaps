@@ -36,7 +36,13 @@ const steps = [
 ] as const;
 
 const MerchantOnboarding = () => {
+  const { user } = useAuth();
+  return <MerchantOnboardingForm key={user?.id ?? "guest"} />;
+};
+
+const MerchantOnboardingForm = () => {
   const { user, loading: authLoading, refreshRoles } = useAuth();
+  const ownerId = user?.id;
   const navigate = useNavigate();
   const { toast } = useToast();
   const { categories: allCats, loading: catsLoading } = useAllCategories("transition");
@@ -44,6 +50,8 @@ const MerchantOnboarding = () => {
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
   const [checkingExisting, setCheckingExisting] = useState(true);
+  const [draftReadFailed, setDraftReadFailed] = useState(false);
+  const [draftReadAttempt, setDraftReadAttempt] = useState(0);
   const [publishError, setPublishError] = useState("");
   const publishing = useRef(false);
 
@@ -79,28 +87,52 @@ const MerchantOnboarding = () => {
   // Duplicate guard — redirect existing owners.
   useEffect(() => {
     if (authLoading) return;
-    if (!user) {
+    if (!ownerId) {
       navigate("/auth?role=merchant");
       return;
     }
-    let cancelled = false;
-    (async () => {
-      const { data: biz, error: businessError } = await supabase
-        .from("businesses")
-        .select("id,is_active,name,description,address,city,region,postal_code,phone,website,hours,country,latitude,longitude")
-        .eq("owner_user_id", user.id)
-        .order("created_at", { ascending: false })
-        .limit(1);
-      if (cancelled) return;
-      if (businessError) {
-        toast({ title: "Impossible de vérifier vos entreprises", description: businessError.message, variant: "destructive" });
-        setCheckingExisting(false);
-        return;
-      }
-      if (biz && biz.length > 0) {
+    const read = new AbortController();
+    const { signal } = read;
+    setCheckingExisting(true);
+    setDraftReadFailed(false);
+    void (async () => {
+      try {
+        const { data: biz, error: businessError, status } = await supabase
+          .from("businesses")
+          .select("id,owner_user_id,is_active,name,description,address,city,region,postal_code,phone,website,hours,country,latitude,longitude")
+          .eq("owner_user_id", ownerId)
+          .order("created_at", { ascending: false })
+          .limit(1).abortSignal(signal);
+        if (signal.aborted) return;
+        if (businessError || status !== 200 || !Array.isArray(biz) || biz.length > 1) throw new Error("Lecture non confirmée");
+        if (biz.length === 0) {
+          try {
+            const { data: prof } = await supabase.from("profiles")
+              .select("phone, phone_verified_at").eq("id", ownerId).abortSignal(signal).maybeSingle();
+            if (signal.aborted) return;
+            if (prof?.phone) {
+              const savedPhone = prof.phone;
+              setVerifiedPhone(savedPhone);
+              setPhone(previous => previous || savedPhone);
+            }
+            if (prof?.phone_verified_at) setPhoneVerified(true);
+          } catch {
+            // Optional profile prefill does not determine whether a draft exists.
+          }
+          return;
+        }
         const existing = biz[0];
+        if (!existing || existing.owner_user_id !== ownerId || typeof existing.id !== "string" || !existing.id.trim() ||
+            typeof existing.is_active !== "boolean") throw new Error("Fiche non confirmée");
         if (!existing.is_active) {
-          // Continue a real draft rather than redirecting it to a dashboard.
+          const { data: linkedCategories, error: categoryError, status } = await supabase
+            .from("business_categories").select("category_id").eq("business_id", existing.id).abortSignal(signal);
+          if (signal.aborted) return;
+          if (categoryError || status !== 200 || !Array.isArray(linkedCategories) ||
+              linkedCategories.some(row => typeof row?.category_id !== "string" || !row.category_id.trim())) {
+            throw new Error("Catégories non confirmées");
+          }
+          // Resume the saved draft only after both reads have completed.
           setBusinessId(existing.id);
           setBusinessName(existing.name);
           setDescription(existing.description ?? "");
@@ -114,44 +146,20 @@ const MerchantOnboarding = () => {
           setCountry(existing.country);
           setLatitude(existing.latitude);
           setLongitude(existing.longitude);
-          const { data: linkedCategories, error: categoryError } = await supabase
-            .from("business_categories")
-            .select("category_id")
-            .eq("business_id", existing.id);
-          if (cancelled) return;
-          if (categoryError) {
-            toast({ title: "Erreur de récupération des catégories", description: categoryError.message, variant: "destructive" });
-          } else {
-            setSelectedCatIds(new Set((linkedCategories ?? []).map((row) => row.category_id)));
-          }
-          setStep(!categoryError && linkedCategories?.length ? 5 : 3);
-          setCheckingExisting(false);
+          setSelectedCatIds(new Set(linkedCategories.map(row => row.category_id)));
+          setStep(linkedCategories.length ? 5 : 3);
           return;
         }
-        await supabase.from("user_roles").upsert({ user_id: user.id, role: "merchant" }, { onConflict: "user_id,role", ignoreDuplicates: true });
-        await refreshRoles();
+        // The protected dashboard already verifies or restores merchant access.
         navigate("/merchant", { replace: true });
-        return;
+      } catch {
+        if (!signal.aborted) setDraftReadFailed(true);
+      } finally {
+        if (!signal.aborted) setCheckingExisting(false);
       }
-
-      // Existing phone verification status (server-controlled column).
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("phone, phone_verified_at")
-        .eq("id", user.id)
-        .maybeSingle();
-      if (cancelled) return;
-      if (prof?.phone) {
-        setVerifiedPhone(prof.phone);
-        if (!phone) setPhone(prof.phone);
-      }
-      if (prof?.phone_verified_at) setPhoneVerified(true);
-
-      setCheckingExisting(false);
-
     })();
-    return () => { cancelled = true; };
-  }, [user, authLoading]);
+    return () => read.abort();
+  }, [ownerId, authLoading, draftReadAttempt, navigate]);
 
   // Pre-fill owner name from auth metadata
   useEffect(() => {
@@ -451,6 +459,18 @@ const MerchantOnboarding = () => {
 
   if (authLoading || checkingExisting) {
     return <div className="min-h-screen bg-background flex items-center justify-center"><p className="text-muted-foreground">Chargement...</p></div>;
+  }
+  if (draftReadFailed) {
+    return (
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-4 p-6 text-center">
+        <p role="alert">Impossible de reprendre la configuration de votre commerce.</p>
+        <Button type="button" onClick={() => {
+          setCheckingExisting(true);
+          setDraftReadFailed(false);
+          setDraftReadAttempt(attempt => attempt + 1);
+        }}>Relire votre configuration</Button>
+      </div>
+    );
   }
 
   const StepIcon = steps[step].icon;

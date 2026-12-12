@@ -31,7 +31,7 @@ beforeEach(() => {
   fixture.from.mockImplementation((table: string) => {
     if (table === "admin_audit_logs") return { insert: fixture.audit };
     if (table !== "reviews") throw new Error("Unexpected table " + table);
-    return { select: () => ({ order: () => ({ limit: async () => ({ data: rows, error: null }) }) }), update: fixture.update };
+    return { select: () => ({ order: () => ({ order: () => ({ limit: async () => ({ data: rows, error: null }) }) }) }), update: fixture.update };
   });
 });
 

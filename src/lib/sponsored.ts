@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { toJson } from "@/lib/json";
+import { hasOptionalConsent } from "@/lib/privacyConsent";
 
 export type SponsoredPlacement =
   | "home"
@@ -88,6 +89,7 @@ export const shouldRecordImpression = (
   campaignId: string,
   placement?: string,
 ): boolean => {
+  if (!hasOptionalConsent("marketing")) return false;
   const key = `${campaignId}:${placement ?? "_"}`;
   const set = getSessionDedupeSet();
   if (set.has(key)) return false;
@@ -103,7 +105,7 @@ export const trackSponsoredEvent = (
   placement?: string,
   metadata?: Record<string, unknown>,
 ): void => {
-  if (!campaignId || !businessId) return;
+  if (!campaignId || !businessId || !hasOptionalConsent("marketing")) return;
   void (async () => {
     try {
       const { data: { user } } = await supabase.auth.getUser();

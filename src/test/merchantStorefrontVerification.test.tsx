@@ -24,6 +24,7 @@ const listing = {
   id: "commerce-de-recette", name: "Café de recette", city: "Montréal", address: "12 rue de recette",
   owner_user_id: fake.owner.id, avg_rating: 0, reviews_count: 0, is_active: true, is_open: true,
   photos: [], amenities: [], is_claimed: false, image_url: "https://photos.invalid/couverture-initiale.jpg",
+  updated_at: "2026-12-12T08:00:00.123456+00:00",
 };
 const newCoverPath = "https://test.invalid/storage/v1/object/public/photos/business-covers/";
 const logoUrl = "https://photos.invalid/logo-commerce.png";
@@ -32,7 +33,7 @@ let readBusinesses: (owner: string) => Response | Promise<Response>;
 let readLogo: (id: string) => Response;
 let coverReply: (image: string) => Response | Promise<Response>;
 let specialtiesReply: (fields: Record<string, unknown>) => Response | Promise<Response>;
-let specialHoursReply: (fields: Record<string, unknown>) => Response;
+let specialHoursReply: (fields: Record<string, unknown>, url: URL) => Response;
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
@@ -43,7 +44,7 @@ beforeEach(() => {
   claimed = false;
   fake.owner = { id: listing.owner_user_id };
   readBusinesses = () => Response.json([{ ...listing, is_claimed: claimed }]);
-  readLogo = () => Response.json({ logo_url: logoUrl, profile_highlights: [] });
+  readLogo = () => Response.json({ id: listing.id, logo_url: logoUrl, profile_highlights: [] });
   coverReply = image => Response.json({ ...listing, image_url: image });
   specialtiesReply = () => { throw new Error("Écriture de description inattendue"); };
   specialHoursReply = () => { throw new Error("Écriture d’heures inattendue"); };
@@ -59,14 +60,14 @@ beforeEach(() => {
     if (url.pathname === "/rest/v1/businesses" && options.method === "PATCH") {
       expect(url.searchParams.get("id")).toBe("eq." + listing.id);
       const fields = JSON.parse(String(options.body));
-      if (Object.prototype.hasOwnProperty.call(fields, "special_hours")) return specialHoursReply(fields);
+      if (Object.prototype.hasOwnProperty.call(fields, "special_hours")) return specialHoursReply(fields, url);
       if (Object.prototype.hasOwnProperty.call(fields, "description")) return specialtiesReply(fields);
       return coverReply(fields.image_url);
     }
     expect(options.method).toBe("GET");
     if (url.pathname === "/rest/v1/businesses") {
       expect(url.searchParams.get("owner_user_id")).toBe("eq." + fake.owner.id);
-      if (url.searchParams.get("select") === "logo_url,profile_highlights") return readLogo(url.searchParams.get("id") ?? "");
+      if (url.searchParams.get("select") === "id,logo_url,profile_highlights") return readLogo(url.searchParams.get("id") ?? "");
       return readBusinesses(fake.owner.id);
     }
     return Response.json([]);
@@ -130,12 +131,21 @@ it("ouvre uniquement le formulaire des renseignements depuis la modification du 
 it("enregistre une fermeture datée depuis la Vitrine sans modifier les heures hebdomadaires", async () => {
   const holiday = "2026-12-25";
   const regular = { friday: { closed: false, blocks: [{ open: "09:00", close: "17:00" }] } };
+  const beforeVersion = "2026-12-11T03:01:00Z";
+  let version = beforeVersion;
   let special: Record<string, unknown> | null = null;
-  readBusinesses = () => Response.json([{ ...listing, hours_json: regular, special_hours: special }]);
-  specialHoursReply = fields => {
+  readBusinesses = () => Response.json([{ ...listing, hours_json: regular, special_hours: special, updated_at: version }]);
+  specialHoursReply = (fields, url) => {
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      id: "eq." + listing.id,
+      owner_user_id: "eq." + listing.owner_user_id,
+      updated_at: "eq." + beforeVersion,
+      select: "id,owner_user_id,updated_at,special_hours",
+    });
     expect(fields).toEqual({ special_hours: { [holiday]: { closed: true, blocks: [], note: "" } } });
     special = fields.special_hours as Record<string, unknown>;
-    return Response.json({ id: listing.id });
+    version = "2026-12-11T03:01:01Z";
+    return Response.json({ id: listing.id, owner_user_id: listing.owner_user_id, updated_at: version, special_hours: special });
   };
   const fridayMorning = new Date("2026-12-25T15:00:00Z");
   const followingFriday = new Date("2027-01-01T15:00:00Z");
@@ -253,7 +263,7 @@ it("ouvre le véritable éditeur de logo sur la fiche affichée dans la Vitrine"
   readBusinesses = () => Response.json([{ ...listing, id: "autre-commerce" }, listing]);
   readLogo = id => {
     expect(id).toBe(`eq.${listing.id}`);
-    return Response.json({ logo_url: logoUrl, profile_highlights: [] });
+    return Response.json({ id: listing.id, logo_url: logoUrl, profile_highlights: [] });
   };
   await clickStorefrontLogo();
   expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/highlights$/);
@@ -267,7 +277,7 @@ it("n’ouvre aucun formulaire de logo pour une autre fiche si la fiche ciblée 
   await clickStorefrontLogo();
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Cette fiche n’est plus disponible."));
   expect(host.querySelector('input[type="url"]')).toBeNull();
-  expect(fake.fetch.mock.calls.some(([input]) => new URL(String(input)).searchParams.get("select") === "logo_url,profile_highlights")).toBe(false);
+  expect(fake.fetch.mock.calls.some(([input]) => new URL(String(input)).searchParams.get("select") === "id,logo_url,profile_highlights")).toBe(false);
 });
 
 function storefrontHighlights() {
@@ -286,7 +296,7 @@ it("affiche les points forts enregistrés et ouvre leur éditeur pour la même f
   readBusinesses = () => Response.json([{ ...listing, id: "autre-commerce" }, listing]);
   readLogo = id => {
     expect(id).toBe(`eq.${listing.id}`);
-    return Response.json({ logo_url: logoUrl, profile_highlights: ["eco", "gift"] });
+    return Response.json({ id: listing.id, logo_url: logoUrl, profile_highlights: ["eco", "gift"] });
   };
   await clickButton("Modifier les points forts");
   expect(host.querySelector("output")).toHaveTextContent(/^\/merchant\/highlights$/);

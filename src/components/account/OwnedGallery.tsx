@@ -1,6 +1,7 @@
-import { useRef, useState, type FormEvent } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { loadPublicPlaceSection, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
 
@@ -11,7 +12,13 @@ type Photo = {
   cover: boolean;
 };
 type Page = { photos: Photo[]; next: number | null };
+type CoverAttempt = { photo: string; sessionRefused: boolean };
 const publishedPhotoId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const changedAccount = (error: unknown) => error instanceof QmapsRequestError &&
+  error.status === 409 && error.message === "Session modifiée";
+const refusedSession = (error: unknown) => changedAccount(error) ||
+  (error instanceof QmapsRequestError && error.status === 401);
+const unconfirmedCover = "La couverture choisie n’a pas été confirmée.";
 
 function readGalleryPage(value: unknown, offset: number): Page {
   const invalid = () => new Error("Page de galerie illisible");
@@ -29,40 +36,47 @@ function readGalleryPage(value: unknown, offset: number): Page {
   };
 }
 
-export default function OwnedGallery({
-  place,
-  viewer,
-  readOnly = false,
-  publicCredentials,
-}: {
+type GalleryProps = {
   place: string;
   viewer: string;
   readOnly?: boolean;
   publicCredentials?: BrowserReadCredentials;
-}) {
+};
+
+export default function OwnedGallery(props: GalleryProps) {
+  const { place, viewer, readOnly, publicCredentials } = props;
+  return <ScopedGallery key={JSON.stringify([place, viewer, !!readOnly, publicCredentials])} {...props} />;
+}
+
+function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: GalleryProps) {
+  const cache = useQueryClient();
   const path = "places/" + place + "/photos";
   const preview = readOnly ? publicCredentials : undefined;
   const account = new URLSearchParams({ account: viewer }).toString();
   const photoAction = (id: string, action = "") => "photos/" + encodeURIComponent(id) + action + "?" + account;
+  const queryKey = preview ? ["qmaps-gallery", place, viewer, preview] : ["qmaps-gallery", place, viewer];
+  const [coverAttempt, setCoverAttempt] = useState<CoverAttempt | null>(null);
+  const coverRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => coverRequest.current?.abort(), []);
+  const loadPage = async (offset: number, signal: AbortSignal) => readGalleryPage(preview
+    ? await loadPublicPlaceSection<unknown>(place, "photos", preview, signal, offset)
+    : await ownedApi<unknown>(path + "?offset=" + offset + (readOnly ? "" : "&" + account), "GET", undefined, signal), offset);
   const gallery = useInfiniteQuery({
-    queryKey: preview ? ["qmaps-gallery", place, viewer, preview] : ["qmaps-gallery", place, viewer],
+    queryKey,
     initialPageParam: 0,
-    queryFn: async ({ pageParam, signal }) => readGalleryPage(preview
-      ? await loadPublicPlaceSection<unknown>(place, "photos", preview, signal, pageParam)
-      : await ownedApi<unknown>(
-        path + "?offset=" + pageParam + (readOnly ? "" : "&" + account), "GET", undefined, signal,
-      ), pageParam),
+    queryFn: ({ pageParam, signal }) => loadPage(pageParam, signal),
     retry: false,
+    refetchOnWindowFocus: !coverAttempt,
+    refetchOnReconnect: !coverAttempt,
     getNextPageParam: (last) => last.next ?? undefined,
   });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [needsGalleryRead, setNeedsGalleryRead] = useState(false);
   const [sessionChanged, setSessionChanged] = useState(false);
-  const changedAccount = (error: unknown) => error instanceof QmapsRequestError &&
-    error.status === 409 && error.message === "Session modifiée";
-  const wrongAccount = !readOnly && (sessionChanged || changedAccount(gallery.error));
-  const writeDisabled = busy || needsGalleryRead || wrongAccount;
+  const verifyCoverSession = !!coverAttempt && (coverAttempt.sessionRefused || refusedSession(gallery.error));
+  const wrongAccount = !readOnly && (sessionChanged || changedAccount(gallery.error) || verifyCoverSession);
+  const writeDisabled = busy || needsGalleryRead || wrongAccount || !!coverAttempt;
   const sending = useRef(false);
   const [removal, setRemoval] = useState<string | null>(null);
   async function refreshGallery() {
@@ -89,6 +103,84 @@ export default function OwnedGallery({
       sending.current = false;
       setBusy(false);
     }
+  }
+  async function runCover(task: (signal: AbortSignal) => Promise<void>) {
+    if (readOnly || sending.current) return;
+    const request = new AbortController();
+    coverRequest.current = request;
+    sending.current = true;
+    setBusy(true);
+    setMessage("");
+    try { await task(request.signal); }
+    finally {
+      coverRequest.current = null;
+      sending.current = false;
+      if (!request.signal.aborted) setBusy(false);
+    }
+  }
+  async function readCover(photo: string, signal: AbortSignal) {
+    try {
+      await cache.cancelQueries({ queryKey, exact: true });
+      if (signal.aborted) return;
+      const first = await loadPage(0, signal);
+      if (signal.aborted) return;
+      const covers = first.photos.filter(item => item.cover);
+      if (covers.length > 1 || (covers.length === 1 && covers[0] !== first.photos[0])) throw new Error("Couverture illisible");
+      await cache.cancelQueries({ queryKey, exact: true });
+      if (signal.aborted) return;
+      // The new cover moves to the front, so previously loaded offsets no
+      // longer describe the same pages. Do not reuse or reread them here.
+      cache.setQueryData<InfiniteData<Page, number>>(queryKey, { pages: [first], pageParams: [0] });
+      setCoverAttempt(null);
+      setRemoval(null);
+      const current = covers[0];
+      setMessage(current?.id === photo && current.mine && current.merchant_photo
+        ? "La photo choisie est actuellement en couverture." : unconfirmedCover);
+    } catch (error) {
+      if (signal.aborted) return;
+      const sessionRefused = refusedSession(error);
+      setCoverAttempt({ photo, sessionRefused });
+      if (!sessionRefused) setMessage(unconfirmedCover);
+    }
+  }
+  function chooseCover(photo: string) {
+    if (writeDisabled || sending.current) return;
+    setCoverAttempt({ photo, sessionRefused: false });
+    void runCover(async signal => {
+      try { await ownedApi(photoAction(photo, "/cover"), "PUT", undefined, signal); }
+      catch (error) {
+        if (signal.aborted) return;
+        if (refusedSession(error)) {
+          setCoverAttempt({ photo, sessionRefused: true });
+          return;
+        }
+        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) {
+          setCoverAttempt(null);
+          setMessage(error.message);
+          return;
+        }
+      }
+      if (!signal.aborted) await readCover(photo, signal);
+    });
+  }
+  function retryCover() {
+    if (!coverAttempt) return;
+    void runCover(async signal => {
+      if (verifyCoverSession) {
+        try {
+          const actual = await currentDirectoryAccount(signal);
+          if (signal.aborted) return;
+          if (actual !== viewer) {
+            setMessage("Reconnectez-vous au compte qui gérait cette fiche avant de vérifier la couverture.");
+            return;
+          }
+        } catch {
+          if (!signal.aborted) setMessage("Impossible de vérifier la connexion.");
+          return;
+        }
+      }
+      await readCover(coverAttempt.photo, signal);
+    });
   }
   function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -145,12 +237,15 @@ export default function OwnedGallery({
       ) : !photos.length ? (
         <p>Aucune photo publiée.</p>
       ) : null}
-      {!wrongAccount && (needsGalleryRead || (gallery.isError && !gallery.isFetchNextPageError)) && (
+      {coverAttempt && <Button type="button" variant="outline" disabled={busy || gallery.isFetching} onClick={retryCover}>
+        {verifyCoverSession ? "Vérifier ma connexion" : "Vérifier la couverture"}
+      </Button>}
+      {!coverAttempt && !wrongAccount && (needsGalleryRead || (gallery.isError && !gallery.isFetchNextPageError)) && (
         <Button type="button" variant="outline" disabled={busy || gallery.isFetching}
           onClick={() => void refreshGallery()}>Réessayer la lecture des photos</Button>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        {photos.map((photo) => (
+        {!verifyCoverSession && photos.map((photo) => (
           <figure className="space-y-2 rounded border p-2" key={photo.id}>
             <img
               src={"/api/v1/photos/" + photo.id}
@@ -170,12 +265,7 @@ export default function OwnedGallery({
               <Button
                 disabled={writeDisabled}
                 variant="outline"
-                onClick={() =>
-                  void run(
-                    () => ownedApi(photoAction(photo.id, "/cover"), "PUT"),
-                    "Couverture modifiée",
-                  )
-                }
+                onClick={() => chooseCover(photo.id)}
               >
                 Choisir comme couverture
               </Button>
@@ -224,7 +314,7 @@ export default function OwnedGallery({
           </figure>
         ))}
       </div>
-      {!wrongAccount && gallery.hasNextPage && (
+      {!coverAttempt && !wrongAccount && gallery.hasNextPage && (
         <Button
           variant="outline"
           disabled={busy || gallery.isFetching}

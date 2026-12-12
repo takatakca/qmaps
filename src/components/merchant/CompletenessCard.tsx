@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { Camera, Clock, ListChecks, Languages, CreditCard, Accessibility, Tag, Phone, MapPin, Sparkles, Utensils, ImageIcon, type LucideIcon } from "lucide-react";
+import { Clock, ListChecks, Languages, CreditCard, Accessibility, Tag, Phone, MapPin, Sparkles, Utensils, ImageIcon, type LucideIcon } from "lucide-react";
 import {
   COMPLETENESS_LABELS_FR,
   getBusinessCompleteness,
@@ -35,12 +35,14 @@ const QUICK_ROUTE: Record<string, string> = {
 
 interface Props {
   business: CompletenessBusiness;
-  menuItems?: MenuItem[];
+  menuItems: MenuItem[] | null;
 }
 
-const CompletenessCard = ({ business, menuItems = [] }: Props) => {
+const CompletenessCard = ({ business, menuItems }: Props) => {
   const navigate = useNavigate();
-  const { score, missing } = getBusinessCompleteness(business, menuItems);
+  const menuKnown = menuItems !== null;
+  const { score, missing } = getBusinessCompleteness(business, menuItems ?? []);
+  const actionable = menuKnown ? missing : missing.filter(key => key !== "menu");
 
   return (
     <div className="bg-card border border-border rounded-2xl p-4">
@@ -49,11 +51,12 @@ const CompletenessCard = ({ business, menuItems = [] }: Props) => {
           <div
             className="w-12 h-12 rounded-full"
             style={{
-              background: `conic-gradient(hsl(var(--primary)) ${score * 3.6}deg, hsl(var(--muted)) 0deg)`,
+              background: menuKnown ? `conic-gradient(hsl(var(--primary)) ${score * 3.6}deg, hsl(var(--muted)) 0deg)`
+                : "hsl(var(--muted))",
             }}
           />
           <div className="absolute inset-1 rounded-full bg-card flex items-center justify-center">
-            <span className="text-sm font-bold text-foreground">{score}%</span>
+            <span className="text-sm font-bold text-foreground" aria-hidden={!menuKnown}>{menuKnown ? `${score}%` : "—"}</span>
           </div>
         </div>
         <div className="flex-1">
@@ -61,16 +64,17 @@ const CompletenessCard = ({ business, menuItems = [] }: Props) => {
             <Sparkles size={14} className="text-primary" /> Complétez votre profil
           </p>
           <p className="text-xs text-muted-foreground">
-            Un profil complet attire plus de clients.
+            {menuKnown ? "Un profil complet attire plus de clients." : "Progression non confirmée"}
           </p>
         </div>
       </div>
 
-      {missing.length === 0 ? (
+      {!menuKnown && <p role="status" className="mb-2 text-sm text-muted-foreground">Impossible de vérifier la disponibilité du menu.</p>}
+      {menuKnown && missing.length === 0 ? (
         <p className="text-sm text-success font-medium">Profil 100% complet 🎉</p>
-      ) : (
+      ) : actionable.length > 0 && (
         <ul className="space-y-1.5">
-          {missing.slice(0, 5).map((key) => {
+          {actionable.slice(0, 5).map((key) => {
             const Icon = ICONS[key] ?? Tag;
             return (
               <li key={key}>

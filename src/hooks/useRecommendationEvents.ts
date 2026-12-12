@@ -13,6 +13,7 @@
 import { useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toJson } from "@/lib/json";
+import { hasOptionalConsent } from "@/lib/privacyConsent";
 import type { RecommendationEventType } from "@/lib/recommendations";
 
 const SESSION_STORAGE_KEY = "qmaps:rec:session_id";
@@ -104,7 +105,7 @@ export interface RecommendationEventInput {
  * Fire-and-forget tracker. Never throws.
  */
 export const trackRecommendationEvent = (input: RecommendationEventInput): void => {
-  if (!input?.business_id || !input?.event_type) return;
+  if (!input?.business_id || !input?.event_type || !hasOptionalConsent("analytics")) return;
 
   // Phase 9E — client-side dedupe
   if (input.dedupe !== false) {

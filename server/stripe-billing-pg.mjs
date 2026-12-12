@@ -1,3 +1,5 @@
+import { stripePortalCustomerId } from "../supabase/functions/_shared/stripe-billing-policy.mjs";
+
 // PostgreSQL adapter for the shared Stripe core. This module does not authenticate
 // requests: actor is the identity already verified by the QMAPS session callback.
 export function createPgStripeBillingStore(pool) {
@@ -13,12 +15,23 @@ export function createPgStripeBillingStore(pool) {
     }
     return actor.userId;
   }
+  function readSubscription(actor, businessId) {
+    return scalar("SELECT qmaps_private.billing_read_subscription($1::uuid,$2::uuid) AS value", [actorId(actor), businessId]);
+  }
   return {
     readBusiness(actor, businessId) {
       return scalar("SELECT qmaps_private.billing_read_business($1::uuid,$2::uuid) AS value", [actorId(actor), businessId]);
     },
-    readSubscription(actor, businessId) {
-      return scalar("SELECT qmaps_private.billing_read_subscription($1::uuid,$2::uuid) AS value", [actorId(actor), businessId]);
+    readSubscription,
+    async canOpenStripePortal(actor, businessId) {
+      const userId = actorId(actor);
+      const available = await scalar(`SELECT
+        has_schema_privilege(to_regnamespace('qmaps_private'),'USAGE') IS TRUE AND
+        has_function_privilege(to_regprocedure('qmaps_private.billing_read_subscription(uuid,uuid)'),'EXECUTE') IS TRUE
+        AS value`);
+      if (available !== true) return false;
+      const sub = await readSubscription(actor, businessId);
+      return sub?.user_id === userId && stripePortalCustomerId(sub.provider, sub.provider_customer_id) !== null;
     },
     // No service credential is required. The preceding private reads establish
     // the connection; the reservation itself must succeed before provider POST.

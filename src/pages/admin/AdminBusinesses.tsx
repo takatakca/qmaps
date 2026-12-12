@@ -35,6 +35,19 @@ const matchesClaim = (claim: Claim, row: Pick<Claim, "id" | "business_id" | "use
   row?.id === claim.id && row.business_id === claim.business_id && row.user_id === claim.user_id;
 
 const CLIENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BUSINESS_PAGE_SIZE = 100;
+const BUSINESS_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+type BusinessCursor = Pick<Business, "created_at" | "id">;
+
+function businessCursor(row: Business): BusinessCursor {
+  const { created_at, id } = row;
+  if (typeof id !== "string" || id.length !== 36 || !CLIENT_ID.test(id) ||
+      typeof created_at !== "string" || !BUSINESS_TIMESTAMP.test(created_at) ||
+      created_at.trim() !== created_at || !Number.isFinite(Date.parse(created_at))) {
+    throw new Error("Page suivante non confirmée");
+  }
+  return { created_at, id };
+}
 
 const AdminBusinesses = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -57,7 +70,11 @@ const AdminBusinesses = () => {
   const linkWrites = useRef(new Set<string>());
   const [visibility, setVisibility] = useState<Record<string, "pending" | "unconfirmed">>({});
   const visibilityChecks = useRef(new Set<string>());
-  const [loading, setLoading] = useState(true);
+  const [businessList, setBusinessList] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [businessPages, setBusinessPages] = useState<BusinessCursor[]>([]);
+  const [nextBusinessPage, setNextBusinessPage] = useState<BusinessCursor | null>(null);
+  const businessAfter = useRef<BusinessCursor>();
+  const businessRead = useRef(0);
   const { toast } = useToast();
 
   const loadClaims = useCallback(async () => {
@@ -74,17 +91,42 @@ const AdminBusinesses = () => {
   }, []);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const read = ++businessRead.current;
+    setBusinessList("loading");
+    setNextBusinessPage(null);
     try {
-      const { data } = await supabase.from("businesses").select("id,name,city,is_active,is_claimed,owner_user_id,takatak_client_id,created_at")
-        .order("created_at", { ascending: false }).limit(100);
-      setBusinesses(data || []);
-    } finally {
-      setLoading(false);
+      let query = supabase.from("businesses").select("id,name,city,is_active,is_claimed,owner_user_id,takatak_client_id,created_at")
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(BUSINESS_PAGE_SIZE + 1);
+      if (businessAfter.current) {
+        // Retain the original timestamp precision across rows with tied dates.
+        const { created_at: time, id } = businessAfter.current;
+        query = query.or(`created_at.lt.${time},and(created_at.eq.${time},id.lt.${id})`);
+      }
+      const { data, error } = await query;
+      if (read !== businessRead.current) return;
+      if (error || !Array.isArray(data)) throw new Error("Liste non confirmée");
+      const page = data.slice(0, BUSINESS_PAGE_SIZE);
+      const next = data.length > BUSINESS_PAGE_SIZE ? businessCursor(page[BUSINESS_PAGE_SIZE - 1]) : null;
+      setBusinesses(page);
+      setNextBusinessPage(next);
+      setBusinessList("ready");
+    } catch {
+      if (read === businessRead.current) setBusinessList("unavailable");
     }
   }, []);
 
-  useEffect(() => { void load(); void loadClaims(); }, [load, loadClaims]);
+  useEffect(() => {
+    const readVersion = businessRead;
+    void load();
+    void loadClaims();
+    return () => { readVersion.current++; };
+  }, [load, loadClaims]);
+
+  function openBusinessPage(pages: BusinessCursor[]) {
+    businessAfter.current = pages.at(-1);
+    setBusinessPages(pages);
+    void load();
+  }
 
   const withClaimAction = async (id: string, action: () => Promise<void>) => {
     if (claimAction.current) return;
@@ -277,8 +319,15 @@ const AdminBusinesses = () => {
         </TabsList>
 
         <TabsContent value="businesses" className="space-y-3 mt-4">
-          {loading ? <p className="text-muted-foreground">Chargement...</p> :
-            businesses.length === 0 ? <Card className="p-8 text-center"><p className="text-muted-foreground">Aucune entreprise.</p></Card> :
+          {businessList === "loading" ? <p role="status" className="text-muted-foreground">Chargement des entreprises…</p> :
+            businessList === "unavailable" ? (
+              <Card className="space-y-2 p-4">
+                <p role="alert">Impossible de lire les entreprises.</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => void load()}>Réessayer la lecture des entreprises</Button>
+              </Card>
+            ) : businesses.length === 0 ? <Card className="p-8 text-center"><p className="text-muted-foreground">
+              {businessPages.length ? "Aucune entreprise sur cette page." : "Aucune entreprise."}
+            </p></Card> :
             businesses.map(b => (
               <Card key={b.id} className="p-4 flex items-center justify-between gap-3 flex-wrap">
                 <div className="min-w-0">
@@ -317,6 +366,15 @@ const AdminBusinesses = () => {
               </Card>
             ))
           }
+          {(businessPages.length > 0 || nextBusinessPage !== null) && (
+            <nav aria-label="Pages des entreprises" className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="outline" disabled={!businessPages.length || businessList === "loading"}
+                onClick={() => openBusinessPage(businessPages.slice(0, -1))}>Entreprises plus récentes</Button>
+              <span className="text-sm text-muted-foreground">Page {businessPages.length + 1}</span>
+              <Button type="button" variant="outline" disabled={!nextBusinessPage || businessList !== "ready"}
+                onClick={() => { if (nextBusinessPage) openBusinessPage([...businessPages, nextBusinessPage]); }}>Entreprises plus anciennes</Button>
+            </nav>
+          )}
         </TabsContent>
 
         <TabsContent value="claims" className="space-y-3 mt-4">

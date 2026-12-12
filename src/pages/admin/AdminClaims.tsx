@@ -14,6 +14,7 @@ interface ClaimBusiness {
   id: string;
   name: string;
   city: string | null;
+  is_active: boolean;
   is_claimed: boolean;
   owner_user_id: string | null;
 }
@@ -35,9 +36,9 @@ interface ClaimRequestRow {
   business?: ClaimBusiness | null;
 }
 
-const BUSINESS_FIELDS = "id,name,city,is_claimed,owner_user_id";
+const BUSINESS_FIELDS = "id,name,city,is_active,is_claimed,owner_user_id";
 const confirmedBusiness = (value: ClaimBusiness | null | undefined, id: string): value is ClaimBusiness =>
-  value?.id === id && typeof value.is_claimed === "boolean" &&
+  value?.id === id && typeof value.is_active === "boolean" && typeof value.is_claimed === "boolean" &&
   (value.owner_user_id === null || (typeof value.owner_user_id === "string" && value.owner_user_id.length > 0));
 const claimBusiness = (row: ClaimRequestRow) => confirmedBusiness(row.business, row.business_id) ? row.business : null;
 
@@ -170,11 +171,12 @@ const AdminClaims = () => {
       if (!existingOwner || existingOwner === row.user_id) {
         const update = existingOwner ? { is_claimed: true }
           : { is_claimed: true, owner_user_id: row.user_id };
-        let match = supabase.from("businesses").update(update).eq("id", row.business_id).eq("is_claimed", business.is_claimed);
+        let match = supabase.from("businesses").update(update).eq("id", row.business_id)
+          .eq("is_active", true).eq("is_claimed", business.is_claimed);
         match = existingOwner ? match.eq("owner_user_id", existingOwner) : match.is("owner_user_id", null);
-        const { data, error } = await match.select("id,is_claimed,owner_user_id").maybeSingle();
+        const { data, error } = await match.select("id,is_active,is_claimed,owner_user_id").maybeSingle();
         if (activeRead.current !== scope) return;
-        if (error || data?.id !== row.business_id || data.is_claimed !== true || data.owner_user_id !== row.user_id)
+        if (error || data?.id !== row.business_id || data.is_active !== true || data.is_claimed !== true || data.owner_user_id !== row.user_id)
           throw new Error("Attribution non confirmée");
         transferred = !existingOwner;
       } else {
@@ -245,7 +247,7 @@ const AdminClaims = () => {
     const reviewer = user?.id;
     let business = claimBusiness(row);
     if (!reviewer || decisionInFlight.current || activeRead.current !== scope || row.status !== "pending" ||
-        (decision === "approved" && !business)) return;
+        (decision === "approved" && business?.is_active !== true)) return;
     if (!confirm(decision === "approved" ? "Approuver cette revendication?" : "Rejeter cette revendication?")) return;
 
     decisionInFlight.current = true;
@@ -264,6 +266,11 @@ const AdminClaims = () => {
           return;
         }
         if (activeRead.current !== scope) return;
+        if (!fresh.is_active) {
+          updateBusinessContext(row, fresh);
+          toast({ title: "Fiche inactive", description: "L’approbation est indisponible.", variant: "destructive" });
+          return;
+        }
         if (fresh.owner_user_id !== business.owner_user_id || fresh.is_claimed !== business.is_claimed) {
           updateBusinessContext(row, fresh);
           toast({ title: "La fiche a changé", description: "Vérifiez la fiche et le propriétaire avant de décider.", variant: "destructive" });
@@ -360,9 +367,11 @@ const AdminClaims = () => {
 
               {row.status === "pending" ? (
                 <>
-                  {!business && (
+                  {business?.is_active !== true && (
                     <div className="space-y-2">
-                      <p className="text-sm text-muted-foreground">Fiche non vérifiée. L’approbation est indisponible.</p>
+                      <p className="text-sm text-muted-foreground">
+                        {business ? "Fiche inactive." : "Fiche non vérifiée."} L’approbation est indisponible.
+                      </p>
                       <Button type="button" size="sm" variant="outline" disabled={working === row.id || readingBusiness[row.id]}
                         onClick={() => void recheckBusiness(row)}>
                         {readingBusiness[row.id] ? "Lecture en cours…" : "Relire la fiche"}
@@ -382,7 +391,7 @@ const AdminClaims = () => {
                       {working === row.id ? <Loader2 size={12} className="animate-spin mr-1" /> : <X size={12} className="mr-1" />}
                       Rejeter
                     </Button>
-                    <Button size="sm" onClick={() => void decide(row, "approved")} disabled={working !== null || !business}>
+                    <Button size="sm" onClick={() => void decide(row, "approved")} disabled={working !== null || business?.is_active !== true}>
                       {working === row.id ? <Loader2 size={12} className="animate-spin mr-1" /> : <Check size={12} className="mr-1" />}
                       Approuver
                     </Button>

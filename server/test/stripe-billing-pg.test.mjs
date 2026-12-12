@@ -40,6 +40,31 @@ test("the adapter passes only the verified actor to private reads and rejects ab
   assert.ok(calls.every(call => call.sql.includes("qmaps_private.billing_") && !call.sql.includes("SET ROLE")));
 });
 
+test("portal eligibility uses the exact owner and the shared Stripe account rule", async () => {
+  const userId = "20000000-0000-4000-8000-000000000001";
+  const placeId = "10000000-0000-4000-8000-000000000001";
+  for (const [record, expected] of [
+    [{ user_id: userId, provider: "stripe", provider_customer_id: "cus_synthetic" }, true],
+    [{ user_id: userId, provider: null, provider_customer_id: "cus_legacy" }, true],
+    [{ user_id: userId, provider: "manual", provider_customer_id: "cus_synthetic" }, false],
+    [{ user_id: userId, provider: "stripe", provider_customer_id: null }, false],
+    [{ user_id: placeId, provider: "stripe", provider_customer_id: "cus_synthetic" }, false],
+  ]) {
+    const calls = [];
+    const store = createPgStripeBillingStore({ query: async (sql, values) => {
+      calls.push({ sql, values });
+      return { rowCount: 1, rows: [{ value: calls.length === 1 ? true : record }] };
+    } });
+    assert.equal(await store.canOpenStripePortal({ userId }, placeId), expected);
+    assert.equal(calls.length, 2);
+    assert.match(calls[0].sql, /has_function_privilege/);
+    assert.deepEqual(calls[1].values, [userId, placeId]);
+  }
+  const { store, calls } = fixture(false);
+  assert.equal(await store.canOpenStripePortal({ userId }, placeId), false);
+  assert.equal(calls.length, 1, "No private read without an available gateway function");
+});
+
 test("receipt-only events preserve SQL NULL and the explicit Sandbox lane", async () => {
   const { store, calls } = fixture(false);
   const args = { p_event_id: "evt_synthetic", p_event_type: "invoice.paid",
