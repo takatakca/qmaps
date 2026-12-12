@@ -30,4 +30,22 @@ begin
   end if;
   update public.account_deletion_requests set internal_note='synthetic historical note' where id='e2222222-2222-4222-8222-222222222222';
 end $$;
+-- Exercise the actual application role with a synthetic administrator.
+insert into auth.users(id) values ('e1111111-1111-4111-8111-111111111113');
+insert into public.user_roles(user_id,role) values ('e1111111-1111-4111-8111-111111111113','admin');
+select set_config('request.jwt.claim.sub','e1111111-1111-4111-8111-111111111113',true);
+set local role authenticated;
+do $
+begin
+  if not public.has_role(auth.uid(),'admin') then raise exception 'Synthetic admin not authenticated'; end if;
+  begin
+    update public.account_deletion_requests set status='completed' where id='e2222222-2222-4222-8222-222222222221';
+    raise exception 'Direct completion did not raise check violation';
+  exception when check_violation then null; end;
+  begin
+    perform qmaps_closure_private.attest_erasure('e2222222-2222-4222-8222-222222222221','forged');
+    raise exception 'Direct attestation accepted';
+  exception when insufficient_privilege then null; end;
+end $;
+reset role;
 rollback;
