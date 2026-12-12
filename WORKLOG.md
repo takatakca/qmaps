@@ -1,3 +1,5 @@
+2026-12-12 | Codex | codex/qmaps-owned-edit-barrier | faux échec reproduit avec 3,5 secondes de latence et scénario PostgreSQL jetable corrigé | attendre que le PID du transfert bloque réellement l’édition avant de valider la transaction | confirmer la CI du test sur le commit et le Web servi
+
 2026-12-12 | Codex | codex/qmaps-owner-inactive-categories | 400 reproduit puis passage à 200 sur le même PostgreSQL de recette | préserver ou retirer les associations inactives existantes, contrôler l’activité des nouveaux liens et la version de la fiche | confirmer CI, puis vérifier la migration 053 et le SHA de l’API servie par la voie autorisée
 
 2026-12-12 | Codex | codex/qmaps-qa-release-recheck | bascule simulée reproduite et six scopes contrôlés | revérifier le SHA après les lectures connectées client, commerçant et administrateur | contrôler la CI et attendre les preuves des comptes QA autorisés
