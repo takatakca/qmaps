@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({ from: vi.fn(), update: vi.fn(), filter: vi.fn(),
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from } }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: api.toast }) }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "qa-admin" } }) }));
 
 const business = { id: "qa-listing", name: "Commerce de recette", city: "Laval", is_active: true, is_claimed: true, owner_user_id: "qa-owner", takatak_client_id: null, created_at: "2026-11-28" };
 type Reply = { data: { id: string; is_active: boolean } | null; error: { code: string } | null };
