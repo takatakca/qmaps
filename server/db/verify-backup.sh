@@ -17,21 +17,23 @@ BEGIN
 END
 $check$;
 SQL
-# The migrations registry must come back from the archive verbatim. A backup
-# that loses or reorders qmaps_private.schema_migrations is not usable for the
-# recovery and audit procedure, so a source/restore difference is fatal.
-registry="SELECT filename FROM qmaps_private.schema_migrations ORDER BY filename"
-restored_registry=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$registry")
-source_registry=$(psql -X -At -d qmaps -v ON_ERROR_STOP=1 -c "$registry")
-if [ "$restored_registry" != "$source_registry" ]; then
+# Compare the exact receipts. PostgreSQL returns epoch seconds as a numeric,
+# preserving microseconds without depending on the session time zone or DateStyle.
+receipts='SELECT jsonb_build_array(filename, extract(epoch FROM applied_at))
+  FROM qmaps_private.schema_migrations ORDER BY filename COLLATE "C"'
+restored_receipts=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$receipts")
+source_receipts=$(psql -X -At -d qmaps -v ON_ERROR_STOP=1 -c "$receipts")
+if [ "$restored_receipts" != "$source_receipts" ]; then
   echo 'Registry mismatch between source database and restored archive' >&2
   exit 1
 fi
-printf 'registry_rows %s\n' "$(printf '%s\n' "$restored_registry" | wc -l)"
+printf 'registry_rows %s\n' "$(printf '%s' "$restored_receipts" | awk 'END { print NR }')"
+registry='SELECT filename FROM qmaps_private.schema_migrations ORDER BY filename COLLATE "C"'
+restored_registry=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$registry")
 # Informational only: the shipped upgrade files of this image, compared with
 # what the registry has applied. A pending upgrade is reported, not fatal —
 # applying it is apply-upgrades.sh's job, audited by the operator runbook.
-shipped=$(find /opt/qmaps/server/db/upgrades -maxdepth 1 -name '[0-9][0-9][0-9]-*.sql' -exec basename {} \; | sort)
+shipped=$(find /opt/qmaps/server/db/upgrades -maxdepth 1 -name '[0-9][0-9][0-9]-*.sql' -exec basename {} \; | LC_ALL=C sort)
 if [ "$restored_registry" != "$shipped" ]; then
   echo 'registry_pending_or_unknown:'
   printf '%s\n' "$shipped" > /tmp/qmaps-shipped-$$

@@ -50,8 +50,8 @@ FROM public.qmaps_directory_preferences WHERE business_id=:'preference_place'::u
 \gset
 RESET ROLE;
 
--- The migrations registry must survive a dump/restore verbatim: same rows,
--- same order, no silent loss. Filenames only — applied_at is compared by count.
+-- Compare migration names with the numbered files in the checkout.
+-- The operator restore verifier separately compares the exact receipt timestamps.
 SELECT count(*) AS migration_rows,
   coalesce(md5(string_agg(m.filename, E'\n' ORDER BY m.filename)), '') AS migration_fingerprint
 FROM qmaps_private.schema_migrations m
