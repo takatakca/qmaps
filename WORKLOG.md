@@ -1,3 +1,7 @@
+2026-12-12 | Codex | codex/qmaps-profile-name-revision | conflit entre onglets reproduit et 62 tests ciblés verts | conserver le nom du profil modifié entre-temps et permettre la relecture du dernier état sans perdre le brouillon | confirmer CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-profile-name-revision | faux reçu d’ajout de zone et retrait silencieux reproduits | confirmer les ajouts et retraits de zones et catégories pour la fiche sélectionnée, offrir une relecture GET | confirmer CI et le module Mes services servi
+
 2026-12-12 | Codex | codex/qmaps-owner-category-transfer-receipt | faux reçu vide reproduit dans PostgreSQL jetable et 51 tests ciblés verts | relire la propriété et l’ensemble vide dans la transaction après l’appel de retrait gardé | confirmer CI, vérifier le SHA public de l’API lorsque sa livraison autorisée aboutit
 
 2026-12-12 | Codex | codex/qmaps-moderation-note-receipt | faux reçu 204 reproduit et 113 tests ciblés verts | conserver la note de modération jusqu’au reçu exact, relire le même identifiant et conserver cet identifiant en cas de nouvel envoi volontaire | vérifier la CI et le module Web servi
