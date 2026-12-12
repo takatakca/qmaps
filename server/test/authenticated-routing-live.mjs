@@ -245,7 +245,12 @@ try {
       ], `UPDATE public.businesses SET ${assignments.join(", ")} WHERE id=:'fixture_id'::uuid;`);
     },
   });
-  await verifyOwnedPlaceCategories({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedPlaceCategories({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    setCategoryActive: (categoryId, active) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `category_id=${categoryId}`, "-v", `active=${active}`, "-f", "-",
+    ], `UPDATE public.categories SET is_active=:'active'::boolean WHERE id=:'category_id'::uuid;`),
+  });
   await verifyOwnedPlaceHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   await verifyOwnedPlaceAmenities({
     localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
