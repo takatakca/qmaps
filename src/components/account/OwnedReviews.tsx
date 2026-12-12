@@ -103,6 +103,7 @@ function ScopedReviews({
   const portalReadRefused = (error: unknown) => portalOwner && error instanceof QmapsRequestError &&
     (error.status === 403 || error.status === 404 || reviewSessionRefused(error));
   const paging = owner && scopedEdit && ownerPaging === true;
+  const canReply = owner && scopedEdit && (!portalOwner || paging);
   const exactAuthor = !owner && scopedEdit && ownReviewRead === true;
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors.at(-1);
@@ -220,7 +221,7 @@ function ScopedReviews({
     setNeedsRead(true);
   }
   async function save(action: () => Promise<unknown>, confirmed: (receipt: unknown) => boolean, success: string, reply?: ReplyAttempt) {
-    if (readOnly || sending.current || actionsDisabled) return;
+    if (readOnly || sending.current || actionsDisabled || (reply && !canReply)) return;
     sending.current = true;
     setBusy(true);
     setMessage("");
@@ -298,7 +299,7 @@ function ScopedReviews({
                   Réponse du commerce · {review.owner_reply}
                 </p>
               )}
-              {owner && !readOnly && (
+              {canReply && (
                 <form
                   className="space-y-2"
                   onSubmit={(e) => {

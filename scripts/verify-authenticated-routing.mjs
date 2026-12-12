@@ -60,7 +60,7 @@ const ownerSections = [
     Object.values(row.attributes.single).every(value => typeof value === "string") &&
     Object.values(row.attributes.multi).every(isTextList)],
   ["attributes", ["payment_methods", "languages", "accessibility"], row =>
-    [row.payment_methods, row.languages, row.accessibility].every(isTextList)],
+    [row.payment_methods, row.languages, row.accessibility].every(list => Array.isArray(list) && list.every(isNullableText))],
 ];
 
 function must(condition, message) {

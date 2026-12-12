@@ -56,6 +56,7 @@ const roles = ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"];
 const fixture = {};
 const created = {};
 const suffix = randomBytes(8).toString("hex");
+let inheritedAttributesPlace;
 try {
   for (const role of roles) {
     const handle = "qa-" + role.toLowerCase() + "-" + suffix;
@@ -295,6 +296,7 @@ try {
     ], `UPDATE public.businesses SET payment_methods=ARRAY(SELECT jsonb_array_elements_text(:'payments'::jsonb))
         WHERE id=:'fixture_id'::uuid;`),
   });
+  inheritedAttributesPlace = legacyPlace.id;
   await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
     seedLegacyHistory: () => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
@@ -446,9 +448,9 @@ assert.equal(closed - beforeClient, 2 * origins.size, "Les six sessions du parco
 console.log("Read-only browser QA: two customers, scoped reads, unrelated account contexts refused, and six revoked sessions without fixture writes.");
 
 const beforeOwner = closed;
-await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "owner-editor");
+await verifyAuthenticatedRouting({ ...fixture, QMAPS_QA_PLACE_ID: inheritedAttributesPlace }, readOnlyTransport, log, "owner-editor");
 assert.equal(closed - beforeOwner, origins.size, "Les trois sessions propriétaire doivent être révoquées.");
-console.log("Read-only owner editor QA: nine exact sections and revocation verified on all three browser aliases.");
+console.log("Read-only owner editor QA: nine exact sections, inherited null attributes and revocation verified on all three browser aliases.");
 
 const beforeApproval = closed;
 await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "admin-approval");

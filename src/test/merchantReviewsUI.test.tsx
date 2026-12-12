@@ -217,14 +217,23 @@ describe("merchant portal independent reviews", () => {
     expect(fetcher.mock.calls.some(([url]) => url === scoped("places/" + first + "/reviews"))).toBe(false);
   });
 
-  it("reads the scoped, bounded independent list when the older independent API lacks pagination", async () => {
+  it.each([undefined, null, "true"])("keeps the account-scoped review list read-only for owner paging value %s", async capability => {
     const legacyList = scoped("places/" + first + "/reviews");
-    const fetcher = await open(route(first), (url) => {
-      if (url === scoped("me/places")) return Response.json([{ id: first, name: firstPlace.name, city: firstPlace.city }]);
+    const legacyReply = scoped("places/" + first + "/reviews/" + review + "/reply");
+    const fetcher = await open(route(first), (url, req) => {
+      if (url === scoped("me/places")) return Response.json([{
+        ...firstPlace, owner_review_paging_available: capability,
+      }]);
       if (url === legacyList) return Response.json([row]);
+      if (url === legacyReply && req.method === "PUT") return new Response(null, { status: 204 });
     });
     expect(await findText("Note attribuée sans commentaire.")).toBeInTheDocument();
+    expect(byText("La réponse aux avis est indisponible pour le moment.")).toBeInTheDocument();
     await vi.waitFor(() => expect(fetcher.mock.calls.map(([url]) => url)).toContain(legacyList));
     expect(fetcher.mock.calls.some(([url]) => url.includes("owner-reviews"))).toBe(false);
+    if (byRole("textbox", "Votre réponse")) await submitReply();
+    expect(fetcher.mock.calls.filter(([, req]) => req.method === "PUT").map(([url]) => url)).toEqual([]);
+    expect(byRole("textbox", "Votre réponse")).toBeUndefined();
+    expect(fetcher.mock.calls.some(([url]) => url === scoped("me/publication-terms"))).toBe(false);
   });
 });

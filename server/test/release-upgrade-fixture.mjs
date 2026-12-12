@@ -101,6 +101,22 @@ async function run(request, file, origin) {
       const { data: profile } = await request(`/places/${first}/profile?${account}`, 200, "Owner profile with exact column grants", client);
       requireCheck(profile?.id === first && profile.name === name && profile.description === null,
         "The scoped owner profile must remain available with exact column grants");
+      const sections = {
+        contact: ["phone", "website"],
+        address: ["address", "city", "region", "postal_code", "latitude", "longitude"],
+        categories: ["category_ids", "catalogue"],
+        hours: ["hours_json", "hours"],
+        "special-hours": ["special_hours"],
+        history: ["founding_year", "business_history"],
+        amenities: ["attributes", "expected"],
+        attributes: ["payment_methods", "languages", "accessibility"],
+      };
+      for (const [section, fields] of Object.entries(sections)) {
+        const label = `Owner section ${section} with exact column grants`;
+        const { data: value } = await request(`/places/${first}/${section}?${account}`, 200, label, client);
+        requireCheck(value?.id === first && fields.every(field => Object.hasOwn(value, field)),
+          `${label}: wrong listing or incomplete projection`);
+      }
       return;
     }
     requireCheck(new Set(names.map(role => sessions[role].id)).size === names.length,
@@ -343,7 +359,7 @@ try {
   } finally {
     await file.close();
   }
-  if (phase === "owner-columns") console.log("QMAPS catalogue, capability flags and exact profile verified under the owner column grants.");
+  if (phase === "owner-columns") console.log("QMAPS owner catalogue, capability flags and exact editor reads verified under column grants.");
   else console.log(`QMAPS release ${phase}: exact listings, isolated consultations and dismissals, and claim route verified`);
   if (phase === "candidate") console.log("QMAPS upgraded volume: exact owner profile and isolated nonempty legacy claim history verified.");
   if (phase === "candidate") console.log("QMAPS upgraded volume: guarded owner profile edit and stale revision verified.");
