@@ -43,3 +43,6 @@ Deux séries PostgreSQL et merchant/guest réussies ; CI générale 251 fichiers
 
 ### Reprise 19:18 HNE — ChatGPT, 11 décembre 2026
 CI correctif 48901932226 réussie, HEAD 3cfe062 trois workflows réussis 48903368922, 48903369029, 48903368868. Audit garde serveur Classic à suivre, sans fusion ni déploiement.
+
+### Ouverture garde Classic — ChatGPT, 11 décembre 2026
+Migration additive proposée : attestation privée réservée au rôle postgres, absence Auth vérifiée, transition completed protégée, identité du dossier immuable, historiques conservés. Tests uniquement pile CI jetable. Aucun déploiement.
