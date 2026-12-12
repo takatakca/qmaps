@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-qa-client-context | PostgreSQL jetable vérifié | annoncer les réglages d’attente pour les fiches actives et garder la file privée accessible pour les autres | vérifier la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-qa-client-context | faux succès reproduit et 110 tests ciblés verts | confirmer le refus du contexte différent sur les favoris et préférences de chaque compte de recette | vérifier le parcours client en CI sur l’API isolée
+
+2026-12-12 | Codex | codex/qmaps-qa-client-context | écrasement concurrent reproduit avec le SDK et 108 tests ciblés verts | enregistrer les photos depuis la dernière révision et proposer la relecture de la même fiche | vérifier le module Web servi et la lecture marchande autorisée
+
 2026-12-12 | Codex | codex/qmaps-restore-column-proof | requête 413 reproduite puis corrigée dans PostgreSQL jetable | accepter le corps de révision borné pour garder le site hérité intact lors d’une correction de téléphone | vérifier le SHA et la livraison API autorisée
 
 2026-12-12 | Codex | codex/qmaps-restore-column-proof | faux reçu reproduit sur PostgreSQL jetable | vérifier les droits de lecture même limités à une colonne sur les comptes de la copie restaurée | vérifier le scénario de sauvegarde et restauration en CI

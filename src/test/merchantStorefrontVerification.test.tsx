@@ -24,6 +24,7 @@ const listing = {
   id: "commerce-de-recette", name: "Café de recette", city: "Montréal", address: "12 rue de recette",
   owner_user_id: fake.owner.id, avg_rating: 0, reviews_count: 0, is_active: true, is_open: true,
   photos: [], amenities: [], is_claimed: false, image_url: "https://photos.invalid/couverture-initiale.jpg",
+  updated_at: "2026-12-12T08:00:00.123456+00:00",
 };
 const newCoverPath = "https://test.invalid/storage/v1/object/public/photos/business-covers/";
 const logoUrl = "https://photos.invalid/logo-commerce.png";

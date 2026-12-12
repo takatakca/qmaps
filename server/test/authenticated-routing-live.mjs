@@ -7,6 +7,7 @@ import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
 import { verifyDirectoryPreferencesVisibility } from "./directory-preferences-visibility-live.mjs";
 import { verifyLegacyProfileDescription } from "./legacy-profile-description-live.mjs";
 import { verifyOwnedPlaceContact } from "./owned-place-contact-live.mjs";
+import { verifyOwnedWaitlistCapabilities } from "./owned-waitlist-capabilities-live.mjs";
 import { verifyOwnedPlaceAddress } from "./owned-place-address-live.mjs";
 import { verifyOwnedCategoryTransferReceipt, verifyOwnedPlaceCategories } from "./owned-place-categories-live.mjs";
 import { verifyOwnedPlaceHours } from "./owned-place-hours-live.mjs";
@@ -80,6 +81,16 @@ try {
     const terms = await setup("/v1/me/publication-terms", { method: "PUT", token: merchant.token, body: { version } });
     assert.equal(terms.accepted, true);
   }
+  const waitlistPlace = await setup("/v1/places", {
+    method: "POST", token, status: 201,
+    body: { name: "Fiche de liste d’attente de recette", city: "Montréal", address: "Adresse de recette" },
+  });
+  await verifyOwnedWaitlistCapabilities({ localApi, place: waitlistPlace, owner: created.MERCHANT, guest: created.CLIENT,
+    setActive: active => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", "place=" + waitlistPlace.id, "-v", "active=" + active, "-f", "-",
+    ], "UPDATE public.businesses SET is_active=:'active'::boolean WHERE id=:'place'::uuid;"),
+  });
   const reviewPlace = await setup("/v1/places", {
     method: "POST", token, status: 201,
     body: { name: "Fiche d’avis QMAPS de recette", city: "Montréal", address: "Adresse de recette" },
@@ -431,7 +442,7 @@ function readOnlyTransport(address, options) {
 const beforeClient = closed;
 await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "client");
 assert.equal(closed - beforeClient, 2 * origins.size, "Les six sessions du parcours client doivent être révoquées.");
-console.log("Read-only browser QA: two customers, scoped reads and six revoked sessions without fixture writes.");
+console.log("Read-only browser QA: two customers, scoped reads, unrelated account contexts refused, and six revoked sessions without fixture writes.");
 
 const beforeOwner = closed;
 await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "owner-editor");

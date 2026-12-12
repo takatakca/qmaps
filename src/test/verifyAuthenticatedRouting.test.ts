@@ -26,12 +26,15 @@ const sessionRefusal = () => Response.json({ error: "Session expirée" }, { stat
 type ClientList = "/me/directory-preferences" | "/me/bookmarks";
 function clientRequests(failRead = false, consoleReply: (origin: string) => Response = consoleRefusal,
   clientListReply: (path: ClientList, origin: string) => unknown[] = () => [],
-  revokedReply: (origin: string, handle: string) => Response = sessionRefusal) {
+  revokedReply: (origin: string, handle: string) => Response = sessionRefusal,
+  unexpectedContextReply: (path: ClientList, origin: string) => Response = () =>
+    Response.json({ error: "Session modifiée" }, { status: 409 })) {
   const opened = new Map<string, { origin: string; handle: keyof typeof clientRoles }>();
   const revoked = new Map(opened);
   const closed: string[] = [];
   const reads: string[] = [];
   const revocationChecks: string[] = [];
+  const contextChecks: string[] = [];
   let issued = 0;
   const request = vi.fn(async (url: string, options: RequestInit) => {
     const target = new URL(url);
@@ -79,16 +82,26 @@ function clientRequests(failRead = false, consoleReply: (origin: string) => Resp
     expect(options.body).toBeUndefined();
     const id = clientRoles[current.handle];
     if (path === "/me") return Response.json({ id, handle: current.handle, roles: ["user"] });
-    reads.push(`${target.origin} ${current.handle} ${path}`);
-    if (path === "/console") return consoleReply(target.origin);
+    if (path === "/console") {
+      reads.push(`${target.origin} ${current.handle} ${path}`);
+      return consoleReply(target.origin);
+    }
     if (path === "/me/directory-preferences" || path === "/me/bookmarks") {
+      const account = target.searchParams.get("account");
+      if (account && account !== id) {
+        const peer = Object.values(clientRoles).find(other => other !== id);
+        expect([...target.searchParams]).toEqual([["account", peer]]);
+        contextChecks.push(`${target.origin} ${current.handle} ${path}`);
+        return unexpectedContextReply(path, target.origin);
+      }
+      reads.push(`${target.origin} ${current.handle} ${path}`);
       expect([...target.searchParams]).toEqual([["account", id]]);
       if (failRead) return Response.json({ error: "Lecture interrompue" }, { status: 503 });
       return Response.json(clientListReply(path, target.origin));
     }
     throw new Error("Unexpected read by a customer QA session");
   });
-  return { request, opened, closed, reads, revocationChecks };
+  return { request, opened, closed, reads, revocationChecks, contextChecks };
 }
 
 const ownerQaFixture = () => Object.fromEntries(Object.entries(fixture()).filter(([key]) =>
@@ -257,7 +270,7 @@ describe("QMAPS authenticated release verification", () => {
   });
 
   it("uses only account-scoped reads for two clients and closes all six separate sessions", async () => {
-    const { request, opened, closed, reads, revocationChecks } = clientRequests();
+    const { request, opened, closed, reads, revocationChecks, contextChecks } = clientRequests();
     await verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client");
     const pairs = clientOrigins.flatMap(origin => Object.keys(clientRoles).map(handle => `${origin} ${handle}`));
     expect([...closed].sort()).toEqual([...pairs].sort());
@@ -265,6 +278,8 @@ describe("QMAPS authenticated release verification", () => {
     expect(opened.size).toBe(0);
     expect([...reads].sort()).toEqual(pairs.flatMap(pair =>
       ["/me/directory-preferences", "/me/bookmarks", "/console"].map(path => pair + " " + path)).sort());
+    expect([...contextChecks].sort()).toEqual(pairs.flatMap(pair =>
+      ["/me/directory-preferences", "/me/bookmarks"].map(path => pair + " " + path)).sort());
     expect(request.mock.calls.filter(([, options]) => options.method !== "GET").map(([url, options]) =>
       `${options.method} ${new URL(url).pathname}`).sort()).toEqual([
       ...Array.from({ length: 6 }, () => "POST /api/v1/browser/accounts/login"),
@@ -317,6 +332,28 @@ describe("QMAPS authenticated release verification", () => {
     expect(report).toHaveBeenCalledTimes(2);
     expect(opened.size).toBe(0);
     expect(closed).toHaveLength(6);
+  });
+
+  it.each(["/me/directory-preferences", "/me/bookmarks"] as const)(
+    "does not certify %s when the service accepts the other fixture account context", async brokenPath => {
+      const { request, opened, closed } = clientRequests(false, consoleRefusal, undefined, undefined, (path, origin) =>
+        path === brokenPath && origin === clientOrigins[2]
+          ? Response.json([])
+          : Response.json({ error: "Session modifiée" }, { status: 409 }));
+      await expect(verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client"))
+        .rejects.toThrow(/HTTP 200, attendu 409/);
+      expect(closed).toHaveLength(6);
+      expect(opened.size).toBe(0);
+    },
+  );
+
+  it("rejects a different JSON response to an unexpected client account context", async () => {
+    const { request, opened, closed } = clientRequests(false, consoleRefusal, undefined, undefined, () =>
+      Response.json({ error: "Session modifiée", hint: "test fixture" }, { status: 409 }));
+    await expect(verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client"))
+      .rejects.toThrow("refus du contexte de compte différent");
+    expect(closed).toHaveLength(2);
+    expect(opened.size).toBe(0);
   });
 
   it("still closes every issued customer session on a failed preferences read", async () => {

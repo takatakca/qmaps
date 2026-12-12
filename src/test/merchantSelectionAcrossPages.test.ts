@@ -42,7 +42,8 @@ describe("QMAPS merchant identity-scoped selection across routes", () => {
         expect(code, path).toContain("key={JSON.stringify([user.id, requestedBusinessId])}");
         expect(code, path).toContain("ownerId={user.id} requestedBusinessId={requestedBusinessId}");
         expect(code, path).toContain("intent.ownerId !== user.id");
-        expect(code, path).toContain("data.find(row => row.id === requestedBusinessId) ?? null");
+        expect(code, path).toContain("const exactId = reloadTarget ?? requestedBusinessId");
+        expect(code, path).toContain("data.find(row => row.id === exactId) ?? null");
       }
       if (scopedBilling) expect(code, path).toContain("const ownerId = authLoading ? null : user?.id ?? null");
       if (checkoutReturn) expect(code, path).toContain("const ownerId = user?.id");

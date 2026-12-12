@@ -1303,7 +1303,8 @@ async function route(req, res) {
       (
         await scoped(id, (db) =>
           db.query(
-            `SELECT id,name,city,true AS waitlist_queue_available,true AS waitlist_settings_available,
+            `SELECT id,name,city,true AS waitlist_queue_available,
+                is_active IS TRUE AS waitlist_settings_available,
                 is_active AS owner_review_paging_available, is_active AS owner_post_withdrawal_available,
                 is_active AS owner_post_edit_available,
                 (is_active AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
