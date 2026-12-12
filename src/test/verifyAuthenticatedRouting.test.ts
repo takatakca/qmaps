@@ -21,13 +21,17 @@ const clientRoles = {
 
 const consoleStats = { api: "QMAPS", database: "PostgreSQL / PostGIS", places: 1, accounts: 2, media: 0 };
 const consoleRefusal = () => Response.json({ error: "Accès propriétaire requis" }, { status: 403 });
+const sessionRefusal = () => Response.json({ error: "Session expirée" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 
 type ClientList = "/me/directory-preferences" | "/me/bookmarks";
 function clientRequests(failRead = false, consoleReply: (origin: string) => Response = consoleRefusal,
-  clientListReply: (path: ClientList, origin: string) => unknown[] = () => []) {
+  clientListReply: (path: ClientList, origin: string) => unknown[] = () => [],
+  revokedReply: (origin: string, handle: string) => Response = sessionRefusal) {
   const opened = new Map<string, { origin: string; handle: keyof typeof clientRoles }>();
+  const revoked = new Map(opened);
   const closed: string[] = [];
   const reads: string[] = [];
+  const revocationChecks: string[] = [];
   let issued = 0;
   const request = vi.fn(async (url: string, options: RequestInit) => {
     const target = new URL(url);
@@ -54,6 +58,12 @@ function clientRequests(failRead = false, consoleReply: (origin: string) => Resp
       expect(path).toBe("/me/directory-preferences");
       return Response.json({ error: "Connexion requise" }, { status: 401 });
     }
+    const previous = revoked.get(cookie);
+    if (options.method === "GET" && path === "/me" && previous?.origin === target.origin) {
+      expect(options.body).toBeUndefined();
+      revocationChecks.push(`${target.origin} ${previous.handle}`);
+      return revokedReply(target.origin, previous.handle);
+    }
     const current = opened.get(cookie);
     expect(current?.origin).toBe(target.origin);
     if (!current) throw new Error("Unknown synthetic session");
@@ -61,6 +71,7 @@ function clientRequests(failRead = false, consoleReply: (origin: string) => Resp
       expect(headers.get("origin")).toBe(target.origin);
       expect(options.body).toBeUndefined();
       closed.push(`${target.origin} ${current.handle}`);
+      revoked.set(cookie, current);
       opened.delete(cookie);
       return new Response(null, { status: 204 });
     }
@@ -77,7 +88,7 @@ function clientRequests(failRead = false, consoleReply: (origin: string) => Resp
     }
     throw new Error("Unexpected read by a customer QA session");
   });
-  return { request, opened, closed, reads };
+  return { request, opened, closed, reads, revocationChecks };
 }
 
 const ownerQaFixture = () => Object.fromEntries(Object.entries(fixture()).filter(([key]) =>
@@ -95,7 +106,7 @@ const ownerEditorRows = {
   history: { founding_year: 2000, business_history: privateMarker },
   amenities: {
     attributes: { boolean: { "Has ATM": true }, single: { alcohol: "No" }, multi: { parking: ["Street"] } },
-    expected: { boolean: { "Legacy value": "stored legacy type" }, single: {}, multi: {} },
+    expected: { boolean: { "Legacy value": "stored legacy type" }, single: {}, multi: {}, legacyAmenities: ["Legacy value"] },
   },
   attributes: { payment_methods: ["visa"], languages: ["fr"], accessibility: [] },
 };
@@ -103,6 +114,7 @@ type OwnerSection = keyof typeof ownerEditorRows;
 function ownerEditorRequests(sectionReply: (origin: string, section: OwnerSection, row: object) => Response =
   (_origin, _section, row) => Response.json(row), owned = true) {
   const opened = new Map<string, string>();
+  const revoked = new Map<string, string>();
   const closed: string[] = [];
   const reads: string[] = [];
   let issued = 0;
@@ -129,11 +141,14 @@ function ownerEditorRequests(sectionReply: (origin: string, section: OwnerSectio
       expect(target.search).toBe("");
       return Response.json({ error: "Connexion requise" }, { status: 401 });
     }
+    if (options.method === "GET" && path === "/me" && revoked.get(cookie) === target.origin)
+      return sessionRefusal();
     expect(opened.get(cookie)).toBe(target.origin);
     if (options.method === "POST" && path === "/accounts/logout") {
       expect(headers.get("origin")).toBe(target.origin);
       expect(options.body).toBeUndefined();
       closed.push(target.origin);
+      revoked.set(cookie, target.origin);
       opened.delete(cookie);
       return new Response(null, { status: 204 });
     }
@@ -242,10 +257,11 @@ describe("QMAPS authenticated release verification", () => {
   });
 
   it("uses only account-scoped reads for two clients and closes all six separate sessions", async () => {
-    const { request, opened, closed, reads } = clientRequests();
+    const { request, opened, closed, reads, revocationChecks } = clientRequests();
     await verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client");
     const pairs = clientOrigins.flatMap(origin => Object.keys(clientRoles).map(handle => `${origin} ${handle}`));
     expect([...closed].sort()).toEqual([...pairs].sort());
+    expect([...revocationChecks].sort()).toEqual([...pairs].sort());
     expect(opened.size).toBe(0);
     expect([...reads].sort()).toEqual(pairs.flatMap(pair =>
       ["/me/directory-preferences", "/me/bookmarks", "/console"].map(path => pair + " " + path)).sort());
@@ -254,6 +270,23 @@ describe("QMAPS authenticated release verification", () => {
       ...Array.from({ length: 6 }, () => "POST /api/v1/browser/accounts/login"),
       ...Array.from({ length: 6 }, () => "POST /api/v1/browser/accounts/logout"),
     ]);
+  });
+
+  it.each([
+    ["le cookie encore accepté", () => Response.json({ handle: "fixture-private-session" })],
+    ["un 401 HTML", () => new Response("fixture-private-session", { status: 401, headers: { "Cache-Control": "no-store" } })],
+    ["un 401 JSON étranger", () => Response.json({ error: "fixture-private-session" }, { status: 401, headers: { "Cache-Control": "no-store" } })],
+    ["un 401 anonyme", () => Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": "no-store" } })],
+    ["un 401 sans directive no-store", () => Response.json({ error: "Session expirée" }, { status: 401 })],
+  ] as const)("refuse de certifier la déconnexion avec %s après le 204", async (_case, reply) => {
+    const { request, closed, revocationChecks } = clientRequests(false, consoleRefusal, undefined,
+      (origin, handle) => origin === clientOrigins[1] && handle === "qa-observer" ? reply() : sessionRefusal());
+    const report = vi.fn();
+    const verification = verifyAuthenticatedRouting(clientFixture(), request, report, "client");
+    await expect(verification).rejects.toThrow("Révocation non confirmée pour 1 session(s) de recette.");
+    expect(revocationChecks).toHaveLength(6);
+    expect(closed).toHaveLength(6);
+    expect(report.mock.calls.flat().join(" ")).not.toContain("fixture-private-session");
   });
 
   it("accepts real preference and bookmark row shapes, including a nullable city and empty category list", async () => {
@@ -376,6 +409,7 @@ describe("QMAPS authenticated release verification", () => {
       ...(checkAdminReceipt ? { QMAPS_QA_APPROVED_CLAIM_ID: claimId } : {}) };
     const id = "451b0001-0000-4000-8000-000000000001";
     const cookie = "__Host-qmaps_session=" + "a".repeat(43);
+    const revoked = new Set<string>();
     const report = vi.fn();
     const request = vi.fn(async (url: string, options: RequestInit) => {
       const target = new URL(url);
@@ -389,6 +423,7 @@ describe("QMAPS authenticated release verification", () => {
       }
       if (path === "/accounts/logout" && options.method === "POST") {
         expect(currentCookie).toBe(cookie);
+        revoked.add(target.origin);
         return new Response(null, { status: 204 });
       }
       expect(options.method).toBe("GET");
@@ -434,6 +469,7 @@ describe("QMAPS authenticated release verification", () => {
         return Response.json(target.origin === clientOrigins[0] ?
           [{ id, placeId, placeName: "Fiche de recette", createdAt: "2026-12-02T00:00:00.000Z", approvalAvailable: false }] : []);
       }
+      if (path === "/me" && currentCookie === cookie && revoked.has(target.origin)) return sessionRefusal();
       if (path === "/me" && currentCookie === cookie)
         return Response.json({ id, handle, roles: scope === "admin" ? ["admin"] : ["user"] });
       throw new Error("Unexpected request");

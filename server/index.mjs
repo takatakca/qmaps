@@ -24,7 +24,7 @@ import { ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
-import { parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
+import { editableLegacyAmenities, parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
 import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
 import { canonicalSpecialHours, specialHoursBodyLimit } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
@@ -484,6 +484,7 @@ async function route(req, res) {
             ('public.qmaps_edit_owned_place_profile(uuid,text,text)'),
             ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)'),
             ('public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text)'),
+            ('public.qmaps_set_owned_place_amenities_guarded(uuid,jsonb,text[],jsonb,jsonb,text[])'),
             ('public.qmaps_read_owned_place_subscription(uuid)')
           ) AS required(signature)
           WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
@@ -1678,9 +1679,9 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const projectRow = (row) => ({
       id: row.id,
-      // Display model with legacy fallback; expected is the raw stored projection.
+      // The legacy fallback is visible to the owner and part of the revision.
       attributes: parseAttributes({ attributes: row.attributes, amenities: row.amenities }),
-      expected: rawAmenityProjection(row.attributes),
+      expected: { ...rawAmenityProjection(row.attributes), legacyAmenities: row.amenities },
     });
     if (method === "GET") {
       const result = await scoped(viewer, (db) => db.query(
@@ -1700,10 +1701,16 @@ async function route(req, res) {
     const amenityJson = JSON.stringify({ boolean: sanitized.boolean, single: sanitized.single, multi: sanitized.multi });
     const legacy = toLegacyAmenities(sanitized);
     const expected = rawAmenityProjection(data.expected);
+    // Older clients can still send the structured revision on its own.
+    const expectedLegacy = data.expected?.legacyAmenities;
+    if (expectedLegacy !== undefined && expectedLegacy !== null &&
+        (!Array.isArray(expectedLegacy) || !expectedLegacy.every(value =>
+          value === null || (typeof value === "string" && value.isWellFormed() && !value.includes("\0"))))) invalidAmenities();
     try {
       const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4)",
-        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected)],
+        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
+        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected),
+          expectedLegacy === undefined ? null : JSON.stringify(expectedLegacy), editableLegacyAmenities],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, projectRow(first(result)));

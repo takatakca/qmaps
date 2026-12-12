@@ -23,6 +23,10 @@ const CHOICE_GROUPS = {
   large_party_gratuity: { kind: "single", values: ["Gratuity included", "Tipping optional", "Tip"] },
   tip: { kind: "single", values: ["We suggest gratuity", "Tipping optional"] },
 };
+export const editableLegacyAmenities = [
+  ...BOOLEAN_KEYS,
+  ...Object.entries(CHOICE_GROUPS).flatMap(([key, { values }]) => values.map(value => `${key}::${value}`)),
+];
 const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 export const AMENITY_SUBKEYS = ["boolean", "single", "multi"];
 

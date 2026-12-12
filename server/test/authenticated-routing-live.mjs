@@ -260,6 +260,11 @@ try {
       "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
       "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `attrs=${JSON.stringify(attributes)}`, "-f", "-",
     ], `UPDATE public.businesses SET attributes=:'attrs'::jsonb WHERE id=:'fixture_id'::uuid;`),
+    seedLegacyAmenities: amenities => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `amenities=${JSON.stringify(amenities)}`, "-f", "-",
+    ], `UPDATE public.businesses SET amenities=ARRAY(SELECT jsonb_array_elements_text(:'amenities'::jsonb))
+        WHERE id=:'fixture_id'::uuid;`),
     readAttributes: () => JSON.parse(docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
       "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-f", "-",
@@ -387,6 +392,7 @@ try {
 
 const browserPath = "/api/v1/browser/";
 const origins = new Set(["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"]);
+const awaitingRevocation = new Set();
 let closed = 0;
 async function localTransport(address, options) {
   const url = new URL(address);
@@ -394,12 +400,12 @@ async function localTransport(address, options) {
     "Origine ou chemin de recette inattendu.");
   const path = url.pathname.slice(4);
   const response = await fetch(localApi + path + url.search, { ...options, redirect: "error" });
+  const session = `${url.origin} ${options.headers.Cookie}`;
   if (path === "/v1/browser/accounts/logout" && response.status === 204) {
-    const revoked = await fetch(localApi + "/v1/browser/me", {
-      headers: { Cookie: options.headers.Cookie }, redirect: "error",
-      signal: AbortSignal.timeout(10000),
-    });
-    assert.equal(revoked.status, 401, "La session fermée doit être révoquée.");
+    awaitingRevocation.add(session);
+  }
+  if (path === "/v1/browser/me" && awaitingRevocation.delete(session)) {
+    assert.equal(response.status, 401, "La session fermée doit être révoquée.");
     closed += 1;
   }
   return response;

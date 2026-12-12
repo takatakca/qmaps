@@ -25,16 +25,30 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: (table: str
   expect(table).toBe("businesses");
   return {
     select: () => ({ eq: (key: string, user: string) => ({ order: () => fixtures.read(key, user) }) }),
-    update: (fields: unknown) => ({ eq: (key: string, id: string) => {
-      const receipt = Promise.resolve(fixtures.patch(key, id, fields));
-      return Object.assign(receipt, { select: () => ({ single: () => receipt }) });
-    } }),
+    update: (fields: unknown) => {
+      let id: string;
+      const response = () => fixtures.patch("id", id, fields);
+      const query = {
+        eq: (key: string, value: string) => {
+          if (key === "id") id = value;
+          return query;
+        },
+        is: () => query,
+        select: () => query,
+        abortSignal: () => query,
+        single: response,
+        maybeSingle: response,
+      };
+      return query;
+    },
   };
 } } }));
 
 const first = { id: "store-alpha", city: "Montréal", owner_user_id: "qa-merchant",
+  updated_at: "2026-12-11T04:00:00Z",
   name: "Atelier Alpha", description: "Rénovation", phone: "555-0100", address: "12 rue Alpha", hours: "8h – 16h", price_level: 1 };
 const second = { id: "store-bravo", city: "Laval", owner_user_id: "qa-merchant",
+  updated_at: "2026-12-11T04:00:00Z",
   name: "Boulangerie Bravo", description: "Boulangerie artisanale", phone: "555-0200", address: "47 rue Bravo", hours: "7h – 17h", price_level: 3 };
 let host: HTMLDivElement;
 let root: Root;
@@ -44,7 +58,10 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   fixtures.read.mockReset().mockResolvedValue({ data: [first, second], error: null });
-  fixtures.patch.mockReset().mockResolvedValue({ error: null });
+  fixtures.patch.mockReset().mockImplementation((_column, id, fields) => ({
+    data: { ...[first, second].find(place => place.id === id), ...fields },
+    error: null,
+  }));
   fixtures.toast.mockReset();
 });
 

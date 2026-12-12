@@ -78,6 +78,33 @@ describe("commodités dans Mon commerce", () => {
     expect((api.mock.calls.find(([, m]) => m === "PUT")![2] as { attributes: unknown }).attributes).toEqual(empty);
   });
 
+  it("envoie la version héritée et retire seulement la dernière commodité éditable", async () => {
+    const historic = "Commodité de l’ancien catalogue";
+    const attributes = { ...empty, boolean: { "Has TV": true, [historic]: true } };
+    const expected = { ...empty, legacyAmenities: [historic, "Has TV"] };
+    const savedExpected = { ...empty, legacyAmenities: [historic] };
+    api.mockResolvedValueOnce(loaded(attributes, expected))
+      .mockResolvedValueOnce(loaded({ ...empty, boolean: { [historic]: true } }, savedExpected));
+    await mount();
+    await act(async () => toggle("Has TV"));
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Commodités enregistrées."));
+    expect(api.mock.calls.find(([, method]) => method === "PUT")?.[2]).toEqual({
+      attributes: { ...empty, boolean: { [historic]: true } }, expected,
+    });
+  });
+
+  it("confirme les mêmes cases dans l’ordre de restitution PostgreSQL", async () => {
+    const saved = loaded({ ...empty, boolean: { "Has TV": true, "Wheelchair Accessible": true } });
+    api.mockResolvedValueOnce(loaded()).mockResolvedValue(saved);
+    await mount();
+    await act(async () => toggle("Wheelchair Accessible"));
+    await act(async () => toggle("Has TV"));
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Commodités enregistrées."));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+  });
+
   it("recharge après un conflit de version en conservant la saisie", async () => {
     api.mockResolvedValueOnce(loaded())
       .mockRejectedValueOnce(new QmapsRequestError(409, "La fiche a changé depuis sa lecture"))
