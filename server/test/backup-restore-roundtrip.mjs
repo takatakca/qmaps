@@ -18,6 +18,7 @@ const postgres = ["-h", "/var/run/postgresql", "-U", "postgres"];
 const sql = readFileSync(new URL("./backup-restore-evidence.sql", import.meta.url), "utf8");
 const suffix = randomBytes(6).toString("hex");
 const partial = "/tmp/qmaps-ci-no-posts-" + suffix + ".dump";
+const stale = "/tmp/qmaps-ci-stale-receipt-" + suffix + ".dump";
 
 function execute(command, args, input) {
   try {
@@ -32,11 +33,11 @@ function evidence(database) {
   return JSON.parse(execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], sql));
 }
 
-function restore(copy, name) {
+function restore(copy, name, inspect = evidence) {
   execute("createdb", [...postgres, "--template=template0", name]);
   try {
     execute("pg_restore", [...postgres, "--exit-on-error", "--dbname=" + name, copy]);
-    return evidence(name);
+    return inspect(name);
   } finally {
     execute("dropdb", [...postgres, "--if-exists", name]);
   }
@@ -69,8 +70,25 @@ try {
     "La recette doit détecter une archive SQL valide dont il manque les publications.");
   assert.ok(Object.keys(original).filter(key => key !== "publicPosts" && key !== "postFingerprint")
     .every(key => incomplete[key] === original[key]), "Le témoin négatif ne doit perdre que les publications.");
+
+  // A separate restored copy keeps every migration name and differs by only
+  // one microsecond in its first receipt. The operator checker must reject it.
+  restore(archive, "qmaps_ci_restore_stale_" + suffix, database => {
+    execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", `
+      UPDATE qmaps_private.schema_migrations SET applied_at=applied_at - interval '1 microsecond'
+      WHERE filename=(SELECT min(filename) FROM qmaps_private.schema_migrations)
+    `]);
+    execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
+  });
+  let rejected = false;
+  try {
+    docker(["exec", dbContainer, "sh", "/opt/qmaps/server/db/verify-backup.sh", stale]);
+  } catch (error) {
+    rejected = error.status === 1 && /^Registry mismatch between source database and restored archive$/m.test(error.stderr ?? "");
+  }
+  assert.ok(rejected, "Le vérificateur doit refuser un reçu de migration daté différemment.");
 } finally {
-  execute("rm", ["-f", partial]);
+  execute("rm", ["-f", partial, stale]);
 }
 
-console.log("QMAPS restore drill passed: ownership, public publication, private preferences and role isolation; incomplete archive detected");
+console.log("QMAPS restore drill passed: ownership, public publication, private preferences and role isolation; incomplete or stale archives detected");
