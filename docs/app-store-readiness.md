@@ -1,30 +1,32 @@
 # QMAPS — Native App Store Readiness
 
-_Last reviewed: 2026-12-07_
+_Last reviewed: 2026-12-12_
 
 The store candidates are the native Android and iOS applications. Android uses Kotlin, iOS uses SwiftUI, and both use the independent QMAPS API. The browser's Add to Home Screen flow is separate and does not count as a store build. The former Lovable/Bubblewrap instructions applied to the retired web-wrapper route.
 
 ## Native QA files
 
-The latest native run observed on 7 December at 18:58 UTC is [run #62](https://github.com/takatakca/qmaps/actions/runs/47655387613), on commit `f0ccc86698b19fd2c3ff80b899ca141cb05ce2e3`. Its mobile source tree and native workflow are unchanged in main `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`. The application version is **1.0.0, build 4**; 62 is the workflow run number.
+[Native run #66](https://github.com/takatakca/qmaps/actions/runs/48151432952) ran on 8 December from `d93e478a5ef674834ca3ffd758c64b41a214e201`. Its `mobile/` tree and `qmaps-native.yml` match main `60bd281274cde2d08bee9bf2b4596764bddc9fdf`. The application version is **1.0.0, build 4**.
 
-The [Android job](https://github.com/takatakca/qmaps/actions/runs/47655387613/job/146100515002) built the test APK and unsigned release bundle, passed certificate-verifier checks and installed/launched the app with emulator UI checks. Production signing then failed at 13:33:17 UTC on 6 December because the existing QMAPS owner upload key is not configured. The signed-package upload was skipped. The [iOS job](https://github.com/takatakca/qmaps/actions/runs/47655387613/job/146100515181) passed its model checks, simulator and unsigned iPhone builds, and simulator install/launch. That run did **not** produce an xcarchive or a signed IPA.
+The [Android job](https://github.com/takatakca/qmaps/actions/runs/48151432952/job/147779299223) built the debug APK and unsigned bundle, passed the certificate-verifier checks and installed and started the app on an emulator. The production signing step failed and skipped the signed-package upload. The [iOS job](https://github.com/takatakca/qmaps/actions/runs/48151432952/job/147779298325) passed the credential-free preflight, compiled the simulator app, produced the unsigned iPhone archive and installed and launched the app on the simulator.
 
-| Artifact from run #62 | Size | What it proves |
+| Artifact from run #66 | Size | Verified result |
 |---|---:|---|
-| [QMAPS-Android-test-APK](https://github.com/takatakca/qmaps/actions/runs/47655387613/artifacts/15990133063) | 953,761 bytes | Debug APK built; the job installed and exercised it on an emulator |
-| [QMAPS-Android-release-bundle-unsigned](https://github.com/takatakca/qmaps/actions/runs/47655387613/artifacts/15990118059) | 724,513 bytes | Release configuration compiled; bundle remains unsigned |
-| [QMAPS-Android-capture](https://github.com/takatakca/qmaps/actions/runs/47655387613/artifacts/15989583682) | 154,904 bytes | Native emulator captures produced by this run |
-| [QMAPS-iOS-builds](https://github.com/takatakca/qmaps/actions/runs/47655387613/artifacts/15990156904) | 1,580,016 bytes | Simulator app and unsigned device app built; simulator launched |
+| [QMAPS-Android-test-APK](https://github.com/takatakca/qmaps/actions/runs/48151432952/artifacts/16211655644) | 953,761 bytes | Debug APK built and launched on an emulator |
+| [QMAPS-Android-release-bundle-unsigned](https://github.com/takatakca/qmaps/actions/runs/48151432952/artifacts/16211775433) | 724,513 bytes | Release bundle built before signing |
+| [QMAPS-Android-capture](https://github.com/takatakca/qmaps/actions/runs/48151432952/artifacts/16211162189) | 157,885 bytes | Native emulator captures |
+| [QMAPS-iOS-builds](https://github.com/takatakca/qmaps/actions/runs/48151432952/artifacts/16211542448) | 1,480,042 bytes | Simulator app and unsigned device build |
+| [QMAPS-iOS-unsigned-archive](https://github.com/takatakca/qmaps/actions/runs/48151432952/artifacts/16211412611) | 1,350,583 bytes | Unsigned iPhone archive with a CI receipt |
 
-At that observation all four artifacts were available, with expiration **2027-03-06T13:30:38Z**. GitHub reports the following SHA256 digests for its artifact archives, not for the individual files inside:
+The five archives expire on **2027-03-08T20:14:25Z**. GitHub reports these SHA256 digests for the artifact archives.
 
-- Android test APK artifact: `37ae4065c8e345564339fde652d941c03f926f0ed739fbc99930dc3275ac9d68`.
-- Android unsigned bundle artifact: `a1b4a893080f7de03470619087b78bf90ec0a62b56ccc012a64d0726d53c8abf`.
-- Android capture artifact: `1d10d30aaacdf02a77cdcf4b2b800fd097abd2c1d17e52c5c6be372536d9f9aa`.
-- iOS builds artifact: `bc0d693017676842ec2276e7e853a857ed85e21077fd8e9c9a49ed532830710c`.
+- Android test APK artifact: `e8bdfb414dd66be132c44a089eb12d4bed195decf06d53917079460dc692a48b`.
+- Android unsigned bundle artifact: `a32d294db00d769058a89a50c3a7b787cbe809bad8ad66b4cb2b824ca4c4c185`.
+- Android capture artifact: `f725b8ad4a19ca3cef69c0c98e8f42bfa083427c3db437dc668b7cfa03690ed7`.
+- iOS builds artifact: `0c7ec99f1c5fd36736e5f3d4b36acc1d877d4734cfc22b6b9e30e3090cac6e62`.
+- iOS unsigned archive artifact: `921a27f63cd05ae5b3a5bc948709449b49591598b09085aa5688739fa4717ad8`.
 
-No owner-signed Android AAB/APK exists in this run. No physical-device installation, TestFlight result, store submission or approval follows from these artifacts. The older [RC3](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.3) and [RC4](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.4) releases remain historical; RC3's signed build 3 is not a current-source distribution candidate.
+Signed distribution packages, physical-device validation, TestFlight and store submission still require separate evidence. Historical files remain available under [RC3](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.3) and [RC4](https://github.com/takatakca/qmaps/releases/tag/mobile-1.0.0-rc.4).
 
 The [5 December store note](https://github.com/takatakca/qmaps/issues/17#issuecomment-7441992839) recorded Play production as inactive and Amazon submission 45154611 still using a test APK. The earlier [Play internal-test receipt](https://github.com/takatakca/qmaps/issues/17#issuecomment-7183197808) is limited to internal testers. Store consoles were not rechecked on 7 December, so these observations do not establish their current state.
 
@@ -47,7 +49,7 @@ The production workflow expects four GitHub Actions secrets: `QMAPS_UPLOAD_STORE
 
 The native workflow now requests an unsigned Release **archive**, retaining the existing simulator and unsigned-device ZIPs. The new `QMAPS-iOS-unsigned-archive` artifact contains an xcarchive ZIP plus a JSON receipt. Its checker compares the archive app with the checked-out project's bundle/version/build, requires a device arm64 iOS executable using Apple tools, and asks `codesign` to confirm that it is unsigned. The receipt records the checked-out source SHA, Xcode version and ZIP SHA256, with distribution, physical-device and submission flags false.
 
-The existing pull-request trigger already covers `mobile/**`; it remains unchanged. A PR runs the credential-free preflight tests and the real archive checker on macOS. Neither that CI nor an unsigned archive validates the signed export path. The first run of this change remains pending until its exact CI receipt is recorded.
+The existing pull-request trigger already covers `mobile/**`; it remains unchanged. A PR runs the credential-free preflight tests and the real archive checker on macOS. Neither that CI nor an unsigned archive validates the signed export path. Run #66 completed these checks and published the unsigned archive linked above.
 
 The separate [manual export workflow](../.github/workflows/qmaps-ios-export.yml) only accepts a dispatch from main whose full requested SHA equals the workflow's main SHA. It builds that exact checkout. It does not run on pull requests or pushes, and it has **not been dispatched as part of this preparation**.
 
