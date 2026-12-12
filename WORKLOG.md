@@ -1,3 +1,11 @@
+2026-12-12 | Codex | codex/qmaps-api-receipt-gate | PostgreSQL jetable et rollback vérifiés | confirmer l’attribution actuelle d’une revendication approuvée seulement pour un compte QMAPS actif et garder la décision historique | vérifier la CI de la migration 055 et la livraison autorisée de l’API
+
+2026-12-12 | Codex | codex/qmaps-api-receipt-gate | faux succès du contrôle reproduit et 104 tests ciblés verts | vérifier le refus anonyme de la route de reçu entre deux lectures exactes du SHA de l’API | utiliser le mode claim-receipt lors de la livraison autorisée
+
+2026-12-12 | Codex | codex/qmaps-api-receipt-gate | lecture Classic différée reproduite et 77 tests ciblés verts | isoler Mon activité par compte, annuler les anciennes lectures et permettre de relire les avis | vérifier le module Web servi et reprendre la lecture connectée autorisée
+
+2026-12-12 | Codex | codex/qmaps-api-receipt-gate | réponse discordante reproduite et corrigée dans Chromium en boucle locale | comparer l’identifiant du reçu à la session de l’adresse Checkout avant le transfert | vérifier le Web servi puis Checkout et webhook dans la préproduction Sandbox autorisée
+
 2026-12-12 | Codex | codex/qmaps-public-refusal-proof | PostgreSQL jetable et reprise Web vérifiés | conserver le motif exact du refus de revendication lors du rejeu lié au même compte et à la même demande | confirmer la CI et le SHA de l’API livrée par la voie autorisée
 
 2026-12-12 | Codex | codex/qmaps-public-refusal-proof | défaut reproduit avec le SDK Classic et test vert | paginer les projets par date et identifiant, reprendre la lecture de la même page et isoler les comptes | vérifier le module Web servi puis la lecture du compte administrateur autorisé
