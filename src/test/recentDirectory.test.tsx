@@ -318,7 +318,7 @@ describe("historique réel des consultations", () => {
     expect(host).not.toHaveTextContent("Ne doit pas apparaître");
   });
 
-  it("does not present a late empty history as the replacement account’s history", async () => {
+  it.each(["dismissed", "expired"] as const)("does not present a late %s response as the replacement account’s history", async response => {
     let viewer = accountA;
     let finish!: (response: Response) => void;
     const pending = new Promise<Response>(resolve => { finish = resolve; });
@@ -333,14 +333,30 @@ describe("historique réel des consultations", () => {
     expect(request).toHaveBeenCalledWith(preferencePath + "?account=" + accountA, expect.objectContaining({ method: "GET" }));
 
     viewer = accountB;
-    await act(async () => finish(Response.json([{ ...row(1), dismissed: true }])));
+    await act(async () => finish(response === "expired" ? guestResponse() : Response.json([{ ...row(1), dismissed: true }])));
     await waitForText("Impossible de charger vos consultations");
     expect(host).not.toHaveTextContent("Aucune consultation à afficher pour ce compte.");
+    expect(host.querySelector("form")).toBeNull();
     await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer")!.click());
     await waitForText("Consultation du second compte");
     expect(request.mock.calls.filter(([path]) => path.startsWith(preferencePath + "?")).map(([path]) => path)).toEqual([
       preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountB,
     ]);
+  });
+
+  it("offers sign-in when a history refusal is followed by a confirmed signed-out session", async () => {
+    let active = true;
+    mockFetch(path => {
+      if (path === prefix + "me") return active ? userResponse(accountA) : guestResponse();
+      if (path === preferencePath + "?account=" + accountA) {
+        active = false;
+        return guestResponse();
+      }
+      throw new Error("Unexpected request");
+    });
+    await open();
+    await waitForText("Connexion par identifiant");
+    expect(host).toHaveTextContent("Connectez-vous pour retrouver les fiches");
   });
 
   it("bounds the number of public lookups and does not load summaries of demo listings", async () => {

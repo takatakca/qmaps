@@ -86,8 +86,8 @@ describe("attributs dans Mon commerce", () => {
     });
   });
 
-  it("exige un reçu qui conserve aussi l’ancienne valeur", async () => {
-    const initial = base({ payment_methods: ["Espèces", "Mode historique"] });
+  it.each(["Mode historique", null])("exige un reçu qui conserve la valeur héritée %s", async legacy => {
+    const initial = base({ payment_methods: ["Espèces", legacy] });
     const incomplete = base({ payment_methods: ["Espèces", "Interac"] });
     api.mockResolvedValueOnce(initial).mockResolvedValueOnce(incomplete).mockResolvedValueOnce(incomplete);
     await mount();
@@ -95,6 +95,21 @@ describe("attributs dans Mon commerce", () => {
     await save();
     await vi.waitFor(() => expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]));
     expect(host).not.toHaveTextContent("Attributs enregistrés.");
+  });
+
+  it("permet de modifier une langue en conservant l’élément vide hérité dans le reçu", async () => {
+    const initial = base({ payment_methods: ["Espèces", null] });
+    const saved = base({ payment_methods: ["Espèces", null], languages: ["Français"] });
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
+    await mount();
+    await act(async () => { chip("Français"); });
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Attributs enregistrés."));
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      payment_methods: ["Espèces"], languages: ["Français"], accessibility: [],
+      expected: { payment_methods: initial.payment_methods, languages: [], accessibility: [] },
+    });
+    expect(api).toHaveBeenCalledTimes(2);
   });
 
   it("peut tout décocher et envoie des listes vides", async () => {

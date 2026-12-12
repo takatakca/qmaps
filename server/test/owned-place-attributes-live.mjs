@@ -92,5 +92,20 @@ export async function verifyOwnedPlaceAttributes({ localApi, place, owner, obser
   seedLegacyPayment("Ancienne carte");
   await save(requested, expectedFrom(saved), 409);
   assert.deepEqual((await read()).payment_methods, ["Espèces", "Ancienne carte"]);
+
+  seedLegacyPayment(null);
+  const inherited = await read();
+  assert.deepEqual(inherited.payment_methods, ["Espèces", null]);
+  const languageChange = { payment_methods: ["Espèces"], languages: ["Français"], accessibility: [] };
+  const receipt = await save(languageChange, expectedFrom(inherited));
+  assert.deepEqual(receipt, { id: place.id, ...languageChange, payment_methods: inherited.payment_methods });
+  assert.deepEqual(await read(), receipt);
+  const editedDetail = await request(`/v1/browser/directory/${place.id}`);
+  assert.deepEqual(editedDetail.payment_methods, receipt.payment_methods);
+  assert.deepEqual(editedDetail.languages, receipt.languages);
+  await save(languageChange, languageChange, 409);
+  await save({ ...languageChange, languages: ["Français", null] }, expectedFrom(receipt), 400);
+  assert.deepEqual(await read(), receipt);
+  console.log("Owner attributes preserve inherited null entries in the exact revision and receipt without accepting new null selections.");
   console.log("Owner attributes section: closed-list sanitisation, legacy preservation, set-version guard and public projection verified.");
 }

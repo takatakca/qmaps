@@ -17,12 +17,17 @@ const GROUPS: { key: AttrKey; title: string; options: string[] }[] = [
   { key: "accessibility", title: "Accessibilité", options: ACCESSIBILITY },
 ];
 type AttrKey = "payment_methods" | "languages" | "accessibility";
-type OwnedAttributes = { id: string; payment_methods: string[]; languages: string[]; accessibility: string[] };
-const selectedOptions = (input: string[], allowed: string[]): string[] => {
+type AttributeList = (string | null)[];
+type OwnedAttributes = { id: string } & Record<AttrKey, AttributeList>;
+const selectedOptions = (input: AttributeList, allowed: string[]): string[] => {
   const chosen = new Set(input);
   return allowed.filter(o => chosen.has(o));
 };
-const canonical = (a: OwnedAttributes) => JSON.stringify(GROUPS.map(g => [...new Set(a[g.key])].sort()));
+const canonical = (a: OwnedAttributes) => JSON.stringify(GROUPS.map(({ key }) => {
+  const values = new Set(a[key]);
+  const hasNull = values.delete(null);
+  return [[...values].sort(), hasNull];
+}));
 const uncertainReceipt = "Les attributs n’ont pas été entièrement confirmés. Votre saisie est conservée.";
 const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
   && error.message === "La fiche a changé depuis sa lecture";
@@ -34,7 +39,7 @@ function verifiedAttributes(value: unknown, place: string): OwnedAttributes | nu
   const out = { id: place } as OwnedAttributes;
   for (const g of GROUPS) {
     const list = (value as Record<string, unknown>)[g.key];
-    if (!Array.isArray(list) || list.some(item => typeof item !== "string")) return null;
+    if (!Array.isArray(list) || list.some(item => item !== null && typeof item !== "string")) return null;
     out[g.key] = list;
   }
   return out;
