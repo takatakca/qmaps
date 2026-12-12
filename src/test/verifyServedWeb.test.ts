@@ -73,6 +73,30 @@ describe("public Web revision receipt", () => {
     expect(failed[0]).toMatchObject({ url: sites[0] + owned });
   });
 
+  it("rejects a different main entry on the other public origin despite matching manifests", async () => {
+    const alternate = "/assets/index-Older123.js";
+    const request = serve((origin, path) => {
+      if (origin !== sites[1]) return;
+      if (path === "/" || path === "/compte") return response(html.replace(entry, alternate), "text/html");
+      if (path === alternate) return response(js, "application/javascript");
+    });
+    expect((await check(request)).filter(row => row.error)).toEqual([
+      { url: sites[1] + alternate, error: expect.stringContaining("différents") },
+    ]);
+  });
+
+  it.each([entry, owned])("rejects different JavaScript bytes at the same asset path %s", async asset => {
+    const request = serve((origin, path) => {
+      if (origin === sites[1] && path === asset) {
+        const body = asset === entry ? js : "export default function Workspace() {}";
+        return response(body + "\n// prior compiled release", "application/javascript");
+      }
+    });
+    expect((await check(request)).filter(row => row.error)).toEqual([
+      { url: sites[1] + asset, error: expect.stringContaining("différents") },
+    ]);
+  });
+
   it("rejects changing manifests even when all HTML and assets were healthy", async () => {
     const request = serve((origin, path, count) =>
       origin === sites[1] && path === manifest && count === 2 ? Response.json({ sha: prior }) : undefined);

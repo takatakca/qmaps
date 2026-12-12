@@ -69,7 +69,7 @@ Le site web et l’API PostgreSQL sont deux ressources distinctes. Utiliser l’
    ```
 
    Remplacer la variable par le SHA complet approuvé pour l’API ou la renseigner dans le shell. Ce n’est pas un secret. Le contrôle relit le SHA API des quatre points d’accès avant et après ses requêtes GET. Entre les deux, il exige aussi la santé PostgreSQL JSON de l’API directe et le refus `401` JSON privé sans cache sur la route de reçu de revendication. Un `503` de `api.qmaps.ca/v1/health` ou un `404` sur le reçu bloque la preuve. L’API de revendication considère aussi le schéma indisponible si ses fonctions de gestion ou de reçu ne sont pas prêtes. Si une lecture manque ou change, la preuve échoue même si les routes ont répondu comme prévu. Un `404` sur la pagination ne confirme pas un annuaire vide et bloque sa bascule.
-3. **Vérifier le web séparément.** Le contrôle public sur `qmaps.ca` et `www.qmaps.ca` relit le manifeste avant et après l’accueil, `/compte` et leurs fichiers JavaScript. Un manifeste au bon SHA ne suffit pas si une ressource répond 404, sert du HTML ou change de version pendant la lecture.
+3. **Vérifier le web séparément.** Le contrôle public sur `qmaps.ca` et `www.qmaps.ca` relit le manifeste avant et après l’accueil, `/compte` et leurs fichiers JavaScript. Il compare aussi les chemins et les octets des deux modules sur les deux domaines. Une réponse `404`, un fichier JavaScript servi en HTML, un écart entre les domaines ou un changement de SHA pendant la lecture fait échouer la preuve.
 
    ```sh
    node scripts/verify-live-routing.mjs --web-sha "$QMAPS_APPROVED_WEB_SHA"

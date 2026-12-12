@@ -253,7 +253,12 @@ try {
       "-v", "ON_ERROR_STOP=1", "-v", `category_id=${categoryId}`, "-v", `active=${active}`, "-f", "-",
     ], `UPDATE public.categories SET is_active=:'active'::boolean WHERE id=:'category_id'::uuid;`),
   });
-  await verifyOwnedPlaceHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedPlaceHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", ...Object.entries(variables).flatMap(([key, value]) => ["-v", key + "=" + value]), "-f", "-",
+    ], sql),
+  });
   await verifyOwnedPlaceAmenities({
     localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
     seedAttributes: (attributes) => docker([

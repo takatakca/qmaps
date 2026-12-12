@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedPlaceHours from "@/components/account/OwnedPlaceHours";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { summarizeWeeklyHours, type WeeklyHours } from "@/lib/businessHours";
 
 vi.mock("@/lib/ownedApi", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/ownedApi")>(),
@@ -20,7 +21,8 @@ const week = {
   monday: day("09:00", "17:00"), tuesday: day("09:00", "17:00"), wednesday: day("09:00", "17:00"),
   thursday: day("09:00", "17:00"), friday: day("09:00", "17:00"), saturday: closed, sunday: closed,
 };
-const loaded = (hours_json: unknown, hours: string | null = "x") => ({ id: place, hours_json, hours });
+const loaded = (hours_json: WeeklyHours | null, hours: string | null = summarizeWeeklyHours(hours_json)) =>
+  ({ id: place, hours_json, hours });
 
 let host: HTMLDivElement;
 let root: Root;
@@ -56,8 +58,8 @@ function save() { return act(async () => saveBtn().dispatchEvent(new MouseEvent(
 
 describe("heures dans Mon commerce", () => {
   it("envoie la semaine éditée avec la version attendue brute", async () => {
-    const saved = { ...loaded(week, "résumé"), hours_json: { ...week, monday: day("10:00", "18:00") } };
-    api.mockResolvedValueOnce(loaded(week, "résumé")).mockResolvedValueOnce(saved);
+    const saved = loaded({ ...week, monday: day("10:00", "18:00") });
+    api.mockResolvedValueOnce(loaded(week)).mockResolvedValueOnce(saved);
     await mount();
     await act(async () => setTime("#h-monday-0-o", "10:00"));
     await act(async () => setTime("#h-monday-0-c", "18:00"));
@@ -74,6 +76,57 @@ describe("heures dans Mon commerce", () => {
     api.mockResolvedValueOnce(loaded(week));
     await mount();
     expect(saveBtn()).toBeDisabled();
+  });
+
+  it("permet de corriger seulement le résumé public d’une semaine enregistrée", async () => {
+    const repaired = loaded(week);
+    api.mockResolvedValueOnce(loaded(week, "Ancien résumé")).mockResolvedValueOnce(repaired);
+    await mount();
+    expect(saveBtn()).toBeEnabled();
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Heures enregistrées."));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+    expect(api.mock.calls[1][2]).toMatchObject({ hours_json: week, expected: week });
+    expect(saveBtn()).toBeDisabled();
+  });
+
+  it("ne permet pas de publier la semaine de saisie par défaut sans modification", async () => {
+    api.mockResolvedValueOnce(loaded(null, "Ancien résumé sans semaine"));
+    await mount();
+    expect(saveBtn()).toBeDisabled();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET"]);
+  });
+
+  it.each([
+    { ...week, note: null },
+    { ...week, monday: { ...week.monday, blocks: [{ ...week.monday.blocks[0], note: null }] } },
+  ])("n’active pas la correction automatique d’une semaine avec une note hors du jour (%#)", async legacy => {
+    api.mockResolvedValueOnce(loaded(legacy, "Ancien résumé"));
+    await mount();
+    expect(saveBtn()).toBeDisabled();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET"]);
+  });
+
+  it("ne confirme pas une correction lorsque le résumé demeure périmé après la relecture", async () => {
+    const outdated = loaded(week, "Ancien résumé");
+    api.mockResolvedValueOnce(outdated).mockResolvedValueOnce(outdated).mockResolvedValueOnce(outdated);
+    await mount();
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Les heures n’ont pas été entièrement confirmées."));
+    expect(host).not.toHaveTextContent("Heures enregistrées.");
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+  });
+
+  it("relit le résumé public si seul le calendrier correspond au reçu", async () => {
+    const edited = { ...week, monday: day("08:00", "17:00") };
+    api.mockResolvedValueOnce(loaded(week))
+      .mockResolvedValueOnce(loaded(edited, summarizeWeeklyHours(week)))
+      .mockResolvedValueOnce(loaded(edited));
+    await mount();
+    await act(async () => setTime("#h-monday-0-o", "08:00"));
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Heures enregistrées."));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
   });
 
   it("bloque une plage dont les deux heures sont identiques", async () => {
