@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
-import { useAdminReviewModeration, type FlaggedReview, type ReviewDecisionAction, type ReviewDecisionIssue, type ReviewDecisionState } from "@/hooks/useAdminReviewModeration";
+import {
+  useAdminReviewModeration,
+  type DecisionAudit,
+  type FlaggedReview,
+  type ReviewDecisionAction,
+  type ReviewDecisionIssue,
+  type ReviewDecisionState,
+} from "@/hooks/useAdminReviewModeration";
 import { useAuth } from "@/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -65,6 +72,7 @@ function AdminReviewDecisionPage() {
   const [audit, setAudit] = useState<Record<string, AuditRow[]>>({});
   const [auditRevision, setAuditRevision] = useState(0);
   const [noteStates, setNoteStates] = useState<Record<string, "saving" | "saved" | "error">>({});
+  const [noteReceipts, setNoteReceipts] = useState<Record<string, DecisionAudit>>({});
   const noteSaves = useRef(new Set<string>());
   const [recalculationStates, setRecalculationStates] = useState<
     Record<string, "pending" | "calculated" | "unconfirmed" | "audit-unconfirmed">
@@ -114,13 +122,23 @@ function AdminReviewDecisionPage() {
     return () => { cancelled = true; };
   }, [auditReviewIds, auditRevision]);
 
-  const saveNote = async (reviewId: string) => {
+  const saveNote = async (reviewId: string, readOnly = false) => {
     const draft = notes[reviewId]?.trim();
+    const pending = noteReceipts[reviewId];
     if (!draft || noteSaves.current.has(reviewId)) return;
+    if (readOnly && !pending) return;
     noteSaves.current.add(reviewId);
     setNoteStates(current => ({ ...current, [reviewId]: "saving" }));
     try {
-      await addNote(reviewId, draft);
+      let unconfirmed = pending;
+      if (!readOnly) unconfirmed = (await addNote(reviewId, draft, pending)) ?? undefined;
+      else if (pending && await verifyDecisionAudit(pending)) unconfirmed = undefined;
+      if (unconfirmed) {
+        setNoteReceipts(current => ({ ...current, [reviewId]: unconfirmed }));
+        setNoteStates(current => ({ ...current, [reviewId]: "error" }));
+        return;
+      }
+      setNoteReceipts(({ [reviewId]: _confirmed, ...current }) => current);
       setNotes(current => ({ ...current, [reviewId]: "" }));
       setNoteStates(current => ({ ...current, [reviewId]: "saved" }));
     } catch {
@@ -358,7 +376,7 @@ function AdminReviewDecisionPage() {
                       setNotes(current => ({ ...current, [review.id]: draft }));
                       setNoteStates(({ [review.id]: _previous, ...current }) => current);
                     }}
-                    disabled={noteStates[review.id] === "saving"}
+                    disabled={noteStates[review.id] === "saving" || !!noteReceipts[review.id]}
                     rows={2}
                     className="flex-1"
                   />
@@ -369,11 +387,15 @@ function AdminReviewDecisionPage() {
                     disabled={noteStates[review.id] === "saving" || !notes[review.id]?.trim()}
                     onClick={() => void saveNote(review.id)}
                   >
-                    {noteStates[review.id] === "saving" ? "Enregistrement…" : "Ajouter"}
+                    {noteStates[review.id] === "saving" ? "Vérification…" : noteReceipts[review.id] ? "Réessayer la note" : "Ajouter"}
                   </Button>
                 </div>
                 {noteStates[review.id] === "error" && (
-                  <p role="alert" className="text-sm text-destructive">L’enregistrement de la note n’a pas été confirmé. Vérifiez l’historique avant de réessayer.</p>
+                  <div className="space-y-2">
+                    <p role="alert" className="text-sm text-destructive">L’enregistrement de la note n’a pas été confirmé. Vérifiez l’historique avant de réessayer.</p>
+                    {noteReceipts[review.id] && <Button type="button" size="sm" variant="outline"
+                      onClick={() => void saveNote(review.id, true)}>Relire la note</Button>}
+                  </div>
                 )}
                 {noteStates[review.id] === "saved" && <p role="status" className="text-sm">Note enregistrée.</p>}
               </div>

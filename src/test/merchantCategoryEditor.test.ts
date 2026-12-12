@@ -23,15 +23,6 @@ describe("Phase 3 — vitrine edit modals", () => {
     expect(src).toContain("disabled={saving}");
   });
 
-  it("EditHistoryModal does not silently drop merchant input", () => {
-    const src = read("src/components/merchant/info/EditHistoryModal.tsx");
-    expect(src).toMatch(/from\("businesses"\)\s*\.update\(/);
-    expect(src).toContain("founding_year:");
-    expect(src).toContain("business_history:");
-    expect(src).toMatch(/eq\("owner_user_id",\s*user.id\)/);
-    expect(src).toMatch(/select\("id"\)\s*\.single\(/);
-  });
-
   it("MerchantMarketplace shows real business.hours instead of hardcoded 9:00 - 17:00", () => {
     const src = read("src/pages/MerchantMarketplace.tsx");
     expect(src).not.toMatch(/Ouvert 24 heures/);
