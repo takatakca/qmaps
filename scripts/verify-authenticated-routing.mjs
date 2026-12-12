@@ -18,8 +18,6 @@ const unrelatedAccount = id => id === "00000000-0000-4000-8000-000000000001"
   ? "00000000-0000-4000-8000-000000000002" : "00000000-0000-4000-8000-000000000001";
 const isNullableText = value => value === null || typeof value === "string";
 const isCity = isNullableText;
-const isPreference = row => isUuid(row?.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
-  Array.isArray(row.category_ids) && row.category_ids.every(isUuid);
 const isBookmark = row => isUuid(row?.id) && typeof row.name === "string" && isCity(row.city);
 const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
   typeof row.placeName === "string" && row.placeName.trim().length > 0 &&
@@ -28,6 +26,10 @@ const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const exactFields = (row, fields) => isRecord(row) && Object.keys(row).length === fields.length &&
   fields.every(field => Object.hasOwn(row, field));
+const isPreference = row => exactFields(row, ["id", "city", "dismissed", "category_ids"]) &&
+  isUuid(row.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
+  Array.isArray(row.category_ids) && row.category_ids.every(isUuid) &&
+  (!row.dismissed || (row.city === null && row.category_ids.length === 0));
 const isTextList = value => Array.isArray(value) && value.every(item => typeof item === "string");
 const isNullableNumber = value => value === null || Number.isFinite(value);
 const isNullableRecord = value => value === null || isRecord(value);
@@ -178,7 +180,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     const refused = await get(session, "/console", 403);
     must(refused?.error === "Accès propriétaire requis", `${session.origin} — l’API QMAPS ne confirme pas le refus de la console.`);
   };
-  const preference = async session => (await list(session, preferences)).find(item => item?.id === placeId);
+  const preference = async session => (await list(session, preferences, isPreference)).find(item => item.id === placeId);
   const write = (session, action) => call(session.origin, `${preferences}/${placeId}`, 204, {
     method: "PUT", cookie: session.cookie, body: { action, accountId: session.id },
   });

@@ -21,7 +21,7 @@ import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
-import { ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
+import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
@@ -463,6 +463,7 @@ async function route(req, res) {
         AND (${ownerMenuDraftEditReady})
         AND (${ownerTransferReady})
         AND (${ownerTransferInitiationReady})
+        AND (${ownerReviewsReady})
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
         AND (${listingReportReceiptReady})
@@ -1319,7 +1320,9 @@ async function route(req, res) {
           db.query(
             `SELECT id,name,city,true AS waitlist_queue_available,
                 is_active IS TRUE AS waitlist_settings_available,
-                is_active AS owner_review_paging_available, is_active AS owner_post_withdrawal_available,
+                CASE WHEN is_active IS FALSE THEN false WHEN is_active AND (${ownerReviewsReady}) THEN true END
+                  AS owner_review_paging_available,
+                is_active AS owner_post_withdrawal_available,
                 is_active AS owner_post_edit_available,
                 (is_active AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
                   AND (${ownerStorefrontActionReady})) AS owner_storefront_action_available,
