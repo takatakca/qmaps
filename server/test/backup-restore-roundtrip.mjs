@@ -19,6 +19,7 @@ const sql = readFileSync(new URL("./backup-restore-evidence.sql", import.meta.ur
 const suffix = randomBytes(6).toString("hex");
 const partial = "/tmp/qmaps-ci-no-posts-" + suffix + ".dump";
 const stale = "/tmp/qmaps-ci-stale-receipt-" + suffix + ".dump";
+const accountColumns = "/tmp/qmaps-ci-account-columns-" + suffix + ".dump";
 
 function execute(command, args, input) {
   try {
@@ -87,8 +88,20 @@ try {
     rejected = error.status === 1 && /^Registry mismatch between source database and restored archive$/m.test(error.stderr ?? "");
   }
   assert.ok(rejected, "Le vérificateur doit refuser un reçu de migration daté différemment.");
+
+  // Only alter a restored disposable copy. Verify permissions without reading account fields.
+  for (const role of ["anon", "authenticated"]) {
+    restore(archive, "qmaps_ci_restore_acl_" + role + "_" + suffix, database => {
+      execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c",
+        `GRANT SELECT (user_id) ON qmaps_private.accounts TO ${role}`]);
+      execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + accountColumns]);
+    });
+    assert.throws(() => docker(["exec", dbContainer, "sh", "/opt/qmaps/server/db/verify-backup.sh", accountColumns]),
+      error => error.status === 3 && /^ERROR:\s+Private account read privilege after restore$/m.test(error.stderr ?? ""),
+      `Le vérificateur doit refuser un droit de lecture sur une colonne de comptes pour ${role}.`);
+  }
 } finally {
-  execute("rm", ["-f", partial, stale]);
+  execute("rm", ["-f", partial, stale, accountColumns]);
 }
 
 console.log("QMAPS restore drill passed: ownership, public publication, private preferences and role isolation; incomplete or stale archives detected");

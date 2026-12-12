@@ -1,3 +1,11 @@
+2026-12-12 | Codex | codex/qmaps-restore-column-proof | requête 413 reproduite puis corrigée dans PostgreSQL jetable | accepter le corps de révision borné pour garder le site hérité intact lors d’une correction de téléphone | vérifier le SHA et la livraison API autorisée
+
+2026-12-12 | Codex | codex/qmaps-restore-column-proof | faux reçu reproduit sur PostgreSQL jetable | vérifier les droits de lecture même limités à une colonne sur les comptes de la copie restaurée | vérifier le scénario de sauvegarde et restauration en CI
+
+2026-12-12 | Codex | codex/qmaps-restore-column-proof | échec reproduit avec le SDK Classic et 98 tests ciblés verts | confirmer l’effacement d’une note facultative après relecture du reçu de modération | vérifier le module Web servi puis la lecture administrateur autorisée
+
+2026-12-12 | Codex | codex/qmaps-restore-column-proof | retour Checkout en nouveau document reproduit puis validé dans Chromium local | retrouver le forfait confirmé pour le compte et la fiche dans le même onglet | vérifier le module Web servi et reprendre la recette Stripe Sandbox autorisée
+
 2026-12-12 | Codex | codex/qmaps-audit-ci-dedup | appel redondant identifié dans les logs CI | garder une seule exécution des tests d’audit du registre par job PostgreSQL | confirmer le job exact et le SHA Web associé
 
 2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | PostgreSQL jetable et rollback vérifiés | garder le repère lorsque le propriétaire corrige un complément d’unité reconnu | vérifier la CI de la migration 058 et la livraison autorisée de l’API
