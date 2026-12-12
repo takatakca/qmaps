@@ -18,9 +18,13 @@ import {
 } from "@/lib/businessPhotos";
 import type { Tables } from "@/integrations/supabase/types";
 
-type PhotoListing = Pick<Tables<"businesses">, "id" | "photos">;
+type PhotoListing = Pick<Tables<"businesses">, "id" | "photos" | "updated_at">;
+const photoListingFields = "id,photos,updated_at";
 const NOT_CONFIRMED = "La mise à jour des photos n’a pas été confirmée.";
+const GALLERY_CHANGED = "La galerie a changé. Relisez-la avant de modifier les photos.";
 const LISTING_UNAVAILABLE = "Cette fiche n’est plus disponible dans votre galerie.";
+const hasRevision = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() === value && Number.isFinite(Date.parse(value));
 
 const GalleryStatus = ({ children }: { children: React.ReactNode }) => (
   <div className="min-h-screen bg-background max-w-lg mx-auto">
@@ -39,9 +43,12 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
   const [photos, setPhotos] = useState<string[]>([]);
   const [readStatus, setReadStatus] = useState<"loading" | "unavailable" | "ready">("loading");
   const [retry, setRetry] = useState(0);
+  const [reloadTarget, setReloadTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [needsReload, setNeedsReload] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [urlDraft, setUrlDraft] = useState("");
+  const actionsDisabled = busy || needsReload;
 
   useEffect(() => {
     active.current = true;
@@ -52,25 +59,29 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
     let cancelled = false;
     void (async () => {
       try {
-        const { data, error } = await supabase.from("businesses")
-          .select("id,photos").eq("owner_user_id", ownerId).order("name", { ascending: true });
+        const query = supabase.from("businesses").select(photoListingFields).eq("owner_user_id", ownerId);
+        const { data, error } = await (reloadTarget ? query.eq("id", reloadTarget) : query.order("name", { ascending: true }));
         if (cancelled) return;
         if (error || !Array.isArray(data)) throw new Error("Gallery unavailable");
-        const owned = requestedBusinessId
-          ? data.find(row => row.id === requestedBusinessId) ?? null
+        const exactId = reloadTarget ?? requestedBusinessId;
+        const owned = exactId
+          ? data.find(row => row.id === exactId) ?? null
           : chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
+        if (owned && !hasRevision(owned.updated_at)) throw new Error("Gallery revision unavailable");
         setBusiness(owned);
         setPhotos(dedupePhotoUrls(owned?.photos || []));
+        setNeedsReload(false);
+        setSaveError("");
         setReadStatus("ready");
       } catch {
         if (!cancelled) setReadStatus("unavailable");
       }
     })();
     return () => { cancelled = true; };
-  }, [ownerId, requestedBusinessId, retry]);
+  }, [ownerId, requestedBusinessId, reloadTarget, retry]);
 
   const runPhotoAction = async (action: () => Promise<void>) => {
-    if (inFlight.current) return;
+    if (inFlight.current || needsReload) return;
     inFlight.current = true;
     setBusy(true);
     setSaveError("");
@@ -86,17 +97,28 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
 
   const persist = async (next: string[]) => {
     if (!business || !active.current) return false;
-    const { data, error } = await supabase.from("businesses")
-      .update({ photos: next }).eq("id", business.id).eq("owner_user_id", ownerId)
-      .select("id,photos").single();
-    if (!active.current) return false;
-    if (error || data?.id !== business.id || !Array.isArray(data.photos) || data.photos.length !== next.length
-      || !data.photos.every((photo, index) => photo === next[index])) {
-      setSaveError(NOT_CONFIRMED);
-      return false;
+    try {
+      const { data, error, status } = await supabase.from("businesses")
+        .update({ photos: next }).eq("id", business.id).eq("owner_user_id", ownerId).eq("updated_at", business.updated_at)
+        .select(photoListingFields);
+      if (!active.current) return false;
+      const receipt = Array.isArray(data) && data.length === 1 ? data[0] : null;
+      if (!error && status === 200 && Array.isArray(data) && data.length === 0) {
+        setSaveError(GALLERY_CHANGED);
+      } else if (!error && status === 200 && receipt?.id === business.id && hasRevision(receipt.updated_at) &&
+          receipt.updated_at !== business.updated_at && Array.isArray(receipt.photos) && receipt.photos.length === next.length &&
+          receipt.photos.every((photo, index) => photo === next[index])) {
+        setBusiness(receipt);
+        setPhotos(next);
+        return true;
+      } else {
+        setSaveError(NOT_CONFIRMED);
+      }
+    } catch {
+      if (active.current) setSaveError(NOT_CONFIRMED);
     }
-    setPhotos(next);
-    return true;
+    if (active.current) setNeedsReload(true);
+    return false;
   };
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -120,6 +142,7 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
         return;
       }
       if (await persist(result.urls)) toast({ title: "Photo ajoutée!" });
+      else if (active.current) setUrlDraft(current => current || urlData.publicUrl);
     });
   };
 
@@ -165,7 +188,7 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
       <Button variant="outline" className="mt-3" onClick={() => { setReadStatus("loading"); setRetry(value => value + 1); }}>Réessayer</Button>
     </GalleryStatus>;
   }
-  if (!business) return <GalleryStatus>{requestedBusinessId
+  if (!business) return <GalleryStatus>{requestedBusinessId || reloadTarget
     ? LISTING_UNAVAILABLE
     : "Aucune fiche marchande à gérer."}</GalleryStatus>;
 
@@ -174,20 +197,20 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
       <MerchantPageHeader title="Photos & Vidéos" back={-1} />
 
       <div className="px-4 pt-4 space-y-3">
-        <input ref={fileRef} type="file" accept="image/*" disabled={busy} className="hidden" onChange={handleUpload} />
-        <Button variant="default" className="w-full gap-2 rounded-xl" onClick={() => fileRef.current?.click()} disabled={busy}>
+        <input ref={fileRef} type="file" accept="image/*" disabled={actionsDisabled} className="hidden" onChange={handleUpload} />
+        <Button variant="default" className="w-full gap-2 rounded-xl" onClick={() => fileRef.current?.click()} disabled={actionsDisabled}>
           <Plus size={16} /> Téléverser une photo
         </Button>
 
         <div className="flex gap-2">
           <Input
             value={urlDraft}
-            disabled={busy}
+            disabled={actionsDisabled}
             onChange={(e) => setUrlDraft(e.target.value)}
             placeholder="https://… (ajouter par URL)"
             className="flex-1"
           />
-          <Button variant="outline" onClick={handleAddByUrl} disabled={busy || !isValidPhotoUrl(urlDraft)} className="gap-1">
+          <Button variant="outline" onClick={handleAddByUrl} disabled={actionsDisabled || !isValidPhotoUrl(urlDraft)} className="gap-1">
             <LinkIcon size={14} /> Ajouter
           </Button>
         </div>
@@ -196,6 +219,11 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
           Pour modifier la bannière, retournez dans la Vitrine.
         </p>
         {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
+        {needsReload && <Button type="button" variant="outline" disabled={busy} onClick={() => {
+          setReloadTarget(business.id);
+          setReadStatus("loading");
+          setRetry(value => value + 1);
+        }}>Relire la galerie</Button>}
       </div>
 
       <div className="px-4 pt-4">
@@ -220,18 +248,18 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
                 <div className="flex-1 min-w-0">
                   <p className="text-xs text-muted-foreground truncate">{url}</p>
                   <div className="flex items-center gap-1 mt-2 flex-wrap">
-                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => handleMove(i, -1)} disabled={i === 0 || busy} aria-label="Monter">
+                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => handleMove(i, -1)} disabled={i === 0 || actionsDisabled} aria-label="Monter">
                       <ChevronUp size={14} />
                     </Button>
-                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => handleMove(i, 1)} disabled={i === photos.length - 1 || busy} aria-label="Descendre">
+                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => handleMove(i, 1)} disabled={i === photos.length - 1 || actionsDisabled} aria-label="Descendre">
                       <ChevronDown size={14} />
                     </Button>
                     {i !== 0 && (
-                      <Button size="sm" variant="outline" className="h-7 px-2 gap-1" onClick={() => handleMoveToFront(url)} disabled={busy}>
+                      <Button size="sm" variant="outline" className="h-7 px-2 gap-1" onClick={() => handleMoveToFront(url)} disabled={actionsDisabled}>
                         <Star size={12} /> Mettre en première position
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => handleDelete(url)} disabled={busy} aria-label="Supprimer">
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => handleDelete(url)} disabled={actionsDisabled} aria-label="Supprimer">
                       <Trash2 size={14} />
                     </Button>
                   </div>

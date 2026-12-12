@@ -235,10 +235,16 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         }
       }
       if (scope === "client") {
-        for (const session of [client, current.OBSERVER]) {
+        const observer = current.OBSERVER;
+        for (const [session, peer] of [[client, observer], [observer, client]]) {
           const account = new URLSearchParams({ account: session.id });
-          await list(session, preferences + "?" + account, isPreference);
-          await list(session, "/me/bookmarks?" + account, isBookmark);
+          const otherAccount = new URLSearchParams({ account: peer.id });
+          for (const [path, acceptsRow] of [[preferences, isPreference], ["/me/bookmarks", isBookmark]]) {
+            await list(session, path + "?" + account, acceptsRow);
+            const refusal = await get(session, path + "?" + otherAccount, 409);
+            must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+              `${origin} — l’API ne confirme pas le refus du contexte de compte différent (${path}).`);
+          }
           await verifyConsoleRefusal(session);
         }
       } else if (client) {
@@ -257,7 +263,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
-        scope === "client" ? "deux comptes clients, préférences et favoris lisibles, console refusée, aucune écriture métier" :
+        scope === "client" ? "deux comptes clients, préférences et favoris lisibles, contexte de compte différent et console refusés" :
         "sessions, fiche du commerçant et accès console";
       report(`OK ${origin} — ${result}.`);
     }
