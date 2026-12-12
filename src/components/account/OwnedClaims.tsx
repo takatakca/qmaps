@@ -402,7 +402,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       ? submission.requestId : crypto.randomUUID();
     patch({ submission: { requestId, contact }, draft: contact, outcome: null, busy: true, error: "", deliveryConfirmed: false });
     try {
-      const result = await ownedApi<Status & { requestId?: unknown; reason?: unknown }>(path, "POST", { ...contact, requestId });
+      const result = await ownedApi<Status & { requestId?: unknown; reason?: unknown; rejectionCode?: unknown }>(
+        path, "POST", { ...contact, requestId },
+      );
       const exact = result?.requestId === requestId;
       if (result?.status === "pending" && (exact || result.requestId === undefined)) {
         // A legacy server accepts the extra field but only returns pending.
@@ -418,7 +420,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       } else if (exact && result.status === "rejected") {
         // The exact attempt is closed even if the ordinary status read fails.
         // Its receipt neither confirms the current state nor enables a new claim.
-        patch(rejectedAttempt(result.reason));
+        patch(rejectedAttempt(result.reason, result.rejectionCode));
         if (activeClaimScope.current === draftKey) await query.refetch();
         return;
       } else if (exact && result.status === "approved") {

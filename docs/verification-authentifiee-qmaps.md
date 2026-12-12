@@ -2,6 +2,8 @@
 
 Le contrôle public `node scripts/verify-live-routing.mjs` ne connecte aucun compte. Les contrôles de rôle ci-dessous ouvrent des sessions de comptes autorisés et vérifient les lectures sans écrire de données de recette en production. Les écritures de vérification sont exercées séparément sur une pile jetable.
 
+Les refus anonymes de session, de préférences et de revendication doivent renvoyer seulement le message JSON QMAPS « Connexion requise » avec `401` et `Cache-Control: no-store`. Une réponse qui autorise le cache public ou comporte d’autres champs échoue au contrôle.
+
 Le mode `public` du workflow de production vérifie également que l’API directe et les trois sites refusent l’accès anonyme au statut d’abonnement avec le JSON QMAPS attendu et les directives de cache `private, no-store`. Pour rejouer ce contrôle sans ouvrir de session, utiliser une fiche publique existante et la révision effectivement déployée.
 
 ```sh

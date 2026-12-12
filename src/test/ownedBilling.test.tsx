@@ -266,6 +266,73 @@ describe("independent owner billing journey", () => {
     expect(redirect).not.toHaveBeenCalled();
   });
 
+  it("lets the merchant explicitly resume the same Checkout after browser history restores the billing page", async () => {
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "pro"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("Continuer vers Stripe");
+    expect(redirect).toHaveBeenCalledExactlyOnceWith(checkout);
+    expect(button("Actualiser le statut")).toBeDisabled();
+
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow")); });
+    expect(button("Continuer vers Stripe")).toBeDisabled();
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    expect(button("Actualiser le statut")).toBeEnabled();
+    expect(button("Continuer vers Stripe")).toBeEnabled();
+    expect(host.querySelector("select")).toHaveValue("pro");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
+
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1].body).toBe(post.mock.calls[0][1].body);
+    expect(redirect.mock.calls).toEqual([[checkout], [checkout]]);
+  });
+
+  it("still checks the current account before resuming a restored Checkout", async () => {
+    await mount(); await ready(); await click("Continuer vers Stripe");
+    identity = ownerB;
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("connexion a changé");
+  });
+
+  it("discards a pending Checkout response if browser history restores the page before handoff", async () => {
+    const response = deferred<Response>(); post.mockReturnValueOnce(response.promise);
+    await mount(); await ready(); await click("Continuer vers Stripe");
+    const signal = post.mock.calls[0][1].signal as AbortSignal;
+
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    expect(signal.aborted).toBe(true);
+    expect(button("Continuer vers Stripe")).toBeEnabled();
+    await act(async () => response.resolve(Response.json({ url: checkout, billingJourney })));
+    expect(redirect).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the selected plan through a billing status recheck and resets it for another listing", async () => {
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "pro"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const response = deferred<Response>(); read.mockReturnValueOnce(response.promise);
+    await click("Actualiser le statut");
+    await vi.waitFor(() => expect(button("Continuer vers Stripe")).toBeUndefined());
+    await act(async () => response.resolve(Response.json({ placeId: placeA, subscription: null, billingJourney })));
+    await ready();
+    expect(host.querySelector("select")).toHaveValue("pro");
+
+    await mount(ownerA, placeB); await ready();
+    expect(host.querySelector("select")).toHaveValue("starter");
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it.each([401, 409])("blocks a session rejected at the POST boundary (%i) without treating it as a payment result", async status => {
     post.mockResolvedValueOnce(Response.json({ error: status === 401 ? "Session expirée" : "Session modifiée" }, { status }));
     await mount(); await ready(); await click("Continuer vers Stripe");

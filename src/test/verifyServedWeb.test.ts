@@ -102,7 +102,7 @@ describe("public Web revision receipt", () => {
       );
       if (raw.endsWith("/health")) return Response.json({ service: "QMAPS", database: "PostgreSQL" });
       if (raw.includes("/directory?")) return Response.json({ items: [], next: null });
-      return Response.json({ error: "Connexion requise" }, { status: 401 });
+      return Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": "no-store" } });
     });
     const rows = await runCli(["--web-sha", sha, "--api-sha", prior], (url: string, options: RequestInit) =>
       (url.includes("/api/") || url.startsWith("https://api.qmaps.ca/")) ? otherApi(url) : web(url, options));
