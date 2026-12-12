@@ -138,6 +138,9 @@ before=$(ledger)
 check_ledger "$baseline" "$before"
 [[ $(schema_marker) == f ]] || fail "Baseline already has the candidate schema marker"
 check_api baseline "$old_image_id"
+# Prove the guard is installed on the original volume, not inherited from a fresh image.
+[[ $(execute_sql "select to_regnamespace('qmaps_closure_private') is null") == t ]] || fail "Baseline unexpectedly contains closure attestation schema"
+execute_sql "insert into public.account_deletion_requests(id,user_id,status) values ('e2222222-2222-4222-8222-222222222229','e1111111-1111-4111-8111-111111111119','completed')" >/dev/null
 
 # Prepare exact preexisting fixtures while the baseline runs:
 # a legacy rejection, an unowned listing with an imported name, and an independent reviewer.
@@ -260,6 +263,12 @@ run "Confirm migration replay is a no-op" compose run --rm --no-deps qmaps-migra
 check_database
 [[ $(ledger) == "$after" ]] || fail "Migration replay changed the applied ledger"
 [[ $(rating_receipt) == "$corrected_ratings" ]] || fail "Migration replay changed the reconciled ratings"
+# Exercise the full closure transaction on the same retained PostgreSQL volume.
+[[ $(execute_sql "select count(*) from qmaps_private.schema_migrations where filename='052-closure-erasure-attestation.sql'") == 1 ]] || fail "Missing 052 migration receipt"
+[[ $(execute_sql "select count(*) from public.account_deletion_requests where id='e2222222-2222-4222-8222-222222222229' and status='completed'") == 1 ]] || fail "Historical closure was lost"
+[[ $(execute_sql "select count(*) from qmaps_closure_private.erasure_attestations where request_id='e2222222-2222-4222-8222-222222222229'") == 0 ]] || fail "Historical closure was falsely attested"
+run "Verify closure attestation on retained PostgreSQL volume" compose exec -T qmaps-db psql -X -U postgres -d qmaps < "$candidate/server/test/closure.sql"
+check_database
 printf '%s\n' 'QMAPS migration 011 and its receipt roll back together, then retry exactly once.'
 printf '%s\n' 'QMAPS retained-volume review totals repaired, with the original reviews and unrelated imported rating preserved.'
 

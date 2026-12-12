@@ -16,7 +16,14 @@ begin
     if new.id is distinct from old.id or new.user_id is distinct from old.user_id then
       raise exception 'Closure identity is immutable' using errcode = '23514';
     end if;
-    if old.status = 'completed' and new.status = 'completed' then return new; end if;
+    if old.status = 'completed' then
+      if new.status is distinct from old.status
+         or new.processed_at is distinct from old.processed_at
+         or new.processed_by is distinct from old.processed_by then
+        raise exception 'Completed closure receipt is immutable' using errcode = '23514';
+      end if;
+      return new;
+    end if;
   end if;
   if new.status = 'completed' then
     if tg_op = 'INSERT' then

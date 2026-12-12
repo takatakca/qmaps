@@ -149,6 +149,7 @@ describe("Classic administrator account deletion history", () => {
     refreshedRows = [{ ...first, status: "completed" }, second];
     await act(async () => { admin.id = "qa-admin-b"; root.render(<AdminAccountDeletions />); });
     expect(row(first)?.querySelector(".items-start")).toHaveTextContent("Complétée");
+    expect([...row(first)!.querySelectorAll("button")].some(button => ["En attente", "En traitement", "Refusée", "Annulée"].includes(button.textContent?.trim() ?? ""))).toBe(false);
     expect(api.update).not.toHaveBeenCalled();
     expect(api.insert).not.toHaveBeenCalled();
   });

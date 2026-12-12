@@ -80,6 +80,15 @@ begin
      or exists(select 1 from qmaps_closure_private.erasure_attestations where request_id=merchant_case) then
     raise exception 'Missing, duplicate or premature standalone attestation';
   end if;
+  begin
+    update public.account_deletion_requests set status='processing' where id=case_id;
+    raise exception 'Completed standalone request reopened';
+  exception when check_violation then null; end;
+  begin
+    update public.account_deletion_requests set processed_by=gen_random_uuid() where id=case_id;
+    raise exception 'Completed standalone receipt actor changed';
+  exception when check_violation then null; end;
+  update public.account_deletion_requests set internal_note='synthetic note after completion' where id=case_id;
   if not exists(select 1 from public.account_deletion_requests where id=case_id and status='completed') or
     (select count(*) from public.account_deletion_request_events where request_id=case_id) <> 3 then raise exception 'Missing audit history'; end if;
 end

@@ -28,6 +28,14 @@ begin
   if not exists(select 1 from public.account_deletion_requests where id='e2222222-2222-4222-8222-222222222222' and status='completed') then
     raise exception 'Attested completion failed';
   end if;
+  begin
+    update public.account_deletion_requests set status='processing' where id='e2222222-2222-4222-8222-222222222222';
+    raise exception 'Completed request reopened';
+  exception when check_violation then null; end;
+  begin
+    update public.account_deletion_requests set processed_at=clock_timestamp() where id='e2222222-2222-4222-8222-222222222222';
+    raise exception 'Completed receipt timestamp changed';
+  exception when check_violation then null; end;
   update public.account_deletion_requests set internal_note='synthetic historical note' where id='e2222222-2222-4222-8222-222222222222';
 end $$;
 -- Exercise the actual application role with a synthetic administrator.
