@@ -11,6 +11,7 @@ import {
   publishingTerms,
   termsVersion,
 } from "./publishers.mjs";
+import { isUtf8 } from "node:buffer";
 import { createServer } from "node:http";
 import { listVisibleReviews, readOwnReview } from "./review-list.mjs";
 import { randomUUID } from "node:crypto";
@@ -209,12 +210,14 @@ async function read(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-async function body(req, limit = 16384) {
+async function body(req, limit = 16384, { strictUtf8 = false } = {}) {
   if (req.headers["content-type"]?.split(";")[0] !== "application/json")
     throw new ApiError(415, "JSON requis");
   let obj;
   try {
-    obj = JSON.parse((await read(req, limit)).toString());
+    const payload = await read(req, limit);
+    if (strictUtf8 && !isUtf8(payload)) throw new ApiError(400, "JSON invalide");
+    obj = JSON.parse(payload.toString("utf8"));
   } catch (e) {
     if (e instanceof ApiError) throw e;
     throw new ApiError(400, "JSON invalide");
@@ -895,7 +898,7 @@ async function route(req, res) {
       return reply(res, 200, await scoped(id, async db =>
         readClaim(db, placeId, bound, bound && await claimWithdrawalAvailable(db)), { readOnly: true }));
     }
-    const input = await body(req);
+    const input = await body(req, undefined, { strictUtf8: true });
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {

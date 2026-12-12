@@ -6,7 +6,7 @@ const rejectionCodes = new Set(["relationship_evidence_missing", "contact_unveri
 function claimField(input, key, min, max) {
   const value = typeof input[key] === "string" ? input[key].trim() : "";
   const length = Array.from(value).length;
-  if (length < min || length > max || value.includes("\0"))
+  if (length < min || length > max || !value.isWellFormed() || value.includes("\0"))
     throw new ApiError(400, "Champ invalide: " + key);
   return value;
 }
