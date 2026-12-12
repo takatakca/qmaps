@@ -184,4 +184,5 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
        END
        $grants$;`);
   console.log("QMAPS claim rejection codes: same-account latest/exact receipts, audited atomic decisions, legacy and superseded compatibility.");
+  return winningId;
 }

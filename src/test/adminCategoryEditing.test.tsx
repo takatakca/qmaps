@@ -89,6 +89,53 @@ async function enterField(value: string, index = 0) {
 
 const enterName = (name: string) => enterField(name);
 
+describe("classic admin category catalogue", () => {
+  it("keeps a category searchable when a concurrent edit moves another category between pages", async () => {
+    const catalogue = Array.from({ length: 1002 }, (_, index) => ({
+      ...service,
+      id: `72a20001-4be0-46ae-92a3-${String(1002 - index).padStart(12, "0")}`,
+      name: `Catégorie ${index + 1}`,
+      slug: `categorie-${index + 1}`,
+      sort_order: index + 1,
+    }));
+    const requested: URL[] = [];
+    api.fetch.mockImplementation(async (input: string, request: RequestInit) => {
+      const url = new URL(input);
+      expect(request.method).toBe("GET");
+      expect(url.pathname).toBe("/rest/v1/categories");
+      requested.push(url);
+      const order = url.searchParams.get("order");
+      const after = url.searchParams.get("id")?.slice(3);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const limit = Number(url.searchParams.get("limit"));
+      const rows = [...catalogue].filter(row => !after || row.id > after)
+        .sort((a, b) => order === "id.asc" ? a.id.localeCompare(b.id) : a.sort_order - b.sort_order)
+        .slice(offset, offset + limit);
+      // Another administrator changes only the display position after the first page is read.
+      if (requested.length === 1) catalogue[0] = { ...catalogue[0], sort_order: catalogue.length + 1 };
+      return Response.json(rows);
+    });
+
+    await act(async () => root.render(<AdminCategories />));
+    expect(host).toHaveTextContent("1002 / 1002 catégories");
+    const names = [...host.querySelectorAll("span.font-medium")];
+    const visibleNames = names.map(node => node.textContent);
+    expect(visibleNames.indexOf("Catégorie 2")).toBeLessThan(visibleNames.indexOf("Catégorie 3"));
+    const search = host.querySelector<HTMLInputElement>('input[placeholder^="Rechercher"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "categorie-1001");
+      search!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(host.querySelector("span.self-center.ml-auto")).toHaveTextContent("1 / 1002 catégories");
+    expect(host.querySelector("span.font-medium")).toHaveTextContent("Catégorie 1001");
+    expect(findButton("Modifier", host)).toBeEnabled();
+    expect(requested.map(url => [url.searchParams.get("order"), url.searchParams.get("id")])).toEqual([
+      ["id.asc", null], ["id.asc", `gt.${catalogue[2].id}`],
+    ]);
+  });
+});
+
 describe("classic admin category type", () => {
   it("renames a service without changing the non-editable type or claiming it changed in audit", async () => {
     await act(async () => root.render(<AdminCategories />));

@@ -23,8 +23,8 @@ Les cinq modes peuvent être exécutés indépendamment avec Node 22 ou plus ré
 | Client | `QMAPS_QA_CLIENT_HANDLE`, `QMAPS_QA_CLIENT_PASSWORD`, `QMAPS_QA_OBSERVER_HANDLE`, `QMAPS_QA_OBSERVER_PASSWORD` | Deux identités distinctes, leurs préférences et favoris lisibles, le refus `409` si le contexte de lecture désigne l’autre compte de recette et le refus de la console. Aucune fiche de test nécessaire. |
 | Commerçant | `QMAPS_QA_MERCHANT_HANDLE`, `QMAPS_QA_MERCHANT_PASSWORD`, `QMAPS_QA_PLACE_ID` | Fiche désignée détenue par le commerçant, profil exact lisible avec son compte, contexte de compte différent et console refusés. La fiche n’a pas besoin d’être publique. |
 | Revendication approuvée | Mêmes variables que pour le commerçant. Choisir une fiche ayant déjà une revendication approuvée pour ce compte sur l’API indépendante. | Les trois domaines renvoient la décision enregistrée, le droit de gestion actuel et le profil exact de la fiche. |
-| Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_PASSWORD` | Console QMAPS PostgreSQL/PostGIS, ses trois compteurs et la file de revendications lisibles pour le compte exact. Une file vide est valide. Aucune décision, fiche ou modification de rôle. |
-| Reçu administrateur | Variables du mode Admin et `QMAPS_QA_APPROVED_CLAIM_ID` fourni par le coffre. | Le reçu privé identifie exactement la demande déjà approuvée par cet administrateur et confirme que son attribution est toujours valide. |
+| Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_PASSWORD` | Console QMAPS PostgreSQL/PostGIS, ses trois compteurs et la file de revendications lisibles pour le compte exact. Ces deux lectures doivent refuser un contexte de compte différent. Une file vide est valide. Aucune décision, fiche ou modification de rôle. |
+| Reçu administrateur | Variables du mode Admin et `QMAPS_QA_APPROVED_CLAIM_ID` fourni par le coffre. | Le reçu privé identifie exactement la demande déjà approuvée par cet administrateur et confirme que son attribution est toujours valide. La lecture du reçu vérifie aussi le refus du contexte de compte différent. |
 
 ```sh
 node scripts/verify-authenticated-routing.mjs --live-qa --client-only
