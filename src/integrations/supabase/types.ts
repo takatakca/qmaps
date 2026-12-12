@@ -2121,6 +2121,10 @@ export type Database = {
       }
     }
     Functions: {
+      qmaps_approve_legacy_business_claim: {
+        Args: { p_claim_id: string; p_business_id: string; p_user_id: string; p_expected_updated_at: string }
+        Returns: Json
+      }
       qmaps_decide_owner_transfer: {
         Args: { p_request: string; p_decision: string; p_note?: string }
         Returns: string

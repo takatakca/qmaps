@@ -1,4 +1,4 @@
-2026-12-12 | Codex | codex/qmaps-classic-approval-transaction | PostgreSQL et PostgREST jetables verts | approuver l’ancien dossier Classic, attribuer la fiche et confirmer le rôle marchand dans une seule transaction | confirmer la CI Classic, puis vérifier la migration et PostgREST via la voie autorisée avant le consommateur Web
+2026-12-12 | Codex | codex/qmaps-classic-approval-transaction | PostgreSQL, PostgREST et 249 tests Web isolés verts | utiliser le reçu atomique pour l’ancienne file Classic, avec relecture GET ou reprise explicite | confirmer la CI du brouillon et la migration Classic autorisée avant publication du Web
 
 2026-12-12 | Codex | codex/qmaps-history-revision | PostgreSQL jetable et 373 tests ciblés verts | rétablir la correction de l’histoire avec une révision héritée exacte et reprendre le même Checkout après un conflit Stripe en cours | contrôler la CI exacte et le Web servi, puis vérifier le serveur et Stripe Sandbox via les voies autorisées
 
