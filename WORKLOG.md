@@ -1,3 +1,5 @@
+2026-12-12 | Codex | codex/qmaps-audit-ci-dedup | appel redondant identifié dans les logs CI | garder une seule exécution des tests d’audit du registre par job PostgreSQL | confirmer le job exact et le SHA Web associé
+
 2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | PostgreSQL jetable et rollback vérifiés | garder le repère lorsque le propriétaire corrige un complément d’unité reconnu | vérifier la CI de la migration 058 et la livraison autorisée de l’API
 
 2026-12-12 | Codex | codex/qmaps-migration-audit-chronology | chronologie erronée reproduite avec PostgreSQL et 13 tests verts | calculer les dates de première et dernière application dans la base | vérifier l’audit dans la CI du candidat
