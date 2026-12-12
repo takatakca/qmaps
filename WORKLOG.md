@@ -1,3 +1,5 @@
+2026-12-12 | Codex | codex/qmaps-onboarding-resume-read | quatre échecs reproduits et 42 tests ciblés verts | attendre le brouillon et les catégories confirmés avant d’ouvrir la reprise du portail marchand Classic, garder la création sur un vide confirmé | vérifier CI et le module Web servi
+
 2026-12-12 | Codex | codex/qmaps-audit-release-candidate | écart de révision reproduit sur PostgreSQL jetable et 11 tests CLI verts | auditer la base ciblée avec les fichiers du candidat, vérifier le registre restauré avec son script et utiliser le migrateur Compose existant | confirmer la CI avant le précontrôle opérateur
 
 2026-12-12 | Codex | codex/qmaps-quotes-per-business | blocage multifiches reproduit et 31 tests ciblés verts | vérifier par commerce les réponses à un projet Classic et conserver le brouillon après un reçu incertain | vérifier CI et Web servi avant recette connectée
