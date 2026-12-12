@@ -1,3 +1,5 @@
+2026-12-12 | Codex | codex/qmaps-quotes-per-business | blocage multifiches reproduit et 31 tests ciblés verts | vérifier par commerce les réponses à un projet Classic et conserver le brouillon après un reçu incertain | vérifier CI et Web servi avant recette connectée
+
 2026-12-12 | Codex | codex/qmaps-backup-migration-receipts | archive divergente reproduite puis refusée sur PostgreSQL jetable | confirmer les instants d’application du registre à la microseconde, indépendamment du fuseau | vérifier la CI du candidat avant utilisation du vérificateur opérateur
 
 2026-12-11 | Codex | codex/qmaps-node-portal-eligibility | rouge puis vert Web et PostgreSQL jetable | conserver le vrai statut propriétaire Node et afficher le portail seulement si le reçu privé confirme une référence Stripe admissible, sans identifiants ni nouveaux droits | intégrer après P1/P2; vérifier la CI du candidat et déployer le contrat API compatible avant le Web, sans prétendre à une recette Stripe Sandbox
