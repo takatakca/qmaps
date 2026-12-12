@@ -55,6 +55,8 @@ const AdminCategories = () => {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [form, setForm] = useState<CategoryInput>(empty);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [changingVisibility, setChangingVisibility] = useState(false);
   const changingVisibilityRef = useRef(false);
   const { toast } = useToast();
@@ -106,24 +108,41 @@ const AdminCategories = () => {
   };
 
   const submit = async () => {
+    if (submittingRef.current) return;
     const normalized = normalizeCategoryInput(form);
     const v = validateCategoryInput(normalized, { id: editing?.id });
     if (!v.ok) { toast({ title: "Validation", description: v.errors.join(" "), variant: "destructive" }); return; }
-    if (editing) {
-      // The form cannot edit taxonomy type. The create default must not replace a stored service type.
-      const { category_type: _type, ...changes } = normalized;
-      const { error } = await supabase.from("categories").update(changes).eq("id", editing.id);
-      if (error) { toast({ title: "Erreur", description: error.message, variant: "destructive" }); return; }
-      await audit("category_updated", editing.id, { changes });
-      toast({ title: "Catégorie mise à jour" });
-    } else {
-      const { data, error } = await supabase.from("categories").insert(normalized).select("id").single();
-      if (error) { toast({ title: "Erreur", description: error.message, variant: "destructive" }); return; }
-      await audit("category_created", data.id, { name: normalized.name, slug: normalized.slug });
-      toast({ title: "Catégorie créée" });
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      if (editing) {
+        // The form edits category details and preserves the stored taxonomy type.
+        const { category_type: _type, ...changes } = normalized;
+        const { data, error } = await supabase.from("categories").update(changes).eq("id", editing.id)
+          .select("id,name,slug,icon,parent_id,is_active,sort_order").maybeSingle();
+        if (error) throw error;
+        const matchingReceipt = data?.id === editing.id && Object.entries(changes)
+          .every(([field, value]) => data[field as keyof typeof changes] === value);
+        if (!matchingReceipt) {
+          toast({ title: "Modification non confirmée", description: "Votre saisie est conservée.", variant: "destructive" });
+          return;
+        }
+        await audit("category_updated", editing.id, { changes });
+        toast({ title: "Catégorie mise à jour" });
+      } else {
+        const { data, error } = await supabase.from("categories").insert(normalized).select("id").single();
+        if (error) throw error;
+        await audit("category_created", data.id, { name: normalized.name, slug: normalized.slug });
+        toast({ title: "Catégorie créée" });
+      }
+      setOpen(false);
+      void load();
+    } catch (error) {
+      toast({ title: "Erreur", description: errorMessage(error), variant: "destructive" });
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-    setOpen(false);
-    void load();
   };
 
   const toggleActive = async (r: Row) => {
@@ -278,7 +297,7 @@ const AdminCategories = () => {
         </>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(next) => { if (!submittingRef.current) setOpen(next); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{editing ? "Modifier la catégorie" : "Nouvelle catégorie"}</DialogTitle>
@@ -286,7 +305,7 @@ const AdminCategories = () => {
               {editing ? "Le type de catégorie existant est conservé." : "La nouvelle catégorie sera de type commerce."}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
+          <fieldset disabled={submitting} className="space-y-3">
             <div>
               <Label>Nom</Label>
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value, slug: form.slug || slugifyCategoryName(e.target.value) })} />
@@ -318,10 +337,10 @@ const AdminCategories = () => {
               <input type="checkbox" checked={form.is_active ?? true} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
               Active
             </label>
-          </div>
+          </fieldset>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setOpen(false)}>Annuler</Button>
-            <Button onClick={submit}>{editing ? "Enregistrer" : "Créer"}</Button>
+            <Button variant="ghost" disabled={submitting} onClick={() => setOpen(false)}>Annuler</Button>
+            <Button disabled={submitting} onClick={submit}>{editing ? "Enregistrer" : "Créer"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
