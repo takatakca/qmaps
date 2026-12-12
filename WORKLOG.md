@@ -1,3 +1,7 @@
+2026-12-12 | Codex | codex/qmaps-continuity-and-verification | 404 reproduit puis quatre lectures rétablies sur PostgreSQL jetable | garder les reçus privés et la raison du retrait sans annoncer une action indisponible | confirmer la CI et le SHA après livraison autorisée
+
+2026-12-12 | Codex | codex/qmaps-continuity-and-verification | limite et filtre manquant reproduits, 77 tests ciblés verts | retrouver les campagnes anciennes dans le filtre administrateur et relire la même page après une décision incertaine | confirmer la CI et le module Web servi
+
 2026-12-12 | Codex | codex/qmaps-readable-claims-and-activity | régression reproduite et corrigée sur PostgreSQL jetable | garder les reçus de revendication lisibles lorsque leur motif facultatif est indisponible | confirmer la CI et le SHA de l’API après livraison autorisée
 
 2026-12-12 | Codex | codex/qmaps-readable-claims-and-activity | course et faux état vide reproduits, 12 tests ciblés verts | isoler le fil Activité par compte et permettre de relire les abonnements indisponibles en GET | confirmer la CI et le module Web servi

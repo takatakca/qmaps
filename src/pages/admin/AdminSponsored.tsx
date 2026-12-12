@@ -60,8 +60,22 @@ function approvalBlock(row: Row): string | null {
 const hasRevision = (row: Row) => typeof row.updated_at === "string" && row.updated_at.length > 0;
 
 type CampaignFilter = SponsoredStatus | "all";
-type CampaignScope = { filter: CampaignFilter; attempt: number };
-type CampaignRead = { scope: CampaignScope; rows: Row[] | null };
+type CampaignCursor = Pick<Row, "created_at" | "id">;
+type CampaignScope = { filter: CampaignFilter; attempt: number; after: CampaignCursor | null };
+type CampaignRead = { scope: CampaignScope; rows: Row[] | null; next: CampaignCursor | null };
+
+const PAGE_SIZE = 100;
+const CAMPAIGN_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const CAMPAIGN_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function campaignCursor({ id, created_at }: CampaignCursor): CampaignCursor {
+  if (typeof id !== "string" || id.length !== 36 || !CAMPAIGN_ID.test(id) ||
+      typeof created_at !== "string" || created_at.trim() !== created_at ||
+      !CAMPAIGN_DATE.test(created_at) || !Number.isFinite(Date.parse(created_at))) {
+    throw new Error("Curseur des campagnes non confirmé");
+  }
+  return { id, created_at };
+}
 
 const AdminSponsored = () => {
   const { user } = useAuth();
@@ -70,14 +84,17 @@ const AdminSponsored = () => {
 
 function SponsoredForModerator({ reviewer }: { reviewer: string }) {
   const [filter, setFilter] = useState<CampaignFilter>("pending_review");
+  const [pages, setPages] = useState<(CampaignCursor | null)[]>([null]);
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<CampaignRead | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [working, setWorking] = useState<string | null>(null);
   const deciding = useRef(false);
   const active = useRef(false);
-  const scope = useMemo<CampaignScope>(() => ({ filter, attempt }), [filter, attempt]);
+  const after = pages[pages.length - 1];
+  const scope = useMemo<CampaignScope>(() => ({ filter, attempt, after }), [filter, attempt, after]);
   const current = read?.scope === scope ? read : null;
+  const next = current?.next;
 
   useEffect(() => {
     active.current = true;
@@ -89,19 +106,24 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
     void (async () => {
       try {
         let query = supabase.from("sponsored_campaigns").select(`*, business:businesses(id, name, city, is_active, is_claimed)`)
-          .order("created_at", { ascending: false }).limit(100);
+          .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE + 1);
         if (scope.filter !== "all") query = query.eq("status", scope.filter);
+        if (scope.after) {
+          const { id, created_at: date } = scope.after;
+          query = query.or(`created_at.lt.${date},and(created_at.eq.${date},id.lt.${id})`);
+        }
         const { data, error } = await query;
         if (cancelled) return;
-        if (error || !Array.isArray(data)) throw new Error("Liste des campagnes non confirmée");
-        const rows = data.flatMap((row) => {
+        if (error || !Array.isArray(data) || data.length > PAGE_SIZE + 1) throw new Error("Liste des campagnes non confirmée");
+        const next = data.length > PAGE_SIZE ? campaignCursor(data[PAGE_SIZE - 1]) : null;
+        const rows = data.slice(0, PAGE_SIZE).flatMap((row) => {
           if (!isSponsoredStatus(row.status) || !isSponsoredPlacement(row.placement)) return [];
           // Campaign moderation may still be required when the related listing is not readable.
           return [{ ...row, status: row.status, placement: row.placement, business: row.business ?? null }];
         });
-        setRead({ scope, rows });
+        setRead({ scope, rows, next });
       } catch {
-        if (!cancelled) setRead({ scope, rows: null });
+        if (!cancelled) setRead({ scope, rows: null, next: null });
       }
     })();
     return () => { cancelled = true; };
@@ -178,6 +200,7 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
     "approved",
     "rejected",
     "paused",
+    "ended",
     "draft",
     "all",
   ];
@@ -191,7 +214,7 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
               key={f}
               size="sm"
               variant={filter === f ? "default" : "outline"}
-              onClick={() => setFilter(f)}
+              onClick={() => { setFilter(f); setPages([null]); }}
             >
               {f === "all" ? "Toutes" : SPONSORED_STATUS_LABELS[f]}
             </Button>
@@ -300,6 +323,15 @@ function SponsoredForModerator({ reviewer }: { reviewer: string }) {
               </div>;
             })}
           </div>
+        )}
+        {(pages.length > 1 || next) && (
+          <nav aria-label="Pages des campagnes" className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" disabled={pages.length === 1}
+              onClick={() => setPages(pages.slice(0, -1))}>Campagnes plus récentes</Button>
+            <span className="text-sm text-muted-foreground">Page {pages.length}</span>
+            <Button type="button" variant="outline" disabled={!next}
+              onClick={() => { if (next) setPages([...pages, next]); }}>Campagnes plus anciennes</Button>
+          </nav>
         )}
       </div>
     </AdminLayout>

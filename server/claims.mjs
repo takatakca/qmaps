@@ -50,7 +50,9 @@ async function claimStatus(result, expected) {
 
 // A CASE expression still resolves its routine at parse time. Omit unavailable
 // reason readers from SQL so the older receipt can still be read.
-export async function readClaim(db, placeId, { includeRejectionCode = false, includeWithdrawal = false } = {}) {
+export async function readClaim(db, placeId, {
+  includeRejectionCode = false, includeWithdrawal = false, canWithdraw = false,
+} = {}) {
   const code = includeRejectionCode ? "public.qmaps_applicant_claim_rejection_code($1,NULL)" : "NULL";
   const result = await db.query(
     `SELECT public.qmaps_place_claim_state($1) AS status,
@@ -62,7 +64,7 @@ export async function readClaim(db, placeId, { includeRejectionCode = false, inc
     [placeId],
   );
   const claim = await claimStatus(result, ["none", "pending", "approved", "rejected", "superseded"]);
-  if (claim.status === "pending" && typeof result.rows[0].claim_id === "string")
+  if (claim.status === "pending" && canWithdraw && typeof result.rows[0].claim_id === "string")
     return { ...claim, claimId: result.rows[0].claim_id };
   return claim.status === "approved" ? { ...claim, managementAvailable: result.rows[0].management_available === true } : claim;
 }
