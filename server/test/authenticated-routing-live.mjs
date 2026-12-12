@@ -273,7 +273,14 @@ try {
     ], `UPDATE public.businesses SET payment_methods=ARRAY['Espèces',:'payment']
         WHERE id=:'fixture_id'::uuid;`),
   });
-  await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    seedLegacyHistory: () => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-f", "-",
+    ], `UPDATE public.businesses SET founding_year=9999,
+          business_history='Récit hérité' || chr(1) || ' de recette'
+        WHERE id=:'fixture_id'::uuid;`),
+  });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([
     "exec", dbContainer, "psql", "-X", "-U", "postgres", "-d", "qmaps",

@@ -1643,9 +1643,9 @@ async function route(req, res) {
         !data.expected || typeof data.expected !== "object" || Array.isArray(data.expected) ||
         Object.keys(data.expected).some((key) => !["founding_year", "business_history"].includes(key)) ||
         !Object.hasOwn(data.expected, "founding_year") || !Object.hasOwn(data.expected, "business_history")) invalidHistory();
-    const next = canonicalBusinessHistory(data.founding_year, data.business_history);
-    const expected = canonicalBusinessHistory(data.expected.founding_year, data.expected.business_history);
-    if (!next || !expected) invalidHistory();
+    const { expected } = data;
+    const next = canonicalBusinessHistory(data.founding_year, data.business_history, expected);
+    if (!next) invalidHistory();
     const history = next.business_history !== expected.business_history && typeof next.business_history === "string" && next.business_history.trim() === ""
       ? null : next.business_history;
     try {

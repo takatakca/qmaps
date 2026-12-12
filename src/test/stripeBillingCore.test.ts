@@ -91,6 +91,59 @@ describe("explicit independent billing returns", () => {
     });
   });
 
+  it("allows the same Node Checkout to be resumed after an in-flight provider conflict", async () => {
+    const f = fixture();
+    const { checkout } = f.handlersFor("qmaps-account-v1");
+    const create = f.provider.checkout.sessions.create;
+    const createSession = create.getMockImplementation()!;
+    let markInFlight = () => {};
+    let finishCreation = () => {};
+    const inFlight = new Promise<void>(resolve => { markInFlight = resolve; });
+    const waitForRelease = new Promise<void>(resolve => { finishCreation = resolve; });
+    create.mockImplementationOnce(async params => {
+      markInFlight();
+      await waitForRelease;
+      return createSession(params);
+    }).mockRejectedValueOnce(Object.assign(new Error("Private provider detail"), {
+      statusCode: 409, code: "idempotency_key_in_use",
+    }));
+
+    const first = checkout(f.request());
+    await inFlight;
+    const concurrent = await checkout(f.request());
+    finishCreation();
+    const confirmed = await first;
+
+    expect(concurrent.status).toBe(409);
+    expect(await concurrent.json()).toMatchObject({ error: "checkout_in_progress" });
+    expect(confirmed.status).toBe(200);
+    const receipt = await confirmed.json();
+    expect(receipt).toMatchObject({ id: "cs_local_fixture", billingJourney: "qmaps-account-v1" });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenNthCalledWith(1, expect.anything(), {
+      idempotencyKey: `qmaps-checkout-v1:${attemptId}`,
+    });
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+
+    const reservation = await f.store.claimCheckoutAttempt.mock.results[0].value;
+    f.store.claimCheckoutAttempt.mockResolvedValueOnce({ ...reservation, session_id: receipt.id });
+    const resumed = await checkout(f.request());
+    expect(resumed.status).toBe(200);
+    expect(await resumed.json()).toEqual(receipt);
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not classify a different provider conflict as an in-flight Checkout", async () => {
+    const f = fixture();
+    f.provider.checkout.sessions.create.mockRejectedValueOnce(Object.assign(new Error("Private provider detail"), {
+      statusCode: 409, code: "unrelated_conflict",
+    }));
+    const response = await f.handlersFor("qmaps-account-v1").checkout(f.request());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "internal_error" });
+    expect(f.store.attachCheckoutSession).not.toHaveBeenCalled();
+  });
+
   it("does not replay an unknown Classic attempt with different Node return parameters", async () => {
     const f = fixture();
     f.store.claimCheckoutAttempt.mockResolvedValueOnce({ outcome: "configuration_changed" });
