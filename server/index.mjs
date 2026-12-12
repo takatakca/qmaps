@@ -135,15 +135,13 @@ const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject|reject-with-reason))?)?$",
   "i",
 );
-const claimRejectionReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_reject_place_claim_with_code(uuid,text)'),
-      ('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),
-      ('public.qmaps_admin_claim_rejection_code(uuid)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+const applicantClaimRejectionCodeReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const adminClaimRejectionCodeReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_admin_claim_rejection_code(uuid)'),'EXECUTE') IS TRUE`;
+const claimRejectionReady = `(${applicantClaimRejectionCodeReady}) AND (${adminClaimRejectionCodeReady})
+  AND has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_reject_place_claim_with_code(uuid,text)'),'EXECUTE') IS TRUE`;
 const claimDecisionHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_recent_place_claim_decisions()'),'EXECUTE') IS TRUE`;
 const claimWithdrawalReady = `
@@ -326,10 +324,9 @@ async function claimWithdrawalAvailable(db) {
   const { rows: [{ available }] } = await db.query(`SELECT (${claimWithdrawalReady}) AS available`);
   return available === true;
 }
-async function rejectedClaimReplayCapabilities(db) {
+async function applicantClaimCapabilities(db) {
   const { rows: [capabilities] } = await db.query(
-    `SELECT has_function_privilege('authenticated',
-        to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE AS "includeRejectionCode",
+    `SELECT (${applicantClaimRejectionCodeReady}) AS "includeRejectionCode",
       (${claimWithdrawalReady}) AS "includeWithdrawal"`,
   );
   return capabilities;
@@ -897,7 +894,7 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const requestId = claimReceiptRequestId(url.searchParams);
     return reply(res, 200, await scoped(viewer, async db =>
-      readClaimSubmission(db, claimSubmission[1], requestId, await claimWithdrawalAvailable(db)), { readOnly: true }));
+      readClaimSubmission(db, claimSubmission[1], requestId, await applicantClaimCapabilities(db)), { readOnly: true }));
   }
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
@@ -906,13 +903,13 @@ async function route(req, res) {
     const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
       return reply(res, 200, await scoped(id, async db =>
-        readClaim(db, placeId, bound, bound && await claimWithdrawalAvailable(db)), { readOnly: true }));
+        readClaim(db, placeId, bound ? await applicantClaimCapabilities(db) : undefined), { readOnly: true }));
     }
     const input = await body(req, undefined, { strictUtf8: true });
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {
-      rejectedReplayCapabilities: bound ? () => rejectedClaimReplayCapabilities(db) : undefined,
+      rejectedReplayCapabilities: bound ? () => applicantClaimCapabilities(db) : undefined,
     })));
   }
   if (claimDecisionHistory && method === "GET") {
@@ -933,8 +930,14 @@ async function route(req, res) {
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
-    if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1]
-      ? db => readClaimDecision(db, consoleClaim[1], hasExactAccount(url.searchParams, id)) : claimQueue, { readOnly: true }));
+    if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1] ? async db => {
+      let includeRejectionCode = false;
+      if (hasExactAccount(url.searchParams, id)) {
+        const { rows: [capability] } = await db.query(`SELECT (${adminClaimRejectionCodeReady}) AS available`);
+        includeRejectionCode = capability.available === true;
+      }
+      return readClaimDecision(db, consoleClaim[1], includeRejectionCode);
+    } : claimQueue, { readOnly: true }));
     return reply(res, 200, await scoped(id, async db => {
       const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
       if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
@@ -948,6 +951,8 @@ async function route(req, res) {
         if (!hasExactAccount(url.searchParams, id))
           throw new ApiError(400, "Compte de gestion invalide");
         if (!Object.hasOwn(data, "rejectionCode")) throw new ApiError(400, "Motif de refus requis");
+        const { rows: [capability] } = await db.query(`SELECT (${claimRejectionReady}) AS available`);
+        if (!capability.available) throw new ApiError(404, "Motif de refus indisponible");
         return decideClaim(db, consoleClaim[1], "reject", data.rejectionCode);
       }
       if (decision === "reject" && Object.hasOwn(data, "rejectionCode"))
