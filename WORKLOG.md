@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-owner-receipts-427 | fermeture involontaire reproduite puis refusée sur PostgreSQL jetable | préserver les horaires hebdomadaires et le résumé public quand le type d’une plage ou du statut de fermeture est invalide | confirmer la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-classic-appointments | omission reproduite avec le SDK Classic, 14 tests ciblés verts | garder les demandes en cours après une annulation entre deux pages et relire la même page après une transition incertaine | confirmer la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-private-results | historique vide erroné reproduit, 50 tests ciblés verts | vérifier le compte après la lecture de l’historique #35 même si toutes les fiches sont retirées | confirmer la recette Chromium, PostgreSQL et le Web servi
+
 2026-12-12 | Codex | codex/qmaps-owner-contact-receipt | faux reçu reproduit et refus confirmé sur PostgreSQL jetable | préserver la saisie Unicode exacte des revendications en refusant les octets et les champs mal formés | vérifier la CI et le SHA de l’API livrée par la voie autorisée
 
 2026-12-12 | Codex | codex/qmaps-classic-transfer-pages | limite reproduite avec le SDK Classic et 30 tests ciblés verts | retrouver la 101e demande de transfert à date égale et relire la même page après échec ou décision | vérifier la CI et le module Web servi

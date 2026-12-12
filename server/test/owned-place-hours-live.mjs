@@ -101,9 +101,23 @@ export async function verifyOwnedPlaceHours({ localApi, place, owner, observer, 
   await request(guardedPath, { ...usingOwner, method: "PUT", data: { hours_json: fullWeek(), expected: second.hours_json, autre: 1 }, status: 400 });
   assert.deepEqual((await read()).hours_json, second.hours_json);
 
-  // Idempotence : resoumettre la même semaine ne change rien.
+  // Des types incorrects ne doivent pas fermer et republier une journée ouverte.
   const rowVersion = () => sql("SELECT xmin::text FROM public.businesses WHERE id=:'place';");
   const untouched = rowVersion();
+  for (const monday of [
+    { ...withBreak.monday, closed: "false" },
+    { ...withBreak.monday, blocks: withBreak.monday.blocks[0] },
+  ]) {
+    assert.deepEqual(await save({ ...withBreak, monday }, second.hours_json, 400), { error: "Heures invalides" });
+  }
+  assert.deepEqual(await read(), second);
+  const retained = await request(`/v1/browser/directory/${place.id}`);
+  assert.deepEqual({ hours_json: retained.hours_json, hours: retained.hours },
+    { hours_json: second.hours_json, hours: second.hours });
+  assert.equal(rowVersion(), untouched);
+  console.log("Owner hours refuse malformed day fields without closing or republishing an open day.");
+
+  // Idempotence : resoumettre la même semaine ne change rien.
   assert.deepEqual(await save(second.hours_json, second.hours_json), second);
   assert.equal(rowVersion(), untouched);
 
