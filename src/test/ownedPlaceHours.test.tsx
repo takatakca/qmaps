@@ -152,6 +152,39 @@ describe("heures dans Mon commerce", () => {
     expect(api.mock.calls.map(([, m]) => m)).toEqual(["GET", "PUT", "GET"]);
   });
 
+  it("conserve la révision brute si une relecture change une donnée héritée hors des plages affichées", async () => {
+    const concurrent = { ...week, monday: { ...week.monday, booking: "Sur rendez-vous" } };
+    api.mockResolvedValueOnce(loaded(week)).mockResolvedValueOnce(loaded(concurrent))
+      .mockResolvedValueOnce(loaded({ ...week, monday: day("08:00", "17:00") }));
+    await mount();
+    await act(async () => setTime("#h-monday-0-o", "08:00"));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["qmaps-owned-place-hours", viewer, place] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await save();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "GET"]);
+    expect(host).toHaveTextContent("Les heures ont changé pendant votre modification.");
+    expect(host.querySelector("#h-monday-0-o")).toHaveValue("08:00");
+    expect(saveBtn()).toBeDisabled();
+  });
+
+  it("ne signale pas de conflit si les mêmes clés reviennent dans un autre ordre", async () => {
+    const reordered = Object.fromEntries(Object.entries(week).reverse()) as WeeklyHours;
+    const saved = loaded({ ...week, monday: day("08:00", "17:00") });
+    api.mockResolvedValueOnce(loaded(week)).mockResolvedValueOnce(loaded(reordered)).mockResolvedValueOnce(saved);
+    await mount();
+    await act(async () => setTime("#h-monday-0-o", "08:00"));
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["qmaps-owned-place-hours", viewer, place] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(saveBtn()).toBeEnabled();
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Heures enregistrées."));
+    expect(api.mock.calls[2][2]).toMatchObject({ expected: week });
+  });
+
   it("relit après une réponse perdue et ne confirme que la semaine réellement enregistrée", async () => {
     const edited = { ...week, monday: day("08:00", "17:00") };
     api.mockResolvedValueOnce(loaded(week))

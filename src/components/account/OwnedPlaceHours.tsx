@@ -17,10 +17,11 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 // semaine éditée est validée et canonisée par le serveur.
 type OwnedHours = { id: string; hours_json: unknown; hours: string | null };
 const canonical = (week: WeeklyHours | null | undefined) => JSON.stringify(parseWeeklyHours(week) ?? null);
-// PostgreSQL can reorder object keys and the API omits an empty optional note.
-function weekReceipt(week: unknown) {
+// PostgreSQL can reorder object keys. Only a canonical write receipt may
+// omit an empty optional note, while the optimistic revision stays exact.
+function orderedHoursJson(week: unknown, omitNullDayNote = false) {
   const fields = week && typeof week === "object" ? week as Record<string, unknown> : {};
-  const days = new Set(DAYS.map(day => fields[day]));
+  const days = new Set(omitNullDayNote ? DAYS.map(day => fields[day]) : []);
   return JSON.stringify(week, (_key, value) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return value;
     const keys = Object.keys(value).sort();
@@ -29,7 +30,7 @@ function weekReceipt(week: unknown) {
   });
 }
 const matchesSavedHours = (receipt: OwnedHours, week: WeeklyHours) =>
-  weekReceipt(receipt.hours_json) === weekReceipt(week) && receipt.hours === summarizeWeeklyHours(week);
+  orderedHoursJson(receipt.hours_json, true) === orderedHoursJson(week, true) && receipt.hours === summarizeWeeklyHours(week);
 const cloneWeek = (week: WeeklyHours): WeeklyHours =>
   DAYS.reduce((acc, d) => { acc[d] = { closed: week[d].closed, blocks: week[d].blocks.map(b => ({ ...b })), note: week[d].note ?? null }; return acc; }, {} as WeeklyHours);
 const allBlocksValid = (week: WeeklyHours) => DAYS.every(d => week[d].closed || (week[d].blocks.length > 0 && week[d].blocks.every(isValidBlock)));
@@ -60,7 +61,7 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
     const parsed = parseWeeklyHours(loaded.hours_json);
     return {
       storedWeek: parsed ?? defaultWeeklyHours(),
-      needsSummaryRepair: parsed !== null && weekReceipt(parsed) === weekReceipt(loaded.hours_json) &&
+      needsSummaryRepair: parsed !== null && orderedHoursJson(parsed, true) === orderedHoursJson(loaded.hours_json, true) &&
         DAYS.every(day => {
           const { blocks, note } = parsed[day];
           return blocks.length <= 2 && (note == null || (note.length <= 300 && !/\p{Cc}/u.test(note)));
@@ -68,7 +69,7 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
     };
   }, [loaded.hours_json, loaded.hours]);
   const storedCanonical = useMemo(() => canonical(storedWeek), [storedWeek]);
-  const [draft, setDraft] = useState<{ week: WeeklyHours; baseline: string } | null>(null);
+  const [draft, setDraft] = useState<{ week: WeeklyHours; baseline: unknown } | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [awaitingRead, setAwaitingRead] = useState<WeeklyHours | null>(null);
@@ -83,7 +84,7 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
     if (savedReceipt && savedReceipt.prior !== loaded) setSavedReceipt(c => c === savedReceipt ? null : c);
   }, [loaded, savedReceipt]);
   const week = draft?.week ?? storedWeek;
-  const conflict = draft !== null && draft.baseline !== storedCanonical;
+  const conflict = draft !== null && orderedHoursJson(draft.baseline) !== orderedHoursJson(loaded.hours_json);
   const dirty = draft !== null && canonical(week) !== storedCanonical;
   const valid = allBlocksValid(week);
   const canSave = (dirty || needsSummaryRepair) && valid && !conflict && !busy && !refreshing && !failedRefresh && !awaitingRead
@@ -92,7 +93,7 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
   function mutate(fn: (w: WeeklyHours) => void) {
     const next = cloneWeek(week);
     fn(next);
-    setDraft(canonical(next) === storedCanonical ? null : { week: next, baseline: draft?.baseline ?? storedCanonical });
+    setDraft(canonical(next) === storedCanonical ? null : { week: next, baseline: draft ? draft.baseline : loaded.hours_json });
     setStatus(null);
   }
   const toggleClosed = (d: DayKey, closed: boolean) => mutate(w => {
@@ -131,7 +132,7 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
     await run(async () => {
       setStatus(null);
       try {
-        const receipt = await save(submitted, loaded.hours_json);
+        const receipt = await save(submitted, draft ? draft.baseline : loaded.hours_json);
         if (receipt && matchesSavedHours(receipt, submitted)) await saved(receipt);
         else { setAwaitingRead(submitted); await reconcile(submitted); }
       } catch (error) {

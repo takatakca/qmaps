@@ -214,9 +214,14 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         const refusal = await get(merchant, scopedProfile(unrelatedAccount(merchant.id)), 409);
         must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
         if (scope === "approved-claim") {
-          const claim = await get(merchant, `/places/${placeId}/claim?` + query);
-          must(claim?.status === "approved" && claim.managementAvailable === true,
+          const claimPath = `/places/${placeId}/claim`;
+          const claim = await get(merchant, `${claimPath}?${query}`);
+          must(exactFields(claim, ["status", "managementAvailable"]) && claim.status === "approved" && claim.managementAvailable === true,
             `${origin} — revendication approuvée et droit de gestion actuel non confirmés.`);
+          const otherAccount = new URLSearchParams({ account: unrelatedAccount(merchant.id) });
+          const refusedClaim = await get(merchant, `${claimPath}?${otherAccount}`, 409);
+          must(exactFields(refusedClaim, ["error"]) && refusedClaim.error === "Session modifiée",
+            `${origin} — la revendication ne confirme pas le refus du contexte de compte différent.`);
         }
         await verifyConsoleRefusal(merchant);
       }
