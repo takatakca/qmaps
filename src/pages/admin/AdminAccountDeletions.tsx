@@ -160,6 +160,11 @@ const AdminAccountDeletions = () => {
 
   const updateStatus = async (req: DeletionRequest, newStatus: AccountDeletionStatus) => {
     if (!user || requestBusy.current || queueRead.current) return;
+    if (req.status === "completed") return;
+    if (newStatus === "completed") {
+      toast({ title: "Suppression non vérifiée", description: "La clôture exige une preuve de suppression effective par le processus autorisé.", variant: "destructive" });
+      return;
+    }
     const actor = user.id;
     const scope = `${actor}:${req.id}`;
     if (requestChecks[scope]) return;
@@ -385,7 +390,7 @@ const AdminAccountDeletions = () => {
                       >
                         Ajouter note seulement
                       </Button>
-                      {ACCOUNT_DELETION_STATUSES.filter((s) => s !== req.status).map((s) => (
+                      {ACCOUNT_DELETION_STATUSES.filter((s) => req.status !== "completed" && s !== req.status && s !== "completed").map((s) => (
                         <Button
                           key={s}
                           size="sm"
