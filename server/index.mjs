@@ -472,8 +472,12 @@ async function route(req, res) {
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND NOT EXISTS (
+          -- The scoped owner catalogue and direct editor reads use column grants.
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description'),
-            ('is_active'), ('status')) AS needed(column_name)
+            ('is_active'), ('status'), ('phone'), ('website'), ('address'), ('region'),
+            ('postal_code'), ('latitude'), ('longitude'), ('hours_json'), ('hours'), ('special_hours'),
+            ('founding_year'), ('business_history'), ('attributes'), ('amenities'), ('payment_methods'),
+            ('languages'), ('accessibility')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
             AND attribute.attname=needed.column_name AND attribute.attnum>0 AND NOT attribute.attisdropped
           WHERE has_column_privilege('authenticated',businesses,attribute.attnum,'SELECT') IS DISTINCT FROM true

@@ -70,6 +70,7 @@ export default function MerchantReviews({ viewer, onVerifySession }: { viewer: s
     )}
     <Link className="inline-block underline" to={ownedMerchantUrl}>Mon commerce sur QMAPS</Link>
   </section>;
+  const ownerPaging = selected.owner_review_paging_available === true;
   return <section className="space-y-4" aria-labelledby="merchant-reviews-place">
     <h2 id="merchant-reviews-place" className="font-heading text-xl font-semibold">{selected.name}</h2>
     <nav aria-label="Gestion de ce commerce" className="flex flex-wrap gap-3">
@@ -80,9 +81,10 @@ export default function MerchantReviews({ viewer, onVerifySession }: { viewer: s
       <p>Les avis sont disponibles seulement pour les fiches publiées.</p>
     ) : (
       <>
-        <PublicationTerms key={viewer} userId={viewer} />
-        <OwnedReviews place={selected.id} viewer={viewer} owner
-          ownerPaging={selected.owner_review_paging_available === true}
+        {ownerPaging ? <PublicationTerms key={viewer} userId={viewer} /> : (
+          <p>La réponse aux avis est indisponible pour le moment.</p>
+        )}
+        <OwnedReviews place={selected.id} viewer={viewer} owner ownerPaging={ownerPaging}
           onVerifyOwnerSession={onVerifySession} />
       </>
     )}

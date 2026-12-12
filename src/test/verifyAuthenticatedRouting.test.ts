@@ -407,9 +407,22 @@ describe("QMAPS authenticated release verification", () => {
     expect(opened.size).toBe(0);
   });
 
+  it("certifies the existing read contract for inherited null entries inside owner attribute lists", async () => {
+    const { request, closed, opened } = ownerEditorRequests((_origin, section, row) => Response.json(section === "attributes"
+      ? { ...row, payment_methods: ["Espèces", null], languages: [null, "Français"], accessibility: [null] }
+      : row));
+    const report = vi.fn();
+    await verifyAuthenticatedRouting(ownerQaFixture(), request, report, "owner-editor");
+    expect(report).toHaveBeenCalledTimes(3);
+    expect(closed).toEqual(clientOrigins);
+    expect(opened.size).toBe(0);
+  });
+
   it.each([
     ["wrong subject", "history", (row: object) => Response.json({ ...row, id: ownerId }), /section history/],
     ["wrong shape", "attributes", (row: object) => Response.json({ ...row, languages: privateMarker }), /section attributes/],
+    ["null array", "attributes", (row: object) => Response.json({ ...row, languages: null }), /section attributes/],
+    ["wrong array member", "attributes", (row: object) => Response.json({ ...row, languages: [true, null] }), /section attributes/],
     ["extra field", "contact", (row: object) => Response.json({ ...row, marker: privateMarker }), /section contact/],
     ["missing hours data", "special-hours", () => Response.json({ id: ownerPlace }), /section special-hours/],
     ["legacy API", "hours", () => Response.json({ error: privateMarker }, { status: 404 }), /places\/\{id\}\/hours — HTTP 404/],

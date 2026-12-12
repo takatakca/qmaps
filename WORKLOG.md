@@ -1,3 +1,11 @@
+2026-12-12 | Codex | codex/qmaps-merchant-review-compatibility | PUT inattendu reproduit, 70 tests ciblés verts | garder les avis marchands en lecture seule sans capacité propriétaire confirmée et préserver la réponse dans Mon espace | confirmer la CI, le SHA Web et la relecture de la capacité API
+
+2026-12-12 | Codex | codex/qmaps-owner-integrity-430 | 17 faux états de disponibilité reproduits puis corrigés sur PostgreSQL jetable | exiger les droits de lecture des colonnes pour les sections de gestion de fiche | confirmer la CI et le SHA de l’API après livraison autorisée
+
+2026-12-12 | Codex | codex/qmaps-classic-confirmed-details-430 | faux succès reproduit, 27 tests SDK isolés verts | confirmer la photo Classic avec un reçu exact ou une relecture de la même ligne sans rejouer l’envoi | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-readonly-review-fallback | faux échec reproduit, 64 tests ciblés et PostgreSQL jetable verts | valider la présence d’un élément NULL dans la lecture seule d’un attribut propriétaire hérité | confirmer la CI et le Web servi
+
 2026-12-12 | Taktak | codex/qmaps-merchant-reviews-independent → PR #347 | PR #347 | réconcilier le raccordement des avis avec main sans retirer les garde-fous existants | CI combinée, publication par la voie existante et preuves LIVE distinctes
 
 2026-12-12 | Codex | codex/qmaps-classic-account-receipt | écrasement reproduit puis corrigé, PostgreSQL jetable et 74 tests Web ciblés verts | ouvrir depuis l’aperçu Classic la galerie de la fiche exacte et préserver les photos ajoutées ailleurs | vérifier la CI et le module Web servi
