@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-classic-project-reports | limite reproduite, 29 tests ciblés et PostgreSQL jetable verts | atteindre la 101e fiche du catalogue Classic à date égale et relire le même curseur sans toucher aux revendications | confirmer la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-owner-fields-428 | blocage reproduit et corrigé sur PostgreSQL jetable, 18 tests Web ciblés verts | garder les éléments NULL hérités des attributs dans la version et le reçu propriétaire | vérifier la CI, le Web servi et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-confirmed-account | faux formulaire reproduit, 52 tests ciblés et Chromium sur PostgreSQL jetable verts | vérifier le compte courant après un 401 d’une ancienne session de l’historique #35 | confirmer la CI et le Web servi
+
 2026-12-12 | Codex | codex/qmaps-owner-receipts-427 | fermeture involontaire reproduite puis refusée sur PostgreSQL jetable | préserver les horaires hebdomadaires et le résumé public quand le type d’une plage ou du statut de fermeture est invalide | confirmer la CI et le SHA de l’API livrée par la voie autorisée
 
 2026-12-12 | Codex | codex/qmaps-classic-appointments | omission reproduite avec le SDK Classic, 14 tests ciblés verts | garder les demandes en cours après une annulation entre deux pages et relire la même page après une transition incertaine | confirmer la CI et le module Web servi

@@ -1770,10 +1770,10 @@ async function route(req, res) {
       const value = sanitizeAttributeList(data[key], allowed);
       const snapshot = data.expected[key];
       if (!value || !Array.isArray(snapshot) || !snapshot.every(item =>
-        typeof item === "string" && item.isWellFormed() && !item.includes("\0"))) invalidAttrs();
+        item === null || (typeof item === "string" && item.isWellFormed() && !item.includes("\0")))) invalidAttrs();
       // The guarded SQL update validates the entire snapshot against the
-      // stored row under lock before applying any values. Keep existing
-      // legacy choices from that snapshot and accept edits to current options.
+      // stored row under lock. Keep existing legacy choices, including nulls,
+      // from that snapshot and accept edits only to current options.
       const legacy = new Set(snapshot.filter(item => !allowed.includes(item)));
       next[key] = [...value, ...legacy];
       expected[key] = snapshot;

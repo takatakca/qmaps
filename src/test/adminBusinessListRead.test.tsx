@@ -19,7 +19,7 @@ const business = {
 };
 let host: HTMLDivElement;
 let root: Root;
-let businessesResponse: () => Response;
+let businessesResponse: (url: URL) => Response;
 let requests: string[];
 
 beforeEach(() => {
@@ -34,9 +34,7 @@ beforeEach(() => {
     expect(init.method).toBe("GET");
     requests.push(url.pathname);
     if (url.pathname === "/rest/v1/businesses") {
-      expect(url.searchParams.get("order")).toBe("created_at.desc");
-      expect(url.searchParams.get("limit")).toBe("100");
-      return businessesResponse();
+      return businessesResponse(url);
     }
     expect(url.pathname).toBe("/rest/v1/business_claims");
     return Response.json([]);
@@ -84,4 +82,43 @@ it("does not treat an empty HTTP 204 response as a confirmed empty collection", 
   expect(host).not.toHaveTextContent("Aucune entreprise.");
   expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de lire les entreprises.");
   expect(retry()).toBeEnabled();
+});
+
+it("can reach a 101st business with a tied timestamp and retry the same page after a read failure", async () => {
+  const time = "2026-12-10T11:00:00.123456+00:00";
+  const rows = Array.from({ length: 101 }, (_, index) => ({
+    ...business,
+    id: `8c9bfd00-00a0-4a2f-8748-${String(101 - index).padStart(12, "0")}`,
+    name: `Fiche de recette n°${index + 1}`,
+    created_at: time,
+    is_active: index < 100,
+  }));
+  const pages: URL[] = [];
+  businessesResponse = url => {
+    pages.push(url);
+    const limit = Number(url.searchParams.get("limit"));
+    if (!url.searchParams.has("or")) return Response.json(rows.slice(0, limit));
+    if (pages.length === 2) return Response.json({ message: "Service indisponible" }, { status: 503 });
+    return Response.json(rows.slice(100));
+  };
+  const button = (label: string) => [...host.querySelectorAll("button")].find(el => el.textContent === label);
+  await open();
+  expect(host).toHaveTextContent(rows[99].name);
+  expect(host).not.toHaveTextContent(rows[100].name);
+  const next = button("Entreprises plus anciennes");
+  expect(next).toBeEnabled();
+  await act(async () => next!.click());
+  expect(retry()).toBeEnabled();
+  await act(async () => retry()!.click());
+  expect(host).toHaveTextContent(rows[100].name);
+  expect(host).not.toHaveTextContent(rows[99].name);
+  expect(button("Réactiver")).toBeEnabled();
+  expect(button("Entreprises plus anciennes")).toBeDisabled();
+  expect(pages.map(url => url.searchParams.get("order"))).toEqual(Array(3).fill("created_at.desc,id.desc"));
+  const boundary = `(created_at.lt.${time},and(created_at.eq.${time},id.lt.${rows[99].id}))`;
+  expect(pages.map(url => url.searchParams.get("or"))).toEqual([null, boundary, boundary]);
+  expect(requests.filter(path => path === "/rest/v1/business_claims")).toHaveLength(1);
+  await act(async () => button("Entreprises plus récentes")!.click());
+  expect(host).toHaveTextContent(rows[99].name);
+  expect(host).not.toHaveTextContent(rows[100].name);
 });
