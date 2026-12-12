@@ -72,6 +72,13 @@ const ownConversationReadRoute = new RegExp('^/v1/me/conversations/(' + uuid + '
 const ownNotificationReadRoute = new RegExp('^/v1/me/notifications/(' + uuid + ')/read$', 'i');
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
+const ownerPostWithdrawalReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_withdraw_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const ownerPostEditReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post_content(uuid,uuid)'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),'EXECUTE') IS TRUE`;
 const ownerMenuRoute = /^\/v1\/places\/([^/]+)\/owner-menu(?:\/([^/]+))?$/i;
 const ownerMenuReady = `
   NOT EXISTS (
@@ -464,6 +471,8 @@ async function route(req, res) {
         AND (${ownerTransferReady})
         AND (${ownerTransferInitiationReady})
         AND (${ownerReviewsReady})
+        AND (${ownerPostWithdrawalReady})
+        AND (${ownerPostEditReady})
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
         AND (${listingReportReceiptReady})
@@ -490,10 +499,6 @@ async function route(req, res) {
             ('public.qmaps_submit_place_claim(uuid,text,text,text)'),
             ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
             ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
-            ('public.qmaps_read_owned_post(uuid,uuid)'),
-            ('public.qmaps_withdraw_owned_post(uuid,uuid)'),
-            ('public.qmaps_read_owned_post_content(uuid,uuid)'),
-            ('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
             ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
@@ -1322,8 +1327,8 @@ async function route(req, res) {
                 is_active IS TRUE AS waitlist_settings_available,
                 CASE WHEN is_active IS FALSE THEN false WHEN is_active AND (${ownerReviewsReady}) THEN true END
                   AS owner_review_paging_available,
-                is_active AS owner_post_withdrawal_available,
-                is_active AS owner_post_edit_available,
+                (is_active AND (${ownerPostWithdrawalReady})) AS owner_post_withdrawal_available,
+                (is_active AND (${ownerPostEditReady})) AS owner_post_edit_available,
                 (is_active AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
                   AND (${ownerStorefrontActionReady})) AS owner_storefront_action_available,
                 (is_active IS TRUE AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
