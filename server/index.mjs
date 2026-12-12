@@ -1733,11 +1733,17 @@ async function route(req, res) {
         !keys.every((key) => Object.hasOwn(data.expected, key))) invalidAttrs();
     const next = {}, expected = {};
     for (const key of keys) {
-      const value = sanitizeAttributeList(data[key], ATTRIBUTE_LISTS[key]);
-      const exp = sanitizeAttributeList(data.expected[key], ATTRIBUTE_LISTS[key]);
-      if (!value || !exp) invalidAttrs();
-      next[key] = value;
-      expected[key] = exp;
+      const allowed = ATTRIBUTE_LISTS[key];
+      const value = sanitizeAttributeList(data[key], allowed);
+      const snapshot = data.expected[key];
+      if (!value || !Array.isArray(snapshot) || !snapshot.every(item =>
+        typeof item === "string" && item.isWellFormed() && !item.includes("\0"))) invalidAttrs();
+      // The guarded SQL update validates the entire snapshot against the
+      // stored row under lock before applying any values. Keep existing
+      // legacy choices from that snapshot and accept edits to current options.
+      const legacy = new Set(snapshot.filter(item => !allowed.includes(item)));
+      next[key] = [...value, ...legacy];
+      expected[key] = snapshot;
     }
     try {
       const result = await scoped(viewer, (db) => db.query(

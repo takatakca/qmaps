@@ -18,12 +18,11 @@ const GROUPS: { key: AttrKey; title: string; options: string[] }[] = [
 ];
 type AttrKey = "payment_methods" | "languages" | "accessibility";
 type OwnedAttributes = { id: string; payment_methods: string[]; languages: string[]; accessibility: string[] };
-const sanitize = (input: unknown, allowed: string[]): string[] | null => {
-  if (!Array.isArray(input) || input.some(x => typeof x !== "string")) return null;
+const selectedOptions = (input: string[], allowed: string[]): string[] => {
   const chosen = new Set(input);
   return allowed.filter(o => chosen.has(o));
 };
-const canonical = (a: OwnedAttributes) => JSON.stringify(GROUPS.map(g => sanitize(a[g.key], g.options)));
+const canonical = (a: OwnedAttributes) => JSON.stringify(GROUPS.map(g => [...new Set(a[g.key])].sort()));
 const uncertainReceipt = "Les attributs n’ont pas été entièrement confirmés. Votre saisie est conservée.";
 const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
   && error.message === "La fiche a changé depuis sa lecture";
@@ -34,9 +33,9 @@ function verifiedAttributes(value: unknown, place: string): OwnedAttributes | nu
   if (!value || typeof value !== "object" || (value as { id?: unknown }).id !== place) return null;
   const out = { id: place } as OwnedAttributes;
   for (const g of GROUPS) {
-    const list = sanitize((value as Record<string, unknown>)[g.key], g.options);
-    if (!Array.isArray((value as Record<string, unknown>)[g.key])) return null;
-    out[g.key] = list ?? [];
+    const list = (value as Record<string, unknown>)[g.key];
+    if (!Array.isArray(list) || list.some(item => typeof item !== "string")) return null;
+    out[g.key] = list;
   }
   return out;
 }
@@ -211,8 +210,12 @@ export default function OwnedPlaceAttributes({ place, viewer, onSave }: {
     }} save={async (next, expected) => {
       let reply: unknown;
       try {
+        // Only the offered options are editable. The exact baseline also
+        // carries older values for the version check and receipt comparison.
         reply = await ownedApi<unknown>(endpoint, "PUT", {
-          payment_methods: next.payment_methods, languages: next.languages, accessibility: next.accessibility,
+          payment_methods: selectedOptions(next.payment_methods, PAYMENT_METHODS),
+          languages: selectedOptions(next.languages, LANGUAGES),
+          accessibility: selectedOptions(next.accessibility, ACCESSIBILITY),
           expected: { payment_methods: expected.payment_methods, languages: expected.languages, accessibility: expected.accessibility },
         });
       } catch (error) {

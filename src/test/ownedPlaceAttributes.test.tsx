@@ -72,6 +72,31 @@ describe("attributs dans Mon commerce", () => {
     expect(saveBtn()).toBeDisabled();
   });
 
+  it("envoie l’instantané hérité exact et confirme l’ajout moderne avec l’ancienne valeur", async () => {
+    const initial = base({ payment_methods: ["Espèces", "Mode historique"] });
+    const saved = base({ payment_methods: ["Espèces", "Interac", "Mode historique"] });
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
+    await mount();
+    await act(async () => { chip("Interac"); });
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Attributs enregistrés."));
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      payment_methods: ["Espèces", "Interac"], languages: [], accessibility: [],
+      expected: { payment_methods: initial.payment_methods, languages: [], accessibility: [] },
+    });
+  });
+
+  it("exige un reçu qui conserve aussi l’ancienne valeur", async () => {
+    const initial = base({ payment_methods: ["Espèces", "Mode historique"] });
+    const incomplete = base({ payment_methods: ["Espèces", "Interac"] });
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(incomplete).mockResolvedValueOnce(incomplete);
+    await mount();
+    await act(async () => { chip("Interac"); });
+    await save();
+    await vi.waitFor(() => expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]));
+    expect(host).not.toHaveTextContent("Attributs enregistrés.");
+  });
+
   it("peut tout décocher et envoie des listes vides", async () => {
     api.mockResolvedValueOnce(base({ payment_methods: ["Débit"] })).mockResolvedValueOnce(base());
     await mount();

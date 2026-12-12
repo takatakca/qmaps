@@ -259,7 +259,13 @@ try {
     ], `SELECT coalesce(attributes,'{}'::jsonb) FROM public.businesses WHERE id=:'fixture_id'::uuid;`).trim()),
   });
   await verifyOwnedPlaceSpecialHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
-  await verifyOwnedPlaceAttributes({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedPlaceAttributes({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    seedLegacyPayment: payment => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `payment=${payment}`, "-f", "-",
+    ], `UPDATE public.businesses SET payment_methods=ARRAY['Espèces',:'payment']
+        WHERE id=:'fixture_id'::uuid;`),
+  });
   await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([
