@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-native-receipts | écrasement reproduit avec le SDK et 18 tests ciblés verts | enregistrer et contrôler seulement les champs modifiés du logo et des points forts | vérifier la CI et les lectures autorisées du module Classic
+
+2026-12-12 | Codex | codex/qmaps-native-receipts | écrasement reproduit, 30 tests ciblés et PostgreSQL jetable verts | conserver la révision brute des commodités et le brouillon lors d’une relecture | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-native-receipts | artefacts et étapes GitHub vérifiés | consigner le run natif #66, son archive iOS non signée et l’échec de signature Android | confirmer les paquets signés via le coffre autorisé
+
 2026-12-12 | Codex | codex/qmaps-approved-claim-qa | écrasement de la révision reproduit et 23 tests ciblés verts | conserver la révision brute des heures pendant une relecture du brouillon | vérifier la CI et le module Web servi
 
 2026-12-12 | Codex | codex/qmaps-approved-claim-qa | omission reproduite avec le SDK et 26 tests ciblés verts | retrouver et traiter les avis Classic après les 150 premiers avec une pagination date et UUID | confirmer la CI, le module Web servi et la lecture administrateur autorisée
