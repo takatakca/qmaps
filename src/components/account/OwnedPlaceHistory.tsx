@@ -22,8 +22,9 @@ const hasForbiddenControls = (value: string) => Array.from(value).some(character
 function verified(value: unknown, place: string): OwnedHistory | null {
   if (!value || typeof value !== "object" || (value as { id?: unknown }).id !== place) return null;
   const row = value as { founding_year?: unknown; business_history?: unknown };
+  // Private receipts reflect stored history, including legacy years the merchant can correct.
   if ((row.founding_year !== null && (!Number.isInteger(row.founding_year) ||
-      (row.founding_year as number) < 1000 || (row.founding_year as number) > currentYear)) ||
+      (row.founding_year as number) < 1000 || (row.founding_year as number) > 9999)) ||
       (row.business_history !== null && typeof row.business_history !== "string")) return null;
   return { id: place, founding_year: row.founding_year as number | null,
     business_history: row.business_history as string | null };
@@ -53,24 +54,27 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button></div>;
 
   const current: HistoryFields = { founding_year: loaded.founding_year, business_history: loaded.business_history };
-  const year = draft?.year ?? (loaded.founding_year === null ? "" : String(loaded.founding_year));
-  const story = draft?.story ?? (loaded.business_history ?? "");
+  const savedYear = loaded.founding_year === null ? "" : String(loaded.founding_year);
+  const savedStory = loaded.business_history ?? "";
+  const year = draft?.year ?? savedYear;
+  const story = draft?.story ?? savedStory;
+  const storyUnchanged = story === savedStory;
   const intended: HistoryFields = {
     founding_year: year === "" ? null : Number(year),
-    business_history: story === (loaded.business_history ?? "") ? loaded.business_history : (story.trim() || null),
+    business_history: storyUnchanged ? loaded.business_history : (story.trim() || null),
   };
   const baseline = draft?.baseline ?? current;
   const changed = !same(intended, current);
-  const yearValid = year === "" || (/^\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
+  const yearValid = year === savedYear || year === "" || (/^\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
     Number(year) >= 1000 && Number(year) <= currentYear);
-  const storyValid = countCharacters(story) <= 2000 && !hasForbiddenControls(story);
+  const storyValid = storyUnchanged || (countCharacters(story) <= 2000 && !hasForbiddenControls(story));
   const stale = conflict || (draft !== null && !same(baseline, current));
   const canSave = Boolean(draft) && changed && yearValid && storyValid && !stale && !busy && !result.isFetching;
 
   function edit(patch: Partial<Pick<Draft, "year" | "story">>) {
     setDraft(previous => ({
-      year: patch.year ?? previous?.year ?? (loaded.founding_year === null ? "" : String(loaded.founding_year)),
-      story: patch.story ?? previous?.story ?? (loaded.business_history ?? ""),
+      year: patch.year ?? previous?.year ?? savedYear,
+      story: patch.story ?? previous?.story ?? savedStory,
       baseline: previous?.baseline ?? current,
     }));
     setNotice(null);

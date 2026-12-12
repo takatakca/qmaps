@@ -53,7 +53,7 @@ export function ownedBillingError(error: unknown) {
       billing_owner_mismatch: "La facturation de cette fiche doit être vérifiée par l’assistance QMAPS.",
       subscription_unverified: "Impossible de confirmer l’abonnement existant. Actualisez le statut avant de continuer.",
       checkout_pending: "Une tentative de paiement doit être vérifiée. Consultez le statut puis contactez l’assistance QMAPS si son résultat reste inconnu.",
-      checkout_in_progress: "Une tentative est déjà ouverte pour cette fiche. Reprenez le même forfait ou attendez son expiration.",
+      checkout_in_progress: "Une tentative est en cours pour cette fiche. Reprenez le même forfait sur la même adresse ou attendez son expiration.",
       no_customer: "Aucun compte Stripe ne peut être géré pour cette fiche.",
       return_origin_not_allowed: "Cette adresse n’est pas autorisée pour la facturation QMAPS.",
     };

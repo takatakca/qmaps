@@ -16,11 +16,19 @@ describe("canonicalBusinessHistory", () => {
     expect(canonicalBusinessHistory(null, "é".repeat(2000))).not.toBeUndefined();
     expect(canonicalBusinessHistory(null, "é".repeat(2001))).toBeUndefined();
   });
-  it.each([999, 2027, 1985.5, "1985", Number.NaN])("rejects invalid founding year %s", year => {
+  it.each([999, new Date().getFullYear() + 1, 1985.5, "1985", Number.NaN])("rejects invalid founding year %s", year => {
     expect(canonicalBusinessHistory(year as number, null)).toBeUndefined();
   });
   it("rejects forbidden control characters but allows line breaks and tabs", () => {
     expect(canonicalBusinessHistory(null, "Ligne 1\nLigne 2\t")).not.toBeUndefined();
     expect(canonicalBusinessHistory(null, "texte\u0001interdit")).toBeUndefined();
+  });
+  it("validates edits and preserves an exact unchanged legacy field", () => {
+    const legacy = { founding_year: 9999, business_history: "Récit\u0001 hérité" };
+    expect(canonicalBusinessHistory(1985, legacy.business_history, legacy)).toEqual({ ...legacy, founding_year: 1985 });
+    expect(canonicalBusinessHistory(9999, "Récit corrigé", legacy)).toEqual({ ...legacy, business_history: "Récit corrigé" });
+    expect(canonicalBusinessHistory(9998, "Récit corrigé", legacy)).toBeUndefined();
+    expect(canonicalBusinessHistory(1985, legacy.business_history + " modifié", legacy)).toBeUndefined();
+    expect(canonicalBusinessHistory(1985, "Récit corrigé", { ...legacy, business_history: "récit\0" })).toBeUndefined();
   });
 });

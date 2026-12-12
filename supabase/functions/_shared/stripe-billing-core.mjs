@@ -114,8 +114,8 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
   function checkoutPending() {
       return subscriptionConflict("checkout_pending", "Une tentative de paiement doit être vérifiée avant de recommencer. Consultez la facturation puis contactez l’assistance QMAPS si le résultat reste inconnu.");
   }
-  function differentCheckout(attempt) {
-      return subscriptionConflict("checkout_in_progress", `Une tentative de paiement est déjà ouverte pour le forfait ${attempt.plan}. Reprenez ce forfait sur la même adresse, ou attendez l’expiration de la session.`);
+  function checkoutInProgress(attempt) {
+      return new StripeBillingError(409, "checkout_in_progress", `Une tentative de paiement est en cours pour le forfait ${attempt.plan}. Reprenez ce forfait sur la même adresse ou attendez l’expiration de la session.`);
   }
   return async (req) => {
       if (req.method === "OPTIONS") {
@@ -296,7 +296,7 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
           }
           if (attempt.plan !== plan || attempt.price_id !== priceId || attempt.return_origin !== origin ||
               attempt.customer_id !== (customer ?? null))
-              return differentCheckout(attempt);
+              throw checkoutInProgress(attempt);
           if (!session && !attempt.session_id) {
               // Unknown response: retry the exact immutable operation, never a new
               // generation. Do not POST past the recorded retry deadline.
@@ -318,7 +318,13 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
                   expires_at: attempt.expires_at,
                   metadata,
                   subscription_data: { metadata },
-              }, { idempotencyKey: `qmaps-checkout-v1:${attempt.attempt_id}` });
+              }, { idempotencyKey: `qmaps-checkout-v1:${attempt.attempt_id}` }).catch(error => {
+                  // Stripe can refuse a second request while this key is executing.
+                  // Leave the attempt reserved for the same plan and origin.
+                  if (error?.statusCode === 409 && error.code === "idempotency_key_in_use")
+                      throw checkoutInProgress(attempt);
+                  throw error;
+              });
               if (productionSandbox && created.livemode !== false)
                   return stripeModeMismatch(corsHeaders);
               if (!created.id)
