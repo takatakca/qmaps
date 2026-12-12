@@ -1,3 +1,5 @@
+2026-12-12 | Codex | codex/qmaps-audit-release-candidate | écart de révision reproduit sur PostgreSQL jetable et 11 tests CLI verts | auditer la base ciblée avec les fichiers du candidat, vérifier le registre restauré avec son script et utiliser le migrateur Compose existant | confirmer la CI avant le précontrôle opérateur
+
 2026-12-12 | Codex | codex/qmaps-quotes-per-business | blocage multifiches reproduit et 31 tests ciblés verts | vérifier par commerce les réponses à un projet Classic et conserver le brouillon après un reçu incertain | vérifier CI et Web servi avant recette connectée
 
 2026-12-12 | Codex | codex/qmaps-backup-migration-receipts | archive divergente reproduite puis refusée sur PostgreSQL jetable | confirmer les instants d’application du registre à la microseconde, indépendamment du fuseau | vérifier la CI du candidat avant utilisation du vérificateur opérateur
