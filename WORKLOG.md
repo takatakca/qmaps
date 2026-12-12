@@ -1,3 +1,7 @@
+2026-12-12 | Codex | codex/qmaps-moderation-note-receipt | faux reçu 204 reproduit et 113 tests ciblés verts | conserver la note de modération jusqu’au reçu exact, relire le même identifiant et conserver cet identifiant en cas de nouvel envoi volontaire | vérifier la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-moderation-note-receipt | faux reçu 204 reproduit avec le SDK Classic | vérifier le reçu d’histoire de la même fiche et permettre une relecture GET en gardant la saisie | vérifier la CI et les entrées Informations et Vitrine
+
 2026-12-12 | Codex | codex/qmaps-owned-edit-barrier | faux échec reproduit avec 3,5 secondes de latence et scénario PostgreSQL jetable corrigé | attendre que le PID du transfert bloque réellement l’édition avant de valider la transaction | confirmer la CI du test sur le commit et le Web servi
 
 2026-12-12 | Codex | codex/qmaps-owner-inactive-categories | 400 reproduit puis passage à 200 sur le même PostgreSQL de recette | préserver ou retirer les associations inactives existantes, contrôler l’activité des nouveaux liens et la version de la fiche | confirmer CI, puis vérifier la migration 053 et le SHA de l’API servie par la voie autorisée

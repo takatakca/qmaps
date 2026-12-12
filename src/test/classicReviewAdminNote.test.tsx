@@ -4,14 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminReviewModeration from "@/pages/admin/AdminReviewModeration";
 import { useAdminReviewModeration, type ModerationFilters } from "@/hooks/useAdminReviewModeration";
 
-const api = vi.hoisted(() => ({ from: vi.fn(), getUser: vi.fn(), insert: vi.fn(), invoke: vi.fn() }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from, auth: { getUser: api.getUser }, functions: { invoke: api.invoke } } }));
+const api = vi.hoisted(() => ({ from: vi.fn(), getUser: vi.fn(), getSession: vi.fn(), insert: vi.fn(), readNote: vi.fn(), writeNote: vi.fn(), invoke: vi.fn() }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from,
+  auth: { getUser: api.getUser, getSession: api.getSession }, functions: { invoke: api.invoke } } }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true, user: { id: "qa-admin" } }) }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 
 const reviewId = "f8133d71-1382-490c-981f-47bb7e0681a9";
 const review = { id: reviewId, body: "Avis à examiner", rating: 3, user_id: "reviewer", business_id: "cafe", moderation_status: "visible", created_at: "2026-11-27" };
 const note = "Vérifier le reçu du commerce.";
+const noteId = "f8133d71-1382-490c-981f-47bb7e0681b0";
+const exactNote = { id: noteId, review_id: reviewId, actor_user_id: "qa-admin", action: "add_note",
+  reason: note, previous_status: null, new_status: null };
 
 type ReadResult = { data: unknown[] | null; error: { message: string } | null };
 let reads: Record<string, ReadResult | Promise<ReadResult>>;
@@ -20,15 +24,22 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("crypto", { randomUUID: vi.fn(() => noteId) });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   auditRows = [];
   reads = {};
   api.from.mockReset();
   api.getUser.mockReset();
+  api.getSession.mockReset();
   api.insert.mockReset();
+  api.readNote.mockReset();
+  api.writeNote.mockReset();
   api.invoke.mockReset();
   api.getUser.mockResolvedValue({ data: { user: { id: "qa-admin" } }, error: null });
+  api.getSession.mockResolvedValue({ data: { session: { user: { id: "qa-admin" }, access_token: "synthetic" } }, error: null });
+  api.readNote.mockResolvedValue({ data: null, error: null });
+  api.insert.mockImplementation(() => ({ select: () => ({ setHeader: () => ({ maybeSingle: api.writeNote }) }) }));
   const tables: Record<string, unknown[]> = {
     review_trust_scores: [{ review_id: reviewId }],
     reviews: [review],
@@ -40,7 +51,9 @@ beforeEach(() => {
   api.from.mockImplementation((table: string) => {
     if (!Object.prototype.hasOwnProperty.call(tables, table)) throw new Error("Unexpected table " + table);
     const query = {
-      select: () => query, order: () => query, in: () => query, limit: () => query, eq: () => query,
+      select: () => query, order: () => query, in: () => query, limit: () => query,
+      eq: (field: string, value: string) => table === "review_moderation_actions" && field === "id"
+        ? { setHeader: () => ({ maybeSingle: () => api.readNote(value) }) } : query,
       then: (resolve: (value: ReadResult) => unknown) =>
         Promise.resolve(reads[table] ?? { data: tables[table], error: null }).then(resolve),
     };
@@ -54,7 +67,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const noteField = () => host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Note interne…"]');
-const noteButton = () => [...host.querySelectorAll("button")].find(el => /^(Ajouter|Enregistrement…)$/.test(el.textContent ?? ""));
+const noteButton = () => [...host.querySelectorAll("button")].find(el => /^(Ajouter|Vérification…|Réessayer la note)$/.test(el.textContent ?? ""));
 const noteAlert = () => host.querySelector('[role="alert"]');
 
 async function writeNote() {
@@ -71,17 +84,51 @@ async function writeNote() {
 }
 
 describe("classic admin review notes", () => {
+  it("keeps the note draft when an HTTP 204 response does not carry a receipt", async () => {
+    api.writeNote.mockResolvedValueOnce({ data: null, error: null, status: 204 });
+    const field = await writeNote();
+    expect(field).toHaveValue(note);
+    expect(noteAlert()).toHaveTextContent("L’enregistrement de la note n’a pas été confirmé");
+    expect(api.insert).toHaveBeenCalledTimes(1);
+    expect(host).not.toHaveTextContent("Note enregistrée.");
+  });
+
+  it("reconciles the same note by ID without sending another insert", async () => {
+    api.writeNote.mockResolvedValueOnce({ data: { ...exactNote, reason: "Une autre note" }, error: null, status: 201 });
+    const field = await writeNote();
+    expect(field).toHaveValue(note);
+    const read = () => [...host.querySelectorAll("button")].find(el => el.textContent === "Relire la note");
+    api.readNote.mockResolvedValueOnce({ data: { ...exactNote, actor_user_id: "other-admin" }, error: null });
+    await act(async () => read()!.click());
+    expect(field).toHaveValue(note);
+    api.readNote.mockResolvedValueOnce({ data: exactNote, error: null });
+    await act(async () => read()!.click());
+    expect(field).toHaveValue("");
+    expect(api.readNote.mock.calls).toEqual([[noteId], [noteId]]);
+    expect(api.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the original note ID for a deliberate retry", async () => {
+    api.writeNote.mockResolvedValueOnce({ data: null, error: null, status: 204 });
+    api.writeNote.mockResolvedValueOnce({ data: exactNote, error: null, status: 201 });
+    await writeNote();
+    expect(noteButton()).toHaveTextContent("Réessayer la note");
+    await act(async () => noteButton()!.click());
+    expect(api.insert.mock.calls).toEqual([[{ ...exactNote, metadata: {} }], [{ ...exactNote, metadata: {} }]]);
+    expect(noteField()).toHaveValue("");
+  });
+
   it("retains a refused write, reports the failure, and clears only after a successful manual retry", async () => {
-    api.insert.mockResolvedValueOnce({ error: { message: "Service momentanément indisponible" } });
-    api.insert.mockImplementationOnce(async () => {
-      auditRows.push({ id: "admin-note", review_id: reviewId, action: "add_note", reason: note, created_at: "2026-12-01" });
-      return { error: null };
+    api.writeNote.mockResolvedValueOnce({ data: null, error: { message: "Note refusée" }, status: 403 });
+    api.writeNote.mockImplementationOnce(async () => {
+      auditRows.push({ ...exactNote, created_at: "2026-12-01" });
+      return { data: exactNote, error: null, status: 201 };
     });
     const field = await writeNote();
     expect(noteAlert()).toHaveTextContent("L’enregistrement de la note n’a pas été confirmé");
     expect(field).toHaveValue(note);
     expect(api.insert).toHaveBeenCalledTimes(1);
-    expect(api.insert).toHaveBeenCalledWith({ review_id: reviewId, actor_user_id: "qa-admin", action: "add_note", reason: note, metadata: {} });
+    expect(api.insert).toHaveBeenCalledWith({ ...exactNote, metadata: {} });
     await act(async () => noteButton()!.click());
     expect(noteField()).toHaveValue("");
     expect(noteAlert()).toBeNull();
@@ -99,15 +146,15 @@ describe("classic admin review notes", () => {
   });
 
   it("keeps the draft visible and blocks repeated clicks until the one request finishes", async () => {
-    let confirmSave!: (value: { error: null }) => void;
-    api.insert.mockImplementationOnce(() => new Promise(resolve => { confirmSave = resolve; }));
+    let confirmSave!: (value: { data: typeof exactNote; error: null; status: 201 }) => void;
+    api.writeNote.mockImplementationOnce(() => new Promise(resolve => { confirmSave = resolve; }));
     const field = await writeNote();
     const button = noteButton()!;
     expect(button).toBeDisabled();
     expect(field).toHaveValue(note);
     await act(async () => button.click());
     expect(api.insert).toHaveBeenCalledTimes(1);
-    await act(async () => confirmSave({ error: null }));
+    await act(async () => confirmSave({ data: exactNote, error: null, status: 201 }));
     expect(noteField()).toHaveValue("");
     expect(noteButton()).toHaveTextContent("Ajouter");
     expect(host.querySelector('[role="status"]')).toHaveTextContent("Note enregistrée.");
