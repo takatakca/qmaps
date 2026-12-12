@@ -49,3 +49,6 @@ Migration additive proposée : attestation privée réservée au rôle postgres,
 
 ### Migration Classic et tests — ChatGPT, 11 décembre 2026
 Migration additive cd1ac71c5b4f58824575246297de2127eb7f7096 ; tests transactionnels fictifs 4f68fc8616585a9b7982b7c3c1e7fa06b920c2e2 ; intégration full-stack CI f5f6371f762f7fb2ae9e49d88b2f9afcae197c12. Contrôle absence Auth, attestation privée, identité immuable, refus sans attestation et mise à jour dossier complété. Le test historique pré-migration et les appels directs sous rôle authentifié restent à renforcer. Aucun résultat terminal encore certifié. Aucun merge, déploiement, compte réel, achat, reset, déconnexion ou courriel. NON FINALISÉ LIVE.
+
+### Reprise — ChatGPT, 11 décembre 2026
+HEAD b655e09 : Classic attestation réussie 48914443309, CI réussie 48914443290, standalone échoué 48914443257 (upgrade rollback réussi). Diagnostic et renforcement des tests sur PR 396 uniquement.
