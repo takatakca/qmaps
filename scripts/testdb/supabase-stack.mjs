@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { verifyLegacyClaimApproval } from "./legacy-claim-approval-http.mjs";
 
 const config = JSON.parse(await readFile(process.argv[2], "utf8"));
 const origin = new URL(config.API_URL);
@@ -189,3 +190,9 @@ assert.deepEqual(await request(publicMenu), []);
 assert.deepEqual(await request(changeMenu, { method: "DELETE", session: owner, single: true }), menuRow);
 assert.deepEqual(await request(ownerMenu, { session: owner }), []);
 console.log("Passed Classic menu hide, rename while hidden, owner isolation and deletion");
+
+const unclaimedBusiness = randomUUID();
+execFileSync("psql", [db.href, "-X", "-v", "ON_ERROR_STOP=1", "-v", "listing=" + unclaimedBusiness], {
+  input: "insert into public.businesses (id, name, address, is_active) values (:'listing', 'Réclamation Classic de recette', 'Rue Test', true);",
+});
+await verifyLegacyClaimApproval({ request, moderator, customer, secondOwner, businessId: unclaimedBusiness, otherBusiness });

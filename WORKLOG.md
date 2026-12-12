@@ -1,3 +1,5 @@
+2026-12-12 | Codex | codex/qmaps-classic-approval-transaction | PostgreSQL et PostgREST jetables verts | approuver l’ancien dossier Classic, attribuer la fiche et confirmer le rôle marchand dans une seule transaction | confirmer la CI Classic, puis vérifier la migration et PostgREST via la voie autorisée avant le consommateur Web
+
 2026-12-12 | Codex | codex/qmaps-history-revision | PostgreSQL jetable et 373 tests ciblés verts | rétablir la correction de l’histoire avec une révision héritée exacte et reprendre le même Checkout après un conflit Stripe en cours | contrôler la CI exacte et le Web servi, puis vérifier le serveur et Stripe Sandbox via les voies autorisées
 
 2026-12-12 | Codex | codex/qmaps-owner-calendar-admin-read | défauts reproduits, PostgreSQL jetable et 81 tests Web verts | accepter les deux calendriers des heures spéciales, relire une liste Classic indisponible et vérifier le contrat Node avant Checkout Sandbox | contrôler la CI exacte et les fichiers Web servis, puis vérifier l’API et le Sandbox via les voies autorisées
