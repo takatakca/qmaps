@@ -1,3 +1,9 @@
+2026-12-12 | Codex | codex/qmaps-consultation-order | republication reproduite, 28 tests ciblés et PostgreSQL jetable verts | confirmer la version du contenu Classic lors de la modification et conserver le brouillon si elle a changé | confirmer la CI et les lectures commerçantes autorisées
+
+2026-12-12 | Codex | codex/qmaps-consultation-order | perte du repère reproduite, PostgreSQL jetable et 13 tests ciblés verts | conserver le repère lors d’une correction d’espaces dans la ville ou la province héritée | vérifier la CI et le SHA de l’API livrée par la voie autorisée
+
+2026-12-12 | Codex | codex/qmaps-consultation-order | ordre erroné reproduit et corrigé sur PostgreSQL jetable | préserver la date la plus récente si une consultation plus ancienne se termine après | confirmer l’ordre, le retrait et l’isolation après reconnexion en CI
+
 2026-12-12 | Codex | codex/qmaps-native-receipts | écrasement reproduit avec le SDK et 18 tests ciblés verts | enregistrer et contrôler seulement les champs modifiés du logo et des points forts | vérifier la CI et les lectures autorisées du module Classic
 
 2026-12-12 | Codex | codex/qmaps-native-receipts | écrasement reproduit, 30 tests ciblés et PostgreSQL jetable verts | conserver la révision brute des commodités et le brouillon lors d’une relecture | vérifier la CI et le module Web servi
