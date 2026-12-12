@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 // Section « catégories » de la fiche du propriétaire : remplacement atomique
 // de l'ensemble des associations, version attendue comparée comme un ensemble,
 // catalogue lu depuis l'API, projection publique via la vue effective.
-export async function verifyOwnedPlaceCategories({ localApi, place, owner, observer }) {
+export async function verifyOwnedPlaceCategories({ localApi, place, owner, observer, setCategoryActive }) {
   const origin = new URL(localApi);
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/categories`;
@@ -75,5 +75,28 @@ export async function verifyOwnedPlaceCategories({ localApi, place, owner, obser
   const cleared = await save([], [b.id]);
   assert.deepEqual(cleared.category_ids, []);
   assert.deepEqual((await read()).category_ids, []);
-  console.log("Owner categories section: atomic set replacement, order-independent version and public projection verified.");
+
+  assert.deepEqual((await save([b.id], [])).category_ids, [b.id]);
+  try {
+    setCategoryActive(b.id, false);
+    const inherited = await read();
+    assert.deepEqual(inherited.category_ids, [b.id]);
+    assert.equal(inherited.catalogue.some(category => category.id === b.id), false);
+
+    const retained = [a.id, b.id].sort();
+    assert.deepEqual((await save(retained, inherited.category_ids)).category_ids, retained);
+    assert.deepEqual((await read()).category_ids, retained);
+    const published = await request(`/v1/browser/directory/${place.id}`);
+    assert.deepEqual(published.business_categories.map(entry => entry.categories.id), [a.id]);
+
+    await save([], inherited.category_ids, 409);
+    assert.deepEqual((await read()).category_ids, retained);
+    assert.deepEqual((await save([a.id], retained)).category_ids, [a.id]);
+    await save(retained, [a.id], 400);
+    assert.deepEqual((await read()).category_ids, [a.id]);
+    assert.deepEqual((await save([], [a.id])).category_ids, []);
+  } finally {
+    setCategoryActive(b.id, true);
+  }
+  console.log("Owner categories section: atomic set replacement, inactive assignment retention, exact version and public projection verified.");
 }
