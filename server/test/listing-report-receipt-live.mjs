@@ -122,6 +122,41 @@ export async function verifyListingReportReceipts({ localApi, admin, otherAdmin,
   assert.equal((await send(`directory/${ids.dismissed_place}`)).id, ids.dismissed_place);
   assert.equal(readEvidence(), snapshot, "Reading a receipt or retrying settled decisions cannot change evidence");
 
+  const savedReceipt = await receipt(ids.hide_report);
+  const moderationWriter = "public.qmaps_moderate_listing(uuid,text)";
+  sql(`REVOKE EXECUTE ON FUNCTION ${moderationWriter} FROM authenticated;`);
+  try {
+    assert.deepEqual(await receipt(ids.hide_report), savedReceipt);
+    assert.deepEqual(await receipt(ids.hide_report, admin, 200, false), savedReceipt);
+    await receipt(ids.hide_report, otherAdmin, 404);
+    await receipt(ids.hide_report, reporter, 403);
+    assert.equal((await overview()).listing_report_receipt_available, true);
+    await send("health", { status: 503 });
+    await send("health", { status: 503, browser: false });
+    await moderate(ids.rollback_report, "hide", admin, 403);
+  } finally {
+    sql(`GRANT EXECUTE ON FUNCTION ${moderationWriter} TO authenticated;`);
+  }
+
+  const moderationReader = "public.qmaps_read_listing_report_receipt(uuid)";
+  sql(`REVOKE EXECUTE ON FUNCTION ${moderationReader} FROM authenticated;`);
+  try {
+    assert.equal((await overview()).listing_report_receipt_available, false);
+    await receipt(ids.hide_report, admin, 404);
+    await receipt(ids.hide_report, admin, 404, false);
+    await moderate(ids.rollback_report, "hide", admin, 503);
+    await moderate(ids.rollback_report, "dismiss", admin, 503, false);
+    assert.equal((await send(`directory/${ids.rollback_place}`)).id, ids.rollback_place);
+    assert.equal(sql("SELECT status FROM public.reports WHERE id=:'rollback_report';").trim(), "open");
+    await send("health", { status: 503 });
+  } finally {
+    sql(`GRANT EXECUTE ON FUNCTION ${moderationReader} TO authenticated;`);
+  }
+  await send("health");
+  assert.deepEqual(await receipt(ids.hide_report), savedReceipt);
+  assert.equal(readEvidence(), snapshot);
+  console.log("QMAPS listing moderation receipts stay readable without write access; new decisions require the receipt reader.");
+
   sql("DELETE FROM public.user_roles WHERE user_id=:'admin' AND role='admin';");
   try { await receipt(ids.hide_report, admin, 403); }
   finally { sql("INSERT INTO public.user_roles(user_id,role) VALUES (:'admin','admin');"); }

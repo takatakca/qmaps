@@ -1,4 +1,27 @@
+2026-12-12 | ChatGPT | codex/qmaps-347-reverification → PR #434 | PR #434 · 69 tests ciblés réussis (Bun) | conserver les avis voisins et les deux historiques après #439 | prouver la CI et le refus invité de la route des avis
+
+2026-12-13 | Codex | codex/qmaps-receipt-and-journeys | écrasement reproduit puis bloqué sur PostgreSQL jetable | exiger une révision structurée exacte des commodités tout en acceptant les anciens clients | confirmer la CI puis le SHA et la lecture sur les deux domaines après livraison autorisée
+
+2026-12-13 | Codex | codex/qmaps-receipt-and-journeys | réactivation reproduite, 20 tests ciblés verts | retirer les interrupteurs sans effet des notifications par courriel Classic et ouvrir le soutien depuis les paramètres | confirmer la CI et le module Web servi
+
+2026-12-13 | Codex | codex/qmaps-readback-and-management | deux défauts SDK reproduits, 37 tests ciblés verts | retrouver les avis anciens de la file de sécurité Classic, préciser la portée de la recherche et relire la même page après une décision | confirmer le module Web servi et la CI exacte
+
+2026-12-13 | Codex | codex/qmaps-readback-and-management | 404 reproduit puis corrigé sur PostgreSQL jetable, compatibilité antérieure vérifiée | maintenir la lecture des reçus de modération sans droit d’écriture et suspendre les nouvelles décisions sans lecteur | confirmer la CI et le SHA de l’API après livraison autorisée
+
+2026-12-13 | Codex | codex/qmaps-account-journey-continuity | défaut reproduit sur deux fiches et vérifié avec le SDK en recette | transmettre la fiche des statistiques aux coordonnées, à la galerie et aux services, puis au menu depuis les coordonnées | confirmer le module Web et les trois navigations au SHA assemblé
+
+2026-12-13 | Codex | codex/qmaps-account-journey-continuity | écriture erronée reproduite puis bloquée sur PostgreSQL jetable | préserver le nom, la description et leur version exacte dans le profil propriétaire | confirmer la CI et vérifier le SHA de l’API après livraison autorisée
+
+2026-12-12 | Codex | codex/qmaps-continuity-and-verification | 404 reproduit puis quatre lectures rétablies sur PostgreSQL jetable | garder les reçus privés et la raison du retrait sans annoncer une action indisponible | confirmer la CI et le SHA après livraison autorisée
+
+2026-12-12 | Codex | codex/qmaps-continuity-and-verification | limite et filtre manquant reproduits, 77 tests ciblés verts | retrouver les campagnes anciennes dans le filtre administrateur et relire la même page après une décision incertaine | confirmer la CI et le module Web servi
+
+2026-12-12 | Codex | codex/qmaps-readable-claims-and-activity | régression reproduite et corrigée sur PostgreSQL jetable | garder les reçus de revendication lisibles lorsque leur motif facultatif est indisponible | confirmer la CI et le SHA de l’API après livraison autorisée
+
+2026-12-12 | Codex | codex/qmaps-readable-claims-and-activity | course et faux état vide reproduits, 12 tests ciblés verts | isoler le fil Activité par compte et permettre de relire les abonnements indisponibles en GET | confirmer la CI et le module Web servi
+
 2026-12-12 | Taktak | codex/qmaps-347-reverification | done | deux blocages reproduits puis corrigés après retrait d’un avis, 2 921 tests Web et Chromium verts | confirmer la CI PostgreSQL puis le refus invité de la route owner-reviews après livraison API autorisée
+
 
 2026-12-12 | Codex | codex/qmaps-verified-claims-and-journeys | faux indicateurs reproduits et corrigés sur PostgreSQL jetable | annoncer séparément la correction et le retrait des actualités selon leurs droits de lecture et d’écriture | confirmer la CI et le SHA de l’API après livraison autorisée
 

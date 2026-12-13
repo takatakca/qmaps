@@ -37,7 +37,7 @@ describe("QMAPS merchant identity-scoped selection across routes", () => {
       const checkoutReturn = path === "src/pages/MerchantBilling.tsx";
       const keyedMenu = path === "src/pages/MerchantMenu.tsx";
       const owner = keyedGallery || scopedBilling || checkoutReturn || keyedMenu ? "ownerId" : "user.id";
-      if (keyedMenu) expect(code, path).toContain("<MerchantMenuEditor key={user.id} ownerId={user.id} />");
+      if (keyedMenu) expect(code, path).toContain("<MerchantMenuEditor key={JSON.stringify([user.id, businessId])} ownerId={user.id} businessId={businessId} />");
       if (keyedGallery) {
         expect(code, path).toContain("key={JSON.stringify([user.id, requestedBusinessId])}");
         expect(code, path).toContain("ownerId={user.id} requestedBusinessId={requestedBusinessId}");

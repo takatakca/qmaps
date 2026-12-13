@@ -102,6 +102,15 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
   assert.deepEqual(newLegacy.expected.legacyAmenities, [uneditable, "Has TV"]);
   await save(empty, { ...newLegacy.expected, legacyAmenities: false }, 400);
 
+  // A malformed revision must not become the empty structured revision of a
+  // real legacy-only listing and silently clear its editable amenities.
+  for (const invalid of [null, [], false, {}, { ...empty, boolean: null },
+    { ...empty, single: [] }, { boolean: {}, single: {} }, { ...empty, unexpected: [] }]) {
+    await save(empty, invalid, 400);
+  }
+  assert.deepEqual(await read(), newLegacy);
+  console.log("Owner amenities reject malformed revisions and preserve the exact legacy snapshot.");
+
   const removedLegacy = await save(empty, newLegacy.expected);
   assert.deepEqual(removedLegacy, { id: place.id, attributes: { ...empty, boolean: { [uneditable]: true } },
     expected: { ...empty, legacyAmenities: [uneditable] } });

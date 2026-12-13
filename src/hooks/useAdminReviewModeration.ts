@@ -48,12 +48,23 @@ export interface ModerationFilters {
   toDate?: string | null; // ISO
 }
 
-type ReviewQueueRequest = ModerationFilters & { account?: string; isAdmin: boolean; attempt: number };
+export type ModerationCursor = Pick<Tables<"review_trust_scores">, "updated_at" | "review_id">;
+type ReviewQueueRequest = ModerationFilters & { account?: string; isAdmin: boolean; attempt: number; after: ModerationCursor | null };
 // A null items value means that this specific queue read could not be confirmed.
-type ReviewQueueRead = { request: ReviewQueueRequest; items: FlaggedReview[] | null };
+type ReviewQueueRead = { request: ReviewQueueRequest; items: FlaggedReview[] | null; next: ModerationCursor | null };
 const EMPTY_QUEUE: FlaggedReview[] = [];
+const PAGE_SIZE = 100;
+const REVIEW_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const SCORE_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 
-export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
+function scoreCursor({ review_id, updated_at }: ModerationCursor): ModerationCursor {
+  if (typeof review_id !== "string" || review_id.length !== 36 || !REVIEW_ID.test(review_id) ||
+      typeof updated_at !== "string" || updated_at.trim() !== updated_at || !SCORE_DATE.test(updated_at) ||
+      !Number.isFinite(Date.parse(updated_at))) throw new Error("Review score cursor unconfirmed");
+  return { review_id, updated_at };
+}
+
+export const useAdminReviewModeration = (filters: ModerationFilters = {}, after: ModerationCursor | null = null) => {
   const { isAdmin, user } = useAuth();
   const account = isAdmin ? user?.id : undefined;
   const active = useRef<{ account: string } | null>(null);
@@ -82,8 +93,8 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
   const [tick, setTick] = useState(0);
   const { riskLevel, status, signalType, businessId, fromDate, toDate } = filters;
   const request = useMemo<ReviewQueueRequest>(() => ({
-    account: user?.id, isAdmin, attempt: tick, riskLevel, status, signalType, businessId, fromDate, toDate,
-  }), [user?.id, isAdmin, tick, riskLevel, status, signalType, businessId, fromDate, toDate]);
+    account: user?.id, isAdmin, attempt: tick, riskLevel, status, signalType, businessId, fromDate, toDate, after,
+  }), [user?.id, isAdmin, tick, riskLevel, status, signalType, businessId, fromDate, toDate, after]);
 
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
@@ -96,7 +107,12 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
           .from("review_trust_scores")
           .select("*")
           .order("updated_at", { ascending: false })
-          .limit(100);
+          .order("review_id", { ascending: false })
+          .limit(PAGE_SIZE + 1);
+        if (request.after) {
+          const { updated_at: date, review_id: id } = request.after;
+          query = query.or(`updated_at.lt.${date},and(updated_at.eq.${date},review_id.lt.${id})`);
+        }
         if (request.riskLevel && request.riskLevel !== "all") {
           query = query.eq("risk_level", request.riskLevel);
         }
@@ -109,11 +125,13 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
         const { data: trustList, error: scoresError } = await query;
         if (scoresError || !Array.isArray(trustList)) throw new Error("Review score read failed");
         if (trustList.length === 0) {
-          if (!cancelled) setRead({ request, items: [] });
+          if (!cancelled) setRead({ request, items: [], next: null });
           return;
         }
 
-        const reviewIds = trustList.map((t) => t.review_id);
+        const next = trustList.length > PAGE_SIZE ? scoreCursor(trustList[PAGE_SIZE - 1]) : null;
+        const page = trustList.slice(0, PAGE_SIZE);
+        const reviewIds = page.map((t) => t.review_id);
         const { data: reviews, error: reviewsError } = await supabase
           .from("reviews")
           .select("id, body, rating, user_id, business_id, moderation_status, created_at, updated_at")
@@ -145,12 +163,14 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
         const { data: signals, error: signalsError } = await signalQuery;
         if (signalsError || !Array.isArray(signals)) throw new Error("Review signal read failed");
 
-        const result: FlaggedReview[] = filteredReviews.map((r) => {
-          const trust = trustList.find((t) => t.review_id === r.id);
+        const reviewsById = new Map(filteredReviews.map(review => [review.id, review]));
+        const result: FlaggedReview[] = page.flatMap((trust) => {
+          const r = reviewsById.get(trust.review_id);
+          if (!r) return [];
           const biz = (businesses ?? []).find((b) => b.id === r.business_id) ?? null;
           const usr = (profiles ?? []).find((p) => p.id === r.user_id) ?? null;
           const sig = signals.filter((s) => s.review_id === r.id);
-          return { trust, review: r, business: biz, user: usr, signals: sig };
+          return [{ trust, review: r, business: biz, user: usr, signals: sig }];
         });
 
         // If signal filter active, drop reviews with no matching signals
@@ -159,9 +179,9 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
             ? result.filter((r) => r.signals.length > 0)
             : result;
 
-        if (!cancelled) setRead({ request, items: final });
+        if (!cancelled) setRead({ request, items: final, next });
       } catch {
-        if (!cancelled) setRead({ request, items: null });
+        if (!cancelled) setRead({ request, items: null, next: null });
       }
     })();
     return () => {
@@ -309,6 +329,7 @@ export const useAdminReviewModeration = (filters: ModerationFilters = {}) => {
   const current = read?.request === request ? read : null;
   return {
     items: current?.items ?? EMPTY_QUEUE,
+    next: current?.next ?? null,
     loading: isAdmin && current === null,
     queueUnavailable: current?.items === null,
     refresh, updateStatus, verifyDecisionAudit, readDecisionState, recompute, addNote,
