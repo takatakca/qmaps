@@ -37,8 +37,8 @@ function readLocator(key: string) {
   } catch { return null; }
 }
 
-export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellationAvailable }: {
-  place: string; viewer: string; canJoin: boolean; cancellationAvailable: boolean;
+export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellationAvailable, currentAvailable }: {
+  place: string; viewer: string; canJoin: boolean; cancellationAvailable: boolean; currentAvailable: boolean;
 }) {
   const label = useId();
   // Keep only the opaque reference in this tab. The account and listing form
@@ -51,10 +51,16 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<Receipt | null>(restoredId ? { id: restoredId, people: null, status: null } : null);
   const [checkingStatus, setCheckingStatus] = useState(Boolean(restoredId));
+  const [activeRead, setActiveRead] = useState<"idle" | "checking" | "failed">(
+    currentAvailable && !restoredId ? "checking" : "idle",
+  );
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancellationNote, setCancellationNote] = useState<CancellationNote | null>(null);
   const statusCheck = useRef<AbortController | null>(null);
+  const activeCheck = useRef<AbortController | null>(null);
+  const currentCapability = useRef(currentAvailable);
+  const submission = useRef<AbortController | null>(null);
   const cancellation = useRef<AbortController | null>(null);
   const path = "places/" + encodeURIComponent(place) + "/waitlist";
   const account = "?" + new URLSearchParams({ account: viewer });
@@ -63,9 +69,45 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
   const canCancel = cancellationAvailable && (receipt?.status === "pending" || receipt?.status === "accepted") &&
     cancellationNote !== "unconfirmed" && cancellationNote !== "unavailable";
 
+  const confirmReceipt = useCallback((id: string, status: Status, people: number | null) => {
+    try { sessionStorage.setItem(storageKey, id); }
+    catch { /* A verified in-memory receipt remains usable without storage. */ }
+    phase.current = "received";
+    setReceipt({ id, status, people });
+    setNeedsVerification(false);
+    setError("");
+  }, [storageKey]);
+
+  const verifyActive = useCallback(async () => {
+    if (!currentCapability.current || activeCheck.current || phase.current === "pending" || phase.current === "received") return;
+    const check = new AbortController();
+    activeCheck.current = check;
+    const timeout = setTimeout(() => check.abort(), 8_000);
+    setActiveRead("checking");
+    try {
+      const result = await ownedApi<{ request?: { id?: unknown; status?: unknown } | null }>(
+        path + "/current" + account, "GET", undefined, check.signal,
+      );
+      if (activeCheck.current !== check) return;
+      if (check.signal.aborted) throw new Error("Lecture de la demande interrompue");
+      if (result?.request !== null) {
+        const { id, status } = result?.request ?? {};
+        if (!isRequestId(id) || (status !== "pending" && status !== "accepted"))
+          throw new Error("Demande active inattendue");
+        confirmReceipt(id, status, null);
+      }
+      setActiveRead("idle");
+    } catch {
+      if (activeCheck.current === check) setActiveRead("failed");
+    } finally {
+      clearTimeout(timeout);
+      if (activeCheck.current === check) activeCheck.current = null;
+    }
+  }, [account, confirmReceipt, path]);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canJoin || phase.current !== "idle") return;
+    if (!canJoin || phase.current !== "idle" || activeRead !== "idle" || activeCheck.current) return;
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get("name") ?? "").trim();
     const people = Number(fields.get("people"));
@@ -73,22 +115,26 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
       setError("Indiquez un nom et un nombre entier de 1 à 30 personnes.");
       return;
     }
+    const write = new AbortController();
+    submission.current = write;
+    const timeout = setTimeout(() => write.abort(), 10_000);
     phase.current = "pending";
     setBusy(true);
     setError("");
     try {
       const received = await ownedApi<{ id?: unknown; status?: unknown }>(
-        path + account, "POST", { name, party_size: people },
+        path + account, "POST", { name, party_size: people }, write.signal,
       );
-      if (!isRequestId(received?.id) || received.status !== "pending") {
+      if (submission.current !== write) return;
+      if (write.signal.aborted || !isRequestId(received?.id) || received.status !== "pending") {
         throw new Error("Réponse de demande inattendue");
       }
-      try { sessionStorage.setItem(storageKey, received.id); }
-      catch { /* A verified in-memory receipt remains usable without storage. */ }
-      phase.current = "received";
-      setReceipt({ id: received.id, people, status: received.status });
+      confirmReceipt(received.id, received.status, people);
     } catch (failure) {
-      if (failure instanceof QmapsRequestError && refusedBeforeCommit.has(failure.status)) {
+      if (submission.current !== write) return;
+      const activeConflict = currentCapability.current && failure instanceof QmapsRequestError &&
+        failure.status === 409 && failure.message === "Une demande est déjà active";
+      if (failure instanceof QmapsRequestError && refusedBeforeCommit.has(failure.status) && !activeConflict) {
         phase.current = "idle";
         setError("La demande n’a pas été acceptée.");
       } else {
@@ -96,9 +142,14 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
         phase.current = "verify";
         setNeedsVerification(true);
         setError("La demande n’a pas été confirmée. Vérifiez auprès du commerce avant de la renvoyer.");
+        await verifyActive();
       }
     } finally {
-      setBusy(false);
+      clearTimeout(timeout);
+      if (submission.current === write) {
+        submission.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -132,15 +183,34 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
 
   useEffect(() => {
     if (restoredId) void verifyStatus(restoredId);
-    return () => {
-      const read = statusCheck.current;
-      const write = cancellation.current;
-      statusCheck.current = null;
-      cancellation.current = null;
-      read?.abort();
-      write?.abort();
-    };
   }, [restoredId, verifyStatus]);
+
+  useEffect(() => {
+    currentCapability.current = currentAvailable;
+    if (currentAvailable) {
+      if (!restoredId) void verifyActive();
+    } else {
+      const active = activeCheck.current;
+      activeCheck.current = null;
+      active?.abort();
+      setActiveRead("idle");
+    }
+  }, [currentAvailable, restoredId, verifyActive]);
+
+  useEffect(() => () => {
+    const read = statusCheck.current;
+    const active = activeCheck.current;
+    const join = submission.current;
+    const write = cancellation.current;
+    statusCheck.current = null;
+    activeCheck.current = null;
+    submission.current = null;
+    cancellation.current = null;
+    read?.abort();
+    active?.abort();
+    join?.abort();
+    write?.abort();
+  }, []);
 
   async function cancelRequest() {
     if (!canCancel || !confirmingCancel || cancellation.current || statusCheck.current || !receipt ||
@@ -184,7 +254,7 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
   }
 
   function prepareNewSubmission() {
-    if (phase.current !== "verify") return;
+    if (phase.current !== "verify" || activeRead !== "idle" || activeCheck.current) return;
     phase.current = "idle";
     setNeedsVerification(false);
     setError("");
@@ -201,7 +271,13 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
     setCancellationNote(null);
   }
 
-  if (!canJoin && !receipt) return null;
+  if (!canJoin && !receipt && activeRead === "idle" && !needsVerification) return null;
+  const activeNotice = activeRead === "checking"
+    ? <p role="status">Vérification de votre demande…</p>
+    : activeRead === "failed" ? <>
+      <p role="alert">Impossible de vérifier si une demande est déjà active.</p>
+      <Button type="button" variant="outline" onClick={() => void verifyActive()}>Vérifier ma liste d’attente</Button>
+    </> : null;
 
   return <section className="space-y-3" aria-labelledby={label}>
     <h3 id={label} className="font-semibold">Liste d’attente</h3>
@@ -227,16 +303,18 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
       {canPrepareAfterReceipt && <Button type="button" variant="outline" disabled={checkingStatus || cancelling} onClick={prepareAfterReceipt}>
         Préparer une nouvelle demande
       </Button>}
-    </> : <form className="space-y-3" aria-busy={busy} onSubmit={event => void submit(event)}>
+    </> : activeNotice && !needsVerification ? activeNotice : <form className="space-y-3" aria-busy={busy} onSubmit={event => void submit(event)}>
       <Label htmlFor={label + "-name"}>Nom pour l’accueil</Label>
       <Input id={label + "-name"} name="name" required maxLength={80} disabled={busy} readOnly={needsVerification} />
       <Label htmlFor={label + "-people"}>Personnes</Label>
       <Input id={label + "-people"} type="number" name="people" defaultValue={2} min={1} max={30} required disabled={busy} readOnly={needsVerification} />
       {error && <p role="alert">{error}</p>}
-      <Button type="submit" disabled={busy || needsVerification}>{busy ? "Envoi en cours…" : "Joindre la liste d’attente"}</Button>
-      {needsVerification && <Button type="button" variant="outline" onClick={prepareNewSubmission}>
-        J’ai vérifié, préparer un nouvel envoi
-      </Button>}
+      {needsVerification && activeNotice}
+      <Button type="submit" disabled={busy || needsVerification || activeRead !== "idle"}>{busy ? "Envoi en cours…" : "Joindre la liste d’attente"}</Button>
+      {needsVerification && activeRead === "idle" && <>
+        {currentAvailable && <Button type="button" variant="outline" onClick={() => void verifyActive()}>Vérifier ma liste d’attente</Button>}{" "}
+        <Button type="button" variant="outline" onClick={prepareNewSubmission}>J’ai vérifié, préparer un nouvel envoi</Button>
+      </>}
     </form>}
   </section>;
 }

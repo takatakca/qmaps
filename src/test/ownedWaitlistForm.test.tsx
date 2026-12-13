@@ -18,6 +18,7 @@ const guest = { id: "d9c48b2f-e28d-4d89-aa06-725a2e3f966c", handle: "qa-guest", 
 const receiptId = "1756a3d2-f75c-4dad-9d9f-61baab34da84";
 const receipt = () => Response.json({ id: receiptId, status: "pending" }, { status: 201 });
 const exactStatusPath = endpoint + "/waitlist/" + receiptId + "?account=" + guest.id;
+const currentStatusPath = endpoint + "/waitlist/current?account=" + guest.id;
 let root: Root;
 let host: HTMLDivElement;
 let cache: QueryClient;
@@ -45,17 +46,23 @@ async function mount(
     () => Response.json({ error: "Service de recette indisponible" }, { status: 404 }),
   url = "/compte?fiche=" + place,
   cancellation?: { available?: boolean; change?: () => Response | Promise<Response> },
+  readCurrent?: () => Response | Promise<Response>,
 ) {
   const post = vi.fn(async (_options: RequestInit) => respond());
   const patch = vi.fn(async (_options: RequestInit) => cancellation?.change?.() ?? Response.json({ id: receiptId, status: "cancelled" }));
   const fetch = vi.fn(async (url: string, options: RequestInit) => {
-    if (url === api + "me") return Response.json(cancellation?.available ? { ...guest, own_waitlist_cancellation_available: true } : guest);
+    if (url === api + "me") return Response.json({
+      ...guest,
+      ...(cancellation?.available && { own_waitlist_cancellation_available: true }),
+      ...(readCurrent && { own_waitlist_current_available: true }),
+    });
     if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === endpoint) return Response.json({ id: place, name: "Café de recette", city: "Montréal" });
     if (url === endpoint + "/guest-settings") return Response.json({ waitlist: typeof enabled === "function" ? enabled() : enabled });
     if (url === endpoint + "/posts") return Response.json([]);
     if (url.split("?")[0] === endpoint + "/waitlist" && options.method === "POST") return post(options);
     if (url === exactStatusPath && options.method === "GET") return readStatus(options);
+    if (url === currentStatusPath && options.method === "GET" && readCurrent) return readCurrent();
     if (url === exactStatusPath && options.method === "PATCH") return patch(options);
     if (url.startsWith(api + "places?")) return Response.json([]);
     throw new Error("Requête de recette inattendue");
@@ -150,6 +157,103 @@ describe("QMAPS browser waitlist request confirmation", () => {
     await act(async () => { submit(); });
     await vi.waitFor(() => expect(host).toHaveTextContent("Demande reçue pour 2 personnes."));
     expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("recovers the active request after a lost signup receipt without resending the form", async () => {
+    let committed = false;
+    const { fetch, post } = await mount(() => {
+      committed = true;
+      return Promise.reject(new TypeError("Recette réseau"));
+    }, true, undefined, undefined, undefined, () => Response.json({
+      request: committed ? { id: receiptId, status: "pending" } : null,
+    }));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => { fill("Nom privé de recette", 4)(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : en attente."));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.filter(([url]) => url === currentStatusPath)).toHaveLength(2);
+    expect(button()).toBeUndefined();
+    expect(host).not.toHaveTextContent("Nom privé de recette");
+    expect(storedWaitlistValues()).toEqual([receiptId]);
+  });
+
+  it("does not open a new write when the active read fails and requires an explicit submission after a null read", async () => {
+    let reads = 0;
+    const { post } = await mount(() => Promise.reject(new TypeError("Recette réseau")), true, undefined,
+      undefined, undefined, () => ++reads === 2 ? Response.json({ request: { id: receiptId, status: "completed" } })
+        : Response.json({ request: null }));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    const resend = fill("Accueil recette", 3);
+    await act(async () => resend());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier si une demande est déjà active."));
+    expect(button()).toBeDisabled();
+    expect(prepareAnother()).toBeUndefined();
+    await act(async () => resend());
+    expect(post).toHaveBeenCalledTimes(1);
+
+    const recheck = [...host.querySelectorAll("button")].find(b => b.textContent === "Vérifier ma liste d’attente");
+    expect(recheck).toBeEnabled();
+    await act(async () => recheck!.click());
+    await vi.waitFor(() => expect(prepareAnother()).toBeEnabled());
+    expect(button()).toBeDisabled();
+    expect(post).toHaveBeenCalledTimes(1);
+    await act(async () => prepareAnother()!.click());
+    expect(button()).toBeEnabled();
+    expect(post).toHaveBeenCalledTimes(1);
+    await act(async () => resend());
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an in-flight signup when the active-read capability refreshes", async () => {
+    let finish!: (response: Response) => void;
+    let writeSignal: AbortSignal | undefined;
+    const fetch = vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith("/guest-settings")) return Response.json({ waitlist: true });
+      if (url === currentStatusPath && options.method === "GET") return Response.json({ request: null });
+      if (url === endpoint + "/waitlist?account=" + guest.id && options.method === "POST") {
+        writeSignal = options.signal;
+        return new Promise<Response>(resolve => { finish = resolve; });
+      }
+      throw new Error("Requête de recette inattendue");
+    });
+    vi.stubGlobal("fetch", fetch);
+    const render = (currentAvailable: boolean) => act(async () => root.render(<QueryClientProvider client={cache}>
+      <OwnedWaitlistAvailability place={place} viewer={guest.id} currentAvailable={currentAvailable} />
+    </QueryClientProvider>));
+    await render(true);
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => { fill("Accueil recette", 2)(); });
+    expect(writeSignal?.aborted).toBe(false);
+    await render(false);
+    expect(writeSignal?.aborted).toBe(false);
+    await act(async () => finish(receipt()));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande reçue pour 2 personnes."));
+    expect(fetch.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1);
+  });
+
+  it("finds an existing active request with no stored receipt when arrivals are closed", async () => {
+    const active = { id: receiptId, status: "accepted" };
+    const { fetch, post } = await mount(receipt, false, undefined, ownedListingWaitlistUrl(place),
+      { available: true }, () => Response.json({ request: active }));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : acceptée."));
+    expect(fetch).toHaveBeenCalledWith(currentStatusPath, expect.objectContaining({
+      method: "GET", credentials: "same-origin", cache: "no-store", signal: expect.any(AbortSignal),
+    }));
+    expect(startCancel()).toBeEnabled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("recovers a same-account request created in another tab before the duplicate POST", async () => {
+    let lookups = 0;
+    const { fetch, post } = await mount(() => Response.json({ error: "Une demande est déjà active" }, { status: 409 }),
+      true, undefined, undefined, undefined, () => Response.json({
+        request: ++lookups === 1 ? null : { id: receiptId, status: "pending" },
+      }));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => { fill("Accueil recette", 2)(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : en attente."));
+    expect(fetch.mock.calls.filter(([url]) => url === currentStatusPath)).toHaveLength(2);
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("reads the exact request and reports subsequent decisions without sending the form again", async () => {

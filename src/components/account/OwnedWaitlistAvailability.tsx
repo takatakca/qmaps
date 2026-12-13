@@ -7,7 +7,7 @@ import { loadPublicPlaceSection } from "@/lib/ownedApi";
 import { ownedListingWaitlistUrl } from "@/lib/ownedRoutes";
 
 type Props = { place: string } & (
-  { viewer: string; showDisabled?: boolean; cancellationAvailable?: boolean } | { publicCredentials: BrowserReadCredentials }
+  { viewer: string; showDisabled?: boolean; cancellationAvailable?: boolean; currentAvailable?: boolean } | { publicCredentials: BrowserReadCredentials }
 );
 
 export default function OwnedWaitlistAvailability(props: Props) {
@@ -43,6 +43,6 @@ export default function OwnedWaitlistAvailability(props: Props) {
     {notice}
     {!notice && !canJoin && props.showDisabled && <p>Ce commerce ne propose pas de liste d’attente en ce moment.</p>}
     <OwnedWaitlistForm key={`${props.viewer}:${place}`} place={place} viewer={props.viewer} canJoin={canJoin}
-      cancellationAvailable={props.cancellationAvailable === true} />
+      cancellationAvailable={props.cancellationAvailable === true} currentAvailable={props.currentAvailable === true} />
   </>;
 }
