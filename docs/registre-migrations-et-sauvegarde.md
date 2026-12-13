@@ -107,3 +107,32 @@ migrateur saute les migrations déjà inscrites. Relancer l’audit du candidat
 contre la base active (attendu `ok: true`), puis vérifier le SHA API servi et
 le contrôle public `node scripts/verify-live-routing.mjs …` (attendu 48/48 pour
 les options de cette procédure).
+
+
+## Contrôles renforcés du candidat — 13 décembre 2026
+
+Le vérificateur `server/db/verify-backup.sh` du candidat émet désormais, avant restauration :
+
+- `archive_sha256` : empreinte SHA-256 calculée sur l’archive exacte ;
+- `archive_bytes` : taille en octets ;
+- `archive_toc_entries` : nombre d’entrées du catalogue `pg_restore --list` non vide.
+
+Après restauration, il compare les décomptes des tables métier suivantes : fiches actives, avis, profils, contenu des fiches, comptes privés et reçus de migration. Les décomptes source sont lus avant et après la restauration ; si la source change pendant la fenêtre, le contrôle échoue et demande une nouvelle archive dans une fenêtre stable. Les décomptes restaurés doivent être identiques aux deux lectures source. Les reçus de migration restent comparés exactement, horodatages inclus à la microseconde.
+
+Ces décomptes ne remplacent pas les empreintes métier synthétiques ni la comparaison exacte des reçus. Ils ne prouvent pas à eux seuls l’identité de toutes les lignes métier. La restauration isolée complète et les contrôles de droits demeurent obligatoires.
+
+## Contrôle de la route privée des avis propriétaires
+
+Le code serveur de `f1e50b93` contient déjà le handler `GET /v1/places/:id/owner-reviews` et son alias navigateur. Le SHA API LIVE historique `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396` ne contient pas ce handler ; le HTTP 404 observé est donc cohérent avec une image API antérieure, pas la preuve d’un défaut du handler actuel.
+
+Après livraison autorisée du backend, vérifier sans session :
+
+```sh
+node scripts/verify-live-routing.mjs \
+  --api-sha "$QMAPS_APPROVED_API_SHA" \
+  --owner-reviews "0000126e-ecb9-4abd-8667-c7261fd03fa7"
+```
+
+Le nouveau contrôle vérifie les quatre bases API (trois proxys navigateur et `api.qmaps.ca`) et exige HTTP 401 JSON exact `{\"error\":\"Connexion requise\"}` avec `Cache-Control: private, no-store`. Un HTTP 404, une redirection, un JSON différent ou un cache public est un échec. Ce contrôle anonyme ne prouve pas un parcours marchand authentifié.
+
+**Garde de livraison inchangée :** aucun déploiement ni migration de production avant confirmation de la ressource/du volume réels, audit du registre, archive neuve sans purge, SHA-256, TOC et restauration isolée comparée.
