@@ -195,6 +195,69 @@ describe("QMAPS authenticated release verification", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { failRead: false, mirror: true },
+    { failRead: false, mirror: false },
+    { failRead: true, mirror: true },
+  ])("reads existing QA sessions with no mutation (mirror: $mirror, failed read: $failRead)", async ({ failRead, mirror }) => {
+    const { request, opened, closed, reads, contextChecks } = clientRequests(failRead);
+    const env = { ...clientFixture() };
+    const requestedOrigins = mirror ? clientOrigins : clientOrigins.slice(0, 2);
+    for (const [index, role] of ["CLIENT", "OBSERVER"].entries()) {
+      const handle = index === 0 ? "qa-client" : "qa-observer";
+      const sessions = Object.fromEntries(requestedOrigins.map((origin, originIndex) => {
+        const cookie = "__Host-qmaps_session=" + String(index * clientOrigins.length + originIndex + 1).padStart(43, "q");
+        opened.set(cookie, { origin, handle });
+        return [origin, cookie];
+      }));
+      delete env[`QMAPS_QA_${role}_PASSWORD`];
+      env[`QMAPS_QA_${role}_SESSIONS`] = JSON.stringify(sessions);
+    }
+    expect(readLiveQaScope(["--live-qa", "--client-only", "--existing-sessions"])).toBe("client");
+    const run = verifyAuthenticatedRouting(env, request, vi.fn(), "client", { existingSessions: true });
+    if (failRead) await expect(run).rejects.toThrow("HTTP 503");
+    else {
+      await run;
+      expect(reads).toHaveLength(6 * requestedOrigins.length);
+      expect(contextChecks).toHaveLength(4 * requestedOrigins.length);
+      expect(new Set(request.mock.calls.map(([url]) => new URL(url).origin))).toEqual(new Set(requestedOrigins));
+    }
+    expect(opened.size).toBe(2 * requestedOrigins.length);
+    expect(closed).toHaveLength(0);
+    expect(request.mock.calls.length).toBeGreaterThan(0);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("rejects missing or repeated existing-session cookies before any request", async () => {
+    const request = vi.fn();
+    const cookie = "__Host-qmaps_session=" + "a".repeat(43);
+    const env = { ...clientFixture(), QMAPS_QA_CLIENT_SESSIONS: JSON.stringify(
+      Object.fromEntries(clientOrigins.map(origin => [origin, cookie])),
+    ) };
+    await expect(verifyAuthenticatedRouting(env, request, vi.fn(), "client", { existingSessions: true }))
+      .rejects.toThrow("QMAPS_QA_OBSERVER_SESSIONS");
+    await expect(verifyAuthenticatedRouting({ ...env, QMAPS_QA_OBSERVER_SESSIONS: env.QMAPS_QA_CLIENT_SESSIONS },
+      request, vi.fn(), "client", { existingSessions: true })).rejects.toThrow("distinctes");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("requires the same authorized origins and no unknown origins for all existing sessions", async () => {
+    const request = vi.fn();
+    const cookies = (sites: string[], prefix: string) => JSON.stringify(Object.fromEntries(
+      sites.map((origin, i) => [origin, "__Host-qmaps_session=" + String(i).padStart(43, prefix)]),
+    ));
+    const env = { ...clientFixture(),
+      QMAPS_QA_CLIENT_SESSIONS: cookies(clientOrigins, "a"),
+      QMAPS_QA_OBSERVER_SESSIONS: cookies(clientOrigins.slice(0, 2), "b"),
+    };
+    await expect(verifyAuthenticatedRouting(env, request, vi.fn(), "client", { existingSessions: true }))
+      .rejects.toThrow("mêmes domaines");
+    await expect(verifyAuthenticatedRouting({
+      ...env, QMAPS_QA_OBSERVER_SESSIONS: cookies([...clientOrigins.slice(0, 2), "https://autre.example"], "b"),
+    }, request, vi.fn(), "client", { existingSessions: true })).rejects.toThrow("QMAPS_QA_OBSERVER_SESSIONS");
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("requires independent client, observer, merchant and admin identities", () => {
     expect(() => readQaFixture({ ...fixture(), QMAPS_QA_OBSERVER_HANDLE: "qa-client" }))
       .toThrow("Quatre comptes de test distincts");

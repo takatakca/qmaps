@@ -252,8 +252,11 @@ try {
       const vars = ["-v", `fixture_id=${legacyPlace.id}`];
       if ("latitude" in columns) assignments.push("latitude=:lat");
       if ("longitude" in columns) assignments.push("longitude=:lng");
-      if ("region" in columns) { assignments.push("region=:'region'"); vars.push("-v", `region=${columns.region}`); }
-      if ("city" in columns) { assignments.push("city=:'city'"); vars.push("-v", `city=${columns.city}`); }
+      for (const field of ["address", "city", "region", "postal_code"]) {
+        if (!(field in columns)) continue;
+        assignments.push(`${field}=:'${field}'`);
+        vars.push("-v", `${field}=${columns[field]}`);
+      }
       vars.push("-v", `lat=${columns.latitude ?? "NULL"}`, "-v", `lng=${columns.longitude ?? "NULL"}`);
       return docker([
         "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",

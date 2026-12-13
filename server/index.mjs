@@ -279,8 +279,10 @@ function ownedPostContentFields(data) {
       Object.keys(expected).length !== 2 || !Object.hasOwn(expected, "title") || !Object.hasOwn(expected, "body") ||
       ![data.title, data.body, expected.title, expected.body].every(expectedText))
     throw new ApiError(400, "Contenu de publication invalide");
-  // New content follows the publishing limits. The revision stays raw.
-  return [field(data, "title", 100), field(data, "body", 2000), expected.title, expected.body];
+  // Preserve unchanged historical content while validating each new value.
+  const title = data.title === expected.title ? expected.title : field(data, "title", 100);
+  const text = data.body === expected.body ? expected.body : field(data, "body", 2000);
+  return [title, text, expected.title, expected.body];
 }
 function ownedOperatingStatusFields(data) {
   const allowed = ["open", "temporarily_closed", "seasonal"];
@@ -1459,18 +1461,20 @@ async function route(req, res) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const { expected } = data;
-    const descriptionOnly = expected !== undefined && !Object.hasOwn(data, "name");
+    if (expected !== undefined && (!expected || typeof expected !== "object" || Array.isArray(expected) ||
+        Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
+        !profileText(expected.name) || (expected.description !== null && !profileText(expected.description)))) {
+      throw new ApiError(400, "Version de la fiche invalide");
+    }
+    // Clients that submit the complete snapshot may echo the unedited name.
+    // Compare it before trimming and leave the stored value intact under lock.
+    const descriptionOnly = expected !== undefined && (!Object.hasOwn(data, "name") || data.name === expected.name);
     const name = descriptionOnly ? null : field(data, "name", 512, codePointLength);
     if (name !== null && (!profileText(name) || /\p{Cc}/u.test(name))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
     if (expected !== undefined) {
-      if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
-          Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
-          !profileText(expected.name) || (expected.description !== null && !profileText(expected.description))) {
-        throw new ApiError(400, "Version de la fiche invalide");
-      }
       statement = descriptionOnly ?
         "SELECT * FROM public.qmaps_edit_owned_place_description_guarded($1,$2,$3,$4)" :
         "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)";

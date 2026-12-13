@@ -1,4 +1,18 @@
+2026-12-13 | Claude (opérateur Taktak) | taktak/qmaps-classic-collections-20261210 → PR #349 | rebasé sur main f1e50b9, vert | collections API indépendante, migration 050 (toujours libre sur main) ; passe de finalisation profonde + 2e vérification indépendante | BLOCAGE PERSISTANT = geste propriétaire : Redeploy API Coolify (qmaps-api-postgresql) + Merge #349, refusés au garde-fou d'exécution | API LIVE reste 8e6ffa9 (404 prod sur /collections,/attributes) ; web live 81c40de
+
 2026-12-12 | ChatGPT | taktak/qmaps-classic-collections-20261210 → PR #349 | PR · 9 tests ciblés réussis (Bun) | conserver les deux historiques et vérifier les collections sur #439 | confirmer la CI et la disponibilité de l’API avant le Web
+
+2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
+
+2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
+
+2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | 72 tests ciblés et trois rôles relus sur PostgreSQL jetable | relire les sessions déjà autorisées sur qmaps.ca et www.qmaps.ca | confirmer la CI et les lectures quand des sessions sont autorisées en production
+
+2026-12-13 | Codex | codex/qmaps-full-profile-revisions | régression reproduite et corrigée sur PostgreSQL 17.12 jetable | préserver le nom hérité quand une révision complète accompagne une modification de description | confirmer la CI du candidat et le SHA API après livraison autorisée
+
+2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | 70 tests ciblés verts sur sessions synthétiques | vérifier les lectures QA avec des sessions existantes sans déconnexion | confirmer la CI, les versions servies et les lectures lorsque des sessions autorisées sont disponibles
+
+2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | perte du repère reproduite puis corrigée sur PostgreSQL jetable | préserver le repère d’une fiche après correction d’espaces insécables dans la rue, la ville, la province ou le code postal | confirmer la CI et le SHA de l’API après livraison autorisée
 
 2026-12-13 | Codex | codex/qmaps-receipt-and-journeys | écrasement reproduit puis bloqué sur PostgreSQL jetable | exiger une révision structurée exacte des commodités tout en acceptant les anciens clients | confirmer la CI puis le SHA et la lecture sur les deux domaines après livraison autorisée
 
@@ -28,7 +42,6 @@
 
 2026-12-11 | Claude | taktak/qmaps-classic-collections-20261210 → PR #349 | prouvé & remis à jour sur main #394 | collections (listes nommées) sur l'API indépendante (migration 050-collections-grants, identique au rebase ChatGPT; routes /v1/collections, /v1/me/collections[/:id][/items], /v1/me/collection-names; useCollections+CollectionContents via ownedApi) — PR rebasée sur main courant, conflit WORKLOG résolu | re-prouvé: migration 050 appliquée pile jetable (ledger), pilote live owned-collections vert, 2673 tests web, typecheck+build OK, launch 16/16 | API LIVE reste 8e6ffa9 → inerte jusqu'au déploiement API opérateur (Coolify)
 2026-12-10 | ChatGPT | taktak/qmaps-classic-collections-20261210 → PR #349 | reprise sur main, migration 050 | reprendre le port des collections nommées vers l’API indépendante sans écraser 037–049; routes propriétaire/publiques, RLS existante et reçus idempotents conservés | CI complète sur le nouveau head puis fusion seulement si verte; aucun SQL/LIVE avant registre + sauvegarde
-
 
 2026-12-12 | Codex | codex/qmaps-classic-review-receipt-432 | boucle et faux reçu reproduits, 57 tests Web ciblés verts | ouvrir l’onglet Avis et confirmer l’avis de la fiche Classic sans rejouer l’envoi | confirmer PostgreSQL jetable, la CI et le module Web servi
 
