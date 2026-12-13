@@ -1,4 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useAuth } from "@/hooks/useAuth";
+import { requestedMerchantBusinessId } from "@/lib/merchantSelection";
 import { X, Plus } from "lucide-react";
 import OwnedBusinessPanel from "@/components/merchant/OwnedBusinessPanel";
 import MerchantBottomNav from "@/components/MerchantBottomNav";
@@ -184,9 +187,13 @@ function ServiceEditor({ ownerId, businessId }: { ownerId: string; businessId: s
 }
 
 export default function MerchantServiceSetup() {
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const businessId = requestedMerchantBusinessId(searchParams);
+  const target = businessId === undefined ? undefined : { ownerId: user?.id, businessId };
   return (
     <>
-      <OwnedBusinessPanel title="Mes services">
+      <OwnedBusinessPanel title="Mes services" target={target}>
         {(businessId, ownerId) => <ServiceEditor key={`${ownerId}:${businessId}`} ownerId={ownerId} businessId={businessId} />}
       </OwnedBusinessPanel>
       <MerchantBottomNav />

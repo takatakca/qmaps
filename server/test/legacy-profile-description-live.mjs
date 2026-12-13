@@ -7,15 +7,15 @@ export async function verifyLegacyProfileDescription({ localApi, place, owner, o
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/profile`;
   const guardedPath = `${path}?account=${owner.user_id}`;
-  async function request(endpoint, { token, method = "GET", data, status = 200 } = {}) {
+  async function request(endpoint, { token, method = "GET", data, rawBody, status = 200 } = {}) {
     const response = await fetch(new URL(endpoint, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(10_000),
       headers: {
         Origin: "https://qmaps.ca",
         ...(token && { Cookie: `__Host-qmaps_session=${token}` }),
-        ...(data !== undefined && { "Content-Type": "application/json" }),
+        ...((data !== undefined || rawBody !== undefined) && { "Content-Type": "application/json" }),
       },
-      body: data === undefined ? undefined : JSON.stringify(data),
+      body: rawBody ?? (data === undefined ? undefined : JSON.stringify(data)),
     });
     assert.equal(response.status, status, `${method} legacy profile (${JSON.stringify(data?.expected?.description?.length) ?? "no text baseline"})`);
     return response.json();
@@ -54,8 +54,24 @@ export async function verifyLegacyProfileDescription({ localApi, place, owner, o
   await save({ name: unicode.name + "x", description: unicode.description, expected: unicode }, 400);
   await save({ description: unicode.description + "x", expected: unicode }, 400);
   assert.deepEqual(await read(), { id: place.id, ...unicode });
+
+  const profileBeforeInvalidText = await read();
+  const exactVersion = { name: profileBeforeInvalidText.name, description: profileBeforeInvalidText.description };
+  await save({ name: "Fiche interrompue \uD800", description: "Texte de recette", expected: exactVersion }, 400);
+  await save({ description: "Description interrompue \uDC00", expected: exactVersion }, 400);
+  await save({ description: "Nouvelle description", expected: { ...exactVersion, name: "Version interrompue \uD800" } }, 400);
+  await save({ description: "Nouvelle description", expected: { ...exactVersion, description: "Version interrompue \uDC00" } }, 400);
+  await request(path, { ...usingOwner, method: "PUT", data: { name: "Nom hérité", description: "Texte interrompu \uD800" }, status: 400 });
+  const [prefix, suffix] = JSON.stringify({ description: "TEXTE_DE_RECETTE", expected: exactVersion }).split("TEXTE_DE_RECETTE");
+  const rawBody = Buffer.concat([Buffer.from(prefix), Buffer.from([0xc3, 0x28]), Buffer.from(suffix)]);
+  await request(guardedPath, { ...usingOwner, method: "PUT", rawBody, status: 400 });
+  assert.deepEqual(await read(), profileBeforeInvalidText);
+  const publicProfile = await request(`/v1/browser/directory/${place.id}`);
+  assert.deepEqual({ name: publicProfile.name, description: publicProfile.description }, exactVersion);
+
   // Restore the fixture for downstream merchant tests.
   await save({ ...expected, expected: unicode });
   console.log("Owner profile accepts Unicode character caps without truncation and rejects the next character.");
   console.log("Guarded renames preserve exact legacy descriptions (including 2,001 characters, empty and NULL)");
+  console.log("Owner profile rejects invalid text encodings without changing its private or public projection.");
 }
