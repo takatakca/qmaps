@@ -142,6 +142,33 @@ export async function verifyOwnedPlaceAddress({ localApi, place, owner, observer
   }
   console.log("Owner address preserves the public pin after whitespace-only corrections to inherited city and province labels.");
 
+  const formattedAddress = {
+    address: "2000 rue Sainte-Catherine O, Unité #12-B",
+    city: "Laval",
+    region: "QC",
+    postal_code: "H7N 2J4",
+  };
+  const inheritedAddress = {
+    address: "2000\u00a0rue Sainte-Catherine O,\u202fUnité #12-B",
+    city: "\u00a0Laval\u202f",
+    region: "\u202fQC\u00a0",
+    postal_code: "H7N\u20072J4",
+  };
+  for (const field of Object.keys(formattedAddress)) {
+    await seed({ ...formattedAddress, [field]: inheritedAddress[field], ...pin });
+    const before = await read();
+    assert.equal(before[field], inheritedAddress[field]);
+    const corrected = await save({ ...formattedAddress, expected: expectedFrom(before) });
+    const label = `Non-breaking whitespace correction for ${field}`;
+    assert.deepEqual(corrected, { id: place.id, ...formattedAddress, ...pin }, label);
+    assert.deepEqual(await read(), corrected, label);
+    const publicAddress = await request(`/v1/browser/directory/${place.id}`);
+    assert.equal(publicAddress[field], formattedAddress[field], label);
+    assert.equal(publicAddress.latitude, pin.latitude, label);
+    assert.equal(publicAddress.longitude, pin.longitude, label);
+  }
+  console.log("Owner address preserves its public pin after non-breaking whitespace corrections in street, city, province, and postal code.");
+
   // Valeur héritée hors limites, semée par la fixture : lecture verbatim, et un
   // changement d'un autre champ la préserve sans la revalider.
   const legacyRegion = "Province héritée dont le nom dépasse de beaucoup la limite actuelle fixée par le contrat serveur";
