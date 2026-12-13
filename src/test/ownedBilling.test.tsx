@@ -18,10 +18,12 @@ const placeA = "a1000000-0000-4000-8000-000000000001";
 const placeB = "a1000000-0000-4000-8000-000000000002";
 const ownerA = "b1000000-0000-4000-8000-000000000001";
 const ownerB = "b1000000-0000-4000-8000-000000000002";
-const checkout = "https://checkout.stripe.com/c/pay/cs_test_local#local_fragment";
+const checkoutId = "cs_test_local";
+const checkout = `https://checkout.stripe.com/c/pay/${checkoutId}#local_fragment`;
 const portal = "https://billing.stripe.com/p/session/local_fixture";
 const apiPrefix = "/api/v1/browser/";
 const billingJourney = "qmaps-account-v1";
+const checkoutReceipt = { url: checkout, id: checkoutId, billingJourney };
 const subscription = { plan: "pro", status: "active", currentPeriodStart: null, currentPeriodEnd: null, cancelAtPeriodEnd: false };
 const redirect = vi.mocked(openStripeBilling);
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
@@ -53,7 +55,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   identity = ownerA;
   read = vi.fn(async (id: string) => Response.json({ placeId: id, subscription: null, billingJourney }));
-  post = vi.fn(async () => Response.json({ url: checkout, billingJourney }));
+  post = vi.fn(async () => Response.json(checkoutReceipt));
   account = vi.fn(async () => identity ? Response.json({ id: identity, handle: "fixture", roles: ["user"] })
     : Response.json({ error: "Session expirée" }, { status: 401 }));
   fetchOwned = vi.fn(async (input: string, options?: RequestInit) => {
@@ -72,6 +74,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   cache.clear(); host.remove(); redirect.mockReset();
+  sessionStorage.clear();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
 });
@@ -128,7 +131,7 @@ describe("independent owner billing journey", () => {
       if (Object.keys(body).some(key => key !== "plan"))
         return Response.json({ error: "Facturation invalide" }, { status: 400 });
       providerSessions++;
-      return Response.json({ url: checkout });
+      return Response.json({ url: checkout, id: checkoutId });
     });
     await mount(); await ready(); await click("Continuer vers Stripe");
     expect(providerSessions).toBe(0);
@@ -139,7 +142,7 @@ describe("independent owner billing journey", () => {
   });
 
   it.each([undefined, "classic", "qmaps-account-v2"])("refuses a Checkout reply from an unconfirmed return contract (%s)", async capability => {
-    post.mockResolvedValueOnce(Response.json({ url: checkout, billingJourney: capability }));
+    post.mockResolvedValueOnce(Response.json({ ...checkoutReceipt, billingJourney: capability }));
     await mount(); await ready(); await click("Continuer vers Stripe");
     expect(redirect).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
@@ -221,7 +224,7 @@ describe("independent owner billing journey", () => {
     const response = deferred<Response>(); post.mockReturnValueOnce(response.promise);
     await mount(); await ready(); await click("Continuer vers Stripe");
     identity = next;
-    await act(async () => response.resolve(Response.json({ url: checkout, billingJourney })));
+    await act(async () => response.resolve(Response.json(checkoutReceipt)));
     expect(redirect).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toHaveTextContent("connexion a changé");
     expect(post).toHaveBeenCalledTimes(1);
@@ -238,7 +241,7 @@ describe("independent owner billing journey", () => {
       await ready();
     }
     expect(signal.aborted).toBe(true);
-    await act(async () => response.resolve(Response.json({ url: checkout, billingJourney })));
+    await act(async () => response.resolve(Response.json(checkoutReceipt)));
     expect(redirect).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(post).toHaveBeenCalledTimes(1);
@@ -266,6 +269,73 @@ describe("independent owner billing journey", () => {
     expect(redirect).not.toHaveBeenCalled();
   });
 
+  it("lets the merchant explicitly resume the same Checkout after browser history restores the billing page", async () => {
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "pro"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("Continuer vers Stripe");
+    expect(redirect).toHaveBeenCalledExactlyOnceWith(checkout);
+    expect(button("Actualiser le statut")).toBeDisabled();
+
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow")); });
+    expect(button("Continuer vers Stripe")).toBeDisabled();
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    expect(button("Actualiser le statut")).toBeEnabled();
+    expect(button("Continuer vers Stripe")).toBeEnabled();
+    expect(host.querySelector("select")).toHaveValue("pro");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
+
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1].body).toBe(post.mock.calls[0][1].body);
+    expect(redirect.mock.calls).toEqual([[checkout], [checkout]]);
+  });
+
+  it("still checks the current account before resuming a restored Checkout", async () => {
+    await mount(); await ready(); await click("Continuer vers Stripe");
+    identity = ownerB;
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("connexion a changé");
+  });
+
+  it("discards a pending Checkout response if browser history restores the page before handoff", async () => {
+    const response = deferred<Response>(); post.mockReturnValueOnce(response.promise);
+    await mount(); await ready(); await click("Continuer vers Stripe");
+    const signal = post.mock.calls[0][1].signal as AbortSignal;
+
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    expect(signal.aborted).toBe(true);
+    expect(button("Continuer vers Stripe")).toBeEnabled();
+    await act(async () => response.resolve(Response.json(checkoutReceipt)));
+    expect(redirect).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the selected plan through a billing status recheck and resets it for another listing", async () => {
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "pro"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const response = deferred<Response>(); read.mockReturnValueOnce(response.promise);
+    await click("Actualiser le statut");
+    await vi.waitFor(() => expect(button("Continuer vers Stripe")).toBeUndefined());
+    await act(async () => response.resolve(Response.json({ placeId: placeA, subscription: null, billingJourney })));
+    await ready();
+    expect(host.querySelector("select")).toHaveValue("pro");
+
+    await mount(ownerA, placeB); await ready();
+    expect(host.querySelector("select")).toHaveValue("starter");
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it.each([401, 409])("blocks a session rejected at the POST boundary (%i) without treating it as a payment result", async status => {
     post.mockResolvedValueOnce(Response.json({ error: status === 401 ? "Session expirée" : "Session modifiée" }, { status }));
     await mount(); await ready(); await click("Continuer vers Stripe");
@@ -283,8 +353,60 @@ describe("independent owner billing journey", () => {
     expect(button("Continuer vers Stripe")).toBeUndefined();
   });
 
+  it("restores the last handed-off plan when the hosted cancel link opens a fresh billing document", async () => {
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "pro"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("Continuer vers Stripe");
+    expect(redirect).toHaveBeenCalledExactlyOnceWith(checkout);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount(ownerA, placeA, ownedListingManageUrl(placeA) + "&facturation=cancel");
+    await ready();
+    expect(host.querySelector("select")).toHaveValue("pro");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
+    expect(host).toHaveTextContent("Ce retour ne confirme ni paiement ni modification");
+
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1].body).toBe(post.mock.calls[0][1].body);
+    expect(redirect.mock.calls).toEqual([[checkout], [checkout]]);
+  });
+
+  it.each([
+    [ownerB, placeA, "cancel"], [ownerA, placeB, "cancel"], [ownerA, placeA, "success"],
+  ])("keeps the default plan outside the matching cancel return (%s, %s, %s)", async (viewer, place, result) => {
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "premium"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("Continuer vers Stripe");
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount(viewer, place, `${ownedListingManageUrl(place)}&facturation=${result}`);
+    await ready();
+    expect(host.querySelector("select")).toHaveValue("starter");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["missing", undefined], ["different", "cs_test_other"]])("refuses a Checkout destination with a %s receipt ID", async (_reason, id) => {
+    post.mockResolvedValueOnce(Response.json({ url: checkout, id, billingJourney }));
+    await mount(); await ready(); await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
+    expect(button("Actualiser le statut")).toBeEnabled();
+  });
+
   it("refuses an untrusted response URL without displaying it or navigating", async () => {
-    post.mockResolvedValueOnce(Response.json({ url: "https://checkout.stripe.com.attacker.invalid/private", billingJourney }));
+    post.mockResolvedValueOnce(Response.json({ ...checkoutReceipt, url: `https://checkout.stripe.com.attacker.invalid/c/pay/${checkoutId}` }));
     await mount(); await ready(); await click("Continuer vers Stripe");
     expect(redirect).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
@@ -302,14 +424,23 @@ describe("return and provider navigation boundaries", () => {
     expect(ownedBillingReturn("/compte", search + "&fiche=" + placeA, placeA)).toBeNull();
   });
   it.each([
-    "http://checkout.stripe.com/c/pay/local", "https://checkout.stripe.com.attacker.invalid/c/pay/local",
-    "https://user@checkout.stripe.com/c/pay/local", "https://checkout.stripe.com:8443/c/pay/local",
-    "https://checkout.stripe.com/redirect", "javascript:alert(1)", "//checkout.stripe.com/c/pay/local",
+    `http://checkout.stripe.com/c/pay/${checkoutId}`, `https://checkout.stripe.com.attacker.invalid/c/pay/${checkoutId}`,
+    `https://user@checkout.stripe.com/c/pay/${checkoutId}`, `https://checkout.stripe.com:8443/c/pay/${checkoutId}`,
+    "https://checkout.stripe.com/redirect", "javascript:alert(1)", `//checkout.stripe.com/c/pay/${checkoutId}`,
+    `https://checkout.stripe.com/c/pay/${checkoutId}/other`,
   ])("refuses an unsafe Checkout destination %#", url => {
-    expect(() => verifiedStripeSessionUrl({ url, billingJourney }, "checkout")).toThrow();
+    expect(() => verifiedStripeSessionUrl({ ...checkoutReceipt, url }, "checkout")).toThrow();
+  });
+  it.each(["/c/pay/", "/pay/"])("preserves a hosted Checkout URL with its exact session ID at %s", prefix => {
+    const url = `https://checkout.stripe.com${prefix}${checkoutId}?locale=fr#local_fragment`;
+    expect(verifiedStripeSessionUrl({ ...checkoutReceipt, url }, "checkout")).toBe(url);
+  });
+  it("requires a Stripe Checkout ID even if the receipt and URL use the same identifier", () => {
+    const url = "https://checkout.stripe.com/c/pay/local";
+    expect(() => verifiedStripeSessionUrl({ ...checkoutReceipt, url, id: "local" }, "checkout")).toThrow();
   });
   it("cannot substitute a Checkout response for a portal destination", () => {
-    expect(() => verifiedStripeSessionUrl({ url: checkout, billingJourney }, "portal")).toThrow();
+    expect(() => verifiedStripeSessionUrl(checkoutReceipt, "portal")).toThrow();
     expect(verifiedStripeSessionUrl({ url: portal, billingJourney }, "portal")).toBe(portal);
   });
 });

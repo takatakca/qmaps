@@ -1,9 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
-  ALL_GROUPS, BOOLEAN_GROUPS, CHOICE_GROUPS, emptyAttributes, parseAttributes, sanitizeAttributes,
+  ALL_GROUPS, BOOLEAN_GROUPS, CHOICE_GROUPS, emptyAttributes, parseAttributes, sanitizeAttributes, toLegacyAmenities,
   type StructuredAttributes,
 } from "@/lib/businessAttributes";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
@@ -12,11 +12,15 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 // Section « commodités » de la fiche du propriétaire. Édite boolean/single/multi
 // avec les mêmes mécanismes que les autres sections (brouillon, version attendue,
 // conflit 409, reçu exact, relecture après réponse ambiguë, garde de session).
-// La version attendue envoyée est la projection brute lue (comparée en jsonb) ;
-// toute autre clé d'attributes (provenance) est préservée côté serveur.
-type AmenityProjection = { boolean: Record<string, boolean>; single: Record<string, string>; multi: Record<string, string[]> };
+// La version contient la projection brute et le tableau utilisé en repli.
+type AmenityProjection = {
+  boolean: Record<string, boolean>;
+  single: Record<string, string>;
+  multi: Record<string, string[]>;
+  legacyAmenities?: (string | null)[] | null;
+};
 type OwnedAmenities = { id: string; attributes: StructuredAttributes; expected: AmenityProjection };
-const canonical = (a: StructuredAttributes) => JSON.stringify(sanitizeAttributes(a));
+const canonical = (a: StructuredAttributes) => JSON.stringify([...new Set(toLegacyAmenities(sanitizeAttributes(a)))]);
 const cloneAttrs = (a: StructuredAttributes): StructuredAttributes =>
   ({ boolean: { ...a.boolean }, single: { ...a.single }, multi: Object.fromEntries(Object.entries(a.multi).map(([k, v]) => [k, [...v]])) });
 const uncertainReceipt = "Les commodités n’ont pas été entièrement confirmées. Votre saisie est conservée.";
@@ -31,10 +35,12 @@ function verifiedAmenities(value: unknown, place: string): OwnedAmenities | null
   const expectedRaw = (value as { expected?: unknown }).expected;
   if (!attrsRaw || typeof attrsRaw !== "object" || !expectedRaw || typeof expectedRaw !== "object") return null;
   const attributes = parseAttributes({ attributes: attrsRaw });
+  const { boolean = {}, single = {}, multi = {}, legacyAmenities } = expectedRaw as AmenityProjection;
+  if (legacyAmenities !== undefined && legacyAmenities !== null &&
+      (!Array.isArray(legacyAmenities) || !legacyAmenities.every(value => value === null || typeof value === "string"))) return null;
   const expected: AmenityProjection = {
-    boolean: (expectedRaw as AmenityProjection).boolean ?? {},
-    single: (expectedRaw as AmenityProjection).single ?? {},
-    multi: (expectedRaw as AmenityProjection).multi ?? {},
+    boolean: boolean ?? {}, single: single ?? {}, multi: multi ?? {},
+    ...(legacyAmenities === undefined ? {} : { legacyAmenities }),
   };
   return { id: place, attributes, expected };
 }
@@ -50,7 +56,7 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
   confirm: (a: OwnedAmenities) => Promise<void>;
 }) {
   const storedCanonical = useMemo(() => canonical(loaded.attributes), [loaded.attributes]);
-  const [draft, setDraft] = useState<{ attrs: StructuredAttributes; baseline: string } | null>(null);
+  const [draft, setDraft] = useState<{ attrs: StructuredAttributes; baseline: AmenityProjection } | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [awaitingRead, setAwaitingRead] = useState<StructuredAttributes | null>(null);
@@ -65,7 +71,9 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
     if (savedReceipt && savedReceipt.prior !== loaded) setSavedReceipt(c => c === savedReceipt ? null : c);
   }, [loaded, savedReceipt]);
   const attrs = draft?.attrs ?? shown.attributes;
-  const conflict = draft !== null && draft.baseline !== storedCanonical;
+  // The visible choices are normalized. Compare the full stored revision so
+  // a background read cannot silently rebase the draft over a legacy edit.
+  const conflict = draft !== null && replaceEqualDeep(draft.baseline, shown.expected) !== draft.baseline;
   const dirty = draft !== null && canonical(attrs) !== storedCanonical;
   const canSave = dirty && !conflict && !busy && !refreshing && !failedRefresh && !awaitingRead
     && !sessionRejected && !accountChanged;
@@ -73,7 +81,7 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
   function mutate(fn: (a: StructuredAttributes) => void) {
     const next = cloneAttrs(attrs);
     fn(next);
-    setDraft(canonical(next) === storedCanonical ? null : { attrs: next, baseline: draft?.baseline ?? storedCanonical });
+    setDraft(canonical(next) === storedCanonical ? null : { attrs: next, baseline: draft?.baseline ?? shown.expected });
     setStatus(null);
   }
   const toggleBoolean = (key: string, on: boolean) => mutate(a => { if (on) a.boolean[key] = true; else delete a.boolean[key]; });
@@ -105,10 +113,11 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
   async function submit() {
     if (!draft || !canSave) return;
     const submitted = cloneAttrs(attrs);
+    const { baseline } = draft;
     await run(async () => {
       setStatus(null);
       try {
-        const receipt = await save(submitted, shown.expected);
+        const receipt = await save(submitted, baseline);
         if (receipt && canonical(receipt.attributes) === canonical(submitted)) await saved(receipt);
         else { setAwaitingRead(submitted); await reconcile(submitted); }
       } catch (error) {

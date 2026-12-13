@@ -29,8 +29,8 @@ export function canonicalWeeklyHours(raw) {
     if (value.note !== undefined && value.note !== null && typeof value.note !== "string") return null;
     const note = typeof value.note === "string" ? value.note : null;
     if (note !== null && (note.length > 300 || /\p{Cc}/u.test(note))) return null;
-    const rawBlocks = Array.isArray(value.blocks) ? value.blocks : [];
-    if (rawBlocks.length > 2) return null;
+    const { closed = false, blocks: rawBlocks = [] } = value;
+    if (typeof closed !== "boolean" || !Array.isArray(rawBlocks) || rawBlocks.length > 2) return null;
     const blocks = [];
     for (const block of rawBlocks) {
       if (!isRecord(block) || typeof block.open !== "string" || typeof block.close !== "string"
@@ -38,8 +38,8 @@ export function canonicalWeeklyHours(raw) {
       if (!isValidBlock(block)) return null;
       blocks.push({ open: block.open, close: block.close });
     }
-    const closed = Boolean(value.closed) || blocks.length === 0;
-    const canonicalDay = { closed, blocks: closed ? [] : blocks };
+    const isClosed = closed || blocks.length === 0;
+    const canonicalDay = { closed: isClosed, blocks: isClosed ? [] : blocks };
     if (note !== null) canonicalDay.note = note;
     out[day] = canonicalDay;
   }

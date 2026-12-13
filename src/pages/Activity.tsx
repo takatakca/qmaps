@@ -15,7 +15,7 @@ type Tab = "all" | "friends" | "nearby";
 const Activity = () => {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<Tab>("all");
-  const { all, friends, nearby, loading } = useActivityFeed();
+  const { all, friends, nearby, loading, unavailable, followsUnavailable, refresh } = useActivityFeed();
   const { trending, loading: recLoading, retryUnavailable } = useRecommendedBusinesses({ limit: 4 });
 
   const tabs: { key: Tab; label: string }[] = [
@@ -24,6 +24,7 @@ const Activity = () => {
     { key: "nearby", label: "À PROXIMITÉ" },
   ];
 
+  const failed = unavailable || (activeTab === "friends" && followsUnavailable);
   const items = activeTab === "all" ? all : activeTab === "friends" ? friends : nearby;
 
   return (
@@ -57,7 +58,7 @@ const Activity = () => {
         <ChevronRight size={16} className="text-muted-foreground" />
       </button>
 
-      {activeTab === "friends" && items.length === 0 && (
+      {activeTab === "friends" && !loading && !failed && items.length === 0 && (
         <div className="px-4 py-5 border-b border-border">
           <p className="text-sm text-muted-foreground mb-4">Suivez d'autres utilisateurs pour voir leurs avis et photos ici.</p>
           <SuggestedUsersList />
@@ -67,6 +68,13 @@ const Activity = () => {
 
       {loading ? (
         <p className="text-sm text-muted-foreground text-center py-16">Chargement...</p>
+      ) : failed ? (
+        <div className="px-4 py-10 space-y-3 text-center">
+          <p role="alert" className="text-sm text-muted-foreground">
+            {unavailable ? "Impossible de charger l’activité." : "Impossible de lire les comptes suivis."}
+          </p>
+          <Button type="button" variant="outline" onClick={() => void refresh()}>Réessayer l’activité</Button>
+        </div>
       ) : items.length === 0 ? (
         <div className="px-4 py-10 space-y-6">
           <div className="flex flex-col items-center justify-center">

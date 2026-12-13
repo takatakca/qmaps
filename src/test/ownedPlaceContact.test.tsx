@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
+import { businessWebsite } from "@/lib/businessWebsite";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 vi.mock("@/lib/ownedApi", async importOriginal => ({
@@ -85,6 +86,22 @@ describe("coordonnées dans Mon commerce", () => {
       phone: legacyPhone, website: saved.website, expected: { phone: legacyPhone, website: null },
     });
     expect(host.querySelector("#owned-contact-phone")).toHaveValue(legacyPhone);
+  });
+
+  it("resoumet verbatim le site encodé par Classic lorsque seul le téléphone change", async () => {
+    const website = businessWebsite("https://commerce.example.invalid/catalogue?q=" + "河".repeat(600));
+    expect(website?.length).toBeGreaterThan(4096);
+    const initial = { id: place, phone: null, website };
+    const saved = { ...initial, phone: "514 555-0123" };
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
+    await mount();
+    await act(async () => type("#owned-contact-phone", saved.phone));
+    await submitContact();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Coordonnées enregistrées."));
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      phone: saved.phone, website, expected: { phone: null, website },
+    });
+    expect(host.querySelector("#owned-contact-website")).toHaveValue(website);
   });
 
   it("bloque l’envoi d’un site invalide et d’un téléphone trop long", async () => {

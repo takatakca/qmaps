@@ -5,6 +5,7 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Settings from "@/pages/Settings";
 import ClearHistory from "@/pages/settings/ClearHistory";
+import EmailNotifications from "@/pages/settings/EmailNotifications";
 import PrivacySettings from "@/pages/settings/PrivacySettings";
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -51,6 +52,7 @@ async function mount(path = "/settings") {
         <Routes>
           <Route path="/settings" element={<Settings />} />
           <Route path="/settings/clear-history" element={<ClearHistory />} />
+          <Route path="/settings/email-notifications" element={<EmailNotifications />} />
           <Route path="/settings/privacy" element={<PrivacySettings />} />
           {privacyRoutes.map(([, target, heading]) => <Route key={target} path={target} element={<h1>{heading}</h1>} />)}
         </Routes>
@@ -92,6 +94,26 @@ describe("Classic privacy settings links", () => {
     expect(host).toHaveTextContent("Vous ne pouvez pas modifier ces choix depuis cette page.");
     expect(host).toHaveTextContent("Le contact par les commerces");
     expect(host).not.toHaveTextContent("Vous envoyer des messages directs en réponse");
+  });
+
+  it("does not present email subscriptions that silently reactivate when the signed-in customer reopens settings", async () => {
+    await mount();
+    await click(item("Notifications email"));
+    expect(host.querySelector("h1")).toHaveTextContent("Notifications email");
+    const legacyEmailSwitch = host.querySelector<HTMLButtonElement>('[role="switch"]');
+    if (legacyEmailSwitch) {
+      await click(legacyEmailSwitch);
+      expect(legacyEmailSwitch).toHaveAttribute("aria-checked", "false");
+    }
+    await click(link("Retour aux paramètres") ?? host.querySelector<HTMLButtonElement>("div.sticky button"));
+    await click(item("Notifications email"));
+    expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).not.toBe("true");
+    expect(host.querySelector('[role="switch"]')).toBeNull();
+    expect(host).toHaveTextContent("La gestion des notifications par courriel est indisponible dans les paramètres QMAPS.");
+    const support = link("Contacter le soutien");
+    expect(support).toHaveAttribute("href", "/support-policy");
+    await click(support);
+    expect(host.querySelector("h1")).toHaveTextContent("Soutien QMAPS");
   });
 
   it.each(privacyRoutes)("provides an actual destination for %s", async (name, path, heading) => {

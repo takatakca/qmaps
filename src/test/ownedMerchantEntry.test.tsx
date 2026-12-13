@@ -24,7 +24,7 @@ const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const ownedPlacesUrl = "/api/v1/browser/me/places?account=qa-owner";
 const ownerProfileUrl = "/api/v1/browser/places/" + placeId + "/profile?account=qa-owner";
 const ownedPlace = { id: placeId, name: "Commerce de recette", city: "Montréal" };
-type Place = { id: string; name: string; city: string; waitlist_queue_available?: unknown };
+type Place = { id: string; name: string; city: string; waitlist_queue_available?: unknown; waitlist_settings_available?: unknown };
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
@@ -760,6 +760,21 @@ describe("entry to the owned merchant catalogue", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
     expect(host).not.toHaveTextContent("Ouvrir la liste d’attente");
     expect(fetchOwned.mock.calls.some(([path]) => path.includes("/waitlist/queue"))).toBe(false);
+  });
+
+  it("ouvre la file existante sans les réglages publics indisponibles", async () => {
+    signedIn = true;
+    const normal = apiMock([], [{ ...ownedPlace, waitlist_queue_available: true, waitlist_settings_available: false }]);
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) =>
+      path.includes("/waitlist/queue") ? Response.json({ requests: [], nextCursor: null }) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Ouvrir la liste d’attente"));
+    expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull();
+    const toggle = [...host.querySelectorAll("button")].find(button => button.textContent === "Ouvrir la liste d’attente")!;
+    await act(async () => toggle.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en cours"));
+    expect(fetchOwned.mock.calls.some(([path]) => path.includes("/guest-settings"))).toBe(false);
   });
 
   it("does not trust cached support while the private catalogue is revalidated or fails", async () => {

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { addressMoved, type AddressValues } from "@/lib/businessAddress";
+import { splitAddressUnit, addressMoved, type AddressValues } from "@/lib/businessAddress";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
@@ -22,9 +22,10 @@ const collapse = (value: string) => value.trim().replace(/\s+/g, " ");
 const revision = ({ address, city, region, postal_code }: OwnedAddress): Revision => ({ address, city, region, postal_code });
 const sameValues = (a: Revision, b: Revision) => a.address === b.address && a.city === b.city
   && a.region === b.region && a.postal_code === b.postal_code;
-const fields = (c: Revision): Fields => ({
-  address: c.address ?? "", address2: "", city: c.city ?? "", region: c.region ?? "Québec", postal_code: c.postal_code ?? "",
-});
+const fields = (c: Revision): Fields => {
+  const [address, address2] = splitAddressUnit(c.address);
+  return { address, address2, city: c.city ?? "", region: c.region ?? "Québec", postal_code: c.postal_code ?? "" };
+};
 const countCharacters = (text: string) => Array.from(text).length;
 const uncertainReceipt = "Les modifications n’ont pas été confirmées. Votre brouillon est conservé.";
 const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
@@ -83,7 +84,7 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
   // Only fold/trim intentional edits; a field left as shown resubmits verbatim.
   const street = collapse(form.address);
   const suffix = collapse(form.address2);
-  const combinedAddress = form.address === base.address && form.address2 === ""
+  const combinedAddress = form.address === base.address && form.address2 === base.address2
     ? shown.address : (suffix ? `${street}, ${suffix}` : (street || null));
   const city = form.city === base.city ? shown.city : (collapse(form.city) || null);
   const region = form.region === base.region ? shown.region : (form.region.trim() || null);
@@ -102,7 +103,7 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
     && !invalidLengths && !busy && !refreshing && !failedRefresh && !awaitingRead && !sessionRejected && !accountChanged;
 
   function edit(next: Fields) {
-    const unchanged = next.address === base.address && next.address2 === "" && next.city === base.city
+    const unchanged = next.address === base.address && next.address2 === base.address2 && next.city === base.city
       && next.region === base.region && next.postal_code === base.postal_code;
     setDraft(unchanged ? null : { ...next, baseline: draft?.baseline ?? revision(shown) });
     setStatus(null);

@@ -4,27 +4,32 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import { useCollections } from "@/hooks/useCollections";
 
-const state = vi.hoisted(() => ({ userId: null as string | null, calls: [] as URL[] }));
+const state = vi.hoisted(() => ({ userId: null as string | null, calls: [] as string[] }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: state.userId ? { id: state.userId } : null }) }));
-vi.mock("@/integrations/supabase/client", async () => {
-  const { createClient } = await import("@supabase/supabase-js");
-  return { supabase: createClient("https://qmaps.example", "test", {
-    auth: { persistSession: false },
-    global: { fetch: async (input, init) => {
-      expect(init?.method).toBe("GET");
-      const url = new URL(String(input));
-      state.calls.push(url);
-      const publicOnly = url.searchParams.get("is_public") === "eq.true";
-      const isBookmark = url.pathname.endsWith("/bookmarks");
-      const data = isBookmark ? [] : [{ id: "list", name: publicOnly ? "Liste publique" : "Liste personnelle",
-        collection_items: [{ count: 17 }], preview: [], is_public: publicOnly }];
-      return new Response(JSON.stringify(data), { headers: { "content-type": "application/json", "content-range": "0-0/26" } });
-    } },
-  }) };
-});
 
-it("loads only public collections for signed-out visitors and scopes the saved count to the account", async () => {
+function mockFetch() {
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    expect(init?.method ?? "GET").toBe("GET");
+    state.calls.push(path);
+    if (path.endsWith("/api/v1/browser/collections")) {
+      return new Response(JSON.stringify([
+        { id: "pub", name: "Liste publique", is_public: true, items_count: 17, preview_image: null },
+      ]), { headers: { "content-type": "application/json" } });
+    }
+    if (path.endsWith("/api/v1/browser/me/collections")) {
+      return new Response(JSON.stringify({
+        bookmarkCount: 26, bookmarkPreview: null,
+        own: [{ id: "own", name: "Liste personnelle", is_public: false, items_count: 5, preview_image: null }],
+      }), { headers: { "content-type": "application/json" } });
+    }
+    throw new Error("Unexpected fetch " + path);
+  });
+}
+
+it("loads only public collections for signed-out visitors and scopes the owner summary to the account", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  mockFetch();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const element = document.createElement("div");
   const root = createRoot(element);
@@ -43,14 +48,16 @@ it("loads only public collections for signed-out visitors and scopes the saved c
   try {
     await render();
     expect(element.textContent).toContain("Liste publique 17");
-    expect(state.calls).toHaveLength(1);
-    expect(state.calls[0].searchParams.get("is_public")).toBe("eq.true");
+    // A signed-out visitor only reads the public list, never the owner summary.
+    expect(state.calls.some(p => p.endsWith("/api/v1/browser/collections"))).toBe(true);
+    expect(state.calls.some(p => p.endsWith("/api/v1/browser/me/collections"))).toBe(false);
+
     state.userId = "test-client";
+    state.calls.length = 0;
     await render();
     expect(element.textContent).toContain("Liste personnelle 26");
-    const bookmark = state.calls.find(url => url.pathname.endsWith("/bookmarks"));
-    expect(bookmark?.searchParams.get("user_id")).toBe("eq.test-client");
-    expect(bookmark?.searchParams.get("list_name")).toBe("eq.saved");
+    expect(state.calls.some(p => p.endsWith("/api/v1/browser/me/collections"))).toBe(true);
+
     state.userId = null;
     await render();
     expect(element.textContent).not.toContain("Liste personnelle");

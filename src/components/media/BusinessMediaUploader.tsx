@@ -3,11 +3,20 @@ import { Loader2, Upload } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
+import type { Tables } from "@/integrations/supabase/types";
 
 const extensions: Record<string, string> = {
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif",
   "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
 };
+
+const businessPhotoFields = "id,business_id,user_id,url,media_type,caption";
+type BusinessPhotoReceipt = Pick<Tables<"business_photos">, "id" | "business_id" | "user_id" | "url" | "media_type" | "caption">;
+
+function confirmsBusinessPhoto(row: BusinessPhotoReceipt | null, submitted: BusinessPhotoReceipt) {
+  return row?.id === submitted.id && row.business_id === submitted.business_id && row.user_id === submitted.user_id &&
+    row.url === submitted.url && row.media_type === submitted.media_type && row.caption === submitted.caption;
+}
 
 interface BusinessMediaUploaderProps {
   businessId: string;
@@ -49,8 +58,10 @@ function ScopedMediaUploader({ businessId, userId, kind, reviewId, caption, onUp
         if (!ext) throw new Error("Format de média non pris en charge.");
         if (kind === "review" && !reviewId) throw new Error("Choisissez d’abord votre avis.");
         const folder = kind === "review" ? `review-photos/${reviewId}` : `customer-media/${userId}/${businessId}`;
-        const path = `${folder}/${crypto.randomUUID()}.${ext}`;
+        const id = crypto.randomUUID();
+        const path = `${folder}/${id}.${ext}`;
         const { error: uploadError } = await supabase.storage.from("photos").upload(path, file);
+        if (active.current !== scope) return;
         if (uploadError) throw uploadError;
 
         const { data } = supabase.storage.from("photos").getPublicUrl(path);
@@ -66,14 +77,27 @@ function ScopedMediaUploader({ businessId, userId, kind, reviewId, caption, onUp
         }
 
         if (kind === "business") {
-          const { error } = await supabase.from("business_photos").insert({
+          const submitted = {
+            id,
             caption: caption?.trim() || null,
             business_id: businessId,
             user_id: userId,
             url: data.publicUrl,
             media_type: file.type.startsWith("video/") ? "video" : "photo",
-          });
-          if (error) throw error;
+          };
+          const table = supabase.from("business_photos");
+          const { data: receipt, error } = await table.insert(submitted).select(businessPhotoFields).maybeSingle();
+          if (active.current !== scope) return;
+          if (error || !confirmsBusinessPhoto(receipt, submitted)) {
+            // A lost response can follow a committed insert. Look up the same
+            // upload before reporting success without replaying either write.
+            const { data: recovered, error: readError } = await table.select(businessPhotoFields)
+              .eq("id", id).eq("business_id", businessId).eq("user_id", userId).maybeSingle();
+            if (active.current !== scope) return;
+            if (readError || !confirmsBusinessPhoto(recovered, submitted)) {
+              throw new Error("La publication du média n’a pas été confirmée. Vérifiez la galerie avant de réessayer.");
+            }
+          }
         }
         uploadedUrls.push(data.publicUrl);
       }

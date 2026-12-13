@@ -2,6 +2,8 @@
 
 Le contrôle public `node scripts/verify-live-routing.mjs` ne connecte aucun compte. Les contrôles de rôle ci-dessous ouvrent des sessions de comptes autorisés et vérifient les lectures sans écrire de données de recette en production. Les écritures de vérification sont exercées séparément sur une pile jetable.
 
+Les refus anonymes de session, de préférences et de revendication doivent renvoyer seulement le message JSON QMAPS « Connexion requise » avec `401` et `Cache-Control: no-store`. Une réponse qui autorise le cache public ou comporte d’autres champs échoue au contrôle.
+
 Le mode `public` du workflow de production vérifie également que l’API directe et les trois sites refusent l’accès anonyme au statut d’abonnement avec le JSON QMAPS attendu et les directives de cache `private, no-store`. Pour rejouer ce contrôle sans ouvrir de session, utiliser une fiche publique existante et la révision effectivement déployée.
 
 ```sh
@@ -10,17 +12,33 @@ node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --claim-route
 
 Un `404` sur cette route signale que la disponibilité attendue reste à confirmer. Le reçu privé du propriétaire se vérifie séparément.
 
+Pour une révision qui livre le reçu exact de revendication, le mode `claim-receipt` du workflow vérifie aussi `GET /places/{fiche}/claim/receipt` sur l’API directe et ses alias navigateur. Le refus doit être un `401` JSON QMAPS avec `Cache-Control: private, no-store`. Utiliser le SHA de la révision et un UUID de fiche publique existante. Le contrôle s’exécute sans session ni écriture. La relecture du contenu du reçu reste un contrôle connecté séparé.
+
+## Avis marchands après livraison de l’API
+
+Avec une fiche publique existante, vérifier la même version d’API avant et après les lectures sur les trois domaines et l’API directe.
+
+```sh
+node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --owner-reviews-route "$PUBLIC_LISTING_ID"
+```
+
+Le contrôle anonyme de `GET /places/{fiche}/owner-reviews` attend un refus JSON `401` avec `private, no-store`. Un `404` échoue. Ce contrôle n’ouvre aucune session. Il ne prouve ni le droit de réponse ni la présence des anciens avis.
+
+Pour vérifier la lecture sans publier, ouvrir `/merchant?tab=reviews` dans une session de recette marchande déjà autorisée. Vérifier la redirection vers `/merchant/reviews`, sélectionner le commerce prévu et comparer les avis au jeu de référence. Si la capacité de pagination manque, la liste publique reste limitée à 100 avis en lecture seule. Avec la capacité confirmée, vérifier les boutons de réponse et, sur une fiche ayant plus de 100 avis visibles, passer au 101e et revenir à la première page. Ne soumettre aucune réponse. Consigner séparément la portée du contrôle et les versions du Web et de l’API, sans données de compte.
+
+La recette Chromium utilise des données synthétiques. La suite PostgreSQL isolée vérifie la réponse au 101e avis et son masquage entre deux lectures. Une réponse tardive doit être refusée, le 102e avis doit rester accessible et la réponse précédente doit être intacte après rétablissement.
+
 ## Vérifier un rôle en production, en lecture seule
 
 Les cinq modes peuvent être exécutés indépendamment avec Node 22 ou plus récent. Ils ouvrent et ferment les sessions des comptes dédiés. Aucune fiche, préférence, publication, décision de modération ou donnée d’abonnement n’est écrite.
 
 | Mode | Variables à fournir par le coffre | Preuve attendue |
 | --- | --- | --- |
-| Client | `QMAPS_QA_CLIENT_HANDLE`, `QMAPS_QA_CLIENT_PASSWORD`, `QMAPS_QA_OBSERVER_HANDLE`, `QMAPS_QA_OBSERVER_PASSWORD` | Deux identités distinctes, leurs lectures de préférences et de favoris, et le refus de la console pour chacune. Aucune fiche de test nécessaire. |
+| Client | `QMAPS_QA_CLIENT_HANDLE`, `QMAPS_QA_CLIENT_PASSWORD`, `QMAPS_QA_OBSERVER_HANDLE`, `QMAPS_QA_OBSERVER_PASSWORD` | Deux identités distinctes, leurs préférences et favoris lisibles, le refus `409` si le contexte de lecture désigne l’autre compte de recette et le refus de la console. Aucune fiche de test nécessaire. |
 | Commerçant | `QMAPS_QA_MERCHANT_HANDLE`, `QMAPS_QA_MERCHANT_PASSWORD`, `QMAPS_QA_PLACE_ID` | Fiche désignée détenue par le commerçant, profil exact lisible avec son compte, contexte de compte différent et console refusés. La fiche n’a pas besoin d’être publique. |
-| Revendication approuvée | Mêmes variables que pour le commerçant. Choisir une fiche ayant déjà une revendication approuvée pour ce compte sur l’API indépendante. | Les trois domaines renvoient la décision enregistrée, le droit de gestion actuel et le profil exact de la fiche. |
-| Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_PASSWORD` | Console QMAPS PostgreSQL/PostGIS, ses trois compteurs et la file de revendications lisibles pour le compte exact. Une file vide est valide. Aucune décision, fiche ou modification de rôle. |
-| Reçu administrateur | Variables du mode Admin et `QMAPS_QA_APPROVED_CLAIM_ID` fourni par le coffre. | Le reçu privé identifie exactement la demande déjà approuvée par cet administrateur et confirme que son attribution est toujours valide. |
+| Revendication approuvée | Mêmes variables que pour le commerçant. Choisir une fiche ayant déjà une revendication approuvée pour ce compte sur l’API indépendante. | Les trois domaines renvoient la décision enregistrée, le droit de gestion actuel et le profil exact de la fiche. La lecture de la revendication vérifie également le refus JSON exact du contexte d’un autre compte. |
+| Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_PASSWORD` | Console QMAPS PostgreSQL/PostGIS, ses trois compteurs et la file de revendications lisibles pour le compte exact. Ces deux lectures doivent refuser un contexte de compte différent. Une file vide est valide. Aucune décision, fiche ou modification de rôle. |
+| Reçu administrateur | Variables du mode Admin et `QMAPS_QA_APPROVED_CLAIM_ID` fourni par le coffre. | Le reçu privé identifie exactement la demande déjà approuvée par cet administrateur et confirme que son attribution est toujours valide. La lecture du reçu vérifie aussi le refus du contexte de compte différent. |
 
 ```sh
 node scripts/verify-authenticated-routing.mjs --live-qa --client-only
@@ -36,7 +54,9 @@ Le mode `owner-editor` vérifie les neuf sections de gestion de la fiche (profil
 
 Le deuxième contrôle utilise le compte marchand de recette déjà autorisé. Il relit les neuf sections de la fiche de recette rattachée à ce compte (`QMAPS_QA_PLACE_ID`) avec la même identité, sans publier les valeurs lues ni l’identifiant de la fiche de recette. Il referme les sessions et le workflow relit le SHA servi. Un refus anonyme seul ne démontre ni cette lecture connectée ni la persistance d’une modification. Les écritures restent réservées à la CI isolée.
 
-Le mode client accepte les listes vides et vérifie le format des préférences et favoris retournés. Il n’ajoute ni ne modifie de données pour remplir les listes.
+Le mode client accepte les listes vides et vérifie le format des préférences et favoris retournés. Une préférence doit contenir exactement `id`, `city`, `dismissed` et `category_ids`. Une fiche retirée doit avoir une ville nulle et une liste de catégories vide. Le contrôle laisse les données du compte intactes.
+
+Pour chaque session ouverte, le vérificateur envoie la déconnexion, puis relit `GET /api/v1/browser/me` avec le même cookie sur le même domaine. La révocation exige un `401` JSON QMAPS « Session expirée » et `Cache-Control: no-store`. Le contrôle s’applique aussi aux sessions ouvertes avant un échec de lecture.
 
 Après livraison séparée de l’API indépendante et de sa migration, `GET /v1/places/{fiche}/billing/subscription` et son alias navigateur `/api/v1/browser/places/{fiche}/billing/subscription` répondront pour le propriétaire actuel. La réponse contient la fiche, le plan, le statut et la période du seul abonnement lié à ce compte. Une fiche sans abonnement retourne `subscription: null`. Un abonnement rattaché à un ancien propriétaire retourne `409` « Facturation à vérifier pour cette fiche », sans exposer ses données. La publication du web ne livre pas cette route. Ce contrat de lecture ne compare ni ne migre les abonnements Classic et ne prouve ni un paiement ni la livraison d’un événement Stripe.
 

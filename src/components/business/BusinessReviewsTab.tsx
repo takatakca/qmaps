@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Star, Camera, Info, X, ShieldAlert } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import StarRating from "@/components/StarRating";
@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import type { Tables } from "@/integrations/supabase/types";
+import { getReviewRatingDistribution } from "@/lib/businessHours";
 import ReviewReactionButtons from "@/components/social/ReviewReactionButtons";
 import { useReviewReactions } from "@/hooks/useReviewReactions";
 import ReportButton from "@/components/reports/ReportButton";
@@ -29,7 +30,10 @@ interface BusinessReviewsTabProps {
   onNavigateAuth: () => void;
 }
 
-import { getReviewRatingDistribution } from "@/lib/businessHours";
+type ReviewReceipt = Pick<Tables<"reviews">, "id" | "business_id" | "user_id" | "rating" | "body">;
+type ReviewAttempt = ReviewReceipt & { body: string };
+const receiptColumns = "id,business_id,user_id,rating,body";
+const unconfirmedNotice = "L’enregistrement de votre avis n’a pas été confirmé. Votre saisie est conservée.";
 
 const RatingDistribution = ({ reviews, avgRating, reviewsCount }: { reviews: Array<{ rating?: number | null }>; avgRating: number; reviewsCount: number }) => {
   const dist = getReviewRatingDistribution(reviews);
@@ -68,6 +72,11 @@ const BusinessReviewsTab = ({ businessId, reviews, avgRating, reviewsCount, user
   const [rating, setRating] = useState(0);
   const [body, setBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState<ReviewAttempt | null>(null);
+  const [notice, setNotice] = useState("");
+  const request = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => request.current?.abort(), []);
+  const locked = submitting || !!unconfirmed;
   const [ratingFilter, setRatingFilter] = useState<number | null>(null);
   const [expandedReviews, setExpandedReviews] = useState<Set<string>>(() => new Set());
   const [showTrustBanner, setShowTrustBanner] = useState(true);
@@ -75,13 +84,14 @@ const BusinessReviewsTab = ({ businessId, reviews, avgRating, reviewsCount, user
 
   // Public-safe: hide moderation-hidden reviews from normal viewers.
   // Admins see everything; the review's own author can also see their hidden review.
-  const visibleReviews = reviews.filter((r) => {
-    const status = (r).moderation_status ?? "visible";
+  const visibleReviews = useMemo(() => reviews.filter((r) => {
+    const status = r.moderation_status ?? "visible";
     if (status !== "hidden") return true;
     if (isAdmin) return true;
     if (userId && r.user_id === userId) return true;
     return false;
-  });
+  }), [reviews, isAdmin, userId]);
+  const visibleReviewIds = useMemo(() => visibleReviews.map((review) => review.id), [visibleReviews]);
 
   const filteredReviews = ratingFilter === null
     ? visibleReviews
@@ -96,12 +106,12 @@ const BusinessReviewsTab = ({ businessId, reviews, avgRating, reviewsCount, user
     });
   };
 
-  const { byReview, pending, toggleReaction } = useReviewReactions(visibleReviews.map((review) => review.id));
+  const { byReview, pending, toggleReaction } = useReviewReactions(visibleReviewIds);
 
   // Admin-only: load risk badges. Non-admin requests are blocked by RLS,
   // so we only fetch when we know the viewer is an admin.
   useEffect(() => {
-    if (!isAdmin || visibleReviews.length === 0) {
+    if (!isAdmin || visibleReviewIds.length === 0) {
       setTrustByReview({});
       return;
     }
@@ -110,7 +120,7 @@ const BusinessReviewsTab = ({ businessId, reviews, avgRating, reviewsCount, user
       const { data } = await supabase
         .from("review_trust_scores")
         .select("review_id, risk_level, status")
-        .in("review_id", visibleReviews.map((r) => r.id));
+        .in("review_id", visibleReviewIds);
       if (cancelled) return;
       const map: Record<string, { risk_level: ReviewRiskLevel; status: string }> = {};
       for (const row of (data ?? [])) {
@@ -119,27 +129,58 @@ const BusinessReviewsTab = ({ businessId, reviews, avgRating, reviewsCount, user
       setTrustByReview(map);
     })();
     return () => { cancelled = true; };
-  }, [isAdmin, visibleReviews.map((r) => r.id).join(",")]);
+  }, [isAdmin, visibleReviewIds]);
 
-  const handleSubmit = async () => {
+  const resolveReview = async (readOnly: boolean) => {
     if (!userId) { onNavigateAuth(); return; }
-    if (rating === 0) { toast({ title: "Sélectionnez une note", variant: "destructive" }); return; }
+    if (request.current || (readOnly ? !unconfirmed : !!unconfirmed || rating === 0)) return;
+    const expected: ReviewAttempt = unconfirmed ?? {
+      id: crypto.randomUUID(), business_id: businessId, user_id: userId, rating, body,
+    };
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
     setSubmitting(true);
-    const { error } = await supabase.from("reviews").insert({
-      business_id: businessId,
-      user_id: userId,
-      rating,
-      body,
-    });
-    if (error) {
-      toast({ title: "Erreur", description: error.message.includes("uniq") ? "Vous avez déjà laissé un avis" : error.message, variant: "destructive" });
-    } else {
-      toast({ title: "Avis publié!" });
+    setNotice("");
+    try {
+      const table = supabase.from("reviews");
+      let row: ReviewReceipt | null;
+      if (readOnly) {
+        const { data, error, status } = await table.select(receiptColumns).eq("id", expected.id)
+          .eq("business_id", expected.business_id).eq("user_id", expected.user_id).limit(2).abortSignal(signal);
+        if (signal.aborted) return;
+        if (error || status !== 200 || !Array.isArray(data) || data.length > 1) throw new Error(unconfirmedNotice);
+        if (data.length === 0) {
+          setUnconfirmed(null);
+          setNotice("Aucun avis n’a été retrouvé pour cette tentative. Votre saisie est conservée.");
+          return;
+        }
+        row = data[0];
+      } else {
+        const { data, error, status } = await table.insert(expected).select(receiptColumns).abortSignal(signal).maybeSingle();
+        if (signal.aborted) return;
+        if (error?.code === "23505") {
+          toast({ title: "Erreur", description: "Vous avez déjà laissé un avis", variant: "destructive" });
+          return;
+        }
+        if (error || (status !== 200 && status !== 201)) throw new Error(unconfirmedNotice);
+        row = data;
+      }
+      if (!row || row.id !== expected.id || row.business_id !== expected.business_id || row.user_id !== expected.user_id ||
+        row.rating !== expected.rating || row.body !== expected.body) throw new Error(unconfirmedNotice);
+      setUnconfirmed(null);
       setRating(0);
       setBody("");
+      toast({ title: "Avis enregistré" });
       onReviewSubmitted();
+    } catch {
+      if (signal.aborted) return;
+      setUnconfirmed(expected);
+      setNotice(unconfirmedNotice);
+    } finally {
+      request.current = null;
+      if (!signal.aborted) setSubmitting(false);
     }
-    setSubmitting(false);
   };
 
   return (
@@ -301,7 +342,8 @@ const BusinessReviewsTab = ({ businessId, reviews, avgRating, reviewsCount, user
 
         <div className="flex gap-1 mb-3">
           {[1, 2, 3, 4, 5].map((s) => (
-            <button key={s} onClick={() => { if (!userId) onNavigateAuth(); else setRating(s); }} className="p-0.5">
+            <button key={s} type="button" disabled={locked} aria-label={`Note de ${s} sur 5`}
+              aria-pressed={s === rating} onClick={() => { if (!userId) onNavigateAuth(); else setRating(s); }} className="p-0.5">
               <Star size={28} className={s <= rating ? "fill-star text-star" : "text-muted-foreground/30"} />
             </button>
           ))}
@@ -309,9 +351,13 @@ const BusinessReviewsTab = ({ businessId, reviews, avgRating, reviewsCount, user
 
         {rating > 0 && (
           <>
-            <Textarea placeholder="Partagez votre expérience..." value={body} onChange={(e) => setBody(e.target.value)} rows={3} className="mb-3" />
-            <Button onClick={handleSubmit} className="w-full rounded-full" disabled={submitting}>
-              {submitting ? "Envoi..." : "Publier l'avis"}
+            <Textarea placeholder="Partagez votre expérience..." value={body} onChange={(e) => setBody(e.target.value)}
+              readOnly={locked} rows={3} className="mb-3" />
+            {notice && <p role="alert" className="mb-3 text-sm text-muted-foreground">{notice}</p>}
+            {unconfirmed && <Button type="button" variant="outline" className="mb-2 w-full rounded-full"
+              onClick={() => void resolveReview(true)} disabled={submitting}>Relire mon avis</Button>}
+            <Button type="button" onClick={() => void resolveReview(false)} className="w-full rounded-full" disabled={locked}>
+              {submitting && !unconfirmed ? "Envoi..." : "Publier l'avis"}
             </Button>
           </>
         )}

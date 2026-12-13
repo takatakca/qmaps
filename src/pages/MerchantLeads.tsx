@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useMerchantLeads } from "@/hooks/useMerchantLeads";
+import { useAuth } from "@/hooks/useAuth";
 import SubmitQuoteSheet from "@/components/projects/SubmitQuoteSheet";
 
 const formatDate = (iso: string) => {
@@ -15,10 +16,16 @@ const formatDate = (iso: string) => {
   } catch { return ""; }
 };
 
-const MerchantLeads = () => {
+function MerchantLeads() {
+  const { user } = useAuth();
+  return <MerchantLeadList key={user?.id} />;
+}
+
+function MerchantLeadList() {
   const navigate = useNavigate();
   const { leads, loading, error, refresh, hasMore, loadingMore, moreError, loadMore } = useMerchantLeads();
   const [quoteFor, setQuoteFor] = useState<string | null>(null);
+  const selectedLead = quoteFor ? leads.find(lead => lead.id === quoteFor) : undefined;
 
   return (
     <div className="min-h-screen bg-background pb-20 max-w-lg mx-auto">
@@ -85,7 +92,7 @@ const MerchantLeads = () => {
                   >
                     <CheckCheck size={14} /> Devis envoyé
                   </Button>
-                ) : (
+                ) : lead.quotableBusinessIds.length > 0 ? (
                   <Button
                     size="sm"
                     className="mt-3 rounded-full"
@@ -93,7 +100,7 @@ const MerchantLeads = () => {
                   >
                     Envoyer un devis
                   </Button>
-                )}
+                ) : <p className="mt-3 text-sm text-muted-foreground">Aucune fiche disponible pour ce devis.</p>}
               </Card>
             ))}
           </div>
@@ -113,6 +120,9 @@ const MerchantLeads = () => {
           open={!!quoteFor}
           onOpenChange={open => !open && setQuoteFor(null)}
           projectRequestId={quoteFor}
+          availableBusinessIds={selectedLead?.quotableBusinessIds ?? []}
+          availabilityKnown={!loading && !error}
+          onRefreshAvailability={refresh}
           onSubmitted={refresh}
         />
       )}
@@ -120,6 +130,6 @@ const MerchantLeads = () => {
       <MerchantBottomNav />
     </div>
   );
-};
+}
 
 export default MerchantLeads;

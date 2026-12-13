@@ -6,7 +6,7 @@ const rejectionCodes = new Set(["relationship_evidence_missing", "contact_unveri
 function claimField(input, key, min, max) {
   const value = typeof input[key] === "string" ? input[key].trim() : "";
   const length = Array.from(value).length;
-  if (length < min || length > max || value.includes("\0"))
+  if (length < min || length > max || !value.isWellFormed() || value.includes("\0"))
     throw new ApiError(400, "Champ invalide: " + key);
   return value;
 }
@@ -33,53 +33,69 @@ export function claimReceiptRequestId(params) {
   return claimRequestId({ requestId: requestIds[0] });
 }
 
+function rejectionDetails(rejectionCode, withdrawn) {
+  if (withdrawn === true) return { reason: "withdrawn" };
+  return rejectionCodes.has(rejectionCode) ? { rejectionCode } : {};
+}
+
 async function claimStatus(result, expected) {
   const { rows: [{ status, rejection_code: rejectionCode, withdrawn }] } = await result;
   if (status === "not_found") throw new ApiError(404, "Fiche ou demande introuvable");
   if (status === "conflict") throw new ApiError(409, "La demande n’est plus disponible");
   if (!expected.includes(status)) throw new Error("Unexpected QMAPS claim status");
   if (status === "superseded") return { status: "rejected", reason: "superseded" };
-  if (status === "rejected" && withdrawn === true) return { status, reason: "withdrawn" };
-  if (status === "rejected" && rejectionCodes.has(rejectionCode)) return { status, rejectionCode };
+  if (status === "rejected") return { status, ...rejectionDetails(rejectionCode, withdrawn) };
   return { status };
 }
 
-export async function readClaim(db, placeId, includeRejectionCode = false, includeWithdrawal = false) {
+// A CASE expression still resolves its routine at parse time. Omit unavailable
+// reason readers from SQL so the older receipt can still be read.
+export async function readClaim(db, placeId, {
+  includeRejectionCode = false, includeWithdrawal = false, canWithdraw = false,
+} = {}) {
+  const code = includeRejectionCode ? "public.qmaps_applicant_claim_rejection_code($1,NULL)" : "NULL";
   const result = await db.query(
     `SELECT public.qmaps_place_claim_state($1) AS status,
-      CASE WHEN $2 THEN public.qmaps_applicant_claim_rejection_code($1,NULL) END AS rejection_code,
+      ${code} AS rejection_code,
       EXISTS (SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=auth.uid()) AS management_available` +
     (includeWithdrawal ? `, context."claimId" AS claim_id,context.withdrawn
       FROM (VALUES (true)) snapshot(present)
       LEFT JOIN public.qmaps_applicant_claim_withdrawal_context($1,NULL) context ON true` : ""),
-    [placeId, includeRejectionCode],
+    [placeId],
   );
   const claim = await claimStatus(result, ["none", "pending", "approved", "rejected", "superseded"]);
-  if (claim.status === "pending" && typeof result.rows[0].claim_id === "string")
+  if (claim.status === "pending" && canWithdraw && typeof result.rows[0].claim_id === "string")
     return { ...claim, claimId: result.rows[0].claim_id };
   return claim.status === "approved" ? { ...claim, managementAvailable: result.rows[0].management_available === true } : claim;
 }
 
-export async function submitClaim(db, placeId, input, requestId, { withdrawalAvailable } = {}) {
+export async function submitClaim(db, placeId, input, requestId, { rejectedReplayCapabilities } = {}) {
   if (requestId === undefined) return claimStatus(db.query("SELECT public.qmaps_submit_place_claim($1,$2,$3,$4) AS status",
     [placeId, ...input]), ["pending"]);
   const receipt = await claimStatus(db.query("SELECT public.qmaps_submit_place_claim_with_receipt($1,$2,$3,$4,$5) AS status",
     [placeId, ...input, requestId]), ["pending", "approved", "rejected", "superseded"]);
-  // Withdrawal reuses the legacy rejected status. Only an exact, bound replay
-  // may use its private context, and a real rejection keeps its old receipt.
-  if (receipt.status === "rejected" && receipt.reason === undefined && await withdrawalAvailable?.()) {
-    const { rows: [context] } = await db.query(
-      "SELECT withdrawn FROM public.qmaps_applicant_claim_withdrawal_context($1,$2)", [placeId, requestId],
-    );
-    if (context?.withdrawn === true) return { ...receipt, reason: "withdrawn", requestId };
+  // The submission holds the listing lock until commit. Read the private
+  // details of this exact rejected attempt after the replay verifies its body.
+  if (receipt.status === "rejected" && receipt.reason === undefined && rejectedReplayCapabilities) {
+    const { includeRejectionCode, includeWithdrawal } = await rejectedReplayCapabilities();
+    if (includeRejectionCode || includeWithdrawal) {
+      const code = includeRejectionCode ? "public.qmaps_applicant_claim_rejection_code($1,$2)" : "NULL";
+      const withdrawal = includeWithdrawal
+        ? "(SELECT withdrawn FROM public.qmaps_applicant_claim_withdrawal_context($1,$2))" : "false";
+      const { rows: [{ rejection_code: rejectionCode, withdrawn }] } = await db.query(
+        `SELECT ${code} AS rejection_code, ${withdrawal} AS withdrawn`, [placeId, requestId],
+      );
+      return { ...receipt, ...rejectionDetails(rejectionCode, withdrawn), requestId };
+    }
   }
   return { ...receipt, requestId };
 }
 
-export async function readClaimSubmission(db, placeId, requestId, includeWithdrawal = false) {
+export async function readClaimSubmission(db, placeId, requestId, { includeRejectionCode = false, includeWithdrawal = false } = {}) {
+  const code = includeRejectionCode ? "public.qmaps_applicant_claim_rejection_code($1,$2)" : "NULL";
   const result = await db.query(
     `SELECT public.qmaps_read_place_claim_submission($1,$2) AS status,
-      public.qmaps_applicant_claim_rejection_code($1,$2) AS rejection_code` +
+      ${code} AS rejection_code` +
     (includeWithdrawal ? `, context.withdrawn FROM (VALUES (true)) snapshot(present)
       LEFT JOIN public.qmaps_applicant_claim_withdrawal_context($1,$2) context ON true` : ""),
     [placeId, requestId],
@@ -109,10 +125,11 @@ export async function recentClaimDecisions(db) {
 }
 
 export async function readClaimDecision(db, claimId, includeRejectionCode = false) {
+  const code = includeRejectionCode ? "public.qmaps_admin_claim_rejection_code($1)" : "NULL";
   const { rows: [receipt] } = await db.query(
-    `SELECT d.*,CASE WHEN $2 THEN public.qmaps_admin_claim_rejection_code($1) END AS rejection_code
+    `SELECT d.*,${code} AS rejection_code
       FROM public.qmaps_read_place_claim_decision($1) d`,
-    [claimId, includeRejectionCode],
+    [claimId],
   );
   if (!receipt) throw new ApiError(404, "Demande introuvable");
   const { rejection_code: rejectionCode, ...decision } = receipt;

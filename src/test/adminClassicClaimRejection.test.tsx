@@ -8,6 +8,9 @@ const api = vi.hoisted(() => ({ from: vi.fn(), queue: vi.fn(), read: vi.fn(), wr
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from } }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: api.toast }) }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
+vi.mock("@/hooks/useAuth", () => ({
+  useAuth: () => ({ user: { id: "qa-admin" }, session: { user: { id: "qa-admin" }, access_token: "qa-token" } }),
+}));
 
 const claim = {
   id: "qa-claim", business_id: "qa-listing", user_id: "qa-applicant", status: "pending",
@@ -31,7 +34,7 @@ beforeEach(() => {
   };
   api.write.mockReturnValue(mutation);
   api.from.mockImplementation((table: string) => {
-    if (table === "businesses") return { select: () => ({ order: () => ({ limit: async () => ({ data: [], error: null }) }) }) };
+    if (table === "businesses") return { select: () => ({ order: () => ({ order: () => ({ limit: async () => ({ data: [], error: null }) }) }) }) };
     if (table !== "business_claims") throw new Error("Unexpected table " + table);
     return {
       select: () => ({ eq: (field: string, value: string) => field === "id" ? { maybeSingle: () => api.read(value) } : { order: api.queue } }),
