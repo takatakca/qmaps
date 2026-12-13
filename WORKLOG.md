@@ -1,3 +1,7 @@
+2026-12-13 | Codex | codex/qmaps-receipt-and-journeys | écrasement reproduit puis bloqué sur PostgreSQL jetable | exiger une révision structurée exacte des commodités tout en acceptant les anciens clients | confirmer la CI puis le SHA et la lecture sur les deux domaines après livraison autorisée
+
+2026-12-13 | Codex | codex/qmaps-receipt-and-journeys | réactivation reproduite, 20 tests ciblés verts | retirer les interrupteurs sans effet des notifications par courriel Classic et ouvrir le soutien depuis les paramètres | confirmer la CI et le module Web servi
+
 2026-12-13 | Codex | codex/qmaps-readback-and-management | deux défauts SDK reproduits, 37 tests ciblés verts | retrouver les avis anciens de la file de sécurité Classic, préciser la portée de la recherche et relire la même page après une décision | confirmer le module Web servi et la CI exacte
 
 2026-12-13 | Codex | codex/qmaps-readback-and-management | 404 reproduit puis corrigé sur PostgreSQL jetable, compatibilité antérieure vérifiée | maintenir la lecture des reçus de modération sans droit d’écriture et suspendre les nouvelles décisions sans lecteur | confirmer la CI et le SHA de l’API après livraison autorisée

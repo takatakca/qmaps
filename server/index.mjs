@@ -25,7 +25,10 @@ import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./own
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
-import { editableLegacyAmenities, parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
+import {
+  editableLegacyAmenities, parseAmenityRevision, parseAttributes, rawAmenityProjection,
+  sanitizeAttributes, toLegacyAmenities,
+} from "./attributes.mjs";
 import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
 import { canonicalSpecialHours, specialHoursBodyLimit } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
@@ -1736,22 +1739,16 @@ async function route(req, res) {
     const invalidAmenities = () => { throw new ApiError(400, "Commodités invalides"); };
     if (Object.keys(data).some((key) => !["attributes", "expected"].includes(key)) ||
         !Object.hasOwn(data, "attributes") || !Object.hasOwn(data, "expected")) invalidAmenities();
-    // Reject reserved keys / unknown values; keep only the current schema.
     const sanitized = sanitizeAttributes(data.attributes);
-    if (!sanitized) invalidAmenities();
-    const amenityJson = JSON.stringify({ boolean: sanitized.boolean, single: sanitized.single, multi: sanitized.multi });
+    const expected = parseAmenityRevision(data.expected);
+    if (!sanitized || !expected) invalidAmenities();
+    const amenityJson = JSON.stringify(sanitized);
     const legacy = toLegacyAmenities(sanitized);
-    const expected = rawAmenityProjection(data.expected);
-    // Older clients can still send the structured revision on its own.
-    const expectedLegacy = data.expected?.legacyAmenities;
-    if (expectedLegacy !== undefined && expectedLegacy !== null &&
-        (!Array.isArray(expectedLegacy) || !expectedLegacy.every(value =>
-          value === null || (typeof value === "string" && value.isWellFormed() && !value.includes("\0"))))) invalidAmenities();
     try {
       const result = await scoped(viewer, (db) => db.query(
         "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
-        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected),
-          expectedLegacy === undefined ? null : JSON.stringify(expectedLegacy), editableLegacyAmenities],
+        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected.structured),
+          expected.legacy === undefined ? null : JSON.stringify(expected.legacy), editableLegacyAmenities],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, projectRow(first(result)));
