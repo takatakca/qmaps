@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
 import { Plus, Trash2, Star, Link as LinkIcon, ChevronUp, ChevronDown, Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/merchantSelection";
+import { chooseMerchantBusiness, getSavedMerchantBusinessId, requestedMerchantBusinessId } from "@/lib/merchantSelection";
 import { useToast } from "@/hooks/use-toast";
 import {
   addPhotoUrl,
@@ -60,10 +60,10 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
     void (async () => {
       try {
         const query = supabase.from("businesses").select(photoListingFields).eq("owner_user_id", ownerId);
-        const { data, error } = await (reloadTarget ? query.eq("id", reloadTarget) : query.order("name", { ascending: true }));
+        const exactId = reloadTarget ?? requestedBusinessId;
+        const { data, error } = await (exactId ? query.eq("id", exactId) : query.order("name", { ascending: true }));
         if (cancelled) return;
         if (error || !Array.isArray(data)) throw new Error("Gallery unavailable");
-        const exactId = reloadTarget ?? requestedBusinessId;
         const owned = exactId
           ? data.find(row => row.id === exactId) ?? null
           : chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
@@ -276,13 +276,19 @@ const OwnedMerchantPhotos = ({ ownerId, requestedBusinessId }: { ownerId: string
 const MerchantPhotos = () => {
   const { user, loading } = useAuth();
   const state = useLocation().state as { merchantGallery?: { ownerId?: unknown; businessId?: unknown } } | null;
+  const [searchParams] = useSearchParams();
+  const explicitId = requestedMerchantBusinessId(searchParams);
   if (loading) return <GalleryStatus>Chargement...</GalleryStatus>;
   if (!user) return <GalleryStatus>Connectez-vous pour gérer vos photos.</GalleryStatus>;
   const intent = state?.merchantGallery;
   if (intent && (intent.ownerId !== user.id || typeof intent.businessId !== "string" || !intent.businessId)) {
     return <GalleryStatus>{LISTING_UNAVAILABLE}</GalleryStatus>;
   }
-  const requestedBusinessId = typeof intent?.businessId === "string" ? intent.businessId : undefined;
+  const intentId = typeof intent?.businessId === "string" ? intent.businessId : undefined;
+  if (explicitId === null || (explicitId && intentId && explicitId !== intentId)) {
+    return <GalleryStatus>{LISTING_UNAVAILABLE}</GalleryStatus>;
+  }
+  const requestedBusinessId = explicitId ?? intentId;
   return <OwnedMerchantPhotos key={JSON.stringify([user.id, requestedBusinessId])}
     ownerId={user.id} requestedBusinessId={requestedBusinessId} />;
 };

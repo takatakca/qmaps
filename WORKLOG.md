@@ -1,3 +1,7 @@
+2026-12-13 | Codex | codex/qmaps-account-journey-continuity | défaut reproduit sur deux fiches et vérifié avec le SDK en recette | transmettre la fiche des statistiques aux coordonnées, à la galerie et aux services, puis au menu depuis les coordonnées | confirmer le module Web et les trois navigations au SHA assemblé
+
+2026-12-13 | Codex | codex/qmaps-account-journey-continuity | écriture erronée reproduite puis bloquée sur PostgreSQL jetable | préserver le nom, la description et leur version exacte dans le profil propriétaire | confirmer la CI et vérifier le SHA de l’API après livraison autorisée
+
 2026-12-12 | Codex | codex/qmaps-continuity-and-verification | 404 reproduit puis quatre lectures rétablies sur PostgreSQL jetable | garder les reçus privés et la raison du retrait sans annoncer une action indisponible | confirmer la CI et le SHA après livraison autorisée
 
 2026-12-12 | Codex | codex/qmaps-continuity-and-verification | limite et filtre manquant reproduits, 77 tests ciblés verts | retrouver les campagnes anciennes dans le filtre administrateur et relire la même page après une décision incertaine | confirmer la CI et le module Web servi

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Plus, Pencil, Trash2, Loader2, EyeOff, Eye, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/merchantSelection";
+import { chooseMerchantBusiness, getSavedMerchantBusinessId, requestedMerchantBusinessId } from "@/lib/merchantSelection";
 import { useToast } from "@/hooks/use-toast";
 import {
   formatPriceCents,
@@ -88,7 +88,9 @@ type MenuRead = {
   items: MenuItem[];
 };
 
-function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
+const MENU_LISTING_UNAVAILABLE = "Cette fiche n’est plus disponible dans votre menu.";
+
+function MerchantMenuEditor({ ownerId, businessId }: { ownerId: string; businessId?: string }) {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
@@ -190,16 +192,14 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
     setLoading(true);
     setBusinessError(false);
     try {
-      const { data, error } = await supabase
-        .from("businesses")
-        .select("*")
-        .eq("owner_user_id", ownerId)
-        .order("name", { ascending: true });
+      const rows = supabase.from("businesses").select("*").eq("owner_user_id", ownerId);
+      const { data, error } = await (businessId ? rows.eq("id", businessId) : rows.order("name", { ascending: true }));
       if (error || !Array.isArray(data) || data.some(row => row?.owner_user_id !== ownerId)) {
         throw new Error("menu_business_read_unconfirmed");
       }
       if (request !== scope.businesses) return;
-      const next = chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
+      const next = businessId ? data.find(row => row.id === businessId) ?? null
+        : chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
       setBusiness(next);
       if (next) void fetchMenu(next.id);
     } catch {
@@ -207,7 +207,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
     } finally {
       if (request === scope.businesses) setLoading(false);
     }
-  }, [ownerId, fetchMenu]);
+  }, [ownerId, businessId, fetchMenu]);
 
   useEffect(() => {
     const scope = reads.current;
@@ -410,6 +410,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
       </div>
     </div>;
   }
+  if (!business && businessId) return <p role="alert" className="p-4 text-muted-foreground">{MENU_LISTING_UNAVAILABLE}</p>;
   if (!business) {
     return <div className="min-h-screen flex items-center justify-center"><p className="text-muted-foreground">Aucune entreprise trouvée.</p></div>;
   }
@@ -642,6 +643,9 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
 
 export default function MerchantMenu() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const businessId = requestedMerchantBusinessId(searchParams);
   if (!user?.id) return <p role="status" className="p-4 text-muted-foreground">Connectez-vous pour gérer le menu.</p>;
-  return <MerchantMenuEditor key={user.id} ownerId={user.id} />;
+  if (businessId === null) return <p role="alert" className="p-4 text-muted-foreground">{MENU_LISTING_UNAVAILABLE}</p>;
+  return <MerchantMenuEditor key={JSON.stringify([user.id, businessId])} ownerId={user.id} businessId={businessId} />;
 }

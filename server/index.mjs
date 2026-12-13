@@ -1389,21 +1389,22 @@ async function route(req, res) {
     }
     // The two exact snapshots may contain up to four UTF-8 bytes per character
     // or escaped characters. Leave room for both while bounding this route.
-    const data = await body(req, 32768);
+    const data = await body(req, 32768, { strictUtf8: true });
+    const profileText = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
     if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const { expected } = data;
     const descriptionOnly = expected !== undefined && !Object.hasOwn(data, "name");
     const name = descriptionOnly ? null : field(data, "name", 512, codePointLength);
-    if (name !== null && /\p{Cc}/u.test(name)) throw new ApiError(400, "Profil du commerce invalide");
+    if (name !== null && (!profileText(name) || /\p{Cc}/u.test(name))) {
+      throw new ApiError(400, "Profil du commerce invalide");
+    }
     let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
     if (expected !== undefined) {
       if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
           Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
-          typeof expected.name !== "string" || expected.name.includes("\0") ||
-          (expected.description !== null &&
-            (typeof expected.description !== "string" || expected.description.includes("\0")))) {
+          !profileText(expected.name) || (expected.description !== null && !profileText(expected.description))) {
         throw new ApiError(400, "Version de la fiche invalide");
       }
       statement = descriptionOnly ?
@@ -1415,7 +1416,7 @@ async function route(req, res) {
     const keepDescription = expected !== undefined && data.description === expected.description;
     const description = keepDescription ? data.description :
       typeof data.description === "string" ? data.description.trim() : null;
-    if (!keepDescription && (description === null || codePointLength(description) > 2000 || description.includes("\0"))) {
+    if (!keepDescription && (!profileText(description) || codePointLength(description) > 2000)) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const values = descriptionOnly ? [profileRoute[1], description] : [profileRoute[1], name, description];
