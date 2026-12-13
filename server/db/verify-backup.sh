@@ -11,8 +11,9 @@ SELECT 'public_catalogue', count(*) FROM public.businesses WHERE is_active;
 SELECT 'private_accounts', count(*) FROM qmaps_private.accounts;
 DO $check$
 BEGIN
-  IF has_table_privilege('anon','qmaps_private.accounts','SELECT') THEN
-    RAISE EXCEPTION 'Anonymous account-table access after restore';
+  IF has_any_column_privilege('anon','qmaps_private.accounts','SELECT')
+      OR has_any_column_privilege('authenticated','qmaps_private.accounts','SELECT') THEN
+    RAISE EXCEPTION 'Private account read privilege after restore';
   END IF;
 END
 $check$;

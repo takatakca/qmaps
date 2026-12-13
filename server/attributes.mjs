@@ -41,6 +41,19 @@ export function rawAmenityProjection(attributes) {
   };
 }
 
+// An edit must provide the exact sections from the previous read. Older
+// clients can still omit the separate legacy snapshot.
+export function parseAmenityRevision(input) {
+  if (!isObject(input) ||
+      !AMENITY_SUBKEYS.every(key => Object.hasOwn(input, key) && isObject(input[key])) ||
+      Object.keys(input).some(key => key !== "legacyAmenities" && !AMENITY_SUBKEYS.includes(key))) return null;
+  const { boolean, single, multi, legacyAmenities } = input;
+  if (legacyAmenities !== undefined && legacyAmenities !== null &&
+      (!Array.isArray(legacyAmenities) || !legacyAmenities.every(value =>
+        value === null || (typeof value === "string" && value.isWellFormed() && !value.includes("\0"))))) return null;
+  return { structured: { boolean, single, multi }, legacy: legacyAmenities };
+}
+
 // Lecture structurée avec repli sur le tableau hérité amenities.
 export function parseAttributes(input) {
   const out = { boolean: {}, single: {}, multi: {} };

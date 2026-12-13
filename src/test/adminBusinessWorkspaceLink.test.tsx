@@ -34,7 +34,7 @@ beforeEach(() => {
     if (table !== "businesses") throw new Error("Unexpected table " + table);
     return { update: api.update, select: (columns: string) => columns === "id,takatak_client_id"
       ? { eq: () => ({ maybeSingle: api.readBack }) }
-      : { order: () => ({ limit: async () => ({ data: [{ ...listing, takatak_client_id: initialLink }] }) }) } };
+      : { order: () => ({ order: () => ({ limit: async () => ({ data: [{ ...listing, takatak_client_id: initialLink }] }) }) }) } };
   });
 });
 

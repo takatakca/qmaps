@@ -26,11 +26,11 @@ beforeEach(() => {
   business = currentListing;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  fixture.catalogueSelect.mockReturnValue({ order: () => ({ limit: () => ({ eq: async () => ({
+  fixture.catalogueSelect.mockReturnValue({ order: () => ({ order: () => ({ limit: () => ({ eq: async () => ({
     data: [{ id: "qa-campaign", business_id: "qa-business", user_id: "qa-merchant", status: "pending_review",
       placement: fixture.placement, headline: "Campagne de recette", created_at: "2026-11-28T12:00:00Z",
       updated_at: revision, admin_note: "Note en attente", business }], error: null,
-  }) }) }) });
+  }) }) }) }) });
   fixture.from.mockImplementation((table: string) => {
     expect(table).toBe("sponsored_campaigns");
     return { select: fixture.catalogueSelect, update: fixture.update };

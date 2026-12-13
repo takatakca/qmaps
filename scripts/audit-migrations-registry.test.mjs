@@ -11,13 +11,14 @@ const audit = fileURLToPath(new URL("./audit-migrations-registry.mjs", import.me
 const migrations = readdirSync(new URL("../server/db/upgrades/", import.meta.url))
   .filter(name => /^[0-9]{3}-[a-z0-9.-]+\.sql$/.test(name)).sort();
 const appliedAt = "2026-12-12 00:00:00+00";
-const rows = migrations.map(name => [name, appliedAt].join("|")).join("\n");
+const rows = migrations.map(name => [name, appliedAt, appliedAt].join("|")).join("\n");
 const readOnly = "-c default_transaction_read_only=on";
-const query = "SELECT filename, applied_at FROM qmaps_private.schema_migrations ORDER BY filename";
+const query = "SELECT filename, min(applied_at) OVER (), max(applied_at) OVER () " +
+  "FROM qmaps_private.schema_migrations ORDER BY filename";
 const psqlArgs = ["-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", query];
 const containerId = "012345abcdef";
 
-function runAudit(t, args) {
+function runAudit(t, args, reply = rows) {
   const directory = mkdtempSync(join(tmpdir(), "qmaps-audit-target-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const trace = join(directory, "invocation");
@@ -35,7 +36,7 @@ printf '%s\\n' "$AUDIT_ROWS"
       PGHOST: "registry-audit.invalid",
       PGPORT: "25492",
       AUDIT_TRACE: trace,
-      AUDIT_ROWS: rows,
+      AUDIT_ROWS: reply,
     },
   });
   assert.ifError(result.error);
@@ -71,6 +72,28 @@ test("a container option invokes Docker exec on only the requested ID", t => {
       ...psqlArgs, "-h", "/var/run/postgresql", "-U", "postgres", "-d", "qmaps",
     ]);
   }
+});
+
+test("reports precise PostgreSQL migration times across the repeated Toronto hour", t => {
+  const firstApplied = "2026-11-01 01:03:00.123456-04";
+  const lastApplied = "2026-11-01 01:02:00.987654-05";
+  const chronologicalRows = migrations.map(name => [name, firstApplied, lastApplied].join("|")).join("\n");
+  const result = runAudit(t, [], chronologicalRows);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.invoked.slice(-psqlArgs.length), psqlArgs);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.firstApplied, firstApplied);
+  assert.equal(report.lastApplied, lastApplied);
+});
+
+test("reports no application times for an empty registry", t => {
+  const result = runAudit(t, [], "");
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.appliedRows, 0);
+  assert.equal(report.firstApplied, null);
+  assert.equal(report.lastApplied, null);
+  assert.deepEqual(report.missing, migrations);
 });
 
 for (const [reason, args] of [

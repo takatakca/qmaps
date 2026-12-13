@@ -123,7 +123,7 @@ vi.mock("@/integrations/supabase/client", () => {
                   fixture.readCampaigns(column, businessId);
                   return campaigns();
                 } }) }
-                : { order: () => ({ limit: () => ({ eq: async () => campaigns() }) }) },
+                : { order: () => ({ order: () => ({ limit: () => ({ eq: async () => campaigns() }) }) }) },
               update: fixture.update,
               insert: fixture.insert,
             };

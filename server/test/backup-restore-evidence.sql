@@ -69,7 +69,7 @@ SELECT json_build_object(
   'visitedAndRemoved', :'visited_and_removed'::int,
   'preferenceFingerprint', :'preference_fingerprint',
   'observerRows', :'observer_rows'::int,
-  'privateAccountsProtected', NOT has_table_privilege('anon','qmaps_private.accounts','SELECT')
-    AND NOT has_table_privilege('authenticated','qmaps_private.accounts','SELECT')
+  'privateAccountsProtected', NOT has_any_column_privilege('anon','qmaps_private.accounts','SELECT')
+    AND NOT has_any_column_privilege('authenticated','qmaps_private.accounts','SELECT')
 );
 ROLLBACK;

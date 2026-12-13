@@ -83,6 +83,42 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
   const storedBaseline = { ...baseline, body: baseline.body + "  " };
   assert.deepEqual(await exact(target.requestId), receipt(storedBaseline));
   const payload = { ...next, expected: storedBaseline };
+  const withdrawal = scoped(`${feed}/${target.requestId}`, owner);
+  const published = { id: target.requestId, placeId: place.id, status: "published" };
+  const advertised = async (canWithdraw, canEdit) => {
+    const listing = (await catalogue(owner)).find(row => row.id === place.id);
+    assert.equal(listing?.owner_post_withdrawal_available, canWithdraw);
+    assert.equal(listing?.owner_post_edit_available, canEdit);
+  };
+  const permissions = [
+    ["qmaps_read_owned_post(uuid,uuid)", false, true,
+      () => request(withdrawal, { member: owner, status: 403 })],
+    ["qmaps_withdraw_owned_post(uuid,uuid)", false, true,
+      () => request(withdrawal, { member: owner, method: "DELETE", status: 403 })],
+    ["qmaps_read_owned_post_content(uuid,uuid)", true, false,
+      () => exact(target.requestId, owner, { status: 403 })],
+    ["qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)", true, false,
+      () => update(target.requestId, payload, owner, { status: 403 })],
+  ];
+  for (const [signature, canWithdraw, canEdit, operation] of permissions) {
+    const permission = `EXECUTE ON FUNCTION public.${signature}`;
+    sql(`REVOKE ${permission} FROM authenticated;`);
+    try {
+      await advertised(canWithdraw, canEdit);
+      for (const browser of [false, true]) {
+        assert.deepEqual(await request("health", { browser, status: 503 }), { error: "Service temporairement indisponible" });
+      }
+      assert.deepEqual(await operation(), { error: "Accès refusé" });
+      if (canWithdraw) assert.deepEqual(await request(withdrawal, { member: owner }), published);
+      else assert.deepEqual(await exact(target.requestId), receipt(storedBaseline));
+    } finally {
+      sql(`GRANT ${permission} TO authenticated;`);
+    }
+    await advertised(true, true);
+  }
+  for (const browser of [false, true]) await request("health", { browser });
+  console.log("Owner publications: missing read or operation privileges remove only the affected capability and readiness.");
+
   const rows = () => JSON.parse(sql(`SELECT jsonb_object_agg(c.id, to_jsonb(c))
     FROM public.business_content c WHERE c.business_id=:'listing';`).trim());
   const original = rows();
@@ -154,7 +190,6 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
   assert.match(response[1 - winner].reason.message, /409 !== 200/);
   assert.deepEqual(await exact(target.requestId), receipt(concurrent[winner]));
 
-  const withdrawal = scoped(`${feed}/${target.requestId}`, owner);
   assert.deepEqual(await request(withdrawal, { member: owner, method: "DELETE", privateReceipt: true }),
     { id: target.requestId, placeId: place.id, status: "withdrawn" });
   const afterWithdrawal = rows();

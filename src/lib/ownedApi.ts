@@ -38,7 +38,7 @@ export type QmapsPlace = {
   claimable?: boolean;
   waitlist_queue_available?: boolean;
   waitlist_settings_available?: boolean;
-  owner_review_paging_available?: boolean;
+  owner_review_paging_available?: boolean | null;
   owner_post_withdrawal_available?: boolean;
   owner_post_edit_available?: boolean;
   owner_storefront_action_available?: boolean;

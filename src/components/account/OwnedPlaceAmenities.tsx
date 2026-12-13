@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -56,7 +56,7 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
   confirm: (a: OwnedAmenities) => Promise<void>;
 }) {
   const storedCanonical = useMemo(() => canonical(loaded.attributes), [loaded.attributes]);
-  const [draft, setDraft] = useState<{ attrs: StructuredAttributes; baseline: string } | null>(null);
+  const [draft, setDraft] = useState<{ attrs: StructuredAttributes; baseline: AmenityProjection } | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [awaitingRead, setAwaitingRead] = useState<StructuredAttributes | null>(null);
@@ -71,7 +71,9 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
     if (savedReceipt && savedReceipt.prior !== loaded) setSavedReceipt(c => c === savedReceipt ? null : c);
   }, [loaded, savedReceipt]);
   const attrs = draft?.attrs ?? shown.attributes;
-  const conflict = draft !== null && draft.baseline !== storedCanonical;
+  // The visible choices are normalized. Compare the full stored revision so
+  // a background read cannot silently rebase the draft over a legacy edit.
+  const conflict = draft !== null && replaceEqualDeep(draft.baseline, shown.expected) !== draft.baseline;
   const dirty = draft !== null && canonical(attrs) !== storedCanonical;
   const canSave = dirty && !conflict && !busy && !refreshing && !failedRefresh && !awaitingRead
     && !sessionRejected && !accountChanged;
@@ -79,7 +81,7 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
   function mutate(fn: (a: StructuredAttributes) => void) {
     const next = cloneAttrs(attrs);
     fn(next);
-    setDraft(canonical(next) === storedCanonical ? null : { attrs: next, baseline: draft?.baseline ?? storedCanonical });
+    setDraft(canonical(next) === storedCanonical ? null : { attrs: next, baseline: draft?.baseline ?? shown.expected });
     setStatus(null);
   }
   const toggleBoolean = (key: string, on: boolean) => mutate(a => { if (on) a.boolean[key] = true; else delete a.boolean[key]; });
@@ -111,10 +113,11 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
   async function submit() {
     if (!draft || !canSave) return;
     const submitted = cloneAttrs(attrs);
+    const { baseline } = draft;
     await run(async () => {
       setStatus(null);
       try {
-        const receipt = await save(submitted, shown.expected);
+        const receipt = await save(submitted, baseline);
         if (receipt && canonical(receipt.attributes) === canonical(submitted)) await saved(receipt);
         else { setAwaitingRead(submitted); await reconcile(submitted); }
       } catch (error) {

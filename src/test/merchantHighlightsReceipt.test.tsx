@@ -22,6 +22,7 @@ let root: Root;
 let cache: QueryClient;
 let reply: "missing" | "old-fields" | "exact";
 let hold: Promise<void> | undefined;
+let stored: { id: string; logo_url: string | null; profile_highlights: string[] };
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -30,7 +31,7 @@ beforeEach(() => {
   cache = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   reply = "exact";
   hold = undefined;
-  let stored = { id: business.id, logo_url: original, profile_highlights: ["family"] };
+  stored = { id: business.id, logo_url: original, profile_highlights: ["family"] };
   fake.fetch.mockReset().mockImplementation(async (input: string, options: RequestInit) => {
     const url = new URL(input);
     expect(url.pathname).toBe("/rest/v1/businesses");
@@ -42,6 +43,12 @@ beforeEach(() => {
     expect(url.searchParams.get("id")).toBe("eq." + business.id);
     const update = JSON.parse(String(options.body));
     await hold;
+    const logoGuard = url.searchParams.get("logo_url");
+    const highlightsGuard = url.searchParams.get("profile_highlights");
+    if ((logoGuard && logoGuard !== (stored.logo_url === null ? "is.null" : "eq." + stored.logo_url)) ||
+        (highlightsGuard && highlightsGuard !== "eq.{" + stored.profile_highlights.join(",") + "}")) {
+      return Response.json({ code: "PGRST116", details: "The result contains 0 rows", message: "No matching row" }, { status: 406 });
+    }
     if (reply === "missing") return new Response(null, { status: 204 });
     if (reply === "exact") stored = { ...stored, ...update };
     return Response.json(stored);
@@ -56,7 +63,7 @@ afterEach(async () => {
 });
 
 const logo = () => host.querySelector<HTMLInputElement>('input[type="url"]');
-const submit = () => host.querySelector<HTMLButtonElement>("form button");
+const submit = () => [...host.querySelectorAll<HTMLButtonElement>("form button")].find(button => button.textContent === "Enregistrer");
 async function waitUntil(predicate: () => boolean) {
   for (let i = 0; i < 60 && !predicate(); i++) {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
@@ -119,4 +126,53 @@ it("affiche le profil confirmé avec les valeurs retournées par le serveur", as
   const changes = fake.fetch.mock.calls.filter(([, options]) => options.method === "PATCH");
   expect(changes).toHaveLength(1);
   expect(JSON.parse(String(changes[0][1].body))).toEqual({ logo_url: edited, profile_highlights: ["family", "local"] });
+});
+
+it("préserve les points forts modifiés dans un autre onglet quand seul le logo est édité", async () => {
+  await open();
+  await editLogo();
+  stored.profile_highlights = ["family", "local"];
+  await act(async () => submit()?.click());
+  await waitUntil(() => host.textContent?.includes("Profil enregistré.") === true);
+  expect(stored.profile_highlights).toEqual(["family", "local"]);
+  const changes = fake.fetch.mock.calls.filter(([, options]) => options.method === "PATCH");
+  expect(changes).toHaveLength(1);
+  expect(JSON.parse(String(changes[0][1].body))).toEqual({ logo_url: edited });
+  expect(host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]).toBeChecked();
+});
+
+it("préserve un logo modifié ailleurs quand seuls les points forts sont édités", async () => {
+  await open();
+  const localOwnership = host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1];
+  await act(async () => localOwnership.click());
+  stored.logo_url = "https://images.invalid/logo-autre-onglet.png";
+  await act(async () => submit()?.click());
+  await waitUntil(() => host.textContent?.includes("Profil enregistré.") === true);
+  expect(logo()).toHaveValue(stored.logo_url);
+  const changes = fake.fetch.mock.calls.filter(([, options]) => options.method === "PATCH");
+  expect(changes).toHaveLength(1);
+  expect(JSON.parse(String(changes[0][1].body))).toEqual({ profile_highlights: ["family", "local"] });
+  const url = new URL(changes[0][0]);
+  expect(url.searchParams.get("logo_url")).toBeNull();
+  expect(url.searchParams.get("profile_highlights")).toBe("eq.{family}");
+});
+
+it("garde le brouillon si une nouvelle valeur du même champ a déjà été enregistrée", async () => {
+  await open();
+  await editLogo();
+  const other = "https://images.invalid/logo-autre-onglet.png";
+  stored.logo_url = other;
+  await act(async () => submit()?.click());
+  await waitUntil(() => !!host.querySelector('[role="alert"]'));
+  expect(host).not.toHaveTextContent("Profil enregistré.");
+  expect(stored.logo_url).toBe(other);
+  expect(logo()).toHaveValue(edited);
+  const changes = fake.fetch.mock.calls.filter(([, options]) => options.method === "PATCH");
+  expect(changes).toHaveLength(1);
+  expect(new URL(changes[0][0]).searchParams.get("logo_url")).toBe("eq." + original);
+  const reload = [...host.querySelectorAll<HTMLButtonElement>("form button")]
+    .find(button => button.textContent === "Remplacer la saisie par le profil actuel");
+  await act(async () => reload?.click());
+  await waitUntil(() => logo()?.value === other);
+  expect(fake.fetch.mock.calls.filter(([, options]) => options.method === "PATCH")).toHaveLength(1);
 });

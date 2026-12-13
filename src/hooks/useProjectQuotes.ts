@@ -36,6 +36,7 @@ export interface CreateQuoteInput {
 const REFRESH_EVENT = "qmaps:project-quotes-updated";
 const noQuotes: ProjectQuote[] = [];
 const loadError = "Impossible de charger les devis.";
+const quoteMessageFields = "id,quote_id,sender_user_id,body,created_at";
 
 /**
  * Reads/writes quotes attached to a single project request.
@@ -124,20 +125,20 @@ export const useProjectQuotes = (projectRequestId?: string, businessScope?: read
   }, []);
 
   const sendQuoteMessage = useCallback(
-    async (quoteId: string, body: string) => {
-      if (!user) return { error: "Not authenticated" as const, data: null };
-      const { data, error } = await supabase
-        .from("project_quote_messages")
-        .insert({ quote_id: quoteId, sender_user_id: user.id, body })
-        .select()
-        .single();
-      return {
-        data: (data as unknown) as ProjectQuoteMessage | null,
-        error: error?.message ?? null,
-      };
+    async (quoteId: string, id: string, body: string, signal: AbortSignal) => {
+      if (!viewer || signal.aborted) throw new Error("Envoi non confirmé");
+      return supabase.from("project_quote_messages")
+        .insert({ id, quote_id: quoteId, sender_user_id: viewer, body })
+        .select(quoteMessageFields).abortSignal(signal);
     },
-    [user],
+    [viewer],
   );
+
+  const readQuoteMessage = useCallback(async (quoteId: string, id: string, signal: AbortSignal) => {
+    if (!viewer || signal.aborted) throw new Error("Envoi non confirmé");
+    return supabase.from("project_quote_messages").select(quoteMessageFields)
+      .eq("id", id).eq("quote_id", quoteId).eq("sender_user_id", viewer).limit(2).abortSignal(signal);
+  }, [viewer]);
 
   return {
     quotes: !query.isError ? query.data ?? noQuotes : noQuotes,
@@ -148,5 +149,6 @@ export const useProjectQuotes = (projectRequestId?: string, businessScope?: read
     updateQuoteStatus,
     fetchQuoteMessages,
     sendQuoteMessage,
+    readQuoteMessage,
   };
 };

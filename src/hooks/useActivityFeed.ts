@@ -1,11 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { getCurrentPosition } from "@/lib/geo";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import type { ActivityFeedItem } from "@/lib/social";
 
-type FollowRow = { following_id: string };
+type FeedRead = {
+  viewerId: string | null;
+  items: ActivityFeedItem[];
+  friendIds: string[];
+  unavailable: boolean;
+  followsUnavailable: boolean;
+};
+
+const emptyFeed: ActivityFeedItem[] = [];
+const emptyFriends: string[] = [];
 
 const distanceMeters = (lat1: number, lng1: number, lat2: number, lng2: number) => {
   const dy = (lat1 - lat2) * 111000;
@@ -15,14 +24,16 @@ const distanceMeters = (lat1: number, lng1: number, lat2: number, lng2: number) 
 
 export const useActivityFeed = () => {
   const { user } = useAuth();
-  const [loading, setLoading] = useState(true);
-  const [allItems, setAllItems] = useState<ActivityFeedItem[]>([]);
-  const [friendIds, setFriendIds] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const viewerId = user?.id ?? null;
+  const [read, setRead] = useState<FeedRead | null>(null);
+  const request = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setRead(null);
 
     try {
       const [reviewsResult, photosResult, businessesResult, followsResult] = await Promise.all([
@@ -30,21 +41,28 @@ export const useActivityFeed = () => {
           .from("reviews")
           .select("id, user_id, business_id, rating, body, created_at, businesses(id, name, city, image_url, latitude, longitude)")
           .order("created_at", { ascending: false })
-          .limit(30),
+          .limit(30).abortSignal(signal),
         supabase
           .from("business_photos")
           .select("id, user_id, business_id, url, caption, created_at, businesses(id, name, city, image_url, latitude, longitude)")
           .order("created_at", { ascending: false })
-          .limit(30),
+          .limit(30).abortSignal(signal),
         supabase
           .from("businesses")
           .select("id, owner_user_id, name, city, image_url, latitude, longitude, created_at")
           .order("created_at", { ascending: false })
-          .limit(12),
-        user
-          ? supabase.from("follows").select("following_id").eq("follower_id", user.id)
-          : Promise.resolve({ data: [] }),
+          .limit(12).abortSignal(signal),
+        viewerId
+          ? supabase.from("follows").select("follower_id,following_id").eq("follower_id", viewerId).abortSignal(signal)
+          : Promise.resolve({ data: [], error: null }),
       ]);
+      if (signal.aborted) return;
+      if ([reviewsResult, photosResult, businessesResult].some(({ data, error }) => error || !Array.isArray(data))) {
+        throw new Error("Activité indisponible");
+      }
+      const followsUnavailable = !!followsResult.error || !Array.isArray(followsResult.data) ||
+        followsResult.data.some(row => row?.follower_id !== viewerId || typeof row.following_id !== "string" || !row.following_id);
+      const friendIds = followsUnavailable ? [] : (followsResult.data ?? []).map(row => row.following_id);
 
       const userIds = new Set<string>();
       for (const row of (reviewsResult.data || [])) userIds.add(row.user_id);
@@ -52,8 +70,9 @@ export const useActivityFeed = () => {
       for (const row of (businessesResult.data || [])) if (row.owner_user_id) userIds.add(row.owner_user_id);
 
       const { data: profiles } = userIds.size
-        ? await supabase.from("profiles").select("id, display_name").in("id", Array.from(userIds))
+        ? await supabase.from("profiles").select("id, display_name").in("id", Array.from(userIds)).abortSignal(signal)
         : { data: [] };
+      if (signal.aborted) return;
 
       const profileMap = new Map<string, string>();
       for (const profile of (profiles || [])) profileMap.set(profile.id, profile.display_name || "Utilisateur");
@@ -105,59 +124,64 @@ export const useActivityFeed = () => {
         body: "Nouveau commerce à découvrir",
       }));
 
-      setFriendIds((((followsResult as { data?: FollowRow[] }).data) || []).map((row) => row.following_id));
-      setAllItems([...reviewItems, ...photoItems, ...businessItems]
+      const items = [...reviewItems, ...photoItems, ...businessItems]
         .filter((item) => !exampleListingTitle({ id: item.business_id, name: item.business_name }))
         .sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at))
-        .slice(0, 40));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Impossible de charger l'activité.");
-    } finally {
-      setLoading(false);
+        .slice(0, 40);
+      setRead({ viewerId, items, friendIds, unavailable: false, followsUnavailable });
+    } catch {
+      if (!signal.aborted) setRead({ viewerId, items: [], friendIds: [], unavailable: true, followsUnavailable: false });
     }
-  }, [user]);
+  }, [viewerId]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  useEffect(() => {
-    const handleRefresh = () => {
-      void refresh();
-    };
-
+    const handleRefresh = () => { void refresh(); };
+    handleRefresh();
     window.addEventListener("qmaps:follows-updated", handleRefresh);
-
-    return () => window.removeEventListener("qmaps:follows-updated", handleRefresh);
+    return () => {
+      request.current?.abort();
+      window.removeEventListener("qmaps:follows-updated", handleRefresh);
+    };
   }, [refresh]);
 
-  const all = useMemo(() => allItems, [allItems]);
-  const friends = useMemo(() => allItems.filter((item) => friendIds.includes(item.actor_id)), [allItems, friendIds]);
-  const [nearby, setNearby] = useState<ActivityFeedItem[]>([]);
+  const current = read?.viewerId === viewerId ? read : null;
+  const all = current?.items ?? emptyFeed;
+  const friendIds = current?.friendIds ?? emptyFriends;
+  const friends = useMemo(() => all.filter((item) => friendIds.includes(item.actor_id)), [all, friendIds]);
+  const [nearby, setNearby] = useState<{ source: FeedRead; items: ActivityFeedItem[] } | null>(null);
 
   useEffect(() => {
+    if (!current || !all.length) return;
+    let cancelled = false;
     const loadNearby = async () => {
       try {
         const coords = await getCurrentPosition();
-        setNearby(
-          allItems
-            .map((item) => ({
-              ...item,
-              distance_meters: item.business_latitude != null && item.business_longitude != null
-                ? distanceMeters(item.business_latitude, item.business_longitude, coords.latitude, coords.longitude)
-                : null,
-            }))
-            .filter((item) => item.distance_meters != null && (item.distance_meters || 0) <= 5000)
-            .sort((a, b) => (a.distance_meters || 0) - (b.distance_meters || 0))
-            .slice(0, 20),
-        );
+        if (cancelled) return;
+        const items = all
+          .map((item) => ({
+            ...item,
+            distance_meters: item.business_latitude != null && item.business_longitude != null
+              ? distanceMeters(item.business_latitude, item.business_longitude, coords.latitude, coords.longitude)
+              : null,
+          }))
+          .filter((item) => item.distance_meters != null && (item.distance_meters || 0) <= 5000)
+          .sort((a, b) => (a.distance_meters || 0) - (b.distance_meters || 0))
+          .slice(0, 20);
+        setNearby({ source: current, items });
       } catch {
-        setNearby([]);
+        if (!cancelled) setNearby({ source: current, items: [] });
       }
     };
 
     void loadNearby();
-  }, [allItems]);
+    return () => { cancelled = true; };
+  }, [all, current]);
 
-  return { all, friends, nearby, friendIds, loading, error, refresh };
+  return {
+    all, friends, friendIds, refresh,
+    nearby: nearby?.source === current ? nearby.items : emptyFeed,
+    loading: current === null,
+    unavailable: current?.unavailable ?? false,
+    followsUnavailable: current?.followsUnavailable ?? false,
+  };
 };

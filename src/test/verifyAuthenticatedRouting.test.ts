@@ -26,12 +26,15 @@ const sessionRefusal = () => Response.json({ error: "Session expirée" }, { stat
 type ClientList = "/me/directory-preferences" | "/me/bookmarks";
 function clientRequests(failRead = false, consoleReply: (origin: string) => Response = consoleRefusal,
   clientListReply: (path: ClientList, origin: string) => unknown[] = () => [],
-  revokedReply: (origin: string, handle: string) => Response = sessionRefusal) {
+  revokedReply: (origin: string, handle: string) => Response = sessionRefusal,
+  unexpectedContextReply: (path: ClientList, origin: string) => Response = () =>
+    Response.json({ error: "Session modifiée" }, { status: 409 })) {
   const opened = new Map<string, { origin: string; handle: keyof typeof clientRoles }>();
   const revoked = new Map(opened);
   const closed: string[] = [];
   const reads: string[] = [];
   const revocationChecks: string[] = [];
+  const contextChecks: string[] = [];
   let issued = 0;
   const request = vi.fn(async (url: string, options: RequestInit) => {
     const target = new URL(url);
@@ -79,16 +82,26 @@ function clientRequests(failRead = false, consoleReply: (origin: string) => Resp
     expect(options.body).toBeUndefined();
     const id = clientRoles[current.handle];
     if (path === "/me") return Response.json({ id, handle: current.handle, roles: ["user"] });
-    reads.push(`${target.origin} ${current.handle} ${path}`);
-    if (path === "/console") return consoleReply(target.origin);
+    if (path === "/console") {
+      reads.push(`${target.origin} ${current.handle} ${path}`);
+      return consoleReply(target.origin);
+    }
     if (path === "/me/directory-preferences" || path === "/me/bookmarks") {
+      const account = target.searchParams.get("account");
+      if (account && account !== id) {
+        const peer = Object.values(clientRoles).find(other => other !== id);
+        expect([...target.searchParams]).toEqual([["account", peer]]);
+        contextChecks.push(`${target.origin} ${current.handle} ${path}`);
+        return unexpectedContextReply(path, target.origin);
+      }
+      reads.push(`${target.origin} ${current.handle} ${path}`);
       expect([...target.searchParams]).toEqual([["account", id]]);
       if (failRead) return Response.json({ error: "Lecture interrompue" }, { status: 503 });
       return Response.json(clientListReply(path, target.origin));
     }
     throw new Error("Unexpected read by a customer QA session");
   });
-  return { request, opened, closed, reads, revocationChecks };
+  return { request, opened, closed, reads, revocationChecks, contextChecks };
 }
 
 const ownerQaFixture = () => Object.fromEntries(Object.entries(fixture()).filter(([key]) =>
@@ -257,7 +270,7 @@ describe("QMAPS authenticated release verification", () => {
   });
 
   it("uses only account-scoped reads for two clients and closes all six separate sessions", async () => {
-    const { request, opened, closed, reads, revocationChecks } = clientRequests();
+    const { request, opened, closed, reads, revocationChecks, contextChecks } = clientRequests();
     await verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client");
     const pairs = clientOrigins.flatMap(origin => Object.keys(clientRoles).map(handle => `${origin} ${handle}`));
     expect([...closed].sort()).toEqual([...pairs].sort());
@@ -265,6 +278,8 @@ describe("QMAPS authenticated release verification", () => {
     expect(opened.size).toBe(0);
     expect([...reads].sort()).toEqual(pairs.flatMap(pair =>
       ["/me/directory-preferences", "/me/bookmarks", "/console"].map(path => pair + " " + path)).sort());
+    expect([...contextChecks].sort()).toEqual(pairs.flatMap(pair =>
+      ["/me/directory-preferences", "/me/bookmarks"].map(path => pair + " " + path)).sort());
     expect(request.mock.calls.filter(([, options]) => options.method !== "GET").map(([url, options]) =>
       `${options.method} ${new URL(url).pathname}`).sort()).toEqual([
       ...Array.from({ length: 6 }, () => "POST /api/v1/browser/accounts/login"),
@@ -306,6 +321,9 @@ describe("QMAPS authenticated release verification", () => {
   it.each([
     ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: "false", category_ids: [] }]],
     ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: true, category_ids: ["invalid"] }]],
+    ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: false, category_ids: [], fixtureAccount: privateMarker }]],
+    ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: "Montréal", dismissed: true, category_ids: [] }]],
+    ["/me/directory-preferences", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: null, dismissed: true, category_ids: [ownerId] }]],
     ["/me/bookmarks", [null]],
     ["/me/bookmarks", [{ id: "a9bf0001-0000-4000-8000-000000000001", city: "Montréal" }]],
   ] as const)("does not certify an incompatible %s row and still closes every session", async (brokenPath, brokenData) => {
@@ -315,8 +333,31 @@ describe("QMAPS authenticated release verification", () => {
     await expect(verifyAuthenticatedRouting(clientFixture(), request, report, "client"))
       .rejects.toThrow(`liste inattendue (${brokenPath})`);
     expect(report).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls.flat().join(" ")).not.toContain(privateMarker);
     expect(opened.size).toBe(0);
     expect(closed).toHaveLength(6);
+  });
+
+  it.each(["/me/directory-preferences", "/me/bookmarks"] as const)(
+    "does not certify %s when the service accepts the other fixture account context", async brokenPath => {
+      const { request, opened, closed } = clientRequests(false, consoleRefusal, undefined, undefined, (path, origin) =>
+        path === brokenPath && origin === clientOrigins[2]
+          ? Response.json([])
+          : Response.json({ error: "Session modifiée" }, { status: 409 }));
+      await expect(verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client"))
+        .rejects.toThrow(/HTTP 200, attendu 409/);
+      expect(closed).toHaveLength(6);
+      expect(opened.size).toBe(0);
+    },
+  );
+
+  it("rejects a different JSON response to an unexpected client account context", async () => {
+    const { request, opened, closed } = clientRequests(false, consoleRefusal, undefined, undefined, () =>
+      Response.json({ error: "Session modifiée", hint: "test fixture" }, { status: 409 }));
+    await expect(verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client"))
+      .rejects.toThrow("refus du contexte de compte différent");
+    expect(closed).toHaveLength(2);
+    expect(opened.size).toBe(0);
   });
 
   it("still closes every issued customer session on a failed preferences read", async () => {
@@ -370,9 +411,22 @@ describe("QMAPS authenticated release verification", () => {
     expect(opened.size).toBe(0);
   });
 
+  it("certifies the existing read contract for inherited null entries inside owner attribute lists", async () => {
+    const { request, closed, opened } = ownerEditorRequests((_origin, section, row) => Response.json(section === "attributes"
+      ? { ...row, payment_methods: ["Espèces", null], languages: [null, "Français"], accessibility: [null] }
+      : row));
+    const report = vi.fn();
+    await verifyAuthenticatedRouting(ownerQaFixture(), request, report, "owner-editor");
+    expect(report).toHaveBeenCalledTimes(3);
+    expect(closed).toEqual(clientOrigins);
+    expect(opened.size).toBe(0);
+  });
+
   it.each([
     ["wrong subject", "history", (row: object) => Response.json({ ...row, id: ownerId }), /section history/],
     ["wrong shape", "attributes", (row: object) => Response.json({ ...row, languages: privateMarker }), /section attributes/],
+    ["null array", "attributes", (row: object) => Response.json({ ...row, languages: null }), /section attributes/],
+    ["wrong array member", "attributes", (row: object) => Response.json({ ...row, languages: [true, null] }), /section attributes/],
     ["extra field", "contact", (row: object) => Response.json({ ...row, marker: privateMarker }), /section contact/],
     ["missing hours data", "special-hours", () => Response.json({ id: ownerPlace }), /section special-hours/],
     ["legacy API", "hours", () => Response.json({ error: privateMarker }, { status: 404 }), /places\/\{id\}\/hours — HTTP 404/],
@@ -391,18 +445,21 @@ describe("QMAPS authenticated release verification", () => {
 
   it.each([
     ["merchant", "nominal"], ["merchant", "approved claim"], ["merchant", "pending claim"],
-    ["merchant", "former owner"], ["merchant", "missing management flag"], ["admin", "nominal"], ["merchant", "missing profile"],
+    ["merchant", "former owner"], ["merchant", "missing management flag"], ["merchant", "extra claim field"],
+    ["merchant", "ignored claim context"], ["merchant", "extra claim refusal field"], ["admin", "nominal"], ["merchant", "missing profile"],
     ["merchant", "wrong profile ID"], ["merchant", "ignored expected account"], ["merchant", "empty denial"],
     ["admin", "marker without counts"], ["admin", "invalid count"], ["admin", "wrong database"],
     ["admin", "exact approval receipt"], ["admin", "wrong receipt ID"], ["admin", "rejected receipt"],
     ["admin", "different reviewer"], ["admin", "ownership transferred"], ["admin", "extra private field"], ["admin", "missing receipt"],
     ["admin", "missing claim queue"], ["admin", "invalid claim queue"],
+    ["admin", "ignored console context"], ["admin", "ignored claim queue context"],
+    ["admin", "ignored approval receipt context"], ["admin", "extra context refusal field"],
   ] as const)("verifies %s without data writes (%s)", async (scope, scenario) => {
     const key = `QMAPS_QA_${scope.toUpperCase()}`;
     const placeId = fixture().QMAPS_QA_PLACE_ID;
     const claimId = "aaaf1000-0000-4000-8000-000000000001";
     const checkAdminReceipt = ["exact approval receipt", "wrong receipt ID", "rejected receipt", "different reviewer",
-      "ownership transferred", "extra private field", "missing receipt"].includes(scenario);
+      "ownership transferred", "extra private field", "missing receipt", "ignored approval receipt context"].includes(scenario);
     const handle = `qa-${scope}`;
     const env = { [`${key}_HANDLE`]: handle, [`${key}_PASSWORD`]: "un-mot-de-passe-fictif",
       ...(scope === "merchant" ? { QMAPS_QA_PLACE_ID: placeId } : {}),
@@ -440,14 +497,36 @@ describe("QMAPS authenticated release verification", () => {
         return Response.json({ id: scenario === "wrong profile ID" ? id : placeId, name: "Fiche de recette", description: null });
       }
       if (path === `/places/${placeId}/claim` && currentCookie === cookie) {
+        const receipt = { status: scenario === "pending claim" ? "pending" : "approved",
+          managementAvailable: scenario !== "former owner",
+          ...(scenario === "extra claim field" ? { placeId: id } : {}) };
+        if (target.searchParams.get("account") !== id) {
+          expect([...target.searchParams]).toEqual([["account", "00000000-0000-4000-8000-000000000001"]]);
+          if (scenario === "ignored claim context") return Response.json(receipt);
+          return Response.json({ error: "Session modifiée",
+            ...(scenario === "extra claim refusal field" ? { context: "unexpected" } : {}),
+          }, { status: 409 });
+        }
         expect([...target.searchParams]).toEqual([["account", id]]);
         if (scenario === "missing management flag") return Response.json({ status: "approved" });
-        return Response.json({ status: scenario === "pending claim" ? "pending" : "approved",
-          managementAvailable: scenario !== "former owner" });
+        return Response.json(receipt);
+      }
+      const adminAccount = target.searchParams.get("account");
+      if (currentCookie === cookie && scope === "admin" && adminAccount && adminAccount !== id &&
+          (path === "/console" || path === "/console/claims" || path === `/console/claims/${claimId}`)) {
+        expect([...target.searchParams]).toEqual([["account", "00000000-0000-4000-8000-000000000001"]]);
+        if (scenario === "ignored console context" && path === "/console") return Response.json(consoleStats);
+        if (scenario === "ignored claim queue context" && path === "/console/claims") return Response.json([]);
+        if (scenario === "ignored approval receipt context" && path === `/console/claims/${claimId}`)
+          return Response.json({ id: claimId, status: "approved", decidedByViewer: true, attributionConfirmed: true });
+        return Response.json({ error: "Session modifiée",
+          ...(scenario === "extra context refusal field" ? { context: "unexpected" } : {}),
+        }, { status: 409 });
       }
       if (path === "/console") {
         if (!currentCookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
         if (scope === "merchant") return scenario === "empty denial" ? new Response(null, { status: 403 }) : consoleRefusal();
+        expect([...target.searchParams]).toEqual([["account", id]]);
         if (scenario === "marker without counts") return Response.json({ api: "QMAPS" });
         if (scenario === "invalid count") return Response.json({ ...consoleStats, media: Number.MAX_SAFE_INTEGER + 1 });
         if (scenario === "wrong database") return Response.json({ ...consoleStats, database: "fixture-other-db" });
@@ -475,7 +554,8 @@ describe("QMAPS authenticated release verification", () => {
       throw new Error("Unexpected request");
     });
 
-    const claimCheck = ["approved claim", "pending claim", "former owner", "missing management flag"].includes(scenario);
+    const claimCheck = ["approved claim", "pending claim", "former owner", "missing management flag", "extra claim field",
+      "ignored claim context", "extra claim refusal field"].includes(scenario);
     const mode = checkAdminReceipt ? "admin-approval" : claimCheck ? "approved-claim" : scope;
     const verification = verifyAuthenticatedRouting(env, request, report, mode);
     const success = ["nominal", "approved claim", "exact approval receipt"].includes(scenario);
@@ -483,14 +563,16 @@ describe("QMAPS authenticated release verification", () => {
       await verification;
       expect(report).toHaveBeenCalledTimes(3);
       expect(request.mock.calls.filter(([url]) => url.includes("/profile?")).length).toBe(scope === "merchant" ? 6 : 0);
-      expect(request.mock.calls.filter(([url]) => url.includes("/console/claims?")).length).toBe(scope === "admin" ? 3 : 0);
-      expect(request.mock.calls.filter(([url]) => url.includes("/claim?"))).toHaveLength(claimCheck ? 3 : 0);
-      expect(request.mock.calls.filter(([url]) => url.includes(`/console/claims/${claimId}?`))).toHaveLength(checkAdminReceipt ? 3 : 0);
+      expect(request.mock.calls.filter(([url]) => url.includes("/console?")).length).toBe(scope === "admin" ? 6 : 0);
+      expect(request.mock.calls.filter(([url]) => url.includes("/console/claims?")).length).toBe(scope === "admin" ? 6 : 0);
+      expect(request.mock.calls.filter(([url]) => url.includes("/claim?"))).toHaveLength(claimCheck ? 6 : 0);
+      expect(request.mock.calls.filter(([url]) => url.includes(`/console/claims/${claimId}?`))).toHaveLength(checkAdminReceipt ? 6 : 0);
       if (checkAdminReceipt) expect(report.mock.calls.flat().join(" ")).toContain("approbation de cet administrateur");
       if (claimCheck) expect(report.mock.calls.flat().join(" ")).toContain("revendication approuvée");
       if (scope === "admin") expect(report.mock.calls.flat().join(" ")).not.toContain("Fiche de recette");
     } else {
-      const failure = checkAdminReceipt ? (scenario === "missing receipt" ? /console\/claims\/\{id\} — HTTP 404/ : /reçu exact/) : claimCheck ? /revendication approuvée/ : scenario === "missing profile" ? /HTTP 404, attendu 200/ : scenario === "wrong profile ID"
+      const failure = scenario.startsWith("ignored ") && scenario.endsWith(" context") ? /HTTP 200, attendu 409/ :
+        (scenario === "extra context refusal field" || scenario === "extra claim refusal field") ? /contexte de compte différent/ : checkAdminReceipt ? (scenario === "missing receipt" ? /console\/claims\/\{id\} — HTTP 404/ : /reçu exact/) : claimCheck ? /revendication approuvée/ : scenario === "missing profile" ? /HTTP 404, attendu 200/ : scenario === "wrong profile ID"
         ? /profil exact/ : scenario === "ignored expected account" ? /HTTP 200, attendu 409/ :
           scenario === "empty denial" ? /Réponse JSON requise/ : scenario === "missing claim queue"
             ? /HTTP 404, attendu 200/ : scenario === "invalid claim queue" ? /liste inattendue \(\/console\/claims\)/ : /console QMAPS inattendue/;

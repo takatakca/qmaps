@@ -28,7 +28,8 @@ if (container !== undefined && !/^[a-f0-9]{12,64}$/.test(container)) {
 const expected = readdirSync(new URL("../server/db/upgrades/", import.meta.url))
   .filter(name => /^[0-9]{3}-[a-z0-9.-]+\.sql$/.test(name)).sort();
 
-const sql = "SELECT filename, applied_at FROM qmaps_private.schema_migrations ORDER BY filename";
+const sql = "SELECT filename, min(applied_at) OVER (), max(applied_at) OVER () " +
+  "FROM qmaps_private.schema_migrations ORDER BY filename";
 const psql = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", sql];
 let output;
 try {
@@ -47,8 +48,8 @@ try {
 }
 
 const applied = output.split("\n").filter(Boolean).map(line => {
-  const [filename, appliedAt] = line.split("|");
-  return { filename, appliedAt };
+  const [filename, firstApplied, lastApplied] = line.split("|");
+  return { filename, firstApplied, lastApplied };
 });
 const appliedNames = new Set(applied.map(row => row.filename));
 const missing = expected.filter(name => !appliedNames.has(name));
@@ -56,8 +57,8 @@ const unknown = applied.filter(row => !expected.includes(row.filename)).map(row 
 const report = {
   expectedUpgrades: expected.length,
   appliedRows: applied.length,
-  firstApplied: applied[0]?.appliedAt ?? null,
-  lastApplied: applied.length ? applied.reduce((a, b) => (a.appliedAt > b.appliedAt ? a : b)).appliedAt : null,
+  firstApplied: applied[0]?.firstApplied ?? null,
+  lastApplied: applied[0]?.lastApplied ?? null,
   missing,
   unknown,
   ok: missing.length === 0 && unknown.length === 0,

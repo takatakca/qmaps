@@ -14,14 +14,14 @@ const real = { ...demo, id: "f23b3330-5da6-4c5d-920d-23423c9730aa" };
 const created_at = "2026-11-30T00:00:00Z";
 
 function recent(rows: unknown[]) {
-  return { order: () => ({ limit: async () => ({ data: rows }) }) };
+  return { order: () => ({ limit: () => ({ abortSignal: async () => ({ data: rows }) }) }) };
 }
 
 describe("public activity feed", () => {
   it("omits seeded businesses and their activity without suppressing real businesses by name", async () => {
     from.mockImplementation((table: string) => ({
       select: () => {
-        if (table === "profiles") return { in: async () => ({ data: [] }) };
+        if (table === "profiles") return { in: () => ({ abortSignal: async () => ({ data: [] }) }) };
         if (table === "businesses") return recent([demo, real].map((b) => ({ ...b, created_at })));
         if (table === "reviews" || table === "business_photos") return recent([demo, real].map((b) => ({
           id: b.id, business_id: b.id, businesses: b, user_id: "synthetic-user", created_at,

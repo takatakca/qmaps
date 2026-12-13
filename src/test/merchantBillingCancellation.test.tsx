@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MerchantBilling from "@/pages/MerchantBilling";
 import MerchantDashboard from "@/pages/MerchantDashboard";
+import { saveMerchantBusinessId } from "@/lib/merchantSelection";
 
 const fixtures = vi.hoisted(() => ({
   status: "canceled", plan: "pro", subscriptionLoading: false, subscriptionError: null as string | null,
@@ -123,6 +124,7 @@ describe("merchant subscription cancellation display", () => {
 
   it("keeps plan comparison hidden while a Checkout return remains unconfirmed", async () => {
     fixtures.status = "incomplete";
+    saveMerchantBusinessId(fixtures.user.id, "qa-business");
     await open("/merchant/billing?checkout=success");
 
     expect(host).toHaveTextContent("Confirmation de l’abonnement en attente");

@@ -9,7 +9,7 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
 
   const base = "/v1/browser";
   const preferences = "/me/directory-preferences";
-  const prefix = randomBytes(4).toString("hex") + "-0000-4000-8000-";
+  const prefix = "a" + randomBytes(4).toString("hex").slice(1) + "-0000-4000-8000-";
   const place = number => prefix + String(number).padStart(12, "0");
   const opened = new Set();
 
@@ -72,7 +72,9 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
       WHERE c.slug='restaurants' AND c.is_active;
       INSERT INTO public.qmaps_directory_preferences (user_id,business_id,viewed_at,dismissed)
       SELECT :'viewer'::uuid, (:'prefix' || lpad(n::text,12,'0'))::uuid,
-             CASE WHEN n < 56 THEN TIMESTAMPTZ '2026-06-01 00:00:00+00' - (n / 2) * INTERVAL '1 second' END,
+             CASE WHEN n = 26 THEN now() + INTERVAL '1 hour'
+                  WHEN n = 27 THEN now() + INTERVAL '30 minutes'
+                  WHEN n < 56 THEN TIMESTAMPTZ '2026-06-01 00:00:00+00' - (n / 2) * INTERVAL '1 second' END,
              n = 55
       FROM generate_series(1,56) AS n;
       INSERT INTO public.qmaps_directory_preferences (user_id,business_id,viewed_at,dismissed)
@@ -98,14 +100,31 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
     assert.deepEqual(observerBefore.map(row => row.id), [place(14), place(54)]);
     await read(observer, viewer.id, 409);
 
+    // A later-started transaction has already recorded a newer timestamp
+    // for this listing. The older write may commit afterwards.
+    await send(preferences + "/" + place(26), 204, { cookie: viewer.cookie, method: "PUT",
+      body: { accountId: viewer.id, action: "view" } });
+    const [mostRecent, next] = await read(viewer);
+    assert.deepEqual([mostRecent.id, next.id], [place(26), place(27)],
+      "A consultation with an older transaction timestamp must not lower the latest stored visit.");
+
+    const listing = await (await send("/places/" + place(56).toUpperCase(), 200, { cookie: viewer.cookie })).json();
+    assert.equal(listing.id, place(56), "A direct link with uppercase UUID returns the canonical ID.");
+    const mark = action => send(preferences + "/" + listing.id, 204, { cookie: viewer.cookie, method: "PUT",
+      body: { accountId: viewer.id, action } });
+    await mark("view");
+    assert.ok((await read(viewer)).some(row => row.id === listing.id && !row.dismissed));
+    await mark("dismiss");
+
     await logout(viewer.cookie);
     const renewed = await login("login", firstLogin);
     assert.equal(renewed.id, viewer.id);
     assert.ok(renewed.cookie !== viewer.cookie, "Reconnect must issue a new session.");
-    assert.deepEqual(await read(renewed), rows);
+    assert.deepEqual(await read(renewed), [...rows, { id: listing.id, city: null, dismissed: true, category_ids: [] }]);
     assert.deepEqual(await read(observer), observerBefore);
   } finally {
     await Promise.all([...opened].map(logout));
   }
-  console.log("25 visible consultations survive withdrawn/blocked listings, with stable ordering, reconnect and isolated observer.");
+  console.log("25 visible consultations preserve monotonic recency across older writes, reconnect and isolated observer.");
+  console.log("A direct link with uppercase UUID records the canonical consultation and keeps its dismissal after reconnect.");
 }

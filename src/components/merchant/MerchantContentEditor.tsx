@@ -163,6 +163,7 @@ function ContentForm({
   const lock = useRef(false);
   const [error, setError] = useState("");
   const [unverifiedSave, setUnverifiedSave] = useState<ContentValues | null>(null);
+  const [conflicted, setConflicted] = useState(false);
   const verifyAmbiguousSave = kind === "post" || row !== null;
   const readOnly = busy || unverifiedSave !== null;
   function matches(receipt: ContentReceipt | null, values: ContentValues) {
@@ -209,7 +210,7 @@ function ContentForm({
   }
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (!canSave || lock.current || unverifiedSave) return;
+    if (!canSave || lock.current || unverifiedSave || conflicted) return;
     const link = publicContentUrl(url.trim());
     if (
       !title.trim() ||
@@ -230,11 +231,18 @@ function ContentForm({
     setError("");
     try {
       const table = supabase.from("business_content");
-      const write = row
-        ? table.update(values).eq("business_id", businessId).eq("id", id).eq("kind", kind)
-        : table.insert({ ...values, business_id: businessId, id, kind });
-      const result = await write.select(receiptColumns).single();
+      const update = row && table.update(values).eq("business_id", businessId).eq("id", id).eq("kind", kind)
+        .eq("title", row.title).eq("body", row.body).eq("is_published", row.is_published);
+      const result = update
+        ? await (row.link_url === null ? update.is("link_url", null) : update.eq("link_url", row.link_url))
+          .select(receiptColumns).maybeSingle()
+        : await table.insert({ ...values, business_id: businessId, id, kind }).select(receiptColumns).single();
       let receipt = result.data;
+      if (row && !result.error && receipt === null) {
+        setConflicted(true);
+        setError("Le contenu a changé depuis sa lecture. Votre saisie est conservée. Copiez-la au besoin avant de fermer le formulaire et de relire le contenu actuel.");
+        return;
+      }
       if (result.error) {
         if (verifyAmbiguousSave && ambiguousStatus(result.status)) {
           await readSaveResult(values);
@@ -311,7 +319,7 @@ function ContentForm({
       </label>
       {error && <p role="alert">{error}</p>}
       <div className="flex gap-3">
-        <Button disabled={readOnly || !canSave}>
+        <Button disabled={readOnly || !canSave || conflicted}>
           {busy ? "Enregistrement…" : "Enregistrer"}
         </Button>
         {unverifiedSave && <Button type="button" variant="outline" disabled={busy} onClick={() => void retrySaveRead()}>
@@ -321,7 +329,7 @@ function ContentForm({
           type="button"
           variant="outline"
           disabled={busy || (kind === "post" && row === null && unverifiedSave !== null)}
-          onClick={() => onCancel(kind === "post" && row !== null && unverifiedSave !== null)}
+          onClick={() => onCancel(conflicted || (kind === "post" && row !== null && unverifiedSave !== null))}
         >
           Annuler
         </Button>

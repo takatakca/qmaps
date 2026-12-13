@@ -14,10 +14,10 @@ const preferences = "/me/directory-preferences";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const isUuid = value => typeof value === "string" && value.length === 36 && uuid.test(value);
+const unrelatedAccount = id => id === "00000000-0000-4000-8000-000000000001"
+  ? "00000000-0000-4000-8000-000000000002" : "00000000-0000-4000-8000-000000000001";
 const isNullableText = value => value === null || typeof value === "string";
 const isCity = isNullableText;
-const isPreference = row => isUuid(row?.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
-  Array.isArray(row.category_ids) && row.category_ids.every(isUuid);
 const isBookmark = row => isUuid(row?.id) && typeof row.name === "string" && isCity(row.city);
 const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
   typeof row.placeName === "string" && row.placeName.trim().length > 0 &&
@@ -26,6 +26,10 @@ const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const exactFields = (row, fields) => isRecord(row) && Object.keys(row).length === fields.length &&
   fields.every(field => Object.hasOwn(row, field));
+const isPreference = row => exactFields(row, ["id", "city", "dismissed", "category_ids"]) &&
+  isUuid(row.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
+  Array.isArray(row.category_ids) && row.category_ids.every(isUuid) &&
+  (!row.dismissed || (row.city === null && row.category_ids.length === 0));
 const isTextList = value => Array.isArray(value) && value.every(item => typeof item === "string");
 const isNullableNumber = value => value === null || Number.isFinite(value);
 const isNullableRecord = value => value === null || isRecord(value);
@@ -58,7 +62,7 @@ const ownerSections = [
     Object.values(row.attributes.single).every(value => typeof value === "string") &&
     Object.values(row.attributes.multi).every(isTextList)],
   ["attributes", ["payment_methods", "languages", "accessibility"], row =>
-    [row.payment_methods, row.languages, row.accessibility].every(isTextList)],
+    [row.payment_methods, row.languages, row.accessibility].every(list => Array.isArray(list) && list.every(isNullableText))],
 ];
 
 function must(condition, message) {
@@ -176,7 +180,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     const refused = await get(session, "/console", 403);
     must(refused?.error === "Accès propriétaire requis", `${session.origin} — l’API QMAPS ne confirme pas le refus de la console.`);
   };
-  const preference = async session => (await list(session, preferences)).find(item => item?.id === placeId);
+  const preference = async session => (await list(session, preferences, isPreference)).find(item => item.id === placeId);
   const write = (session, action) => call(session.origin, `${preferences}/${placeId}`, 204, {
     method: "PUT", cookie: session.cookie, body: { action, accountId: session.id },
   });
@@ -209,36 +213,55 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           const profile = await get(merchant, scopedProfile(merchant.id));
           must(isProfile(profile, placeId), `${origin} — le profil exact de la fiche de recette n’a pas été confirmé.`);
         }
-        const unrelated = "00000000-0000-4000-8000-000000000001";
-        const otherAccount = merchant.id === unrelated ? "00000000-0000-4000-8000-000000000002" : unrelated;
-        const refusal = await get(merchant, scopedProfile(otherAccount), 409);
+        const refusal = await get(merchant, scopedProfile(unrelatedAccount(merchant.id)), 409);
         must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
         if (scope === "approved-claim") {
-          const claim = await get(merchant, `/places/${placeId}/claim?` + query);
-          must(claim?.status === "approved" && claim.managementAvailable === true,
+          const claimPath = `/places/${placeId}/claim`;
+          const claim = await get(merchant, `${claimPath}?${query}`);
+          must(exactFields(claim, ["status", "managementAvailable"]) && claim.status === "approved" && claim.managementAvailable === true,
             `${origin} — revendication approuvée et droit de gestion actuel non confirmés.`);
+          const otherAccount = new URLSearchParams({ account: unrelatedAccount(merchant.id) });
+          const refusedClaim = await get(merchant, `${claimPath}?${otherAccount}`, 409);
+          must(exactFields(refusedClaim, ["error"]) && refusedClaim.error === "Session modifiée",
+            `${origin} — la revendication ne confirme pas le refus du contexte de compte différent.`);
         }
         await verifyConsoleRefusal(merchant);
       }
       if (admin) {
-        const adminConsole = await get(admin, "/console");
+        const account = new URLSearchParams({ account: admin.id });
+        const otherAccount = new URLSearchParams({ account: unrelatedAccount(admin.id) });
+        const consolePath = "/console";
+        const queuePath = "/console/claims";
+        const receiptPath = approvedClaimId ? `${queuePath}/${approvedClaimId}` : null;
+        const adminConsole = await get(admin, `${consolePath}?${account}`);
         must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
           [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
           `${origin} — console QMAPS inattendue.`);
-        const query = new URLSearchParams({ account: admin.id });
-        await list(admin, "/console/claims?" + query, isClaimQueueRow);
-        if (approvedClaimId) {
-          const receipt = await get(admin, `/console/claims/${approvedClaimId}?` + query);
+        await list(admin, `${queuePath}?${account}`, isClaimQueueRow);
+        if (receiptPath) {
+          const receipt = await get(admin, `${receiptPath}?${account}`);
           must(receipt?.id === approvedClaimId && receipt.status === "approved" &&
             receipt.decidedByViewer === true && receipt.attributionConfirmed === true && Object.keys(receipt).length === 4,
             `${origin} — reçu exact, décision de cet administrateur et attribution actuelle non confirmés.`);
         }
+        const protectedReads = receiptPath ? [consolePath, queuePath, receiptPath] : [consolePath, queuePath];
+        for (const path of protectedReads) {
+          const refusal = await get(admin, `${path}?${otherAccount}`, 409);
+          must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+            `${origin} — la console ne confirme pas le refus du contexte de compte différent.`);
+        }
       }
       if (scope === "client") {
-        for (const session of [client, current.OBSERVER]) {
+        const observer = current.OBSERVER;
+        for (const [session, peer] of [[client, observer], [observer, client]]) {
           const account = new URLSearchParams({ account: session.id });
-          await list(session, preferences + "?" + account, isPreference);
-          await list(session, "/me/bookmarks?" + account, isBookmark);
+          const otherAccount = new URLSearchParams({ account: peer.id });
+          for (const [path, acceptsRow] of [[preferences, isPreference], ["/me/bookmarks", isBookmark]]) {
+            await list(session, path + "?" + account, acceptsRow);
+            const refusal = await get(session, path + "?" + otherAccount, 409);
+            must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+              `${origin} — l’API ne confirme pas le refus du contexte de compte différent (${path}).`);
+          }
           await verifyConsoleRefusal(session);
         }
       } else if (client) {
@@ -257,7 +280,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
-        scope === "client" ? "deux comptes clients, préférences et favoris lisibles, console refusée, aucune écriture métier" :
+        scope === "client" ? "deux comptes clients, préférences et favoris lisibles, contexte de compte différent et console refusés" :
         "sessions, fiche du commerçant et accès console";
       report(`OK ${origin} — ${result}.`);
     }

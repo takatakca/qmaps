@@ -148,6 +148,31 @@ it("waits for the saved subscription after Checkout and rechecks the same owned 
   expect(fixture.paymentFunction).not.toHaveBeenCalled();
 });
 
+it.each(["transferred", "missing from tab storage"])("does not substitute another owned commerce when the checkout commerce is %s", async reason => {
+  if (reason === "missing from tab storage") sessionStorage.clear();
+  fixture.readBusinesses.mockResolvedValue({ data: [{ id: "first-owned-business" }], error: null });
+  fixture.readSubscription.mockResolvedValue({ data: { ...stripeRow, business_id: "first-owned-business" }, error: null });
+  fixture.readEvents.mockResolvedValue({ data: [{ ...savedCheckoutEvent, business_id: "first-owned-business" }], error: null });
+
+  await open("/merchant/billing?checkout=success");
+
+  expect(fixture.readSubscription).not.toHaveBeenCalled();
+  expect(fixture.readEvents).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de confirmer la fiche de ce retour Checkout");
+  expect(host).not.toHaveTextContent("ProActif");
+  expect(button("Gérer l'abonnement")).toBeUndefined();
+  expect(fixture.paymentFunction).not.toHaveBeenCalled();
+
+  const billingLink = host.querySelector<HTMLAnchorElement>('a[href="/merchant/billing"]');
+  expect(billingLink).toBeDefined();
+  await act(async () => billingLink?.click());
+  expect(fixture.readSubscription).toHaveBeenCalledExactlyOnceWith("business_id", "first-owned-business");
+  expect(fixture.readEvents).toHaveBeenCalledExactlyOnceWith("business_id", "first-owned-business");
+  expect(host).not.toHaveTextContent("Retour de Checkout");
+  expect(host).toHaveTextContent("ProActif");
+  expect(fixture.paymentFunction).not.toHaveBeenCalled();
+});
+
 it("only retries billing history when that read failed", async () => {
   fixture.readEvents.mockResolvedValueOnce({ data: null, error: { message: "Temporary local read failure" } });
   await open("/merchant/billing?checkout=success");

@@ -18,6 +18,7 @@ on:
         type: choice
         options:
           - public
+          - claim-receipt
           - client
           - merchant
           - approved-claim
@@ -66,6 +67,8 @@ jobs:
             args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages)
             if [[ "$QA_SCOPE" == public ]]; then
               args+=(--subscription-route "$PUBLIC_LISTING_ID")
+            elif [[ "$QA_SCOPE" == claim-receipt ]]; then
+              args+=(--claim-receipt-route "$PUBLIC_LISTING_ID")
             fi
           fi
           node scripts/verify-live-routing.mjs "${args[@]}"
@@ -94,7 +97,7 @@ jobs:
           QMAPS_QA_ADMIN_PASSWORD: ${{ secrets.QMAPS_QA_ADMIN_PASSWORD }}
         run: node scripts/verify-authenticated-routing.mjs --live-qa "--${QA_SCOPE}-only"
       - name: Recheck the independent API revision after authenticated reads
-        if: success() && inputs.qa_scope != 'public'
+        if: success() && inputs.qa_scope != 'public' && inputs.qa_scope != 'claim-receipt'
         env:
           EXPECTED_API_SHA: ${{ inputs.api_sha }}
         run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"

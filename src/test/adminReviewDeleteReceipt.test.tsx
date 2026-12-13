@@ -128,3 +128,48 @@ describe("reçu de suppression d’un avis Classic", () => {
     expect(removeButton()).toBeEnabled();
   });
 });
+
+describe("pagination des avis administrateur Classic", () => {
+  it("charge un avis au-delà de la première page et relit le même curseur après un échec", async () => {
+    const time = "2026-11-28T12:00:00.123456+00:00";
+    const rows = Array.from({ length: 151 }, (_, index) => ({
+      ...review,
+      id: `63e30730-93e0-402d-b456-${String(151 - index).padStart(12, "0")}`,
+      body: `Avis de recette numéro ${index + 1}`,
+      created_at: time,
+    }));
+    let readOlder = 0;
+    const seen: URL[] = [];
+    fixture.request.mockImplementation(async (address: string, request: RequestInit) => {
+      const url = new URL(address);
+      expect(url.pathname).toBe("/rest/v1/reviews");
+      expect(request.method).toBe("GET");
+      seen.push(url);
+      const cursor = url.searchParams.get("or");
+      if (!cursor) return Response.json(rows.slice(0, Number(url.searchParams.get("limit"))));
+      if (++readOlder === 1) return Response.json({ message: "Lecture indisponible" }, { status: 503 });
+      return Response.json(rows.slice(150));
+    });
+    const button = (label: string) => [...host.querySelectorAll("button")].find(el => el.textContent?.trim() === label);
+
+    await open();
+    expect(host).not.toHaveTextContent(rows[150].body);
+    expect(button("Avis plus anciens")).toBeEnabled();
+    await act(async () => button("Avis plus anciens")!.click());
+    expect(host).toHaveTextContent("Impossible de lire les avis.");
+    expect(button("Réessayer")).toBeEnabled();
+    await act(async () => button("Réessayer")!.click());
+
+    expect(host).toHaveTextContent(rows[150].body);
+    expect(host).not.toHaveTextContent(rows[149].body);
+    expect(button("Masquer")).toBeEnabled();
+    expect(button("Avis plus anciens")).toBeDisabled();
+    expect(seen[0].searchParams.get("order")).toBe("created_at.desc,id.desc");
+    expect(seen[0].searchParams.get("limit")).toBe("151");
+    const expected = `(created_at.lt.${time},and(created_at.eq.${time},id.lt.${rows[149].id}))`;
+    expect(seen.slice(1).map(url => url.searchParams.get("or"))).toEqual([expected, expected]);
+    await act(async () => button("Avis plus récents")!.click());
+    expect(host).toHaveTextContent(rows[149].body);
+    expect(host).not.toHaveTextContent(rows[150].body);
+  });
+});

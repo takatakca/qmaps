@@ -188,21 +188,26 @@ describe("business detail catalogue routing", () => {
       .toEqual({ pathname: "/search", search: "?city=Laval" });
   });
 
-  it("records a direct visit for the freshly verified account, without cached identity", async () => {
+  it.each([first, first.toUpperCase()])("records the direct visit %s for the freshly verified account", async id => {
     const request = vi.fn(async (url: string, options: RequestInit) => {
       if (url === accountEndpoint) return Response.json({ id: "account-direct" });
       if (url === visitEndpoint(first) && options.method === "PUT") return new Response(null, { status: 204 });
-      return url === postsEndpoint(first) ? Response.json([]) : place(first, "Fiche en lien direct");
+      const readPath = url.toLowerCase();
+      if (readPath === endpoint(first) || readPath === directoryDetail(first)) return place(first, "Fiche en lien direct");
+      if (readPath === guestSettingsEndpoint(first)) return noWaitlist();
+      if (readPath === postsEndpoint(first)) return Response.json([]);
+      throw new Error("Requête de fiche inattendue");
     });
     vi.stubGlobal("fetch", request);
     const invalidate = vi.spyOn(cache, "invalidateQueries");
-    await mount(ownedListingUrl(first));
+    await mount(ownedListingUrl(id));
     expect(host.querySelector("h1")).toHaveTextContent("Fiche en lien direct");
     expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toEqual([
       [visitEndpoint(first), expect.objectContaining({
         credentials: "same-origin", body: JSON.stringify({ action: "view", accountId: "account-direct" }),
       })],
     ]);
+    expect(document.head.querySelector("link[rel='canonical']")).toHaveAttribute("href", "https://qmaps.ca" + ownedListingUrl(first));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["qmaps-directory-preferences", "account-direct"] });
   });
 
