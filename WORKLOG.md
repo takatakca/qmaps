@@ -1,3 +1,11 @@
+2026-12-12 | Taktak | codex/qmaps-347-reverification → PR #434 | PR #434 | conserver les deux historiques et les contrôles des avis sur main 8f408b14 après les nº 441 et 443 | confirmer la CI du brouillon puis attendre la preuve de livraison API du ticket nº 17
+
+2026-12-13 | Codex | codex/qmaps-full-profile-revisions | régression reproduite et corrigée sur PostgreSQL 17.12 jetable | préserver le nom hérité quand une révision complète accompagne une modification de description | confirmer la CI du candidat et le SHA API après livraison autorisée
+
+2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | 70 tests ciblés verts sur sessions synthétiques | vérifier les lectures QA avec des sessions existantes sans déconnexion | confirmer la CI, les versions servies et les lectures lorsque des sessions autorisées sont disponibles
+
+2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | perte du repère reproduite puis corrigée sur PostgreSQL jetable | préserver le repère d’une fiche après correction d’espaces insécables dans la rue, la ville, la province ou le code postal | confirmer la CI et le SHA de l’API après livraison autorisée
+
 2026-12-12 | ChatGPT | codex/qmaps-347-reverification → PR #434 | PR #434 · 69 tests ciblés réussis (Bun) | conserver les avis voisins et les deux historiques après #439 | prouver la CI et le refus invité de la route des avis
 
 2026-12-13 | Codex | codex/qmaps-receipt-and-journeys | écrasement reproduit puis bloqué sur PostgreSQL jetable | exiger une révision structurée exacte des commodités tout en acceptant les anciens clients | confirmer la CI puis le SHA et la lecture sur les deux domaines après livraison autorisée

@@ -1,6 +1,6 @@
 # Recette authentifiée QMAPS
 
-Le contrôle public `node scripts/verify-live-routing.mjs` ne connecte aucun compte. Les contrôles de rôle ci-dessous ouvrent des sessions de comptes autorisés et vérifient les lectures sans écrire de données de recette en production. Les écritures de vérification sont exercées séparément sur une pile jetable.
+Le contrôle public `node scripts/verify-live-routing.mjs` ne connecte aucun compte. Les contrôles de rôle ci-dessous vérifient les lectures de comptes autorisés sans écrire de données de recette en production. Le mode `--existing-sessions` réutilise les sessions autorisées déjà actives. Les écritures de vérification sont exercées séparément sur une pile jetable.
 
 Les refus anonymes de session, de préférences et de revendication doivent renvoyer seulement le message JSON QMAPS « Connexion requise » avec `401` et `Cache-Control: no-store`. Une réponse qui autorise le cache public ou comporte d’autres champs échoue au contrôle.
 
@@ -30,7 +30,7 @@ La recette Chromium utilise des données synthétiques. La suite PostgreSQL isol
 
 ## Vérifier un rôle en production, en lecture seule
 
-Les cinq modes peuvent être exécutés indépendamment avec Node 22 ou plus récent. Ils ouvrent et ferment les sessions des comptes dédiés. Aucune fiche, préférence, publication, décision de modération ou donnée d’abonnement n’est écrite.
+Les modes peuvent être exécutés indépendamment avec Node 22 ou plus récent. En mode mot de passe, ils ouvrent et ferment les sessions des comptes dédiés. Aucune fiche, préférence, publication, décision de modération ou donnée d’abonnement n’est écrite.
 
 | Mode | Variables à fournir par le coffre | Preuve attendue |
 | --- | --- | --- |
@@ -48,15 +48,21 @@ node scripts/verify-authenticated-routing.mjs --live-qa --admin-only
 node scripts/verify-authenticated-routing.mjs --live-qa --admin-approval-only
 ```
 
+Pour vérifier un parcours sans ouvrir ni révoquer de session, ajouter `--existing-sessions` au mode de rôle. Pour chaque rôle, fournir par le coffre `QMAPS_QA_<RÔLE>_SESSIONS` à la place de `QMAPS_QA_<RÔLE>_PASSWORD`. Chaque variable contient un objet JSON qui associe à `https://qmaps.ca`, `https://www.qmaps.ca` et `https://qmaps.takatak.ca` le cookie complet `__Host-qmaps_session` déjà autorisé pour l’origine en question. Les cookies doivent être distincts pour chaque rôle et chaque domaine. Les identifiants `HANDLE` et les identifiants de fiche ou de revendication restent requis selon le rôle. Le vérificateur utilise uniquement des requêtes GET. Une session manquante, expirée ou associée à un autre compte fait échouer le parcours.
+
+```sh
+node scripts/verify-authenticated-routing.mjs --live-qa --client-only --existing-sessions
+```
+
 Dans le workflow manuel de production, sélectionner `approved-claim` pour la preuve côté commerçant ou `admin-approval` pour le reçu de l’administrateur qui a pris la décision. Le workflow contrôle la révision de l’API avant et après les lectures authentifiées. Une fiche attribuée directement ne suffit pas. Si aucun couple compte/fiche autorisé ne possède déjà cet historique, consigner le contrôle comme bloqué. Le reçu atteste l’état enregistré au moment de la lecture. Le parcours de soumission et de décision se rejoue sur la pile jetable.
 
 Le mode `owner-editor` vérifie les neuf sections de gestion de la fiche (profil, contact, adresse, catégories, horaires, heures spéciales, histoire, commodités et attributs). Le premier contrôle utilise l’UUID public fourni au workflow et exige un refus JSON `401` non mis en cache pour chaque route sur les trois domaines web et sur l’API directe. Il encadre les contrôles par la comparaison du SHA exact de l’API. Un `404` ou une réponse HTML ne compte pas comme un refus valable. On peut exécuter cette partie sans compte avec `node scripts/verify-live-routing.mjs --api-sha "$QMAPS_APPROVED_API_SHA" --owner-editor-routes "$QMAPS_PUBLIC_LISTING_ID"`.
 
-Le deuxième contrôle utilise le compte marchand de recette déjà autorisé. Il relit les neuf sections de la fiche de recette rattachée à ce compte (`QMAPS_QA_PLACE_ID`) avec la même identité, sans publier les valeurs lues ni l’identifiant de la fiche de recette. Il referme les sessions et le workflow relit le SHA servi. Un refus anonyme seul ne démontre ni cette lecture connectée ni la persistance d’une modification. Les écritures restent réservées à la CI isolée.
+Le deuxième contrôle utilise le compte marchand de recette déjà autorisé. Il relit les neuf sections de la fiche de recette rattachée à ce compte (`QMAPS_QA_PLACE_ID`) avec la même identité, sans publier les valeurs lues ni l’identifiant de la fiche de recette. En mode mot de passe, il referme les sessions ouvertes. Le workflow relit ensuite le SHA servi. Un refus anonyme seul ne démontre ni cette lecture connectée ni la persistance d’une modification. Les écritures restent réservées à la CI isolée.
 
 Le mode client accepte les listes vides et vérifie le format des préférences et favoris retournés. Une préférence doit contenir exactement `id`, `city`, `dismissed` et `category_ids`. Une fiche retirée doit avoir une ville nulle et une liste de catégories vide. Le contrôle laisse les données du compte intactes.
 
-Pour chaque session ouverte, le vérificateur envoie la déconnexion, puis relit `GET /api/v1/browser/me` avec le même cookie sur le même domaine. La révocation exige un `401` JSON QMAPS « Session expirée » et `Cache-Control: no-store`. Le contrôle s’applique aussi aux sessions ouvertes avant un échec de lecture.
+En mode mot de passe, pour chaque session qu’il a ouverte, le vérificateur envoie la déconnexion, puis relit `GET /api/v1/browser/me` avec le même cookie sur le même domaine. La révocation exige un `401` JSON QMAPS « Session expirée » et `Cache-Control: no-store`. Le contrôle s’applique aussi aux sessions ouvertes avant un échec de lecture.
 
 Après livraison séparée de l’API indépendante et de sa migration, `GET /v1/places/{fiche}/billing/subscription` et son alias navigateur `/api/v1/browser/places/{fiche}/billing/subscription` répondront pour le propriétaire actuel. La réponse contient la fiche, le plan, le statut et la période du seul abonnement lié à ce compte. Une fiche sans abonnement retourne `subscription: null`. Un abonnement rattaché à un ancien propriétaire retourne `409` « Facturation à vérifier pour cette fiche », sans exposer ses données. La publication du web ne livre pas cette route. Ce contrat de lecture ne compare ni ne migre les abonnements Classic et ne prouve ni un paiement ni la livraison d’un événement Stripe.
 

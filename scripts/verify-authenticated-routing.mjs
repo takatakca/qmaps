@@ -11,6 +11,7 @@ const scopes = {
   "admin-approval": ["ADMIN"],
 };
 const preferences = "/me/directory-preferences";
+const existingSessionsFlag = "--existing-sessions";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const isUuid = value => typeof value === "string" && value.length === 36 && uuid.test(value);
@@ -71,26 +72,47 @@ function must(condition, message) {
 
 export function readLiveQaScope(args) {
   const flag = args[1];
-  must(args.length === 2 && args[0] === "--live-qa" &&
+  const validLength = args.length === 2 || (args.length === 3 && args[2] === existingSessionsFlag);
+  must(validLength && args[0] === "--live-qa" &&
     ["--client-only", "--merchant-only", "--owner-editor-only", "--admin-only", "--approved-claim-only", "--admin-approval-only"].includes(flag),
     "En production, choisir --live-qa avec --client-only, --merchant-only, --owner-editor-only, --approved-claim-only, --admin-only ou --admin-approval-only. Le parcours avec écritures est réservé à la CI isolée.");
   return flag.slice(2, -5);
 }
 
-export function readQaFixture(env, scope = "full") {
+function readQaCookies(env, key) {
+  const name = `${key}_SESSIONS`;
+  const error = `${name} doit fournir un cookie de session QMAPS par domaine.`;
+  let cookies;
+  try { cookies = JSON.parse(env[name]); }
+  catch { throw new Error(error); }
+  must(exactFields(cookies, origins) && origins.every(origin => {
+    const cookie = cookies[origin];
+    return typeof cookie === "string" && cookie === cookie.trim() &&
+      /^__Host-qmaps_session=[A-Za-z0-9_-]{43}$/.test(cookie);
+  }), error);
+  return cookies;
+}
+
+export function readQaFixture(env, scope = "full", { existingSessions = false } = {}) {
   must(Object.hasOwn(scopes, scope), "Mode de recette inconnu.");
+  must(!existingSessions || scope !== "full", "Les sessions existantes exigent un parcours en lecture seule.");
   const roles = scopes[scope];
   const accounts = Object.fromEntries(roles.map(role => {
     const key = `QMAPS_QA_${role}`;
     const handle = env[`${key}_HANDLE`];
-    const password = env[`${key}_PASSWORD`];
     must(/^qa-[a-z0-9_-]{1,37}$/.test(handle ?? ""), `${key}_HANDLE doit désigner un compte de test qa-.`);
+    if (existingSessions) return [role, { handle, cookies: readQaCookies(env, key) }];
+    const password = env[`${key}_PASSWORD`];
     must(typeof password === "string" && password.length >= 12 && Buffer.byteLength(password) <= 256,
       `${key}_PASSWORD absent ou invalide.`);
     return [role, { handle, password }];
   }));
   must(new Set(Object.values(accounts).map(account => account.handle)).size === roles.length,
     roles.length === 4 ? "Quatre comptes de test distincts sont requis." : "Les comptes de test doivent être distincts.");
+  if (existingSessions) {
+    const cookies = Object.values(accounts).flatMap(account => Object.values(account.cookies));
+    must(new Set(cookies).size === cookies.length, "Les sessions doivent être distinctes par rôle et par domaine.");
+  }
   let placeId;
   if (roles.includes("MERCHANT")) {
     must(uuid.test(env.QMAPS_QA_PLACE_ID ?? ""), "QMAPS_QA_PLACE_ID doit désigner la fiche du commerçant de test.");
@@ -104,15 +126,16 @@ export function readQaFixture(env, scope = "full") {
   return { accounts, placeId, approvedClaimId };
 }
 
-export async function verifyAuthenticatedRouting(env, request = fetch, report = console.log, scope = "full") {
-  const { accounts, placeId, approvedClaimId } = readQaFixture(env, scope);
+export async function verifyAuthenticatedRouting(env, request = fetch, report = console.log, scope = "full",
+  { existingSessions = false } = {}) {
+  const { accounts, placeId, approvedClaimId } = readQaFixture(env, scope, { existingSessions });
   must(scope !== "full" || request !== fetch, "Le parcours complet exige un transport de recette isolé.");
   const roles = Object.keys(accounts);
   const opened = [];
 
   async function call(origin, path, status, { method = "GET", cookie, body } = {}) {
-    must(scope === "full" || method === "GET" ||
-      (method === "POST" && ["/accounts/login", "/accounts/logout"].includes(path)),
+    must(method === "GET" || (!existingSessions && (scope === "full" ||
+      (method === "POST" && ["/accounts/login", "/accounts/logout"].includes(path)))),
       "Une vérification en ligne ne peut pas modifier les données de recette.");
     const safePath = path.split("?", 1)[0]
       .replace(/^\/console\/claims\/[^/]+$/, "/console/claims/{id}")
@@ -142,6 +165,14 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     catch { throw new Error("Réponse JSON invalide."); }
   }
 
+  async function readIdentity(origin, role, cookie) {
+    const me = await json(await call(origin, "/me", 200, { cookie }));
+    must(isUuid(me?.id) && me.handle === accounts[role].handle &&
+      Array.isArray(me.roles) && me.roles.includes("admin") === (role === "ADMIN"),
+      `${origin} — identité ou rôle de recette inattendu (${role}).`);
+    return { origin, cookie, id: me.id };
+  }
+
   async function signIn(origin, role) {
     const response = await call(origin, "/accounts/login", 200, { method: "POST", body: accounts[role] });
     const header = response.headers.get("set-cookie") ?? "";
@@ -151,12 +182,10 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       /;\s*Secure(?:;|$)/i.test(header) && /;\s*HttpOnly(?:;|$)/i.test(header) &&
       /;\s*SameSite=Strict(?:;|$)/i.test(header), `${origin} — cookie de session inattendu.`);
     const result = await json(response);
-    const me = await json(await call(origin, "/me", 200, { cookie }));
-    must(uuid.test(me?.id) && me.id === result?.user_id && result.token === undefined &&
-      me.handle === accounts[role].handle &&
-      Array.isArray(me.roles) && me.roles.includes("admin") === (role === "ADMIN"),
+    const session = await readIdentity(origin, role, cookie);
+    must(session.id === result?.user_id && result.token === undefined,
       `${origin} — identité ou rôle de recette inattendu (${role}).`);
-    return { origin, cookie, id: me.id };
+    return session;
   }
 
   async function revokeSession({ origin, cookie }) {
@@ -193,7 +222,11 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       const anon = await json(await call(origin, anonymousPath, 401));
       must(anon?.error === "Connexion requise", `${origin} — l’API anonyme ne confirme pas l’absence de session.`);
       const current = {};
-      for (const role of roles) current[role] = await signIn(origin, role);
+      for (const role of roles) {
+        current[role] = existingSessions
+          ? await readIdentity(origin, role, accounts[role].cookies[origin])
+          : await signIn(origin, role);
+      }
       const { CLIENT: client, MERCHANT: merchant, ADMIN: admin } = current;
       must(new Set(roles.map(role => current[role].id)).size === roles.length,
         `${origin} — comptes de recette non distincts.`);
@@ -318,8 +351,10 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const scope = readLiveQaScope(process.argv.slice(2));
-    await verifyAuthenticatedRouting(process.env, fetch, console.log, scope);
+    const args = process.argv.slice(2);
+    const scope = readLiveQaScope(args);
+    await verifyAuthenticatedRouting(process.env, fetch, console.log, scope,
+      { existingSessions: args[2] === existingSessionsFlag });
   } catch (error) {
     console.error(`ÉCHEC — ${error.message}`);
     process.exitCode = 1;

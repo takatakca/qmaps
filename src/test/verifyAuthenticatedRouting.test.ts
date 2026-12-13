@@ -195,6 +195,46 @@ describe("QMAPS authenticated release verification", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("reads existing QA sessions without creating or revoking any session (failed read: %s)", async failRead => {
+    const { request, opened, closed, reads, contextChecks } = clientRequests(failRead);
+    const env = { ...clientFixture() };
+    for (const [index, role] of ["CLIENT", "OBSERVER"].entries()) {
+      const handle = index === 0 ? "qa-client" : "qa-observer";
+      const sessions = Object.fromEntries(clientOrigins.map((origin, originIndex) => {
+        const cookie = "__Host-qmaps_session=" + String(index * clientOrigins.length + originIndex + 1).padStart(43, "q");
+        opened.set(cookie, { origin, handle });
+        return [origin, cookie];
+      }));
+      delete env[`QMAPS_QA_${role}_PASSWORD`];
+      env[`QMAPS_QA_${role}_SESSIONS`] = JSON.stringify(sessions);
+    }
+    expect(readLiveQaScope(["--live-qa", "--client-only", "--existing-sessions"])).toBe("client");
+    const run = verifyAuthenticatedRouting(env, request, vi.fn(), "client", { existingSessions: true });
+    if (failRead) await expect(run).rejects.toThrow("HTTP 503");
+    else {
+      await run;
+      expect(reads).toHaveLength(18);
+      expect(contextChecks).toHaveLength(12);
+    }
+    expect(opened.size).toBe(6);
+    expect(closed).toHaveLength(0);
+    expect(request.mock.calls.length).toBeGreaterThan(0);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("rejects missing or repeated existing-session cookies before any request", async () => {
+    const request = vi.fn();
+    const cookie = "__Host-qmaps_session=" + "a".repeat(43);
+    const env = { ...clientFixture(), QMAPS_QA_CLIENT_SESSIONS: JSON.stringify(
+      Object.fromEntries(clientOrigins.map(origin => [origin, cookie])),
+    ) };
+    await expect(verifyAuthenticatedRouting(env, request, vi.fn(), "client", { existingSessions: true }))
+      .rejects.toThrow("QMAPS_QA_OBSERVER_SESSIONS");
+    await expect(verifyAuthenticatedRouting({ ...env, QMAPS_QA_OBSERVER_SESSIONS: env.QMAPS_QA_CLIENT_SESSIONS },
+      request, vi.fn(), "client", { existingSessions: true })).rejects.toThrow("distinctes");
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("requires independent client, observer, merchant and admin identities", () => {
     expect(() => readQaFixture({ ...fixture(), QMAPS_QA_OBSERVER_HANDLE: "qa-client" }))
       .toThrow("Quatre comptes de test distincts");
