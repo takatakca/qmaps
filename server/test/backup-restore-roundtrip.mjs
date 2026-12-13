@@ -55,6 +55,15 @@ function complete(result) {
 
 const original = evidence("qmaps");
 assert.ok(complete(original), "Les données synthétiques attendues doivent exister avant la comparaison.");
+const backupReport = execute("sh", ["/opt/qmaps/server/db/verify-backup.sh", archive]);
+assert.match(backupReport, /^archive_sha256 [a-f0-9]{64}$/m, "Le vérificateur doit publier le SHA-256 de l'archive.");
+assert.match(backupReport, /^archive_bytes [1-9][0-9]*$/m, "Le vérificateur doit publier la taille de l'archive.");
+assert.match(backupReport, /^archive_toc_entries [1-9][0-9]*$/m, "Le vérificateur doit inspecter un TOC PostgreSQL non vide.");
+const sourceCounts = JSON.parse(backupReport.match(/^source_counts_before (.+)$/m)?.[1] ?? "null");
+const restoredCounts = JSON.parse(backupReport.match(/^restored_counts (.+)$/m)?.[1] ?? "null");
+const sourceCountsAfter = JSON.parse(backupReport.match(/^source_counts_after (.+)$/m)?.[1] ?? "null");
+assert.deepEqual(restoredCounts, sourceCounts, "Les décomptes source et restaurés doivent être identiques.");
+assert.deepEqual(sourceCountsAfter, sourceCounts, "La source doit rester stable pendant la vérification.");
 const restored = restore(archive, "qmaps_ci_restore_" + suffix);
 assert.ok(complete(restored), "La base restaurée doit contenir les données et conserver les droits attendus.");
 assert.ok(Object.keys(original).every(key => restored[key] === original[key]),
@@ -65,7 +74,14 @@ try {
   // It must still restore successfully, but fail the semantic completion gate.
   execute("pg_dump", [...postgres, "--dbname=qmaps", "--format=custom",
     "--exclude-table-data=public.business_content", "--file=" + partial]);
-  execute("sh", ["/opt/qmaps/server/db/verify-backup.sh", partial]);
+  let partialRejected = false;
+  try {
+    docker(["exec", dbContainer, "sh", "/opt/qmaps/server/db/verify-backup.sh", partial]);
+  } catch (error) {
+    partialRejected = error.status === 1 &&
+      /^Restored business row counts differ from the source snapshot$/m.test(error.stderr ?? "");
+  }
+  assert.ok(partialRejected, "Le vérificateur doit refuser une archive dont les décomptes métier diffèrent de la source.");
   const incomplete = restore(partial, "qmaps_ci_restore_partial_" + suffix);
   assert.ok(incomplete.publicPosts === 0 && incomplete.postFingerprint === "" && !complete(incomplete),
     "La recette doit détecter une archive SQL valide dont il manque les publications.");
