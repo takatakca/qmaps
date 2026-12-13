@@ -1,6 +1,8 @@
 import { pathToFileURL } from "node:url";
 
-const origins = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"];
+const publicOrigins = ["https://qmaps.ca", "https://www.qmaps.ca"];
+const mirrorOrigin = "https://qmaps.takatak.ca";
+const origins = [...publicOrigins, mirrorOrigin];
 const scopes = {
   full: ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"],
   client: ["CLIENT", "OBSERVER"],
@@ -81,11 +83,12 @@ export function readLiveQaScope(args) {
 
 function readQaCookies(env, key) {
   const name = `${key}_SESSIONS`;
-  const error = `${name} doit fournir un cookie de session QMAPS par domaine.`;
+  const error = `${name} doit fournir un cookie de session QMAPS pour qmaps.ca et www.qmaps.ca, et éventuellement qmaps.takatak.ca.`;
   let cookies;
   try { cookies = JSON.parse(env[name]); }
   catch { throw new Error(error); }
-  must(exactFields(cookies, origins) && origins.every(origin => {
+  const cookieOrigins = isRecord(cookies) && Object.hasOwn(cookies, mirrorOrigin) ? origins : publicOrigins;
+  must(exactFields(cookies, cookieOrigins) && cookieOrigins.every(origin => {
     const cookie = cookies[origin];
     return typeof cookie === "string" && cookie === cookie.trim() &&
       /^__Host-qmaps_session=[A-Za-z0-9_-]{43}$/.test(cookie);
@@ -109,9 +112,15 @@ export function readQaFixture(env, scope = "full", { existingSessions = false } 
   }));
   must(new Set(Object.values(accounts).map(account => account.handle)).size === roles.length,
     roles.length === 4 ? "Quatre comptes de test distincts sont requis." : "Les comptes de test doivent être distincts.");
+  let selectedOrigins = origins;
   if (existingSessions) {
-    const cookies = Object.values(accounts).flatMap(account => Object.values(account.cookies));
+    const cookieSets = Object.values(accounts).map(account => account.cookies);
+    const includesMirror = Object.hasOwn(cookieSets[0], mirrorOrigin);
+    must(cookieSets.every(cookies => Object.hasOwn(cookies, mirrorOrigin) === includesMirror),
+      "Les sessions de recette doivent couvrir les mêmes domaines pour chaque rôle.");
+    const cookies = cookieSets.flatMap(Object.values);
     must(new Set(cookies).size === cookies.length, "Les sessions doivent être distinctes par rôle et par domaine.");
+    if (!includesMirror) selectedOrigins = publicOrigins;
   }
   let placeId;
   if (roles.includes("MERCHANT")) {
@@ -123,12 +132,12 @@ export function readQaFixture(env, scope = "full", { existingSessions = false } 
     must(isUuid(env.QMAPS_QA_APPROVED_CLAIM_ID), "QMAPS_QA_APPROVED_CLAIM_ID doit désigner une revendication déjà approuvée.");
     approvedClaimId = env.QMAPS_QA_APPROVED_CLAIM_ID.toLowerCase();
   }
-  return { accounts, placeId, approvedClaimId };
+  return { accounts, placeId, approvedClaimId, selectedOrigins };
 }
 
 export async function verifyAuthenticatedRouting(env, request = fetch, report = console.log, scope = "full",
   { existingSessions = false } = {}) {
-  const { accounts, placeId, approvedClaimId } = readQaFixture(env, scope, { existingSessions });
+  const { accounts, placeId, approvedClaimId, selectedOrigins } = readQaFixture(env, scope, { existingSessions });
   must(scope !== "full" || request !== fetch, "Le parcours complet exige un transport de recette isolé.");
   const roles = Object.keys(accounts);
   const opened = [];
@@ -218,7 +227,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
   try {
     const anonymousPath = roles.length === 1 ? (roles[0] === "ADMIN" ? "/console" : "/me/places") : preferences;
     const sessions = [];
-    for (const origin of origins) {
+    for (const origin of selectedOrigins) {
       const anon = await json(await call(origin, anonymousPath, 401));
       must(anon?.error === "Connexion requise", `${origin} — l’API anonyme ne confirme pas l’absence de session.`);
       const current = {};

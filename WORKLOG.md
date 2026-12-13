@@ -1,3 +1,7 @@
+2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
+
+2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | 72 tests ciblés et trois rôles relus sur PostgreSQL jetable | relire les sessions déjà autorisées sur qmaps.ca et www.qmaps.ca | confirmer la CI et les lectures quand des sessions sont autorisées en production
+
 2026-12-13 | Codex | codex/qmaps-full-profile-revisions | régression reproduite et corrigée sur PostgreSQL 17.12 jetable | préserver le nom hérité quand une révision complète accompagne une modification de description | confirmer la CI du candidat et le SHA API après livraison autorisée
 
 2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | 70 tests ciblés verts sur sessions synthétiques | vérifier les lectures QA avec des sessions existantes sans déconnexion | confirmer la CI, les versions servies et les lectures lorsque des sessions autorisées sont disponibles

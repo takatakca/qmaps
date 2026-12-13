@@ -181,6 +181,20 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
   await publish(target, 409);
   assert.deepEqual(await exact(target.requestId), receipt(next), "The old publication request does not overwrite the edit");
 
+  sql(`UPDATE public.business_content SET title=' '||repeat('é',100)||' ',body='' WHERE id=:'first';`);
+  const inherited = { title: " " + "é".repeat(100) + " ", body: "" };
+  const correctedTitle = { title: "Titre hérité corrigé", body: "" };
+  const correctedBody = { title: inherited.title, body: "Texte hérité corrigé." };
+  assert.deepEqual(await update(first.requestId, { ...correctedBody, expected: inherited }), receipt(correctedBody, first.requestId));
+  assert.equal((await request(feed)).find(post => post.id === first.requestId)?.title, inherited.title);
+  await update(first.requestId, { ...inherited, expected: correctedBody }, owner, { status: 400 });
+  sql(`UPDATE public.business_content SET body='' WHERE id=:'first';`);
+  assert.deepEqual(await update(first.requestId, { ...correctedTitle, expected: inherited }), receipt(correctedTitle, first.requestId));
+  assert.equal((await request(feed)).find(post => post.id === first.requestId)?.body, "");
+  assert.deepEqual(await update(first.requestId, { title: first.title, body: first.body, expected: correctedTitle }),
+    receipt({ title: first.title, body: first.body }, first.requestId));
+  console.log("QMAPS owner bulletin edit preserves unchanged inherited title and body in exact receipts and the public feed.");
+
   const concurrent = [{ title: "Version A", body: "Texte A" }, { title: "Version B", body: "Texte B" }];
   const response = await Promise.allSettled(concurrent.map((candidate, i) =>
     update(target.requestId, { ...candidate, expected: next }, owner, { browser: i === 0 })));

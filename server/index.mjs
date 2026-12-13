@@ -271,8 +271,10 @@ function ownedPostContentFields(data) {
       Object.keys(expected).length !== 2 || !Object.hasOwn(expected, "title") || !Object.hasOwn(expected, "body") ||
       ![data.title, data.body, expected.title, expected.body].every(expectedText))
     throw new ApiError(400, "Contenu de publication invalide");
-  // New content follows the publishing limits. The revision stays raw.
-  return [field(data, "title", 100), field(data, "body", 2000), expected.title, expected.body];
+  // Preserve unchanged historical content while validating each new value.
+  const title = data.title === expected.title ? expected.title : field(data, "title", 100);
+  const text = data.body === expected.body ? expected.body : field(data, "body", 2000);
+  return [title, text, expected.title, expected.body];
 }
 function ownedOperatingStatusFields(data) {
   const allowed = ["open", "temporarily_closed", "seasonal"];
