@@ -43,7 +43,7 @@ const selectors = { button: "button", link: "a[href]", alert: '[role="alert"]', 
 const matches = (value: string, name: string | RegExp) => typeof name === "string" ? value === name : name.test(value);
 const byRole = (role: keyof typeof selectors, name?: string | RegExp) =>
   [...host.querySelectorAll<HTMLElement>(selectors[role])].find(node => name === undefined ||
-    matches((node instanceof HTMLTextAreaElement ? node.labels?.[0]?.textContent : node.textContent)?.trim() ?? "", name));
+    matches((node instanceof HTMLTextAreaElement ? node.labels?.[0]?.firstChild?.textContent : node.textContent)?.trim() ?? "", name));
 const byText = (text: string | RegExp) =>
   [...host.querySelectorAll<HTMLElement>("p, h1, h2, h3")].find(node => matches(node.textContent?.trim() ?? "", text));
 async function shown(find: () => HTMLElement | undefined) {
@@ -71,6 +71,8 @@ async function open(path: string, extra: (url: string, req: RequestInit) => Resp
   });
   vi.stubGlobal("fetch", fetcher);
   await act(async () => root.render(<App />));
+  // The bookmark redirect starts the lazy workspace import after the first render.
+  await act(async () => { await vi.dynamicImportSettled(); });
   return fetcher;
 }
 
@@ -79,6 +81,13 @@ async function submitReply() {
     const textarea = byRole("textbox", "Votre réponse") as HTMLTextAreaElement;
     textarea.value = reply;
     textarea.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+}
+
+async function typeReply(textarea: HTMLTextAreaElement, draft: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, draft);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 
@@ -95,11 +104,20 @@ afterEach(() => {
 
 describe("merchant portal independent reviews", () => {
   it("routes the old bookmark before Classic auth and sends no catalogue or review request as a guest", async () => {
-    const fetcher = await open("/merchant?tab=reviews&fiche=" + second, (url) => url === api + "me"
-      ? Response.json({ error: "Connexion requise" }, { status: 401 }) : undefined);
-    expect(await findRole("button", "Se connecter")).toBeInTheDocument();
-    expect(window.location.pathname + window.location.search).toBe(merchantReviewsUrl);
-    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([api + "me"]);
+    const errors = vi.spyOn(console, "error");
+    const warnings = vi.spyOn(console, "warn");
+    try {
+      const fetcher = await open("/merchant?tab=reviews&fiche=" + second, (url) => url === api + "me"
+        ? Response.json({ error: "Connexion requise" }, { status: 401 }) : undefined);
+      expect(await findRole("button", "Se connecter")).toBeInTheDocument();
+      expect(window.location.pathname + window.location.search).toBe(merchantReviewsUrl);
+      expect(fetcher.mock.calls.map(([url]) => url)).toEqual([api + "me"]);
+      expect.soft(errors.mock.calls.flat().join(" ")).not.toMatch(/not wrapped in act|overlapping act/);
+      expect(warnings.mock.calls.flat().join(" ")).not.toContain("React Router Future Flag Warning");
+    } finally {
+      errors.mockRestore();
+      warnings.mockRestore();
+    }
   });
 
   it("verifies the independent account and explicitly selects the correct business", async () => {
@@ -171,6 +189,55 @@ describe("merchant portal independent reviews", () => {
       url === scoped(base + "/owner-reviews") + "&review=" + review && req.method === "GET")).toBe(true);
   });
 
+  it.each(["  Réponse inachevée  ", ""])("restores an unsent reply across pages, including an empty edit (%j)", async draft => {
+    const list = scoped("places/" + first + "/owner-reviews");
+    let published = "Réponse précédente";
+    const fetcher = await open(route(first), url => {
+      if (url === list) return Response.json({ items: [{ ...row, owner_reply: published }], nextAfter: "older" });
+      if (url === list + "&after=older") return page([{ ...row, id: second, body: "Avis ancien" }]);
+    });
+    await typeReply(await findRole("textbox", "Votre réponse") as HTMLTextAreaElement, draft);
+    await click(await findRole("button", "Avis plus anciens"));
+    await findText("Avis ancien");
+    expect(byRole("textbox", "Votre réponse")).toHaveValue("");
+    await click(await findRole("button", "Avis plus récents"));
+    await findText("Réponse du commerce · " + published);
+    expect(byRole("textbox", "Votre réponse")).toHaveValue(draft);
+    await click(await findRole("button", "Avis plus anciens"));
+    await findText("Avis ancien");
+    published = "Réponse actualisée ailleurs";
+    await click(await findRole("button", "Avis plus récents"));
+    await findText("Réponse du commerce · " + published);
+    expect(byRole("textbox", "Votre réponse")).toHaveValue(published);
+    expect(fetcher.mock.calls.every(([, req]) => req.method === "GET")).toBe(true);
+  });
+
+  it("discards unsent replies when leaving the selected business", async () => {
+    const fetcher = await open(route(first));
+    await typeReply(await findRole("textbox") as HTMLTextAreaElement, "Ne pas transférer");
+    await click(await findRole("link", "Choisir un autre commerce"));
+    await click(await findRole("link", /Boulangerie de recette/));
+    expect(await findRole("textbox")).toHaveValue("");
+    expect(fetcher.mock.calls.every(([, req]) => req.method === "GET")).toBe(true);
+  });
+
+  it("keeps the older page reachable without announcing an empty catalogue after the last visible review disappears", async () => {
+    const list = scoped("places/" + first + "/owner-reviews");
+    const fetcher = await open(route(first), (url, req) => {
+      if (url === list) return Response.json({ items: [row], nextAfter: "older" });
+      if (url === list + "&after=older") return page([{ ...row, id: second, body: "Avis ancien" }]);
+      if (req.method === "PUT") return Response.json({ error: "Avis introuvable" }, { status: 404 });
+    });
+    await findRole("button", "Publier la réponse");
+    await submitReply();
+    await findText("Avis introuvable");
+    expect(byText("Aucun avis publié.")).toBeUndefined();
+    expect(byText("Aucun avis sur cette page.")).toBeInTheDocument();
+    await click(await findRole("button", "Avis plus anciens"));
+    await findText("Avis ancien");
+    expect(fetcher.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+  });
+
   it.each([503, 404])("unlocks other reviews if the selected review disappears during a reply (%i)", async status => {
     const list = scoped("places/" + first + "/owner-reviews");
     const older = list + "&after=older";
@@ -185,7 +252,7 @@ describe("merchant portal independent reviews", () => {
     await click(await findRole("button", "Avis plus anciens"));
     await findText("Avis retiré");
     const draft = host.querySelectorAll<HTMLTextAreaElement>("textarea[name=reply]")[1];
-    draft.value = "Réponse en cours";
+    await typeReply(draft, "Réponse en cours");
     await submitReply();
     await findText(status === 404 ? "Avis introuvable" : "La modification de l’avis n’a pas été confirmée.");
     expect(byText("Avis retiré")).toBeUndefined();
@@ -196,6 +263,9 @@ describe("merchant portal independent reviews", () => {
     expect(byRole("button", "Publier la réponse")).toBeEnabled();
     await click(byRole("button", "Avis plus récents")!);
     await findText("Avis récent");
+    await click(await findRole("button", "Avis plus anciens"));
+    await findText("Autre avis");
+    expect(host.querySelectorAll<HTMLTextAreaElement>("textarea[name=reply]")[1]).toHaveValue("Réponse en cours");
     expect(fetcher.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
     expect(fetcher.mock.calls.filter(([url]) => url === exact)).toHaveLength(status === 503 ? 1 : 0);
   });

@@ -1,3 +1,9 @@
+2026-12-12 | Taktak | codex/qmaps-347-reverification → PR #434 | PR #434 | préserver les brouillons entre pages, corriger le message de page vide et les avertissements React après la nº 444 | vérifier la CI et attendre la preuve de livraison de l’API au ticket nº 17
+
+2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
+
+2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | 72 tests ciblés et trois rôles relus sur PostgreSQL jetable | relire les sessions déjà autorisées sur qmaps.ca et www.qmaps.ca | confirmer la CI et les lectures quand des sessions sont autorisées en production
+
 2026-12-12 | Taktak | codex/qmaps-347-reverification → PR #434 | PR #434 | conserver les deux historiques et les contrôles des avis sur main 8f408b14 après les nº 441 et 443 | confirmer la CI du brouillon puis attendre la preuve de livraison API du ticket nº 17
 
 2026-12-13 | Codex | codex/qmaps-full-profile-revisions | régression reproduite et corrigée sur PostgreSQL 17.12 jetable | préserver le nom hérité quand une révision complète accompagne une modification de description | confirmer la CI du candidat et le SHA API après livraison autorisée

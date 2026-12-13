@@ -80,7 +80,7 @@ function LocationWitness() {
 
 async function open(path: string, watchLocation = false) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }} initialEntries={[path]}>
       {watchLocation && <LocationWitness />}
       <OwnedWorkspace />
     </MemoryRouter>
