@@ -144,11 +144,35 @@ export async function verifyOwnedStorefrontAction({ localApi, owner, observer, f
   assert.deepEqual(await put(payload({ id: legacy.id, ...published }, draft)), envelope({ id: legacy.id, ...draft }));
   assert.deepEqual(await read(), envelope({ id: legacy.id, ...draft }));
   assert.equal(await publicAction(), null);
+  // A visibility-only change must keep Classic text byte-exact, even when
+  // a legacy destination would be rejected on creation or republication.
+  sql(`UPDATE public.business_content
+    SET title='  Commander  ',body='  Description héritée  ',link_url='https://example.invalid',is_published=true
+    WHERE business_id=:'place' AND kind='action';`);
+  const legacyVisible = { id: legacy.id, title: "  Commander  ", body: "  Description héritée  ",
+    linkUrl: "https://example.invalid", published: true };
+  const hidden = { title: legacyVisible.title, body: legacyVisible.body,
+    linkUrl: legacyVisible.linkUrl, published: false };
+  assert.deepEqual(await put(payload(legacyVisible, hidden)), envelope({ id: legacy.id, ...hidden }));
+  assert.deepEqual(await read(), envelope({ id: legacy.id, ...hidden }));
+  assert.equal(await publicAction(), null);
+
+  sql(`UPDATE public.business_content SET link_url='https://example.invalid:abc/legacy',is_published=true
+    WHERE business_id=:'place' AND kind='action';`);
+  const unsupported = { ...legacyVisible, linkUrl: "https://example.invalid:abc/legacy" };
+  const unsupportedHidden = { ...hidden, linkUrl: unsupported.linkUrl };
+  await put(payload(unsupported, { ...unsupportedHidden, body: "Autre description" }), owner, { status: 400 });
+  assert.deepEqual(await put(payload(unsupported, unsupportedHidden)), envelope({ id: legacy.id, ...unsupportedHidden }));
+  await put(payload({ id: legacy.id, ...unsupportedHidden }, { ...unsupportedHidden, published: true }), owner, { status: 400 });
+  assert.deepEqual(await read(), envelope({ id: legacy.id, ...unsupportedHidden }));
+  assert.equal(await publicAction(), null);
+  console.log("QMAPS unpublishes an inherited storefront action without altering its exact fields.");
+
   await send("me/publication-terms", { member: owner, method: "PUT", data: { version: terms.version } });
   sql("UPDATE public.businesses SET owner_user_id=:'observer' WHERE id=:'place';");
   await read(owner, { status: 404 });
   await put(payload({ id: legacy.id, ...draft }), owner, { status: 404 });
-  assert.deepEqual(await read(observer), envelope({ id: legacy.id, ...draft }, observer));
+  assert.deepEqual(await read(observer), envelope({ id: legacy.id, ...unsupportedHidden }, observer));
   assert.equal(untouched(), originalPost);
   sql(`DO $grants$
        DECLARE signature text;

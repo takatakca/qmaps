@@ -1,3 +1,5 @@
+2026-12-13 | Codex | codex/qmaps-storefront-hidden-receipt | défaut reproduit, PostgreSQL 17.12 isolé et 9 tests Web verts | masquer un bouton d’action hérité sans réécrire son contenu | confirmer la CI en brouillon et la publication précédente
+
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
