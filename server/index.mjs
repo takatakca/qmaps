@@ -152,15 +152,14 @@ const claimWithdrawalReady = `(${claimWithdrawalContextReady}) AND (${claimWithd
   AND has_function_privilege('authenticated',
     to_regprocedure('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)'),'EXECUTE') IS TRUE`;
 const listingReportReceiptRoute = new RegExp("^/v1/console/listing-reports/(" + uuid + ")/receipt$", "i");
-const listingReportReceiptReady = `
+const listingReportReceiptStoreReady = `
   EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname='qmaps_private' AND c.relname='listing_report_receipts' AND c.relkind='r') AND NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_moderate_listing(uuid,text)'),
-      ('public.qmaps_read_listing_report_receipt(uuid)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+    WHERE n.nspname='qmaps_private' AND c.relname='listing_report_receipts' AND c.relkind='r')`;
+const listingReportReceiptReaderReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_listing_report_receipt(uuid)'),'EXECUTE') IS TRUE`;
+const listingReportReceiptReady = `(${listingReportReceiptStoreReady}) AND (${listingReportReceiptReaderReady})`;
+const listingReportModerationReady = `(${listingReportReceiptReady})
+  AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_moderate_listing(uuid,text)'),'EXECUTE') IS TRUE`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
@@ -467,7 +466,7 @@ async function route(req, res) {
         AND (${ownerPostEditReady})
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
-        AND (${listingReportReceiptReady})
+        AND (${listingReportModerationReady})
         AND (${ownReviewHistoryReady})
         AND (${messagingReady})
         AND (${claimWithdrawalReady})
@@ -1132,12 +1131,14 @@ async function route(req, res) {
         return reply(res, 200, entries.rows);
       }
       if (listingReport[1] && method === "POST") {
-        const result = await scoped(id, (db) =>
-          db.query("SELECT public.qmaps_moderate_listing($1,$2) AS changed", [
-            listingReport[1],
-            listingReport[2],
-          ]),
-        );
+        const result = await scoped(id, async (db) => {
+          // Upgraded moderation writes a durable receipt. Only accept a new
+          // decision if that receipt can be read back on the upgraded schema.
+          const { rows: [{ receiptUnavailable }] } = await db.query(`SELECT
+            (${listingReportReceiptStoreReady}) AND NOT (${listingReportReceiptReaderReady}) AS "receiptUnavailable"`);
+          if (receiptUnavailable) throw new ApiError(503, "Confirmation de modération indisponible");
+          return db.query("SELECT public.qmaps_moderate_listing($1,$2) AS changed", listingReport.slice(1));
+        });
         if (!result.rows[0].changed)
           throw new ApiError(409, "Signalement déjà traité");
         return reply(res, 204);
