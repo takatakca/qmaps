@@ -1,3 +1,5 @@
+2026-12-13 | Codex | codex/qmaps-full-profile-revisions | régression reproduite et corrigée sur PostgreSQL 17.12 jetable | préserver le nom hérité quand une révision complète accompagne une modification de description | confirmer la CI du candidat et le SHA API après livraison autorisée
+
 2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | 70 tests ciblés verts sur sessions synthétiques | vérifier les lectures QA avec des sessions existantes sans déconnexion | confirmer la CI, les versions servies et les lectures lorsque des sessions autorisées sont disponibles
 
 2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | perte du repère reproduite puis corrigée sur PostgreSQL jetable | préserver le repère d’une fiche après correction d’espaces insécables dans la rue, la ville, la province ou le code postal | confirmer la CI et le SHA de l’API après livraison autorisée
