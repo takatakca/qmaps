@@ -21,9 +21,9 @@ esac
 test "${#archive_sha256}" -eq 64 || { echo 'Invalid SHA-256 digest length' >&2; exit 1; }
 archive_bytes=$(wc -c < "$archive" | tr -d '[:space:]')
 toc=$(pg_restore --list "$archive")
-archive_toc_entries=$(printf '%s\\n' "$toc" | awk '/^[0-9]+;[[:space:]]/ { n++ } END { print n+0 }')
+archive_toc_entries=$(printf '%s\n' "$toc" | awk '/^[0-9]+;[[:space:]]/ { n++ } END { print n+0 }')
 test "$archive_toc_entries" -gt 0 || { echo 'Archive TOC is empty or invalid' >&2; exit 1; }
-printf 'archive_sha256 %s\\narchive_bytes %s\\narchive_toc_entries %s\\n' \
+printf 'archive_sha256 %s\narchive_bytes %s\narchive_toc_entries %s\n' \
   "$archive_sha256" "$archive_bytes" "$archive_toc_entries"
 
 # Compare business-level row counts before and after restore. Requiring the
@@ -66,10 +66,10 @@ if [ "$source_counts_before" != "$source_counts_after" ]; then
 fi
 if [ "$restored_counts" != "$source_counts_before" ]; then
   echo 'Restored business row counts differ from the source snapshot' >&2
-  printf 'source_counts %s\\nrestored_counts %s\\n' "$source_counts_before" "$restored_counts" >&2
+  printf 'source_counts %s\nrestored_counts %s\n' "$source_counts_before" "$restored_counts" >&2
   exit 1
 fi
-printf 'source_counts_before %s\\nrestored_counts %s\\nsource_counts_after %s\\n' \
+printf 'source_counts_before %s\nrestored_counts %s\nsource_counts_after %s\n' \
   "$source_counts_before" "$restored_counts" "$source_counts_after"
 
 # Compare exact migration receipts, retaining microseconds and timezone independence.
@@ -81,14 +81,14 @@ if [ "$restored_receipts" != "$source_receipts" ]; then
   echo 'Registry mismatch between source database and restored archive' >&2
   exit 1
 fi
-printf 'registry_rows %s\\n' "$(printf '%s' "$restored_receipts" | awk 'END { print NR }')"
+printf 'registry_rows %s\n' "$(printf '%s' "$restored_receipts" | awk 'END { print NR }')"
 registry='SELECT filename FROM qmaps_private.schema_migrations ORDER BY filename COLLATE "C"'
 restored_registry=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$registry")
 # Informational only: shipped files may legitimately be ahead of the registry.
-shipped=$(find /opt/qmaps/server/db/upgrades -maxdepth 1 -name '[0-9][0-9][0-9]-*.sql' -exec basename {} \\; | LC_ALL=C sort)
+shipped=$(find /opt/qmaps/server/db/upgrades -maxdepth 1 -name '[0-9][0-9][0-9]-*.sql' -exec basename {} \; | LC_ALL=C sort)
 if [ "$restored_registry" != "$shipped" ]; then
   echo 'registry_pending_or_unknown:'
-  printf 'shipped:\\n%s\\nrestored:\\n%s\\n' "$shipped" "$restored_registry"
+  printf 'shipped:\n%s\nrestored:\n%s\n' "$shipped" "$restored_registry"
 else
   echo 'registry_matches_shipped_upgrades true'
 fi
