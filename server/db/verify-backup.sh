@@ -88,9 +88,7 @@ restored_registry=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$registry")
 shipped=$(find /opt/qmaps/server/db/upgrades -maxdepth 1 -name '[0-9][0-9][0-9]-*.sql' -exec basename {} \\; | LC_ALL=C sort)
 if [ "$restored_registry" != "$shipped" ]; then
   echo 'registry_pending_or_unknown:'
-  diff -u <(printf '%s\\n' "$shipped") <(printf '%s\\n' "$restored_registry") 2>/dev/null || {
-    printf 'shipped:\\n%s\\nrestored:\\n%s\\n' "$shipped" "$restored_registry"
-  }
+  printf 'shipped:\\n%s\\nrestored:\\n%s\\n' "$shipped" "$restored_registry"
 else
   echo 'registry_matches_shipped_upgrades true'
 fi
