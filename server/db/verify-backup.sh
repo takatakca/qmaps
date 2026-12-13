@@ -1,7 +1,47 @@
 #!/bin/sh
 set -eu
 export PGHOST=/var/run/postgresql PGUSER=postgres
-archive=${1:?Provide the path returned by backup.sh}
+archive=${1:?Provide a custom-format PostgreSQL archive}
+test -f "$archive" || { echo 'Backup archive is not a regular file' >&2; exit 1; }
+test -s "$archive" || { echo 'Backup archive is empty' >&2; exit 1; }
+
+# Inspect the archive before creating a restore database. Keep the full TOC in
+# memory only: this verifier must not rotate, overwrite, truncate or remove files.
+if command -v sha256sum >/dev/null 2>&1; then
+  archive_sha256=$(sha256sum "$archive" | awk '{print $1}')
+elif command -v shasum >/dev/null 2>&1; then
+  archive_sha256=$(shasum -a 256 "$archive" | awk '{print $1}')
+else
+  echo 'SHA-256 utility unavailable (sha256sum or shasum required)' >&2
+  exit 2
+fi
+case "$archive_sha256" in
+  *[!0-9a-f]*|'') echo 'Could not calculate a valid SHA-256 digest' >&2; exit 1 ;;
+esac
+test "${#archive_sha256}" -eq 64 || { echo 'Invalid SHA-256 digest length' >&2; exit 1; }
+archive_bytes=$(wc -c < "$archive" | tr -d '[:space:]')
+toc=$(pg_restore --list "$archive")
+archive_toc_entries=$(printf '%s\\n' "$toc" | awk '/^[0-9]+;[[:space:]]/ { n++ } END { print n+0 }')
+test "$archive_toc_entries" -gt 0 || { echo 'Archive TOC is empty or invalid' >&2; exit 1; }
+printf 'archive_sha256 %s\\narchive_bytes %s\\narchive_toc_entries %s\\n' \
+  "$archive_sha256" "$archive_bytes" "$archive_toc_entries"
+
+# Compare business-level row counts before and after restore. Requiring the
+# source counts to remain stable across the restore detects a moving source
+# snapshot and fails closed; rerun against a fresh archive during a quiet window.
+counts_sql="SELECT jsonb_build_object(
+  'active_businesses',(SELECT count(*) FROM public.businesses WHERE is_active),
+  'reviews',(SELECT count(*) FROM public.reviews),
+  'profiles',(SELECT count(*) FROM public.profiles),
+  'business_content',(SELECT count(*) FROM public.business_content),
+  'private_accounts',(SELECT count(*) FROM qmaps_private.accounts),
+  'migration_receipts',(SELECT count(*) FROM qmaps_private.schema_migrations)
+)"
+count_snapshot() {
+  psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$1" -c "$counts_sql"
+}
+source_counts_before=$(count_snapshot qmaps)
+
 target=qmaps_restore_check_$$
 createdb --template=template0 "$target"
 trap 'dropdb --if-exists "$target"' EXIT
@@ -18,8 +58,21 @@ BEGIN
 END
 $check$;
 SQL
-# Compare the exact receipts. PostgreSQL returns epoch seconds as a numeric,
-# preserving microseconds without depending on the session time zone or DateStyle.
+restored_counts=$(count_snapshot "$target")
+source_counts_after=$(count_snapshot qmaps)
+if [ "$source_counts_before" != "$source_counts_after" ]; then
+  echo 'Source row counts changed during verification; create a fresh archive and retry in a stable window' >&2
+  exit 1
+fi
+if [ "$restored_counts" != "$source_counts_before" ]; then
+  echo 'Restored business row counts differ from the source snapshot' >&2
+  printf 'source_counts %s\\nrestored_counts %s\\n' "$source_counts_before" "$restored_counts" >&2
+  exit 1
+fi
+printf 'source_counts_before %s\\nrestored_counts %s\\nsource_counts_after %s\\n' \
+  "$source_counts_before" "$restored_counts" "$source_counts_after"
+
+# Compare exact migration receipts, retaining microseconds and timezone independence.
 receipts='SELECT jsonb_build_array(filename, extract(epoch FROM applied_at))
   FROM qmaps_private.schema_migrations ORDER BY filename COLLATE "C"'
 restored_receipts=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$receipts")
@@ -28,19 +81,16 @@ if [ "$restored_receipts" != "$source_receipts" ]; then
   echo 'Registry mismatch between source database and restored archive' >&2
   exit 1
 fi
-printf 'registry_rows %s\n' "$(printf '%s' "$restored_receipts" | awk 'END { print NR }')"
+printf 'registry_rows %s\\n' "$(printf '%s' "$restored_receipts" | awk 'END { print NR }')"
 registry='SELECT filename FROM qmaps_private.schema_migrations ORDER BY filename COLLATE "C"'
 restored_registry=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$registry")
-# Informational only: the shipped upgrade files of this image, compared with
-# what the registry has applied. A pending upgrade is reported, not fatal —
-# applying it is apply-upgrades.sh's job, audited by the operator runbook.
-shipped=$(find /opt/qmaps/server/db/upgrades -maxdepth 1 -name '[0-9][0-9][0-9]-*.sql' -exec basename {} \; | LC_ALL=C sort)
+# Informational only: shipped files may legitimately be ahead of the registry.
+shipped=$(find /opt/qmaps/server/db/upgrades -maxdepth 1 -name '[0-9][0-9][0-9]-*.sql' -exec basename {} \\; | LC_ALL=C sort)
 if [ "$restored_registry" != "$shipped" ]; then
   echo 'registry_pending_or_unknown:'
-  printf '%s\n' "$shipped" > /tmp/qmaps-shipped-$$
-  printf '%s\n' "$restored_registry" > /tmp/qmaps-applied-$$
-  diff -u /tmp/qmaps-shipped-$$ /tmp/qmaps-applied-$$ || true
-  rm -f /tmp/qmaps-shipped-$$ /tmp/qmaps-applied-$$
+  diff -u <(printf '%s\\n' "$shipped") <(printf '%s\\n' "$restored_registry") 2>/dev/null || {
+    printf 'shipped:\\n%s\\nrestored:\\n%s\\n' "$shipped" "$restored_registry"
+  }
 else
   echo 'registry_matches_shipped_upgrades true'
 fi
