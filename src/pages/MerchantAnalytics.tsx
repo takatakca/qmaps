@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Eye, Phone, Globe, MapPin, MessageSquare, Bookmark, Image as ImageIcon, Briefcase, Send, CheckCircle2, Circle, ChevronRight, Sparkles, type LucideIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/merchantSelection";
+import { chooseMerchantBusiness, getSavedMerchantBusinessId, merchantBusinessPath, requestedMerchantBusinessId } from "@/lib/merchantSelection";
 import { useMerchantAnalytics } from "@/hooks/useMerchantAnalytics";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -37,9 +37,8 @@ type ChecklistItem = {
 const MerchantAnalytics = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const requestedListings = searchParams.getAll("fiche");
-  const hasExactListing = requestedListings.length > 0;
-  const exactListingId = requestedListings.length === 1 && requestedListings[0] ? requestedListings[0] : null;
+  const exactListingId = requestedMerchantBusinessId(searchParams);
+  const hasExactListing = exactListingId !== undefined;
   const { user, loading: authLoading } = useAuth();
   const accountId = authLoading ? null : user?.id ?? null;
   const [days, setDays] = useState<7 | 30>(7);
@@ -141,7 +140,7 @@ const MerchantAnalytics = () => {
           {checklist.map((item) => (
             <li key={item.key}>
               <button
-                onClick={() => navigate(item.to)}
+                onClick={() => { if (business) navigate(merchantBusinessPath(item.to, business.id)); }}
                 className="w-full flex items-start gap-3 p-2 -mx-2 rounded-lg hover:bg-muted/60 transition-colors text-left"
               >
                 {item.done ? (

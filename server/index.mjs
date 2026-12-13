@@ -25,7 +25,10 @@ import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./own
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
-import { editableLegacyAmenities, parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
+import {
+  editableLegacyAmenities, parseAmenityRevision, parseAttributes, rawAmenityProjection,
+  sanitizeAttributes, toLegacyAmenities,
+} from "./attributes.mjs";
 import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
 import { canonicalSpecialHours, specialHoursBodyLimit } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
@@ -72,6 +75,13 @@ const ownConversationReadRoute = new RegExp('^/v1/me/conversations/(' + uuid + '
 const ownNotificationReadRoute = new RegExp('^/v1/me/notifications/(' + uuid + ')/read$', 'i');
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
+const ownerPostWithdrawalReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_withdraw_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const ownerPostEditReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post_content(uuid,uuid)'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),'EXECUTE') IS TRUE`;
 const ownerMenuRoute = /^\/v1\/places\/([^/]+)\/owner-menu(?:\/([^/]+))?$/i;
 const ownerMenuReady = `
   NOT EXISTS (
@@ -128,36 +138,31 @@ const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject|reject-with-reason))?)?$",
   "i",
 );
-const claimRejectionReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_reject_place_claim_with_code(uuid,text)'),
-      ('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),
-      ('public.qmaps_admin_claim_rejection_code(uuid)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+const applicantClaimRejectionCodeReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const adminClaimRejectionCodeReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_admin_claim_rejection_code(uuid)'),'EXECUTE') IS TRUE`;
+const claimRejectionReady = `(${applicantClaimRejectionCodeReady}) AND (${adminClaimRejectionCodeReady})
+  AND has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_reject_place_claim_with_code(uuid,text)'),'EXECUTE') IS TRUE`;
 const claimDecisionHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_recent_place_claim_decisions()'),'EXECUTE') IS TRUE`;
-const claimWithdrawalReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),
-      ('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),
-      ('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+const claimWithdrawalContextReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const claimWithdrawalReceiptReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const claimWithdrawalReady = `(${claimWithdrawalContextReady}) AND (${claimWithdrawalReceiptReady})
+  AND has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)'),'EXECUTE') IS TRUE`;
 const listingReportReceiptRoute = new RegExp("^/v1/console/listing-reports/(" + uuid + ")/receipt$", "i");
-const listingReportReceiptReady = `
+const listingReportReceiptStoreReady = `
   EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname='qmaps_private' AND c.relname='listing_report_receipts' AND c.relkind='r') AND NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_moderate_listing(uuid,text)'),
-      ('public.qmaps_read_listing_report_receipt(uuid)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+    WHERE n.nspname='qmaps_private' AND c.relname='listing_report_receipts' AND c.relkind='r')`;
+const listingReportReceiptReaderReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_listing_report_receipt(uuid)'),'EXECUTE') IS TRUE`;
+const listingReportReceiptReady = `(${listingReportReceiptStoreReady}) AND (${listingReportReceiptReaderReady})`;
+const listingReportModerationReady = `(${listingReportReceiptReady})
+  AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_moderate_listing(uuid,text)'),'EXECUTE') IS TRUE`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
@@ -329,15 +334,11 @@ function scoped(id, fn, options) {
   }, options);
 }
 
-async function claimWithdrawalAvailable(db) {
-  const { rows: [{ available }] } = await db.query(`SELECT (${claimWithdrawalReady}) AS available`);
-  return available === true;
-}
-async function rejectedClaimReplayCapabilities(db) {
+async function applicantClaimCapabilities(db) {
   const { rows: [capabilities] } = await db.query(
-    `SELECT has_function_privilege('authenticated',
-        to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE AS "includeRejectionCode",
-      (${claimWithdrawalReady}) AS "includeWithdrawal"`,
+    `SELECT (${applicantClaimRejectionCodeReady}) AS "includeRejectionCode",
+      (${claimWithdrawalContextReady}) AS "includeWithdrawal",
+      (${claimWithdrawalReady}) AS "canWithdraw"`,
   );
   return capabilities;
 }
@@ -478,9 +479,11 @@ async function route(req, res) {
         AND (${ownerTransferReady})
         AND (${ownerTransferInitiationReady})
         AND (${ownerReviewsReady})
+        AND (${ownerPostWithdrawalReady})
+        AND (${ownerPostEditReady})
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
-        AND (${listingReportReceiptReady})
+        AND (${listingReportModerationReady})
         AND (${ownReviewHistoryReady})
         AND (${messagingReady})
         AND (${claimWithdrawalReady})
@@ -504,10 +507,6 @@ async function route(req, res) {
             ('public.qmaps_submit_place_claim(uuid,text,text,text)'),
             ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
             ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
-            ('public.qmaps_read_owned_post(uuid,uuid)'),
-            ('public.qmaps_withdraw_owned_post(uuid,uuid)'),
-            ('public.qmaps_read_owned_post_content(uuid,uuid)'),
-            ('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
             ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
@@ -878,8 +877,10 @@ async function route(req, res) {
     const viewer = requireUser(id);
     const after = ownClaimHistoryCursor(url.searchParams);
     checkExpectedAccount(url.searchParams, viewer);
-    return reply(res, 200, await scoped(viewer, async db =>
-      ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && await claimWithdrawalAvailable(db)), { readOnly: true }));
+    return reply(res, 200, await scoped(viewer, async db => {
+      const { rows: [capability] } = await db.query(`SELECT (${claimWithdrawalContextReady}) AS available`);
+      return ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && capability.available);
+    }, { readOnly: true }));
   }
   if (placeClaimWithdrawal && ["GET", "POST"].includes(method)) {
     const viewer = requireUser(id);
@@ -889,7 +890,9 @@ async function route(req, res) {
     const subject = { account: viewer, placeId: place.toLowerCase(), claimId: claim.toLowerCase() };
     const write = method === "POST";
     return reply(res, 200, await scoped(viewer, async db => {
-      if (!await claimWithdrawalAvailable(db)) throw new ApiError(404, "Retrait des demandes indisponible");
+      const readiness = write ? claimWithdrawalReady : claimWithdrawalReceiptReady;
+      const { rows: [capability] } = await db.query(`SELECT (${readiness}) AS available`);
+      if (!capability.available) throw new ApiError(404, "Retrait des demandes indisponible");
       if (write) {
         const data = await body(req, 1024);
         if (Object.keys(data).length !== 1 || data.confirmed !== true)
@@ -906,7 +909,7 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const requestId = claimReceiptRequestId(url.searchParams);
     return reply(res, 200, await scoped(viewer, async db =>
-      readClaimSubmission(db, claimSubmission[1], requestId, await claimWithdrawalAvailable(db)), { readOnly: true }));
+      readClaimSubmission(db, claimSubmission[1], requestId, await applicantClaimCapabilities(db)), { readOnly: true }));
   }
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
@@ -915,13 +918,13 @@ async function route(req, res) {
     const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
       return reply(res, 200, await scoped(id, async db =>
-        readClaim(db, placeId, bound, bound && await claimWithdrawalAvailable(db)), { readOnly: true }));
+        readClaim(db, placeId, bound ? await applicantClaimCapabilities(db) : undefined), { readOnly: true }));
     }
     const input = await body(req, undefined, { strictUtf8: true });
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {
-      rejectedReplayCapabilities: bound ? () => rejectedClaimReplayCapabilities(db) : undefined,
+      rejectedReplayCapabilities: bound ? () => applicantClaimCapabilities(db) : undefined,
     })));
   }
   if (claimDecisionHistory && method === "GET") {
@@ -942,8 +945,14 @@ async function route(req, res) {
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
-    if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1]
-      ? db => readClaimDecision(db, consoleClaim[1], hasExactAccount(url.searchParams, id)) : claimQueue, { readOnly: true }));
+    if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1] ? async db => {
+      let includeRejectionCode = false;
+      if (hasExactAccount(url.searchParams, id)) {
+        const { rows: [capability] } = await db.query(`SELECT (${adminClaimRejectionCodeReady}) AS available`);
+        includeRejectionCode = capability.available === true;
+      }
+      return readClaimDecision(db, consoleClaim[1], includeRejectionCode);
+    } : claimQueue, { readOnly: true }));
     return reply(res, 200, await scoped(id, async db => {
       const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
       if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
@@ -957,6 +966,8 @@ async function route(req, res) {
         if (!hasExactAccount(url.searchParams, id))
           throw new ApiError(400, "Compte de gestion invalide");
         if (!Object.hasOwn(data, "rejectionCode")) throw new ApiError(400, "Motif de refus requis");
+        const { rows: [capability] } = await db.query(`SELECT (${claimRejectionReady}) AS available`);
+        if (!capability.available) throw new ApiError(404, "Motif de refus indisponible");
         return decideClaim(db, consoleClaim[1], "reject", data.rejectionCode);
       }
       if (decision === "reject" && Object.hasOwn(data, "rejectionCode"))
@@ -1183,12 +1194,14 @@ async function route(req, res) {
         return reply(res, 200, entries.rows);
       }
       if (listingReport[1] && method === "POST") {
-        const result = await scoped(id, (db) =>
-          db.query("SELECT public.qmaps_moderate_listing($1,$2) AS changed", [
-            listingReport[1],
-            listingReport[2],
-          ]),
-        );
+        const result = await scoped(id, async (db) => {
+          // Upgraded moderation writes a durable receipt. Only accept a new
+          // decision if that receipt can be read back on the upgraded schema.
+          const { rows: [{ receiptUnavailable }] } = await db.query(`SELECT
+            (${listingReportReceiptStoreReady}) AND NOT (${listingReportReceiptReaderReady}) AS "receiptUnavailable"`);
+          if (receiptUnavailable) throw new ApiError(503, "Confirmation de modération indisponible");
+          return db.query("SELECT public.qmaps_moderate_listing($1,$2) AS changed", listingReport.slice(1));
+        });
         if (!result.rows[0].changed)
           throw new ApiError(409, "Signalement déjà traité");
         return reply(res, 204);
@@ -1382,8 +1395,8 @@ async function route(req, res) {
                 is_active IS TRUE AS waitlist_settings_available,
                 CASE WHEN is_active IS FALSE THEN false WHEN is_active AND (${ownerReviewsReady}) THEN true END
                   AS owner_review_paging_available,
-                is_active AS owner_post_withdrawal_available,
-                is_active AS owner_post_edit_available,
+                (is_active AND (${ownerPostWithdrawalReady})) AS owner_post_withdrawal_available,
+                (is_active AND (${ownerPostEditReady})) AS owner_post_edit_available,
                 (is_active AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
                   AND (${ownerStorefrontActionReady})) AS owner_storefront_action_available,
                 (is_active IS TRUE AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
@@ -1440,21 +1453,22 @@ async function route(req, res) {
     }
     // The two exact snapshots may contain up to four UTF-8 bytes per character
     // or escaped characters. Leave room for both while bounding this route.
-    const data = await body(req, 32768);
+    const data = await body(req, 32768, { strictUtf8: true });
+    const profileText = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
     if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const { expected } = data;
     const descriptionOnly = expected !== undefined && !Object.hasOwn(data, "name");
     const name = descriptionOnly ? null : field(data, "name", 512, codePointLength);
-    if (name !== null && /\p{Cc}/u.test(name)) throw new ApiError(400, "Profil du commerce invalide");
+    if (name !== null && (!profileText(name) || /\p{Cc}/u.test(name))) {
+      throw new ApiError(400, "Profil du commerce invalide");
+    }
     let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
     if (expected !== undefined) {
       if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
           Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
-          typeof expected.name !== "string" || expected.name.includes("\0") ||
-          (expected.description !== null &&
-            (typeof expected.description !== "string" || expected.description.includes("\0")))) {
+          !profileText(expected.name) || (expected.description !== null && !profileText(expected.description))) {
         throw new ApiError(400, "Version de la fiche invalide");
       }
       statement = descriptionOnly ?
@@ -1466,7 +1480,7 @@ async function route(req, res) {
     const keepDescription = expected !== undefined && data.description === expected.description;
     const description = keepDescription ? data.description :
       typeof data.description === "string" ? data.description.trim() : null;
-    if (!keepDescription && (description === null || codePointLength(description) > 2000 || description.includes("\0"))) {
+    if (!keepDescription && (!profileText(description) || codePointLength(description) > 2000)) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const values = descriptionOnly ? [profileRoute[1], description] : [profileRoute[1], name, description];
@@ -1785,22 +1799,16 @@ async function route(req, res) {
     const invalidAmenities = () => { throw new ApiError(400, "Commodités invalides"); };
     if (Object.keys(data).some((key) => !["attributes", "expected"].includes(key)) ||
         !Object.hasOwn(data, "attributes") || !Object.hasOwn(data, "expected")) invalidAmenities();
-    // Reject reserved keys / unknown values; keep only the current schema.
     const sanitized = sanitizeAttributes(data.attributes);
-    if (!sanitized) invalidAmenities();
-    const amenityJson = JSON.stringify({ boolean: sanitized.boolean, single: sanitized.single, multi: sanitized.multi });
+    const expected = parseAmenityRevision(data.expected);
+    if (!sanitized || !expected) invalidAmenities();
+    const amenityJson = JSON.stringify(sanitized);
     const legacy = toLegacyAmenities(sanitized);
-    const expected = rawAmenityProjection(data.expected);
-    // Older clients can still send the structured revision on its own.
-    const expectedLegacy = data.expected?.legacyAmenities;
-    if (expectedLegacy !== undefined && expectedLegacy !== null &&
-        (!Array.isArray(expectedLegacy) || !expectedLegacy.every(value =>
-          value === null || (typeof value === "string" && value.isWellFormed() && !value.includes("\0"))))) invalidAmenities();
     try {
       const result = await scoped(viewer, (db) => db.query(
         "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
-        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected),
-          expectedLegacy === undefined ? null : JSON.stringify(expectedLegacy), editableLegacyAmenities],
+        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected.structured),
+          expected.legacy === undefined ? null : JSON.stringify(expected.legacy), editableLegacyAmenities],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, projectRow(first(result)));

@@ -27,7 +27,8 @@ const initialPhotos = (table: PhotoTable) => table === "business_photos" ? [busi
 let host: HTMLDivElement;
 let root: Root;
 let reply: (row: typeof review) => Response | Promise<Response>;
-let read: (table: PhotoTable, init: RequestInit) => Response | Promise<Response>;
+let read: (table: PhotoTable, init: RequestInit, url: URL) => Response | Promise<Response>;
+let expectedDelete: (table: PhotoTable) => typeof review;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -36,15 +37,16 @@ beforeEach(() => {
   fake.user = { id: "admin-recette" };
   reply = row => Response.json({ id: row.id });
   read = table => Response.json(initialPhotos(table));
+  expectedDelete = table => initialPhotos(table)[0];
   fake.fetch.mockReset().mockImplementation(async (input: string, options: RequestInit) => {
     const url = new URL(input);
     expect(["/rest/v1/business_photos", "/rest/v1/review_photos"]).toContain(url.pathname);
     const table = url.pathname.split("/").at(-1) as PhotoTable;
-    if (options.method === "GET") return read(table, options);
-    const rows = initialPhotos(table);
+    if (options.method === "GET") return read(table, options, url);
+    const row = expectedDelete(table);
     expect(options.method).toBe("DELETE");
-    expect(url.searchParams.get("id")).toBe(`eq.${rows[0].id}`);
-    return reply(rows[0]);
+    expect(url.searchParams.get("id")).toBe(`eq.${row.id}`);
+    return reply(row);
   });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -195,5 +197,87 @@ describe("Classic admin gallery reads", () => {
     expect(thumbnail(business)).not.toBeInTheDocument();
     expect(reads().slice(0, 2).sort()).toEqual(bothReads);
     expect(reads().slice(2).sort()).toEqual(bothReads);
+  });
+});
+
+
+describe("Classic admin gallery pagination", () => {
+  const time = "2026-11-28T12:00:00.123456+00:00";
+  const photos = Array.from({ length: 61 }, (_value, index) => ({
+    ...photo(`00000000-0000-4000-8000-${String(61 - index).padStart(12, "0")}`),
+    created_at: time,
+  }));
+  const more = () => [...host.querySelectorAll("button")].find(el => el.textContent?.trim() === "Afficher les photos suivantes");
+
+  it.each(["business_photos", "review_photos"] as const)("retrouve la 61e photo à date égale dans %s", async table => {
+    const requests: URL[] = [];
+    read = (current, _init, url) => {
+      if (table !== current) return Response.json([]);
+      requests.push(url);
+      const limit = Number(url.searchParams.get("limit"));
+      return Response.json(url.searchParams.has("or") ? photos.slice(60) : photos.slice(0, limit));
+    };
+    await mount();
+    if (table === "review_photos") await selectTab("Avis");
+    expect(thumbnail(photos[59])).toBeInTheDocument();
+    expect(thumbnail(photos[60])).not.toBeInTheDocument();
+    expect(more()).toBeEnabled();
+    await act(async () => more()!.click());
+    expect(thumbnail(photos[59])).toBeInTheDocument();
+    expect(thumbnail(photos[60])).toBeInTheDocument();
+    expect(host.querySelectorAll("img")).toHaveLength(61);
+    expect(requests.map(url => url.searchParams.get("order"))).toEqual(["created_at.desc,id.desc", "created_at.desc,id.desc"]);
+    expect(requests[1].searchParams.get("or")).toBe(`(created_at.lt.${time},and(created_at.eq.${time},id.lt.${photos[59].id}))`);
+    expect(more()).toBeUndefined();
+    expect(deletions()).toHaveLength(0);
+  });
+
+  it("conserve les photos visibles et relit le même curseur en cas d’échec transitoire", async () => {
+    const cursors: string[] = [];
+    read = (table, _init, url) => {
+      if (table !== "business_photos") return Response.json([review]);
+      const after = url.searchParams.get("or");
+      if (!after) return Response.json(photos.slice(0, Number(url.searchParams.get("limit"))));
+      cursors.push(after);
+      return cursors.length === 1 ? Response.json({ message: "Indisponible" }, { status: 503 }) : Response.json(photos.slice(60));
+    };
+    await mount();
+    expect(more()).toBeEnabled();
+    await act(async () => more()!.click());
+    expect(thumbnail(photos[59])).toBeInTheDocument();
+    expect(thumbnail(photos[60])).not.toBeInTheDocument();
+    expect(host.querySelector("[role=alert]")).toHaveTextContent("Impossible de charger les photos suivantes.");
+    await selectTab("Avis");
+    expect(thumbnail(review)).toBeInTheDocument();
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    await selectTab("Entreprises");
+    expect(more()).toBeEnabled();
+    await act(async () => more()!.click());
+    expect(thumbnail(photos[60])).toBeInTheDocument();
+    expect(cursors).toHaveLength(2);
+    expect(cursors[0]).toEqual(cursors[1]);
+    expect(deletions()).toHaveLength(0);
+  });
+
+  it("garde les autres photos et l’onglet courant après un retrait sur la deuxième page", async () => {
+    read = (table, _init, url) => table === "business_photos"
+      ? Response.json([business])
+      : Response.json(url.searchParams.has("or") ? photos.slice(60) : photos.slice(0, Number(url.searchParams.get("limit"))));
+    expectedDelete = () => photos[60];
+    await mount();
+    await selectTab("Avis");
+    await act(async () => more()!.click());
+    const card = thumbnail(photos[60])?.parentElement;
+    const button = card?.querySelector("button");
+    expect(button).toBeEnabled();
+    await act(async () => button!.click());
+    expect(thumbnail(photos[60])).not.toBeInTheDocument();
+    expect(thumbnail(photos[59])).toBeInTheDocument();
+    expect(activeTab()).toHaveTextContent("Avis (60)");
+    expect(host).toHaveTextContent("Entreprises (1)");
+    await selectTab("Entreprises");
+    expect(thumbnail(business)).toBeInTheDocument();
+    expect(deletions()).toHaveLength(1);
+    expect(fake.fetch).toHaveBeenCalledTimes(4);
   });
 });

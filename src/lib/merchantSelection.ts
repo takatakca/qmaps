@@ -35,3 +35,17 @@ export function saveMerchantBusinessId(ownerUserId: string, businessId: string):
     // Persistence is optional: never break merchant flows if storage is blocked.
   }
 }
+
+const MERCHANT_BUSINESS_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Omission keeps the saved selection. An invalid explicit target must never select another listing. */
+export function requestedMerchantBusinessId(searchParams: URLSearchParams): string | null | undefined {
+  const listing = searchParams.getAll("fiche");
+  if (listing.length === 0) return undefined;
+  if (listing.length !== 1 || listing[0].length !== 36 || !MERCHANT_BUSINESS_ID.test(listing[0])) return null;
+  return listing[0].toLowerCase();
+}
+
+export function merchantBusinessPath(path: string, businessId: string): string {
+  return `${path}?${new URLSearchParams({ fiche: businessId })}`;
+}
