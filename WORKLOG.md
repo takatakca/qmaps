@@ -1,6 +1,5 @@
-2026-12-12 | Codex | codex/qmaps-owner-reviews-guest-aliases-20261212 | active | reproduire les 404 des avis propriétaires et tester les deux routes anonymes sans paramètre | comparer en local la révision en ligne et main
-
 2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | 70 tests ciblés verts sur sessions synthétiques | vérifier les lectures QA avec des sessions existantes sans déconnexion | confirmer la CI, les versions servies et les lectures lorsque des sessions autorisées sont disponibles
+2026-12-12 | Codex | codex/qmaps-owner-reviews-guest-aliases-20261212 → #17 | done en local, livraison API bloquée | confirmer les refus JSON privés sur les deux GET owner-reviews sans compte, 404 reproduit sur 8e6ffa90 et 401 sur 38a4c3ac | contrôler la CI puis les quatre accès après livraison API autorisée
 
 2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | perte du repère reproduite puis corrigée sur PostgreSQL jetable | préserver le repère d’une fiche après correction d’espaces insécables dans la rue, la ville, la province ou le code postal | confirmer la CI et le SHA de l’API après livraison autorisée
 
