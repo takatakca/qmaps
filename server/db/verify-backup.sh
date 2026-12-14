@@ -44,7 +44,17 @@ source_counts_before=$(count_snapshot qmaps)
 
 target=qmaps_restore_check_$$
 createdb --template=template0 "$target"
-trap 'dropdb --if-exists "$target"' EXIT
+# Report cleanup failures explicitly without losing the original restore status.
+cleanup_restore() {
+  status=$?
+  trap - EXIT
+  if ! dropdb --if-exists "$target"; then
+    printf '%s\n' 'Temporary restore database cleanup failed' >&2
+    if [ "$status" -eq 0 ]; then status=1; fi
+  fi
+  exit "$status"
+}
+trap cleanup_restore EXIT
 pg_restore --exit-on-error --dbname="$target" "$archive"
 psql -X -d "$target" -v ON_ERROR_STOP=1 <<'SQL'
 SELECT 'public_catalogue', count(*) FROM public.businesses WHERE is_active;
