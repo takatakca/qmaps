@@ -59,13 +59,38 @@ de lui-même tout fichier présent dans le registre et n'applique que le reste.
 
 L'instruction du 7 décembre reste en vigueur : pour l'opération de production,
 **ne pas utiliser `backup.sh`**, qui supprime les archives au-delà de sept.
-Choisir un nouveau chemin `archive` dans `/var/backups/qmaps` et effectuer le
-dump direct, sans rotation, sur le même conteneur `db`.
+Une archive manuelle nommée `qmaps-pre-release-*.dump` à la racine correspond
+aussi au motif de purge `qmaps-*.dump` de `backup.sh`. Créer un sous-répertoire
+privé unique `pre-release-*` dans le volume existant, en dehors de ce glob.
+Vérifier au préalable l'identité du volume, ses permissions, l'espace disponible
+et les autres règles de rétention. L'autorisation explicite de sauvegarde reste
+obligatoire ; ne pas exécuter cette procédure sur un conteneur alternatif.
+Le masque de permissions et la réservation atomique doivent être réalisés
+**dans le conteneur**.
 
 ```sh
-docker exec "$db" pg_dump -h /var/run/postgresql -U postgres -d qmaps \
-  --format=custom --file="$archive"
+docker exec "$db" sh -eu -c '
+  umask 077
+  root=/var/backups/qmaps
+  test -d "$root" && test -w "$root" || exit 1
+  archive_dir=$(mktemp -d "$root/pre-release-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+  archive="$archive_dir/qmaps.dump"
+  test ! -e "$archive"
+  pg_dump -h /var/run/postgresql -U postgres -d qmaps --format=custom --file="$archive"
+  pg_restore --list "$archive" >/dev/null
+  sha256sum "$archive"
+  wc -c < "$archive"
+  printf "archive_path %s\n" "$archive"
+'
 ```
+
+Reporter le chemin exact affiché dans la variable hôte `archive` pour la
+restauration ci-dessous ; consigner taille et SHA-256 dans le registre opérateur
+protégé. Préserver les archives précédentes et le nouveau répertoire même en
+cas d'échec : une archive incomplète n'est pas une sauvegarde valide.
+Le sous-répertoire échappe au glob racine documenté, sans garantie concernant
+d'autres politiques de rétention. Cette procédure documentaire n'est pas un
+reçu de sauvegarde de production.
 
 Exécuter le vérificateur du checkout candidat par son entrée standard. Il
 restaure l’archive dans une base temporaire distincte, compare les reçus
