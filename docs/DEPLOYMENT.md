@@ -1,22 +1,31 @@
-# Fleet supervisor revalidation — 14 décembre 2026, 17 h 46 HNE
+# Fleet supervisor — état de vérification QMAPS — 14 décembre 2026, 17 h 46 HNE
 
-**État à la reprise : NO-GO pour certification 100 % LIVE; aucun changement de production.** Les notes ont d'abord été relues : `AGENTS.md`, tête de `WORKLOG.md`, `docs/DEPLOYMENT.md`, runbook du registre/sauvegarde, PR #450/#453 et issue #17.
+**Verdict : NO-GO — la production n'est pas certifiée à 100 %.** Notes relues : `AGENTS.md`, `WORKLOG.md`, ce runbook, `docs/registre-migrations-et-sauvegarde.md`, PR #450/#453 et issue #17.
 
-## Delta nouveau depuis 12 h 41 HNE
-- Le dernier commentaire opérationnel de l'issue #17, [#7712338250](https://github.com/takatakca/qmaps/issues/17#issuecomment-7712338250), daté du 14 décembre à 15 h 07 HNE, annonce des corrections frontend collections poussées sur le HEAD `43d856c6265b9d33ec45bc5a1d7012980e7c735a` de PR #349 : libellés accessibles `aria-label`, texte français, annonce de chargement `role=status`, boutons explicitement `type=button`, états d'erreur documentés. Les runs exacts #49304326717 (CI), #49304326730 (PostgreSQL/API, 2 jobs) et #49304326761 (marchand/invité, 2 jobs) terminent SUCCESS : 3 workflows / 5 jobs. PR #349 est OPEN, non fusionnée, mergeable; sa description conserve l'avertissement « Ne pas fusionner sans le oui de Matt » et l'issue la plus récente réserve deux gestes propriétaire : redeploy Coolify puis merge #349. Aucun de ces gestes n'est exécuté.
-- PR #450 reste OPEN/DRAFT/non fusionnée, HEAD `a2b6f54b5f2cc8df031a2dd04aafab1fcfeaa46a`; CI #49352598874, PostgreSQL/API #49352598798 et marchand/invité #49352598918 terminés SUCCESS, 3/3 workflows et 5/5 jobs.
-- PR #453 reste OPEN/DRAFT/non fusionnée, HEAD `41f5636922d525777e97a6d62fa124f63f125d1d`; CI #49296063680, PostgreSQL/API #49296063592 et marchand/invité #49296063541 terminés SUCCESS, 3/3 workflows et 5/5 jobs.
-- `main` demeure `f1e50b93e54a03ca44bc07d1c3faf3718fade740`.
+## Production LIVE — probe frais de cette passe
+Le workflow GET-only [#49412646109](https://github.com/takatakca/qmaps/actions/runs/49412646109), exécuté sur le HEAD documentaire `c0d17afaa1b96907ae3af79e4438ca1dda824803` le 14 décembre à 22:48:49 UTC (17:48:49 HNE), a relu les routes avant et après la suite :
+- Web manifests `qmaps.ca` et `www.qmaps.ca` : **2/2** conformes à `81c40de5d8fba94d473da1023dae3329a93d195d`; routes racine, compte, historique, marchand, gestion invités, administration et bundles JS contrôlés sont accessibles.
+- API release : **4/4 origines** conformes à `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396` avant et après les contrôles; health 4/4 et routes/données publiques de répertoire testées OK.
+- `owner-reviews` : **HTTP 404 JSON sur 4/4 origines**, au lieu du `401 JSON` attendu pour une requête anonyme. Ce test fait échouer volontairement le workflow (exit 1). Le handler `ownerReviewsRoute` existe sur `main` mais pas dans l'API servie. `main` demeure `f1e50b93e54a03ca44bc07d1c3faf3718fade740`.
 
-## Accès administratifs, Drive et Coolify
-- Retest Google Drive : `DISABLED_BY_ADMIN`, `NOT_AVAILABLE`, `installed=false`; aucun outil Google Drive n'est exposé. Le rapport Phase 2 et le journal de lancement auraient été modifiés et relus à 12:52 UTC lors d'une passe antérieure; ce checkpoint 17:46 HNE ne peut pas être synchronisé dans Drive.
-- Retest du navigateur connecté : erreur exacte : **« Browser access requires the originating browser context. Open ChatGPT in the browser with the connected extension and try again. »**
-- Le dernier diagnostic API Coolify connu donne /health HTTP 200, mais les GET anonymes `/projects/{uuid}`, `/projects/{uuid}/{environment}` et `/applications/{uuid}` retournent tous HTTP 401; aucun jeton API Coolify existant ni session QA marchande préexistante n'a été trouvé. Une nouvelle sonde GET-only est déclenchée par la mise à jour de ce dossier; aucune authentification, création/lecture de secret, ni connexion manuelle n'est tentée.
+## Coolify et Google Drive
+Le contrôle GET-only [#49412646121](https://github.com/takatakca/qmaps/actions/runs/49412646121) a trouvé DNS et TLS fonctionnels, `GET /api/v1/health` HTTP **200** (DNS 0,062 s, TCP 0,083 s, TLS 0,108 s, premier octet 0,257 s). Les trois endpoints administratifs appelés sans authentification répondent chacun HTTP **401** : projet, environnement et application. `coolify_existing_api_token_available=false`; `existing_merchant_qa_sessions_available=false`. L'inspection authentifiée des métadonnées n'a donc pas été réalisée.
 
-## LIVE à revalider dans cette passe
-Le dernier reçu public antérieur à cette passe (run #49352588033) donnait Web manifests `81c40de5d8fba94d473da1023dae3329a93d195d`, API SHA `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396` sur 4/4 origines, santé/répertoires OK et owner-reviews HTTP 404 sur 4/4 origines. Ces SHAs ne sont pas repris comme preuve fraîche : le nouveau probe public GET-only sera consulté avant clôture.
+Le Browser connecté renvoie exactement : **« Browser access requires the originating browser context. Open ChatGPT in the browser with the connected extension and try again. »** Aucun outil Coolify direct n'est disponible dans les connecteurs recherchés.
 
-Aucun merge, redeploy, déploiement, migration, SQL de production, accès secrets, achat, email, envoi externe, reset, login ou logout n'est exécuté. Le registre physique `qmaps_private.schema_migrations`, l'image/volume effectifs, la sauvegarde non-purgée et la restauration isolée restent non inspectés.
+Retest Drive : `google-drive` = **`DISABLED_BY_ADMIN` / `NOT_AVAILABLE`**, `installed=false`; aucun outil Drive n'est exposé. Le rapport Phase 2 et le journal de lancement auraient été mis à jour et relus à 12:52 UTC lors de la passe précédente, mais aucune relecture ni écriture Drive n'a été possible à ce checkpoint.
+
+## Delta GitHub depuis 12 h 41 HNE
+Le dernier commentaire de l'issue #17 [#7712338250](https://github.com/takatakca/qmaps/issues/17#issuecomment-7712338250), 15 h 07 HNE, annonce des corrections frontend collections poussées sur PR #349, HEAD `43d856c6265b9d33ec45bc5a1d7012980e7c735a`. La CI exacte [#49304326717](https://github.com/takatakca/qmaps/actions/runs/49304326717), les tests PostgreSQL/API [#49304326730](https://github.com/takatakca/qmaps/actions/runs/49304326730) et marchand/invité [#49304326761](https://github.com/takatakca/qmaps/actions/runs/49304326761) sont SUCCESS : 3 workflows / 5 jobs. PR #349 est OPEN, non fusionnée, mergeable; sa description dit explicitement « Ne pas fusionner sans le oui de Matt ». Le commentaire réserve redeploy Coolify + merge #349 à un geste propriétaire. Aucun de ces gestes n'a été fait.
+
+PR #450 : toujours OPEN/DRAFT/non fusionnée; son HEAD code précédent `a2b6f54b` avait 3/3 workflows et 5/5 jobs SUCCESS (CI #49352598874, PostgreSQL/API #49352598798, marchand/invité #49352598918). Le HEAD documentaire courant `c0d17af` a marchand/invité [#49412653183](https://github.com/takatakca/qmaps/actions/runs/49412653183) SUCCESS (2 jobs); CI [#49412653176](https://github.com/takatakca/qmaps/actions/runs/49412653176) et PostgreSQL/API [#49412653199](https://github.com/takatakca/qmaps/actions/runs/49412653199) étaient encore IN_PROGRESS au dernier relevé (aucun échec observé; lint/typecheck et upgrade-rollback déjà verts).
+
+PR #453 : toujours OPEN/DRAFT/non fusionnée; HEAD `41f5636922d525777e97a6d62fa124f63f125d1d`; CI #49296063680, PostgreSQL/API #49296063592 et marchand/invité #49296063541 : 3/3 workflows, 5/5 jobs SUCCESS.
+
+## Restant et interdictions
+Le registre de production `qmaps_private.schema_migrations` n'a pas été lu. L'image/volume Compose réel, l'auto-deploy, le rollback, l'archive non-purgée avec SHA-256/TOC et la restauration isolée restent non prouvés. Les 59 fichiers de migration sur `main` contre 22 sur l'ancien SHA API montrent un delta de source, **pas** le nombre de migrations manquantes dans la base.
+
+Aucun merge, redeploy, déploiement, migration, SQL de production, lecture ou écriture de secret, achat, courriel, envoi externe, reset, login ou logout n'a été exécuté. Ne pas fusionner PR #349 ou déployer l'API sans approbation Matt et sans les preuves préalables du registre/sauvegarde/restauration. Prochaine étape : rendre accessible un contexte Coolify authentifié déjà autorisé, en lecture seule; obtenir la disponibilité administrateur du connecteur Drive; puis suivre séparément les approbations nécessaires à toute mutation.
 
 ---
 
