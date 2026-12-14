@@ -26,6 +26,20 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Verify owner reviews with pre-existing merchant sessions only (GET-only; no login/logout)
+        shell: bash
+        env:
+          QMAPS_QA_MERCHANT_HANDLE: ${{ secrets.QMAPS_QA_MERCHANT_HANDLE }}
+          QMAPS_QA_MERCHANT_SESSIONS: ${{ secrets.QMAPS_QA_MERCHANT_SESSIONS }}
+          QMAPS_QA_PLACE_ID: ${{ secrets.QMAPS_QA_PLACE_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$QMAPS_QA_MERCHANT_HANDLE" ] || [ -z "$QMAPS_QA_MERCHANT_SESSIONS" ] || [ -z "$QMAPS_QA_PLACE_ID" ]; then
+            echo "existing_merchant_qa_sessions_available=false"
+            exit 0
+          fi
+          echo "existing_merchant_qa_sessions_available=true"
+          node scripts/verify-owner-reviews-existing-session.mjs
       - name: Read only the documented QMAPS Coolify project, environment and application metadata
         shell: bash
         env:
