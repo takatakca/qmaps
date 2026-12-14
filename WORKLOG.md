@@ -1,3 +1,5 @@
+2026-12-14 | ChatGPT / TAKATAK | codex/qmaps-ios-archive-metadata-20261212 → PR #446 | PR #446 brouillon, CI exacte à confirmer | appliquer le contrôle de métadonnées à la xcarchive signée avant export, test synthétique sans signature | confirmer les tests natifs et conserver le hold production/signature
+
 2026-12-13 | Codex | codex/qmaps-ios-archive-metadata-20261212 | 5 divergences reproduites puis bloquées, 9 tests réussis | comparer les métadonnées de l’archive iOS et de l’application au projet Release | confirmer la CI native et relire le reçu sans signature de distribution
 
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi

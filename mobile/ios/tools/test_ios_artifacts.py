@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from export_ipa import MATERIAL, decode_material, export_inputs
+from export_ipa import MATERIAL, decode_material, export_inputs, verify_signed_archive
 from ios_artifacts import BUNDLE, CheckError, check_app_metadata, check_archive_metadata
 from ios_artifacts import profile_preflight, unsigned_archive, validate_sha
 
@@ -122,6 +122,33 @@ class ArtifactMetadataTests(unittest.TestCase):
                     with self.assertRaises(CheckError):
                         unsigned_archive(archive, SHA, output)
                     self.assertFalse(output.exists())
+
+    def test_signed_archive_validates_metadata_before_signed_app(self):
+        version = ("1.0.0", "4")
+        with tempfile.TemporaryDirectory() as directory, patch("export_ipa.verify_signed_app") as inspect:
+            temp = Path(directory)
+            archive = temp / "QMAPS.xcarchive"
+            archive.mkdir()
+            args = (version, b"synthetic profile", {}, FINGERPRINT, temp)
+            metadata = archive / "Info.plist"
+            metadata.write_bytes(plistlib.dumps({"ApplicationProperties": self.archive_properties}))
+            verify_signed_archive(archive, *args)
+            inspect.assert_called_once_with(archive / "Products/Applications/QMAPS.app", *args)
+            inspect.reset_mock()
+            for key, value in [
+                ("ApplicationPath", "Applications/Other.app"), ("Architectures", ["x86_64"]),
+                ("CFBundleIdentifier", "ca.other.mobile"), ("CFBundleShortVersionString", "0.9.0"),
+                ("CFBundleVersion", "3"), ("CFBundleVersion", 4),
+            ]:
+                with self.subTest(key=key, value=value):
+                    metadata.write_bytes(plistlib.dumps({"ApplicationProperties": {**self.archive_properties, key: value}}))
+                    with self.assertRaises(CheckError):
+                        verify_signed_archive(archive, *args)
+                    inspect.assert_not_called()
+            metadata.write_bytes(plistlib.dumps({"ApplicationProperties": []}))
+            with self.assertRaises(CheckError):
+                verify_signed_archive(archive, *args)
+            inspect.assert_not_called()
 
     def test_rejects_simulator_other_bundle_and_stale_build(self):
         info = {
