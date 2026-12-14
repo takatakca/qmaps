@@ -1,3 +1,7 @@
+2026-12-13 | ChatGPT | codex/qmaps-347-reverification → PR #434 | active | réconcilier WORKLOG.md avec main f1e50b93, vérifier la CI exacte de #434 et les écarts de lancement; actualiser l’analyse concurrent Yelp | terminer les contrôles, consigner fait/reste dans GitHub #17 et Drive; aucun merge ni déploiement
+
+2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
+
 2026-12-12 | Taktak | codex/qmaps-347-reverification → PR #434 | PR #434 | préserver les brouillons entre pages, corriger le message de page vide et les avertissements React après la nº 444 | vérifier la CI et attendre la preuve de livraison de l’API au ticket nº 17
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
