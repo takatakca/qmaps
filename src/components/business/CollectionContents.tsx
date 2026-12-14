@@ -88,7 +88,7 @@ export default function CollectionContents({
         {saved ? "Mes favoris" : (meta.isSuccess && meta.data?.name) || "Collection"}
       </h1>
       {!id ? <p>Collection introuvable ou non accessible.</p> : saved && !userId ? (
-        <Link to={classicCollectionSignIn(id)}>Me connecter pour voir mes favoris</Link>
+        <Link to={classicCollectionSignIn(id)} className="text-primary underline">Me connecter pour voir mes favoris</Link>
       ) : !saved && meta.isSuccess && !meta.data ? (
         <div className="space-y-2">
           <p>Collection introuvable ou non accessible.</p>
@@ -130,7 +130,7 @@ export default function CollectionContents({
               </Button>
             </p>
           ) : (!saved && meta.isPending) || items.isPending ? (
-            <p>Chargement…</p>
+            <p role="status">Chargement…</p>
           ) : !items.data.length ? (
             <p>Aucun commerce enregistré.</p>
           ) : (
