@@ -1,9 +1,14 @@
 name: QMAPS public live owner-review probe (read-only)
 
 on:
-  push:
+  pull_request:
     branches:
-      - codex/qmaps-owner-reviews-backup-proof-20261213
+      - main
+    paths:
+      - .github/workflows/qmaps-public-live-readonly.yml
+      - scripts/verify-live-routing.mjs
+      - server/index.mjs
+      - server/owner-reviews.mjs
 
 permissions:
   contents: read
@@ -14,10 +19,11 @@ concurrency:
 
 jobs:
   verify-public-routing:
+    if: ${{ github.event.pull_request.head.ref == 'codex/qmaps-owner-reviews-backup-proof-20261213' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Check out the exact pushed candidate
+      - name: Check out the exact pull-request merge commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
