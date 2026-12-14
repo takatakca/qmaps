@@ -53,9 +53,11 @@ describe("coordinates for the public catalogue map", () => {
         const [longitude, latitude] = coordinate;
         expect(Number.isFinite(longitude)).toBe(true);
         expect(Number.isFinite(latitude)).toBe(true);
-        expect(longitude).toBeGreaterThanOrEqual(-82);
+        // Water features are kept whole when their paths intersect Québec;
+        // their vertices can extend beyond the provincial outline.
+        expect(longitude).toBeGreaterThanOrEqual(-85);
         expect(longitude).toBeLessThanOrEqual(-56);
-        expect(latitude).toBeGreaterThanOrEqual(44);
+        expect(latitude).toBeGreaterThanOrEqual(43);
         expect(latitude).toBeLessThanOrEqual(63);
       }
     }
