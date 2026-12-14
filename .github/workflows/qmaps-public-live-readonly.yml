@@ -31,7 +31,8 @@ jobs:
         shell: bash
         env:
           EXPECTED_API_SHA: 8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396
+          EXPECTED_WEB_SHA: 81c40de5d8fba94d473da1023dae3329a93d195d
           PUBLIC_LISTING_ID: 0000126e-ecb9-4abd-8667-c7261fd03fa7
         run: |
           set -euo pipefail
-          node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --owner-reviews "$PUBLIC_LISTING_ID"
+          node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA" --api-sha "$EXPECTED_API_SHA" --directory-pages --owner-reviews "$PUBLIC_LISTING_ID"
