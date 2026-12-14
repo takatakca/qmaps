@@ -1,0 +1,36 @@
+name: QMAPS public live owner-review probe (read-only)
+
+on:
+  push:
+    branches:
+      - codex/qmaps-owner-reviews-backup-proof-20261213
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qmaps-public-live-owner-review-probe
+  cancel-in-progress: false
+
+jobs:
+  verify-public-routing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact pushed candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify the last observed production API SHA and anonymous owner-review refusal
+        shell: bash
+        env:
+          EXPECTED_API_SHA: 8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396
+          PUBLIC_LISTING_ID: 0000126e-ecb9-4abd-8667-c7261fd03fa7
+        run: |
+          set -euo pipefail
+          node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --owner-reviews "$PUBLIC_LISTING_ID"
