@@ -1,4 +1,4 @@
-2026-12-13 | ChatGPT | codex/qmaps-native-privacy-links-20261213 → PR #451 | PR #451 — test contract HTTPS réussi, CI natif en cours | lien privacy Android/iOS + conservation fermeture | vérifier les workflows et faire relire; ne pas fusionner/déployer
+2026-12-13 | ChatGPT | codex/qmaps-native-privacy-links-20261213 → PR #451 | PR #451 — CI 4/4 PASS (code SHA 43a33ec; WORKLOG-only commit after) | lien privacy Android/iOS + test contrat HTTPS exact | revue propriétaire; ne pas fusionner/déployer sans autorisation
 
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
