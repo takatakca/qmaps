@@ -9,6 +9,7 @@ on:
       - scripts/verify-live-routing.mjs
       - server/index.mjs
       - server/owner-reviews.mjs
+      - docs/DEPLOYMENT.md
 
 permissions:
   contents: read
