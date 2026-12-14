@@ -90,6 +90,8 @@ export async function verifyOwnedCollections({ localApi, owner, observer, itemA,
   await request("me/collections", { ...asOwner, method: "POST", data: { id: "pas-un-uuid", name: "x", isPublic: false }, status: 400 });
   await request("me/collections", { ...asOwner, method: "POST", data: { id: randomUUID(), name: "   ", isPublic: false }, status: 400 });
   await request(ownerAt("me/collections/" + privId + "/items"), { ...asOwner, method: "POST", data: { businessId: "pas-un-uuid" }, status: 400 });
+  // Commerce bien formé mais inexistant : 404 propre (violation de clé étrangère), jamais un 500.
+  await request(ownerAt("me/collections/" + privId + "/items"), { ...asOwner, method: "POST", data: { businessId: randomUUID() }, status: 404 });
 
-  console.log("Owner collections section: receipt create, owner summary, public listing and RLS access control verified.");
+  console.log("Owner collections section: receipt create, owner summary, public listing, RLS access control and unknown-business guard verified.");
 }

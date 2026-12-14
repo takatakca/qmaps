@@ -1946,10 +1946,17 @@ async function route(req, res) {
       // reject a foreign collection, but an explicit check returns a clean 404.
       first(await db.query("SELECT id FROM public.collections WHERE id=$1 AND user_id=$2",
         [ownedCollectionItems[1], id]));
-      await db.query(
-        "INSERT INTO public.collection_items(collection_id,business_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
-        [ownedCollectionItems[1], businessId],
-      );
+      try {
+        await db.query(
+          "INSERT INTO public.collection_items(collection_id,business_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+          [ownedCollectionItems[1], businessId],
+        );
+      } catch (error) {
+        // business_id has a NOT NULL FK to public.businesses; a well-formed but
+        // unknown id is a clean 404, not an unhandled 500.
+        if (error?.code === "23503") throw new ApiError(404, "Commerce introuvable");
+        throw error;
+      }
     });
     return reply(res, 204);
   }
