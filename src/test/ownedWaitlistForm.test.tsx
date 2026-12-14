@@ -531,6 +531,126 @@ describe("QMAPS browser waitlist request confirmation", () => {
     ]);
   });
 
+  it("recovers a newer active request created in another tab after a terminal receipt, even when arrivals are closed", async () => {
+    const first = await mount(receipt);
+    await joinWaitlist();
+    await closeWorkspace();
+
+    const nextId = "7834792a-9f1a-4666-ae59-4b6704649519";
+    const { fetch, post } = await mount(receipt, false,
+      () => Response.json({ id: receiptId, status: "completed" }),
+      ownedListingWaitlistUrl(place), undefined,
+      () => Response.json({ request: { id: nextId, status: "accepted" } }));
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : acceptée."));
+    expect(host).not.toHaveTextContent("Dernier état confirmé : terminée.");
+    expect(button()).toBeUndefined();
+    expect(storedWaitlistValues()).toEqual([nextId]);
+    expect(fetch).toHaveBeenCalledWith(currentStatusPath, expect.objectContaining({
+      method: "GET", credentials: "same-origin", cache: "no-store", signal: expect.any(AbortSignal),
+    }));
+    expect(fetch.mock.calls.filter(([url]) => url === currentStatusPath)).toHaveLength(1);
+    expect(post).not.toHaveBeenCalled();
+    expect(first.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a terminal receipt after a null active lookup and rechecks before clearing it", async () => {
+    const first = await mount(receipt);
+    await joinWaitlist();
+    await closeWorkspace();
+
+    const { fetch, post } = await mount(receipt, true,
+      () => Response.json({ id: receiptId, status: "completed" }),
+      undefined, undefined,
+      () => Response.json({ request: null }));
+
+    await vi.waitFor(() => expect(prepareCompleted()).toBeEnabled());
+    expect(host).toHaveTextContent("Dernier état confirmé : terminée.");
+    expect(storedWaitlistValues()).toEqual([receiptId]);
+    expect(fetch.mock.calls.filter(([url]) => url === currentStatusPath)).toHaveLength(1);
+
+    await act(async () => { prepareCompleted()!.click(); });
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    expect(host).not.toHaveTextContent("Dernier état confirmé : terminée.");
+    expect(storedWaitlistValues()).toEqual([]);
+    expect(fetch.mock.calls.filter(([url]) => url === currentStatusPath)).toHaveLength(2);
+    expect(post).not.toHaveBeenCalled();
+    expect(first.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the terminal receipt on active-lookup failure and recovers it on explicit retry", async () => {
+    const first = await mount(receipt);
+    await joinWaitlist();
+    await closeWorkspace();
+
+    const nextId = "7834792a-9f1a-4666-ae59-4b6704649519";
+    let reads = 0;
+    const { fetch, post } = await mount(receipt, false,
+      () => Response.json({ id: receiptId, status: "completed" }),
+      ownedListingWaitlistUrl(place), undefined,
+      () => ++reads === 1
+        ? Response.json({ error: "Service temporairement indisponible" }, { status: 503 })
+        : Response.json({ request: { id: nextId, status: "pending" } }));
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier si une demande est déjà active."));
+    expect(host).toHaveTextContent("Dernier état confirmé : terminée.");
+    expect(storedWaitlistValues()).toEqual([receiptId]);
+    const retry = [...host.querySelectorAll("button")].find(b => b.textContent === "Vérifier ma liste d’attente");
+    expect(retry).toBeEnabled();
+
+    await act(async () => { retry!.click(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dernier état confirmé : en attente."));
+    expect(storedWaitlistValues()).toEqual([nextId]);
+    expect(host).not.toHaveTextContent("terminée.");
+    expect(fetch.mock.calls.filter(([url]) => url === currentStatusPath)).toHaveLength(2);
+    expect(post).not.toHaveBeenCalled();
+    expect(first.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["account", "listing", "unmount"] as const)("aborts a delayed active-receipt lookup after %s changes", async change => {
+    const first = await mount(receipt);
+    await joinWaitlist();
+    await closeWorkspace();
+
+    const nextViewer = "dfcfee92-79ba-4daf-b947-bda3e3268169";
+    const nextPlace = "86fb29f4-e870-4ee8-b4f3-c999202e3af1";
+    const nextId = "7834792a-9f1a-4666-ae59-4b6704649519";
+    const oldCurrentPath = currentStatusPath;
+    let finish!: (response: Response) => void;
+    let readSignal: AbortSignal | undefined;
+    const fetch = vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith("/guest-settings")) return Response.json({ waitlist: false });
+      if (url === exactStatusPath && options.method === "GET")
+        return Response.json({ id: receiptId, status: "completed" });
+      if (url === oldCurrentPath && options.method === "GET") {
+        readSignal = options.signal;
+        return new Promise<Response>(resolve => { finish = resolve; });
+      }
+      if (url.includes("/waitlist/current?") && options.method === "GET")
+        return Response.json({ request: null });
+      throw new Error("Requête de recette inattendue");
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    const render = (listing: string, viewer: string) => act(async () => root.render(
+      <QueryClientProvider client={cache}>
+        <OwnedWaitlistAvailability place={listing} viewer={viewer} currentAvailable />
+      </QueryClientProvider>,
+    ));
+    await render(place, guest.id);
+    await vi.waitFor(() => expect(readSignal).toBeDefined());
+
+    if (change === "account") await render(place, nextViewer);
+    else if (change === "listing") await render(nextPlace, guest.id);
+    else await act(async () => root.render(null));
+
+    expect(readSignal?.aborted).toBe(true);
+    await act(async () => finish(Response.json({ request: { id: nextId, status: "accepted" } })));
+    expect(storedWaitlistValues()).toEqual([receiptId]);
+    expect(host).not.toHaveTextContent("Dernier état confirmé : acceptée.");
+    expect(first.post).toHaveBeenCalledTimes(1);
+  });
+
   it("blocks a new request while the earlier terminal status is being checked again", async () => {
     let reads = 0;
     let finish!: (response: Response) => void;
