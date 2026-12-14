@@ -78,6 +78,35 @@ jobs:
             printf '\n'
           fi
           rm -f "$health_response"
+          probe_without_token() {
+            label="$1"
+            url="$2"
+            response="$(mktemp)"
+            status="000"
+            curl_exit=0
+            status="$(curl --silent --show-error --connect-timeout 5 --max-time 12 \
+              --output "$response" --write-out '%{http_code}' \
+              --header "Accept: application/json" "$url")" || curl_exit=$?
+            printf '%s_without_token curl_exit=%s http_status=%s\n' "$label" "$curl_exit" "$status"
+            if [ "$curl_exit" -eq 0 ] && [ "$status" = "200" ]; then
+              node - "$response" "$label" <<'NODE'
+          const fs = require("node:fs");
+          const [file, label] = process.argv.slice(2);
+          const data = JSON.parse(fs.readFileSync(file, "utf8"));
+          const fields = {
+            project: ["uuid", "name", "description"],
+            environment: ["id", "name", "project_id", "created_at", "updated_at", "description"],
+            application: ["uuid", "name", "status", "git_repository", "git_branch", "git_commit_sha", "environment_id", "source_id", "destination_type", "dockerfile_location", "docker_compose_location", "updated_at", "is_auto_deploy_enabled"],
+          }[label];
+          const safe = Object.fromEntries(fields.filter((key) => Object.hasOwn(data, key)).map((key) => [key, data[key]]));
+          console.log(`${label}_unauthenticated_safe_metadata=${JSON.stringify(safe)}`);
+          NODE
+            fi
+            rm -f "$response"
+          }
+          probe_without_token project "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID"
+          probe_without_token environment "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID/$QMAPS_ENVIRONMENT_UUID"
+          probe_without_token application "$COOLIFY_API_BASE/applications/$QMAPS_APPLICATION_UUID"
           if [ -z "$COOLIFY_BEARER_TOKEN" ]; then
             echo "coolify_existing_api_token_available=false"
             exit 0
