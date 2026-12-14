@@ -1,3 +1,5 @@
+2026-12-13 | ChatGPT | codex/qmaps-native-privacy-links-20261213 → PR draft | active | ajouter le lien de confidentialité dans Compte Android/iOS et tester les URL HTTPS exactes sans jeton | ouvrir un PR interne brouillon, vérifier la CI; ne pas fusionner/déployer
+
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
