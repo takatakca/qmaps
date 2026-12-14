@@ -1,4 +1,4 @@
-2026-12-13 | ChatGPT / TAKATAK | chatgpt/qmaps-native-privacy-links-20261213 | active | liens confidentialité natifs et destination HTTPS sans session | tests isolés, PR brouillon sans publication
+2026-12-13 | ChatGPT / TAKATAK | chatgpt/qmaps-native-privacy-links-20261213 | done: correctif source, contrôles statiques 9/9, contrat Python 3/3 sur extraits | liens confidentialité natifs et destination HTTPS sans session | PR brouillon, CI native et recette réelle à confirmer; aucune publication
 
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
