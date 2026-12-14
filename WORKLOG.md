@@ -1,3 +1,5 @@
+2026-12-14 | ChatGPT / TAKATAK | codex/qmaps-map-accuracy-ux-20261214 → PR à créer | tests ciblés ajoutés, CI en attente | distinguer les fiches de démonstration des fiches non géolocalisées et vérifier l’intégrité du fond Québec | lire la CI exacte; garder la fusion et le déploiement sous le contrôle opérateur
+
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
