@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import geometry from "@/assets/maps/quebec.json";
 import { directoryMapLocations, directoryMapProjection, fitDirectoryMap, mapHeight, mapWidth } from "@/lib/directoryMap";
 
 const point = (id: string, latitude: number | null, longitude: number | null, name = id) => ({ id, name, address: "", city: "Montréal", latitude, longitude });
@@ -8,7 +9,7 @@ describe("coordinates for the public catalogue map", () => {
     const places = [point("a", 45.58, -73.58), point("b", 45.58, -73.58), point("c", 45.580001, -73.58),
       point("d", null, -73), point("e", 45, null), point("f", 91, 0), point("g", 5, -181), point("h", Infinity, 0), point("i", 0, NaN)];
     const result = directoryMapLocations(places);
-    expect(result).toMatchObject({ mapped: 3, unmapped: 6 });
+    expect(result).toMatchObject({ mapped: 3, unmapped: 6, excludedExamples: 0 });
     expect(result.locations.map(location => location.places.map(p => p.id))).toEqual([["a", "b"], ["c"]]);
     expect(result.locations[1].latitude).toBe(45.580001);
   });
@@ -22,6 +23,7 @@ describe("coordinates for the public catalogue map", () => {
     ]);
     expect(matches.mapped).toBe(2);
     expect(matches.unmapped).toBe(0);
+    expect(matches.excludedExamples).toBe(1);
     expect(matches.locations.map(group => group.places[0].name)).toEqual([
       "QMAPS Démo — Café du quartier", "A different listing title",
     ]);
@@ -38,5 +40,27 @@ describe("coordinates for the public catalogue map", () => {
     expect(east.y).toBeGreaterThan(0);
     expect(west.y).toBeLessThan(mapHeight);
     expect(west.y).toBeGreaterThan(east.y);
+  });
+
+  it("keeps the bundled Québec basemap geometrically valid and geographically bounded", () => {
+    expect(geometry.quebec.length).toBeGreaterThan(0);
+    expect(geometry.lakes.length).toBeGreaterThan(0);
+    expect(geometry.rivers.length).toBeGreaterThan(0);
+    for (const path of [...geometry.quebec, ...geometry.lakes, ...geometry.rivers]) {
+      expect(path.length).toBeGreaterThanOrEqual(2);
+      for (const coordinate of path) {
+        expect(coordinate).toHaveLength(2);
+        const [longitude, latitude] = coordinate;
+        expect(Number.isFinite(longitude)).toBe(true);
+        expect(Number.isFinite(latitude)).toBe(true);
+        expect(longitude).toBeGreaterThanOrEqual(-82);
+        expect(longitude).toBeLessThanOrEqual(-56);
+        expect(latitude).toBeGreaterThanOrEqual(44);
+        expect(latitude).toBeLessThanOrEqual(63);
+      }
+    }
+    for (const ring of [...geometry.quebec, ...geometry.lakes]) {
+      expect(ring[0]).toEqual(ring[ring.length - 1]);
+    }
   });
 });
