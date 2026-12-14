@@ -358,7 +358,8 @@ describe("directory search requests", () => {
     expect(requests[0].url.searchParams.get("city")).toBe("Laval");
     expect(requests[0].url.searchParams.get("category")).toBe("restaurants");
     await act(async () => requests[0].reply([listing("no-coords", "Commerce sans point")]));
-    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune fiche à afficher sur la carte"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune fiche réelle avec des coordonnées valides à afficher sur la carte."));
+    expect(host).toHaveTextContent("1 fiche sans coordonnées valides reste accessible dans Liste.");
     expect(host.querySelector('[role="group"][aria-label="Affichage des résultats"] button[aria-pressed="true"]')).toHaveTextContent("Carte");
     await click("Liste");
     expect(host).toHaveTextContent("Commerce sans point");
