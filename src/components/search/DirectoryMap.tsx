@@ -35,7 +35,7 @@ export default function DirectoryMap({ places }: { places: readonly MapPlace[] }
     <h2 id={heading} className="font-heading text-lg font-semibold">Carte des résultats chargés</h2>
     {!project || !paths || !selected ? <div className="space-y-1 text-sm text-muted-foreground">
       <p role="status">Aucune fiche réelle avec des coordonnées valides à afficher sur la carte.</p>
-      {unmapped > 0 && <p>{unmapped} {unmapped === 1 ? "fiche sans coordonnées valides reste" : "fiches sans coordonnées valides restent"} accessibles dans Liste.</p>}
+      {unmapped > 0 && <p>{unmapped} {unmapped === 1 ? "fiche sans coordonnées valides reste accessible" : "fiches sans coordonnées valides restent accessibles"} dans Liste.</p>}
       {excludedExamples > 0 && <p>{excludedExamples} {excludedExamples === 1 ? "fiche de démonstration est" : "fiches de démonstration sont"} volontairement exclue{excludedExamples === 1 ? "" : "s"} de la carte.</p>}
       <p>Consultez les mêmes résultats dans Liste.</p>
     </div> : <>
