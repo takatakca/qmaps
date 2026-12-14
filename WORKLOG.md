@@ -1,3 +1,5 @@
+2026-12-13 | ChatGPT / TAKATAK | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | blocked: accès Coolify d'origine requis | runbook GitHub aligné sur la correction Drive 23h24 : archive privée hors rotation; aucune action production | vérifier CI du nouveau HEAD documentaire, puis identité et registre réels en lecture seule
+
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
