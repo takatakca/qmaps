@@ -1,3 +1,7 @@
+2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
+
+2026-12-13 | ChatGPT | codex/qmaps-347-reverification → PR #434 | active | résoudre le conflit WORKLOG de #434 sur main f1e50b93, revérifier les CI, le périmètre zero-Supabase/natif et l’analyse Yelp | finaliser les preuves et écrire le bilan GitHub #17 + Drive; aucun merge ni déploiement
+
 2026-12-13 | ChatGPT | codex/qmaps-347-reverification → PR #434 | active | réconcilier WORKLOG.md avec main f1e50b93, vérifier la CI exacte de #434 et les écarts de lancement; actualiser l’analyse concurrent Yelp | terminer les contrôles, consigner fait/reste dans GitHub #17 et Drive; aucun merge ni déploiement
 
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
