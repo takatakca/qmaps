@@ -8,10 +8,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: qmaps-coolify-metadata-readonly
-  cancel-in-progress: false
-
 jobs:
   inspect-existing-resource:
     runs-on: ubuntu-latest
@@ -50,11 +46,30 @@ jobs:
           QMAPS_APPLICATION_UUID: agq8q02vwtsjautqmkbbg9o5
         run: |
           set -euo pipefail
+          node <<'NODE'
+          const dns = require("node:dns/promises");
+          (async () => {
+            for (const host of ["coolify.takatak.ca", "qmaps.ca", "api.qmaps.ca"]) {
+              try {
+                const rows = await dns.lookup(host, { all: true });
+                console.log(`${host} dns_lookup=ok address_count=${rows.length}`);
+              } catch (error) {
+                console.log(`${host} dns_lookup_error=${error.code ?? "unknown"}`);
+              }
+              try {
+                const rows = await dns.resolve4(host);
+                console.log(`${host} dns_a_records=${rows.length}`);
+              } catch (error) {
+                console.log(`${host} dns_a_error=${error.code ?? "unknown"}`);
+              }
+            }
+          })().catch(() => process.exitCode = 1);
+          NODE
           health_response="$(mktemp)"
           health_status="000"
           health_curl_exit=0
           health_status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
-            --output "$health_response" --write-out '%{http_code}' \
+            --output "$health_response" --write-out 'http=%{http_code} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} first_byte=%{time_starttransfer}' \
             --header "Accept: text/plain" "$COOLIFY_API_BASE/health")" || health_curl_exit=$?
           printf 'coolify_public_health curl_exit=%s http_status=%s\n' "$health_curl_exit" "$health_status"
           if [ "$health_curl_exit" -eq 0 ] && [ "$health_status" = "200" ]; then
