@@ -626,6 +626,14 @@ class MainActivity : Activity() {
             }
             AccountEntry.Ordinary, is AccountEntry.VerifyLogin, is AccountEntry.Rejected -> Unit
         }
+        content.addView(action("Politique de confidentialité", availableWhileLoading=true) {
+            val url = "https://qmaps.ca/privacy"
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: ActivityNotFoundException) {
+                status.text = "Ouvrez $url dans un navigateur pour consulter notre politique de confidentialité."
+            }
+        })
         content.addView(action("Supprimer mon compte QMAPS", availableWhileLoading=true) {
             val url = "https://qmaps.ca/compte/fermeture"
             try {
