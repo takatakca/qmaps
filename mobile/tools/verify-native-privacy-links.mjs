@@ -16,6 +16,15 @@ assert.equal(parsedPrivacyURL.hash, "");
 assert.equal(parsedPrivacyURL.username, "");
 assert.equal(parsedPrivacyURL.password, "");
 
+const parsedDeletionURL = new URL(deletionURL);
+assert.equal(parsedDeletionURL.protocol, "https:");
+assert.equal(parsedDeletionURL.hostname, "qmaps.ca");
+assert.equal(parsedDeletionURL.pathname, "/compte/fermeture");
+assert.equal(parsedDeletionURL.search, "");
+assert.equal(parsedDeletionURL.hash, "");
+assert.equal(parsedDeletionURL.username, "");
+assert.equal(parsedDeletionURL.password, "");
+
 const androidStart = android.indexOf("private fun account()");
 assert.notEqual(androidStart, -1, "Android account screen exists");
 const androidEnd = android.indexOf("\n    private fun ", androidStart + 1);
