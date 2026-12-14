@@ -1,3 +1,5 @@
+2026-12-13 | ChatGPT / TAKATAK | chatgpt/qmaps-native-privacy-links-20261213 | active | liens confidentialité natifs et destination HTTPS sans session | tests isolés, PR brouillon sans publication
+
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
