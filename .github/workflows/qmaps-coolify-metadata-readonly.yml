@@ -36,6 +36,19 @@ jobs:
           QMAPS_APPLICATION_UUID: agq8q02vwtsjautqmkbbg9o5
         run: |
           set -euo pipefail
+          health_response="$(mktemp)"
+          health_status="000"
+          health_curl_exit=0
+          health_status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
+            --output "$health_response" --write-out '%{http_code}' \
+            --header "Accept: text/plain" "$COOLIFY_API_BASE/health")" || health_curl_exit=$?
+          printf 'coolify_public_health curl_exit=%s http_status=%s\n' "$health_curl_exit" "$health_status"
+          if [ "$health_curl_exit" -eq 0 ] && [ "$health_status" = "200" ]; then
+            printf 'coolify_public_health_body='
+            tr -cd '[:alnum:] _.-' < "$health_response" | head -c 32
+            printf '\n'
+          fi
+          rm -f "$health_response"
           if [ -z "$COOLIFY_BEARER_TOKEN" ]; then
             echo "coolify_existing_api_token_available=false"
             exit 0
