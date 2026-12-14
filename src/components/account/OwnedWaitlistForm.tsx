@@ -78,8 +78,9 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
     setError("");
   }, [storageKey]);
 
-  const verifyActive = useCallback(async () => {
-    if (!currentCapability.current || activeCheck.current || phase.current === "pending" || phase.current === "received") return;
+  const verifyActive = useCallback(async (allowTerminalReceipt = false): Promise<"found" | "none" | "failed" | "skipped"> => {
+    if (!currentCapability.current || activeCheck.current || phase.current === "pending" ||
+        (phase.current === "received" && !allowTerminalReceipt)) return "skipped";
     const check = new AbortController();
     activeCheck.current = check;
     const timeout = setTimeout(() => check.abort(), 8_000);
@@ -88,17 +89,28 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
       const result = await ownedApi<{ request?: { id?: unknown; status?: unknown } | null }>(
         path + "/current" + account, "GET", undefined, check.signal,
       );
-      if (activeCheck.current !== check) return;
+      if (activeCheck.current !== check) return "skipped";
       if (check.signal.aborted) throw new Error("Lecture de la demande interrompue");
-      if (result?.request !== null) {
-        const { id, status } = result?.request ?? {};
-        if (!isRequestId(id) || (status !== "pending" && status !== "accepted"))
-          throw new Error("Demande active inattendue");
-        confirmReceipt(id, status, null);
+      if (result?.request === null) {
+        // Keep a confirmed terminal receipt until the client explicitly prepares
+        // another request. A null active lookup must never erase that receipt.
+        setActiveRead("idle");
+        return "none";
       }
+      const { id, status } = result?.request ?? {};
+      if (!isRequestId(id) || (status !== "pending" && status !== "accepted"))
+        throw new Error("Demande active inattendue");
+      // Replace the previous receipt only after the scoped server read confirms
+      // the exact new active request.
+      confirmReceipt(id, status, null);
       setActiveRead("idle");
+      return "found";
     } catch {
-      if (activeCheck.current === check) setActiveRead("failed");
+      if (activeCheck.current === check) {
+        setActiveRead("failed");
+        return "failed";
+      }
+      return "skipped";
     } finally {
       clearTimeout(timeout);
       if (activeCheck.current === check) activeCheck.current = null;
@@ -168,7 +180,12 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
         if (check.signal.aborted || result?.id !== id || !isStatus(result.status)) throw new Error("État de demande inattendu");
         const status = result.status;
         setReceipt(current => current?.id === id ? { ...current, status } : current);
-        if (terminalStatuses.has(status)) setCancellationNote(note => note === "unavailable" ? note : null);
+        if (terminalStatuses.has(status)) {
+          setCancellationNote(note => note === "unavailable" ? note : null);
+          // A terminal receipt can coexist with a newer active request created
+          // in another tab. Recover it even when the merchant has closed arrivals.
+          if (currentCapability.current) await verifyActive(true);
+        }
       }
     } catch {
       if (statusCheck.current === check) setReceipt(current => current?.id === id ? { ...current, status: null } : current);
@@ -179,7 +196,7 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
         setCheckingStatus(false);
       }
     }
-  }, [account, path]);
+  }, [account, path, verifyActive]);
 
   useEffect(() => {
     if (restoredId) void verifyStatus(restoredId);
@@ -260,9 +277,17 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
     setError("");
   }
 
-  function prepareAfterReceipt() {
-    if (!receipt || !canPrepareAfterReceipt || phase.current !== "received" || statusCheck.current || cancellation.current) return;
-    // Only reopen a clean form. A new request requires its own submit.
+  async function prepareAfterReceipt() {
+    if (!receipt || !canPrepareAfterReceipt || phase.current !== "received" || statusCheck.current ||
+        cancellation.current || activeCheck.current || activeRead !== "idle") return;
+    if (currentAvailable) {
+      // Recheck immediately before discarding the terminal receipt. If an active
+      // request appeared in another tab, show its confirmed receipt instead.
+      const lookup = await verifyActive(true);
+      if (lookup !== "none") return;
+    }
+    // A new request still requires the client's explicit submit after this
+    // confirmed null read; never turn recovery into a POST.
     try { if (sessionStorage.getItem(storageKey) === receipt.id) sessionStorage.removeItem(storageKey); }
     catch { /* Storage is optional for checking the live receipt. */ }
     phase.current = "idle";
@@ -276,7 +301,7 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
     ? <p role="status">Vérification de votre demande…</p>
     : activeRead === "failed" ? <>
       <p role="alert">Impossible de vérifier si une demande est déjà active.</p>
-      <Button type="button" variant="outline" onClick={() => void verifyActive()}>Vérifier ma liste d’attente</Button>
+      <Button type="button" variant="outline" onClick={() => void verifyActive(phase.current === "received")}>Vérifier ma liste d’attente</Button>
     </> : null;
 
   return <section className="space-y-3" aria-labelledby={label}>
@@ -288,6 +313,7 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
         : checkingStatus ? <p role="status">Vérification de votre demande…</p>
           : <p role="alert">Impossible de vérifier l’état actuel de cette demande. Le commerce peut vous renseigner.</p>}
       {cancellationNote && <p role="alert">{cancellationNotes[cancellationNote]}</p>}
+      {currentAvailable && receipt.status !== null && terminalStatuses.has(receipt.status) && activeNotice}
       <Button type="button" variant="outline" disabled={checkingStatus || cancelling} onClick={() => void verifyStatus(receipt.id)}>
         {checkingStatus ? "Vérification…" : "Vérifier l’état de ma demande"}
       </Button>
@@ -300,7 +326,7 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
       </div> : <Button type="button" variant="outline" disabled={checkingStatus || cancelling} onClick={() => setConfirmingCancel(true)}>
         Annuler ma demande
       </Button>)}
-      {canPrepareAfterReceipt && <Button type="button" variant="outline" disabled={checkingStatus || cancelling} onClick={prepareAfterReceipt}>
+      {canPrepareAfterReceipt && <Button type="button" variant="outline" disabled={checkingStatus || cancelling || activeRead !== "idle"} onClick={() => void prepareAfterReceipt()}>
         Préparer une nouvelle demande
       </Button>}
     </> : activeNotice && !needsVerification ? activeNotice : <form className="space-y-3" aria-busy={busy} onSubmit={event => void submit(event)}>
