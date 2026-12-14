@@ -1,3 +1,13 @@
+# Vérification LIVE actualisée — 14 décembre 2026
+
+**Verdict : NO-GO pour une certification 100 % LIVE.** Le contrôle public le plus récent disponible de cette reprise est le workflow GitHub Actions [49292832588](https://github.com/takatakca/qmaps/actions/runs/49292832588), exécuté le 14 décembre à 13:13:45 UTC. Les quatre origines API servent encore le SHA `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`; santé et répertoires publics répondent correctement, mais la route anonyme `owner-reviews` renvoie `404` sur les quatre origines au lieu du refus `401` attendu. Les deux manifestes Web vérifiés servent `81c40de5d8fba94d473da1023dae3329a93d195d`; les pages et bundles testés sont accessibles. Le `main` GitHub reste `f1e50b93e54a03ca44bc07d1c3faf3718fade740`, avec le handler propriétaire présent dans le code source mais absent de l’API en production.
+
+Le diagnostic Coolify en lecture seule [49296503966](https://github.com/takatakca/qmaps/actions/runs/49296503966) a confirmé DNS et résolution A pour `coolify.takatak.ca`, `qmaps.ca` et `api.qmaps.ca`; la connexion TLS est établie, mais la requête `/api/v1/health` se termine après 15 secondes (`curl_exit=28`, HTTP `000`, aucun corps). Aucun jeton API Coolify existant ni session QA marchand préexistante n’est disponible dans les secrets sondés. Les contrôles de code sur le HEAD `51668c853a14df8e2c6045169e3a604e8f2a383c` sont verts : CI [49296512644](https://github.com/takatakca/qmaps/actions/runs/49296512644), PostgreSQL/API [49296512834](https://github.com/takatakca/qmaps/actions/runs/49296512834) et parcours marchand/invité [49296512910](https://github.com/takatakca/qmaps/actions/runs/49296512910), soit 3 workflows et 5 jobs SUCCESS. Cela ne certifie pas le déploiement de production.
+
+Aucune lecture du registre PostgreSQL de production, sauvegarde non-purgée, restauration isolée, migration, fusion ou publication API n’a été effectuée. La suite reste : inspection des seules métadonnées de la ressource Coolify existante depuis le contexte opérateur autorisé, vérification séparée du registre physique, preuve de sauvegarde/restauration isolée, puis livraison contrôlée et nouveaux tests LIVE. L’intégration Google Drive est actuellement `DISABLED_BY_ADMIN/NOT_AVAILABLE`; le journal de reprise rapporte un readback Drive effectué à 12:52 UTC, mais ce diagnostic n’a pas pu ajouter ce nouvel état dans Drive.
+
+---
+
 ## État de livraison vérifié — 6 décembre 2026
 
 **Reçu de 19:29:39–19:29:46 UTC :** trois manifestes web `200` sur `107485a1c57d08526eb2fdeda6958a30d523e11d`, API directe toujours `90e04de5c65450e5f9e55c6f43a79d50001c76dc`. L’index/module web est inchangé. La présence du code Node dans GitHub ne signifie pas qu’il est dans l’image API actuellement exécutée.
