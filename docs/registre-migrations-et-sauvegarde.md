@@ -22,6 +22,41 @@ les migrations manquantes de la révision candidate approuvée.
 
 Cela prouve le comportement du code et du schéma, pas l'état de la production.
 
+## Checklist opérateur — inspection initiale strictement lecture seule
+
+**Périmètre autorisé pour la prochaine étape : métadonnées Coolify seulement.** Cette checklist prépare les preuves; elle n'autorise pas l'accès au shell PostgreSQL, l'exécution de SQL, un backup/restore, une migration, ni une action de déploiement.
+
+Ressource documentée à retrouver dans la session opérateur déjà authentifiée :
+- Projet attendu : QMAPS — identifiant `rpj1fyrwturcdiuh1szfbxzm`.
+- Environnement attendu : `migration-pilote` — identifiant `2dwo4skavarhpptxkzb5ypvf`.
+- Application attendue : `qmaps-api-postgresql` — identifiant `agq8q02vwtsjautqmkbbg9o5`.
+- URL opérateur : `https://coolify.takatak.ca/project/rpj1fyrwturcdiuh1szfbxzm/environment/2dwo4skavarhpptxkzb5ypvf/application/agq8q02vwtsjautqmkbbg9o5`.
+
+### Reçu de l'inspection Coolify (aucun shell / aucune commande)
+
+Consigner, avec heure UTC et captures expurgées :
+1. URL et IDs du projet, environnement et application; confirmer que les trois correspondent exactement aux valeurs attendues ci-dessus.
+2. Nom affiché, type de ressource, état affiché, dernière mise à jour/déploiement et SHA de source si l'interface l'expose.
+3. Référence d'image et digest immuable réellement déployés pour l'API; noter explicitement « non exposé » si le digest n'est pas visible. Ne pas déduire un digest d'un tag.
+4. Liste des services Compose réellement attachés à cette ressource; relever les noms exacts et l'état de `qmaps-api-postgresql`, `qmaps-db` et `qmaps-migrate` s'ils existent. Ne pas supposer qu'ils sont présents parce qu'ils figurent dans la documentation.
+5. Pour le service de base, métadonnées de volume seulement : type, nom/ID, destination de montage, lecture/écriture et taille/espace libre si l'interface les expose. Ne pas ouvrir ni parcourir le contenu du volume.
+6. Référence et digest de l'image de rollback réellement disponible, ou « non exposé/absent »; ne pas présumer qu'un tag historique est récupérable.
+7. Source de déploiement, branche, commit, Dockerfile/contexte et commande Compose si visibles sans afficher les valeurs d'environnement.
+8. Confirmation écrite que l'opérateur n'a cliqué sur aucune commande Start, Stop, Restart, Redeploy, Rebuild, Migrate, Backup, Restore ou Terminal/Exec.
+
+### Critères d'arrêt immédiat
+
+- Tout écart d'ID projet/environnement/application, nom de service ou volume : arrêter et demander clarification; ne pas sélectionner une ressource ressemblante.
+- Toute donnée sensible : ne pas copier les valeurs d'environnement, mots de passe, clés, tokens, URL de connexion ou contenu de secrets dans les notes/captures.
+- Ne pas ouvrir le terminal du conteneur, ne pas exécuter `docker exec`, `psql`, `pg_dump`, `pg_restore`, `apply-upgrades.sh`, `backup.sh` ou une commande de migration pendant cette étape.
+- Ne pas créer, supprimer, redémarrer, déployer, reconstruire, migrer, sauvegarder, restaurer, faire tourner ou purger quoi que ce soit.
+
+### Étape distincte non autorisée par ce checkpoint
+
+L'identité PostgreSQL réelle et le contenu de `qmaps_private.schema_migrations` ne peuvent être lus qu'après une autorisation explicite distincte d'accès en lecture à la base de production. Cette étape devra alors prouver, sans écriture, le nom de base, rôle de lecture, version PostgreSQL, identité du conteneur/volume et les couples exacts `filename` / `applied_at` du registre. Aucune requête ni aucun accès DB n'est exécuté ou autorisé par la présente checklist.
+
+Une sauvegarde neuve non rotative, son SHA-256/TOC et une restauration isolée exigent une autre autorisation explicite; une migration ou publication exige encore une autorisation séparée. Les preuves de CI jetable et les métadonnées Coolify ne remplacent aucun de ces reçus.
+
 ## Audit du registre de production (lecture seule)
 
 Depuis la ressource Compose existante `qmaps-api-postgresql`, relever le SHA
