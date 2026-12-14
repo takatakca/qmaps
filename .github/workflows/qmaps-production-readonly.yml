@@ -8,11 +8,11 @@ on:
         required: true
         type: string
       public_listing_id:
-        description: "Verified existing public QMAPS listing UUID for anonymous route checks"
+        description: "Verified existing QMAPS listing UUID for read-only route checks"
         required: true
         type: string
       qa_scope:
-        description: "Optional authenticated read-only QA journey"
+        description: "Optional public or authenticated read-only QA journey"
         required: true
         default: public
         type: choice
@@ -23,6 +23,7 @@ on:
           - merchant
           - approved-claim
           - owner-editor
+          - owner-reviews
           - admin
           - admin-approval
 
@@ -63,6 +64,9 @@ jobs:
           args=(--api-sha "$EXPECTED_API_SHA")
           if [[ "$QA_SCOPE" == owner-editor ]]; then
             args+=(--owner-editor-routes "$PUBLIC_LISTING_ID")
+          elif [[ "$QA_SCOPE" == owner-reviews ]]; then
+            # Anonymous GET gate: exact 401 JSON and private,no-store on all four API origins.
+            args+=(--owner-reviews "$PUBLIC_LISTING_ID")
           else
             args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages)
             if [[ "$QA_SCOPE" == public ]]; then
@@ -96,7 +100,7 @@ jobs:
           QMAPS_QA_ADMIN_HANDLE: ${{ secrets.QMAPS_QA_ADMIN_HANDLE }}
           QMAPS_QA_ADMIN_PASSWORD: ${{ secrets.QMAPS_QA_ADMIN_PASSWORD }}
         run: node scripts/verify-authenticated-routing.mjs --live-qa "--${QA_SCOPE}-only"
-      - name: Recheck the independent API revision after authenticated reads
+      - name: Recheck the independent API revision after scoped read-only probes
         if: success() && inputs.qa_scope != 'public' && inputs.qa_scope != 'claim-receipt'
         env:
           EXPECTED_API_SHA: ${{ inputs.api_sha }}
