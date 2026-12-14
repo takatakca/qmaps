@@ -1,3 +1,25 @@
+# Fleet supervisor revalidation — 14 décembre 2026, 17 h 46 HNE
+
+**État à la reprise : NO-GO pour certification 100 % LIVE; aucun changement de production.** Les notes ont d'abord été relues : `AGENTS.md`, tête de `WORKLOG.md`, `docs/DEPLOYMENT.md`, runbook du registre/sauvegarde, PR #450/#453 et issue #17.
+
+## Delta nouveau depuis 12 h 41 HNE
+- Le dernier commentaire opérationnel de l'issue #17, [#7712338250](https://github.com/takatakca/qmaps/issues/17#issuecomment-7712338250), daté du 14 décembre à 15 h 07 HNE, annonce des corrections frontend collections poussées sur le HEAD `43d856c6265b9d33ec45bc5a1d7012980e7c735a` de PR #349 : libellés accessibles `aria-label`, texte français, annonce de chargement `role=status`, boutons explicitement `type=button`, états d'erreur documentés. Les runs exacts #49304326717 (CI), #49304326730 (PostgreSQL/API, 2 jobs) et #49304326761 (marchand/invité, 2 jobs) terminent SUCCESS : 3 workflows / 5 jobs. PR #349 est OPEN, non fusionnée, mergeable; sa description conserve l'avertissement « Ne pas fusionner sans le oui de Matt » et l'issue la plus récente réserve deux gestes propriétaire : redeploy Coolify puis merge #349. Aucun de ces gestes n'est exécuté.
+- PR #450 reste OPEN/DRAFT/non fusionnée, HEAD `a2b6f54b5f2cc8df031a2dd04aafab1fcfeaa46a`; CI #49352598874, PostgreSQL/API #49352598798 et marchand/invité #49352598918 terminés SUCCESS, 3/3 workflows et 5/5 jobs.
+- PR #453 reste OPEN/DRAFT/non fusionnée, HEAD `41f5636922d525777e97a6d62fa124f63f125d1d`; CI #49296063680, PostgreSQL/API #49296063592 et marchand/invité #49296063541 terminés SUCCESS, 3/3 workflows et 5/5 jobs.
+- `main` demeure `f1e50b93e54a03ca44bc07d1c3faf3718fade740`.
+
+## Accès administratifs, Drive et Coolify
+- Retest Google Drive : `DISABLED_BY_ADMIN`, `NOT_AVAILABLE`, `installed=false`; aucun outil Google Drive n'est exposé. Le rapport Phase 2 et le journal de lancement auraient été modifiés et relus à 12:52 UTC lors d'une passe antérieure; ce checkpoint 17:46 HNE ne peut pas être synchronisé dans Drive.
+- Retest du navigateur connecté : erreur exacte : **« Browser access requires the originating browser context. Open ChatGPT in the browser with the connected extension and try again. »**
+- Le dernier diagnostic API Coolify connu donne /health HTTP 200, mais les GET anonymes `/projects/{uuid}`, `/projects/{uuid}/{environment}` et `/applications/{uuid}` retournent tous HTTP 401; aucun jeton API Coolify existant ni session QA marchande préexistante n'a été trouvé. Une nouvelle sonde GET-only est déclenchée par la mise à jour de ce dossier; aucune authentification, création/lecture de secret, ni connexion manuelle n'est tentée.
+
+## LIVE à revalider dans cette passe
+Le dernier reçu public antérieur à cette passe (run #49352588033) donnait Web manifests `81c40de5d8fba94d473da1023dae3329a93d195d`, API SHA `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396` sur 4/4 origines, santé/répertoires OK et owner-reviews HTTP 404 sur 4/4 origines. Ces SHAs ne sont pas repris comme preuve fraîche : le nouveau probe public GET-only sera consulté avant clôture.
+
+Aucun merge, redeploy, déploiement, migration, SQL de production, accès secrets, achat, email, envoi externe, reset, login ou logout n'est exécuté. Le registre physique `qmaps_private.schema_migrations`, l'image/volume effectifs, la sauvegarde non-purgée et la restauration isolée restent non inspectés.
+
+---
+
 # Vérification LIVE actualisée — 14 décembre 2026
 
 **Verdict : NO-GO pour une certification 100 % LIVE.** Le dernier contrôle public sur ce HEAD disponible, GitHub Actions [49351809256](https://github.com/takatakca/qmaps/actions/runs/49351809256), a été exécuté le 14 décembre à 17:46:14 UTC. Les quatre origines API servent encore le SHA `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`; santé et répertoires publics passent, mais `owner-reviews` renvoie HTTP `404` sur les quatre origines au lieu du refus `401` attendu. Les deux manifestes Web vérifiés servent `81c40de5d8fba94d473da1023dae3329a93d195d`; les routes et bundles contrôlés sont accessibles. Le `main` GitHub reste `f1e50b93e54a03ca44bc07d1c3faf3718fade740`, avec le handler propriétaire présent dans la source, contrairement à l’API LIVE.
