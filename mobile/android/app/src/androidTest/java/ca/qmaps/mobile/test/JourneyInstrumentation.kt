@@ -129,8 +129,10 @@ class JourneyInstrumentation : Instrumentation() {
                 onUi { check(checkNotNull(sceneRoot().findText("Compte")).performClick()) }
                 awaitScreen("Compte") {
                     sceneRoot().findText("Se connecter") != null &&
+                        sceneRoot().findText("Politique de confidentialité") != null &&
                         sceneRoot().findText("Supprimer mon compte QMAPS") != null
                 }
+                verifyAccountLegalLinks(sceneRoot())
                 capture(activity, "compte")
             } finally {
                 runOnMainSync { activity.finish() }
@@ -141,6 +143,40 @@ class JourneyInstrumentation : Instrumentation() {
             putString("stream", result.exceptionOrNull()?.stackTraceToString() ?: "Discovery and account verified")
         }
         finish(if (result.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, response)
+    }
+
+    // Intercept the outgoing activity instead of starting a browser or making a request.
+    private fun verifyAccountLegalLinks(root: View) {
+        val opened = mutableListOf<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult {
+                opened.add(Intent(intent))
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        addMonitor(monitor)
+        try {
+            onUi {
+                for ((label, expected) in listOf(
+                    "Politique de confidentialité" to "https://qmaps.ca/privacy",
+                    "Supprimer mon compte QMAPS" to "https://qmaps.ca/compte/fermeture",
+                )) {
+                    opened.clear()
+                    val link = checkNotNull(root.findText(label))
+                    check(link.isEnabled && link.isClickable && link.performClick())
+                    val intent = opened.single()
+                    check(intent.action == Intent.ACTION_VIEW && intent.dataString == expected)
+                    check(intent.clipData == null && intent.selector == null)
+                    // The framework may provide the app's public referrer. No other extras are allowed.
+                    val extras = intent.extras
+                    check(extras == null || extras.keySet().all {
+                        it == Intent.EXTRA_REFERRER && extras.get(it)?.toString() == "android-app://ca.qmaps.mobile"
+                    })
+                }
+            }
+        } finally {
+            removeMonitor(monitor)
+        }
     }
 
     private fun <T> onUi(operation: () -> T): T {
