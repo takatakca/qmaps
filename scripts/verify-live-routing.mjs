@@ -90,6 +90,8 @@ export async function verifyLiveRouting(request = fetch) {
 
 const smokePageSize = 12;
 const idShape = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+// Protected receipt routes require a session before resolving the record.
+const anonymousProbeId = "00000000-0000-4000-8000-000000000000";
 const cursorShape = /^[A-Za-z0-9_-]{1,512}$/;
 const inMontreal = (value) => typeof value === "string" &&
   value.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase() === "montreal";
@@ -155,15 +157,14 @@ export async function verifyOwnerReviewsRouting(placeId, request = fetch) {
 async function verifyOwnershipConsole(request) {
   // These routes require a session before looking up the account or record.
   // A fixture UUID stands in for any receipt or account identifier.
-  const fixture = "00000000-0000-4000-8000-000000000000";
   const paths = [
-    `/console/claims/${fixture}`,
+    `/console/claims/${anonymousProbeId}`,
     "/console/claim-decisions",
     "/console/owner-transfers",
     "/console/owner-transfers/page",
-    `/console/owner-transfers/requests/${fixture}`,
-    `/console/owner-transfers/${fixture}`,
-    `/console/photo-reports/page?account=${fixture}`,
+    `/console/owner-transfers/requests/${anonymousProbeId}`,
+    `/console/owner-transfers/${anonymousProbeId}`,
+    `/console/photo-reports/page?account=${anonymousProbeId}`,
   ];
   return Promise.all(privateApiBases.flatMap(base => paths.map(async path => {
     const url = base + path;
@@ -370,7 +371,7 @@ export async function runCli(args, request = fetch) {
   let pages = false;
   let ownershipConsole = false;
   let sha, webSha;
-  let claimPlace, claimReceiptPlace, subscriptionPlace, ownerEditorPlace, ownerReviewsPlace;
+  let claimPlace, claimReceiptPlace, claimWithdrawalPlace, subscriptionPlace, ownerEditorPlace, ownerReviewsPlace;
   let mediaPlace, mediaPhoto;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--directory-pages" && !pages) pages = true;
@@ -378,13 +379,14 @@ export async function runCli(args, request = fetch) {
     else if (args[i] === "--web-sha" && webSha === undefined) webSha = args[++i] ?? "";
     else if (args[i] === "--claim-routes" && claimPlace === undefined) claimPlace = args[++i] ?? "";
     else if (args[i] === "--claim-receipt-route" && claimReceiptPlace === undefined) claimReceiptPlace = args[++i] ?? "";
+    else if (args[i] === "--claim-withdrawal-route" && claimWithdrawalPlace === undefined) claimWithdrawalPlace = args[++i] ?? "";
     else if (args[i] === "--subscription-route" && subscriptionPlace === undefined) subscriptionPlace = args[++i] ?? "";
     else if (args[i] === "--owner-editor-routes" && ownerEditorPlace === undefined) ownerEditorPlace = args[++i] ?? "";
     else if (args[i] === "--owner-reviews" && ownerReviewsPlace === undefined) ownerReviewsPlace = args[++i] ?? "";
     else if (args[i] === "--ownership-console" && !ownershipConsole) ownershipConsole = true;
     else if (args[i] === "--media-place" && mediaPlace === undefined) mediaPlace = args[++i] ?? "";
     else if (args[i] === "--media-photo" && mediaPhoto === undefined) mediaPhoto = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--claim-receipt-route UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--owner-reviews UUID] [--ownership-console] [--media-place UUID --media-photo UUID]");
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--claim-receipt-route UUID] [--claim-withdrawal-route UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--owner-reviews UUID] [--ownership-console] [--media-place UUID --media-photo UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
@@ -395,6 +397,10 @@ export async function runCli(args, request = fetch) {
   if (claimReceiptPlace !== undefined) {
     if (sha === undefined) throw new TypeError("La vérification de la route de reçu exige --api-sha.");
     requireListingId(claimReceiptPlace);
+  }
+  if (claimWithdrawalPlace !== undefined) {
+    if (sha === undefined) throw new TypeError("La vérification du reçu de retrait exige --api-sha.");
+    requireListingId(claimWithdrawalPlace);
   }
   if (subscriptionPlace !== undefined) {
     if (sha === undefined) throw new TypeError("La vérification de la route d’abonnement exige --api-sha.");
@@ -432,6 +438,7 @@ export async function runCli(args, request = fetch) {
     pages ? verifyDirectoryPages(request) : [],
     claimPlace === undefined ? [] : verifyClaimRouting(claimPlace, request),
     claimReceiptPlace === undefined ? [] : verifyPrivateListingRoute(claimReceiptPlace, "claim/receipt", request),
+    claimWithdrawalPlace === undefined ? [] : verifyPrivateListingRoute(claimWithdrawalPlace, `claim/withdrawals/${anonymousProbeId}`, request),
     subscriptionPlace === undefined ? [] : verifyPrivateListingRoute(subscriptionPlace, "billing/subscription", request),
     ownerEditorPlace === undefined ? [] : verifyOwnerEditorRoutes(ownerEditorPlace, request),
     ownerReviewsPlace === undefined ? [] : verifyOwnerReviewsRouting(ownerReviewsPlace, request),
