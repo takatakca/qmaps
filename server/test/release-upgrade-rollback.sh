@@ -404,6 +404,9 @@ check_schema_grant 'the guarded owner menu availability write EXECUTE grant' \
 check_schema_grant 'the owner transfer queue EXECUTE grant' \
   'revoke execute on function public.qmaps_pending_owner_transfers() from authenticated' \
   'grant execute on function public.qmaps_pending_owner_transfers() to authenticated'
+check_schema_grant 'the paginated owner transfer queue EXECUTE grant' \
+  'revoke execute on function public.qmaps_pending_owner_transfers_page(timestamptz,uuid) from authenticated' \
+  'grant execute on function public.qmaps_pending_owner_transfers_page(timestamptz,uuid) to authenticated'
 check_schema_grant 'the exact owner transfer receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owner_transfer_decision(uuid) from authenticated' \
   'grant execute on function public.qmaps_read_owner_transfer_decision(uuid) to authenticated'

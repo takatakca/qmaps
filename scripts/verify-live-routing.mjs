@@ -165,6 +165,7 @@ async function verifyOwnershipConsole(request) {
     `/console/owner-transfers/requests/${anonymousProbeId}`,
     `/console/owner-transfers/${anonymousProbeId}`,
     `/console/photo-reports/page?account=${anonymousProbeId}`,
+    `/console/listing-reports/${anonymousProbeId}/receipt?account=${anonymousProbeId}`,
   ];
   return Promise.all(privateApiBases.flatMap(base => paths.map(async path => {
     const url = base + path;
