@@ -29,6 +29,7 @@ Le workflow manuel `qmaps-production-readonly.yml` exécute les contrôles anony
 | Mode | Variables à fournir par le coffre | Preuve attendue |
 | --- | --- | --- |
 | Client | `QMAPS_QA_CLIENT_HANDLE`, `QMAPS_QA_CLIENT_SESSIONS`, `QMAPS_QA_OBSERVER_HANDLE`, `QMAPS_QA_OBSERVER_SESSIONS` | Deux identités distinctes, leurs préférences et favoris lisibles, le refus `409` si le contexte de lecture désigne l’autre compte de recette et le refus de la console. Aucune fiche de test nécessaire. |
+| Revendication retirée | `QMAPS_QA_CLIENT_HANDLE`, `QMAPS_QA_CLIENT_SESSIONS`, `QMAPS_QA_PLACE_ID`, `QMAPS_QA_WITHDRAWN_CLAIM_ID` | Le demandeur relit le reçu privé de sa revendication déjà retirée sur `qmaps.ca` et `www.qmaps.ca`. Les deux réponses portent `private, no-store` et la route refuse un contexte de compte différent. |
 | Commerçant | `QMAPS_QA_MERCHANT_HANDLE`, `QMAPS_QA_MERCHANT_SESSIONS`, `QMAPS_QA_PLACE_ID` | Fiche désignée détenue par le commerçant, profil exact lisible avec son compte, contexte de compte différent et console refusés. La fiche n’a pas besoin d’être publique. |
 | Revendication approuvée | Mêmes variables que pour le commerçant. Choisir une fiche ayant déjà une revendication approuvée pour ce compte sur l’API indépendante. | Chaque domaine couvert renvoie la décision enregistrée, le droit de gestion actuel et le profil exact de la fiche. La lecture de la revendication vérifie également le refus JSON exact du contexte d’un autre compte. |
 | Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_SESSIONS` | Console QMAPS PostgreSQL/PostGIS, ses trois compteurs et la file de revendications lisibles pour le compte exact. Ces deux lectures doivent refuser un contexte de compte différent. Une file vide est valide. Aucune décision, fiche ou modification de rôle. |
@@ -37,6 +38,7 @@ Le workflow manuel `qmaps-production-readonly.yml` exécute les contrôles anony
 
 ```sh
 node scripts/verify-authenticated-routing.mjs --live-qa --client-only --existing-sessions
+node scripts/verify-authenticated-routing.mjs --live-qa --claim-withdrawal-only --existing-sessions
 node scripts/verify-authenticated-routing.mjs --live-qa --merchant-only --existing-sessions
 node scripts/verify-authenticated-routing.mjs --live-qa --approved-claim-only --existing-sessions
 node scripts/verify-authenticated-routing.mjs --live-qa --admin-only --existing-sessions
@@ -47,6 +49,8 @@ node scripts/verify-authenticated-routing.mjs --live-qa --admin-moderation-only 
 Chaque variable `QMAPS_QA_<RÔLE>_SESSIONS` contient un objet JSON qui associe à `https://qmaps.ca` et `https://www.qmaps.ca` le cookie complet `__Host-qmaps_session` déjà autorisé pour l’origine en question. Ajouter `https://qmaps.takatak.ca` pour chaque rôle si ses sessions y sont également autorisées. Le vérificateur contacte uniquement les origines fournies. Les cookies doivent être distincts pour chaque rôle et chaque domaine. Les identifiants `HANDLE` et les identifiants de fiche ou de revendication restent requis selon le rôle. Une session manquante, expirée ou associée à un autre compte fait échouer le parcours.
 
 Pour la preuve côté commerçant, utiliser `--approved-claim-only`. Pour le reçu de l’administrateur qui a pris la décision, utiliser `--admin-approval-only`. Comparer la révision de l’API servie avec `node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"` avant et après les lectures connectées. Une fiche attribuée directement ne suffit pas. Si aucun couple compte/fiche autorisé ne possède déjà cet historique, consigner le contrôle comme bloqué. Le reçu atteste l’état enregistré au moment de la lecture. Le parcours de soumission et de décision se rejoue sur la pile jetable.
+
+Le mode `--claim-withdrawal-only` s’utilise après livraison de la route privée et le contrôle de SHA avant et après. Fournir les sessions client existantes du même demandeur pour `qmaps.ca` et `www.qmaps.ca`, ainsi que les UUID de la fiche et de sa demande déjà retirée. Ce mode se limite à ces deux domaines. Le vérificateur consigne le résultat par domaine. En l’absence du reçu ou des sessions déjà autorisées, consigner le contrôle comme bloqué.
 
 Le mode `--admin-moderation-only` s’utilise après livraison de la route paginée des photos et du reçu privé de modération. Employer le même contrôle de SHA avant et après. Le reçu doit déjà appartenir au compte administrateur autorisé. Une page de photos vide est valable. Le vérificateur ne consigne ni les identifiants ni le contenu des réponses.
 

@@ -307,6 +307,94 @@ describe("QMAPS authenticated release verification", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  const withdrawnClaimId = "a9bf0001-0000-4000-8000-000000000044";
+  const withdrawalRoute = `/places/${ownerPlace}/claim/withdrawals/${withdrawnClaimId}`;
+  const withdrawalCookies = Object.fromEntries(clientOrigins.map((origin, i) => [origin,
+    `__Host-qmaps_session=${String(i + 1).repeat(43)}`]));
+  const withdrawalFixture = () => ({
+    QMAPS_QA_CLIENT_HANDLE: "qa-client",
+    QMAPS_QA_CLIENT_SESSIONS: JSON.stringify(withdrawalCookies),
+    QMAPS_QA_PLACE_ID: ownerPlace,
+    QMAPS_QA_WITHDRAWN_CLAIM_ID: withdrawnClaimId,
+  });
+
+  it("requires the exact listing, withdrawn claim and existing client sessions before any request", async () => {
+    expect(readLiveQaScope(["--live-qa", "--claim-withdrawal-only", "--existing-sessions"])).toBe("claim-withdrawal");
+    expect(() => readLiveQaScope(["--live-qa", "--claim-withdrawal-only"])).toThrow("sessions existantes");
+    const request = vi.fn();
+    const env = withdrawalFixture();
+    await expect(verifyAuthenticatedRouting(env, request, vi.fn(), "claim-withdrawal"))
+      .rejects.toThrow("sessions existantes");
+    for (const key of ["QMAPS_QA_PLACE_ID", "QMAPS_QA_WITHDRAWN_CLAIM_ID"] as const) {
+      for (const value of [undefined, "uuid-invalide", `${env[key]}\n`]) {
+        await expect(verifyAuthenticatedRouting({ ...env, [key]: value }, request, vi.fn(), "claim-withdrawal",
+          { existingSessions: true })).rejects.toThrow(key);
+      }
+    }
+    const incompleteCookies = JSON.stringify({ [clientOrigins[0]]: withdrawalCookies[clientOrigins[0]] });
+    await expect(verifyAuthenticatedRouting({ ...env, QMAPS_QA_CLIENT_SESSIONS: incompleteCookies }, request, vi.fn(),
+      "claim-withdrawal", { existingSessions: true })).rejects.toThrow("QMAPS_QA_CLIENT_SESSIONS");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["exact", ""], ["wrong place", "Reçu exact de retrait"], ["wrong claim", "Reçu exact de retrait"],
+    ["wrong account", "Reçu exact de retrait"], ["pending", "Reçu exact de retrait"], ["extra field", "Reçu exact de retrait"],
+    ["old API", "/places/{id}/claim/withdrawals/{id} — HTTP 404"], ["shared cache", "réponse privée"],
+    ["missing private", "réponse privée"], ["public directive", "réponse privée"], ["context accepted", "attendu 409"],
+    ["different session account", "comptes différents du domaine principal"],
+  ])("verifies the exact withdrawn receipt for the same applicant on both domains (%s)", async (scenario, failure) => {
+    const account = clientRoles["qa-client"];
+    const other = clientRoles["qa-observer"];
+    const receipt = { account, placeId: ownerPlace, claimId: withdrawnClaimId, status: "withdrawn" };
+    const privateHeaders = { "Cache-Control": "private, no-store" };
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const target = new URL(url);
+      const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+      const cookie = new Headers(options.headers).get("cookie");
+      expect(clientOrigins.slice(0, 2)).toContain(target.origin);
+      expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
+      expect(options.body).toBeUndefined();
+      if (!cookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+      expect(cookie).toBe(withdrawalCookies[target.origin]);
+      if (path === "/me") return Response.json({ id: scenario === "different session account" &&
+        target.origin === clientOrigins[1] ? other : account, handle: "qa-client", roles: ["user"] });
+      expect(path).toBe(withdrawalRoute);
+      const boundAccount = target.searchParams.get("account");
+      expect([...target.searchParams]).toEqual([["account", boundAccount]]);
+      if (boundAccount !== account && scenario !== "context accepted") {
+        expect(boundAccount).toBe("00000000-0000-4000-8000-000000000001");
+        return Response.json({ error: "Session modifiée" }, { status: 409, headers: privateHeaders });
+      }
+      if (scenario === "old API") return Response.json({ error: privateMarker }, { status: 404, headers: privateHeaders });
+      return Response.json({ ...receipt,
+        account: scenario === "wrong account" ? other : account,
+        placeId: scenario === "wrong place" ? other : ownerPlace,
+        claimId: scenario === "wrong claim" ? other : withdrawnClaimId,
+        status: scenario === "pending" ? "pending" : "withdrawn",
+        ...(scenario === "extra field" ? { secret: privateMarker } : {}),
+      }, { headers: {
+        "Cache-Control": scenario === "shared cache" ? "private, max-age=60" : scenario === "missing private" ? "no-store" :
+          scenario === "public directive" ? "public, private, no-store" : "private, no-store",
+      } });
+    });
+    const report = vi.fn();
+    const run = verifyAuthenticatedRouting(withdrawalFixture(), request, report, "claim-withdrawal", { existingSessions: true });
+    let outcome = "";
+    if (failure) {
+      await expect(run.catch((error: Error) => { outcome = error.message; throw error; })).rejects.toThrow(failure);
+    } else {
+      await run;
+      expect(report).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls.filter(([url]) => url.includes(withdrawalRoute))).toHaveLength(4);
+    }
+    if (scenario === "different session account")
+      expect(request.mock.calls.filter(([url]) => url.startsWith(clientOrigins[1]) && url.includes(withdrawalRoute))).toHaveLength(0);
+    const diagnostics = report.mock.calls.flat().join(" ") + outcome;
+    for (const value of [privateMarker, account, ownerPlace, withdrawnClaimId, ...Object.values(withdrawalCookies)])
+      expect(diagnostics).not.toContain(value);
+  });
+
   it.each(["ready", "old photo route", "shared photo cache", "wrong receipt", "different reviewer", "context accepted",
     "unavailable receipt", "empty receipt"])("verifies moderation reads for the same admin (%s)", async scenario => {
     const env = adminModerationFixture();
