@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-admin-moderation-readonly-proof | 87 tests ciblés verts | vérifier en lecture seule la page de photos et le reçu privé avec une session admin existante | confirmer la recette PostgreSQL et la CI avant fusion
+
 2026-12-15 | Codex | codex/qmaps-listing-moderation-receipt-navigation | défaut reproduit puis corrigé en Chromium et PostgreSQL 17.12 jetable, 217 tests Web verts | conserver le reçu exact du signalement pendant la navigation du même administrateur | confirmer la CI et vérifier la publication Web et API séparément
 
 2026-12-15 | Codex | codex/qmaps-photo-moderation-release-check | absence de contrôle reproduite sur les quatre accès API | vérifier sans session la route paginée des photos signalées pendant le contrôle du SHA de gestion | exécuter après la livraison autorisée de l’API
