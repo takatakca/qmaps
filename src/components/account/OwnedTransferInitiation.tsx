@@ -6,6 +6,7 @@ import { isModerationAccessRefusal } from "@/hooks/useModerationQueue";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
 const route = "console/owner-transfers";
+const creationConflict = "Le transfert ne peut pas être enregistré dans cet état.";
 const fields = {
   placeId: "Identifiant de la fiche",
   currentOwnerId: "Identifiant du compte actuellement responsable",
@@ -115,7 +116,9 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
       } catch (failure) {
         if (signal.aborted) return;
         if (isModerationAccessRefusal(failure)) { setAttempt(null); onRefused(failure); return; }
-        if (failure instanceof QmapsRequestError && [400, 404, 409, 422].includes(failure.status)) {
+        // QMAPS sends this exact conflict when the creation transaction rejects the draft.
+        if (failure instanceof QmapsRequestError && ([400, 404, 422].includes(failure.status) ||
+            (failure.status === 409 && failure.message === creationConflict))) {
           setAttempt(null);
           setNotice({ success: false, text: failure.status === 404
             ? "La création de transferts n’est pas disponible sur ce serveur." : failure.message });

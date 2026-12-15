@@ -364,6 +364,68 @@ describe("QMAPS live routing smoke", () => {
     });
   });
 
+  describe("ownership console publication proof", () => {
+    const sha = "1234567890abcdef1234567890abcdef12345678";
+    const fixture = "00000000-0000-4000-8000-000000000000";
+    const photoPage = `/console/photo-reports/page?account=${fixture}`;
+    const paths = [
+      `/console/claims/${fixture}`, "/console/claim-decisions", "/console/owner-transfers",
+      "/console/owner-transfers/page", `/console/owner-transfers/requests/${fixture}`,
+      `/console/owner-transfers/${fixture}`, photoPage,
+    ];
+    const bases = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"]
+      .map(origin => origin + "/api/v1/browser").concat("https://api.qmaps.ca/v1");
+    const expected = bases.flatMap(base => paths.map(path => base + path));
+
+    it.each(["ready", "missing queue", "missing photo page", "shared receipt cache", "changed API"])(
+      "requires protected ownership routes and the same API release (%s)", async scenario => {
+        let manifests = 0;
+        const request = vi.fn(async (url: string, options: RequestInit) => {
+          expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
+          const headers = new Headers(options.headers);
+          expect(headers.has("Authorization") || headers.has("Cookie")).toBe(false);
+          if (url.endsWith("/release")) {
+            const observed = ++manifests > 4 && scenario === "changed API" ? "a".repeat(40) : sha;
+            return Response.json({ service: "QMAPS", component: "api", sha: observed }, {
+              headers: { "Cache-Control": "no-store" },
+            });
+          }
+          if (!expected.includes(url)) return apiResponse(url);
+          if (scenario === "missing queue" && url === bases[0] + paths[3])
+            return Response.json({ error: "Introuvable" }, { status: 404 });
+          if (scenario === "missing photo page" && url === bases[1] + photoPage)
+            return Response.json({ error: "Introuvable" }, { status: 404 });
+          const cache = scenario === "shared receipt cache" && url === bases[3] + paths[4]
+            ? "no-store" : "private, no-store";
+          return Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": cache } });
+        });
+
+        const results = await runCli(["--api-sha", sha, "--ownership-console"], request);
+        expect(results.filter(row => expected.includes(row.url)).map(row => row.url)).toEqual(expected);
+        const calls = request.mock.calls.map(([url]) => url);
+        expect(calls.slice(0, 4).every(url => url.endsWith("/release"))).toBe(true);
+        expect(calls.slice(-4)).toEqual(calls.slice(0, 4));
+        const errors = results.filter(row => row.error);
+        if (scenario === "missing queue") expect(errors).toEqual([{ url: bases[0] + paths[3], error: expect.stringContaining("HTTP 404") }]);
+        else if (scenario === "missing photo page")
+          expect(errors).toEqual([{ url: bases[1] + photoPage, error: expect.stringContaining("HTTP 404") }]);
+        else if (scenario === "shared receipt cache") expect(errors).toEqual([{ url: bases[3] + paths[4], error: expect.stringContaining("privé") }]);
+        else if (scenario === "changed API") {
+          expect(errors).toHaveLength(4);
+          expect(errors.every(row => row.phase === "après les contrôles" && row.error?.includes("SHA API reçu"))).toBe(true);
+        } else expect(errors).toEqual([]);
+      },
+    );
+
+    it("requires an exact API SHA and rejects duplicate scopes before any request", async () => {
+      const request = vi.fn();
+      await expect(runCli(["--ownership-console"], request)).rejects.toThrow("exige --api-sha");
+      await expect(runCli(["--api-sha", "court", "--ownership-console"], request)).rejects.toThrow("40 caractères");
+      await expect(runCli(["--api-sha", sha, "--ownership-console", "--ownership-console"], request)).rejects.toThrow("Usage");
+      expect(request).not.toHaveBeenCalled();
+    });
+  });
+
   describe("stable release evidence across combined HTTP checks", () => {
     const sha = "1234567890abcdef1234567890abcdef12345678";
     const other = "a".repeat(40);

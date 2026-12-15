@@ -14,6 +14,12 @@ Un `404` sur cette route signale que la disponibilité attendue reste à confirm
 
 Pour une révision qui livre le reçu exact de revendication, le mode `claim-receipt` du workflow vérifie aussi `GET /places/{fiche}/claim/receipt` sur l’API directe et ses alias navigateur. Le refus doit être un `401` JSON QMAPS avec `Cache-Control: private, no-store`. Utiliser le SHA de la révision et un UUID de fiche publique existante. Le contrôle s’exécute sans session ni écriture. La relecture du contenu du reçu reste un contrôle connecté séparé.
 
+Après livraison de l’API de gestion, le mode `ownership-console` contrôle les refus anonymes des reçus de revendication et de transfert, de l’historique des décisions et des files paginées de transferts et de photos signalées. Il exige le SHA API complet et le refus `401` JSON privé sur l’API directe et les trois alias navigateur. Le vérificateur envoie un UUID fictif pour les reçus et le paramètre de compte de la file photo. Les lectures connectées se vérifient avec les sessions déjà autorisées.
+
+```sh
+node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --ownership-console
+```
+
 ## Avis marchands après livraison de l’API
 
 Avec une fiche publique existante, vérifier la même version d’API avant et après les lectures sur les trois domaines et l’API directe.
@@ -30,7 +36,7 @@ La recette Chromium utilise des données synthétiques. La suite PostgreSQL isol
 
 ## Vérifier un rôle en production, en lecture seule
 
-Le workflow manuel `qmaps-production-readonly.yml` exécute les contrôles anonymes `public`, `claim-receipt`, `owner-editor` et `owner-reviews`. Pour les lectures connectées, exécuter `scripts/verify-authenticated-routing.mjs` avec Node 22 ou plus récent et le mode `--existing-sessions`. Le vérificateur réutilise les sessions déjà autorisées et envoie uniquement des requêtes GET.
+Le workflow manuel `qmaps-production-readonly.yml` exécute les contrôles anonymes `public`, `claim-receipt`, `owner-editor`, `owner-reviews` et `ownership-console`. Pour les lectures connectées, exécuter `scripts/verify-authenticated-routing.mjs` avec Node 22 ou plus récent et le mode `--existing-sessions`. Le vérificateur réutilise les sessions déjà autorisées et envoie uniquement des requêtes GET.
 
 | Mode | Variables à fournir par le coffre | Preuve attendue |
 | --- | --- | --- |
@@ -39,6 +45,7 @@ Le workflow manuel `qmaps-production-readonly.yml` exécute les contrôles anony
 | Revendication approuvée | Mêmes variables que pour le commerçant. Choisir une fiche ayant déjà une revendication approuvée pour ce compte sur l’API indépendante. | Chaque domaine couvert renvoie la décision enregistrée, le droit de gestion actuel et le profil exact de la fiche. La lecture de la revendication vérifie également le refus JSON exact du contexte d’un autre compte. |
 | Admin | `QMAPS_QA_ADMIN_HANDLE`, `QMAPS_QA_ADMIN_SESSIONS` | Console QMAPS PostgreSQL/PostGIS, ses trois compteurs et la file de revendications lisibles pour le compte exact. Ces deux lectures doivent refuser un contexte de compte différent. Une file vide est valide. Aucune décision, fiche ou modification de rôle. |
 | Reçu administrateur | Variables du mode Admin et `QMAPS_QA_APPROVED_CLAIM_ID` fourni par le coffre. | Le reçu privé identifie exactement la demande déjà approuvée par cet administrateur et confirme que son attribution est toujours valide. La lecture du reçu vérifie aussi le refus du contexte de compte différent. |
+| Modération | Variables du mode Admin et `QMAPS_QA_LISTING_REPORT_ID` fourni par le coffre. | La première page de photos signalées et le reçu exact d’un signalement déjà traité par cet administrateur sont lisibles avec des réponses privées et sans mise en cache. Les deux routes refusent le contexte de compte différent. |
 
 ```sh
 node scripts/verify-authenticated-routing.mjs --live-qa --client-only --existing-sessions
@@ -46,11 +53,14 @@ node scripts/verify-authenticated-routing.mjs --live-qa --merchant-only --existi
 node scripts/verify-authenticated-routing.mjs --live-qa --approved-claim-only --existing-sessions
 node scripts/verify-authenticated-routing.mjs --live-qa --admin-only --existing-sessions
 node scripts/verify-authenticated-routing.mjs --live-qa --admin-approval-only --existing-sessions
+node scripts/verify-authenticated-routing.mjs --live-qa --admin-moderation-only --existing-sessions
 ```
 
 Chaque variable `QMAPS_QA_<RÔLE>_SESSIONS` contient un objet JSON qui associe à `https://qmaps.ca` et `https://www.qmaps.ca` le cookie complet `__Host-qmaps_session` déjà autorisé pour l’origine en question. Ajouter `https://qmaps.takatak.ca` pour chaque rôle si ses sessions y sont également autorisées. Le vérificateur contacte uniquement les origines fournies. Les cookies doivent être distincts pour chaque rôle et chaque domaine. Les identifiants `HANDLE` et les identifiants de fiche ou de revendication restent requis selon le rôle. Une session manquante, expirée ou associée à un autre compte fait échouer le parcours.
 
 Pour la preuve côté commerçant, utiliser `--approved-claim-only`. Pour le reçu de l’administrateur qui a pris la décision, utiliser `--admin-approval-only`. Comparer la révision de l’API servie avec `node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"` avant et après les lectures connectées. Une fiche attribuée directement ne suffit pas. Si aucun couple compte/fiche autorisé ne possède déjà cet historique, consigner le contrôle comme bloqué. Le reçu atteste l’état enregistré au moment de la lecture. Le parcours de soumission et de décision se rejoue sur la pile jetable.
+
+Le mode `--admin-moderation-only` s’utilise après livraison de la route paginée des photos et du reçu privé de modération. Employer le même contrôle de SHA avant et après. Le reçu doit déjà appartenir au compte administrateur autorisé. Une page de photos vide est valable. Le vérificateur ne consigne ni les identifiants ni le contenu des réponses.
 
 Le mode `owner-editor` vérifie les neuf sections de gestion de la fiche (profil, contact, adresse, catégories, horaires, heures spéciales, histoire, commodités et attributs). Le workflow utilise l’UUID public fourni et exige un refus JSON `401` non mis en cache pour chaque route sur les trois domaines web et sur l’API directe. Il encadre les contrôles par la comparaison du SHA exact de l’API. Un `404` ou une réponse HTML ne compte pas comme un refus valable. La commande équivalente est `node scripts/verify-live-routing.mjs --api-sha "$QMAPS_APPROVED_API_SHA" --owner-editor-routes "$QMAPS_PUBLIC_LISTING_ID"`.
 

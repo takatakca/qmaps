@@ -1,11 +1,12 @@
 import { directoryCandidateKey, directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import {
+  OwnedReportReceiptScope,
   PublisherModeration,
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
-import { ClaimQueue, OwnedClaim, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
+import { ClaimQueue, OwnedClaim, OwnedClaimDecisionScope, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
 import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
@@ -115,6 +116,7 @@ function Console({ userId, onVerifySession }: {
           claim_rejection_reason_available?: boolean;
           claim_decision_history_available?: boolean;
           listing_report_receipt_available?: boolean;
+          photo_report_paging_available?: boolean;
         }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
       } catch (error) {
         // A background refresh is not a verification of the browser account.
@@ -162,6 +164,7 @@ function Console({ userId, onVerifySession }: {
       </Button>}
     </section>;
   }
+  const photoPagingAvailable = status.data.photo_report_paging_available === true;
   return (
     <section className="space-y-5">
       <h2 className="text-2xl font-bold">État de la plateforme</h2>
@@ -189,7 +192,8 @@ function Console({ userId, onVerifySession }: {
         <h2 id="moderation-title" className="text-2xl font-bold">Modération de l’annuaire QMAPS</h2>
         <PublisherModeration key={"listing-reports:" + userId} userId={userId} onVerifySession={onVerifySession}
           receiptAvailable={status.data.listing_report_receipt_available === true} />
-        <PhotoModeration key={userId} userId={userId} onVerifySession={onVerifySession} />
+        <PhotoModeration key={userId + ":" + photoPagingAvailable} userId={userId} onVerifySession={onVerifySession}
+          pagingAvailable={photoPagingAvailable} />
       </section>
       <ClosureQueue userId={userId} onVerifySession={onVerifySession} />
       <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession}
@@ -1283,6 +1287,8 @@ export default function OwnedWorkspace() {
         <OwnedClaimDraftScope key={claimDraftOwner ?? "anonymous"}>
         <OwnedPostWithdrawalScope>
         <OwnedTransferReceiptScope key={user?.roles.includes("admin") === false ? "anonymous" : claimDraftOwner ?? "anonymous"}>
+        <OwnedClaimDecisionScope>
+        <OwnedReportReceiptScope>
         {!ready ? (
           <p>Vérification de la session…</p>
         ) : error ? (
@@ -1357,6 +1363,8 @@ export default function OwnedWorkspace() {
             )}
           </>
         )}
+        </OwnedReportReceiptScope>
+        </OwnedClaimDecisionScope>
         </OwnedTransferReceiptScope>
         </OwnedPostWithdrawalScope>
         </OwnedClaimDraftScope>

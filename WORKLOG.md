@@ -1,3 +1,25 @@
+2026-12-15 | Codex | codex/qmaps-claim-submission-stalled-response | deux blocages reproduits, 183 tests ciblés verts | borner l’envoi de revendication et le suivi sans renvoyer automatiquement la demande | confirmer la recette Chromium, la CI et la publication Web autorisée
+
+2026-12-15 | Codex | codex/qmaps-transfer-creation-ambiguous-conflict | défaut reproduit, 67 tests ciblés verts | conserver la référence de création d’un transfert après un conflit HTTP ambigu | confirmer la recette Chromium et la CI avant fusion
+
+2026-12-15 | Codex | codex/qmaps-claim-history-timeout | blocages des deux pages reproduits, 218 tests Web ciblés verts | permettre au demandeur de relire la page de suivi exacte après une réponse suspendue, sans perdre les dossiers déjà affichés | confirmer la recette Chromium et les contrôles du candidat
+
+2026-12-15 | Codex | codex/qmaps-owner-reviews-guest-aliases-20261212 → PR #442 | synchronisé sur fa5be356 | contrôler les refus JSON privés des deux GET anonymes des avis propriétaires avant la préparation SQL | confirmer la recette HTTP et les contrôles sur cette base
+
+2026-12-15 | Codex | codex/qmaps-claim-console-timeouts | blocages POST et GET reproduits, 194 tests ciblés verts | borner les lectures et les décisions de revendication, puis relire le reçu exact sans rejouer la décision | vérifier la CI et le Web après livraison autorisée
+
+2026-12-15 | Codex | codex/qmaps-admin-moderation-readonly-proof | 87 tests ciblés verts | vérifier en lecture seule la page de photos et le reçu privé avec une session admin existante | confirmer la recette PostgreSQL et la CI avant fusion
+
+2026-12-15 | Codex | codex/qmaps-listing-moderation-receipt-navigation | défaut reproduit puis corrigé en Chromium et PostgreSQL 17.12 jetable, 217 tests Web verts | conserver le reçu exact du signalement pendant la navigation du même administrateur | confirmer la CI et vérifier la publication Web et API séparément
+
+2026-12-15 | Codex | codex/qmaps-photo-moderation-release-check | absence de contrôle reproduite sur les quatre accès API | vérifier sans session la route paginée des photos signalées pendant le contrôle du SHA de gestion | exécuter après la livraison autorisée de l’API
+
+2026-12-15 | Codex | codex/qmaps-photo-moderation-pagination | plafond reproduit puis corrigé sur PostgreSQL 17.12 jetable, 62 tests Web ciblés et compilation verts | parcourir les photos signalées depuis la console, avec reprise de la lecture et projection historique conservée | confirmer la CI et vérifier les deux domaines après livraison autorisée
+
+2026-12-15 | Codex | codex/qmaps-ownership-console-release-check | échecs reproduits, 56 tests ciblés et actionlint verts | contrôler anonymement les routes de décision et de transfert lors d’une livraison API | vérifier la recette HTTP et la CI exacte
+
+2026-12-15 | Codex | codex/qmaps-claim-decision-navigation | défaut reproduit puis corrigé avec 177 tests Web ciblés verts | préserver le reçu exact de décision de revendication pendant la navigation du même administrateur | confirmer la CI et vérifier les deux domaines après livraison autorisée
+
 2026-12-15 | Codex | codex/qmaps-347-reverification → PR #434 | quatre échecs reproduits sur main, 73 tests ciblés, Chromium et PostgreSQL 17.12 verts | intégrer la reprise des avis marchands masqués et les brouillons de réponse avec le vérificateur existant | confirmer la CI exacte et vérifier le résultat après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-transfer-initiation-receipt | défaut reproduit puis corrigé dans Chromium et PostgreSQL 17.12 jetable, 58 tests Web ciblés verts | préserver le reçu exact de création pendant la navigation du même administrateur | confirmer la CI puis vérifier les deux domaines après livraison autorisée
