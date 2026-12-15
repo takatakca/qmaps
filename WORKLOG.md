@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-ownership-console-release-check | échecs reproduits, 56 tests ciblés et actionlint verts | contrôler anonymement les routes de décision et de transfert lors d’une livraison API | vérifier la recette HTTP et la CI exacte
+
 2026-12-15 | Codex | codex/qmaps-claim-decision-navigation | défaut reproduit puis corrigé avec 177 tests Web ciblés verts | préserver le reçu exact de décision de revendication pendant la navigation du même administrateur | confirmer la CI et vérifier les deux domaines après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-transfer-initiation-receipt | défaut reproduit puis corrigé dans Chromium et PostgreSQL 17.12 jetable, 58 tests Web ciblés verts | préserver le reçu exact de création pendant la navigation du même administrateur | confirmer la CI puis vérifier les deux domaines après livraison autorisée

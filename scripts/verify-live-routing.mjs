@@ -152,6 +152,24 @@ export async function verifyOwnerReviewsRouting(placeId, request = fetch) {
   }));
 }
 
+async function verifyOwnershipConsole(request) {
+  // These routes require a session before looking up the account or record.
+  // A fixture UUID keeps the check independent of any real private receipt.
+  const fixture = "00000000-0000-4000-8000-000000000000";
+  const paths = [
+    `/console/claims/${fixture}`,
+    "/console/claim-decisions",
+    "/console/owner-transfers",
+    "/console/owner-transfers/page",
+    `/console/owner-transfers/requests/${fixture}`,
+    `/console/owner-transfers/${fixture}`,
+  ];
+  return Promise.all(privateApiBases.flatMap(base => paths.map(async path => {
+    const url = base + path;
+    return { url, error: await verifyGuestRefusal(url, request, true) };
+  })));
+}
+
 async function verifyOwnerEditorRoutes(placeId, request) {
   return Promise.all(privateApiBases.flatMap(base => ownerEditorSections.map(async section => ({
     url: `${base}/places/[fiche-publique]/${section}`,
@@ -349,6 +367,7 @@ export async function verifyApiRelease(expectedSha, request = fetch) {
 
 export async function runCli(args, request = fetch) {
   let pages = false;
+  let ownershipConsole = false;
   let sha, webSha;
   let claimPlace, claimReceiptPlace, subscriptionPlace, ownerEditorPlace, ownerReviewsPlace;
   let mediaPlace, mediaPhoto;
@@ -361,9 +380,10 @@ export async function runCli(args, request = fetch) {
     else if (args[i] === "--subscription-route" && subscriptionPlace === undefined) subscriptionPlace = args[++i] ?? "";
     else if (args[i] === "--owner-editor-routes" && ownerEditorPlace === undefined) ownerEditorPlace = args[++i] ?? "";
     else if (args[i] === "--owner-reviews" && ownerReviewsPlace === undefined) ownerReviewsPlace = args[++i] ?? "";
+    else if (args[i] === "--ownership-console" && !ownershipConsole) ownershipConsole = true;
     else if (args[i] === "--media-place" && mediaPlace === undefined) mediaPlace = args[++i] ?? "";
     else if (args[i] === "--media-photo" && mediaPhoto === undefined) mediaPhoto = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--claim-receipt-route UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--owner-reviews UUID] [--media-place UUID --media-photo UUID]");
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--claim-receipt-route UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--owner-reviews UUID] [--ownership-console] [--media-place UUID --media-photo UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
@@ -387,6 +407,7 @@ export async function runCli(args, request = fetch) {
     if (sha === undefined) throw new TypeError("La vérification des avis propriétaires exige --api-sha.");
     requireListingId(ownerReviewsPlace);
   }
+  if (ownershipConsole && sha === undefined) throw new TypeError("La vérification de la console de gestion exige --api-sha.");
   const media = mediaPlace !== undefined || mediaPhoto !== undefined;
   if (media) {
     if (sha === undefined) throw new TypeError("La vérification des médias exige --api-sha.");
@@ -413,6 +434,7 @@ export async function runCli(args, request = fetch) {
     subscriptionPlace === undefined ? [] : verifyPrivateListingRoute(subscriptionPlace, "billing/subscription", request),
     ownerEditorPlace === undefined ? [] : verifyOwnerEditorRoutes(ownerEditorPlace, request),
     ownerReviewsPlace === undefined ? [] : verifyOwnerReviewsRouting(ownerReviewsPlace, request),
+    ownershipConsole ? verifyOwnershipConsole(request) : [],
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
     webSha === undefined ? [] : verifyWebRelease(webSha, request),
   ])).flat();
