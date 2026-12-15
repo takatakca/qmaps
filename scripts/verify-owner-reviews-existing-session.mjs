@@ -22,7 +22,7 @@ assert.ok(cookies && typeof cookies === "object" && !Array.isArray(cookies));
 
 const origins = Object.keys(cookies);
 assert.ok(
-  origins.length === 2 || (origins.length === 3 && origins.includes(mirrorOrigin)),
+  publicOrigins.every(origin => Object.hasOwn(cookies, origin)),
   "The existing session map must cover qmaps.ca and www.qmaps.ca, optionally qmaps.takatak.ca.",
 );
 assert.ok(origins.every(origin => allowedOrigins.includes(origin)));
