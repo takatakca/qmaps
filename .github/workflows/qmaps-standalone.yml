@@ -84,6 +84,8 @@ jobs:
           node server/test/live-release.mjs
           node server/test/release-inputs.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" "$(compose ps -aq --no-trunc qmaps-migrate)"
           compose run --rm --no-deps qmaps-migrate
+          # Assert the collections RLS and exact column/table grants after migrations 050/064.
+          compose exec -T qmaps-db psql -X -v ON_ERROR_STOP=1 -U postgres -d qmaps < server/test/collections-grants.sql
           # Clone the initialized schema without requiring active API connections to close.
           compose exec -T qmaps-db sh -ec '
             archive=$(mktemp)
