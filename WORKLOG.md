@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-existing-withdrawal-receipt | 94 tests authentifiés, 59 tests de publication et recette PostgreSQL verts | relire le reçu de retrait exact avec les sessions client autorisées | vérifier les GET avec les sessions autorisées après la livraison API
+
 2026-12-15 | Codex | codex/qmaps-profile-deadlines | deux blocages reproduits et corrigés en Chromium/PostgreSQL, 249 tests ciblés verts | borner les GET et PUT du profil marchand et relire le reçu sans rejouer l’écriture | confirmer la CI puis la publication Web autorisée
 
 2026-12-15 | Codex | codex/qmaps-claim-withdrawal-release-proof | 59 tests ciblés verts, recette PostgreSQL 17 | vérifier le refus privé du reçu de retrait sur le SHA exact de l’API | confirmer la CI et les contrôles en ligne sur la livraison autorisée

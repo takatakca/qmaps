@@ -6,6 +6,7 @@ const origins = [...publicOrigins, mirrorOrigin];
 const scopes = {
   full: ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"],
   client: ["CLIENT", "OBSERVER"],
+  "claim-withdrawal": ["CLIENT"],
   merchant: ["MERCHANT"],
   "owner-editor": ["MERCHANT"],
   "approved-claim": ["MERCHANT"],
@@ -30,6 +31,10 @@ const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const exactFields = (row, fields) => isRecord(row) && Object.keys(row).length === fields.length &&
   fields.every(field => Object.hasOwn(row, field));
+const hasPrivateCache = response => {
+  const cache = response.headers.get("cache-control")?.toLowerCase().split(",").map(value => value.trim()) ?? [];
+  return cache.includes("private") && cache.includes("no-store") && !cache.includes("public");
+};
 const isPhotoReportPage = page => exactFields(page, ["items", "nextCursor"]) &&
   Array.isArray(page.items) && page.items.length <= 50 &&
   page.items.every(row => exactFields(row, ["id", "name", "reports"]) && isUuid(row.id) &&
@@ -88,11 +93,13 @@ export function readLiveQaScope(args) {
   const flag = args[1];
   const validLength = args.length === 2 || (args.length === 3 && args[2] === existingSessionsFlag);
   must(validLength && args[0] === "--live-qa" &&
-    ["--client-only", "--merchant-only", "--owner-editor-only", "--admin-only", "--approved-claim-only",
+    ["--client-only", "--claim-withdrawal-only", "--merchant-only", "--owner-editor-only", "--admin-only", "--approved-claim-only",
       "--admin-approval-only", "--admin-moderation-only"].includes(flag),
-    "En production, choisir --live-qa avec --client-only, --merchant-only, --owner-editor-only, --approved-claim-only, --admin-only, --admin-approval-only ou --admin-moderation-only. Le parcours avec écritures est réservé à la CI isolée.");
+    "En production, choisir --live-qa avec --client-only, --claim-withdrawal-only, --merchant-only, --owner-editor-only, --approved-claim-only, --admin-only, --admin-approval-only ou --admin-moderation-only. Le parcours avec écritures est réservé à la CI isolée.");
   must(flag !== "--admin-moderation-only" || args[2] === existingSessionsFlag,
     "La modération exige des sessions existantes.");
+  must(flag !== "--claim-withdrawal-only" || args[2] === existingSessionsFlag,
+    "La relecture du retrait exige des sessions existantes.");
   return flag.slice(2, -5);
 }
 
@@ -115,6 +122,7 @@ export function readQaFixture(env, scope = "full", { existingSessions = false } 
   must(Object.hasOwn(scopes, scope), "Mode de recette inconnu.");
   must(!existingSessions || scope !== "full", "Les sessions existantes exigent un parcours en lecture seule.");
   must(scope !== "admin-moderation" || existingSessions, "La modération exige des sessions existantes.");
+  must(scope !== "claim-withdrawal" || existingSessions, "La relecture du retrait exige des sessions existantes.");
   const roles = scopes[scope];
   const accounts = Object.fromEntries(roles.map(role => {
     const key = `QMAPS_QA_${role}`;
@@ -136,12 +144,19 @@ export function readQaFixture(env, scope = "full", { existingSessions = false } 
       "Les sessions de recette doivent couvrir les mêmes domaines pour chaque rôle.");
     const cookies = cookieSets.flatMap(Object.values);
     must(new Set(cookies).size === cookies.length, "Les sessions doivent être distinctes par rôle et par domaine.");
-    if (!includesMirror) selectedOrigins = publicOrigins;
+    if (!includesMirror || scope === "claim-withdrawal") selectedOrigins = publicOrigins;
   }
   let placeId;
   if (roles.includes("MERCHANT")) {
     must(uuid.test(env.QMAPS_QA_PLACE_ID ?? ""), "QMAPS_QA_PLACE_ID doit désigner la fiche du commerçant de test.");
     placeId = env.QMAPS_QA_PLACE_ID.toLowerCase();
+  }
+  let withdrawnClaimId;
+  if (scope === "claim-withdrawal") {
+    must(isUuid(env.QMAPS_QA_PLACE_ID), "QMAPS_QA_PLACE_ID doit désigner la fiche de la revendication retirée.");
+    must(isUuid(env.QMAPS_QA_WITHDRAWN_CLAIM_ID), "QMAPS_QA_WITHDRAWN_CLAIM_ID doit désigner une revendication déjà retirée par ce compte.");
+    placeId = env.QMAPS_QA_PLACE_ID.toLowerCase();
+    withdrawnClaimId = env.QMAPS_QA_WITHDRAWN_CLAIM_ID.toLowerCase();
   }
   let approvedClaimId;
   if (scope === "admin-approval") {
@@ -153,12 +168,12 @@ export function readQaFixture(env, scope = "full", { existingSessions = false } 
     must(isUuid(env.QMAPS_QA_LISTING_REPORT_ID), "QMAPS_QA_LISTING_REPORT_ID doit désigner un signalement déjà traité par cet administrateur.");
     listingReportId = env.QMAPS_QA_LISTING_REPORT_ID.toLowerCase();
   }
-  return { accounts, placeId, approvedClaimId, listingReportId, selectedOrigins };
+  return { accounts, placeId, approvedClaimId, withdrawnClaimId, listingReportId, selectedOrigins };
 }
 
 export async function verifyAuthenticatedRouting(env, request = fetch, report = console.log, scope = "full",
   { existingSessions = false } = {}) {
-  const { accounts, placeId, approvedClaimId, listingReportId, selectedOrigins } = readQaFixture(env, scope, { existingSessions });
+  const { accounts, placeId, approvedClaimId, withdrawnClaimId, listingReportId, selectedOrigins } = readQaFixture(env, scope, { existingSessions });
   must(scope !== "full" || request !== fetch, "Le parcours complet exige un transport de recette isolé.");
   const roles = Object.keys(accounts);
   const opened = [];
@@ -170,6 +185,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     const safePath = path.split("?", 1)[0]
       .replace(/^\/console\/claims\/[^/]+$/, "/console/claims/{id}")
       .replace(/^\/console\/listing-reports\/[^/]+\/receipt$/, "/console/listing-reports/{id}/receipt")
+      .replace(/^(\/places\/[^/]+\/claim\/withdrawals\/)[^/]+$/, "$1{id}")
       .replace(/^\/places\/[^/]+(?=\/|$)/, "/places/{id}");
     const label = `${origin} ${method} ${safePath}`;
     const headers = { Accept: "application/json" };
@@ -246,8 +262,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     const scopedPath = (path, account) => `${path}?${new URLSearchParams({ account })}`;
     const readPrivate = async (path, account, status = 200) => {
       const response = await call(session.origin, scopedPath(path, account), status, { cookie: session.cookie });
-      const cache = response.headers.get("cache-control")?.toLowerCase().split(",").map(value => value.trim()) ?? [];
-      must(cache.includes("private") && cache.includes("no-store") && !cache.includes("public"),
+      must(hasPrivateCache(response),
         `${session.origin} — réponse privée de modération sans mise en cache requise.`);
       return json(response);
     };
@@ -261,6 +276,21 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
         `${session.origin} — la modération ne confirme pas le refus du contexte de compte différent.`);
     }
+  }
+  async function verifyClaimWithdrawal(session) {
+    const path = `/places/${placeId}/claim/withdrawals/${withdrawnClaimId}`;
+    const readPrivate = async (account, status) => {
+      const response = await call(session.origin, `${path}?${new URLSearchParams({ account })}`, status, { cookie: session.cookie });
+      must(hasPrivateCache(response), `${session.origin} — réponse privée de retrait sans mise en cache requise.`);
+      return json(response);
+    };
+    const receipt = await readPrivate(session.id, 200);
+    must(exactFields(receipt, ["account", "placeId", "claimId", "status"]) &&
+      receipt.account === session.id && receipt.placeId === placeId && receipt.claimId === withdrawnClaimId &&
+      receipt.status === "withdrawn", `${session.origin} — Reçu exact de retrait non confirmé pour ce compte.`);
+    const refusal = await readPrivate(unrelatedAccount(session.id), 409);
+    must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+      `${session.origin} — le retrait ne confirme pas le refus du contexte de compte différent.`);
   }
   const preference = async session => (await list(session, preferences, isPreference)).find(item => item.id === placeId);
   const write = (session, action) => call(session.origin, `${preferences}/${placeId}`, 204, {
@@ -351,6 +381,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           }
           await verifyConsoleRefusal(session);
         }
+      } else if (scope === "claim-withdrawal") {
+        must(!sessions[0] || client.id === sessions[0].CLIENT.id, `${origin} — comptes différents du domaine principal.`);
+        await verifyClaimWithdrawal(client);
       } else if (client) {
         must(!(await list(client, "/me/places")).some(item => item?.id === placeId),
           `${origin} — la fiche commerçant apparaît dans les fiches du client.`);
@@ -368,6 +401,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
+        scope === "claim-withdrawal" ? "reçu exact de retrait relu par le demandeur, contexte de compte différent refusé" :
         scope === "client" ? "deux comptes clients, préférences et favoris lisibles, contexte de compte différent et console refusés" :
         "sessions, fiche du commerçant et accès console";
       report(`OK ${origin} — ${result}.`);
