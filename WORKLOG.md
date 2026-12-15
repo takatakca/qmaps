@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-photo-moderation-release-check | absence de contrôle reproduite sur les quatre accès API | vérifier sans session la route paginée des photos signalées pendant le contrôle du SHA de gestion | exécuter après la livraison autorisée de l’API
+
 2026-12-15 | Codex | codex/qmaps-photo-moderation-pagination | plafond reproduit puis corrigé sur PostgreSQL 17.12 jetable, 62 tests Web ciblés et compilation verts | parcourir les photos signalées depuis la console, avec reprise de la lecture et projection historique conservée | confirmer la CI et vérifier les deux domaines après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-ownership-console-release-check | échecs reproduits, 56 tests ciblés et actionlint verts | contrôler anonymement les routes de décision et de transfert lors d’une livraison API | vérifier la recette HTTP et la CI exacte
