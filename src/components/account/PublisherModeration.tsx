@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 
@@ -144,7 +144,7 @@ export function PublisherModeration({ userId, onVerifySession, receiptAvailable 
     userId, name: "listing-reports", onVerifySession,
     onRefused: () => { setConfirm(""); setReceipt(null); }, onRecovered: () => setError(""),
     read: async signal => {
-      const rows = await ownedApi<Report[]>(reportRoute + account, "GET", undefined, signal);
+      const rows = await ownedApiWithDeadline<Report[]>(reportRoute + account, signal);
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" || !row.id ||
           !["user", "business"].includes(row.target_type) || typeof row.target_id !== "string" ||
           typeof row.details !== "string" || typeof row.created_at !== "string")) {
