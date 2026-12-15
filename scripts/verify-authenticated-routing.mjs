@@ -1,6 +1,8 @@
 import { pathToFileURL } from "node:url";
 
-const origins = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"];
+const publicOrigins = ["https://qmaps.ca", "https://www.qmaps.ca"];
+const mirrorOrigin = "https://qmaps.takatak.ca";
+const origins = [...publicOrigins, mirrorOrigin];
 const scopes = {
   full: ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"],
   client: ["CLIENT", "OBSERVER"],
@@ -9,6 +11,7 @@ const scopes = {
   "approved-claim": ["MERCHANT"],
   admin: ["ADMIN"],
   "admin-approval": ["ADMIN"],
+  "admin-moderation": ["ADMIN"],
 };
 const preferences = "/me/directory-preferences";
 const existingSessionsFlag = "--existing-sessions";
@@ -27,6 +30,17 @@ const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const exactFields = (row, fields) => isRecord(row) && Object.keys(row).length === fields.length &&
   fields.every(field => Object.hasOwn(row, field));
+const isPhotoReportPage = page => exactFields(page, ["items", "nextCursor"]) &&
+  Array.isArray(page.items) && page.items.length <= 50 &&
+  page.items.every(row => exactFields(row, ["id", "name", "reports"]) && isUuid(row.id) &&
+    typeof row.name === "string" && Number.isSafeInteger(row.reports) && row.reports > 0) &&
+  (page.nextCursor === null || (page.items.length === 50 && typeof page.nextCursor === "string" &&
+    /^[A-Za-z0-9_-]{1,160}$/.test(page.nextCursor)));
+const isModerationReceipt = (row, account, reportId) =>
+  exactFields(row, ["account", "reportId", "decision", "reviewedAt"]) &&
+  row.account === account && row.reportId === reportId && ["hide", "dismiss"].includes(row.decision) &&
+  typeof row.reviewedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(row.reviewedAt) &&
+  Number.isFinite(Date.parse(row.reviewedAt));
 const isPreference = row => exactFields(row, ["id", "city", "dismissed", "category_ids"]) &&
   isUuid(row.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
   Array.isArray(row.category_ids) && row.category_ids.every(isUuid) &&
@@ -74,18 +88,22 @@ export function readLiveQaScope(args) {
   const flag = args[1];
   const validLength = args.length === 2 || (args.length === 3 && args[2] === existingSessionsFlag);
   must(validLength && args[0] === "--live-qa" &&
-    ["--client-only", "--merchant-only", "--owner-editor-only", "--admin-only", "--approved-claim-only", "--admin-approval-only"].includes(flag),
-    "En production, choisir --live-qa avec --client-only, --merchant-only, --owner-editor-only, --approved-claim-only, --admin-only ou --admin-approval-only. Le parcours avec écritures est réservé à la CI isolée.");
+    ["--client-only", "--merchant-only", "--owner-editor-only", "--admin-only", "--approved-claim-only",
+      "--admin-approval-only", "--admin-moderation-only"].includes(flag),
+    "En production, choisir --live-qa avec --client-only, --merchant-only, --owner-editor-only, --approved-claim-only, --admin-only, --admin-approval-only ou --admin-moderation-only. Le parcours avec écritures est réservé à la CI isolée.");
+  must(flag !== "--admin-moderation-only" || args[2] === existingSessionsFlag,
+    "La modération exige des sessions existantes.");
   return flag.slice(2, -5);
 }
 
 function readQaCookies(env, key) {
   const name = `${key}_SESSIONS`;
-  const error = `${name} doit fournir un cookie de session QMAPS par domaine.`;
+  const error = `${name} doit fournir un cookie de session QMAPS pour qmaps.ca et www.qmaps.ca, et éventuellement qmaps.takatak.ca.`;
   let cookies;
   try { cookies = JSON.parse(env[name]); }
   catch { throw new Error(error); }
-  must(exactFields(cookies, origins) && origins.every(origin => {
+  const cookieOrigins = isRecord(cookies) && Object.hasOwn(cookies, mirrorOrigin) ? origins : publicOrigins;
+  must(exactFields(cookies, cookieOrigins) && cookieOrigins.every(origin => {
     const cookie = cookies[origin];
     return typeof cookie === "string" && cookie === cookie.trim() &&
       /^__Host-qmaps_session=[A-Za-z0-9_-]{43}$/.test(cookie);
@@ -96,6 +114,7 @@ function readQaCookies(env, key) {
 export function readQaFixture(env, scope = "full", { existingSessions = false } = {}) {
   must(Object.hasOwn(scopes, scope), "Mode de recette inconnu.");
   must(!existingSessions || scope !== "full", "Les sessions existantes exigent un parcours en lecture seule.");
+  must(scope !== "admin-moderation" || existingSessions, "La modération exige des sessions existantes.");
   const roles = scopes[scope];
   const accounts = Object.fromEntries(roles.map(role => {
     const key = `QMAPS_QA_${role}`;
@@ -109,9 +128,15 @@ export function readQaFixture(env, scope = "full", { existingSessions = false } 
   }));
   must(new Set(Object.values(accounts).map(account => account.handle)).size === roles.length,
     roles.length === 4 ? "Quatre comptes de test distincts sont requis." : "Les comptes de test doivent être distincts.");
+  let selectedOrigins = origins;
   if (existingSessions) {
-    const cookies = Object.values(accounts).flatMap(account => Object.values(account.cookies));
+    const cookieSets = Object.values(accounts).map(account => account.cookies);
+    const includesMirror = Object.hasOwn(cookieSets[0], mirrorOrigin);
+    must(cookieSets.every(cookies => Object.hasOwn(cookies, mirrorOrigin) === includesMirror),
+      "Les sessions de recette doivent couvrir les mêmes domaines pour chaque rôle.");
+    const cookies = cookieSets.flatMap(Object.values);
     must(new Set(cookies).size === cookies.length, "Les sessions doivent être distinctes par rôle et par domaine.");
+    if (!includesMirror) selectedOrigins = publicOrigins;
   }
   let placeId;
   if (roles.includes("MERCHANT")) {
@@ -123,12 +148,17 @@ export function readQaFixture(env, scope = "full", { existingSessions = false } 
     must(isUuid(env.QMAPS_QA_APPROVED_CLAIM_ID), "QMAPS_QA_APPROVED_CLAIM_ID doit désigner une revendication déjà approuvée.");
     approvedClaimId = env.QMAPS_QA_APPROVED_CLAIM_ID.toLowerCase();
   }
-  return { accounts, placeId, approvedClaimId };
+  let listingReportId;
+  if (scope === "admin-moderation") {
+    must(isUuid(env.QMAPS_QA_LISTING_REPORT_ID), "QMAPS_QA_LISTING_REPORT_ID doit désigner un signalement déjà traité par cet administrateur.");
+    listingReportId = env.QMAPS_QA_LISTING_REPORT_ID.toLowerCase();
+  }
+  return { accounts, placeId, approvedClaimId, listingReportId, selectedOrigins };
 }
 
 export async function verifyAuthenticatedRouting(env, request = fetch, report = console.log, scope = "full",
   { existingSessions = false } = {}) {
-  const { accounts, placeId, approvedClaimId } = readQaFixture(env, scope, { existingSessions });
+  const { accounts, placeId, approvedClaimId, listingReportId, selectedOrigins } = readQaFixture(env, scope, { existingSessions });
   must(scope !== "full" || request !== fetch, "Le parcours complet exige un transport de recette isolé.");
   const roles = Object.keys(accounts);
   const opened = [];
@@ -139,6 +169,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       "Une vérification en ligne ne peut pas modifier les données de recette.");
     const safePath = path.split("?", 1)[0]
       .replace(/^\/console\/claims\/[^/]+$/, "/console/claims/{id}")
+      .replace(/^\/console\/listing-reports\/[^/]+\/receipt$/, "/console/listing-reports/{id}/receipt")
       .replace(/^\/places\/[^/]+(?=\/|$)/, "/places/{id}");
     const label = `${origin} ${method} ${safePath}`;
     const headers = { Accept: "application/json" };
@@ -209,6 +240,28 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     const refused = await get(session, "/console", 403);
     must(refused?.error === "Accès propriétaire requis", `${session.origin} — l’API QMAPS ne confirme pas le refus de la console.`);
   };
+  async function verifyModeration(session) {
+    const photoPagePath = "/console/photo-reports/page";
+    const receiptPath = `/console/listing-reports/${listingReportId}/receipt`;
+    const scopedPath = (path, account) => `${path}?${new URLSearchParams({ account })}`;
+    const readPrivate = async (path, account, status = 200) => {
+      const response = await call(session.origin, scopedPath(path, account), status, { cookie: session.cookie });
+      const cache = response.headers.get("cache-control")?.toLowerCase().split(",").map(value => value.trim()) ?? [];
+      must(cache.includes("private") && cache.includes("no-store") && !cache.includes("public"),
+        `${session.origin} — réponse privée de modération sans mise en cache requise.`);
+      return json(response);
+    };
+    const page = await readPrivate(photoPagePath, session.id);
+    must(isPhotoReportPage(page), `${session.origin} — Page de photos signalées inattendue.`);
+    const receipt = await readPrivate(receiptPath, session.id);
+    must(isModerationReceipt(receipt, session.id, listingReportId),
+      `${session.origin} — Reçu exact de modération non confirmé pour cet administrateur.`);
+    for (const path of [photoPagePath, receiptPath]) {
+      const refusal = await readPrivate(path, unrelatedAccount(session.id), 409);
+      must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+        `${session.origin} — la modération ne confirme pas le refus du contexte de compte différent.`);
+    }
+  }
   const preference = async session => (await list(session, preferences, isPreference)).find(item => item.id === placeId);
   const write = (session, action) => call(session.origin, `${preferences}/${placeId}`, 204, {
     method: "PUT", cookie: session.cookie, body: { action, accountId: session.id },
@@ -218,7 +271,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
   try {
     const anonymousPath = roles.length === 1 ? (roles[0] === "ADMIN" ? "/console" : "/me/places") : preferences;
     const sessions = [];
-    for (const origin of origins) {
+    for (const origin of selectedOrigins) {
       const anon = await json(await call(origin, anonymousPath, 401));
       must(anon?.error === "Connexion requise", `${origin} — l’API anonyme ne confirme pas l’absence de session.`);
       const current = {};
@@ -260,7 +313,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         }
         await verifyConsoleRefusal(merchant);
       }
-      if (admin) {
+      if (scope === "admin-moderation") await verifyModeration(admin);
+      else if (admin) {
         const account = new URLSearchParams({ account: admin.id });
         const otherAccount = new URLSearchParams({ account: unrelatedAccount(admin.id) });
         const consolePath = "/console";
@@ -309,6 +363,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         `${origin} — comptes différents du domaine principal.`);
       sessions.push(current);
       const result = scope === "admin-approval" ? "reçu exact relu, approbation de cet administrateur et attribution actuelle confirmées" :
+        scope === "admin-moderation" ? "page photo et reçu exact de modération relus, contexte de compte différent refusé" :
         scope === "admin" ? "console et file de revendications lisibles, aucune décision envoyée" :
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :

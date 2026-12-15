@@ -534,6 +534,67 @@ describe("claiming a QMAPS listing", () => {
     }
   });
 
+  it.each(["pending", "rejected"] as const)("relit le reçu exact %s après la disparition de la fiche", async status => {
+    const history = "/compte?onglet=revendications";
+    let listed = true;
+    const posts: string[] = [];
+    const receiptReads: string[] = [];
+    const timeout = () => Response.json({ error: "Réponse hors délai" }, { status: 408 });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...viewer, claim_history_available: true });
+      if (url === api + "me/claims" + account) return Response.json({
+        items: [{ placeId, name: null, status: "pending", createdAt: "2026-12-02T12:43:12Z" }], nextAfter: null,
+      });
+      if (url === placePath) return listed
+        ? Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true })
+        : Response.json({ error: "Fiche introuvable" }, { status: 404 });
+      if (url === claimPath && options.method === "POST") {
+        posts.push(JSON.parse(String(options.body)).requestId);
+        return timeout();
+      }
+      if (url === claimPath) return Response.json({ status: posts.length ? "pending" : "none" });
+      if (url.startsWith(placePath + "/claim/receipt?")) {
+        expect(options.method).toBe("GET");
+        receiptReads.push(url);
+        if (receiptReads.length < 3) return timeout();
+        return Response.json({ status, requestId: posts[0], ...(status === "rejected" && { rejectionCode: "contact_unverified" }) });
+      }
+      throw new Error("Requête de recette inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    const link = (href: string) => host.querySelector<HTMLAnchorElement>(`a[href="${href}"]`);
+    const unconfirmed = "Ce nouvel envoi n’a pas pu être confirmé.";
+    const aggregate = "Votre demande est en cours de vérification.";
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent(unconfirmed));
+    expect(receiptReads).toHaveLength(1);
+
+    listed = false;
+    await act(async () => link(history)!.click());
+    await vi.waitFor(() => expect(link(claimPage)).toHaveTextContent("Suivre cette demande"));
+    await act(async () => link(claimPage)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’est pas accessible dans l’annuaire."));
+    expect(host).toHaveTextContent(aggregate);
+    expect(host).toHaveTextContent(unconfirmed);
+
+    for (const number of [2, 3]) {
+      await act(async () => button("Vérifier le reçu de mon envoi")!.click());
+      expect(receiptReads).toHaveLength(number);
+      expect(host).toHaveTextContent(aggregate);
+      if (number === 2) expect(host).toHaveTextContent(unconfirmed);
+    }
+    expect(host).not.toHaveTextContent(unconfirmed);
+    expect(host).toHaveTextContent(status === "pending"
+      ? "Le reçu QMAPS confirme que votre envoi a été enregistré."
+      : "Cette tentative n’a pas été approuvée. Votre saisie est conservée. Vérifiez vos coordonnées de contact");
+    expect(host).not.toHaveTextContent(claimContact.email);
+    expect(host.querySelector("form")).toBeNull();
+    expect(posts).toHaveLength(1);
+    expect(receiptReads).toEqual(Array(3).fill(placePath + "/claim/receipt" + account + "&requestId=" + posts[0]));
+  });
+
   it.each(["rejected", "rejected with code", "wrong account"])("keeps contact data after the scoped receipt reports %s", async result => {
     let submitted: string | undefined;
     let postCount = 0;
@@ -1381,6 +1442,77 @@ describe("deciding a claim in the QMAPS console", () => {
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const retryDecision = "Relire la décision";
 
+  it.each(["same administrator", "another administrator"])("retains an uncertain decision across account navigation (%s)", async scenario => {
+    const admin = { ...viewer, roles: ["admin"] };
+    const otherAdmin = { ...admin, id: "6e3dc6a6-d226-4473-a9eb-62d5d20e343f" };
+    const otherQueue = api + "console/claims?account=" + otherAdmin.id;
+    const otherConsole = api + "console?account=" + otherAdmin.id;
+    let current = admin;
+    let submitted = false;
+    let reads = 0;
+    const refuseChangedAccount = () => Response.json({ error: "Session modifiée" }, { status: 409 });
+    const request = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === api + "me") return Response.json(current);
+      if (url === overviewPath || url === otherConsole) {
+        return Response.json({ places: 1, accounts: 2, media: 0, database: "PostgreSQL" });
+      }
+      if (url === queuePath) return current === admin ? Response.json(submitted ? [] : [pendingRow]) : refuseChangedAccount();
+      if (url === otherQueue) return current === otherAdmin ? Response.json([]) : refuseChangedAccount();
+      if (url === approvePath && options?.method === "POST") {
+        submitted = true;
+        return Response.json({ error: "Réponse perdue" }, { status: 503 });
+      }
+      if (url === detailPath && options?.method === "GET") {
+        reads++;
+        if (current !== admin) return refuseChangedAccount();
+        if (reads === 1) return Response.json({ error: "Reçu temporairement indisponible" }, { status: 503 });
+        return Response.json(approvedDetail);
+      }
+      if (options?.method === "GET") return Response.json([]);
+      throw new Error("Unexpected console claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/console");
+    await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
+    await act(async () => button("Examiner la demande")!.click());
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+    expect(reads).toBe(1);
+
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
+    expect(button(retryDecision)).toBeUndefined();
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+    expect(button(retryDecision)).toBeEnabled();
+    expect(reads).toBe(1);
+
+    if (scenario === "same administrator") {
+      await act(async () => button(retryDecision)!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+    } else {
+      current = otherAdmin;
+      await act(async () => button(retryDecision)!.click());
+      await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+      expect(host).not.toHaveTextContent(pendingRow.placeName);
+      await act(async () => button("Vérifier ma connexion")!.click());
+      await vi.waitFor(() => expect(request.mock.calls.some(([url]) => url === otherQueue)).toBe(true));
+      expect(host).not.toHaveTextContent("Demande approuvée. La fiche a été attribuée.");
+      expect(button(retryDecision)).toBeUndefined();
+
+      current = admin;
+      await vi.waitFor(() => expect(button("Actualiser")).toBeEnabled());
+      await act(async () => button("Actualiser")!.click());
+      await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+      await act(async () => button("Vérifier ma connexion")!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+    }
+    expect(button(retryDecision)).toBeUndefined();
+    expect(reads).toBe(2);
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([approvePath]);
+  });
+
   it.each(["match", "mismatch", "legacy after capability"])("needs an exact receipt for the selected applicant-facing reason (%s)", async mode => {
     const matches = mode === "match";
     const rolledBack = mode === "legacy after capability";
@@ -1510,8 +1642,8 @@ describe("deciding a claim in the QMAPS console", () => {
 
   async function openApproval(replies: {
     queue: () => Response | Promise<Response>;
-    post: () => Response | Promise<Response>;
-    detail?: () => Response | Promise<Response>;
+    post: (signal: AbortSignal | null | undefined) => Response | Promise<Response>;
+    detail?: (signal: AbortSignal | null | undefined) => Response | Promise<Response>;
     identity?: () => Response;
   }, decision: "approve" | "reject" = "approve") {
     const request = vi.fn(async (url: string, options?: RequestInit) => {
@@ -1521,10 +1653,10 @@ describe("deciding a claim in the QMAPS console", () => {
       if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
       if (["console/listing-reports" + account, "console/photo-reports" + account, "console/closures" + account].some(route => url === api + route)) return Response.json([]);
       if (url === queuePath && options?.method === "GET") return replies.queue();
-      if (url === detailPath && options?.method === "GET") return replies.detail?.() ?? Response.json({ error: "Introuvable" }, { status: 404 });
+      if (url === detailPath && options?.method === "GET") return replies.detail?.(options.signal) ?? Response.json({ error: "Introuvable" }, { status: 404 });
       if (url === (decision === "approve" ? approvePath : rejectPath) && options?.method === "POST") {
         expect(JSON.parse(String(options.body))).toEqual({ confirmed: true });
-        return replies.post();
+        return replies.post(options.signal);
       }
       throw new Error("Unexpected console claim route");
     });
@@ -1538,6 +1670,73 @@ describe("deciding a claim in the QMAPS console", () => {
     return () => request.mock.calls.flatMap(([url, options]) =>
       url === queuePath || url === detailPath || options?.method === "POST" ? [[options?.method, url]] : []);
   }
+
+  it.each(["POST", "GET"])("bounds a stalled claim decision %s and verifies the exact receipt without resending", async stalled => {
+    let submitted = false;
+    let exactReads = 0;
+    let stalledSignal: AbortSignal | null | undefined;
+    const never = new Promise<Response>(() => {});
+    const requests = await openApproval({
+      queue: () => Response.json(submitted ? [] : [pendingRow]),
+      post: signal => {
+        submitted = true;
+        if (stalled !== "POST") return Response.json({ status: "approved" });
+        stalledSignal = signal;
+        return never;
+      },
+      detail: signal => {
+        if (++exactReads === 1 && stalled === "GET") {
+          stalledSignal = signal;
+          return never;
+        }
+        return Response.json(approvedDetail);
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => button(confirmLabel)!.click());
+      expect(stalledSignal?.aborted).toBe(false);
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+      expect(stalledSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    if (stalled === "GET") {
+      await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+      expect(host).not.toHaveTextContent("La fiche a été attribuée.");
+      await act(async () => button(retryDecision)!.click());
+    }
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+    expect(requests().filter(([method]) => method === "POST")).toEqual([["POST", approvePath]]);
+    expect(requests().filter(([, url]) => url === detailPath)).toEqual(
+      Array.from({ length: stalled === "GET" ? 2 : 1 }, () => ["GET", detailPath]),
+    );
+  });
+
+  it("keeps the receipt when the administrator leaves while the decision request is still in flight", async () => {
+    let finishPost!: (response: Response) => void;
+    const post = new Promise<Response>(resolve => { finishPost = resolve; });
+    let submitted = false;
+    const requests = await openApproval({
+      queue: () => Response.json(submitted ? [] : [pendingRow]),
+      post: () => { submitted = true; return post; },
+      detail: () => Response.json(approvedDetail),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(submitted).toBe(true));
+
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
+    await act(async () => finishPost(Response.json({ error: "Réponse perdue" }, { status: 503 })));
+    expect(requests().filter(([, url]) => url === detailPath)).toHaveLength(0);
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
+    await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+
+    await act(async () => button(retryDecision)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+    expect(requests().filter(([method]) => method === "POST")).toEqual([["POST", approvePath]]);
+    expect(requests().filter(([, url]) => url === detailPath)).toEqual([["GET", detailPath]]);
+  });
 
   it.each([
     { code: 401, message: "Connexion requise" },

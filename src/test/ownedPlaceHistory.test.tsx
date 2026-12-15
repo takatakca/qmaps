@@ -82,6 +82,52 @@ describe("histoire du commerce dans Mon commerce", () => {
     expect(put?.[2]).toMatchObject({ founding_year: 1985, business_history: "Fondé à Montréal.\nUne histoire locale." });
   });
 
+  it("confirme un reçu de sauvegarde incomplet par relecture de la fiche", async () => {
+    api.mockResolvedValueOnce(loaded(null, null))
+      .mockResolvedValueOnce({ id: place, founding_year: 1985 })
+      .mockResolvedValueOnce(loaded(1985, null));
+    await mount();
+    await act(async () => setValue('input[type="number"]', "1985"));
+    await act(async () => clickSave());
+
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"],
+    ]);
+    expect(host.textContent).toContain("Historique enregistré.");
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("attend la relecture d’une sauvegarde incertaine sans renvoyer le PUT", async () => {
+    api.mockResolvedValueOnce(loaded(null, null))
+      .mockResolvedValueOnce(loaded(1980, null))
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Lecture momentanément indisponible"))
+      .mockResolvedValueOnce(loaded(1985, null));
+    await mount();
+    await act(async () => setValue('input[type="number"]', "1985"));
+    await act(async () => clickSave());
+
+    expect(saveButton()).toBeDisabled();
+    expect(host.querySelector('input[type="number"]')).toHaveValue(1985);
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Vérifier l’enregistrement");
+    expect(retry).toBeDefined();
+    await act(async () => retry?.click());
+
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET", "GET"]);
+    expect(host.textContent).toContain("Historique enregistré.");
+  });
+
+  it("rend le refus de sauvegarde sans réclamer un reçu par relecture", async () => {
+    api.mockResolvedValueOnce(loaded(null, null))
+      .mockRejectedValueOnce(new QmapsRequestError(403, "Enregistrement refusé"));
+    await mount();
+    await act(async () => setValue('input[type="number"]', "1985"));
+    await act(async () => clickSave());
+
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+    expect(host.textContent).toContain("Enregistrement refusé");
+    expect(host.textContent).not.toContain("Historique enregistré.");
+  });
+
   it("conserve le brouillon lors d’un conflit de version", async () => {
     api.mockResolvedValueOnce(loaded(null, null))
       .mockRejectedValueOnce(new QmapsRequestError(409, "La fiche a changé depuis sa lecture"));
@@ -107,7 +153,7 @@ describe("histoire du commerce dans Mon commerce", () => {
       founding_year: 1985,
       business_history: legacyStory,
       expected: { founding_year: previousYear, business_history: legacyStory },
-    });
+    }, expect.any(AbortSignal));
     expect(host.textContent).toContain("Historique enregistré.");
   });
 
@@ -123,7 +169,7 @@ describe("histoire du commerce dans Mon commerce", () => {
       founding_year: legacyYear,
       business_history: "Récit corrigé.",
       expected: { founding_year: legacyYear, business_history: legacyStory },
-    });
+    }, expect.any(AbortSignal));
     expect(host.textContent).toContain("Historique enregistré.");
   });
 

@@ -283,7 +283,16 @@ async function run(request, file, origin) {
       requireCheck(owned?.id === handoff && owned.name === handoffName && owned.description === null,
         "The newly approved owner cannot read the exact profile");
       const original = { name: owned.name, description: owned.description };
-      const descriptionWrite = { description: handoffDescription, expected: original };
+      const firstDescription = "Description de recette envoyée avec le nom inchangé.";
+      const { data: fullProfileReceipt } = await request(ownerPath(observer), 200, "Full profile edit with the original name", {
+        ...observer, method: "PUT", body: { name: original.name, description: firstDescription, expected: original },
+      });
+      requireCheck(fullProfileReceipt?.id === handoff && fullProfileReceipt.name === handoffName &&
+        fullProfileReceipt.description === firstDescription, "Full profile edit normalized the unchanged imported name");
+      await readPublicListing(handoff, handoffName, firstDescription);
+      console.log("QMAPS owner profile saves a full revision with the exact unchanged imported name.");
+
+      const descriptionWrite = { description: handoffDescription, expected: { ...original, description: firstDescription } };
       const { data: descriptionReceipt } = await request(ownerPath(observer), 200, "Description-only edit for the new owner", {
         ...observer, method: "PUT", body: descriptionWrite,
       });

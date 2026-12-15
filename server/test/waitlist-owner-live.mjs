@@ -107,6 +107,22 @@ assert.deepEqual(Object.keys(waiting).sort(), ["id", "status"]);
 assert.equal(waiting.status, "pending");
 assert.equal(rival.status, "pending");
 
+const current = (target, member) => `${place(target)}/waitlist/current${member ? accountQuery(member) : ""}`;
+const currentRequest = (target, member, status = 200) => payload(current(target, member), { member, browser: true, status });
+assert.deepEqual(await currentRequest(listing, guest), { request: waiting });
+assert.deepEqual(await currentRequest(listing, other), { request: rival });
+assert.deepEqual(await currentRequest(listing, owner), { request: null });
+assert.deepEqual(await currentRequest(sameOwnerListing, guest), { request: null });
+await request(current(listing), { browser: true, status: 401 });
+await request(current(listing), { member: guest, browser: true, status: 400 });
+await request(current(listing, other), { member: guest, browser: true, status: 409 });
+await request(current(listing, guest) + "&account=" + guest.user_id, { member: guest, browser: true, status: 400 });
+assert.deepEqual(await payload(`${place(listing)}/waitlist${accountQuery(guest)}`, {
+  method: "POST", member: guest, browser: true, body: { name: "Nouvelle tentative de recette", party_size: 2 }, status: 409,
+}), { error: "Une demande est déjà active" });
+assert.deepEqual(await currentRequest(listing, guest), { request: waiting });
+console.log("QMAPS waitlist current receipt restores the exact active request after the response is lost.");
+
 const customerReceipt = (target, item) => `${place(target)}/waitlist/${item.id}`;
 const waitingReceipt = customerReceipt(listing, waiting);
 const readWaiting = (status) => payload(waitingReceipt + accountQuery(guest), { member: guest, browser: true })
@@ -197,9 +213,12 @@ if (raceWinner === 0) {
 // Stopping new arrivals does not prevent the operator finishing an existing request.
 await request(settings(listing), { method: "PUT", member: owner, body: settingsOff, status: 204 });
 assert.deepEqual((await listQueue(listing, owner)).requests.map(({ id }) => id), [waiting.id]);
+assert.deepEqual(await currentRequest(listing, guest), { request: { id: waiting.id, status: "accepted" } });
+assert.deepEqual(await currentRequest(listing, other), { request: null });
 assert.deepEqual((await transition(listing, waiting.id, owner, "accepted", "completed")).data,
   { id: waiting.id, status: "completed" });
 await readWaiting("completed");
+assert.deepEqual(await currentRequest(listing, guest), { request: null });
 console.log("QMAPS customer sees the exact pending, accepted and terminal waitlist receipt, including after the service closes");
 assert.deepEqual(await listQueue(listing, owner), empty);
 // The PATCH acknowledgement might be lost. A request disappears from the

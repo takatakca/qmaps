@@ -159,5 +159,57 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
          END IF;
        END
        $grants$;`);
-  console.log("QMAPS owner transfers: verified pending review, immutable exact receipt, actor audit and atomic guarded assignment.");
+
+  assert.equal((await send(bound("console", admin), { member: admin })).owner_transfer_paging_available, true);
+  const pagePath = `${queuePath}/page`;
+  const page = (member = admin, options = {}) => send(bound(pagePath, member), { member, ...options });
+  await page(admin, { member: undefined, status: 401 });
+  await page(owner, { status: 403 });
+  await page(admin, { member: otherAdmin, status: 409 });
+  await send(pagePath, { member: admin, status: 400 });
+  for (const after of ["", "invalid"])
+    await send(`${bound(pagePath, admin)}&after=${after}`, { member: admin, status: 400 });
+
+  // Put three UUIDs that sort first at the later timestamp, so the rows on
+  // either side of the page boundary share the same PostgreSQL microsecond.
+  const prefix = randomUUID().slice(0, 24);
+  const pageId = number => `${prefix}${String(number).padStart(12, "0")}`;
+  const pageIds = [...Array.from({ length: 98 }, (_, index) => pageId(index + 3)), pageId(0), pageId(1), pageId(2)];
+  const pageSql = statement => fixtureSql({
+    place: place.id, current_owner: otherAdmin.user_id, successor: successor.user_id,
+    page_ids: JSON.stringify(pageIds), boundary: pageIds[99],
+  }, statement);
+  pageSql(`INSERT INTO public.business_owner_transfer_requests
+      (id,business_id,current_owner_user_id,requested_owner_user_id,status,created_at)
+    SELECT seed.id::uuid,:'place',:'current_owner',:'successor','pending',
+      CASE WHEN seed.ordinal < 99 THEN timestamptz '2001-01-01 00:00:00.123456+00'
+        ELSE timestamptz '2001-01-01 00:00:00.123457+00' END
+    FROM jsonb_array_elements_text(:'page_ids'::jsonb) WITH ORDINALITY seed(id,ordinal)
+    ORDER BY seed.ordinal DESC;`);
+  try {
+    const firstPage = await page();
+    assert.deepEqual(Object.keys(firstPage).sort(), ["items", "nextCursor"]);
+    assert.deepEqual(firstPage.items.map(row => row.id), pageIds.slice(0, 100));
+    assert.deepEqual(await queue(), firstPage.items);
+    assert.equal(typeof firstPage.nextCursor, "string");
+    assert.ok(firstPage.nextCursor.length > 0);
+    const after = new URLSearchParams({ after: firstPage.nextCursor });
+    const continuation = `${bound(pagePath, admin)}&${after}`;
+    await send(`${continuation}&${after}`, { member: admin, status: 400 });
+    await send(continuation, { member: otherAdmin, status: 409 });
+
+    pageSql("DELETE FROM public.business_owner_transfer_requests WHERE id=:'boundary';");
+    await get(pageIds[99], admin, { status: 404 });
+    const secondPage = await send(continuation, { member: admin });
+    assert.equal(secondPage.items[0]?.id, pageIds[100]);
+    assert.equal(secondPage.nextCursor, null);
+    const allIds = [...firstPage.items, ...secondPage.items].map(row => row.id);
+    assert.deepEqual(allIds.filter(id => id.startsWith(prefix)), pageIds);
+    assert.equal(new Set(allIds).size, allIds.length);
+    assert.deepEqual(await get(transfer, actors[winner]), approved);
+  } finally {
+    pageSql(`DELETE FROM public.business_owner_transfer_requests
+      WHERE id IN (SELECT id::uuid FROM jsonb_array_elements_text(:'page_ids'::jsonb) AS seed(id));`);
+  }
+  console.log("QMAPS owner transfers: verified pending review, immutable exact receipt, actor audit, guarded assignment and pending queue pagination.");
 }
