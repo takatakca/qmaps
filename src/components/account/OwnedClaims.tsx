@@ -497,9 +497,13 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         if (activeClaimScope.current === draftKey) await query.refetch();
         return;
       } else if (exact && result.status === "approved") {
-        await query.refetch();
-      } else throw new Error("La demande n’a pas pu être confirmée.");
-      patch({ submission: null, draft: emptyClaimContact, error: "" });
+        // This proves delivery of the exact attempt. Only the current status
+        // read can establish whether this account still manages the listing.
+        patch({ submission: null, draft: emptyClaimContact, error: "", deliveryConfirmed: true });
+        if (activeClaimScope.current === draftKey) await query.refetch({ throwOnError: false });
+        return;
+      }
+      throw new Error("La demande n’a pas pu être confirmée.");
     } catch (failure) {
       const ambiguous = ambiguousResponse(failure);
       const refusal = failure instanceof QmapsRequestError ? failure : null;
