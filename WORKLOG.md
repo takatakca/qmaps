@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-transfer-initiation-receipt | défaut reproduit puis corrigé dans Chromium et PostgreSQL 17.12 jetable, 58 tests Web ciblés verts | préserver le reçu exact de création pendant la navigation du même administrateur | confirmer la CI puis vérifier les deux domaines après livraison autorisée
+
 2026-12-15 | Codex | codex/qmaps-storefront-hidden-receipt → PR #448 | défaut reproduit et corrigé sur PostgreSQL 17.12 avec 063 déjà présente, 9 tests Web verts | intégrer le masquage du bouton d’action hérité en conservant le reçu privé | vérifier les contrôles GitHub avant fusion puis les deux domaines après livraison
 
 2026-12-15 | GPT-6 | codex/qmaps-waitlist-receipt-recovery → PR #449 | synchronisation à main 4fba4b48 après fusion #450; code serveur/UI et pagination conservés | revalider les trois workflows sur ce HEAD; vérifier le SHA LIVE après publication autorisée | aucune donnée de production touchée

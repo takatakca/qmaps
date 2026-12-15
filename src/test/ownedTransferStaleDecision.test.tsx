@@ -387,6 +387,85 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     expect(writes()).toEqual([approve]);
   });
 
+  it.each(["same administrator", "different administrator"])("keeps a creation receipt scoped across navigation for the %s", async account => {
+    let viewer = admin;
+    let receiptPath = "";
+    let requestId = "";
+    let readsOfReceipt = 0;
+    const otherQueue = base + "?account=" + otherAdmin;
+    const rereadCreation = "Relire le reçu de création";
+    const { reads, writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: viewer, handle: "qa-admin", roles: ["admin"] });
+      if (url.startsWith("/api/v1/browser/console?account=")) return Response.json({ places: 2, accounts: 4,
+        media: 0, database: "PostgreSQL", owner_transfers_available: true, owner_transfer_create_available: true });
+      if (url === queue && options.method === "POST") {
+        const body = JSON.parse(String(options.body));
+        expect(body).toEqual({ ...parties, requestId: expect.stringMatching(/^[a-f0-9-]{36}$/), reason: null, confirmed: true });
+        requestId = body.requestId;
+        receiptPath = `${base}/requests/${requestId}?account=${admin}`;
+        return responseError(503, "Réponse de recette non confirmée");
+      }
+      if (url === receiptPath) {
+        if (++readsOfReceipt === 1) return responseError(503, "Reçu temporairement indisponible");
+        return viewer === admin ? Response.json({ ...parties, id, requestId, reason: null, createdAt: row.createdAt })
+          : responseError(409, "Session modifiée");
+      }
+      if (url === queue) return Response.json(requestId ? [next, row] : [next]);
+      if (url === otherQueue) return viewer === otherAdmin ? Response.json([next]) : responseError(409, "Session modifiée");
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mountWorkspace();
+    await clickQueueButton("Préparer un transfert");
+    await act(async () => {
+      for (const [name, value] of Object.entries(parties)) {
+        const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await clickQueueButton("Examiner la nouvelle demande");
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Préparer une demande de transfert"] input[type="checkbox"]')!.click());
+    await clickQueueButton("Créer la demande en attente");
+    await vi.waitFor(() => expect(button(rereadCreation)).toBeEnabled());
+
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
+    expect(button(rereadCreation)).toBeUndefined();
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
+    await vi.waitFor(() => expect(item(row.placeName)).toBeInTheDocument());
+    expect(button(rereadCreation)).toBeEnabled();
+    expect(button("Préparer un transfert")).toBeUndefined();
+    expect(item(row.placeName)?.querySelector("a")).toHaveAttribute("target", "_blank");
+    expect(readsOfReceipt).toBe(1);
+
+    if (account === "same administrator") {
+      await clickQueueButton(rereadCreation);
+      await vi.waitFor(() => expect(host).toHaveTextContent("La demande de transfert a été créée."));
+      expect(item(row.placeName)?.querySelector("a")).not.toHaveAttribute("target");
+    } else {
+      const verify = () => host.querySelector<HTMLButtonElement>('button[aria-label="Vérifier ma connexion pour les transferts de gestion"]');
+      const verifyChangedAccount = async () => {
+        await vi.waitFor(() => expect(verify()).toBeEnabled());
+        await act(async () => verify()!.click());
+        await vi.waitFor(() => expect(button("Préparer un transfert")).toBeEnabled());
+      };
+      viewer = otherAdmin;
+      await clickQueueButton(rereadCreation);
+      await verifyChangedAccount();
+      expect(item(row.placeName)).toBeNull();
+      expect(button(rereadCreation)).toBeUndefined();
+      viewer = admin;
+      await clickQueueButton("Actualiser");
+      await verifyChangedAccount();
+      expect(item(row.placeName)).toBeInTheDocument();
+      expect(button(rereadCreation)).toBeUndefined();
+      expect(host).not.toHaveTextContent("La demande de transfert a été créée.");
+    }
+    expect(reads().filter(url => url.includes("/requests/"))).toEqual([receiptPath, receiptPath]);
+    expect(writes()).toEqual([queue]);
+  });
+
   it("does not reload the old administrator's queue after an exact conflict arrives after a change of account", async () => {
     const newQueue = base + "?account=" + otherAdmin;
     let finish!: (value: Response) => void;
