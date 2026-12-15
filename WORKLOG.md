@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-claim-entry-recovery | deux défauts reproduits et tests ciblés verts | retrouver le lien privé de suivi après une lecture suspendue ou indisponible sur la fiche | confirmer la recette Chromium, la CI et le SHA servi
+
 2026-12-15 | Codex | codex/qmaps-hours-recovery | quatre défauts reproduits, 100 tests et six recettes Chromium-PostgreSQL verts | rendre les heures marchandes récupérables après une réponse suspendue ou un refus de session | confirmer la CI et le module livré
 
 2026-12-15 | Codex | codex/qmaps-withdrawal-after-session-refusal | deux défauts reproduits, 223 tests ciblés verts | rétablir le retrait après un refus de session et la relecture de la même demande encore en attente | confirmer la recette Chromium-PostgreSQL et la CI avant fusion
