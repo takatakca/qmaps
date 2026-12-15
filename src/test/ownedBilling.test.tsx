@@ -77,6 +77,7 @@ afterEach(() => {
   sessionStorage.clear();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("independent owner billing journey", () => {
@@ -211,12 +212,13 @@ describe("independent owner billing journey", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("stops before POST if the independent cookie now belongs to another account", async () => {
-    await mount(); await ready(); identity = ownerB;
+  it.each([ownerB, null])("stops before POST when the independent account changes or expires (%s)", async next => {
+    await mount(); await ready(); identity = next;
     await click("Continuer vers Stripe");
     expect(post).not.toHaveBeenCalled();
     expect(redirect).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toHaveTextContent("connexion a changé");
+    expect(host.querySelector("a")).toHaveTextContent("Rouvrir ce commerce");
     expect(button("Continuer vers Stripe")).toBeUndefined();
   });
 
@@ -245,6 +247,41 @@ describe("independent owner billing journey", () => {
     expect(redirect).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes a stalled account preflight recoverable without sending a billing POST", async () => {
+    const before = deferred<Response>();
+    account.mockReturnValueOnce(before.promise);
+    await mount();
+    await ready();
+    vi.useFakeTimers();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "pro";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    await click("Continuer vers Stripe");
+    expect(account).toHaveBeenCalledTimes(1);
+    const signal = account.mock.calls[0][0].signal as AbortSignal;
+    expect(button("Actualiser le statut")).toBeDisabled();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(signal.aborted).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
+    expect(button("Continuer vers Stripe")).toBeEnabled();
+    expect(button("Actualiser le statut")).toBeEnabled();
+    expect(host.querySelector("select")).toHaveValue("pro");
+
+    await act(async () => before.resolve(Response.json({ id: ownerA })));
+    expect(post).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
+    await click("Actualiser le statut");
+    await ready();
+    expect(read.mock.calls.map(([id]) => id)).toEqual([placeA, placeA]);
+    expect(host.querySelector("select")).toHaveValue("pro");
+    expect(post).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
   });
 
   it("does not POST after an old account preflight resolves late", async () => {
