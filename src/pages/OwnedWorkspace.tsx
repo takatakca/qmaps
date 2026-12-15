@@ -111,6 +111,7 @@ function Console({ userId, onVerifySession }: {
           database: string;
           owner_transfers_available?: boolean;
           owner_transfer_create_available?: boolean;
+          owner_transfer_paging_available?: boolean;
           claim_rejection_reason_available?: boolean;
           claim_decision_history_available?: boolean;
           listing_report_receipt_available?: boolean;
@@ -195,7 +196,8 @@ function Console({ userId, onVerifySession }: {
         rejectionReasonAvailable={status.data.claim_rejection_reason_available === true}
         decisionHistoryAvailable={status.data.claim_decision_history_available === true} />
       {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession}
-        creationAvailable={status.data.owner_transfer_create_available === true} />}
+        creationAvailable={status.data.owner_transfer_create_available === true}
+        pagingAvailable={status.data.owner_transfer_paging_available === true} />}
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
         <DashboardVersion userId={userId} component="web" />
         <DashboardVersion userId={userId} component="api" />

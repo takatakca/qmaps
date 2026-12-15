@@ -1,3 +1,7 @@
+2026-12-15 | GPT-6 | codex/qmaps-waitlist-receipt-recovery → PR #449 | intégration de main 6b07a7a0 et de la pagination 063; route GET de récupération + drapeau client + conflit 409 conservés | revalider la CI exacte et les tests à 60 migrations; ne pas promouvoir avant preuve de livraison API | aucune donnée de production touchée
+
+2026-12-15 | Codex | codex/qmaps-transfer-queue-pagination → PR #457 | recette validée | paginer la file indépendante des transferts de propriété au-delà de 100 demandes | vérifier les contrôles GitHub avant fusion et le SHA de production après livraison autorisée
+
 2026-12-15 | GPT-6 | codex/qmaps-waitlist-receipt-recovery → PR #449 | branche synchronisée avec main 3db74f6b; correctif limité aux reçus de liste d’attente | confirmer les trois workflows sur le HEAD fusionné et préserver le reçu terminal | aucun POST automatique; API et Web à revérifier séparément
 
 2026-12-15 | Codex | codex/qmaps-waitlist-receipt-recovery → PR #449 | historique restauré à partir de main | conserver les deux reçus de recette et les 1314 lignes de suivi | confirmer la CI sur ce nouveau SHA

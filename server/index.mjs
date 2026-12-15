@@ -21,6 +21,7 @@ import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
+import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
 import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
@@ -165,6 +166,7 @@ const listingReportReceiptReady = `(${listingReportReceiptStoreReady}) AND (${li
 const listingReportModerationReady = `(${listingReportReceiptReady})
   AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_moderate_listing(uuid,text)'),'EXECUTE') IS TRUE`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
+const ownerTransferPageSize = 100;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
   AND NOT EXISTS (
@@ -175,6 +177,8 @@ const ownerTransferReady = `
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
+const ownerTransferPagingReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_pending_owner_transfers_page(timestamptz,uuid)'), 'EXECUTE') IS TRUE`;
 const ownerTransferInitiationReady = `
   to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL
   AND NOT EXISTS (
@@ -732,6 +736,21 @@ async function route(req, res) {
         throw error;
       }
     }
+    if (method === "GET" && target?.toLowerCase() === "page" && !decision) {
+      const result = await scoped(viewer, async db => {
+        const { rows: [{ allowed, available }] } = await db.query(
+          `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${ownerTransferPagingReady}) AS available`,
+        );
+        if (!allowed) throw new ApiError(403, "Accès administrateur requis");
+        if (!available) throw new ApiError(404, "Introuvable");
+        const cursor = timestampCursor(url.searchParams, "Curseur de transfert invalide");
+        return db.query(`SELECT * FROM public.qmaps_pending_owner_transfers_page($1,$2) ORDER BY "createdAt",id`, cursor);
+      }, { readOnly: true });
+      const items = result.rows.slice(0, ownerTransferPageSize).map(({ cursorTime, ...row }) => row);
+      const last = result.rows[ownerTransferPageSize - 1];
+      const nextCursor = result.rows.length > ownerTransferPageSize ? encodeTimestampCursor(last.cursorTime, last.id) : null;
+      return reply(res, 200, { items, nextCursor });
+    }
     if (target && (target.length !== 36 || !uuidValue.test(target)))
       throw new ApiError(404, "Demande introuvable");
     if (method === "GET" && !decision) {
@@ -1252,6 +1271,7 @@ async function route(req, res) {
         (SELECT count(*)::int FROM qmaps_private.accounts) AS accounts,
         (SELECT count(*)::int FROM qmaps_private.media) AS media,
         (${ownerTransferReady}) AS owner_transfers_available,
+        ((${ownerTransferReady}) AND (${ownerTransferPagingReady})) AS owner_transfer_paging_available,
         ((${ownerTransferReady}) AND (${ownerTransferInitiationReady})) AS owner_transfer_create_available,
         (${claimRejectionReady}) AS claim_rejection_reason_available,
         (${claimDecisionHistoryReady}) AS claim_decision_history_available,

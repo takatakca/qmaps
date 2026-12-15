@@ -1,29 +1,14 @@
 import { ApiError } from "./accounts.mjs";
+import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
 
 const pageSize = 20;
 const ownerScope = "b.id=$1 AND b.owner_user_id=$2";
 const requestScope = `${ownerScope} AND r.business_id=b.id AND r.id=$3 AND r.kind='waitlist'`;
-const cursorId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const cursorTime = /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 
 export function waitlistCursor(params) {
-  const after = params.getAll("after");
-  if (!after.length && !params.has("page")) return [null, null];
-  if (after.length === 1 && !params.has("page") && /^[A-Za-z0-9_-]{1,160}$/.test(after[0])) {
-    try {
-      const encoded = Buffer.from(after[0], "base64url");
-      const dateAndId = JSON.parse(encoded.toString("utf8"));
-      if (encoded.toString("base64url") === after[0] && Array.isArray(dateAndId) && dateAndId.length === 2) {
-        const [time, id] = dateAndId;
-        if (typeof id === "string" && cursorId.test(id) && typeof time === "string" && cursorTime.test(time)) {
-          // Validate the clock/calendar without rounding the microsecond used by PostgreSQL.
-          const ms = `${time.slice(0, 23)}Z`;
-          if (new Date(ms).toISOString() === ms) return [time, id];
-        }
-      }
-    } catch { /* Invalid cursors never reach a database cast. */ }
-  }
-  throw new ApiError(400, "Curseur de liste d’attente invalide");
+  const message = "Curseur de liste d’attente invalide";
+  if (params.has("page")) throw new ApiError(400, message);
+  return timestampCursor(params, message);
 }
 
 export function waitlistTransition(input) {
@@ -55,7 +40,7 @@ export async function ownerWaitlist(db, place, viewer, [afterTime, afterId]) {
   const { requests } = rows[0];
   const last = requests[pageSize - 1];
   const nextCursor = requests.length > pageSize
-    ? Buffer.from(JSON.stringify([last.created_at, last.id])).toString("base64url") : null;
+    ? encodeTimestampCursor(last.created_at, last.id) : null;
   return { requests: requests.slice(0, pageSize), nextCursor };
 }
 
