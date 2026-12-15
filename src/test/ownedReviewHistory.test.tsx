@@ -38,19 +38,22 @@ afterEach(() => {
   host.remove();
   notifyManager.setNotifyFunction(callback => callback());
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function open({ url = route, identity = () => viewer, reviews = () => page() }: {
-  url?: string; identity?: () => typeof viewer | null; reviews?: () => Response | Promise<Response>;
+  url?: string;
+  identity?: (signal: AbortSignal | null | undefined) => typeof viewer | null | Promise<typeof viewer | null>;
+  reviews?: (signal: AbortSignal | null | undefined) => Response | Promise<Response>;
 } = {}) {
   const requests = vi.fn(async (path: string, init: RequestInit) => {
     if (path === api + "me") {
-      const current = identity();
+      const current = await identity(init.signal);
       return current ? Response.json(current) : fail(401, "Connexion requise");
     }
     if (path.startsWith(api + "places?")) return Response.json([]);
     if (path.startsWith(api + "me/publication-terms?")) return Response.json({ version: "qa", accepted: true });
-    if (path === pathFor() && init.method === "GET") return reviews();
+    if (path === pathFor() && init.method === "GET") return reviews(init.signal);
     if (path === pathFor(other.id)) throw new Error("Unexpected read with another account");
     return fail(404, "Introuvable");
   });
@@ -72,6 +75,59 @@ async function click(label: string) {
 }
 
 describe("my QMAPS reviews without a Classic identity", () => {
+  it("permet de relire les avis du même compte après un GET suspendu", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    let late: ((response: Response) => void) | undefined;
+    const request = await open({ reviews: () => ++reads === 1 ? new Promise(resolve => { late = resolve; }) : page() });
+    await vi.waitFor(() => expect(request.history()).toHaveLength(1));
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(request.history()[0][1].signal?.aborted).toBe(true);
+    expect(panel()).toHaveTextContent("Impossible de vérifier vos avis.");
+    expect(panel()).not.toHaveTextContent("Aucun avis enregistré");
+    await click("Relire mes avis");
+    await vi.waitFor(() => expect(panel()).toHaveTextContent(published.body));
+    await act(async () => late?.(page([])));
+    expect(panel()).toHaveTextContent(published.body);
+    expect(request.history().map(([url]) => url)).toEqual([pathFor(), pathFor()]);
+    expect(request.all().every(([, init]) => init.method === "GET")).toBe(true);
+  });
+
+  it("rend la main après une vérification suspendue et relit uniquement pour le compte d’origine", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    let identities = 0;
+    let held: AbortSignal | null | undefined;
+    const request = await open({
+      identity: signal => {
+        switch (++identities) {
+          case 2:
+            held = signal;
+            return new Promise(() => {});
+          case 3:
+            return other;
+          default:
+            return viewer;
+        }
+      },
+      reviews: () => ++reads === 1 ? fail(401, "Connexion requise") : page(),
+    });
+    await vi.waitFor(() => expect(panel()).toHaveTextContent("Reconnectez-vous au compte qui a écrit ces avis."));
+    await click("Vérifier ma connexion");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(held?.aborted).toBe(true);
+    expect(panel()).toHaveTextContent("Impossible de vérifier votre connexion.");
+    expect(panel()).not.toHaveTextContent(published.body);
+    expect(request.history()).toHaveLength(1);
+    await click("Vérifier ma connexion");
+    expect(panel()).toHaveTextContent("Reconnectez-vous au compte qui a écrit ces avis.");
+    expect(request.history()).toHaveLength(1);
+    await click("Vérifier ma connexion");
+    await vi.waitFor(() => expect(panel()).toHaveTextContent(published.body));
+    expect(request.history().map(([url]) => url)).toEqual([pathFor(), pathFor()]);
+    expect(request.all().every(([, init]) => init.method === "GET")).toBe(true);
+  });
+
   it("discovers the private list on request and shows no link for an unavailable listing", async () => {
     const request = await open({ url: "/compte" });
     await vi.waitFor(() => expect(link()).toHaveAccessibleName("Mes avis"));
