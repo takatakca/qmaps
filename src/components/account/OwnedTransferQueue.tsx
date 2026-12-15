@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import OwnedTransferInitiation from "@/components/account/OwnedTransferInitiation";
+import OwnedTransferInitiation, { type TransferInitiationAttempt } from "@/components/account/OwnedTransferInitiation";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
@@ -23,11 +23,13 @@ type TransferPage = { items: Transfer[]; nextCursor: string | null };
 type Decision = "approve" | "reject";
 type Attempt = { transfer: Identity; decision: Decision; note: string | null };
 type Check = "confirmed" | "other" | "unconfirmed";
-const ReceiptContext = createContext<[Attempt | null, Dispatch<SetStateAction<Attempt | null>>] | null>(null);
+type ReceiptState<T> = [T | null, Dispatch<SetStateAction<T | null>>];
+const ReceiptContext = createContext<{ decision: ReceiptState<Attempt>; creation: ReceiptState<TransferInitiationAttempt> } | null>(null);
 
 export function OwnedTransferReceiptScope({ children }: { children: ReactNode }) {
-  const receipt = useState<Attempt | null>(null);
-  return <ReceiptContext.Provider value={receipt}>{children}</ReceiptContext.Provider>;
+  const decision = useState<Attempt | null>(null);
+  const creation = useState<TransferInitiationAttempt | null>(null);
+  return <ReceiptContext.Provider value={{ decision, creation }}>{children}</ReceiptContext.Provider>;
 }
 
 const sameParties = (a: Identity, b: Identity) => a.id === b.id && a.placeId === b.placeId &&
@@ -98,8 +100,12 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const [decision, setDecision] = useState<Decision | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [note, setNote] = useState("");
-  const localReceipt = useState<Attempt | null>(null);
-  const [pending, setPending] = useContext(ReceiptContext) ?? localReceipt;
+  const localDecision = useState<Attempt | null>(null);
+  const localCreation = useState<TransferInitiationAttempt | null>(null);
+  const receipts = useContext(ReceiptContext);
+  const [pending, setPending] = receipts?.decision ?? localDecision;
+  const [creationAttempt, setCreationAttempt] = receipts?.creation ?? localCreation;
+  const openListingSeparately = !!(pending || creationAttempt);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -211,7 +217,8 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   return <section className="space-y-3" aria-labelledby="qmaps-owner-transfers-title">
     <h3 id="qmaps-owner-transfers-title" className="text-xl font-semibold">Transferts de gestion des fiches</h3>
     {creationAvailable && <OwnedTransferInitiation userId={userId} visible={!access.refusal && query.isSuccess}
-      disabled={locked || !!pending} onRefused={access.refuse} onCreated={() => void query.refetch()} />}
+      disabled={locked || !!pending} attempt={creationAttempt} setAttempt={setCreationAttempt}
+      onRefused={access.refuse} onCreated={() => void query.refetch()} />}
     {access.refusal ? <div className="space-y-2">
       <p role="alert">{access.recoveryError || access.refusal.message}</p>
       <Button type="button" variant="outline" disabled={busy || access.verifying}
@@ -234,8 +241,8 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
       </div> : !query.data?.items.length ? <p>{previous ? "Aucun transfert en attente sur cette page." : "Aucun transfert en attente."}</p> : <ul className="space-y-2">
         {query.data.items.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
           <Link className="font-semibold underline" to={ownedListingUrl(row.placeId)}
-            target={pending ? "_blank" : undefined} rel={pending ? "noopener" : undefined}
-            aria-label={pending ? `${row.placeName} (nouvel onglet)` : undefined}>{row.placeName}</Link>
+            target={openListingSeparately ? "_blank" : undefined} rel={openListingSeparately ? "noopener" : undefined}
+            aria-label={openListingSeparately ? `${row.placeName} (nouvel onglet)` : undefined}>{row.placeName}</Link>
           <p>Demande reçue le <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
           {!selected || selected.id !== row.id ? <Button type="button" variant="outline" disabled={locked || !!pending}
             onClick={() => { closeReview(); setStatus(""); setError(""); setReview(row); }}>Examiner le transfert</Button> : <>
