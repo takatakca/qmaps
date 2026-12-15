@@ -415,16 +415,18 @@ describe("QMAPS live routing smoke", () => {
     const sha = "1234567890abcdef1234567890abcdef12345678";
     const fixture = "00000000-0000-4000-8000-000000000000";
     const photoPage = `/console/photo-reports/page?account=${fixture}`;
+    const listingReceipt = `/console/listing-reports/${fixture}/receipt?account=${fixture}`;
     const paths = [
       `/console/claims/${fixture}`, "/console/claim-decisions", "/console/owner-transfers",
       "/console/owner-transfers/page", `/console/owner-transfers/requests/${fixture}`,
-      `/console/owner-transfers/${fixture}`, photoPage,
+      `/console/owner-transfers/${fixture}`, photoPage, listingReceipt,
     ];
     const bases = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"]
       .map(origin => origin + "/api/v1/browser").concat("https://api.qmaps.ca/v1");
     const expected = bases.flatMap(base => paths.map(path => base + path));
 
-    it.each(["ready", "missing queue", "missing photo page", "shared receipt cache", "changed API"])(
+    it.each(["ready", "missing queue", "missing photo page", "missing listing receipt",
+      "shared listing receipt cache", "shared receipt cache", "changed API"])(
       "requires protected ownership routes and the same API release (%s)", async scenario => {
         let manifests = 0;
         const request = vi.fn(async (url: string, options: RequestInit) => {
@@ -442,8 +444,11 @@ describe("QMAPS live routing smoke", () => {
             return Response.json({ error: "Introuvable" }, { status: 404 });
           if (scenario === "missing photo page" && url === bases[1] + photoPage)
             return Response.json({ error: "Introuvable" }, { status: 404 });
-          const cache = scenario === "shared receipt cache" && url === bases[3] + paths[4]
-            ? "no-store" : "private, no-store";
+          if (scenario === "missing listing receipt" && url === bases[1] + listingReceipt)
+            return Response.json({ error: "Introuvable" }, { status: 404 });
+          const shared = (scenario === "shared receipt cache" && url === bases[3] + paths[4]) ||
+            (scenario === "shared listing receipt cache" && url === bases[3] + listingReceipt);
+          const cache = shared ? "no-store" : "private, no-store";
           return Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": cache } });
         });
 
@@ -456,6 +461,10 @@ describe("QMAPS live routing smoke", () => {
         if (scenario === "missing queue") expect(errors).toEqual([{ url: bases[0] + paths[3], error: expect.stringContaining("HTTP 404") }]);
         else if (scenario === "missing photo page")
           expect(errors).toEqual([{ url: bases[1] + photoPage, error: expect.stringContaining("HTTP 404") }]);
+        else if (scenario === "missing listing receipt")
+          expect(errors).toEqual([{ url: bases[1] + listingReceipt, error: expect.stringContaining("HTTP 404") }]);
+        else if (scenario === "shared listing receipt cache")
+          expect(errors).toEqual([{ url: bases[3] + listingReceipt, error: expect.stringContaining("privé") }]);
         else if (scenario === "shared receipt cache") expect(errors).toEqual([{ url: bases[3] + paths[4], error: expect.stringContaining("privé") }]);
         else if (scenario === "changed API") {
           expect(errors).toHaveLength(4);
