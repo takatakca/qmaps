@@ -1472,6 +1472,47 @@ describe("claiming a QMAPS listing", () => {
     expect(request.mock.calls.filter(([, options]) => options.method === "POST").map(([url]) => url)).toEqual([claimPath]);
   });
 
+  it("offers the exact receipt for an uncertain submission after the listing is awarded elsewhere", async () => {
+    const sent: string[] = [];
+    const references: string[] = [];
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath && options.method === "GET") return Response.json({
+        id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: sent.length === 0,
+      });
+      if (url === claimPath && options.method === "GET") return Response.json(sent.length
+        ? { status: "rejected", reason: "superseded" } : { status: "none" });
+      if (url === claimPath && options.method === "POST") {
+        const payload = JSON.parse(String(options.body));
+        sent.push(payload.requestId);
+        return Response.json({ error: "Service indisponible" }, { status: 503 });
+      }
+      if (url.startsWith(placePath + "/claim/receipt?") && options.method === "GET") {
+        const params = new URLSearchParams(url.split("?")[1]);
+        expect(params.get("account")).toBe(viewer.id);
+        references.push(params.get("requestId")!);
+        return references.length === 1
+          ? Response.json({ error: "Service indisponible" }, { status: 503 })
+          : Response.json({ status: "rejected", reason: "superseded", requestId: sent[0] });
+      }
+      throw new Error("Unexpected claim receipt request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("La fiche a été attribuée à une autre personne."));
+    expect(host.querySelector("form")).toBeNull();
+    expect(references).toEqual([sent[0]]);
+    expect(host).toHaveTextContent("Ce nouvel envoi n’a pas pu être confirmé. Votre saisie est conservée.");
+    expect(button("Actualiser le statut")).toBeEnabled();
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le reçu confirme que ce nouvel envoi n’a pas été approuvé."));
+    expect(host.querySelector("form")).toBeNull();
+    expect(references).toEqual([sent[0], sent[0]]);
+    expect(sent).toHaveLength(1);
+  });
+
   it("rechecks the listing after conflict rather than leaving an unusable resubmit form open", async () => {
     let assigned = false;
     const request = vi.fn(async (url: string, options: RequestInit) => {
