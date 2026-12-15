@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
@@ -309,6 +310,9 @@ try {
           business_history='Récit hérité' || chr(1) || ' de recette'
         WHERE id=:'fixture_id'::uuid;`),
   });
+  docker([
+    "exec", "-i", dbContainer, "psql", "-Xq", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1", "-f", "-",
+  ], readFileSync(new URL("./collections-grants.sql", import.meta.url), "utf8"));
   await verifyOwnedCollections({ localApi, owner: created.MERCHANT, observer: created.OBSERVER, itemA: place, itemB: otherPlace });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([

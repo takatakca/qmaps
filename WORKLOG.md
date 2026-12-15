@@ -1,3 +1,5 @@
+2026-12-15 | Codex | taktak/qmaps-classic-collections-20261210 → PR #349 | recette locale verte, branche réservée au propriétaire | limiter les droits SQL après 050 et valider la recette HTTP PostgreSQL 17.12 | intégrer au candidat autorisé et contrôler les ACL avant toute livraison
+
 2026-12-15 | GPT-6 | diagnostic QMAPS #349 | manifeste Web observé mis à jour à main 24545d16; suite à la sonde 10:09Z qui a vu 24545d16 sur apex+www | vérifier HTML, entrée, modules et stabilité du manifeste avant/après | API collections 404 restent NO-GO; aucun déploiement/SQL
 
 2026-12-15 | GPT-6 | taktak/qmaps-classic-collections-20261210 → PR #349 | diagnostic GET-only mis à jour pour comparer les assets publics au SHA Web observé 4fba4b48 après changement de release; aucun code métier touché | confirmer pages, bundles et modules apex/www; API collections 404 reste bloquant | pas de déploiement ni de migration production
