@@ -356,9 +356,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   const query = useQuery<ClaimState>({
     queryKey,
     queryFn: async ({ signal }) => {
-      const { status, reason, claimId, managementAvailable, rejectionCode: receivedCode } = await ownedApi<(Partial<Status> & {
+      const { status, reason, claimId, managementAvailable, rejectionCode: receivedCode } = await ownedApiWithDeadline<(Partial<Status> & {
         reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
-      }) | undefined>(path, "GET", undefined, signal) ?? {};
+      }) | undefined>(path, signal) ?? {};
       if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");
       if (status === "pending") return { status, ...(validWithdrawalClaim(claimId) ? { claimId } : {}) };
       if (status === "approved") {
@@ -367,7 +367,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
           // Existing claim APIs return the historical state only. Confirm the
           // same listing in the current account's real management collection.
           try {
-            const owned = await ownedApi<unknown>(forAccount("me/places", userId), "GET", undefined, signal);
+            const owned = await ownedApiWithDeadline<unknown>(forAccount("me/places", userId), signal);
             if (Array.isArray(owned) && owned.every(row => row && typeof row.id === "string" && row.id)) {
               return { status, management: owned.some(row => row.id === place.id) ? "available" : "unavailable" };
             }
@@ -384,7 +384,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       // A previous decision does not determine current eligibility. Only a
       // fresh listing read can enable a new request.
       try {
-        const current = await ownedApi<QmapsPlace>(placePath, "GET", undefined, signal);
+        const current = await ownedApiWithDeadline<QmapsPlace>(placePath, signal);
         if (current?.id === place.id && typeof current.claimable === "boolean") {
           return { ...claim, eligibility: current.claimable ? "eligible" : "ineligible" };
         }
@@ -474,8 +474,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       ? submission.requestId : crypto.randomUUID();
     patch({ submission: { requestId, contact }, draft: contact, outcome: null, busy: true, error: "", deliveryConfirmed: false });
     try {
-      const result = await ownedApi<Status & { requestId?: unknown; reason?: unknown; rejectionCode?: unknown }>(
-        path, "POST", { ...contact, requestId },
+      // The attempt belongs to the workspace draft and can finish while the applicant views its history.
+      const result = await ownedApiWithDeadline<Status & { requestId?: unknown; reason?: unknown; rejectionCode?: unknown }>(
+        path, new AbortController().signal, "POST", { ...contact, requestId },
       );
       const exact = result?.requestId === requestId;
       if (result?.status === "pending" && (exact || result.requestId === undefined)) {

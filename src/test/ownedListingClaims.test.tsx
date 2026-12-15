@@ -483,6 +483,61 @@ describe("claiming a QMAPS listing", () => {
     ]);
   });
 
+  it.each(["submission", "status"])("recovers from a stalled claim %s without resending the claim", async stalled => {
+    const posts: string[] = [];
+    const receipts: string[] = [];
+    let statusReads = 0;
+    let stalledSignal: AbortSignal | null | undefined;
+    const never = new Promise<Response>(() => {});
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        posts.push(JSON.parse(String(options.body)).requestId);
+        if (stalled === "submission") {
+          stalledSignal = options.signal;
+          return never;
+        }
+        return Response.json({ status: "pending", requestId: posts[0] }, { status: 201 });
+      }
+      if (url === claimPath && options.method === "GET") {
+        statusReads++;
+        if (stalled === "status" && statusReads === 2) {
+          stalledSignal = options.signal;
+          return never;
+        }
+        return Response.json({ status: posts.length ? "pending" : "none" });
+      }
+      if (url.startsWith(placePath + "/claim/receipt?") && options.method === "GET") {
+        receipts.push(url);
+        return Response.json({ status: "pending", requestId: posts[0] });
+      }
+      throw new Error("Unexpected claim request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    vi.useFakeTimers();
+    try {
+      await act(async () => claimForm()());
+      expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    if (stalled === "status") {
+      await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled(), { timeout: 1500 });
+      expect(host).toHaveTextContent("Le reçu QMAPS confirme que votre envoi a été enregistré.");
+      await act(async () => button("Réessayer")!.click());
+    }
+    await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled(), { timeout: 1500 });
+    expect(host).toHaveTextContent("Votre demande est en cours de vérification.");
+    expect(stalledSignal?.aborted).toBe(true);
+    expect(posts).toEqual([expect.stringMatching(requestUuid)]);
+    expect(receipts).toEqual(stalled === "submission"
+      ? [placePath + "/claim/receipt" + account + "&requestId=" + posts[0]] : []);
+  });
+
   it.each(["exact", "other", "legacy then exact", "exact with status unavailable"])("uses only the exact private receipt after a lost submission (%s)", async mode => {
     const posts: string[] = [];
     const reads: string[] = [];
