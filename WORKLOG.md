@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-address-unit-whitespace-pin | défaut reproduit, six cas PostgreSQL et 67 tests Web ciblés verts | préserver le repère lors d’une correction d’unité sur une adresse importée terminée par un espace insécable | confirmer la CI et le SHA servi par la voie autorisée
+
 2026-12-15 | Codex | codex/qmaps-owner-write-session | quatre refus et une course reproduits, 174 tests et huit recettes Chromium-PostgreSQL verts | protéger les brouillons et borner la relecture après un refus de session à l’écriture | confirmer la CI et le module Web servi
 
 2026-12-15 | Codex | codex/qmaps-address-deadlines | trois défauts reproduits, 121 tests et recette Chromium-PostgreSQL verts | borner les GET et PUT de l’adresse marchande, conserver le brouillon et retrouver le reçu sans nouvel envoi automatique | confirmer les contrôles GitHub et le module servi
