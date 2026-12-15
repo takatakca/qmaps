@@ -1,3 +1,15 @@
+2026-12-15 | GPT-6 | codex/qmaps-waitlist-receipt-recovery → PR #449 | synchronisation à main 4fba4b48 après fusion #450; code serveur/UI et pagination conservés | revalider les trois workflows sur ce HEAD; vérifier le SHA LIVE après publication autorisée | aucune donnée de production touchée
+
+2026-12-15 | GPT-6 | codex/qmaps-waitlist-receipt-recovery → PR #449 | intégration de main 6b07a7a0 et de la pagination 063; route GET de récupération + drapeau client + conflit 409 conservés | revalider la CI exacte et les tests à 60 migrations; ne pas promouvoir avant preuve de livraison API | aucune donnée de production touchée
+
+2026-12-15 | GPT-6 | codex/qmaps-waitlist-receipt-recovery → PR #449 | branche synchronisée avec main 3db74f6b; correctif limité aux reçus de liste d’attente | confirmer les trois workflows sur le HEAD fusionné et préserver le reçu terminal | aucun POST automatique; API et Web à revérifier séparément
+
+2026-12-15 | Codex | codex/qmaps-waitlist-receipt-recovery → PR #449 | historique restauré à partir de main | conserver les deux reçus de recette et les 1314 lignes de suivi | confirmer la CI sur ce nouveau SHA
+
+2026-12-14 | ChatGPT | codex/qmaps-waitlist-receipt-recovery → PR #449 | P1 cross-tab recovery correction verified on code HEAD 5d187f0b: 3/3 workflows, 5/5 jobs SUCCESS; 2,952 tests / 266 files; Go 4/4 | terminal receipt now triggers scoped GET /waitlist/current; active receipt replaces old only after validation; null/error preserves old; retry and pre-clear recheck; late reads aborted on account/listing/unmount | this commit is WORKLOG-only; recheck exact-head CI, then keep Draft for owner review; no merge/deploy
+
+2026-12-13 | Codex | codex/qmaps-waitlist-receipt-recovery | 43 tests Web ciblés, recettes HTTP jetables | retrouver la demande active après un reçu perdu ou un rechargement | vérifier la combinaison en CI avant toute publication
+
 2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | actionlint, 4 modes simulés et 133 tests ciblés verts après correction des assertions CI | limiter le workflow général aux contrôles anonymes et retirer la sonde de branche liée à l’ancien SHA Web | confirmer la CI et relire le SHA de production après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-transfer-queue-pagination → PR #457 | recette validée | paginer la file indépendante des transferts de propriété au-delà de 100 demandes | vérifier les contrôles GitHub avant fusion et le SHA de production après livraison autorisée

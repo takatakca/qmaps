@@ -134,6 +134,7 @@ const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/r
 const placeClaimWithdrawalRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/withdrawals/(" + uuid + ")$", "i");
 const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
 const ownWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/(" + uuid + ")$", "i");
+const currentWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/current$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
 const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject|reject-with-reason))?)?$",
@@ -850,6 +851,19 @@ async function route(req, res) {
     const selection = ownerReviewSelection(url.searchParams, placeId, viewer);
     return reply(res, 200, await scoped(viewer, db => readOwnerReviews(db, placeId, viewer, selection), { readOnly: true }));
   }
+  const currentWaitlist = currentWaitlistRoute.exec(path);
+  if (currentWaitlist && method === "GET") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
+    requireBoundAccount(url.searchParams, viewer);
+    const { rows: [request] } = await scoped(viewer, db => db.query(
+      `SELECT id,status FROM public.guest_requests
+       WHERE business_id=$1 AND user_id=$2 AND kind='waitlist'
+       AND status IN ('pending','accepted')`,
+      [currentWaitlist[1], viewer],
+    ), { readOnly: true });
+    return reply(res, 200, { request: request ?? null });
+  }
   const ownRequest = ownWaitlistRoute.exec(path);
   if (ownRequest && ["GET", "PATCH"].includes(method)) {
     res.setHeader("Cache-Control", "private, no-store");
@@ -1295,6 +1309,7 @@ async function route(req, res) {
       business_mail_available: first(result).business_mail_available,
       project_requests_available: first(result).project_requests_available,
       own_waitlist_cancellation_available: true,
+      own_waitlist_current_available: true,
       publisher_block_management_available: true,
     });
   }
@@ -2125,18 +2140,18 @@ async function route(req, res) {
       obj.party_size > 30
     )
       throw new ApiError(400, "Nombre de personnes invalide");
-    return reply(
-      res,
-      201,
-      first(
-        await scoped(id, (db) =>
-          db.query(
-            "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
-            [business, obj.party_size, field(obj, "name", 80)],
-          ),
-        ),
-      ),
-    );
+    const name = field(obj, "name", 80);
+    try {
+      const result = await scoped(id, db => db.query(
+        "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
+        [business, obj.party_size, name],
+      ));
+      return reply(res, 201, first(result));
+    } catch (error) {
+      if (error?.code === "23505" && error.constraint === "guest_one_open_request")
+        throw new ApiError(409, "Une demande est déjà active");
+      throw error;
+    }
   }
   if (action === "photos" && method === "POST") {
     const data = await read(req, 3 * 1024 * 1024),
