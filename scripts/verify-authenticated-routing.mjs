@@ -313,6 +313,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       const { CLIENT: client, MERCHANT: merchant, ADMIN: admin } = current;
       must(new Set(roles.map(role => current[role].id)).size === roles.length,
         `${origin} — comptes de recette non distincts.`);
+      const canonical = sessions[0];
+      must(!canonical || roles.every(role => current[role].id === canonical[role].id),
+        `${origin} — comptes différents du domaine principal.`);
       if (merchant) {
         const query = new URLSearchParams({ account: merchant.id });
         const mine = scope === "owner-editor" ? "/me/places?" + query : "/me/places";
@@ -382,7 +385,6 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           await verifyConsoleRefusal(session);
         }
       } else if (scope === "claim-withdrawal") {
-        must(!sessions[0] || client.id === sessions[0].CLIENT.id, `${origin} — comptes différents du domaine principal.`);
         await verifyClaimWithdrawal(client);
       } else if (client) {
         must(!(await list(client, "/me/places")).some(item => item?.id === placeId),
@@ -391,9 +393,6 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         must((await get(client, `/directory/${placeId}`))?.id === placeId,
           `${origin} — la fiche de recette n’est pas accessible au client.`);
       }
-      const canonical = sessions[0];
-      must(!canonical || roles.every(role => current[role].id === canonical[role].id),
-        `${origin} — comptes différents du domaine principal.`);
       sessions.push(current);
       const result = scope === "admin-approval" ? "reçu exact relu, approbation de cet administrateur et attribution actuelle confirmées" :
         scope === "admin-moderation" ? "page photo et reçu exact de modération relus, contexte de compte différent refusé" :
