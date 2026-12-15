@@ -8,7 +8,8 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
   const reviewId = (number) => `${place.id.slice(0, 24)}${number.toString(16).padStart(12, "0")}`;
 
   async function request(path, { member, method = "GET", body, status = 200 } = {}) {
-    const response = await fetch(new URL(path, origin), {
+    const url = new URL(path, origin);
+    const response = await fetch(url, {
       method, redirect: "error", signal: AbortSignal.timeout(10000),
       headers: {
         ...(member ? { Cookie: `__Host-qmaps_session=${member.token}` } : {}),
@@ -16,9 +17,18 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    assert.equal(response.status, status, method + " " + new URL(path, origin).pathname);
-    if (path.includes("/owner-reviews?")) assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal(response.status, status, method + " " + url.pathname);
+    if (url.pathname.endsWith("/owner-reviews")) {
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      assert.match(response.headers.get("content-type") ?? "", /^application\/json(?:;|$)/i);
+    }
     return status === 204 ? null : response.json();
+  }
+
+  // Match the public routing checks before any account or review data is supplied.
+  for (const base of ["/v1", "/v1/browser"]) {
+    const path = `${base}/places/${place.id}/owner-reviews`;
+    assert.deepEqual(await request(path, { status: 401 }), { error: "Connexion requise" });
   }
 
   await seed(`WITH fixtures AS MATERIALIZED (
