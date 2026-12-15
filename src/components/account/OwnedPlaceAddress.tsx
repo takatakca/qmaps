@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { splitAddressUnit, addressMoved, type AddressValues } from "@/lib/businessAddress";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 // Section « adresse » (adresse, ville, province, code postal) de la fiche du
 // propriétaire. Reprend les mécanismes d'OwnedPlaceProfile/Contact : brouillon,
@@ -60,8 +60,8 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
   failedRefresh: boolean;
   sessionRejected: boolean;
   reload: (sessionVerified?: boolean) => Promise<OwnedAddress | null>;
-  save: (next: Revision, expected: Revision) => Promise<OwnedAddress | null>;
-  confirm: (address: OwnedAddress) => Promise<void>;
+  save: (next: Revision, expected: Revision, signal: AbortSignal) => Promise<OwnedAddress | null>;
+  confirm: (address: OwnedAddress, signal: AbortSignal) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -70,9 +70,8 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
   const [savedReceipt, setSavedReceipt] = useState<{ prior: OwnedAddress; verified: OwnedAddress } | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [accountChanged, setAccountChanged] = useState(false);
-  const sessionRead = useRef<AbortController | null>(null);
-  useEffect(() => () => sessionRead.current?.abort(), []);
-  const saving = useRef(false);
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
   const shown = savedReceipt?.prior === current ? savedReceipt.verified : current;
   useEffect(() => {
     if (savedReceipt && savedReceipt.prior !== current) {
@@ -110,61 +109,76 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
   }
   const field = (key: keyof Fields, value: string) => edit({ ...form, [key]: value });
 
-  async function run(work: () => Promise<void>) {
-    if (saving.current) return;
-    saving.current = true;
+  async function run(work: (signal: AbortSignal) => Promise<void>) {
+    if (running.current) return;
+    const request = new AbortController();
+    running.current = request;
+    const { signal } = request;
     setBusy(true);
-    try { await work(); } finally { saving.current = false; setBusy(false); }
+    try {
+      await work(signal);
+    } finally {
+      running.current = null;
+      if (!signal.aborted) setBusy(false);
+    }
   }
-  async function saved(verified: OwnedAddress) {
-    await confirm(verified);
+  async function saved(verified: OwnedAddress, signal: AbortSignal) {
+    await confirm(verified, signal);
+    if (signal.aborted) return;
     setSavedReceipt({ prior: current, verified });
     setDraft(null);
     setStatus({ ok: true, text: "Adresse enregistrée." });
   }
-  async function reconcile(submitted: Revision, verifiedSession?: AbortSignal) {
-    const actual = await reload(Boolean(verifiedSession));
-    if (!actual || verifiedSession?.aborted) return;
+  async function reconcile(submitted: Revision, signal: AbortSignal, sessionVerified = false) {
+    const actual = await reload(sessionVerified);
+    if (!actual || signal.aborted) return;
     setAwaitingRead(null);
-    if (sameValues(revision(actual), submitted)) await saved(actual);
+    if (sameValues(revision(actual), submitted)) await saved(actual, signal);
     else setStatus({ ok: false, text: uncertainReceipt });
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft || !canSave) return;
-    await run(async () => {
+    await run(async signal => {
       setStatus(null);
       try {
-        const receipt = await save(intended, draft.baseline);
-        if (receipt && sameValues(revision(receipt), intended)) await saved(receipt);
-        else { setAwaitingRead(intended); await reconcile(intended); }
+        const receipt = await save(intended, draft.baseline, signal);
+        if (signal.aborted) return;
+        if (receipt && sameValues(revision(receipt), intended)) await saved(receipt, signal);
+        else {
+          setAwaitingRead(intended);
+          await reconcile(intended, signal);
+        }
       } catch (error) {
+        if (signal.aborted) return;
         if (revisionConflict(error)) await reload();
-        setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
+        if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
     });
   }
   function retry() {
-    void run(async () => { if (awaitingRead) await reconcile(awaitingRead); else await reload(); });
+    void run(async signal => {
+      if (awaitingRead) await reconcile(awaitingRead, signal);
+      else await reload();
+    });
   }
   function verifySession() {
-    if (saving.current || !sessionRejected || accountChanged) return;
-    const controller = new AbortController();
-    sessionRead.current = controller;
-    void run(async () => {
+    if (!sessionRejected || accountChanged) return;
+    void run(async signal => {
       setSessionNotice(null);
       try {
-        const account = await currentDirectoryAccount(controller.signal);
-        if (controller.signal.aborted) return;
+        const account = await currentDirectoryAccount(signal);
+        if (signal.aborted) return;
         if (account === null) { setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion."); return; }
         if (typeof account !== "string" || !account) throw new Error("Session non confirmée");
         if (account !== viewer) {
           setDraft(null); setAwaitingRead(null); setSavedReceipt(null); setStatus(null); setAccountChanged(true); return;
         }
-        if (awaitingRead) await reconcile(awaitingRead, controller.signal); else await reload(true);
+        if (awaitingRead) await reconcile(awaitingRead, signal, true);
+        else await reload(true);
       } catch {
-        if (!controller.signal.aborted) setSessionNotice("Impossible de vérifier la session.");
-      } finally { sessionRead.current = null; }
+        if (!signal.aborted) setSessionNotice("Impossible de vérifier la session.");
+      }
     });
   }
 
@@ -234,17 +248,12 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
   const endpoint = `places/${encodeURIComponent(place)}/address?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-address", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const address = verifiedAddress(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+        const address = verifiedAddress(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
         if (!address) throw new Error("Adresse non confirmée.");
         return address;
       } catch (error) {
@@ -277,20 +286,19 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
       if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
       const fresh = await result.refetch();
       return fresh.isSuccess ? fresh.data : null;
-    }} save={async (changes, expected) => {
+    }} save={async (changes, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await ownedApi<unknown>(endpoint, "PUT", { ...changes, expected });
+        reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { ...changes, expected });
       } catch (error) {
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }
       return verifiedAddress(reply, place);
-    }} confirm={async (updated) => {
-      // An editor reopened on the same listing may have read a newer address.
-      if (!mounted.current) return;
+    }} confirm={async (updated, signal) => {
+      // A GET started during the save must not replace the freshly saved address.
       await cache.cancelQueries({ queryKey, exact: true });
-      if (!mounted.current) return;
+      if (signal.aborted) return;
       cache.setQueryData(queryKey, updated);
       onSave?.(updated);
     }} />;
