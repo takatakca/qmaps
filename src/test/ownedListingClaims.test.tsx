@@ -1442,6 +1442,77 @@ describe("deciding a claim in the QMAPS console", () => {
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const retryDecision = "Relire la décision";
 
+  it.each(["same administrator", "another administrator"])("retains an uncertain decision across account navigation (%s)", async scenario => {
+    const admin = { ...viewer, roles: ["admin"] };
+    const otherAdmin = { ...admin, id: "6e3dc6a6-d226-4473-a9eb-62d5d20e343f" };
+    const otherQueue = api + "console/claims?account=" + otherAdmin.id;
+    const otherConsole = api + "console?account=" + otherAdmin.id;
+    let current = admin;
+    let submitted = false;
+    let reads = 0;
+    const refuseChangedAccount = () => Response.json({ error: "Session modifiée" }, { status: 409 });
+    const request = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === api + "me") return Response.json(current);
+      if (url === overviewPath || url === otherConsole) {
+        return Response.json({ places: 1, accounts: 2, media: 0, database: "PostgreSQL" });
+      }
+      if (url === queuePath) return current === admin ? Response.json(submitted ? [] : [pendingRow]) : refuseChangedAccount();
+      if (url === otherQueue) return current === otherAdmin ? Response.json([]) : refuseChangedAccount();
+      if (url === approvePath && options?.method === "POST") {
+        submitted = true;
+        return Response.json({ error: "Réponse perdue" }, { status: 503 });
+      }
+      if (url === detailPath && options?.method === "GET") {
+        reads++;
+        if (current !== admin) return refuseChangedAccount();
+        if (reads === 1) return Response.json({ error: "Reçu temporairement indisponible" }, { status: 503 });
+        return Response.json(approvedDetail);
+      }
+      if (options?.method === "GET") return Response.json([]);
+      throw new Error("Unexpected console claim route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/console");
+    await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
+    await act(async () => button("Examiner la demande")!.click());
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+    expect(reads).toBe(1);
+
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
+    expect(button(retryDecision)).toBeUndefined();
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+    expect(button(retryDecision)).toBeEnabled();
+    expect(reads).toBe(1);
+
+    if (scenario === "same administrator") {
+      await act(async () => button(retryDecision)!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+    } else {
+      current = otherAdmin;
+      await act(async () => button(retryDecision)!.click());
+      await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+      expect(host).not.toHaveTextContent(pendingRow.placeName);
+      await act(async () => button("Vérifier ma connexion")!.click());
+      await vi.waitFor(() => expect(request.mock.calls.some(([url]) => url === otherQueue)).toBe(true));
+      expect(host).not.toHaveTextContent("Demande approuvée. La fiche a été attribuée.");
+      expect(button(retryDecision)).toBeUndefined();
+
+      current = admin;
+      await vi.waitFor(() => expect(button("Actualiser")).toBeEnabled());
+      await act(async () => button("Actualiser")!.click());
+      await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+      await act(async () => button("Vérifier ma connexion")!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+    }
+    expect(button(retryDecision)).toBeUndefined();
+    expect(reads).toBe(2);
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([approvePath]);
+  });
+
   it.each(["match", "mismatch", "legacy after capability"])("needs an exact receipt for the selected applicant-facing reason (%s)", async mode => {
     const matches = mode === "match";
     const rolledBack = mode === "legacy after capability";
@@ -1599,6 +1670,31 @@ describe("deciding a claim in the QMAPS console", () => {
     return () => request.mock.calls.flatMap(([url, options]) =>
       url === queuePath || url === detailPath || options?.method === "POST" ? [[options?.method, url]] : []);
   }
+
+  it("keeps the receipt when the administrator leaves while the decision request is still in flight", async () => {
+    let finishPost!: (response: Response) => void;
+    const post = new Promise<Response>(resolve => { finishPost = resolve; });
+    let submitted = false;
+    const requests = await openApproval({
+      queue: () => Response.json(submitted ? [] : [pendingRow]),
+      post: () => { submitted = true; return post; },
+      detail: () => Response.json(approvedDetail),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(submitted).toBe(true));
+
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
+    await act(async () => finishPost(Response.json({ error: "Réponse perdue" }, { status: 503 })));
+    expect(requests().filter(([, url]) => url === detailPath)).toHaveLength(0);
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
+    await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+
+    await act(async () => button(retryDecision)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+    expect(requests().filter(([method]) => method === "POST")).toEqual([["POST", approvePath]]);
+    expect(requests().filter(([, url]) => url === detailPath)).toEqual([["GET", detailPath]]);
+  });
 
   it.each([
     { code: 401, message: "Connexion requise" },

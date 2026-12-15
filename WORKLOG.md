@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-claim-decision-navigation | défaut reproduit puis corrigé avec 177 tests Web ciblés verts | préserver le reçu exact de décision de revendication pendant la navigation du même administrateur | confirmer la CI et vérifier les deux domaines après livraison autorisée
+
 2026-12-15 | Codex | codex/qmaps-transfer-initiation-receipt | défaut reproduit puis corrigé dans Chromium et PostgreSQL 17.12 jetable, 58 tests Web ciblés verts | préserver le reçu exact de création pendant la navigation du même administrateur | confirmer la CI puis vérifier les deux domaines après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-storefront-hidden-receipt → PR #448 | défaut reproduit et corrigé sur PostgreSQL 17.12 avec 063 déjà présente, 9 tests Web verts | intégrer le masquage du bouton d’action hérité en conservant le reçu privé | vérifier les contrôles GitHub avant fusion puis les deux domaines après livraison
