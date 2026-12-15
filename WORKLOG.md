@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-photo-moderation-timeouts | trois blocages reproduits, 277 tests ciblés verts | borner les lectures et décisions de modération photo, avec reprise de la même page et relecture après une décision incertaine | confirmer la recette Chromium et les contrôles GitHub avant fusion
+
 2026-12-15 | Codex | codex/qmaps-claim-submission-stalled-response | deux blocages reproduits, 183 tests ciblés verts | borner l’envoi de revendication et le suivi sans renvoyer automatiquement la demande | confirmer la recette Chromium, la CI et la publication Web autorisée
 
 2026-12-15 | Codex | codex/qmaps-transfer-creation-ambiguous-conflict | défaut reproduit, 67 tests ciblés verts | conserver la référence de création d’un transfert après un conflit HTTP ambigu | confirmer la recette Chromium et la CI avant fusion
