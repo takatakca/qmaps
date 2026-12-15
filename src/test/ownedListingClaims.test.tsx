@@ -816,6 +816,36 @@ describe("claiming a QMAPS listing", () => {
     expect(posts[1].requestId).not.toBe(posts[0].requestId);
   });
 
+  it.each([503, "none"] as const)("conserve le reçu exact approuvé après une lecture de statut %s", async firstRead => {
+    let posted = false;
+    let statusReads = 0;
+    const request = claimRequests((method, options) => {
+      if (method === "POST") {
+        posted = true;
+        return Response.json({ status: "approved", requestId: JSON.parse(String(options.body)).requestId });
+      }
+      if (!posted) return Response.json({ status: "none" });
+      statusReads += 1;
+      if (statusReads > 1) return Response.json({ status: "approved", managementAvailable: true });
+      return firstRead === 503 ? Response.json({ error: "Statut indisponible" }, { status: 503 })
+        : Response.json({ status: "none" });
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(statusReads).toBe(1));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le reçu QMAPS confirme que votre envoi a été enregistré."));
+    expect(host.querySelector("form")).toBeNull();
+    expect(host.querySelector(`a[href="${managementUrl}"]`)).toBeNull();
+    const retry = firstRead === 503 ? "Réessayer" : "Actualiser le statut";
+    await act(async () => button(retry)!.click());
+    await vi.waitFor(() => expect(host.querySelector(`a[href="${managementUrl}"]`)).toHaveTextContent("Gérer cette fiche"));
+    expect(request.mock.calls.filter(([url]) => url === claimPath).map(([, options]) => options.method)).toEqual([
+      "GET", "POST", "GET", "GET",
+    ]);
+  });
+
   it("separates the retry of an ambiguous rejected submission from a new explicit claim", async () => {
     const posts: Array<typeof claimContact & { requestId: string }> = [];
     const savedAttempts = new Map<string, "rejected" | "pending">();
