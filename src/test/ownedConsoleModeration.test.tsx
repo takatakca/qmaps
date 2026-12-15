@@ -86,6 +86,8 @@ describe("owned console moderation navigation", () => {
     expect(section).toHaveTextContent("Photos signalées");
     expect(host.querySelector('a[href="/admin"]')).toBeNull();
     expect(reads()).toEqual(expect.arrayContaining([api + listingQueue, api + photoQueue]));
+    expect(section?.querySelector('nav[aria-label="Pages des photos signalées"]')).toBeNull();
+    expect(reads()).not.toContain(api + "console/photo-reports/page?account=" + owner.id);
     await vi.waitFor(() => expect(reads()).toContain(api + "console/claims?account=" + owner.id));
     expect(host).not.toHaveTextContent("Demandes de gestion des fiches");
     expect(reads().some(path => path.includes("console/owner-transfers"))).toBe(false);
@@ -119,6 +121,38 @@ describe("owned console moderation navigation", () => {
     await vi.waitFor(() => expect(getButton(), label).toBeEnabled());
     await act(async () => getButton()!.click());
   }
+
+  it("opens the 51st reported photo without dismissing any report", async () => {
+    const first = Array.from({ length: 50 }, (_, index) => ({ ...photo,
+      id: `b962bb74-d5d0-4d10-bfe3-${String(index + 1).padStart(12, "0")}`, name: `Photo de recette ${index + 1}` }));
+    const next = { ...photo, id: "b962bb74-d5d0-4d10-bfe3-000000000051", name: "Photo de recette 51" };
+    const page = api + "console/photo-reports/page?account=" + owner.id;
+    const secondPage = page + "&after=recette_50";
+    let secondRead = 0;
+    const read = await openConsole(owner.roles, 200, first, {
+      read: url => {
+        if (url === overviewUrl) return Response.json({ ...counts, photo_report_paging_available: true });
+        if (url === page) return Response.json({ items: first, nextCursor: "recette_50" });
+        if (url === secondPage) return ++secondRead === 1
+          ? Response.json({ error: "Service indisponible" }, { status: 503 })
+          : Response.json({ items: [next], nextCursor: null });
+      },
+    });
+    const panel = () => panelFor("Photos signalées");
+    const button = (label: string) => () => byLabel(label, panel());
+    await vi.waitFor(() => expect(panel()).toHaveTextContent("Photo de recette 50"));
+    expect(panel()).not.toHaveTextContent(next.name);
+    await clickButton(button("Page suivante"), "la 51e photo doit rester accessible");
+    await vi.waitFor(() => expect(panel()).toHaveTextContent("Service indisponible"));
+    expect(button("Page précédente")()).toBeEnabled();
+    await clickButton(button("Réessayer de charger les photos signalées"));
+    await vi.waitFor(() => expect(panel()?.querySelector("img")).toHaveAccessibleName("Photo signalée de " + next.name));
+    expect(panel()).not.toHaveTextContent("Photo de recette 50");
+    expect(button("Page suivante")()).toBeDisabled();
+    await clickButton(button("Page précédente"));
+    await vi.waitFor(() => expect(panel()).toHaveTextContent("Photo de recette 50"));
+    expect(read().filter(url => url.includes("/console/photo-reports"))).toEqual([page, secondPage, secondPage, page]);
+  });
 
   const transferPath = api + "console/owner-transfers";
   const transferAccount = "?account=" + owner.id;
