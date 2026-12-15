@@ -200,6 +200,55 @@ describe("coordonnées dans Mon commerce", () => {
     expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
   });
 
+  it.each([
+    { code: 401, message: "Session expirée", sameAccount: false },
+    { code: 409, message: "Session modifiée", sameAccount: true },
+  ])("masque le brouillon des coordonnées après un refus de session à l’écriture ($code)", async ({ code, message, sameAccount }) => {
+    const initial = { id: place, phone: null, website: null };
+    const other = "c2000000-0000-4000-8000-000000000003";
+    const current = { ...initial, phone: "514 555-0123" };
+    let finishRead!: (value: typeof current) => void;
+    api.mockResolvedValueOnce(initial).mockRejectedValueOnce(new QmapsRequestError(code, message))
+      .mockResolvedValueOnce({ id: sameAccount ? viewer : other });
+    if (sameAccount) api.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }))
+      .mockResolvedValueOnce(current);
+    const onSave = vi.fn();
+    const calls = () => api.mock.calls.map(([path, method]) => [path, method]);
+    const firstAttempt = [[endpoint, "GET"], [endpoint, "PUT"]];
+    const query = { queryKey: ["qmaps-owned-place-contact", viewer, place], exact: true };
+
+    await mount(onSave);
+    await act(async () => type("#owned-contact-phone", "514 555-0123"));
+    await submitContact();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifiez votre connexion avant de relire les coordonnées. Votre brouillon est conservé."));
+    expect(host.querySelector("form")).toBeNull();
+    await act(async () => client.refetchQueries(query));
+    expect(calls()).toEqual(firstAttempt);
+
+    const verify = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Vérifier ma connexion")!;
+    await act(async () => verify().click());
+    if (sameAccount) {
+      const firstVerification = [...firstAttempt, ["me", "GET"], [endpoint, "GET"]];
+      await vi.waitFor(() => expect(calls()).toEqual(firstVerification));
+      await act(async () => client.refetchQueries(query));
+      expect(calls()).toEqual(firstVerification);
+      expect(api.mock.calls[3][3]?.aborted).toBe(false);
+      expect(host.querySelector("form")).toBeNull();
+      expect(verify()).toBeDisabled();
+      await act(async () => finishRead(current));
+      await vi.waitFor(() => expect(host.querySelector("#owned-contact-phone")).toHaveValue("514 555-0123"));
+      expect(host.querySelector("button[type=submit]")).toBeDisabled();
+      expect(calls()).toEqual(firstVerification);
+    } else {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Le compte a changé. Ouvrez de nouveau la gestion de cette fiche."));
+      expect(host.querySelector("form")).toBeNull();
+      expect(host).not.toHaveTextContent("Vérifier ma connexion");
+      expect(calls()).toEqual([...firstAttempt, ["me", "GET"]]);
+    }
+    expect(onSave).not.toHaveBeenCalled();
+    expect(host).not.toHaveTextContent("Coordonnées enregistrées.");
+  });
+
   it("relit après une réponse perdue et ne confirme que le résultat réellement enregistré", async () => {
     const initial = { id: place, phone: null, website: null };
     const saved = { id: place, phone: "514 555-0123", website: null };
