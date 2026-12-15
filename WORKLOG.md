@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-claim-history-timeout | blocages des deux pages reproduits, 218 tests Web ciblés verts | permettre au demandeur de relire la page de suivi exacte après une réponse suspendue, sans perdre les dossiers déjà affichés | confirmer la recette Chromium et les contrôles du candidat
+
 2026-12-15 | Codex | codex/qmaps-owner-reviews-guest-aliases-20261212 → PR #442 | synchronisé sur fa5be356 | contrôler les refus JSON privés des deux GET anonymes des avis propriétaires avant la préparation SQL | confirmer la recette HTTP et les contrôles sur cette base
 
 2026-12-15 | Codex | codex/qmaps-claim-console-timeouts | blocages POST et GET reproduits, 194 tests ciblés verts | borner les lectures et les décisions de revendication, puis relire le reçu exact sans rejouer la décision | vérifier la CI et le Web après livraison autorisée

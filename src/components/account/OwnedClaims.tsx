@@ -8,7 +8,7 @@ import OwnedClaimWithdrawal, { type ClaimWithdrawalAttempt } from "@/components/
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
-import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
+import { ownedApi, ownedApiWithDeadline, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
 import { ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
@@ -625,25 +625,6 @@ function historyReceipt(value: unknown, id: string, expected: "approved" | "reje
   return { attributionConfirmed: value.attributionConfirmed, rejectionLabel: code ? rejectionReasons[code][0] : undefined };
 }
 
-async function claimConsoleRequest<T>(path: string, userId: string, signal: AbortSignal, method = "GET", body?: unknown) {
-  if (signal.aborted) throw signal.reason;
-  // A stalled request must not abort the subsequent receipt read. Leaving the
-  // console, on the other hand, cancels the entire decision workflow.
-  const request = new AbortController();
-  const cancel = () => request.abort(signal.reason);
-  signal.addEventListener("abort", cancel, { once: true });
-  const interrupted = new Promise<never>((_, reject) => {
-    request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
-  });
-  const timeout = setTimeout(() => request.abort(new QmapsRequestError(408, "Délai de réponse dépassé.")), 8_000);
-  try {
-    return await Promise.race([ownedApi<T>(forAccount(path, userId), method, body, request.signal), interrupted]);
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener("abort", cancel);
-  }
-}
-
 export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable = false, decisionHistoryAvailable = false }: {
   userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; rejectionReasonAvailable?: boolean;
   decisionHistoryAvailable?: boolean;
@@ -671,7 +652,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     },
     onRefused: () => { setReviewing(null); setConfirmed(false); setSelectedReason(undefined); },
     read: async signal => {
-      const rows = await claimConsoleRequest<Claim[]>("console/claims", userId, signal);
+      const rows = await ownedApiWithDeadline<Claim[]>(forAccount("console/claims", userId), signal);
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
           typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string")) {
         throw new Error(readFailureMessage);
@@ -709,7 +690,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     let refusal: QmapsRequestError | null = null;
     try {
       const path = `console/claims/${encodeURIComponent(attempt.id)}`;
-      const receipt = await claimConsoleRequest<unknown>(path, userId, signal);
+      const receipt = await ownedApiWithDeadline<unknown>(forAccount(path, userId), signal);
       // A valid pending receipt may have been read before the first write finished.
       if (!verifiedDecisionReceipt(receipt, attempt.id) || receipt.status === "pending") retry = true;
       else if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
@@ -777,7 +758,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
         // Use a distinct route so a rollback cannot silently lose the reason.
         const operation = attempt.rejectionCode ? "reject-with-reason" : decision;
         const path = `console/claims/${encodeURIComponent(claim.id)}/${operation}`;
-        const receipt = await claimConsoleRequest<unknown>(path, userId, signal, "POST", {
+        const receipt = await ownedApiWithDeadline<unknown>(forAccount(path, userId), signal, "POST", {
           confirmed: true, ...(attempt.rejectionCode ? { rejectionCode: attempt.rejectionCode } : {}),
         });
         if (signal.aborted) return;
