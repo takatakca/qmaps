@@ -757,7 +757,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           )}
           {tab !== "merchant" && !selectedExampleTitle &&
             <OwnedWaitlistAvailability place={selected.id} viewer={user.id}
-              cancellationAvailable={user.own_waitlist_cancellation_available === true} />}
+              cancellationAvailable={user.own_waitlist_cancellation_available === true}
+              currentAvailable={user.own_waitlist_current_available === true} />}
           {tab === "merchant" && draftKey && (
             <form
               key={draftKey}
@@ -986,7 +987,8 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
           <p className="font-medium">{example || listing.name}</p>
           {example ? <p>Une fiche d’exemple n’accepte pas de demandes.</p> : (
             <OwnedWaitlistAvailability key={`${user.id}:${placeId}`} place={placeId} viewer={user.id} showDisabled
-              cancellationAvailable={user.own_waitlist_cancellation_available === true} />
+              cancellationAvailable={user.own_waitlist_cancellation_available === true}
+              currentAvailable={user.own_waitlist_current_available === true} />
           )}
         </>
       )}
