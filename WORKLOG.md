@@ -1,3 +1,5 @@
+2026-12-15 | Claude (Claude Code) | claude/laughing-cerf-fg8zfo → issue #17 (aucune PR, aucune fusion) | active depuis 13:15 HNE | clore le diagnostic de l’écart Web #445 et revérifier en direct le Web, l’API et les pages publiques par GET anonymes | publier PENDANT et APRÈS sur #17, puis la note Drive datée
+
 2026-12-15 | Codex | codex/qmaps-qa-identities-before-role-reads | trois cas reproduits, 158 tests ciblés verts | vérifier les identités client, commerçant et administrateur avant leurs lectures métier sur chaque alias | confirmer la CI du contrôle de recette
 
 2026-12-15 | Codex | codex/qmaps-transfer-paging-readiness | deux lacunes reproduites, recette PostgreSQL et 155 tests ciblés verts | contrôler la disponibilité de la file paginée des transferts et le refus privé du reçu de signalement | confirmer la CI et relever la réponse de l’API publiée
