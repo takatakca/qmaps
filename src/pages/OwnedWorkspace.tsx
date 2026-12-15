@@ -1139,6 +1139,7 @@ export default function OwnedWorkspace() {
   const [claimDraftOwner, setClaimDraftOwner] = useState<string | null>(null);
   const [recoveryEntry, setRecoveryEntry] = useState<typeof loginEntryMode | null>(null);
   const logoutInFlight = useRef(false);
+  const refreshRequest = useRef<AbortController | null>(null);
   const holdingRecovery = recoveryEntry === loginEntryMode;
   // Back/Forward may deliberately switch the login entry and remount its form.
   useEffect(() => { setRecoveryEntry(null); }, [loginEntryMode]);
@@ -1157,21 +1158,30 @@ export default function OwnedWorkspace() {
     setUser(null);
   };
   const refresh = useCallback(async () => {
+    refreshRequest.current?.abort();
+    const request = new AbortController();
+    refreshRequest.current = request;
     setReady(false);
     setError("");
     try {
-      setBrowserAccount(await readBrowserAccount());
+      const current = verifiedBrowserAccount(await ownedApiWithDeadline<QmapsUser>("me", request.signal));
+      if (!request.signal.aborted) setBrowserAccount(current);
     } catch (e) {
+      if (request.signal.aborted) return;
       setUser(null);
       if (e instanceof QmapsRequestError && e.status === 401) cache.setQueryData(["qmaps-bookmark-account"], null);
       if (!(e instanceof QmapsRequestError && e.status === 401))
         setError(e instanceof Error ? e.message : "Service indisponible");
     } finally {
-      setReady(true);
+      if (refreshRequest.current === request) {
+        refreshRequest.current = null;
+        if (!request.signal.aborted) setReady(true);
+      }
     }
   }, [cache, setBrowserAccount]);
   useEffect(() => {
     void refresh();
+    return () => refreshRequest.current?.abort();
   }, [refresh]);
   async function verifyConsoleSession(expectedAccount: string, signal: AbortSignal) {
     // Unlike refreshing the workspace, this read leaves sibling console
