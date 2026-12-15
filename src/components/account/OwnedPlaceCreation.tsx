@@ -1,8 +1,8 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 const fields = [["name", "Nom du commerce", 100], ["city", "Ville", 100], ["address", "Adresse", 250]] as const;
 type Draft = Record<(typeof fields)[number][0], string>;
@@ -40,7 +40,8 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
   const [busy, setBusy] = useState(false);
   const [reviewed, setReviewed] = useState(false);
   const [formVersion, reset] = useState(0);
-  const inFlight = useRef(false);
+  const inFlight = useRef<AbortController | null>(null);
+  useEffect(() => () => inFlight.current?.abort(), []);
   const query = "?" + new URLSearchParams({ account });
   const creation = "me/place-creations";
 
@@ -52,9 +53,9 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
     } catch { /* A storage failure must not affect a confirmed receipt. */ }
   }
 
-  async function session() {
+  async function session(signal: AbortSignal) {
     let current: { id?: unknown; place_creation_request_available?: unknown } | undefined;
-    try { current = await ownedApi<typeof current>("me"); }
+    try { current = await ownedApiWithDeadline<typeof current>("me", signal); }
     catch (error) {
       if (error instanceof QmapsRequestError && error.status === 401) throw new Error(
         "Votre session QMAPS a expiré. Reconnectez-vous avant de réessayer. Votre saisie est conservée.");
@@ -73,13 +74,18 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
     onCreated(id);
   }
 
-  async function run(operation: () => Promise<void>) {
+  async function run(operation: (signal: AbortSignal) => Promise<void>) {
     if (inFlight.current || disabled) return;
-    inFlight.current = true;
+    const request = new AbortController();
+    inFlight.current = request;
     setBusy(true);
-    try { await operation(); }
-    catch (error) { setMessage({ error: true, text: error instanceof Error ? error.message : unconfirmed }); }
-    finally { inFlight.current = false; setBusy(false); }
+    try { await operation(request.signal); }
+    catch (error) {
+      if (!request.signal.aborted) setMessage({ error: true, text: error instanceof Error ? error.message : unconfirmed });
+    } finally {
+      inFlight.current = null;
+      if (!request.signal.aborted) setBusy(false);
+    }
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -89,8 +95,9 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
     const draft = attempt?.draft ?? { name: String(data.get("name") ?? "").trim(),
       city: String(data.get("city") ?? "").trim(), address: String(data.get("address") ?? "").trim() };
     if (!fields.every(([name, , max]) => draft[name].length > 0 && draft[name].length <= max)) return;
-    void run(async () => {
-      const keyed = await session();
+    void run(async signal => {
+      const keyed = await session(signal);
+      if (signal.aborted) return;
       if (attempt?.keyed && !keyed) throw new Error(legacy);
       const next = attempt ?? { key: crypto.randomUUID(), draft, keyed };
       remember(next);
@@ -98,8 +105,9 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
       let result: unknown;
       try {
         result = await ownedApi(next.keyed ? creation + query : "places", "POST",
-          next.keyed ? { ...draft, requestId: next.key } : draft);
+          next.keyed ? { ...draft, requestId: next.key } : draft, signal);
       } catch (error) {
+        if (signal.aborted) return;
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) {
           // In the mixed fleet, an old endpoint can refuse the dedicated path,
           // but an earlier ambiguous attempt must not fall back to legacy writes.
@@ -109,6 +117,7 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
         setMessage({ error: true, text: unconfirmed });
         return;
       }
+      if (signal.aborted) return;
       const id = receiptId(result, next);
       if (id) confirmed(id);
       else setMessage({ error: true, text: "Le lien de gestion n’a pas été confirmé. " + unconfirmed });
@@ -117,11 +126,14 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
 
   function review() {
     if (!attempt) return;
-    void run(async () => {
-      const keyed = await session();
+    void run(async signal => {
+      const keyed = await session(signal);
+      if (signal.aborted) return;
       if (attempt.keyed && keyed) {
         try {
-          const id = receiptId(await ownedApi(creation + "/" + encodeURIComponent(attempt.key) + query), attempt);
+          const path = creation + "/" + encodeURIComponent(attempt.key) + query;
+          const id = receiptId(await ownedApiWithDeadline(path, signal), attempt);
+          if (signal.aborted) return;
           if (!id) throw new Error(unconfirmed);
           confirmed(id);
           return;
@@ -130,6 +142,7 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
         }
       }
       if (!await refresh()) throw new Error("Impossible de relire vos commerces. " + unconfirmed);
+      if (signal.aborted) return;
       setReviewed(true);
       setMessage({ error: true, text: attempt.keyed && keyed ? unconfirmed : legacy });
     });
