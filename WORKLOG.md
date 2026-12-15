@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-billing-preflight-deadline | défaut reproduit, 5 tests et recette Chromium verts | rendre la lecture du compte récupérable avant la facturation sans envoyer de POST | confirmer la CI et le module Web servi
+
 2026-12-15 | Codex | codex/qmaps-listing-report-deadline | trois blocages reproduits, 111 tests et recette Chromium-PostgreSQL verts | reprendre la lecture des signalements sans perdre le reçu confirmé | contrôler la CI et le module servi
 
 2026-12-15 | Codex | codex/qmaps-console-read-deadlines | deux défauts reproduits et 289 tests ciblés verts | reprendre l’accès à la console et la vérification du même administrateur après une lecture suspendue | confirmer la recette Chromium, la CI et le module Web servi
