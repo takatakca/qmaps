@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-transfer-queue-pagination | recette validée | paginer la file indépendante des transferts de propriété au-delà de 100 demandes | vérifier les contrôles GitHub avant fusion et le SHA de production après livraison autorisée
+
 2026-12-15 | Codex | codex/qmaps-transfer-receipt-navigation | défauts reproduits, 243 tests ciblés et Chromium/PostgreSQL jetables verts | préserver le reçu exact de transfert lors de la navigation du même administrateur | confirmer la CI du brouillon et la publication autorisée
 
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi

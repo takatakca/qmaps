@@ -10,6 +10,9 @@ const base = "/api/v1/browser/console/owner-transfers";
 const admin = "381a0000-0000-4000-8000-000000000001";
 const otherAdmin = "381a0000-0000-4000-8000-000000000002";
 const queue = base + "?account=" + admin;
+const firstPage = base + "/page?account=" + admin;
+const cursor = "curseur-page_2";
+const secondPage = firstPage + "&after=" + cursor;
 const row = {
   id: "381a0000-0000-4000-8000-000000000010", placeId: "381a0000-0000-4000-8000-000000000011",
   currentOwnerId: "381a0000-0000-4000-8000-000000000012", requestedOwnerId: "381a0000-0000-4000-8000-000000000013",
@@ -53,10 +56,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function mount(viewer = admin) {
+async function mount(viewer = admin, pagingAvailable = false, onVerifySession = vi.fn()) {
   await act(async () => root.render(<QueryClientProvider client={cache}><MemoryRouter
     future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-    <OwnedTransferQueue userId={viewer} onVerifySession={vi.fn()} />
+    <OwnedTransferQueue userId={viewer} onVerifySession={onVerifySession} pagingAvailable={pagingAvailable} />
   </MemoryRouter></QueryClientProvider>));
 }
 async function mountWorkspace() {
@@ -81,6 +84,10 @@ async function click(label: string, listingName = row.placeName) {
   await vi.waitFor(() => expect(get(), label).toBeEnabled());
   await act(async () => get()!.click());
 }
+async function clickQueueButton(label: string) {
+  await vi.waitFor(() => expect(button(label), label).toBeEnabled());
+  await act(async () => button(label)!.click());
+}
 async function confirmDecision(label: string) {
   const consent = item(row.placeName)!.querySelector<HTMLInputElement>('input[type="checkbox"]');
   await act(async () => consent!.click());
@@ -91,6 +98,128 @@ async function approveFirst() {
   await click("Approuver le transfert");
   await confirmDecision("Confirmer le transfert");
 }
+
+describe("pagination des transferts dans la console autonome", () => {
+  const previous = "Page précédente";
+  const following = "Page suivante";
+
+  it("uses the advertised page route, clears the previous review and can return from a failed second page", async () => {
+    let secondPageAvailable = false;
+    const { reads, writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
+      if (url === `/api/v1/browser/console?account=${admin}`) return Response.json({
+        places: 2, accounts: 4, media: 0, database: "PostgreSQL",
+        owner_transfers_available: true, owner_transfer_paging_available: true,
+      });
+      if (url === firstPage) return Response.json({ items: [row], nextCursor: cursor });
+      if (url === secondPage) return secondPageAvailable
+        ? Response.json({ items: [next], nextCursor: null }) : responseError(503, "Page temporairement indisponible");
+      if (url === queue) throw new Error("Unexpected legacy transfer read");
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mountWorkspace();
+    await click(examine);
+    await click("Approuver le transfert");
+    await act(async () => item(row.placeName)!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(button("Confirmer le transfert", item(row.placeName))).toBeEnabled();
+
+    await clickQueueButton(following);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier la file des transferts."));
+    expect(item(row.placeName)).toBeNull();
+    expect(button("Confirmer le transfert")).toBeUndefined();
+    await clickQueueButton(previous);
+    await vi.waitFor(() => expect(button(examine, item(row.placeName))).toBeEnabled());
+    expect(button("Confirmer le transfert")).toBeUndefined();
+
+    await clickQueueButton(following);
+    await vi.waitFor(() => expect(button("Réessayer de charger les transferts")).toBeEnabled());
+    secondPageAvailable = true;
+    await clickQueueButton("Réessayer de charger les transferts");
+    await vi.waitFor(() => expect(button(examine, item(next.placeName))).toBeEnabled());
+    expect(item(row.placeName)).toBeNull();
+    expect(button(following)).toBeDisabled();
+    await clickQueueButton(previous);
+    await vi.waitFor(() => expect(button(examine, item(row.placeName))).toBeEnabled());
+    expect(reads().filter(url => url.startsWith(base))).toEqual([firstPage, secondPage, firstPage, secondPage, secondPage, firstPage]);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([undefined, false])("keeps the original queue when the paging capability is %s", async capability => {
+    const { reads, writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
+      if (url === `/api/v1/browser/console?account=${admin}`) return Response.json({
+        places: 2, accounts: 4, media: 0, database: "PostgreSQL",
+        owner_transfers_available: true, owner_transfer_paging_available: capability,
+      });
+      if (url === queue) return Response.json([row, next]);
+      if (url.startsWith(base)) throw new Error("Unexpected paginated transfer read");
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mountWorkspace();
+    await vi.waitFor(() => expect(button(examine, item(next.placeName))).toBeEnabled());
+    expect(button(previous)).toBeUndefined();
+    expect(button(following)).toBeUndefined();
+    expect(reads().filter(url => url.startsWith(base))).toEqual([queue]);
+    expect(writes()).toEqual([]);
+  });
+
+  it("locks page navigation until the exact receipt of a second-page decision is confirmed", async () => {
+    const exactSecond = base + "/" + next.id + "?account=" + admin;
+    const approveSecond = base + "/" + next.id + "/approve?account=" + admin;
+    const { reads, writes } = serve((url, options) => {
+      if (url === firstPage) return Response.json({ items: [row], nextCursor: cursor });
+      if (url === secondPage) return Response.json({ items: writes().length ? [] : [next], nextCursor: null });
+      if (url === approveSecond && options.method === "POST") return responseError(503, "Réponse de recette non confirmée");
+      if (url === exactSecond) {
+        return reads().filter(path => path === exactSecond).length < 2
+          ? responseError(503, "Reçu temporairement indisponible") : Response.json({ ...approved, id: next.id, placeId: next.placeId });
+      }
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount(admin, true);
+    await clickQueueButton(following);
+    await click(examine, next.placeName);
+    await click("Approuver le transfert", next.placeName);
+    await act(async () => item(next.placeName)!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await click("Confirmer le transfert", next.placeName);
+    await vi.waitFor(() => expect(button(reread)).toBeEnabled());
+    expect(button(previous)).toBeDisabled();
+    expect(button(examine, item(next.placeName))).toBeDisabled();
+    await clickQueueButton(reread);
+    await vi.waitFor(() => {
+      expect(host).toHaveTextContent(confirmed);
+      expect(item(next.placeName)).toBeNull();
+    });
+    await clickQueueButton(previous);
+    await vi.waitFor(() => expect(button(examine, item(row.placeName))).toBeEnabled());
+    expect(reads()).toEqual([firstPage, secondPage, exactSecond, exactSecond, secondPage, firstPage]);
+    expect(writes()).toEqual([approveSecond]);
+  });
+
+  it("requires explicit account reverification after the second-page read is refused", async () => {
+    const onVerifySession = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const { reads, writes } = serve(url => {
+      if (url === firstPage) return Response.json({ items: [row], nextCursor: cursor });
+      if (url === secondPage) return onVerifySession.mock.calls.length === 2
+        ? Response.json({ items: [next], nextCursor: null }) : responseError(409, "Session modifiée");
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount(admin, true, onVerifySession);
+    await clickQueueButton(following);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Session modifiée"));
+    expect(item(row.placeName)).toBeNull();
+    expect(button(previous)).toBeUndefined();
+    await clickQueueButton("Vérifier ma connexion");
+    expect(reads()).toEqual([firstPage, secondPage]);
+    expect(button(previous)).toBeUndefined();
+    await clickQueueButton("Vérifier ma connexion");
+    await vi.waitFor(() => expect(button(examine, item(next.placeName))).toBeEnabled());
+    expect(reads()).toEqual([firstPage, secondPage, secondPage]);
+    expect(writes()).toEqual([]);
+  });
+});
 
 describe("reprise des décisions de transfert dans la console autonome", () => {
   it("refreshes a definitive 409 and permits an explicit rejection without repeating the approval", async () => {
