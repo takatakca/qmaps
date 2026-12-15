@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-storefront-hidden-receipt → PR #448 | défaut reproduit et corrigé sur PostgreSQL 17.12 avec 063 déjà présente, 9 tests Web verts | intégrer le masquage du bouton d’action hérité en conservant le reçu privé | vérifier les contrôles GitHub avant fusion puis les deux domaines après livraison
+
 2026-12-15 | GPT-6 | codex/qmaps-waitlist-receipt-recovery → PR #449 | synchronisation à main 4fba4b48 après fusion #450; code serveur/UI et pagination conservés | revalider les trois workflows sur ce HEAD; vérifier le SHA LIVE après publication autorisée | aucune donnée de production touchée
 
 2026-12-15 | GPT-6 | codex/qmaps-waitlist-receipt-recovery → PR #449 | intégration de main 6b07a7a0 et de la pagination 063; route GET de récupération + drapeau client + conflit 409 conservés | revalider la CI exacte et les tests à 60 migrations; ne pas promouvoir avant preuve de livraison API | aucune donnée de production touchée
