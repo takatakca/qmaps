@@ -1,9 +1,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedTransferQueue from "@/components/account/OwnedTransferQueue";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
 const base = "/api/v1/browser/console/owner-transfers";
 const admin = "381a0000-0000-4000-8000-000000000001";
@@ -23,6 +24,8 @@ const approve = base + "/" + id + "/approve?account=" + admin;
 const reject = base + "/" + id + "/reject?account=" + admin;
 const stale = "La demande ou le propriétaire a changé.";
 const confirmed = "Transfert approuvé et attribution confirmée.";
+const approved = { ...pending, status: "approved", decidedByViewer: true,
+  decidedAt: "2026-12-10T15:00:00Z", attributionConfirmed: true };
 const examine = "Examiner le transfert";
 const reread = "Relire le reçu du transfert";
 let host: HTMLDivElement;
@@ -56,13 +59,20 @@ async function mount(viewer = admin) {
     <OwnedTransferQueue userId={viewer} onVerifySession={vi.fn()} />
   </MemoryRouter></QueryClientProvider>));
 }
+async function mountWorkspace() {
+  await act(async () => root.render(<QueryClientProvider client={cache}><MemoryRouter initialEntries={["/console"]}
+    future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><Routes>
+    <Route path="/console" element={<OwnedWorkspace />} />
+    <Route path="/compte" element={<OwnedWorkspace />} />
+  </Routes></MemoryRouter></QueryClientProvider>));
+}
 function serve(send: (url: string, options: RequestInit) => Response | Promise<Response>) {
   const request = vi.fn(async (url: string, options: RequestInit) => send(url, options));
   vi.stubGlobal("fetch", request);
   return {
     request,
-    reads: () => request.mock.calls.filter(([, options]) => options.method === "GET").map(([url]) => url),
-    writes: () => request.mock.calls.filter(([, options]) => options.method !== "GET").map(([url]) => url),
+    reads: () => request.mock.calls.filter(([, options]) => (options.method ?? "GET") === "GET").map(([url]) => url),
+    writes: () => request.mock.calls.filter(([, options]) => (options.method ?? "GET") !== "GET").map(([url]) => url),
   };
 }
 
@@ -141,6 +151,111 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     expect(reads()).toEqual([queue, exact, exact]);
     expect(writes()).toEqual([approve]);
     expect(host).not.toHaveTextContent(confirmed);
+  });
+
+  it("keeps the pending receipt available when the public listing is opened", async () => {
+    const { writes } = serve((url, options) => {
+      if (url === queue) return Response.json([row]);
+      if (url === approve && options.method === "POST") return responseError(503, "Réponse de recette non confirmée");
+      if (url === exact) return responseError(503, "Reçu temporairement indisponible");
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount();
+    await vi.waitFor(() => expect(item(row.placeName)?.querySelector("a")).toBeInTheDocument());
+    expect(item(row.placeName)?.querySelector("a")).not.toHaveAttribute("target");
+    await approveFirst();
+    await vi.waitFor(() => expect(button(reread)).toBeEnabled());
+    const listing = item(row.placeName)?.querySelector("a");
+    expect(listing).toHaveAttribute("href", `/business/${placeId}?annuaire=qmaps`);
+    expect(listing).toHaveAttribute("target", "_blank");
+    expect(listing).toHaveAttribute("rel", "noopener");
+    expect(listing).toHaveAccessibleName(`${row.placeName} (nouvel onglet)`);
+    expect(writes()).toEqual([approve]);
+  });
+
+  it.each([false, true])("reopens the exact receipt after navigating away, with first read still in flight: %s", async held => {
+    let committed = false;
+    let readsOfReceipt = 0;
+    let firstSignal: AbortSignal | null | undefined;
+    let finishFirst!: (value: Response) => void;
+    const firstRead = new Promise<Response>(resolve => { finishFirst = resolve; });
+    const { reads, writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
+      if (url === `/api/v1/browser/console?account=${admin}`)
+        return Response.json({ places: 2, accounts: 4, media: 0, database: "PostgreSQL", owner_transfers_available: true });
+      if (url === queue) return Response.json(committed ? [next] : [row, next]);
+      if (url === approve && options.method === "POST") {
+        committed = true;
+        return responseError(503, "Réponse de recette non confirmée");
+      }
+      if (url === exact) {
+        if (++readsOfReceipt > 1) return Response.json(approved);
+        firstSignal = options.signal;
+        return held ? firstRead : responseError(503, "Reçu temporairement indisponible");
+      }
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mountWorkspace();
+    await approveFirst();
+    await vi.waitFor(() => {
+      expect(readsOfReceipt).toBe(1);
+      if (held) expect(button(reread)).toBeDisabled();
+      else expect(button(reread)).toBeEnabled();
+    });
+
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
+    expect(button(reread)).toBeUndefined();
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
+    await vi.waitFor(() => expect(item(next.placeName)).toBeInTheDocument());
+    expect(button(reread)).toBeEnabled();
+    expect(button(examine, item(next.placeName))).toBeDisabled();
+    expect(item(row.placeName)).toBeNull();
+    expect(reads().filter(url => url === exact)).toEqual([exact]);
+    if (held) {
+      expect(firstSignal?.aborted).toBe(true);
+      await act(async () => { finishFirst(Response.json(approved)); await firstRead; });
+      expect(button(reread)).toBeEnabled();
+      expect(host).not.toHaveTextContent(confirmed);
+    }
+
+    await act(async () => button(reread)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(confirmed));
+    expect(button(examine, item(next.placeName))).toBeEnabled();
+    expect(button(reread)).toBeUndefined();
+    expect(reads().filter(url => url === exact)).toEqual([exact, exact]);
+    expect(writes()).toEqual([approve]);
+  });
+
+  it("does not restore the old receipt after another verified administrator takes over", async () => {
+    let viewer = admin;
+    const newQueue = base + "?account=" + otherAdmin;
+    const { reads, writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: viewer, handle: "qa-admin", roles: ["admin"] });
+      if (url.startsWith("/api/v1/browser/console?account="))
+        return Response.json({ places: 2, accounts: 4, media: 0, database: "PostgreSQL", owner_transfers_available: true });
+      if (url === queue) return Response.json([row]);
+      if (url === newQueue) return Response.json([next]);
+      if (url === approve && options.method === "POST") return responseError(503, "Réponse de recette non confirmée");
+      if (url === exact) return viewer === admin ? responseError(503, "Reçu temporairement indisponible")
+        : responseError(409, "Session modifiée");
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mountWorkspace();
+    await approveFirst();
+    await vi.waitFor(() => expect(button(reread)).toBeEnabled());
+    viewer = otherAdmin;
+    await act(async () => button(reread)!.click());
+    const verify = () => host.querySelector<HTMLButtonElement>('button[aria-label="Vérifier ma connexion pour les transferts de gestion"]');
+    await vi.waitFor(() => expect(verify()).toBeEnabled());
+    await act(async () => verify()!.click());
+    await vi.waitFor(() => expect(button(examine, item(next.placeName))).toBeEnabled());
+    expect(button(reread)).toBeUndefined();
+    expect(item(row.placeName)).toBeNull();
+    expect(reads().filter(url => url === exact)).toEqual([exact, exact]);
+    expect(writes()).toEqual([approve]);
   });
 
   it("does not reload the old administrator's queue after an exact conflict arrives after a change of account", async () => {

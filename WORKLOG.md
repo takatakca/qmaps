@@ -1,5 +1,7 @@
 2026-12-15 | Codex | codex/qmaps-hidden-claim-receipt | défaut reproduit, 173 tests Web ciblés réussis | relire en GET le reçu exact si la fiche quitte l’annuaire pendant un envoi incertain | confirmer la CI et la livraison Web après recette
 
+2026-12-15 | Codex | codex/qmaps-transfer-receipt-navigation | défauts reproduits, 243 tests ciblés et Chromium/PostgreSQL jetables verts | préserver le reçu exact de transfert lors de la navigation du même administrateur | confirmer la CI du brouillon et la publication autorisée
+
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée

@@ -6,7 +6,7 @@ import {
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
 import { ClaimQueue, OwnedClaim, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
-import OwnedTransferQueue from "@/components/account/OwnedTransferQueue";
+import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
@@ -1278,6 +1278,7 @@ export default function OwnedWorkspace() {
             exact account can render it, and another account discards it. */}
         <OwnedClaimDraftScope key={claimDraftOwner ?? "anonymous"}>
         <OwnedPostWithdrawalScope>
+        <OwnedTransferReceiptScope key={user?.roles.includes("admin") === false ? "anonymous" : claimDraftOwner ?? "anonymous"}>
         {!ready ? (
           <p>Vérification de la session…</p>
         ) : error ? (
@@ -1352,6 +1353,7 @@ export default function OwnedWorkspace() {
             )}
           </>
         )}
+        </OwnedTransferReceiptScope>
         </OwnedPostWithdrawalScope>
         </OwnedClaimDraftScope>
       </div>
