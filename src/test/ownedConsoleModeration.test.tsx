@@ -235,9 +235,12 @@ describe("owned console moderation navigation", () => {
   const transferPanel = () => panelFor("Transferts de gestion des fiches");
   const transferButton = (label: string) => () => byLabel(label, transferPanel() ?? null);
   const transferFlag = { ...counts, owner_transfers_available: true };
+  const transferConflict = "Le transfert ne peut pas être enregistré dans cet état.";
+  const creationScenarios = ["direct", "lost", "wrong receipt", "legacy after capability", "ambiguous conflict", "confirmed conflict"];
 
-  it.each(["direct", "lost", "wrong receipt", "legacy after capability"])("creates only a scoped pending transfer (%s)", async mode => {
+  it.each(creationScenarios)("creates only a scoped pending transfer (%s)", async mode => {
     let created = false, receiptId = "";
+    const writes: string[] = [];
     const parties = { placeId: transfer.placeId, currentOwnerId: transfer.currentOwnerId, requestedOwnerId: transfer.requestedOwnerId };
     const receipt = () => ({ ...parties, id: transfer.id, requestId: receiptId, createdAt: transfer.createdAt, reason: null });
     const reads = await openConsole(owner.roles, 200, [], {
@@ -248,12 +251,15 @@ describe("owned console moderation navigation", () => {
           mode === "wrong receipt" ? { ...receipt(), placeId: transfer.requestedOwnerId } : receipt());
       },
       write: (url, options) => {
+        writes.push(url);
         expect(url).toBe(queueTransfer);
         const body = JSON.parse(String(options?.body));
         receiptId = body.requestId;
         expect(body).toEqual({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), ...parties, reason: null, confirmed: true });
-        created = mode !== "legacy after capability";
+        created = mode !== "legacy after capability" && mode !== "confirmed conflict";
         if (mode === "legacy after capability") return Response.json({ error: "Introuvable" }, { status: 404 });
+        if (mode === "confirmed conflict") return Response.json({ error: transferConflict }, { status: 409 });
+        if (mode === "ambiguous conflict") return Response.json({ error: "Conflit en amont" }, { status: 409 });
         return mode === "direct" ? Response.json(receipt(), { status: 201 }) : Response.json({ error: "Réponse perdue" }, { status: 408 });
       },
     });
@@ -277,13 +283,21 @@ describe("owned console moderation navigation", () => {
     } else if (mode === "legacy after capability") {
       await vi.waitFor(() => expect(transferPanel()).toHaveTextContent("La création de transferts n’est pas disponible sur ce serveur."));
       expect(transferPanel()).not.toHaveTextContent("La demande de transfert a été créée.");
+    } else if (mode === "confirmed conflict") {
+      await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(transferConflict));
+      expect(transferButton("Relire le reçu de création")()).toBeUndefined();
+      expect(transferPanel()).not.toHaveTextContent(transfer.placeName);
     } else {
       await vi.waitFor(() => expect(transferPanel()).toHaveTextContent("La demande de transfert a été créée."));
       expect(transferPanel()).toHaveTextContent("L’attribution n’a pas été modifiée par cette demande.");
       await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(transfer.placeName));
     }
-    expect(reads().filter(url => url === queueTransfer)).toHaveLength(mode === "direct" || mode === "lost" ? 3 : 2);
-    expect(reads().filter(url => url.includes("/requests/"))).toHaveLength(mode === "direct" || mode === "legacy after capability" ? 0 : 1);
+    const refreshed = ["direct", "lost", "ambiguous conflict"].includes(mode);
+    const checkedReceipt = ["lost", "wrong receipt", "ambiguous conflict"].includes(mode);
+    expect(reads().filter(url => url === queueTransfer)).toHaveLength(refreshed ? 3 : 2);
+    expect(reads().filter(url => url.includes("/requests/"))).toEqual(
+      checkedReceipt ? [`${transferPath}/requests/${receiptId}${transferAccount}`] : []);
+    expect(writes).toEqual([queueTransfer]);
     expect(reads().some(url => /\/(approve|reject)\?/.test(url))).toBe(false);
   });
 
