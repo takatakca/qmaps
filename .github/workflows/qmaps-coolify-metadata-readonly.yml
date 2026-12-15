@@ -42,7 +42,8 @@ jobs:
           echo "coolify_existing_api_token_available=true (value never printed)"
           probe() {
             label="$1"
-            url="$2"
+            expected_uuid="$2"
+            url="$3"
             response="$(mktemp)"
             trap 'rm -f "$response"' EXIT
             status="000"
@@ -55,20 +56,22 @@ jobs:
             if [ "$curl_exit" -ne 0 ] || [ "$status" != "200" ]; then
               return 1
             fi
-            node - "$response" "$label" <<'NODE'
+            node - "$response" "$label" "$expected_uuid" <<'NODE'
           const fs = require("node:fs");
-          const [file, label] = process.argv.slice(2);
+          const [file, label, expectedUuid] = process.argv.slice(2);
           let data;
           try {
             data = JSON.parse(fs.readFileSync(file, "utf8"));
           } catch {
             throw new Error("Invalid metadata JSON");
           }
-          if (!data || typeof data !== "object" || Array.isArray(data) || !data.name)
+          if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.name !== "string" || !data.name.trim())
             throw new Error("Missing resource metadata");
+          if (!expectedUuid || data.uuid !== expectedUuid)
+            throw new Error(`${label} metadata UUID mismatch`);
           const fields = {
             project: ["uuid", "name"],
-            environment: ["id", "name", "project_id", "created_at", "updated_at"],
+            environment: ["uuid", "id", "name", "project_id", "created_at", "updated_at"],
             application: ["uuid", "name", "status", "git_branch", "git_commit_sha", "environment_id", "source_id", "destination_type", "dockerfile_location", "docker_compose_location", "updated_at", "is_auto_deploy_enabled"],
           }[label];
           const safe = {};
@@ -85,6 +88,6 @@ jobs:
             rm -f "$response"
             trap - EXIT
           }
-          probe project "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID"
-          probe environment "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID/$QMAPS_ENVIRONMENT_UUID"
-          probe application "$COOLIFY_API_BASE/applications/$QMAPS_APPLICATION_UUID"
+          probe project "$QMAPS_PROJECT_UUID" "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID"
+          probe environment "$QMAPS_ENVIRONMENT_UUID" "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID/$QMAPS_ENVIRONMENT_UUID"
+          probe application "$QMAPS_APPLICATION_UUID" "$COOLIFY_API_BASE/applications/$QMAPS_APPLICATION_UUID"

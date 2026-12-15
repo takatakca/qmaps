@@ -4,11 +4,12 @@ const publicOrigins = ["https://qmaps.ca", "https://www.qmaps.ca"];
 const mirrorOrigin = "https://qmaps.takatak.ca";
 const allowedOrigins = [...publicOrigins, mirrorOrigin];
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const apiSha = "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396";
+const expectedApiSha = process.env.QMAPS_QA_EXPECTED_API_SHA ?? "";
 const handle = process.env.QMAPS_QA_MERCHANT_HANDLE ?? "";
 const placeId = (process.env.QMAPS_QA_PLACE_ID ?? "").toLowerCase();
 
-assert.match(handle, /^qa-[a-z0-9_-]{1,37}$/);
+assert.match(expectedApiSha, /^[a-f0-9]{40}$/, "Provide the complete expected API SHA.");
+assert.ok(/^qa-[a-z0-9_-]{1,37}$/.test(handle), "Invalid configured QA account handle.");
 assert.match(placeId, uuid);
 
 let cookies;
@@ -26,8 +27,9 @@ assert.ok(
 );
 assert.ok(origins.every(origin => allowedOrigins.includes(origin)));
 for (const origin of origins) {
-  assert.equal(typeof cookies[origin], "string");
-  assert.match(cookies[origin], /^__Host-qmaps_session=[A-Za-z0-9_-]{43}$/);
+  const cookie = cookies[origin];
+  assert.ok(typeof cookie === "string" && /^__Host-qmaps_session=[A-Za-z0-9_-]{43}$/.test(cookie),
+    `Invalid existing session format for ${origin}.`);
 }
 
 async function get(origin, path, cookie) {
@@ -50,7 +52,7 @@ async function json(response, expected) {
   return response.json();
 }
 
-for (const origin of origins) {
+async function verifyRelease(origin, stage) {
   const releaseResponse = await fetch(origin + "/api/v1/release", {
     headers: { Accept: "application/json" },
     cache: "no-store",
@@ -58,12 +60,16 @@ for (const origin of origins) {
     signal: AbortSignal.timeout(12000),
   });
   const release = await json(releaseResponse, 200);
-  assert.equal(release.sha, apiSha, "API release SHA changed during authenticated read-only QA.");
+  assert.equal(release.sha, expectedApiSha, `Unexpected API release SHA ${stage} authenticated reads on ${origin}.`);
+}
+
+for (const origin of origins) {
+  await verifyRelease(origin, "before");
 
   const cookie = cookies[origin];
   const me = await json(await get(origin, "/me", cookie), 200);
   assert.ok(uuid.test(me.id));
-  assert.equal(me.handle, handle);
+  assert.ok(me.handle === handle, "Unexpected current merchant account.");
   assert.ok(Array.isArray(me.roles));
   assert.equal(me.roles.includes("admin"), false);
 
@@ -106,7 +112,8 @@ for (const origin of origins) {
   );
   assert.deepEqual(refusal, { error: "Session modifiée" });
 
-  console.log(`PASS ${origin}: existing merchant identity, ownership, owner-reviews page, private cache and wrong-account refusal.`);
+  await verifyRelease(origin, "after");
+  console.log(`PASS ${origin}: API ${expectedApiSha}, existing merchant identity, ownership, owner-reviews page, private cache and wrong-account refusal.`);
 }
 
 console.log("PASS existing-session owner-review verification completed with GET only; no login, logout, or write was attempted.");
