@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-special-hours-deadlines | trois blocages reproduits, 103 tests ciblés et recette Chromium-PostgreSQL verts | reprendre la lecture et la sauvegarde des heures spéciales après une réponse suspendue | confirmer la CI et le module livré
+
 2026-12-15 | Codex | codex/qmaps-claim-entry-recovery | deux défauts reproduits et tests ciblés verts | retrouver le lien privé de suivi après une lecture suspendue ou indisponible sur la fiche | confirmer la recette Chromium, la CI et le SHA servi
 
 2026-12-15 | Codex | codex/qmaps-hours-recovery | quatre défauts reproduits, 100 tests et six recettes Chromium-PostgreSQL verts | rendre les heures marchandes récupérables après une réponse suspendue ou un refus de session | confirmer la CI et le module livré

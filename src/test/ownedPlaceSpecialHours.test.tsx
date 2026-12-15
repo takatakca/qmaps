@@ -3,17 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedPlaceSpecialHours from "@/components/account/OwnedPlaceSpecialHours";
-import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { QmapsRequestError } from "@/lib/ownedApi";
 
-vi.mock("@/hooks/useDirectoryAccount", () => ({ currentDirectoryAccount: vi.fn() }));
-vi.mock("@/lib/ownedApi", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/ownedApi")>(),
-  ownedApi: vi.fn(),
-}));
-
-const api = vi.mocked(ownedApi);
-const account = vi.mocked(currentDirectoryAccount);
+const api = vi.fn<(path: string, method: string, body: unknown, signal?: AbortSignal) => Promise<unknown>>();
+const account = vi.fn<(signal?: AbortSignal) => Promise<string | null>>();
 const place = "a5000000-0000-4000-8000-000000000001";
 const viewer = "b5000000-0000-4000-8000-000000000002";
 const endpoint = `places/${place}/special-hours?account=${viewer}`;
@@ -22,11 +15,11 @@ const loaded = (special_hours: unknown) => ({ id: place, special_hours });
 let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient;
-async function mount() {
+async function mount(waitForForm = true) {
   await act(async () => root.render(<QueryClientProvider client={client}>
     <OwnedPlaceSpecialHours place={place} viewer={viewer} />
   </QueryClientProvider>));
-  await vi.waitFor(() => expect(host.querySelector('[aria-label="Modifier mes heures spéciales"]')).not.toBeNull());
+  if (waitForForm) await vi.waitFor(() => expect(host.querySelector('[aria-label="Modifier mes heures spéciales"]')).not.toBeNull());
 }
 function setValue(selector: string, value: string) {
   const input = host.querySelector(selector) as HTMLInputElement;
@@ -48,6 +41,18 @@ const start = async (value: string) => {
 };
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
+    const path = url.replace(/^\/api\/v1\/browser\//, "");
+    const body = typeof request.body === "string" ? JSON.parse(request.body) : undefined;
+    try {
+      const signal = request.signal ?? undefined;
+      const reply = path === "me" ? { id: await account(signal) } : await api(path, request.method ?? "GET", body, signal);
+      return reply === undefined ? new Response(null, { status: 204 }) : Response.json(reply);
+    } catch (error) {
+      if (error instanceof QmapsRequestError) return Response.json({ error: error.message }, { status: error.status });
+      throw error;
+    }
+  });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -62,9 +67,63 @@ afterEach(() => {
   client.clear();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("heures spéciales dans Mon commerce", () => {
+  it("permet de reprendre la lecture initiale suspendue", async () => {
+    vi.useFakeTimers();
+    api.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce(loaded(null));
+    await mount(false);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Impossible de charger les heures spéciales.");
+    expect(api.mock.calls[0][3]?.aborted).toBe(true);
+    await act(async () => clickButton("Réessayer"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune date spéciale."));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([[endpoint, "GET"], [endpoint, "GET"]]);
+  });
+
+  it("rend la main après une vérification de connexion suspendue avant le PUT", async () => {
+    vi.useFakeTimers();
+    account.mockImplementationOnce(() => new Promise(() => {}));
+    api.mockResolvedValueOnce(loaded(null));
+    await mount();
+    await start("Jour férié");
+    await act(async () => clickButton("Enregistrer les heures spéciales"));
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Délai de réponse dépassé.");
+    expect(account.mock.calls[0][0]?.aborted).toBe(true);
+    expect(host.querySelector(note)).toHaveValue("Jour férié");
+    expect(button("Enregistrer les heures spéciales")).toBeEnabled();
+    expect(allSaves()).toHaveLength(0);
+  });
+
+  it("conserve la date et la note si le PUT et sa relecture sont suspendus", async () => {
+    vi.useFakeTimers();
+    const saved = loaded(dated("2026-12-25", "Noël"));
+    let late: ((value: unknown) => void) | undefined;
+    api.mockResolvedValueOnce(loaded(null))
+      .mockImplementationOnce(() => new Promise(resolve => { late = resolve; }))
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce(saved);
+    await mount();
+    await start("Noël");
+    await act(async () => clickButton("Enregistrer les heures spéciales"));
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(api.mock.calls[1][3]?.aborted).toBe(true);
+    expect(host).toHaveTextContent("Vérification de l’enregistrement…");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(api.mock.calls[2][3]?.aborted).toBe(true);
+    expect(host.querySelector(note)).toHaveValue("Noël");
+    expect(button("Enregistrer les heures spéciales")).toBeDisabled();
+    await act(async () => clickButton("Vérifier l’enregistrement"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Heures spéciales enregistrées."));
+    await act(async () => late?.(saved));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"],
+    ]);
+  });
+
   it("ajoute une exception ouverte et envoie la version attendue", async () => {
     api.mockResolvedValueOnce(loaded(null)).mockImplementationOnce(async (_path, method, body) => {
       if (method === "PUT") return loaded((body as { special_hours: unknown }).special_hours);
