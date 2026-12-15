@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -19,8 +19,15 @@ const staleDecision = "La demande ou le propriétaire a changé.";
 type Identity = { id: string; placeId: string; currentOwnerId: string; requestedOwnerId: string };
 type Transfer = Identity & { placeName: string; reason: string | null; createdAt: string; approvalAvailable: boolean };
 type Decision = "approve" | "reject";
-type Attempt = { transfer: Transfer; decision: Decision; note: string | null };
+type Attempt = { transfer: Identity; decision: Decision; note: string | null };
 type Check = "confirmed" | "other" | "unconfirmed";
+const ReceiptContext = createContext<[Attempt | null, Dispatch<SetStateAction<Attempt | null>>] | null>(null);
+
+export function OwnedTransferReceiptScope({ children }: { children: ReactNode }) {
+  const receipt = useState<Attempt | null>(null);
+  return <ReceiptContext.Provider value={receipt}>{children}</ReceiptContext.Provider>;
+}
+
 const sameParties = (a: Identity, b: Identity) => a.id === b.id && a.placeId === b.placeId &&
   a.currentOwnerId === b.currentOwnerId && a.requestedOwnerId === b.requestedOwnerId;
 
@@ -74,7 +81,8 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
   const [decision, setDecision] = useState<Decision | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [note, setNote] = useState("");
-  const [pending, setPending] = useState<Attempt | null>(null);
+  const localReceipt = useState<Attempt | null>(null);
+  const [pending, setPending] = useContext(ReceiptContext) ?? localReceipt;
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -127,7 +135,8 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
   function decide() {
     if (locked || pending || !review || !selected || !decision || !confirmed || !noteValid ||
         (decision === "approve" && !selected.approvalAvailable)) return;
-    const attempt: Attempt = { transfer: review, decision, note: note.trim() || null };
+    const { id, placeId, currentOwnerId, requestedOwnerId } = review;
+    const attempt: Attempt = { transfer: { id, placeId, currentOwnerId, requestedOwnerId }, decision, note: note.trim() || null };
     void run(async signal => {
       setStatus("");
       setError("");
@@ -137,7 +146,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
         const receipt = await withTimeout(signal, bounded => ownedApi<unknown>(
           `${route}/${attempt.transfer.id}/${attempt.decision}${scope}`, "POST", {
             confirmed: true, note: attempt.note,
-            expected: { placeId: review.placeId, currentOwnerId: review.currentOwnerId, requestedOwnerId: review.requestedOwnerId },
+            expected: { placeId, currentOwnerId, requestedOwnerId },
           }, bounded));
         if (signal.aborted) return;
         const result = check(receipt, attempt);
@@ -186,7 +195,9 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
         </Button>
       </div> : !query.data?.length ? <p>Aucun transfert en attente.</p> : <ul className="space-y-2">
         {query.data.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
-          <Link className="font-semibold underline" to={ownedListingUrl(row.placeId)}>{row.placeName}</Link>
+          <Link className="font-semibold underline" to={ownedListingUrl(row.placeId)}
+            target={pending ? "_blank" : undefined} rel={pending ? "noopener" : undefined}
+            aria-label={pending ? `${row.placeName} (nouvel onglet)` : undefined}>{row.placeName}</Link>
           <p>Demande reçue le <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
           {!selected || selected.id !== row.id ? <Button type="button" variant="outline" disabled={locked || !!pending}
             onClick={() => { closeReview(); setStatus(""); setError(""); setReview(row); }}>Examiner le transfert</Button> : <>

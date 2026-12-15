@@ -1,8 +1,14 @@
+2026-12-15 | GPT-6 | codex/qmaps-waitlist-receipt-recovery → PR #449 | branche synchronisée avec main 3db74f6b; correctif limité aux reçus de liste d’attente | confirmer les trois workflows sur le HEAD fusionné et préserver le reçu terminal | aucun POST automatique; API et Web à revérifier séparément
+
 2026-12-15 | Codex | codex/qmaps-waitlist-receipt-recovery → PR #449 | historique restauré à partir de main | conserver les deux reçus de recette et les 1314 lignes de suivi | confirmer la CI sur ce nouveau SHA
 
 2026-12-14 | ChatGPT | codex/qmaps-waitlist-receipt-recovery → PR #449 | P1 cross-tab recovery correction verified on code HEAD 5d187f0b: 3/3 workflows, 5/5 jobs SUCCESS; 2,952 tests / 266 files; Go 4/4 | terminal receipt now triggers scoped GET /waitlist/current; active receipt replaces old only after validation; null/error preserves old; retry and pre-clear recheck; late reads aborted on account/listing/unmount | this commit is WORKLOG-only; recheck exact-head CI, then keep Draft for owner review; no merge/deploy
 
 2026-12-13 | Codex | codex/qmaps-waitlist-receipt-recovery | 43 tests Web ciblés, recettes HTTP jetables | retrouver la demande active après un reçu perdu ou un rechargement | vérifier la combinaison en CI avant toute publication
+
+2026-12-15 | Codex | codex/qmaps-hidden-claim-receipt | défaut reproduit, 173 tests Web ciblés réussis | relire en GET le reçu exact si la fiche quitte l’annuaire pendant un envoi incertain | confirmer la CI et la livraison Web après recette
+
+2026-12-15 | Codex | codex/qmaps-transfer-receipt-navigation | défauts reproduits, 243 tests ciblés et Chromium/PostgreSQL jetables verts | préserver le reçu exact de transfert lors de la navigation du même administrateur | confirmer la CI du brouillon et la publication autorisée
 
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
