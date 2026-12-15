@@ -1642,8 +1642,8 @@ describe("deciding a claim in the QMAPS console", () => {
 
   async function openApproval(replies: {
     queue: () => Response | Promise<Response>;
-    post: () => Response | Promise<Response>;
-    detail?: () => Response | Promise<Response>;
+    post: (signal: AbortSignal | null | undefined) => Response | Promise<Response>;
+    detail?: (signal: AbortSignal | null | undefined) => Response | Promise<Response>;
     identity?: () => Response;
   }, decision: "approve" | "reject" = "approve") {
     const request = vi.fn(async (url: string, options?: RequestInit) => {
@@ -1653,10 +1653,10 @@ describe("deciding a claim in the QMAPS console", () => {
       if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
       if (["console/listing-reports" + account, "console/photo-reports" + account, "console/closures" + account].some(route => url === api + route)) return Response.json([]);
       if (url === queuePath && options?.method === "GET") return replies.queue();
-      if (url === detailPath && options?.method === "GET") return replies.detail?.() ?? Response.json({ error: "Introuvable" }, { status: 404 });
+      if (url === detailPath && options?.method === "GET") return replies.detail?.(options.signal) ?? Response.json({ error: "Introuvable" }, { status: 404 });
       if (url === (decision === "approve" ? approvePath : rejectPath) && options?.method === "POST") {
         expect(JSON.parse(String(options.body))).toEqual({ confirmed: true });
-        return replies.post();
+        return replies.post(options.signal);
       }
       throw new Error("Unexpected console claim route");
     });
@@ -1670,6 +1670,48 @@ describe("deciding a claim in the QMAPS console", () => {
     return () => request.mock.calls.flatMap(([url, options]) =>
       url === queuePath || url === detailPath || options?.method === "POST" ? [[options?.method, url]] : []);
   }
+
+  it.each(["POST", "GET"])("bounds a stalled claim decision %s and verifies the exact receipt without resending", async stalled => {
+    let submitted = false;
+    let exactReads = 0;
+    let stalledSignal: AbortSignal | null | undefined;
+    const never = new Promise<Response>(() => {});
+    const requests = await openApproval({
+      queue: () => Response.json(submitted ? [] : [pendingRow]),
+      post: signal => {
+        submitted = true;
+        if (stalled !== "POST") return Response.json({ status: "approved" });
+        stalledSignal = signal;
+        return never;
+      },
+      detail: signal => {
+        if (++exactReads === 1 && stalled === "GET") {
+          stalledSignal = signal;
+          return never;
+        }
+        return Response.json(approvedDetail);
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => button(confirmLabel)!.click());
+      expect(stalledSignal?.aborted).toBe(false);
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+      expect(stalledSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    if (stalled === "GET") {
+      await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+      expect(host).not.toHaveTextContent("La fiche a été attribuée.");
+      await act(async () => button(retryDecision)!.click());
+    }
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande approuvée. La fiche a été attribuée."));
+    expect(requests().filter(([method]) => method === "POST")).toEqual([["POST", approvePath]]);
+    expect(requests().filter(([, url]) => url === detailPath)).toEqual(
+      Array.from({ length: stalled === "GET" ? 2 : 1 }, () => ["GET", detailPath]),
+    );
+  });
 
   it("keeps the receipt when the administrator leaves while the decision request is still in flight", async () => {
     let finishPost!: (response: Response) => void;
