@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-recent-directory-read-deadline | quatre blocages reproduits, 62 tests ciblés et recette Chromium-PostgreSQL verts | relancer les consultations #35 quand une lecture ne répond plus | confirmer la CI et le module Web servi
+
 2026-12-15 | Codex | codex/qmaps-transfer-decision-note | trois rejets reproduits, 223 tests ciblés verts | respecter la limite de 500 caractères Unicode de la note de décision normalisée | confirmer la recette Chromium-PostgreSQL, la CI et le module Web servi
 
 2026-12-15 | Codex | codex/qmaps-review-history-deadlines | deux blocages reproduits, 73 tests et recette Chromium-PostgreSQL verts | rétablir Mes avis après une lecture ou une vérification de compte suspendue | confirmer la CI et le Web servi
