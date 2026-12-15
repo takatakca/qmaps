@@ -19,6 +19,7 @@ export type QmapsUser = {
   business_mail_available?: boolean;
   project_requests_available?: boolean;
   own_waitlist_cancellation_available?: boolean;
+  own_waitlist_current_available?: boolean;
   publisher_block_management_available?: boolean;
 };
 export type QmapsPlace = {
@@ -73,6 +74,25 @@ export async function ownedApi<T>(
           : JSON.stringify(body),
   });
   return parseOwnedResponse<T>(response);
+}
+
+export async function ownedApiWithDeadline<T>(path: string, signal: AbortSignal, method = "GET", body?: unknown) {
+  if (signal.aborted) throw signal.reason;
+  // A stalled request has its own deadline. The caller can still recover
+  // through another read unless navigation cancelled the whole operation.
+  const request = new AbortController();
+  const cancel = () => request.abort(signal.reason);
+  signal.addEventListener("abort", cancel, { once: true });
+  const interrupted = new Promise<never>((_, reject) => {
+    request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+  });
+  const timeout = setTimeout(() => request.abort(new QmapsRequestError(408, "Délai de réponse dépassé.")), 8_000);
+  try {
+    return await Promise.race([ownedApi<T>(path, method, body, request.signal), interrupted]);
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 async function parseOwnedResponse<T>(response: Response): Promise<T> {

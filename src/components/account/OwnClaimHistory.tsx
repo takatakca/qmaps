@@ -1,7 +1,7 @@
 import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedAccountUrl, ownedListingClaimUrl } from "@/lib/ownedRoutes";
 
 const copy = {
@@ -43,7 +43,7 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
     queryFn: async ({ pageParam, signal }) => {
       const params = new URLSearchParams({ account: viewer });
       if (pageParam !== null) params.set("after", pageParam);
-      return page(await ownedApi<Page>("me/claims?" + params, "GET", undefined, signal), pageParam);
+      return page(await ownedApiWithDeadline<Page>("me/claims?" + params, signal), pageParam);
     },
     enabled: available,
     retry: false,

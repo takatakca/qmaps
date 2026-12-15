@@ -285,6 +285,76 @@ describe("QMAPS authenticated release verification", () => {
     expect(() => readQaFixture(env, "owner-editor")).toThrow("QMAPS_QA_PLACE_ID");
   });
 
+  const listingReportId = "d13e0001-0000-4000-8000-000000000023";
+  const moderationOrigins = clientOrigins.slice(0, 2);
+  const listingReceiptRoute = `/console/listing-reports/${listingReportId}/receipt`;
+  const photoPageRoute = "/console/photo-reports/page";
+  const adminModerationFixture = () => ({
+    QMAPS_QA_ADMIN_HANDLE: "qa-admin",
+    QMAPS_QA_ADMIN_SESSIONS: JSON.stringify(Object.fromEntries(moderationOrigins.map((origin, index) =>
+      [origin, "__Host-qmaps_session=" + String(index + 1).padStart(43, "x")]))),
+    QMAPS_QA_LISTING_REPORT_ID: listingReportId,
+  });
+
+  it("requires an existing admin session and exact moderation receipt ID before any request", async () => {
+    expect(readLiveQaScope(["--live-qa", "--admin-moderation-only", "--existing-sessions"])).toBe("admin-moderation");
+    expect(() => readLiveQaScope(["--live-qa", "--admin-moderation-only"])).toThrow();
+    const request = vi.fn();
+    await expect(verifyAuthenticatedRouting(adminModerationFixture(), request, vi.fn(), "admin-moderation"))
+      .rejects.toThrow("sessions existantes");
+    await expect(verifyAuthenticatedRouting({ ...adminModerationFixture(), QMAPS_QA_LISTING_REPORT_ID: "bad" },
+      request, vi.fn(), "admin-moderation", { existingSessions: true })).rejects.toThrow("QMAPS_QA_LISTING_REPORT_ID");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(["ready", "old photo route", "shared photo cache", "wrong receipt", "different reviewer", "context accepted",
+    "unavailable receipt", "empty receipt"])("verifies moderation reads for the same admin (%s)", async scenario => {
+    const env = adminModerationFixture();
+    const cookies = JSON.parse(env.QMAPS_QA_ADMIN_SESSIONS) as Record<string, string>;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const target = new URL(url);
+      const cookie = new Headers(options.headers).get("cookie");
+      const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+      expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
+      expect(options.body).toBeUndefined();
+      expect(moderationOrigins).toContain(target.origin);
+      if (!cookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+      expect(cookie).toBe(cookies[target.origin]);
+      if (path === "/me") return Response.json({ id: ownerId, handle: "qa-admin", roles: ["admin"] });
+      expect([listingReceiptRoute, photoPageRoute]).toContain(path);
+      const account = target.searchParams.get("account");
+      const privateHeaders = { "Cache-Control": "private, no-store" };
+      if (account !== ownerId && scenario !== "context accepted")
+        return Response.json({ error: "Session modifiée" }, { status: 409, headers: privateHeaders });
+      if (path === photoPageRoute)
+        return Response.json(scenario === "old photo route" ? [] : {
+          items: [{ id: ownerPlace, name: privateMarker, reports: 2 }], nextCursor: null,
+        }, { headers: scenario === "shared photo cache" ? { "Cache-Control": "no-store" } : privateHeaders });
+      if (scenario === "unavailable receipt") return Response.json({ error: "Introuvable" }, { status: 404, headers: privateHeaders });
+      return Response.json(scenario === "empty receipt" ? null : {
+        account: scenario === "different reviewer" ? ownerPlace : ownerId,
+        reportId: scenario === "wrong receipt" ? ownerPlace : listingReportId, decision: "hide", reviewedAt: "2026-12-15T12:00:00.123456Z",
+      }, { headers: privateHeaders });
+    });
+    const report = vi.fn();
+    const run = verifyAuthenticatedRouting(env, request, report, "admin-moderation", { existingSessions: true });
+    if (scenario === "ready") {
+      await run;
+      expect(report).toHaveBeenCalledTimes(moderationOrigins.length);
+      expect(request.mock.calls.filter(([url]) => url.includes(listingReceiptRoute))).toHaveLength(4);
+      expect(request.mock.calls.filter(([url]) => url.includes(photoPageRoute) && url.includes("?account="))).toHaveLength(4);
+    } else {
+      const failure = scenario === "old photo route" ? "Page de photos signalées inattendue" :
+        scenario === "shared photo cache" ? "réponse privée" :
+        scenario === "context accepted" ? "attendu 409" :
+        scenario === "unavailable receipt" ? "/console/listing-reports/{id}/receipt — HTTP 404" : "Reçu exact de modération";
+      await expect(run).rejects.toThrow(failure);
+      expect(report).not.toHaveBeenCalled();
+    }
+    expect(JSON.stringify(report.mock.calls)).not.toContain(privateMarker);
+    expect(JSON.stringify(report.mock.calls)).not.toContain(listingReportId);
+  });
+
   it("requires an exact approved-claim reference before opening an administrator session", async () => {
     const request = vi.fn();
     for (const value of [undefined, "not-a-uuid"]) {

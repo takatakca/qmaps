@@ -21,6 +21,7 @@ import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
+import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
 import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
@@ -133,6 +134,7 @@ const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/r
 const placeClaimWithdrawalRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/withdrawals/(" + uuid + ")$", "i");
 const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
 const ownWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/(" + uuid + ")$", "i");
+const currentWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/current$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
 const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject|reject-with-reason))?)?$",
@@ -164,6 +166,7 @@ const listingReportReceiptReady = `(${listingReportReceiptStoreReady}) AND (${li
 const listingReportModerationReady = `(${listingReportReceiptReady})
   AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_moderate_listing(uuid,text)'),'EXECUTE') IS TRUE`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
+const ownerTransferPageSize = 100;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
   AND NOT EXISTS (
@@ -174,6 +177,8 @@ const ownerTransferReady = `
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
+const ownerTransferPagingReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_pending_owner_transfers_page(timestamptz,uuid)'), 'EXECUTE') IS TRUE`;
 const ownerTransferInitiationReady = `
   to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL
   AND NOT EXISTS (
@@ -187,6 +192,7 @@ const moderationRoute = new RegExp(
   "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove|preview))?$",
   "i",
 );
+const photoReportPageSize = 50;
 const photoRoute = new RegExp(
   "^/v1/photos/(" + uuid + ")(?:/(cover|report))?$",
   "i",
@@ -385,6 +391,7 @@ async function route(req, res) {
   const moderation = moderationRoute.exec(path);
   const photoOperation = moderation?.[2]?.toLowerCase();
   const photoPreview = photoOperation === "preview";
+  const photoReportsPage = path === "/v1/console/photo-reports/page";
   const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
   const ownerPostContent = ownerPostContentRoute.exec(path);
   const ownerMenu = ownerMenuRoute.exec(path);
@@ -412,7 +419,7 @@ async function route(req, res) {
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
   const listingReportReceipt = listingReportReceiptRoute.exec(path);
   const place = placeRoute.exec(path);
-  if (photoPreview || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
+  if (photoPreview || photoReportsPage || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
       ownerTransfer || ownReview || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
       ownNotificationsReadAll || ownUnreadCounts || ownConversationThread || ownConversationMessages ||
       ownConversationMessageReceipt || ownConversationRead || ownNotificationRead ||
@@ -731,6 +738,21 @@ async function route(req, res) {
         throw error;
       }
     }
+    if (method === "GET" && target?.toLowerCase() === "page" && !decision) {
+      const result = await scoped(viewer, async db => {
+        const { rows: [{ allowed, available }] } = await db.query(
+          `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${ownerTransferPagingReady}) AS available`,
+        );
+        if (!allowed) throw new ApiError(403, "Accès administrateur requis");
+        if (!available) throw new ApiError(404, "Introuvable");
+        const cursor = timestampCursor(url.searchParams, "Curseur de transfert invalide");
+        return db.query(`SELECT * FROM public.qmaps_pending_owner_transfers_page($1,$2) ORDER BY "createdAt",id`, cursor);
+      }, { readOnly: true });
+      const items = result.rows.slice(0, ownerTransferPageSize).map(({ cursorTime, ...row }) => row);
+      const last = result.rows[ownerTransferPageSize - 1];
+      const nextCursor = result.rows.length > ownerTransferPageSize ? encodeTimestampCursor(last.cursorTime, last.id) : null;
+      return reply(res, 200, { items, nextCursor });
+    }
     if (target && (target.length !== 36 || !uuidValue.test(target)))
       throw new ApiError(404, "Demande introuvable");
     if (method === "GET" && !decision) {
@@ -830,6 +852,19 @@ async function route(req, res) {
     const placeId = ownerReviews[1].toLowerCase();
     const selection = ownerReviewSelection(url.searchParams, placeId, viewer);
     return reply(res, 200, await scoped(viewer, db => readOwnerReviews(db, placeId, viewer, selection), { readOnly: true }));
+  }
+  const currentWaitlist = currentWaitlistRoute.exec(path);
+  if (currentWaitlist && method === "GET") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
+    requireBoundAccount(url.searchParams, viewer);
+    const { rows: [request] } = await scoped(viewer, db => db.query(
+      `SELECT id,status FROM public.guest_requests
+       WHERE business_id=$1 AND user_id=$2 AND kind='waitlist'
+       AND status IN ('pending','accepted')`,
+      [currentWaitlist[1], viewer],
+    ), { readOnly: true });
+    return reply(res, 200, { request: request ?? null });
   }
   const ownRequest = ownWaitlistRoute.exec(path);
   if (ownRequest && ["GET", "PATCH"].includes(method)) {
@@ -1117,11 +1152,13 @@ async function route(req, res) {
   if (
     (path === "/v1/console" && method === "GET") ||
     moderation ||
+    photoReportsPage ||
     closures ||
     listingReport
   ) {
     requireUser(id);
-    checkExpectedAccount(url.searchParams, id);
+    if (photoReportsPage) requireBoundAccount(url.searchParams, id);
+    else checkExpectedAccount(url.searchParams, id);
     const roles = await scoped(id, (db) =>
       db.query(
         "SELECT 1 FROM public.user_roles WHERE user_id=$1 AND role='admin'",
@@ -1189,7 +1226,7 @@ async function route(req, res) {
       }
       throw new ApiError(404, "Introuvable");
     }
-    if (moderation) {
+    if (moderation || photoReportsPage) {
       if (photoPreview) {
         if (method !== "GET") throw new ApiError(404, "Introuvable");
         const value = first(await pool.query(
@@ -1199,18 +1236,28 @@ async function route(req, res) {
         ));
         return replyPhoto(res, value);
       }
-      if (method === "GET" && !moderation[1]) {
+      if (method === "GET" && !moderation?.[1]) {
+        const cursor = photoReportsPage
+          ? timestampCursor(url.searchParams, "Curseur des photos signalées invalide")
+          : [null, null];
         const flagged = await pool.query(
           // A hidden listing may no longer be readable by the gateway role.
           // Keep its report reviewable without granting access to its names.
-          `SELECT r.photo_id AS id,coalesce(b.name,'Fiche masquée') AS name,count(*)::int AS reports
+          `SELECT r.photo_id AS id,coalesce(b.name,'Fiche masquée') AS name,count(*)::int AS reports,
+             to_char(min(r.created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cursorTime"
            FROM qmaps_private.gallery_reports r JOIN qmaps_private.media m ON m.id=r.photo_id
            LEFT JOIN public.businesses b ON b.id=m.business_id GROUP BY r.photo_id,b.name
-           ORDER BY min(r.created_at),r.photo_id LIMIT 50`,
+           HAVING $1::timestamptz IS NULL OR (min(r.created_at),r.photo_id) > ($1::timestamptz,$2::uuid)
+           ORDER BY min(r.created_at),r.photo_id LIMIT $3`,
+          [...cursor, photoReportPageSize + Number(photoReportsPage)],
         );
-        return reply(res, 200, flagged.rows);
+        const items = flagged.rows.slice(0, photoReportPageSize).map(({ id, name, reports }) => ({ id, name, reports }));
+        if (!photoReportsPage) return reply(res, 200, items);
+        const last = flagged.rows[photoReportPageSize - 1];
+        const nextCursor = flagged.rows.length > photoReportPageSize ? encodeTimestampCursor(last.cursorTime, last.id) : null;
+        return reply(res, 200, { items, nextCursor });
       }
-      if (method === "POST" && moderation[1]) {
+      if (method === "POST" && moderation?.[1]) {
         await transaction(pool, async (db) => {
           // Lock the photo before resolving reports so concurrent decisions serialize.
           first(
@@ -1238,9 +1285,11 @@ async function route(req, res) {
         (SELECT count(*)::int FROM qmaps_private.accounts) AS accounts,
         (SELECT count(*)::int FROM qmaps_private.media) AS media,
         (${ownerTransferReady}) AS owner_transfers_available,
+        ((${ownerTransferReady}) AND (${ownerTransferPagingReady})) AS owner_transfer_paging_available,
         ((${ownerTransferReady}) AND (${ownerTransferInitiationReady})) AS owner_transfer_create_available,
         (${claimRejectionReady}) AS claim_rejection_reason_available,
         (${claimDecisionHistoryReady}) AS claim_decision_history_available,
+        true AS photo_report_paging_available,
         (${listingReportReceiptReady}) AS listing_report_receipt_available`,
     );
     return reply(res, 200, {
@@ -1275,6 +1324,7 @@ async function route(req, res) {
       business_mail_available: first(result).business_mail_available,
       project_requests_available: first(result).project_requests_available,
       own_waitlist_cancellation_available: true,
+      own_waitlist_current_available: true,
       publisher_block_management_available: true,
     });
   }
@@ -2105,18 +2155,18 @@ async function route(req, res) {
       obj.party_size > 30
     )
       throw new ApiError(400, "Nombre de personnes invalide");
-    return reply(
-      res,
-      201,
-      first(
-        await scoped(id, (db) =>
-          db.query(
-            "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
-            [business, obj.party_size, field(obj, "name", 80)],
-          ),
-        ),
-      ),
-    );
+    const name = field(obj, "name", 80);
+    try {
+      const result = await scoped(id, db => db.query(
+        "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
+        [business, obj.party_size, name],
+      ));
+      return reply(res, 201, first(result));
+    } catch (error) {
+      if (error?.code === "23505" && error.constraint === "guest_one_open_request")
+        throw new ApiError(409, "Une demande est déjà active");
+      throw error;
+    }
   }
   if (action === "photos" && method === "POST") {
     const data = await read(req, 3 * 1024 * 1024),
