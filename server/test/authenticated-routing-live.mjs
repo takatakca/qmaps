@@ -36,6 +36,7 @@ import { verifyOwnerTransfers } from "./owner-transfers-live.mjs";
 import { verifyOwnerTransferInitiation } from "./owner-transfer-initiation-live.mjs";
 import { verifyClaimRejectionCode } from "./claim-rejection-live.mjs";
 import { verifyListingReportReceipts } from "./listing-report-receipt-live.mjs";
+import { verifyPhotoReportPaging } from "./photo-report-paging-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
 assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
@@ -339,6 +340,13 @@ try {
   });
   await verifyOwnerTransfers({ localApi, owner: created.MERCHANT, successor: created.OBSERVER,
     admin, otherAdmin: created.TRANSFER_ADMIN,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyPhotoReportPaging({ localApi, owner: created.MERCHANT, admin, otherAdmin: created.TRANSFER_ADMIN,
+    reporter: created.OBSERVER,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",

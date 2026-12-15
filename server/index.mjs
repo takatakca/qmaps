@@ -192,6 +192,7 @@ const moderationRoute = new RegExp(
   "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove|preview))?$",
   "i",
 );
+const photoReportPageSize = 50;
 const photoRoute = new RegExp(
   "^/v1/photos/(" + uuid + ")(?:/(cover|report))?$",
   "i",
@@ -404,6 +405,7 @@ async function route(req, res) {
   const moderation = moderationRoute.exec(path);
   const photoOperation = moderation?.[2]?.toLowerCase();
   const photoPreview = photoOperation === "preview";
+  const photoReportsPage = path === "/v1/console/photo-reports/page";
   const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
   const ownerPostContent = ownerPostContentRoute.exec(path);
   const ownerMenu = ownerMenuRoute.exec(path);
@@ -431,7 +433,7 @@ async function route(req, res) {
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
   const listingReportReceipt = listingReportReceiptRoute.exec(path);
   const place = placeRoute.exec(path);
-  if (photoPreview || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
+  if (photoPreview || photoReportsPage || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
       ownerTransfer || ownReview || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
       ownNotificationsReadAll || ownUnreadCounts || ownConversationThread || ownConversationMessages ||
       ownConversationMessageReceipt || ownConversationRead || ownNotificationRead ||
@@ -1210,11 +1212,13 @@ async function route(req, res) {
   if (
     (path === "/v1/console" && method === "GET") ||
     moderation ||
+    photoReportsPage ||
     closures ||
     listingReport
   ) {
     requireUser(id);
-    checkExpectedAccount(url.searchParams, id);
+    if (photoReportsPage) requireBoundAccount(url.searchParams, id);
+    else checkExpectedAccount(url.searchParams, id);
     const roles = await scoped(id, (db) =>
       db.query(
         "SELECT 1 FROM public.user_roles WHERE user_id=$1 AND role='admin'",
@@ -1282,7 +1286,7 @@ async function route(req, res) {
       }
       throw new ApiError(404, "Introuvable");
     }
-    if (moderation) {
+    if (moderation || photoReportsPage) {
       if (photoPreview) {
         if (method !== "GET") throw new ApiError(404, "Introuvable");
         const value = first(await pool.query(
@@ -1292,18 +1296,28 @@ async function route(req, res) {
         ));
         return replyPhoto(res, value);
       }
-      if (method === "GET" && !moderation[1]) {
+      if (method === "GET" && !moderation?.[1]) {
+        const cursor = photoReportsPage
+          ? timestampCursor(url.searchParams, "Curseur des photos signalées invalide")
+          : [null, null];
         const flagged = await pool.query(
           // A hidden listing may no longer be readable by the gateway role.
           // Keep its report reviewable without granting access to its names.
-          `SELECT r.photo_id AS id,coalesce(b.name,'Fiche masquée') AS name,count(*)::int AS reports
+          `SELECT r.photo_id AS id,coalesce(b.name,'Fiche masquée') AS name,count(*)::int AS reports,
+             to_char(min(r.created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cursorTime"
            FROM qmaps_private.gallery_reports r JOIN qmaps_private.media m ON m.id=r.photo_id
            LEFT JOIN public.businesses b ON b.id=m.business_id GROUP BY r.photo_id,b.name
-           ORDER BY min(r.created_at),r.photo_id LIMIT 50`,
+           HAVING $1::timestamptz IS NULL OR (min(r.created_at),r.photo_id) > ($1::timestamptz,$2::uuid)
+           ORDER BY min(r.created_at),r.photo_id LIMIT $3`,
+          [...cursor, photoReportPageSize + Number(photoReportsPage)],
         );
-        return reply(res, 200, flagged.rows);
+        const items = flagged.rows.slice(0, photoReportPageSize).map(({ id, name, reports }) => ({ id, name, reports }));
+        if (!photoReportsPage) return reply(res, 200, items);
+        const last = flagged.rows[photoReportPageSize - 1];
+        const nextCursor = flagged.rows.length > photoReportPageSize ? encodeTimestampCursor(last.cursorTime, last.id) : null;
+        return reply(res, 200, { items, nextCursor });
       }
-      if (method === "POST" && moderation[1]) {
+      if (method === "POST" && moderation?.[1]) {
         await transaction(pool, async (db) => {
           // Lock the photo before resolving reports so concurrent decisions serialize.
           first(
@@ -1335,6 +1349,7 @@ async function route(req, res) {
         ((${ownerTransferReady}) AND (${ownerTransferInitiationReady})) AS owner_transfer_create_available,
         (${claimRejectionReady}) AS claim_rejection_reason_available,
         (${claimDecisionHistoryReady}) AS claim_decision_history_available,
+        true AS photo_report_paging_available,
         (${listingReportReceiptReady}) AS listing_report_receipt_available`,
     );
     return reply(res, 200, {

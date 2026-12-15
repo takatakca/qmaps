@@ -8,8 +8,8 @@ on:
         required: true
         type: string
       public_listing_id:
-        description: "Verified existing QMAPS listing UUID for read-only route checks"
-        required: true
+        description: "Public listing UUID required for scopes other than ownership-console"
+        required: false
         type: string
       qa_scope:
         description: "Public read-only verification scope"
@@ -21,6 +21,7 @@ on:
           - claim-receipt
           - owner-editor
           - owner-reviews
+          - ownership-console
 
 permissions:
   contents: read
@@ -43,12 +44,15 @@ jobs:
       - name: Validate operator input
         shell: bash
         env:
+          QA_SCOPE: ${{ inputs.qa_scope }}
           EXPECTED_API_SHA: ${{ inputs.api_sha }}
           PUBLIC_LISTING_ID: ${{ inputs.public_listing_id }}
         run: |
           set -euo pipefail
           [[ "$EXPECTED_API_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo "Full lowercase API SHA required" >&2; exit 1; }
-          [[ "$PUBLIC_LISTING_ID" =~ ^[a-fA-F0-9]{8}-([a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$ ]] || { echo "Public listing UUID required" >&2; exit 1; }
+          if [[ "$QA_SCOPE" != ownership-console ]]; then
+            [[ "$PUBLIC_LISTING_ID" =~ ^[a-fA-F0-9]{8}-([a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$ ]] || { echo "Public listing UUID required" >&2; exit 1; }
+          fi
       - name: Verify independent API, proxy routes, pagination and stable SHA
         shell: bash
         env:
@@ -62,6 +66,8 @@ jobs:
           elif [[ "$QA_SCOPE" == owner-reviews ]]; then
             # Anonymous GET gate: exact 401 JSON and private,no-store on all four API origins.
             args+=(--owner-reviews "$PUBLIC_LISTING_ID")
+          elif [[ "$QA_SCOPE" == ownership-console ]]; then
+            args+=(--ownership-console)
           else
             args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages)
             if [[ "$QA_SCOPE" == public ]]; then
