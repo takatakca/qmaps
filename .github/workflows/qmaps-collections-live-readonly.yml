@@ -141,5 +141,5 @@ jobs:
           WEB_OUTCOME: ${{ steps.web.outcome }}
         run: |
           set -euo pipefail
-          printf 'API diagnostic outcome: %s\\nWeb diagnostic outcome: %s\\n' "$API_OUTCOME" "$WEB_OUTCOME"
+          printf 'API diagnostic outcome: %s\nWeb diagnostic outcome: %s\n' "$API_OUTCOME" "$WEB_OUTCOME"
           [[ "$API_OUTCOME" == "success" && "$WEB_OUTCOME" == "success" ]] || exit 1
