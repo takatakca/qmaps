@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | trois régressions reproduites puis 78 tests ciblés réussis | limiter le workflow de recette production aux sessions autorisées existantes | confirmer la CI et les lectures avec les sessions déjà autorisées
+
 2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | trois faux succès reproduits puis refusés sur PostgreSQL 17.12, archives intactes à 22 et 59 reçus vérifiées | comparer décisions, attributions et rôles lors de la restauration | confirmer la CI isolée et conserver le contrôle avant livraison
 
 2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | quatre faux succès reproduits et corrigés, 6/6 scénarios locaux | comparer la restauration au SHA-256 consigné lors du dump et le revérifier à la fin | confirmer la CI et obtenir les preuves de production sur la ressource vérifiée

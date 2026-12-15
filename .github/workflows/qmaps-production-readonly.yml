@@ -76,30 +76,30 @@ jobs:
             fi
           fi
           node scripts/verify-live-routing.mjs "${args[@]}"
-      - name: Verify dedicated client QA identities (no business writes)
+      - name: Verify dedicated client QA identities with existing sessions
         if: inputs.qa_scope == 'client'
         env:
           QMAPS_QA_CLIENT_HANDLE: ${{ secrets.QMAPS_QA_CLIENT_HANDLE }}
-          QMAPS_QA_CLIENT_PASSWORD: ${{ secrets.QMAPS_QA_CLIENT_PASSWORD }}
+          QMAPS_QA_CLIENT_SESSIONS: ${{ secrets.QMAPS_QA_CLIENT_SESSIONS }}
           QMAPS_QA_OBSERVER_HANDLE: ${{ secrets.QMAPS_QA_OBSERVER_HANDLE }}
-          QMAPS_QA_OBSERVER_PASSWORD: ${{ secrets.QMAPS_QA_OBSERVER_PASSWORD }}
-        run: node scripts/verify-authenticated-routing.mjs --live-qa --client-only
-      - name: Verify dedicated merchant QA identity (read-only)
+          QMAPS_QA_OBSERVER_SESSIONS: ${{ secrets.QMAPS_QA_OBSERVER_SESSIONS }}
+        run: node scripts/verify-authenticated-routing.mjs --live-qa --client-only --existing-sessions
+      - name: Verify dedicated merchant QA identity with existing sessions
         if: inputs.qa_scope == 'merchant' || inputs.qa_scope == 'approved-claim' || inputs.qa_scope == 'owner-editor'
         env:
           QA_SCOPE: ${{ inputs.qa_scope }}
           QMAPS_QA_MERCHANT_HANDLE: ${{ secrets.QMAPS_QA_MERCHANT_HANDLE }}
-          QMAPS_QA_MERCHANT_PASSWORD: ${{ secrets.QMAPS_QA_MERCHANT_PASSWORD }}
+          QMAPS_QA_MERCHANT_SESSIONS: ${{ secrets.QMAPS_QA_MERCHANT_SESSIONS }}
           QMAPS_QA_PLACE_ID: ${{ secrets.QMAPS_QA_PLACE_ID }}
-        run: node scripts/verify-authenticated-routing.mjs --live-qa "--${QA_SCOPE}-only"
-      - name: Verify dedicated admin QA identity (read-only)
+        run: node scripts/verify-authenticated-routing.mjs --live-qa "--${QA_SCOPE}-only" --existing-sessions
+      - name: Verify dedicated admin QA identity with existing sessions
         if: inputs.qa_scope == 'admin' || inputs.qa_scope == 'admin-approval'
         env:
           QA_SCOPE: ${{ inputs.qa_scope }}
           QMAPS_QA_APPROVED_CLAIM_ID: ${{ secrets.QMAPS_QA_APPROVED_CLAIM_ID }}
           QMAPS_QA_ADMIN_HANDLE: ${{ secrets.QMAPS_QA_ADMIN_HANDLE }}
-          QMAPS_QA_ADMIN_PASSWORD: ${{ secrets.QMAPS_QA_ADMIN_PASSWORD }}
-        run: node scripts/verify-authenticated-routing.mjs --live-qa "--${QA_SCOPE}-only"
+          QMAPS_QA_ADMIN_SESSIONS: ${{ secrets.QMAPS_QA_ADMIN_SESSIONS }}
+        run: node scripts/verify-authenticated-routing.mjs --live-qa "--${QA_SCOPE}-only" --existing-sessions
       - name: Recheck the independent API revision after scoped read-only probes
         if: success() && inputs.qa_scope != 'public' && inputs.qa_scope != 'claim-receipt'
         env:

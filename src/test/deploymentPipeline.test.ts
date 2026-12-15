@@ -58,4 +58,18 @@ describe("QMAPS read-only production verification", () => {
     expect(steps[finalCheck]).toContain("EXPECTED_API_SHA: ${{ inputs.api_sha }}");
     expect(steps[finalCheck]).toContain('run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"');
   });
+
+  it.each([
+    ["client", ["CLIENT", "OBSERVER"]],
+    ["merchant", ["MERCHANT"]],
+    ["admin", ["ADMIN"]],
+  ] as const)("uses existing sessions for %s in production", (role, accounts) => {
+    const step = steps.find(candidate => candidate.startsWith("Verify dedicated " + role + " QA"));
+    expect(step).toMatch(/run: node scripts\/verify-authenticated-routing\.mjs --live-qa .* --existing-sessions/);
+    for (const account of accounts) {
+      const variable = `QMAPS_QA_${account}_SESSIONS`;
+      expect(step).toContain(`${variable}: \${{ secrets.${variable} }}`);
+    }
+    expect(step).not.toMatch(/QMAPS_QA_\w+_PASSWORD/);
+  });
 });
