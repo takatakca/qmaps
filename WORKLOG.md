@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-merchant-contact-deadlines | trois blocages reproduits, 286 tests ciblés verts | borner la lecture et la mise à jour des coordonnées, puis relire la fiche après un envoi incertain en gardant le brouillon | confirmer la recette Chromium et la CI avant fusion
+
 2026-12-15 | Codex | codex/qmaps-photo-moderation-timeouts | trois blocages reproduits, 277 tests ciblés verts | borner les lectures et décisions de modération photo, avec reprise de la même page et relecture après une décision incertaine | confirmer la recette Chromium et les contrôles GitHub avant fusion
 
 2026-12-15 | Codex | codex/qmaps-claim-submission-stalled-response | deux blocages reproduits, 183 tests ciblés verts | borner l’envoi de revendication et le suivi sans renvoyer automatiquement la demande | confirmer la recette Chromium, la CI et la publication Web autorisée
