@@ -86,6 +86,8 @@ describe("owned console moderation navigation", () => {
     expect(section).toHaveTextContent("Photos signalées");
     expect(host.querySelector('a[href="/admin"]')).toBeNull();
     expect(reads()).toEqual(expect.arrayContaining([api + listingQueue, api + photoQueue]));
+    expect(section?.querySelector('nav[aria-label="Pages des photos signalées"]')).toBeNull();
+    expect(reads()).not.toContain(api + "console/photo-reports/page?account=" + owner.id);
     await vi.waitFor(() => expect(reads()).toContain(api + "console/claims?account=" + owner.id));
     expect(host).not.toHaveTextContent("Demandes de gestion des fiches");
     expect(reads().some(path => path.includes("console/owner-transfers"))).toBe(false);
@@ -120,6 +122,109 @@ describe("owned console moderation navigation", () => {
     await act(async () => getButton()!.click());
   }
 
+  const reportPanel = () => panelFor("Signalements des fiches et des éditeurs");
+  const reportButton = (label: string) => () => byLabel(label, reportPanel() ?? null);
+  const listingScope = "?account=" + owner.id;
+  const reportItem = api + "console/listing-reports/" + listing.id;
+  const reportReceipt = reportItem + "/receipt" + listingScope;
+  const reportDismissal = reportItem + "/dismiss" + listingScope;
+  const reportFlag = { ...counts, listing_report_receipt_available: true };
+
+  it.each(["after lost reads", "during the POST"] as const)(
+    "keeps my exact listing decision across Mon compte navigation %s", async scenario => {
+      const writes: string[] = [];
+      let receiptReads = 0;
+      let postSignal: AbortSignal | null | undefined;
+      let completePost!: (response: Response) => void;
+      const pendingPost = new Promise<Response>(resolve => { completePost = resolve; });
+      const requests = await openConsole(owner.roles, 200, [], {
+        read: url => {
+          if (url === overviewUrl) return Response.json(reportFlag);
+          if (url === api + listingQueue) return Response.json(writes.length ? [] : [listing]);
+          if (url === reportReceipt) {
+            if (++receiptReads === 1 && scenario === "after lost reads")
+              return Response.json({ error: "Lecture indisponible" }, { status: 503 });
+            return Response.json({ account: owner.id, reportId: listing.id, decision: "dismiss", reviewedAt: "2026-11-30T17:00:00Z" });
+          }
+        },
+        write: (url, options) => {
+          writes.push(url);
+          postSignal = options?.signal;
+          return scenario === "during the POST" ? pendingPost : Response.json({ error: "Réponse perdue" }, { status: 408 });
+        },
+      });
+      await clickButton(reportButton("Classer sans action"));
+      expect(writes).toEqual([reportDismissal]);
+      if (scenario === "after lost reads") await vi.waitFor(() =>
+        expect(reportButton("Relire le reçu du signalement")()).toBeEnabled());
+      await act(async () => host.querySelector<HTMLAnchorElement>('nav a[href="/compte"]')!.click());
+      if (scenario === "during the POST") {
+        expect(postSignal?.aborted).toBe(true);
+        await act(async () => completePost(new Response(null, { status: 204 })));
+      }
+      await act(async () => host.querySelector<HTMLAnchorElement>('nav a[href="/console"]')!.click());
+      await clickButton(reportButton("Relire le reçu du signalement"));
+      await vi.waitFor(() => expect(reportPanel()).toHaveTextContent("Classement confirmé par le reçu."));
+      expect(requests().filter(url => url.includes("/receipt"))).toEqual(
+        scenario === "during the POST" ? [reportReceipt] : [reportReceipt, reportReceipt]);
+      expect(writes).toEqual([reportDismissal]);
+    },
+  );
+
+  it("discards the listing decision when session verification finds another administrator", async () => {
+    const writes: string[] = [];
+    let identityReads = 0;
+    const requests = await openConsole(owner.roles, 200, [], {
+      read: url => {
+        if (url === api + "me") return Response.json(++identityReads === 1 ? owner : otherAdmin);
+        if (url === overviewUrl || url === api + overviewPath(otherAdmin.id)) return Response.json(reportFlag);
+        if (url === api + listingQueue) return Response.json([listing]);
+        if (url === reportReceipt) return Response.json({ error: "Session modifiée" }, { status: 409 });
+        if (url.startsWith(api + "console/") && url.endsWith("?account=" + otherAdmin.id)) return Response.json([]);
+      },
+      write: url => { writes.push(url); return new Response(null, { status: 204 }); },
+    });
+    await clickButton(reportButton("Classer sans action"));
+    await clickButton(reportButton("Vérifier ma connexion"));
+    await vi.waitFor(() => expect(reportPanel()).toHaveTextContent("Aucun signalement ouvert."));
+    expect(reportButton("Relire le reçu du signalement")()).toBeUndefined();
+    expect(reportButton("Revenir à la file sans confirmer")()).toBeUndefined();
+    expect(requests().filter(url => url.includes("/receipt"))).toEqual([reportReceipt]);
+    expect(writes).toEqual([reportDismissal]);
+  });
+
+  it("opens the 51st reported photo without dismissing any report", async () => {
+    const first = Array.from({ length: 50 }, (_, index) => ({ ...photo,
+      id: `b962bb74-d5d0-4d10-bfe3-${String(index + 1).padStart(12, "0")}`, name: `Photo de recette ${index + 1}` }));
+    const next = { ...photo, id: "b962bb74-d5d0-4d10-bfe3-000000000051", name: "Photo de recette 51" };
+    const page = api + "console/photo-reports/page?account=" + owner.id;
+    const secondPage = page + "&after=recette_50";
+    let secondRead = 0;
+    const read = await openConsole(owner.roles, 200, first, {
+      read: url => {
+        if (url === overviewUrl) return Response.json({ ...counts, photo_report_paging_available: true });
+        if (url === page) return Response.json({ items: first, nextCursor: "recette_50" });
+        if (url === secondPage) return ++secondRead === 1
+          ? Response.json({ error: "Service indisponible" }, { status: 503 })
+          : Response.json({ items: [next], nextCursor: null });
+      },
+    });
+    const panel = () => panelFor("Photos signalées");
+    const button = (label: string) => () => byLabel(label, panel());
+    await vi.waitFor(() => expect(panel()).toHaveTextContent("Photo de recette 50"));
+    expect(panel()).not.toHaveTextContent(next.name);
+    await clickButton(button("Page suivante"), "la 51e photo doit rester accessible");
+    await vi.waitFor(() => expect(panel()).toHaveTextContent("Service indisponible"));
+    expect(button("Page précédente")()).toBeEnabled();
+    await clickButton(button("Réessayer de charger les photos signalées"));
+    await vi.waitFor(() => expect(panel()?.querySelector("img")).toHaveAccessibleName("Photo signalée de " + next.name));
+    expect(panel()).not.toHaveTextContent("Photo de recette 50");
+    expect(button("Page suivante")()).toBeDisabled();
+    await clickButton(button("Page précédente"));
+    await vi.waitFor(() => expect(panel()).toHaveTextContent("Photo de recette 50"));
+    expect(read().filter(url => url.includes("/console/photo-reports"))).toEqual([page, secondPage, secondPage, page]);
+  });
+
   const transferPath = api + "console/owner-transfers";
   const transferAccount = "?account=" + owner.id;
   const transfer = { id: "d962bb74-d5d0-4d10-bfe3-cc48d86c7782", placeId: "e962bb74-d5d0-4d10-bfe3-cc48d86c7782",
@@ -130,9 +235,12 @@ describe("owned console moderation navigation", () => {
   const transferPanel = () => panelFor("Transferts de gestion des fiches");
   const transferButton = (label: string) => () => byLabel(label, transferPanel() ?? null);
   const transferFlag = { ...counts, owner_transfers_available: true };
+  const transferConflict = "Le transfert ne peut pas être enregistré dans cet état.";
+  const creationScenarios = ["direct", "lost", "wrong receipt", "legacy after capability", "ambiguous conflict", "confirmed conflict"];
 
-  it.each(["direct", "lost", "wrong receipt", "legacy after capability"])("creates only a scoped pending transfer (%s)", async mode => {
+  it.each(creationScenarios)("creates only a scoped pending transfer (%s)", async mode => {
     let created = false, receiptId = "";
+    const writes: string[] = [];
     const parties = { placeId: transfer.placeId, currentOwnerId: transfer.currentOwnerId, requestedOwnerId: transfer.requestedOwnerId };
     const receipt = () => ({ ...parties, id: transfer.id, requestId: receiptId, createdAt: transfer.createdAt, reason: null });
     const reads = await openConsole(owner.roles, 200, [], {
@@ -143,12 +251,15 @@ describe("owned console moderation navigation", () => {
           mode === "wrong receipt" ? { ...receipt(), placeId: transfer.requestedOwnerId } : receipt());
       },
       write: (url, options) => {
+        writes.push(url);
         expect(url).toBe(queueTransfer);
         const body = JSON.parse(String(options?.body));
         receiptId = body.requestId;
         expect(body).toEqual({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), ...parties, reason: null, confirmed: true });
-        created = mode !== "legacy after capability";
+        created = mode !== "legacy after capability" && mode !== "confirmed conflict";
         if (mode === "legacy after capability") return Response.json({ error: "Introuvable" }, { status: 404 });
+        if (mode === "confirmed conflict") return Response.json({ error: transferConflict }, { status: 409 });
+        if (mode === "ambiguous conflict") return Response.json({ error: "Conflit en amont" }, { status: 409 });
         return mode === "direct" ? Response.json(receipt(), { status: 201 }) : Response.json({ error: "Réponse perdue" }, { status: 408 });
       },
     });
@@ -172,13 +283,21 @@ describe("owned console moderation navigation", () => {
     } else if (mode === "legacy after capability") {
       await vi.waitFor(() => expect(transferPanel()).toHaveTextContent("La création de transferts n’est pas disponible sur ce serveur."));
       expect(transferPanel()).not.toHaveTextContent("La demande de transfert a été créée.");
+    } else if (mode === "confirmed conflict") {
+      await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(transferConflict));
+      expect(transferButton("Relire le reçu de création")()).toBeUndefined();
+      expect(transferPanel()).not.toHaveTextContent(transfer.placeName);
     } else {
       await vi.waitFor(() => expect(transferPanel()).toHaveTextContent("La demande de transfert a été créée."));
       expect(transferPanel()).toHaveTextContent("L’attribution n’a pas été modifiée par cette demande.");
       await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(transfer.placeName));
     }
-    expect(reads().filter(url => url === queueTransfer)).toHaveLength(mode === "direct" || mode === "lost" ? 3 : 2);
-    expect(reads().filter(url => url.includes("/requests/"))).toHaveLength(mode === "direct" || mode === "legacy after capability" ? 0 : 1);
+    const refreshed = ["direct", "lost", "ambiguous conflict"].includes(mode);
+    const checkedReceipt = ["lost", "wrong receipt", "ambiguous conflict"].includes(mode);
+    expect(reads().filter(url => url === queueTransfer)).toHaveLength(refreshed ? 3 : 2);
+    expect(reads().filter(url => url.includes("/requests/"))).toEqual(
+      checkedReceipt ? [`${transferPath}/requests/${receiptId}${transferAccount}`] : []);
+    expect(writes).toEqual([queueTransfer]);
     expect(reads().some(url => /\/(approve|reject)\?/.test(url))).toBe(false);
   });
 

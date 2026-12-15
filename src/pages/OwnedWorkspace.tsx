@@ -1,12 +1,13 @@
 import { directoryCandidateKey, directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import {
+  OwnedReportReceiptScope,
   PublisherModeration,
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
-import { ClaimQueue, OwnedClaim, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
-import OwnedTransferQueue from "@/components/account/OwnedTransferQueue";
+import { ClaimQueue, OwnedClaim, OwnedClaimDecisionScope, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
+import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
@@ -111,9 +112,11 @@ function Console({ userId, onVerifySession }: {
           database: string;
           owner_transfers_available?: boolean;
           owner_transfer_create_available?: boolean;
+          owner_transfer_paging_available?: boolean;
           claim_rejection_reason_available?: boolean;
           claim_decision_history_available?: boolean;
           listing_report_receipt_available?: boolean;
+          photo_report_paging_available?: boolean;
         }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
       } catch (error) {
         // A background refresh is not a verification of the browser account.
@@ -161,6 +164,7 @@ function Console({ userId, onVerifySession }: {
       </Button>}
     </section>;
   }
+  const photoPagingAvailable = status.data.photo_report_paging_available === true;
   return (
     <section className="space-y-5">
       <h2 className="text-2xl font-bold">État de la plateforme</h2>
@@ -188,14 +192,16 @@ function Console({ userId, onVerifySession }: {
         <h2 id="moderation-title" className="text-2xl font-bold">Modération de l’annuaire QMAPS</h2>
         <PublisherModeration key={"listing-reports:" + userId} userId={userId} onVerifySession={onVerifySession}
           receiptAvailable={status.data.listing_report_receipt_available === true} />
-        <PhotoModeration key={userId} userId={userId} onVerifySession={onVerifySession} />
+        <PhotoModeration key={userId + ":" + photoPagingAvailable} userId={userId} onVerifySession={onVerifySession}
+          pagingAvailable={photoPagingAvailable} />
       </section>
       <ClosureQueue userId={userId} onVerifySession={onVerifySession} />
       <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession}
         rejectionReasonAvailable={status.data.claim_rejection_reason_available === true}
         decisionHistoryAvailable={status.data.claim_decision_history_available === true} />
       {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession}
-        creationAvailable={status.data.owner_transfer_create_available === true} />}
+        creationAvailable={status.data.owner_transfer_create_available === true}
+        pagingAvailable={status.data.owner_transfer_paging_available === true} />}
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
         <DashboardVersion userId={userId} component="web" />
         <DashboardVersion userId={userId} component="api" />
@@ -755,7 +761,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           )}
           {tab !== "merchant" && !selectedExampleTitle &&
             <OwnedWaitlistAvailability place={selected.id} viewer={user.id}
-              cancellationAvailable={user.own_waitlist_cancellation_available === true} />}
+              cancellationAvailable={user.own_waitlist_cancellation_available === true}
+              currentAvailable={user.own_waitlist_current_available === true} />}
           {tab === "merchant" && draftKey && (
             <form
               key={draftKey}
@@ -984,7 +991,8 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
           <p className="font-medium">{example || listing.name}</p>
           {example ? <p>Une fiche d’exemple n’accepte pas de demandes.</p> : (
             <OwnedWaitlistAvailability key={`${user.id}:${placeId}`} place={placeId} viewer={user.id} showDisabled
-              cancellationAvailable={user.own_waitlist_cancellation_available === true} />
+              cancellationAvailable={user.own_waitlist_cancellation_available === true}
+              currentAvailable={user.own_waitlist_current_available === true} />
           )}
         </>
       )}
@@ -1278,6 +1286,9 @@ export default function OwnedWorkspace() {
             exact account can render it, and another account discards it. */}
         <OwnedClaimDraftScope key={claimDraftOwner ?? "anonymous"}>
         <OwnedPostWithdrawalScope>
+        <OwnedTransferReceiptScope key={user?.roles.includes("admin") === false ? "anonymous" : claimDraftOwner ?? "anonymous"}>
+        <OwnedClaimDecisionScope>
+        <OwnedReportReceiptScope>
         {!ready ? (
           <p>Vérification de la session…</p>
         ) : error ? (
@@ -1352,6 +1363,9 @@ export default function OwnedWorkspace() {
             )}
           </>
         )}
+        </OwnedReportReceiptScope>
+        </OwnedClaimDecisionScope>
+        </OwnedTransferReceiptScope>
         </OwnedPostWithdrawalScope>
         </OwnedClaimDraftScope>
       </div>
