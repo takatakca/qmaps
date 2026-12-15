@@ -15,9 +15,10 @@ let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient;
 
-async function mount(onSave?: Parameters<typeof OwnedPlaceAddress>[0]["onSave"], expectForm = true, selectedPlace = place) {
+async function mount(onSave?: Parameters<typeof OwnedPlaceAddress>[0]["onSave"], expectForm = true, selectedPlace = place,
+  onAddressVerified?: Parameters<typeof OwnedPlaceAddress>[0]["onAddressVerified"]) {
   await act(async () => root.render(<QueryClientProvider client={client}>
-    <OwnedPlaceAddress place={selectedPlace} viewer={viewer} onSave={onSave} />
+    <OwnedPlaceAddress place={selectedPlace} viewer={viewer} onSave={onSave} onAddressVerified={onAddressVerified} />
   </QueryClientProvider>));
   if (expectForm) await vi.waitFor(() => expect(host.querySelector("form")).not.toBeNull());
 }
@@ -57,8 +58,8 @@ async function submit() {
   await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
 }
 
-async function retry() {
-  const button = [...host.querySelectorAll("button")].find(target => target.textContent === "Réessayer");
+async function clickButton(label: string) {
+  const button = [...host.querySelectorAll("button")].find(target => target.textContent === label);
   expect(button).toBeEnabled();
   await act(async () => button!.click());
 }
@@ -71,7 +72,7 @@ describe("adresse dans Mon commerce", () => {
     await act(async () => vi.advanceTimersByTimeAsync(8_100));
     expect(host).toHaveTextContent("Impossible de charger le formulaire d’adresse.");
     expect(api.mock.calls[0][3]?.aborted).toBe(true);
-    await retry();
+    await clickButton("Réessayer");
     await vi.waitFor(() => expect(host.querySelector("#owned-address-line1")).toHaveValue(base.address));
     expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([[endpoint, "GET"], [endpoint, "GET"]]);
   });
@@ -99,7 +100,7 @@ describe("adresse dans Mon commerce", () => {
     expect(host.querySelector("button[type=submit]")).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
 
-    await retry();
+    await clickButton("Réessayer");
     await vi.waitFor(() => expect(host).toHaveTextContent("Adresse enregistrée."));
     await act(async () => respond?.(saved));
     expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
@@ -126,6 +127,96 @@ describe("adresse dans Mon commerce", () => {
     expect(onSave).not.toHaveBeenCalled();
     expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
       [endpoint, "GET"], [endpoint, "PUT"], [`places/${other.id}/address?account=${viewer}`, "GET"],
+    ]);
+  });
+
+  it.each([
+    { code: 401, message: "Session expirée", sameAccount: true },
+    { code: 409, message: "Session modifiée", sameAccount: false },
+  ])("masque le brouillon d’adresse après un refus de session du PUT ($code)", async ({ code, message, sameAccount }) => {
+    vi.useFakeTimers();
+    const otherViewer = "b3000000-0000-4000-8000-000000000003";
+    const fresh = { ...base, latitude: null, longitude: null };
+    const draftStreet = "44 rue Inventée";
+    api.mockResolvedValueOnce(base)
+      .mockRejectedValueOnce(new QmapsRequestError(code, message))
+      .mockResolvedValueOnce({ id: sameAccount ? viewer : otherViewer });
+    if (sameAccount) api.mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce({ id: viewer }).mockResolvedValueOnce(fresh);
+    const onSave = vi.fn();
+    const onAddressVerified = vi.fn();
+    const calls = () => api.mock.calls.map(([path, method]) => [path, method]);
+    const attempted = [[endpoint, "GET"], [endpoint, "PUT"]];
+    const query = { queryKey: ["qmaps-owned-place-address", viewer, place], exact: true };
+
+    await mount(onSave, true, place, onAddressVerified);
+    await act(async () => type("#owned-address-line1", draftStreet));
+    await submit();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifiez votre connexion avant de relire l’adresse. Votre brouillon est conservé."));
+    expect(host.querySelector("form")).toBeNull();
+    expect(host).not.toHaveTextContent(draftStreet);
+    await act(async () => client.refetchQueries(query));
+    expect(calls()).toEqual(attempted);
+    expect(onAddressVerified).toHaveBeenCalledExactlyOnceWith(base);
+
+    await clickButton("Vérifier ma connexion");
+    if (sameAccount) {
+      const verification = [...attempted, ["me", "GET"], [endpoint, "GET"]];
+      await vi.waitFor(() => expect(calls()).toEqual(verification));
+      await act(async () => client.refetchQueries(query));
+      expect(calls()).toEqual(verification);
+      expect(api.mock.calls[3][3]?.aborted).toBe(false);
+      expect(host.querySelector("form")).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(api.mock.calls[3][3]?.aborted).toBe(true);
+      expect(host).toHaveTextContent("Impossible de vérifier la session.");
+      expect(host.querySelector("form")).toBeNull();
+      await act(async () => client.refetchQueries(query));
+      expect(calls()).toEqual(verification);
+      expect(onAddressVerified).toHaveBeenCalledExactlyOnceWith(base);
+
+      await clickButton("Vérifier ma connexion");
+      await vi.waitFor(() => expect(host.querySelector("#owned-address-line1")).toHaveValue(draftStreet));
+      expect(host.querySelector("button[type=submit]")).toBeEnabled();
+      expect(onAddressVerified.mock.calls).toEqual([[base], [fresh]]);
+      expect(calls()).toEqual([...verification, ["me", "GET"], [endpoint, "GET"]]);
+    } else {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Le compte a changé. Ouvrez de nouveau la gestion de cette fiche."));
+      expect(host.querySelector("form")).toBeNull();
+      expect(host).not.toHaveTextContent("Vérifier ma connexion");
+      expect(calls()).toEqual([...attempted, ["me", "GET"]]);
+      expect(onAddressVerified).toHaveBeenCalledExactlyOnceWith(base);
+    }
+    expect(onSave).not.toHaveBeenCalled();
+    expect(host).not.toHaveTextContent("Adresse enregistrée.");
+  });
+
+  it("annule la relecture de session en quittant la fiche et ignore l’adresse et le repère tardifs", async () => {
+    const other = { ...base, id: "a3000000-0000-4000-8000-000000000003", address: "3 rue C" };
+    const late = { ...base, address: "4 rue D", latitude: null, longitude: null };
+    let respond: ((value: unknown) => void) | undefined;
+    api.mockResolvedValueOnce(base)
+      .mockRejectedValueOnce(new QmapsRequestError(409, "Session modifiée"))
+      .mockResolvedValueOnce({ id: viewer })
+      .mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }))
+      .mockResolvedValueOnce(other);
+    const onSave = vi.fn();
+    const onAddressVerified = vi.fn();
+    await mount(onSave, true, place, onAddressVerified);
+    await act(async () => type("#owned-address-line1", "44 rue Inventée"));
+    await submit();
+    await vi.waitFor(() => expect(host.querySelector("form")).toBeNull());
+    await clickButton("Vérifier ma connexion");
+    await vi.waitFor(() => expect(respond).toBeTypeOf("function"));
+    await mount(onSave, true, other.id, onAddressVerified);
+    expect(api.mock.calls[3][3]?.aborted).toBe(true);
+    await act(async () => respond?.(late));
+    expect(host.querySelector("#owned-address-line1")).toHaveValue(other.address);
+    expect(onAddressVerified.mock.calls).toEqual([[base], [other]]);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], ["me", "GET"], [endpoint, "GET"],
+      [`places/${other.id}/address?account=${viewer}`, "GET"],
     ]);
   });
 

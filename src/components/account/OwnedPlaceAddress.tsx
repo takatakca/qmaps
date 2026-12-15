@@ -59,7 +59,7 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
   refreshing: boolean;
   failedRefresh: boolean;
   sessionRejected: boolean;
-  reload: (sessionVerified?: boolean) => Promise<OwnedAddress | null>;
+  reload: (signal: AbortSignal, sessionVerified?: boolean) => Promise<OwnedAddress | null>;
   save: (next: Revision, expected: Revision, signal: AbortSignal) => Promise<OwnedAddress | null>;
   confirm: (address: OwnedAddress, signal: AbortSignal) => Promise<void>;
 }) {
@@ -130,7 +130,7 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
     setStatus({ ok: true, text: "Adresse enregistrée." });
   }
   async function reconcile(submitted: Revision, signal: AbortSignal, sessionVerified = false) {
-    const actual = await reload(sessionVerified);
+    const actual = await reload(signal, sessionVerified);
     if (!actual || signal.aborted) return;
     setAwaitingRead(null);
     if (sameValues(revision(actual), submitted)) await saved(actual, signal);
@@ -150,8 +150,8 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
           await reconcile(intended, signal);
         }
       } catch (error) {
-        if (signal.aborted) return;
-        if (revisionConflict(error)) await reload();
+        if (signal.aborted || sessionRejectedError(error)) return;
+        if (revisionConflict(error)) await reload(signal);
         if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
     });
@@ -159,7 +159,7 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
   function retry() {
     void run(async signal => {
       if (awaitingRead) await reconcile(awaitingRead, signal);
-      else await reload();
+      else await reload(signal);
     });
   }
   function verifySession() {
@@ -175,7 +175,7 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
           setDraft(null); setAwaitingRead(null); setSavedReceipt(null); setStatus(null); setAccountChanged(true); return;
         }
         if (awaitingRead) await reconcile(awaitingRead, signal, true);
-        else await reload(true);
+        else await reload(signal, true);
       } catch {
         if (!signal.aborted) setSessionNotice("Impossible de vérifier la session.");
       }
@@ -248,14 +248,18 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
   const endpoint = `places/${encodeURIComponent(place)}/address?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-address", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
+  const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
+  async function readAddress(signal: AbortSignal) {
+    const address = verifiedAddress(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
+    if (!address) throw new Error("Adresse non confirmée.");
+    return address;
+  }
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const address = verifiedAddress(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
-        if (!address) throw new Error("Adresse non confirmée.");
-        return address;
+        return await readAddress(signal);
       } catch (error) {
         if (!signal.aborted && sessionRejectedError(error) && cache.getQueryData(queryKey)) {
           blockedRead.current = { endpoint, error };
@@ -266,14 +270,16 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
     retry: false,
     gcTime: 0,
   });
+  const rejectedWrite = refusedWrite?.endpoint === endpoint ? refusedWrite : null;
+  const sessionRejected = sessionRejectedError(result.error) || rejectedWrite !== null;
   // Observe the existing exact read and the editor's confirmed receipt in the
   // same cache. Do not send an extra read or promote a pre-mount cache entry.
-  const verified = result.isSuccess && result.isFetchedAfterMount && !result.isFetching ? result.data : undefined;
+  const verified = !sessionRejected && result.isSuccess && result.isFetchedAfterMount && !result.isFetching
+    ? result.data : undefined;
   useEffect(() => {
     if (verified) onAddressVerified?.(verified);
   }, [onAddressVerified, verified]);
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
-  const sessionRejected = sessionRejectedError(result.error);
   if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement de l’adresse à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
@@ -282,7 +288,18 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
       onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <AddressEditor key={`${viewer}:${place}`} address={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
+    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+      if (sessionVerified && rejectedWrite) {
+        // The authorized read runs independently while passive refetches stay blocked.
+        const fresh = await readAddress(signal);
+        if (signal.aborted) return null;
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (signal.aborted || blockedRead.current !== rejectedWrite) return null;
+        cache.setQueryData(queryKey, fresh);
+        blockedRead.current = null;
+        setRefusedWrite(current => current === rejectedWrite ? null : current);
+        return fresh;
+      }
       if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
       const fresh = await result.refetch();
       return fresh.isSuccess ? fresh.data : null;
@@ -291,6 +308,12 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
       try {
         reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { ...changes, expected });
       } catch (error) {
+        if (!signal.aborted && sessionRejectedError(error)) {
+          const refusal = { endpoint, error };
+          blockedRead.current = refusal;
+          setRefusedWrite(refusal);
+          void cache.cancelQueries({ queryKey, exact: true });
+        }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }
