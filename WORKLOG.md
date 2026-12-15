@@ -1,5 +1,3 @@
-2026-12-15 | Codex | taktak/qmaps-classic-collections-20261210 → PR #349 | réconcilié sur bfcd32b, ACL et HTTP en recette verts, 147 tests ciblés verts | conserver les historiques et les deux recettes API | confirmer la CI exacte et obtenir l’accord de Matt avant fusion
-
 2026-12-15 | Codex | codex/qmaps-claim-submission-stalled-response | deux blocages reproduits, 183 tests ciblés verts | borner l’envoi de revendication et le suivi sans renvoyer automatiquement la demande | confirmer la recette Chromium, la CI et la publication Web autorisée
 
 2026-12-15 | Codex | codex/qmaps-transfer-creation-ambiguous-conflict | défaut reproduit, 67 tests ciblés verts | conserver la référence de création d’un transfert après un conflit HTTP ambigu | confirmer la recette Chromium et la CI avant fusion
@@ -19,6 +17,10 @@
 2026-12-15 | Codex | codex/qmaps-photo-moderation-pagination | plafond reproduit puis corrigé sur PostgreSQL 17.12 jetable, 62 tests Web ciblés et compilation verts | parcourir les photos signalées depuis la console, avec reprise de la lecture et projection historique conservée | confirmer la CI et vérifier les deux domaines après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-ownership-console-release-check | échecs reproduits, 56 tests ciblés et actionlint verts | contrôler anonymement les routes de décision et de transfert lors d’une livraison API | vérifier la recette HTTP et la CI exacte
+
+2026-12-15 | Codex | taktak/qmaps-classic-collections-20261210 → PR #349 | PR #349 | regrouper les reçus de collections après #470 | confirmer la CI et les lectures publiques
+
+2026-12-15 | Codex | taktak/qmaps-classic-collections-20261210 → PR #349 | réconcilié sur bfcd32b, ACL et HTTP en recette verts, 147 tests ciblés verts | conserver les historiques et les deux recettes API | confirmer la CI exacte et obtenir l’accord de Matt avant fusion
 
 2026-12-15 | Codex | taktak/qmaps-classic-collections-20261210 → PR #349 | recette locale verte, branche réservée au propriétaire | limiter les droits SQL après 050 et valider la recette HTTP PostgreSQL 17.12 | confirmer la CI exacte; fusion et livraison réservées à Matt
 
