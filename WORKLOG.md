@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-hours-recovery | quatre défauts reproduits, 100 tests et six recettes Chromium-PostgreSQL verts | rendre les heures marchandes récupérables après une réponse suspendue ou un refus de session | confirmer la CI et le module livré
+
 2026-12-15 | Codex | codex/qmaps-withdrawal-after-session-refusal | deux défauts reproduits, 223 tests ciblés verts | rétablir le retrait après un refus de session et la relecture de la même demande encore en attente | confirmer la recette Chromium-PostgreSQL et la CI avant fusion
 
 2026-12-15 | Codex | codex/qmaps-address-write-session | deux refus reproduits, 127 tests ciblés et quatre recettes Chromium-PostgreSQL verts | protéger le brouillon d’adresse et relire la fiche exacte après confirmation du compte | confirmer la CI et le module Web servi
