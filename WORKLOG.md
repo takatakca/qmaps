@@ -1,4 +1,4 @@
-2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | correctif local vérifié avec actionlint, 4 modes simulés et 127 tests ciblés | limiter le workflow général de production aux contrôles anonymes | intégrer le correctif et confirmer la CI
+2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | actionlint, 4 modes simulés et 127 tests ciblés verts | limiter le workflow général aux contrôles anonymes et retirer la sonde de branche liée à l’ancien SHA Web | confirmer la CI et relire le SHA de production après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-hidden-claim-receipt | défaut reproduit, 173 tests Web ciblés réussis | relire en GET le reçu exact si la fiche quitte l’annuaire pendant un envoi incertain | confirmer la CI et la livraison Web après recette
 
