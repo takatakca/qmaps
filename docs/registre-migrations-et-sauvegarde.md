@@ -187,7 +187,9 @@ Le vérificateur `server/db/verify-backup.sh` du candidat émet désormais, avan
 
 Après restauration, il compare les nombres de fiches actives, d’avis, de profils, de contenus des fiches, de demandes des visiteurs, de préférences d’annuaire, de comptes privés et de reçus de migration. Le vérificateur décompte les lignes source avant et après la restauration. Si les décomptes changent pendant la vérification, il refuse l’archive et demande une nouvelle sauvegarde dans une fenêtre stable. Les décomptes restaurés doivent être identiques aux deux lectures source. La comparaison des reçus de migration inclut les horodatages à la microseconde.
 
-Ces décomptes ne remplacent pas les empreintes métier synthétiques ni la comparaison exacte des reçus. Ils ne prouvent pas à eux seuls l’identité de toutes les lignes métier. La restauration isolée complète et les contrôles de droits demeurent obligatoires.
+Le vérificateur compare aussi les empreintes des décisions de revendication, de l’attribution et de la visibilité actuelles des fiches concernées, ainsi que des rôles des comptes. Il calcule les empreintes dans PostgreSQL, garde les coordonnées, messages, preuves et notes privées hors du calcul et ne journalise aucune empreinte de dossier. La ligne `claim_workflow_restored true`, accompagnée d’un code de sortie zéro, confirme cette comparaison.
+
+Les empreintes métier synthétiques de la CI, la comparaison exacte du registre et les contrôles de droits sur la copie restaurée complètent ces vérifications.
 
 ## Contrôle de la route privée des avis propriétaires
 

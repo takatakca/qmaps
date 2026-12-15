@@ -55,7 +55,31 @@ counts_sql="SELECT jsonb_build_object(
 count_snapshot() {
   psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$1" -c "$counts_sql"
 }
+
+# Compare exact decisions and ownership, not just row counts. Hash inside
+# PostgreSQL and keep contact, evidence and note fields out of the projection.
+claim_workflow_snapshot() {
+  psql -XqAt -v ON_ERROR_STOP=1 -d "$1" -c "SET TIME ZONE 'UTC'" -f - <<'SQL'
+WITH workflow_state AS (
+  SELECT 'claim' AS kind, r.id::text AS identity, jsonb_build_array(
+      to_jsonb(r) - ARRAY['contact_name', 'business_email', 'business_phone', 'message', 'evidence_url', 'admin_note'],
+      b.owner_user_id, b.is_claimed, b.is_active
+    ) AS state
+    FROM public.business_claim_requests r
+    JOIN public.businesses b ON b.id = r.business_id
+  UNION ALL
+  SELECT 'role', r.user_id::text || '/' || r.role::text, jsonb_build_array(r.user_id, r.role)
+    FROM public.user_roles r
+)
+SELECT kind, encode(sha256(convert_to(string_agg(
+    encode(sha256(convert_to(state::text, 'UTF8')), 'hex'), '' ORDER BY identity COLLATE "C"
+  ), 'UTF8')), 'hex')
+  FROM workflow_state GROUP BY kind ORDER BY kind;
+SQL
+}
+
 source_counts_before=$(count_snapshot qmaps)
+source_claim_workflow_before=$(claim_workflow_snapshot qmaps)
 
 target=qmaps_restore_check_$$
 createdb --template=template0 "$target"
@@ -97,6 +121,17 @@ fi
 printf 'source_counts_before %s\nrestored_counts %s\nsource_counts_after %s\n' \
   "$source_counts_before" "$restored_counts" "$source_counts_after"
 
+restored_claim_workflow=$(claim_workflow_snapshot "$target")
+source_claim_workflow_after=$(claim_workflow_snapshot qmaps)
+if [ "$source_claim_workflow_before" != "$source_claim_workflow_after" ]; then
+  echo 'Source claim workflow state changed during verification; create a fresh archive and retry in a stable window' >&2
+  exit 1
+fi
+if [ "$restored_claim_workflow" != "$source_claim_workflow_before" ]; then
+  echo 'Restored claim workflow state differs from the source snapshot' >&2
+  exit 1
+fi
+
 # Compare exact migration receipts, retaining microseconds and timezone independence.
 receipts='SELECT jsonb_build_array(filename, extract(epoch FROM applied_at))
   FROM qmaps_private.schema_migrations ORDER BY filename COLLATE "C"'
@@ -123,6 +158,7 @@ if [ "$final_sha256" != "$archive_sha256" ]; then
   echo 'Archive changed during restore verification' >&2
   exit 1
 fi
+printf 'claim_workflow_restored true\n'
 if [ "$#" -eq 2 ]; then
   printf 'recorded_sha256_verified true\n'
 fi

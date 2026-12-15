@@ -66,6 +66,7 @@ for (const badDigest of [different, "", expectedDigest.slice(1)]) {
 }
 const backupReport = execute("sh", [checker, archive, expectedDigest]);
 assert.match(backupReport, /^recorded_sha256_verified true$/m);
+assert.match(backupReport, /^claim_workflow_restored true$/m);
 assert.equal(backupReport.match(/^archive_sha256 (.+)$/m)?.[1], expectedDigest);
 assert.match(backupReport, /^archive_sha256 [a-f0-9]{64}$/m, "Le vérificateur doit publier le SHA-256 de l'archive.");
 assert.match(backupReport, /^archive_bytes [1-9][0-9]*$/m, "Le vérificateur doit publier la taille de l'archive.");
@@ -107,6 +108,40 @@ try {
     assert.throws(() => docker(["exec", dbContainer, "sh", "/opt/qmaps/server/db/verify-backup.sh", partial]),
       error => error.status === 1 && /^Restored business row counts differ from the source snapshot$/m.test(error.stderr ?? ""),
       `Le vérificateur doit refuser une archive sans les données de ${table}.`);
+  }
+
+  // These copies keep the same row counts. Change one part of the approved
+  // synthetic claim's workflow in each copy, then verify the resulting archive.
+  const fixtureClaim = `SELECT c.id, c.business_id, c.user_id, c.reviewed_by
+    FROM public.business_claim_requests c JOIN public.businesses b ON b.id = c.business_id
+    JOIN qmaps_private.accounts a ON a.user_id = c.user_id
+    WHERE b.is_active AND b.is_claimed AND b.owner_user_id = c.user_id
+      AND c.status = 'approved' AND c.reviewed_at IS NOT NULL
+      AND b.name ~ '^Commerce QMAPS de recette [0-9a-f]{12} — vérifiée$'
+      AND a.handle ~ '^qa-applicant-[0-9a-f]{12}$'`;
+  for (const [state, change] of [
+    ["decision", `UPDATE public.business_claim_requests SET reviewed_at = reviewed_at + interval '1 microsecond'
+      WHERE id = (SELECT id FROM fixture_claim) RETURNING id`],
+    ["ownership", `UPDATE public.businesses SET owner_user_id = (SELECT reviewed_by FROM fixture_claim)
+      WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
+    ["role", `UPDATE public.user_roles r SET user_id = (SELECT user_id FROM fixture_claim)
+      WHERE r.user_id = (SELECT reviewed_by FROM fixture_claim) AND r.role = 'admin'
+        AND NOT EXISTS (SELECT 1 FROM public.user_roles existing
+          WHERE existing.user_id = (SELECT user_id FROM fixture_claim) AND existing.role = 'admin')
+      RETURNING r.id`],
+  ]) {
+    restore(archive, "qmaps_ci_restore_claim_" + state + "_" + suffix, database => {
+      const changed = execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], `
+        WITH fixture_claim AS (${fixtureClaim}), changed AS (${change})
+        SELECT count(*) FROM changed;
+      `).trim();
+      assert.equal(changed, "1", "Le témoin doit modifier exactement une ligne de recette.");
+      execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
+    });
+    const digest = execute("sha256sum", [stale]).split(/\s+/)[0];
+    assert.throws(() => docker(["exec", dbContainer, "sh", checker, stale, digest]),
+      error => error.status === 1 && /^Restored claim workflow state differs from the source snapshot$/m.test(error.stderr ?? ""),
+      `Le vérificateur doit refuser le témoin de revendication modifié (${state}) malgré des décomptes identiques.`);
   }
 
   // A separate restored copy keeps every migration name and differs by only
