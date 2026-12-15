@@ -590,6 +590,11 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         </div> : !showForm && <p>{status === "rejected"
           ? "Cette fiche n’accepte pas de nouvelle demande de gestion."
           : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>}
+        {!showForm && submissionNotice && <p role={outcome === "unconfirmed" ? "alert" : "status"}>
+          {submissionNotice} Votre saisie est conservée.
+        </p>}
+        {!showForm && outcome === "unconfirmed" && eligibility !== "unknown" && <Button type="button" variant="outline"
+          disabled={locked} onClick={() => void refreshStatus()}>Actualiser le statut</Button>}
         {showForm && <form className="space-y-3" aria-busy={locked} onSubmit={submit}>
           <p>Expliquez votre lien avec le commerce. L’accès n’est accordé qu’après vérification par QMAPS.</p>
           {/* HTML maxlength counts UTF-16 units. The submit check enforces the API's character limits. */}

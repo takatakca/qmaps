@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-superseded-claim-receipt | 146 tests ciblés et recette Chromium PostgreSQL réussis | garder la relecture du reçu d’un envoi incertain quand une autre attribution ferme le formulaire | vérifier la CI puis la livraison Web autorisée
+
 2026-12-15 | Codex | codex/qmaps-observed-api-rollback | recette locale réussie, 22 puis 61 reçus | ajouter une répétition CI depuis le code API observé et vérifier les lectures de revendication et de gestion après retour | confirmer les deux scénarios Compose et conserver la preuve de sauvegarde réelle à part dans #17
 
 2026-12-15 | Codex | codex/qmaps-linked-ownership-read-deadlines | deux blocages reproduits, 288 tests ciblés verts | borner les GET des liens de revendication et de gestion avec reprise sur la même fiche et le même compte | confirmer la recette Chromium puis la CI avant fusion
