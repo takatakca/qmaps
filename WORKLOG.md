@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-workspace-account-retry | deux blocages reproduits et 297 tests ciblés verts | relire le compte vérifié à l’entrée et à la reprise d’une revendication | confirmer la recette Chromium-PostgreSQL et le module Web servi
+
 2026-12-15 | Codex | codex/qmaps-billing-preflight-deadline | défaut reproduit, 5 tests et recette Chromium verts | rendre la lecture du compte récupérable avant la facturation sans envoyer de POST | confirmer la CI et le module Web servi
 
 2026-12-15 | Codex | codex/qmaps-listing-report-deadline | trois blocages reproduits, 111 tests et recette Chromium-PostgreSQL verts | reprendre la lecture des signalements sans perdre le reçu confirmé | contrôler la CI et le module servi
