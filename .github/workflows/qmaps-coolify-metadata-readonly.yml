@@ -1,0 +1,93 @@
+name: QMAPS Coolify metadata inspection (read-only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-existing-resource:
+    environment: qmaps-coolify-readonly
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Require public health before inspection
+        env:
+          COOLIFY_API_BASE: https://coolify.takatak.ca/api/v1
+        run: bash scripts/check-coolify-health.sh
+      - name: Read only the documented QMAPS Coolify project, environment and application metadata
+        shell: bash
+        env:
+          COOLIFY_BEARER_TOKEN: ${{ secrets.QMAPS_COOLIFY_API_TOKEN }}
+          COOLIFY_API_BASE: https://coolify.takatak.ca/api/v1
+          QMAPS_PROJECT_UUID: rpj1fyrwturcdiuh1szfbxzm
+          QMAPS_ENVIRONMENT_UUID: 2dwo4skavarhpptxkzb5ypvf
+          QMAPS_APPLICATION_UUID: agq8q02vwtsjautqmkbbg9o5
+        run: |
+          set -euo pipefail
+          if [ -z "$COOLIFY_BEARER_TOKEN" ]; then
+            echo "coolify_existing_api_token_available=false"
+            exit 1
+          fi
+          echo "coolify_existing_api_token_available=true (value never printed)"
+          probe() {
+            label="$1"
+            expected_uuid="$2"
+            url="$3"
+            response="$(mktemp)"
+            trap 'rm -f "$response"' EXIT
+            status="000"
+            curl_exit=0
+            status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
+              --output "$response" --write-out '%{http_code}' \
+              --header "Authorization: Bearer $COOLIFY_BEARER_TOKEN" \
+              --header "Accept: application/json" "$url")" || curl_exit=$?
+            printf '%s curl_exit=%s http_status=%s\n' "$label" "$curl_exit" "$status"
+            if [ "$curl_exit" -ne 0 ] || [ "$status" != "200" ]; then
+              return 1
+            fi
+            node - "$response" "$label" "$expected_uuid" <<'NODE'
+          const fs = require("node:fs");
+          const [file, label, expectedUuid] = process.argv.slice(2);
+          let data;
+          try {
+            data = JSON.parse(fs.readFileSync(file, "utf8"));
+          } catch {
+            throw new Error("Invalid metadata JSON");
+          }
+          if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.name !== "string" || !data.name.trim())
+            throw new Error("Missing resource metadata");
+          if (!expectedUuid || data.uuid !== expectedUuid)
+            throw new Error(`${label} metadata UUID mismatch`);
+          const fields = {
+            project: ["uuid", "name"],
+            environment: ["uuid", "id", "name", "project_id", "created_at", "updated_at"],
+            application: ["uuid", "name", "status", "git_branch", "git_commit_sha", "environment_id", "source_id", "destination_type", "dockerfile_location", "docker_compose_location", "updated_at", "is_auto_deploy_enabled"],
+          }[label];
+          const safe = {};
+          for (const key of fields ?? []) {
+            const value = data?.[key];
+            if (["string", "number", "boolean"].includes(typeof value) || value === null) safe[key] = value;
+          }
+          if (label === "application") {
+            safe.has_compose_definition = typeof data?.docker_compose === "string" && data.docker_compose.length > 0;
+            safe.has_compose_raw = typeof data?.docker_compose_raw === "string" && data.docker_compose_raw.length > 0;
+          }
+          process.stdout.write(JSON.stringify(safe) + "\n");
+          NODE
+            rm -f "$response"
+            trap - EXIT
+          }
+          probe project "$QMAPS_PROJECT_UUID" "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID"
+          probe environment "$QMAPS_ENVIRONMENT_UUID" "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID/$QMAPS_ENVIRONMENT_UUID"
+          probe application "$QMAPS_APPLICATION_UUID" "$COOLIFY_API_BASE/applications/$QMAPS_APPLICATION_UUID"

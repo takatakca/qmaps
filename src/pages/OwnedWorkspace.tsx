@@ -6,7 +6,7 @@ import {
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
 import { ClaimQueue, OwnedClaim, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
-import OwnedTransferQueue from "@/components/account/OwnedTransferQueue";
+import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
@@ -111,6 +111,7 @@ function Console({ userId, onVerifySession }: {
           database: string;
           owner_transfers_available?: boolean;
           owner_transfer_create_available?: boolean;
+          owner_transfer_paging_available?: boolean;
           claim_rejection_reason_available?: boolean;
           claim_decision_history_available?: boolean;
           listing_report_receipt_available?: boolean;
@@ -195,7 +196,8 @@ function Console({ userId, onVerifySession }: {
         rejectionReasonAvailable={status.data.claim_rejection_reason_available === true}
         decisionHistoryAvailable={status.data.claim_decision_history_available === true} />
       {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession}
-        creationAvailable={status.data.owner_transfer_create_available === true} />}
+        creationAvailable={status.data.owner_transfer_create_available === true}
+        pagingAvailable={status.data.owner_transfer_paging_available === true} />}
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
         <DashboardVersion userId={userId} component="web" />
         <DashboardVersion userId={userId} component="api" />
@@ -1278,6 +1280,7 @@ export default function OwnedWorkspace() {
             exact account can render it, and another account discards it. */}
         <OwnedClaimDraftScope key={claimDraftOwner ?? "anonymous"}>
         <OwnedPostWithdrawalScope>
+        <OwnedTransferReceiptScope key={user?.roles.includes("admin") === false ? "anonymous" : claimDraftOwner ?? "anonymous"}>
         {!ready ? (
           <p>Vérification de la session…</p>
         ) : error ? (
@@ -1352,6 +1355,7 @@ export default function OwnedWorkspace() {
             )}
           </>
         )}
+        </OwnedTransferReceiptScope>
         </OwnedPostWithdrawalScope>
         </OwnedClaimDraftScope>
       </div>
