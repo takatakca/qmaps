@@ -263,6 +263,60 @@ describe("QMAPS authenticated release verification", () => {
       .toThrow("Quatre comptes de test distincts");
   });
 
+  it.each([
+    { scope: "client", roles: ["client", "observer"], anonymousPath: "/me/directory-preferences" },
+    { scope: "merchant", roles: ["merchant"], anonymousPath: "/me/places" },
+    { scope: "admin", roles: ["admin"], anonymousPath: "/console" },
+  ])("refuses a mismatched $scope identity on the other domain before its protected reads", async ({
+    scope, roles, anonymousPath,
+  }) => {
+    const env = { QMAPS_QA_PLACE_ID: ownerPlace };
+    const origins = clientOrigins.slice(0, 2);
+    const controlId = "74df0001-0000-4000-8000-000000000001";
+    const otherId = "74df0001-0000-4000-8000-000000000002";
+    const sessions = new Map<string, { origin: string; role: string; account: string }>();
+    roles.forEach((role, roleIndex) => {
+      const cookies = Object.fromEntries(origins.map((origin, index) => {
+        const cookie = "__Host-qmaps_session=" + String(roleIndex * origins.length + index).padStart(43, "z");
+        const account = roleIndex === 0 ? ownerId : controlId;
+        sessions.set(cookie, { origin, role, account: index === 1 && role === roles.at(-1) ? otherId : account });
+        return [origin, cookie];
+      }));
+      Object.assign(env, {
+        [`QMAPS_QA_${role.toUpperCase()}_HANDLE`]: `qa-${role}`,
+        [`QMAPS_QA_${role.toUpperCase()}_SESSIONS`]: JSON.stringify(cookies),
+      });
+    });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const target = new URL(url);
+      const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+      expect(options.method).toBe("GET");
+      expect(options.body).toBeUndefined();
+      const cookie = new Headers(options.headers).get("cookie");
+      if (!cookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+      const session = sessions.get(cookie);
+      expect(session?.origin).toBe(target.origin);
+      if (!session) throw new Error("Session de recette inconnue");
+      const { role, account } = session;
+      if (path === "/me") return Response.json({ id: account, handle: `qa-${role}`, roles: [role === "admin" ? "admin" : "user"] });
+      if (target.searchParams.has("account") && target.searchParams.get("account") !== account)
+        return Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (path === "/console") return role === "admin" ? Response.json(consoleStats) : consoleRefusal();
+      if (path === "/me/places") return Response.json([{ id: ownerPlace }]);
+      if (path === `/places/${ownerPlace}/profile`) return Response.json({ id: ownerPlace, name: privateMarker, description: null });
+      return Response.json([]);
+    });
+    const report = vi.fn();
+    await expect(verifyAuthenticatedRouting(env, request, report, scope, { existingSessions: true }))
+      .rejects.toThrow("https://www.qmaps.ca — comptes différents du domaine principal.");
+    const secondDomainPaths = request.mock.calls.map(([url]) => new URL(url))
+      .filter(target => target.origin === origins[1]).map(target => target.pathname);
+    expect(secondDomainPaths).toEqual([anonymousPath, ...roles.map(() => "/me")].map(path => "/api/v1/browser" + path));
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0][0]).toContain(origins[0]);
+    expect(JSON.stringify(report.mock.calls)).not.toContain(otherId);
+  });
+
   it("starts anonymously, refuses redirects and does not expose a failed response body", async () => {
     const request = vi.fn(async (_url: string, options: RequestInit) => {
       expect(options.redirect).toBe("error");
