@@ -53,6 +53,7 @@ import {
 } from "@/lib/ownedRoutes";
 import {
   ownedApi,
+  ownedApiWithDeadline,
   QmapsRequestError,
   type QmapsUser,
   type QmapsPlace,
@@ -286,7 +287,7 @@ const merchantCatalogueSessionRefused = (error: unknown): error is QmapsRequestE
 const merchantPlaceQuery = (account: string) => ({
   queryKey: ["qmaps-owned-places", account, "merchant"] as const,
   queryFn: async ({ signal }: { signal: AbortSignal }) => {
-    const places = await ownedApi<QmapsPlace[]>("me/places?" + new URLSearchParams({ account }), "GET", undefined, signal);
+    const places = await ownedApiWithDeadline<QmapsPlace[]>("me/places?" + new URLSearchParams({ account }), signal);
     if (!Array.isArray(places) || places.some(place => !place || typeof place.id !== "string"))
       throw new Error("Impossible de vérifier vos commerces.");
     return places;
@@ -961,7 +962,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
 }) {
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
-    queryFn: () => ownedApi<QmapsPlace>("places/" + placeId),
+    queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
     retry: false,
   });
   if (place.isPending) return <p>Chargement de la fiche…</p>;
@@ -971,7 +972,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       <p>{place.error.message}</p>
       {expiredSession
         ? <Button variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
-        : <Button variant="outline" onClick={() => void place.refetch()}>Réessayer</Button>}{" "}
+        : <Button variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>}{" "}
       <Link className="underline" to="/compte">Retour au catalogue</Link>
     </div>;
     if (claimHistory && !(placeId in exampleListings) && place.error instanceof QmapsRequestError && place.error.status === 404) {
@@ -1069,7 +1070,7 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
       <p>{error.message}</p>
       {needsSession
         ? <Button variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
-        : <Button variant="outline" onClick={() => void places.refetch()}>Réessayer</Button>}
+        : <Button variant="outline" disabled={places.isFetching} onClick={() => void places.refetch()}>Réessayer</Button>}
     </div>;
   }
   const place = places.data.find(item => item.id === placeId);
