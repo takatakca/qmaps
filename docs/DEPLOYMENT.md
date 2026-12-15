@@ -1,4 +1,60 @@
-# Fleet supervisor — état de vérification QMAPS — 14 décembre 2026, 17 h 46 HNE
+# QMAPS — vérification du 15 décembre 2026
+
+**Dernier contrôle LIVE, 02 h 22 HNE — lancement bloqué.** Les trois manifestes Web indiquent `81c40de5d8fba94d473da1023dae3329a93d195d`. Les quatre origines API indiquent `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`. La santé QMAPS/PostgreSQL répond 200 partout. Les quatre lectures anonymes de `owner-reviews` pour la fiche publique de référence renvoient 404 JSON « Introuvable ». Exiger 401 JSON « Connexion requise » avec `Cache-Control: private, no-store` sur les quatre origines après livraison autorisée.
+
+**Dernier audit du code, 15 décembre — brouillon #450.** Le correctif de sauvegarde `55932cf5` ajoute les demandes des visiteurs et les préférences de l’annuaire. Les deux contrôles opérateur deviennent manuels. Avant toute exécution, vérifier les règles de revue, les branches permises et la séparation des accès dans `qmaps-coolify-readonly` et `qmaps-merchant-qa-readonly`. La déclaration YAML seule ne garantit aucune protection. Utiliser uniquement des accès existants autorisés et dédiés. Sans eux, le contrôle échoue. La commande manuelle dépend de la présence du workflow sur la branche par défaut.
+
+Le journal Drive est de nouveau lisible. Le navigateur connecté reste indisponible. Vérifier d’abord la ressource Coolify réelle, les volumes et le registre des migrations, puis obtenir le SHA-256 et la table des matières d’une archive sans purge et prouver sa restauration isolée. Attendre l’autorisation de livraison. Les observations qui suivent sont historiques.
+
+## Fleet supervisor pass — 14 December 2026, 19:45–19:57 HNE
+
+**Verdict: NO-GO — QMAPS is not certified 100% LIVE.** This addendum records final CI on the previously pending exact HEAD and a fresh read-only probe retry.
+
+### Exact-head CI final
+- PR #450 HEAD `e9d121b09dcffcc92dddb63ef5837666215a45f6`: CI #49423472277 (`lint-test-build`) SUCCESS; PostgreSQL/API #49423472128 (`standalone`, `upgrade-rollback`) SUCCESS; merchant/guest #49423472062 (`verify`, `full-stack`) SUCCESS. **3/3 workflows, 5/5 jobs SUCCESS.**
+- PR #453 HEAD `41f5636922d525777e97a6d62fa124f63f125d1d` remains OPEN/DRAFT/unmerged; its previously exact-head set remains 3/3 workflows and 5/5 jobs SUCCESS.
+- PR #450 remains OPEN/DRAFT/unmerged. CI validates code/test environments, not production API convergence.
+
+### Fresh public LIVE retry
+- Read-only retry of GitHub Action [#49423468390](https://github.com/takatakca/qmaps/actions/runs/49423468390), latest attempt completed at **2026-12-14 19:56:58 HNE** (2026-12-15 00:56:58 UTC), checked out current PR #450 HEAD `e9d121b`.
+- Web manifests at `qmaps.ca` and `www.qmaps.ca`: **2/2** SHA `81c40de5d8fba94d473da1023dae3329a93d195d`.
+- API releases on `qmaps.ca`, `www.qmaps.ca`, `qmaps.takatak.ca`, `api.qmaps.ca`: **4/4** SHA `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`. Health, directory/me and selected directory results pass; sampled pages/assets pass.
+- Anonymous `owner-reviews`: **4/4 HTTP 404 application/json**, expected **401 JSON**. Probe fails intentionally at this gate.
+- Main remains `f1e50b93e54a03ca44bc07d1c3faf3718fade740`; fresh GitHub compare from API LIVE to main = **275 commits ahead / 0 behind**.
+
+### Coolify and Drive access
+- Latest available metadata-only read-only workflow [#49423468469](https://github.com/takatakca/qmaps/actions/runs/49423468469), 18:51:38 HNE: DNS/TLS/connect works; Coolify `/api/v1/health` HTTP 200; anonymous GET project, environment and application HTTP 401 each; no pre-existing API token; no pre-existing merchant QA sessions.
+- Browser read-only tab inspection retried at approximately 19:56 HNE and failed before exposing any tabs: `Browser access requires the originating browser context. Open ChatGPT in the browser with the connected extension and try again.` No already-authenticated Coolify browser context is accessible here; no sign-in was attempted.
+- Google Drive rechecked: `DISABLED_BY_ADMIN`, `NOT_AVAILABLE`, `installed=false`; permission status `not_installed`. No Drive notes could be read or updated.
+
+### Next priority / safety
+Require an already-authenticated originating Coolify browser context or an already-existing authorized token, and administrator restoration of Drive access. Only then inspect existing QMAPS deployment metadata and continue with schema registry, non-pruned backup SHA-256/TOC and isolated restore proof. No merge, redeploy, migration, production SQL, secret access/change, new token/account/session, purchase, reset, login/logout, email or external send occurred. Keep NO-GO until API release converges and all four owner-review endpoints return the expected 401 JSON.
+
+## Fleet supervisor revalidation — 14 December 2026, 18:49–18:51 HNE
+
+**Verdict: NO-GO — QMAPS is not certified 100% LIVE.** This addendum records a fresh read-only public retry and exact-head CI readbacks. It does not authorize a merge, redeploy, migration or production database access.
+
+### Fresh public LIVE probe
+- GitHub Action [#49413175576](https://github.com/takatakca/qmaps/actions/runs/49413175576), retry attempt 2, checked out probe commit `d9f59913c87da70e228ebdabb3e90b6443301a37` and completed at 23:50:31 UTC (18:50:31 HNE).
+- Web `/qmaps-release.json`: `qmaps.ca` + `www.qmaps.ca` = **2/2** expected SHA `81c40de5d8fba94d473da1023dae3329a93d195d`.
+- API `/api/v1/release` or `/v1/release`: `qmaps.ca`, `www.qmaps.ca`, `qmaps.takatak.ca`, `api.qmaps.ca` = **4/4** expected SHA `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`. Health, directory/me and selected public page/asset checks passed.
+- Anonymous `owner-reviews`: **4/4 HTTP 404 application/json**, expected **401 JSON**. The route gate failed as designed; this is the active public API blocker. The API release remains stale relative to main `f1e50b93e54a03ca44bc07d1c3faf3718fade740`.
+
+### Exact-head CI
+- `main` SHA `f1e50b93e54a03ca44bc07d1c3faf3718fade740`: runs #49060069379 (CI), #49060069435 (PostgreSQL/API), #49060069419 (merchant/guest) — **3/3 workflows, 5/5 jobs SUCCESS**.
+- PR #450 SHA `482dd3e1128e6d129ba4c7fd789b0aa4b3f7619e`: runs #49413783491, #49413783374, #49413783346 — **3/3 workflows, 5/5 jobs SUCCESS**.
+- PR #453 SHA `41f5636922d525777e97a6d62fa124f63f125d1d`: runs #49296063680, #49296063592, #49296063541 — **3/3 workflows, 5/5 jobs SUCCESS**.
+- PR #450 and #453 remain OPEN/DRAFT, unmerged. Green CI proves isolated build/test coverage only, not production convergence.
+
+### Coolify / Drive access recheck
+- Coolify metadata GET-only run [#49413772941](https://github.com/takatakca/qmaps/actions/runs/49413772941), exact candidate `482dd3e`: DNS A lookup and TLS/connect succeeded; `GET /api/v1/health` returned HTTP 200. Anonymous GETs for the QMAPS project, environment and application each returned HTTP 401. Existing API token availability = `false`; pre-existing merchant QA sessions = `false`. The workflow completed successfully but authenticated metadata was not read.
+- Google Drive remains `DISABLED_BY_ADMIN`, `NOT_AVAILABLE`, `installed=false`; app-permission inspection reports `not_installed`. No Drive reads or writes were possible in this pass.
+
+### Safety / next priority
+No token, account or session was created. No authenticated login/logout, production SQL, backup, migration, merge, redeploy, secret access/change, purchase, reset, email or external send occurred. Next priority is owner/admin restoration of access to an already-authenticated Coolify context or an existing approved token and restoration of Drive availability. After access, first read only the existing QMAPS deployment metadata; continue to keep the public route gate NO-GO until API release convergence is independently demonstrated on all four origins.
+
+
+# Fleet supervisor — état de vérification QMAPS — 14 décembre 2026, 17 h 48 min 49 s HNE
 
 **Verdict : NO-GO — la production n'est pas certifiée à 100 %.** Notes relues : `AGENTS.md`, `WORKLOG.md`, ce runbook, `docs/registre-migrations-et-sauvegarde.md`, PR #450/#453 et issue #17.
 
@@ -228,50 +284,3 @@ CI verte sur SHA exact, accès HTTPS valide, routes SPA, `robots.txt` et sitemap
 En cas de panne, désactiver `QMAPS_DEPLOY_ENABLED`, remettre les fichiers du précédent artefact/backup, vérifier HTTPS, inspecter journaux. Toute migration DB nécessite une procédure de correction dédiée, jamais une suppression automatique.
 
 
-## Fleet supervisor revalidation — 14 December 2026, 18:49–18:51 HNE
-
-**Verdict: NO-GO — QMAPS is not certified 100% LIVE.** This addendum records a fresh read-only public retry and exact-head CI readbacks. It does not authorize a merge, redeploy, migration or production database access.
-
-### Fresh public LIVE probe
-- GitHub Action [#49413175576](https://github.com/takatakca/qmaps/actions/runs/49413175576), retry attempt 2, checked out probe commit `d9f59913c87da70e228ebdabb3e90b6443301a37` and completed at 23:50:31 UTC (18:50:31 HNE).
-- Web `/qmaps-release.json`: `qmaps.ca` + `www.qmaps.ca` = **2/2** expected SHA `81c40de5d8fba94d473da1023dae3329a93d195d`.
-- API `/api/v1/release` or `/v1/release`: `qmaps.ca`, `www.qmaps.ca`, `qmaps.takatak.ca`, `api.qmaps.ca` = **4/4** expected SHA `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`. Health, directory/me and selected public page/asset checks passed.
-- Anonymous `owner-reviews`: **4/4 HTTP 404 application/json**, expected **401 JSON**. The route gate failed as designed; this is the active public API blocker. The API release remains stale relative to main `f1e50b93e54a03ca44bc07d1c3faf3718fade740`.
-
-### Exact-head CI
-- `main` SHA `f1e50b93e54a03ca44bc07d1c3faf3718fade740`: runs #49060069379 (CI), #49060069435 (PostgreSQL/API), #49060069419 (merchant/guest) — **3/3 workflows, 5/5 jobs SUCCESS**.
-- PR #450 SHA `482dd3e1128e6d129ba4c7fd789b0aa4b3f7619e`: runs #49413783491, #49413783374, #49413783346 — **3/3 workflows, 5/5 jobs SUCCESS**.
-- PR #453 SHA `41f5636922d525777e97a6d62fa124f63f125d1d`: runs #49296063680, #49296063592, #49296063541 — **3/3 workflows, 5/5 jobs SUCCESS**.
-- PR #450 and #453 remain OPEN/DRAFT, unmerged. Green CI proves isolated build/test coverage only, not production convergence.
-
-### Coolify / Drive access recheck
-- Coolify metadata GET-only run [#49413772941](https://github.com/takatakca/qmaps/actions/runs/49413772941), exact candidate `482dd3e`: DNS A lookup and TLS/connect succeeded; `GET /api/v1/health` returned HTTP 200. Anonymous GETs for the QMAPS project, environment and application each returned HTTP 401. Existing API token availability = `false`; pre-existing merchant QA sessions = `false`. The workflow completed successfully but authenticated metadata was not read.
-- Google Drive remains `DISABLED_BY_ADMIN`, `NOT_AVAILABLE`, `installed=false`; app-permission inspection reports `not_installed`. No Drive reads or writes were possible in this pass.
-
-### Safety / next priority
-No token, account or session was created. No authenticated login/logout, production SQL, backup, migration, merge, redeploy, secret access/change, purchase, reset, email or external send occurred. Next priority is owner/admin restoration of access to an already-authenticated Coolify context or an existing approved token and restoration of Drive availability. After access, first read only the existing QMAPS deployment metadata; continue to keep the public route gate NO-GO until API release convergence is independently demonstrated on all four origins.
-
-
-## Fleet supervisor pass — 14 December 2026, 19:45–19:57 HNE
-
-**Verdict: NO-GO — QMAPS is not certified 100% LIVE.** This addendum records final CI on the previously pending exact HEAD and a fresh read-only probe retry.
-
-### Exact-head CI final
-- PR #450 HEAD `e9d121b09dcffcc92dddb63ef5837666215a45f6`: CI #49423472277 (`lint-test-build`) SUCCESS; PostgreSQL/API #49423472128 (`standalone`, `upgrade-rollback`) SUCCESS; merchant/guest #49423472062 (`verify`, `full-stack`) SUCCESS. **3/3 workflows, 5/5 jobs SUCCESS.**
-- PR #453 HEAD `41f5636922d525777e97a6d62fa124f63f125d1d` remains OPEN/DRAFT/unmerged; its previously exact-head set remains 3/3 workflows and 5/5 jobs SUCCESS.
-- PR #450 remains OPEN/DRAFT/unmerged. CI validates code/test environments, not production API convergence.
-
-### Fresh public LIVE retry
-- Read-only retry of GitHub Action [#49423468390](https://github.com/takatakca/qmaps/actions/runs/49423468390), latest attempt completed at **2026-12-14 19:56:58 HNE** (2026-12-15 00:56:58 UTC), checked out current PR #450 HEAD `e9d121b`.
-- Web manifests at `qmaps.ca` and `www.qmaps.ca`: **2/2** SHA `81c40de5d8fba94d473da1023dae3329a93d195d`.
-- API releases on `qmaps.ca`, `www.qmaps.ca`, `qmaps.takatak.ca`, `api.qmaps.ca`: **4/4** SHA `8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396`. Health, directory/me and selected directory results pass; sampled pages/assets pass.
-- Anonymous `owner-reviews`: **4/4 HTTP 404 application/json**, expected **401 JSON**. Probe fails intentionally at this gate.
-- Main remains `f1e50b93e54a03ca44bc07d1c3faf3718fade740`; fresh GitHub compare from API LIVE to main = **275 commits ahead / 0 behind**.
-
-### Coolify and Drive access
-- Latest available metadata-only read-only workflow [#49423468469](https://github.com/takatakca/qmaps/actions/runs/49423468469), 18:51:38 HNE: DNS/TLS/connect works; Coolify `/api/v1/health` HTTP 200; anonymous GET project, environment and application HTTP 401 each; no pre-existing API token; no pre-existing merchant QA sessions.
-- Browser read-only tab inspection retried at approximately 19:56 HNE and failed before exposing any tabs: `Browser access requires the originating browser context. Open ChatGPT in the browser with the connected extension and try again.` No already-authenticated Coolify browser context is accessible here; no sign-in was attempted.
-- Google Drive rechecked: `DISABLED_BY_ADMIN`, `NOT_AVAILABLE`, `installed=false`; permission status `not_installed`. No Drive notes could be read or updated.
-
-### Next priority / safety
-Require an already-authenticated originating Coolify browser context or an already-existing authorized token, and administrator restoration of Drive access. Only then inspect existing QMAPS deployment metadata and continue with schema registry, non-pruned backup SHA-256/TOC and isolated restore proof. No merge, redeploy, migration, production SQL, secret access/change, new token/account/session, purchase, reset, login/logout, email or external send occurred. Keep NO-GO until API release converges and all four owner-review endpoints return the expected 401 JSON.

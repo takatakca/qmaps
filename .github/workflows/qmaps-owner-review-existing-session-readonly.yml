@@ -1,22 +1,18 @@
 name: QMAPS owner-review verification with existing merchant sessions (read-only)
 
 on:
-  push:
-    branches:
-      - codex/qmaps-owner-reviews-backup-proof-20261213
-    paths:
-      - .github/workflows/qmaps-owner-review-existing-session-readonly.yml
-      - scripts/verify-owner-reviews-existing-session.mjs
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   verify-existing-merchant-sessions:
+    environment: qmaps-merchant-qa-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
-      - name: Check out the exact pushed candidate
+      - name: Check out the selected revision
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -25,7 +21,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Reuse existing merchant sessions only; skip when no pre-existing QA sessions are stored
+      - name: Reuse existing merchant sessions only; fail when no pre-existing QA sessions are stored
         shell: bash
         env:
           QMAPS_QA_MERCHANT_HANDLE: ${{ secrets.QMAPS_QA_MERCHANT_HANDLE }}
@@ -35,7 +31,7 @@ jobs:
           set -euo pipefail
           if [ -z "$QMAPS_QA_MERCHANT_HANDLE" ] || [ -z "$QMAPS_QA_MERCHANT_SESSIONS" ] || [ -z "$QMAPS_QA_PLACE_ID" ]; then
             echo "existing_merchant_qa_sessions_available=false"
-            exit 0
+            exit 1
           fi
           echo "existing_merchant_qa_sessions_available=true"
           node scripts/verify-owner-reviews-existing-session.mjs

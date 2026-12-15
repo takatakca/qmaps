@@ -1,19 +1,18 @@
 name: QMAPS Coolify metadata inspection (read-only)
 
 on:
-  push:
-    branches:
-      - codex/qmaps-owner-reviews-backup-proof-20261213
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   inspect-existing-resource:
+    environment: qmaps-coolify-readonly
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
-      - name: Check out the exact pushed candidate
+      - name: Check out the selected revision
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -22,100 +21,30 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Verify owner reviews with pre-existing merchant sessions only (GET-only; no login/logout)
-        shell: bash
+      - name: Require public health before inspection
         env:
-          QMAPS_QA_MERCHANT_HANDLE: ${{ secrets.QMAPS_QA_MERCHANT_HANDLE }}
-          QMAPS_QA_MERCHANT_SESSIONS: ${{ secrets.QMAPS_QA_MERCHANT_SESSIONS }}
-          QMAPS_QA_PLACE_ID: ${{ secrets.QMAPS_QA_PLACE_ID }}
-        run: |
-          set -euo pipefail
-          if [ -z "$QMAPS_QA_MERCHANT_HANDLE" ] || [ -z "$QMAPS_QA_MERCHANT_SESSIONS" ] || [ -z "$QMAPS_QA_PLACE_ID" ]; then
-            echo "existing_merchant_qa_sessions_available=false"
-            exit 0
-          fi
-          echo "existing_merchant_qa_sessions_available=true"
-          node scripts/verify-owner-reviews-existing-session.mjs
+          COOLIFY_API_BASE: https://coolify.takatak.ca/api/v1
+        run: bash scripts/check-coolify-health.sh
       - name: Read only the documented QMAPS Coolify project, environment and application metadata
         shell: bash
         env:
-          COOLIFY_BEARER_TOKEN: ${{ secrets.QMAPS_COOLIFY_API_TOKEN || secrets.COOLIFY_API_TOKEN || secrets.COOLIFY_TOKEN }}
+          COOLIFY_BEARER_TOKEN: ${{ secrets.QMAPS_COOLIFY_API_TOKEN }}
           COOLIFY_API_BASE: https://coolify.takatak.ca/api/v1
           QMAPS_PROJECT_UUID: rpj1fyrwturcdiuh1szfbxzm
           QMAPS_ENVIRONMENT_UUID: 2dwo4skavarhpptxkzb5ypvf
           QMAPS_APPLICATION_UUID: agq8q02vwtsjautqmkbbg9o5
         run: |
           set -euo pipefail
-          node <<'NODE'
-          const dns = require("node:dns/promises");
-          (async () => {
-            for (const host of ["coolify.takatak.ca", "qmaps.ca", "api.qmaps.ca"]) {
-              try {
-                const rows = await dns.lookup(host, { all: true });
-                console.log(`${host} dns_lookup=ok address_count=${rows.length}`);
-              } catch (error) {
-                console.log(`${host} dns_lookup_error=${error.code ?? "unknown"}`);
-              }
-              try {
-                const rows = await dns.resolve4(host);
-                console.log(`${host} dns_a_records=${rows.length}`);
-              } catch (error) {
-                console.log(`${host} dns_a_error=${error.code ?? "unknown"}`);
-              }
-            }
-          })().catch(() => process.exitCode = 1);
-          NODE
-          health_response="$(mktemp)"
-          health_status="000"
-          health_curl_exit=0
-          health_status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
-            --output "$health_response" --write-out 'http=%{http_code} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} first_byte=%{time_starttransfer}' \
-            --header "Accept: text/plain" "$COOLIFY_API_BASE/health")" || health_curl_exit=$?
-          printf 'coolify_public_health curl_exit=%s http_status=%s\n' "$health_curl_exit" "$health_status"
-          if [ "$health_curl_exit" -eq 0 ] && [ "$health_status" = "200" ]; then
-            printf 'coolify_public_health_body='
-            tr -cd '[:alnum:] _.-' < "$health_response" | head -c 32
-            printf '\n'
-          fi
-          rm -f "$health_response"
-          probe_without_token() {
-            label="$1"
-            url="$2"
-            response="$(mktemp)"
-            status="000"
-            curl_exit=0
-            status="$(curl --silent --show-error --connect-timeout 5 --max-time 12 \
-              --output "$response" --write-out '%{http_code}' \
-              --header "Accept: application/json" "$url")" || curl_exit=$?
-            printf '%s_without_token curl_exit=%s http_status=%s\n' "$label" "$curl_exit" "$status"
-            if [ "$curl_exit" -eq 0 ] && [ "$status" = "200" ]; then
-              node - "$response" "$label" <<'NODE'
-          const fs = require("node:fs");
-          const [file, label] = process.argv.slice(2);
-          const data = JSON.parse(fs.readFileSync(file, "utf8"));
-          const fields = {
-            project: ["uuid", "name", "description"],
-            environment: ["id", "name", "project_id", "created_at", "updated_at", "description"],
-            application: ["uuid", "name", "status", "git_repository", "git_branch", "git_commit_sha", "environment_id", "source_id", "destination_type", "dockerfile_location", "docker_compose_location", "updated_at", "is_auto_deploy_enabled"],
-          }[label];
-          const safe = Object.fromEntries(fields.filter((key) => Object.hasOwn(data, key)).map((key) => [key, data[key]]));
-          console.log(`${label}_unauthenticated_safe_metadata=${JSON.stringify(safe)}`);
-          NODE
-            fi
-            rm -f "$response"
-          }
-          probe_without_token project "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID"
-          probe_without_token environment "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID/$QMAPS_ENVIRONMENT_UUID"
-          probe_without_token application "$COOLIFY_API_BASE/applications/$QMAPS_APPLICATION_UUID"
           if [ -z "$COOLIFY_BEARER_TOKEN" ]; then
             echo "coolify_existing_api_token_available=false"
-            exit 0
+            exit 1
           fi
           echo "coolify_existing_api_token_available=true (value never printed)"
           probe() {
             label="$1"
             url="$2"
             response="$(mktemp)"
+            trap 'rm -f "$response"' EXIT
             status="000"
             curl_exit=0
             status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
@@ -123,15 +52,24 @@ jobs:
               --header "Authorization: Bearer $COOLIFY_BEARER_TOKEN" \
               --header "Accept: application/json" "$url")" || curl_exit=$?
             printf '%s curl_exit=%s http_status=%s\n' "$label" "$curl_exit" "$status"
-            if [ "$curl_exit" -eq 0 ] && [ "$status" = "200" ]; then
-              node - "$response" "$label" <<'NODE'
+            if [ "$curl_exit" -ne 0 ] || [ "$status" != "200" ]; then
+              return 1
+            fi
+            node - "$response" "$label" <<'NODE'
           const fs = require("node:fs");
           const [file, label] = process.argv.slice(2);
-          const data = JSON.parse(fs.readFileSync(file, "utf8"));
+          let data;
+          try {
+            data = JSON.parse(fs.readFileSync(file, "utf8"));
+          } catch {
+            throw new Error("Invalid metadata JSON");
+          }
+          if (!data || typeof data !== "object" || Array.isArray(data) || !data.name)
+            throw new Error("Missing resource metadata");
           const fields = {
-            project: ["uuid", "name", "description"],
-            environment: ["id", "name", "project_id", "created_at", "updated_at", "description"],
-            application: ["uuid", "name", "status", "git_repository", "git_branch", "git_commit_sha", "environment_id", "source_id", "destination_type", "dockerfile_location", "docker_compose_location", "updated_at", "is_auto_deploy_enabled"],
+            project: ["uuid", "name"],
+            environment: ["id", "name", "project_id", "created_at", "updated_at"],
+            application: ["uuid", "name", "status", "git_branch", "git_commit_sha", "environment_id", "source_id", "destination_type", "dockerfile_location", "docker_compose_location", "updated_at", "is_auto_deploy_enabled"],
           }[label];
           const safe = {};
           for (const key of fields ?? []) {
@@ -144,8 +82,8 @@ jobs:
           }
           process.stdout.write(JSON.stringify(safe) + "\n");
           NODE
-            fi
             rm -f "$response"
+            trap - EXIT
           }
           probe project "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID"
           probe environment "$COOLIFY_API_BASE/projects/$QMAPS_PROJECT_UUID/$QMAPS_ENVIRONMENT_UUID"
