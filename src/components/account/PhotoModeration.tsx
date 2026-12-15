@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 
 type Report = { id: string; name: string; reports: number };
@@ -41,12 +41,13 @@ export default function PhotoModeration({ userId, onVerifySession, pagingAvailab
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ kind: "alert" | "status"; text: string } | null>(null);
-  const submitting = useRef(false);
+  const submitting = useRef<AbortController | null>(null);
+  useEffect(() => () => submitting.current?.abort(), []);
   const access = useModerationQueue({
     userId, name: "photo-reports", cursor, onVerifySession,
     onRefused: () => setConfirm(null), onRecovered: () => setNote(previous => previous?.kind === "status" ? previous : null),
     read: async signal => {
-      const value = await ownedApi<unknown>(listRoute, "GET", undefined, signal);
+      const value = await ownedApiWithDeadline<unknown>(listRoute, signal);
       const page = pagingAvailable && value && typeof value === "object" &&
         "items" in value && "nextCursor" in value ? value : null;
       const rows = page ? page.items : value;
@@ -79,17 +80,21 @@ export default function PhotoModeration({ userId, onVerifySession, pagingAvailab
   async function resolve(id: string, decision: "dismiss" | "remove") {
     if (submitting.current || locked || !reports.isSuccess || !reports.data.items.some(row => row.id === id) ||
         (decision === "remove" && confirm !== id)) return;
-    submitting.current = true;
+    const request = new AbortController();
+    const { signal } = request;
+    submitting.current = request;
     setBusy(true);
     setNote(null);
     try {
-      const receipt = await ownedApi<unknown>(`${reportRoute}/${encodeURIComponent(id)}/${decision}${account}`, "POST");
+      const receipt = await ownedApiWithDeadline<unknown>(`${reportRoute}/${encodeURIComponent(id)}/${decision}${account}`, signal, "POST");
+      if (signal.aborted) return;
       // ownedApi returns undefined only for HTTP 204; arbitrary JSON is not a receipt.
       if (receipt !== undefined) throw new Error("Reçu de décision inattendu");
       setNote({ kind: "status", text: decision === "remove" ? "Photo retirée" : "Signalement classé" });
       setConfirm(null);
       await reports.refetch();
     } catch (e) {
+      if (signal.aborted) return;
       setConfirm(null);
       if (isModerationAccessRefusal(e)) {
         access.refuse(e);
@@ -102,8 +107,8 @@ export default function PhotoModeration({ userId, onVerifySession, pagingAvailab
         setNote({ kind: "alert", text: e.message });
       }
     } finally {
-      submitting.current = false;
-      setBusy(false);
+      submitting.current = null;
+      if (!signal.aborted) setBusy(false);
     }
   }
   return (
