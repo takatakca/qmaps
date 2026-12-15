@@ -1,4 +1,6 @@
-2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | actionlint, 4 modes simulés et 127 tests ciblés verts | limiter le workflow général aux contrôles anonymes et retirer la sonde de branche liée à l’ancien SHA Web | confirmer la CI et relire le SHA de production après livraison autorisée
+2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | actionlint, 4 modes simulés et 133 tests ciblés verts après correction des assertions CI | limiter le workflow général aux contrôles anonymes et retirer la sonde de branche liée à l’ancien SHA Web | confirmer la CI et relire le SHA de production après livraison autorisée
+
+2026-12-15 | Codex | codex/qmaps-transfer-queue-pagination → PR #457 | recette validée | paginer la file indépendante des transferts de propriété au-delà de 100 demandes | vérifier les contrôles GitHub avant fusion et le SHA de production après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-hidden-claim-receipt | défaut reproduit, 173 tests Web ciblés réussis | relire en GET le reçu exact si la fiche quitte l’annuaire pendant un envoi incertain | confirmer la CI et la livraison Web après recette
 
