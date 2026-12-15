@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | correctif local vérifié avec actionlint, 4 modes simulés et 127 tests ciblés | limiter le workflow général de production aux contrôles anonymes | intégrer le correctif et confirmer la CI
+
 2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | trois régressions reproduites puis 78 tests ciblés réussis | limiter le workflow de recette production aux sessions autorisées existantes | confirmer la CI et les lectures avec les sessions déjà autorisées
 
 2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | trois faux succès reproduits puis refusés sur PostgreSQL 17.12, archives intactes à 22 et 59 reçus vérifiées | comparer décisions, attributions et rôles lors de la restauration | confirmer la CI isolée et conserver le contrôle avant livraison
