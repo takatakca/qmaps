@@ -136,7 +136,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
-          EXPECTED_WEB_SHA: bbefb80a79a269a41896b5a18c7420ecc2554315
+          EXPECTED_WEB_SHA: 1fb9016c9a9f824a99d3680019b226a842fade33
         run: node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA"
 
       - name: Enforce API and Web diagnostic outcomes
