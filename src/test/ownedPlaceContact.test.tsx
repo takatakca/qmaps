@@ -4,14 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
 import { businessWebsite } from "@/lib/businessWebsite";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { QmapsRequestError } from "@/lib/ownedApi";
 
-vi.mock("@/lib/ownedApi", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/ownedApi")>(),
-  ownedApi: vi.fn(),
-}));
-
-const api = vi.mocked(ownedApi);
+const api = vi.fn<(path: string, method: string, body: unknown, signal?: AbortSignal) => Promise<unknown>>();
 const place = "a2000000-0000-4000-8000-000000000001";
 const viewer = "b2000000-0000-4000-8000-000000000002";
 const endpoint = `places/${place}/contact?account=${viewer}`;
@@ -20,15 +15,29 @@ let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient;
 
-async function mount(onSave?: Parameters<typeof OwnedPlaceContact>[0]["onSave"]) {
+async function render(onSave?: Parameters<typeof OwnedPlaceContact>[0]["onSave"]) {
   await act(async () => root.render(<QueryClientProvider client={client}>
     <OwnedPlaceContact place={place} viewer={viewer} onSave={onSave} />
   </QueryClientProvider>));
+}
+
+async function mount(onSave?: Parameters<typeof OwnedPlaceContact>[0]["onSave"]) {
+  await render(onSave);
   await vi.waitFor(() => expect(host.querySelector("form")).not.toBeNull());
 }
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
+    const route = url.replace(/^\/api\/v1\/browser\//, "");
+    const body = typeof request.body === "string" ? JSON.parse(request.body) : undefined;
+    try {
+      return Response.json(await api(route, request.method ?? "GET", body, request.signal ?? undefined));
+    } catch (error) {
+      if (error instanceof QmapsRequestError) return Response.json({ error: error.message }, { status: error.status });
+      throw error;
+    }
+  });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -40,6 +49,7 @@ afterEach(() => {
   client.clear();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   api.mockReset();
 });
 
@@ -54,6 +64,63 @@ async function submitContact() {
 }
 
 describe("coordonnées dans Mon commerce", () => {
+  it("reprend le même GET après une lecture d’ouverture suspendue", async () => {
+    vi.useFakeTimers();
+    const initial = { id: place, phone: "514 555-0123", website: null };
+    api.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce(initial);
+    await render();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Impossible de charger le formulaire des coordonnées.");
+    expect(api.mock.calls[0][3]?.aborted).toBe(true);
+    await act(async () => host.querySelector("button")!.click());
+    await vi.waitFor(() => expect(host.querySelector("#owned-contact-phone")).toHaveValue(initial.phone));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([[endpoint, "GET"], [endpoint, "GET"]]);
+  });
+
+  it("relit le même commerce après un PUT suspendu et ignore sa réponse tardive", async () => {
+    vi.useFakeTimers();
+    const initial = { id: place, phone: null, website: null };
+    const saved = { ...initial, phone: "514 555-0123" };
+    let respond: ((value: unknown) => void) | undefined;
+    api.mockResolvedValueOnce(initial)
+      .mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }))
+      .mockResolvedValueOnce(saved);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-contact-phone", saved.phone));
+    await submitContact();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Coordonnées enregistrées.");
+    expect(api.mock.calls[1][3]?.aborted).toBe(true);
+    await act(async () => respond?.(saved));
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"],
+    ]);
+  });
+
+  it("conserve le brouillon et réessaie uniquement la lecture de confirmation suspendue", async () => {
+    vi.useFakeTimers();
+    const initial = { id: place, phone: null, website: null };
+    const saved = { ...initial, phone: "514 555-0123" };
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Service indisponible"))
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce(saved);
+    await mount();
+    await act(async () => type("#owned-contact-phone", saved.phone));
+    await submitContact();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Impossible de revérifier les coordonnées. Votre brouillon est conservé.");
+    expect(host.querySelector("#owned-contact-phone")).toHaveValue(saved.phone);
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Coordonnées enregistrées."));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"],
+    ]);
+  });
+
   it("enregistre un téléphone taillé et un site normalisé avec la version attendue", async () => {
     const initial = { id: place, phone: null, website: null };
     const saved = { id: place, phone: "514 555-0123", website: "https://exemple.ca/" };
@@ -68,7 +135,7 @@ describe("coordonnées dans Mon commerce", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Coordonnées enregistrées."));
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
       phone: saved.phone, website: saved.website, expected: { phone: null, website: null },
-    });
+    }, expect.any(AbortSignal));
     expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
     expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
   });
@@ -84,7 +151,7 @@ describe("coordonnées dans Mon commerce", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Coordonnées enregistrées."));
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
       phone: legacyPhone, website: saved.website, expected: { phone: legacyPhone, website: null },
-    });
+    }, expect.any(AbortSignal));
     expect(host.querySelector("#owned-contact-phone")).toHaveValue(legacyPhone);
   });
 
@@ -100,7 +167,7 @@ describe("coordonnées dans Mon commerce", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Coordonnées enregistrées."));
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
       phone: saved.phone, website, expected: { phone: null, website },
-    });
+    }, expect.any(AbortSignal));
     expect(host.querySelector("#owned-contact-website")).toHaveValue(website);
   });
 

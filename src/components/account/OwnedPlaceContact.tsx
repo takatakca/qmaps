@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { businessWebsite } from "@/lib/businessWebsite";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 // Section « coordonnées » (téléphone, site web) de la fiche du propriétaire.
 // Reprend les mécanismes d'OwnedPlaceProfile : brouillon, version attendue,
@@ -43,8 +43,8 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
   failedRefresh: boolean;
   sessionRejected: boolean;
   reload: (sessionVerified?: boolean) => Promise<OwnedContact | null>;
-  save: (contact: ContactRevision, expected: ContactRevision) => Promise<OwnedContact | null>;
-  confirm: (contact: OwnedContact) => Promise<void>;
+  save: (contact: ContactRevision, expected: ContactRevision, signal: AbortSignal) => Promise<OwnedContact | null>;
+  confirm: (contact: OwnedContact, signal: AbortSignal) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -53,9 +53,8 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
   const [savedReceipt, setSavedReceipt] = useState<{ prior: OwnedContact; verified: OwnedContact } | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [accountChanged, setAccountChanged] = useState(false);
-  const sessionRead = useRef<AbortController | null>(null);
-  useEffect(() => () => sessionRead.current?.abort(), []);
-  const saving = useRef(false);
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
   // The mutation receipt and clearing the draft must paint together, even
   // if the query observer has not yet delivered the updated contact prop.
   const shown = savedReceipt?.prior === contact ? savedReceipt.verified : contact;
@@ -90,69 +89,72 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
     setStatus(null);
   }
 
-  async function run(work: () => Promise<void>) {
-    if (saving.current) return;
-    saving.current = true;
+  async function run(work: (signal: AbortSignal) => Promise<void>) {
+    if (running.current) return;
+    const request = new AbortController();
+    const { signal } = request;
+    running.current = request;
     setBusy(true);
     try {
-      await work();
+      await work(signal);
     } finally {
-      saving.current = false;
-      setBusy(false);
+      running.current = null;
+      if (!signal.aborted) setBusy(false);
     }
   }
 
-  async function saved(verified: OwnedContact) {
-    await confirm(verified);
+  async function saved(verified: OwnedContact, signal: AbortSignal) {
+    await confirm(verified, signal);
+    if (signal.aborted) return;
     setSavedReceipt({ prior: contact, verified });
     setDraft(null);
     setStatus({ ok: true, text: "Coordonnées enregistrées." });
   }
 
-  async function reconcile(submitted: ContactRevision, verifiedSession?: AbortSignal) {
-    const actual = await reload(Boolean(verifiedSession));
-    if (!actual || verifiedSession?.aborted) return;
+  async function reconcile(submitted: ContactRevision, signal: AbortSignal, sessionVerified = false) {
+    const actual = await reload(sessionVerified);
+    if (!actual || signal.aborted) return;
     setAwaitingRead(null);
-    if (sameValues(revision(actual), submitted)) await saved(actual);
+    if (sameValues(revision(actual), submitted)) await saved(actual, signal);
     else setStatus({ ok: false, text: uncertainReceipt });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft || !canSave) return;
-    await run(async () => {
+    await run(async signal => {
       setStatus(null);
       try {
-        const receipt = await save(intended, draft.baseline);
-        if (receipt && sameValues(revision(receipt), intended)) await saved(receipt);
+        const receipt = await save(intended, draft.baseline, signal);
+        if (signal.aborted) return;
+        if (receipt && sameValues(revision(receipt), intended)) await saved(receipt, signal);
         else {
           // A lost response does not tell us whether the first PUT committed.
           setAwaitingRead(intended);
-          await reconcile(intended);
+          await reconcile(intended, signal);
         }
       } catch (error) {
+        if (signal.aborted) return;
         if (revisionConflict(error)) await reload();
-        setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
+        if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
     });
   }
 
   function retry() {
-    void run(async () => {
-      if (awaitingRead) await reconcile(awaitingRead);
+    void run(async signal => {
+      if (awaitingRead) await reconcile(awaitingRead, signal);
       else await reload();
     });
   }
 
   function verifySession() {
-    if (saving.current || !sessionRejected || accountChanged) return;
-    const controller = new AbortController();
-    sessionRead.current = controller;
-    void run(async () => {
+    if (!sessionRejected || accountChanged) return;
+    void run(async signal => {
       setSessionNotice(null);
       try {
-        const current = await currentDirectoryAccount(controller.signal);
-        if (controller.signal.aborted) return;
+        const current = await currentDirectoryAccount(signal);
+        if (signal.aborted) return;
         if (current === null) {
           setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion.");
           return;
@@ -166,12 +168,10 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
           setAccountChanged(true);
           return;
         }
-        if (awaitingRead) await reconcile(awaitingRead, controller.signal);
+        if (awaitingRead) await reconcile(awaitingRead, signal, true);
         else await reload(true);
       } catch {
-        if (!controller.signal.aborted) setSessionNotice("Impossible de vérifier la session.");
-      } finally {
-        sessionRead.current = null;
+        if (!signal.aborted) setSessionNotice("Impossible de vérifier la session.");
       }
     });
   }
@@ -229,7 +229,7 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
       // A background refetch cannot bypass the same-account session check.
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const contact = verifiedContact(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+        const contact = verifiedContact(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
         if (!contact) throw new Error("Coordonnées non confirmées.");
         return contact;
       } catch (error) {
@@ -256,18 +256,19 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
       if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
       const fresh = await result.refetch();
       return fresh.isSuccess ? fresh.data : null;
-    }} save={async (changes, expected) => {
+    }} save={async (changes, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await ownedApi<unknown>(endpoint, "PUT", { ...changes, expected });
+        reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { ...changes, expected });
       } catch (error) {
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }
       return verifiedContact(reply, place);
-    }} confirm={async (updated) => {
+    }} confirm={async (updated, signal) => {
       // A GET started during the save must not replace the freshly saved values.
       await cache.cancelQueries({ queryKey, exact: true });
+      if (signal.aborted) return;
       cache.setQueryData(queryKey, updated);
       onSave?.(updated);
     }} />;
