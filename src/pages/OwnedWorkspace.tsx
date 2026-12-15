@@ -5,7 +5,7 @@ import {
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
-import { ClaimQueue, OwnedClaim, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
+import { ClaimQueue, OwnedClaim, OwnedClaimDecisionScope, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
 import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
@@ -1283,6 +1283,7 @@ export default function OwnedWorkspace() {
         <OwnedClaimDraftScope key={claimDraftOwner ?? "anonymous"}>
         <OwnedPostWithdrawalScope>
         <OwnedTransferReceiptScope key={user?.roles.includes("admin") === false ? "anonymous" : claimDraftOwner ?? "anonymous"}>
+        <OwnedClaimDecisionScope>
         {!ready ? (
           <p>Vérification de la session…</p>
         ) : error ? (
@@ -1357,6 +1358,7 @@ export default function OwnedWorkspace() {
             )}
           </>
         )}
+        </OwnedClaimDecisionScope>
         </OwnedTransferReceiptScope>
         </OwnedPostWithdrawalScope>
         </OwnedClaimDraftScope>
