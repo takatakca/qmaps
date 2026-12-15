@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-transfer-queue-pagination → PR #457 | recette validée | paginer la file indépendante des transferts de propriété au-delà de 100 demandes | vérifier les contrôles GitHub avant fusion et le SHA de production après livraison autorisée
+
 2026-12-15 | Codex | codex/qmaps-hidden-claim-receipt | défaut reproduit, 173 tests Web ciblés réussis | relire en GET le reçu exact si la fiche quitte l’annuaire pendant un envoi incertain | confirmer la CI et la livraison Web après recette
 
 2026-12-15 | Codex | codex/qmaps-transfer-receipt-navigation | défauts reproduits, 243 tests ciblés et Chromium/PostgreSQL jetables verts | préserver le reçu exact de transfert lors de la navigation du même administrateur | confirmer la CI du brouillon et la publication autorisée
