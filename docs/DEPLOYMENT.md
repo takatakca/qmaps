@@ -282,5 +282,3 @@ CI verte sur SHA exact, accès HTTPS valide, routes SPA, `robots.txt` et sitemap
 
 ## Récupération
 En cas de panne, désactiver `QMAPS_DEPLOY_ENABLED`, remettre les fichiers du précédent artefact/backup, vérifier HTTPS, inspecter journaux. Toute migration DB nécessite une procédure de correction dédiée, jamais une suppression automatique.
-
-
