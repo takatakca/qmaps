@@ -1,6 +1,7 @@
 import { directoryCandidateKey, directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import {
+  OwnedReportReceiptScope,
   PublisherModeration,
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
@@ -1287,6 +1288,7 @@ export default function OwnedWorkspace() {
         <OwnedPostWithdrawalScope>
         <OwnedTransferReceiptScope key={user?.roles.includes("admin") === false ? "anonymous" : claimDraftOwner ?? "anonymous"}>
         <OwnedClaimDecisionScope>
+        <OwnedReportReceiptScope>
         {!ready ? (
           <p>Vérification de la session…</p>
         ) : error ? (
@@ -1361,6 +1363,7 @@ export default function OwnedWorkspace() {
             )}
           </>
         )}
+        </OwnedReportReceiptScope>
         </OwnedClaimDecisionScope>
         </OwnedTransferReceiptScope>
         </OwnedPostWithdrawalScope>

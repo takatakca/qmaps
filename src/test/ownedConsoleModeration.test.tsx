@@ -122,6 +122,77 @@ describe("owned console moderation navigation", () => {
     await act(async () => getButton()!.click());
   }
 
+  const reportPanel = () => panelFor("Signalements des fiches et des éditeurs");
+  const reportButton = (label: string) => () => byLabel(label, reportPanel() ?? null);
+  const listingScope = "?account=" + owner.id;
+  const reportItem = api + "console/listing-reports/" + listing.id;
+  const reportReceipt = reportItem + "/receipt" + listingScope;
+  const reportDismissal = reportItem + "/dismiss" + listingScope;
+  const reportFlag = { ...counts, listing_report_receipt_available: true };
+
+  it.each(["after lost reads", "during the POST"] as const)(
+    "keeps my exact listing decision across Mon compte navigation %s", async scenario => {
+      const writes: string[] = [];
+      let receiptReads = 0;
+      let postSignal: AbortSignal | null | undefined;
+      let completePost!: (response: Response) => void;
+      const pendingPost = new Promise<Response>(resolve => { completePost = resolve; });
+      const requests = await openConsole(owner.roles, 200, [], {
+        read: url => {
+          if (url === overviewUrl) return Response.json(reportFlag);
+          if (url === api + listingQueue) return Response.json(writes.length ? [] : [listing]);
+          if (url === reportReceipt) {
+            if (++receiptReads === 1 && scenario === "after lost reads")
+              return Response.json({ error: "Lecture indisponible" }, { status: 503 });
+            return Response.json({ account: owner.id, reportId: listing.id, decision: "dismiss", reviewedAt: "2026-11-30T17:00:00Z" });
+          }
+        },
+        write: (url, options) => {
+          writes.push(url);
+          postSignal = options?.signal;
+          return scenario === "during the POST" ? pendingPost : Response.json({ error: "Réponse perdue" }, { status: 408 });
+        },
+      });
+      await clickButton(reportButton("Classer sans action"));
+      expect(writes).toEqual([reportDismissal]);
+      if (scenario === "after lost reads") await vi.waitFor(() =>
+        expect(reportButton("Relire le reçu du signalement")()).toBeEnabled());
+      await act(async () => host.querySelector<HTMLAnchorElement>('nav a[href="/compte"]')!.click());
+      if (scenario === "during the POST") {
+        expect(postSignal?.aborted).toBe(true);
+        await act(async () => completePost(new Response(null, { status: 204 })));
+      }
+      await act(async () => host.querySelector<HTMLAnchorElement>('nav a[href="/console"]')!.click());
+      await clickButton(reportButton("Relire le reçu du signalement"));
+      await vi.waitFor(() => expect(reportPanel()).toHaveTextContent("Classement confirmé par le reçu."));
+      expect(requests().filter(url => url.includes("/receipt"))).toEqual(
+        scenario === "during the POST" ? [reportReceipt] : [reportReceipt, reportReceipt]);
+      expect(writes).toEqual([reportDismissal]);
+    },
+  );
+
+  it("discards the listing decision when session verification finds another administrator", async () => {
+    const writes: string[] = [];
+    let identityReads = 0;
+    const requests = await openConsole(owner.roles, 200, [], {
+      read: url => {
+        if (url === api + "me") return Response.json(++identityReads === 1 ? owner : otherAdmin);
+        if (url === overviewUrl || url === api + overviewPath(otherAdmin.id)) return Response.json(reportFlag);
+        if (url === api + listingQueue) return Response.json([listing]);
+        if (url === reportReceipt) return Response.json({ error: "Session modifiée" }, { status: 409 });
+        if (url.startsWith(api + "console/") && url.endsWith("?account=" + otherAdmin.id)) return Response.json([]);
+      },
+      write: url => { writes.push(url); return new Response(null, { status: 204 }); },
+    });
+    await clickButton(reportButton("Classer sans action"));
+    await clickButton(reportButton("Vérifier ma connexion"));
+    await vi.waitFor(() => expect(reportPanel()).toHaveTextContent("Aucun signalement ouvert."));
+    expect(reportButton("Relire le reçu du signalement")()).toBeUndefined();
+    expect(reportButton("Revenir à la file sans confirmer")()).toBeUndefined();
+    expect(requests().filter(url => url.includes("/receipt"))).toEqual([reportReceipt]);
+    expect(writes).toEqual([reportDismissal]);
+  });
+
   it("opens the 51st reported photo without dismissing any report", async () => {
     const first = Array.from({ length: 50 }, (_, index) => ({ ...photo,
       id: `b962bb74-d5d0-4d10-bfe3-${String(index + 1).padStart(12, "0")}`, name: `Photo de recette ${index + 1}` }));
