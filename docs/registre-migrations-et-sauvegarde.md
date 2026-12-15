@@ -177,7 +177,7 @@ Le vérificateur `server/db/verify-backup.sh` du candidat émet désormais, avan
 - `archive_bytes` : taille en octets ;
 - `archive_toc_entries` : nombre d’entrées du catalogue `pg_restore --list` non vide.
 
-Après restauration, il compare les décomptes des tables métier suivantes : fiches actives, avis, profils, contenu des fiches, comptes privés et reçus de migration. Les décomptes source sont lus avant et après la restauration ; si la source change pendant la fenêtre, le contrôle échoue et demande une nouvelle archive dans une fenêtre stable. Les décomptes restaurés doivent être identiques aux deux lectures source. Les reçus de migration restent comparés exactement, horodatages inclus à la microseconde.
+Après restauration, il compare les nombres de fiches actives, d’avis, de profils, de contenus des fiches, de demandes des visiteurs, de préférences d’annuaire, de comptes privés et de reçus de migration. Le vérificateur décompte les lignes source avant et après la restauration. Si les décomptes changent pendant la vérification, il refuse l’archive et demande une nouvelle sauvegarde dans une fenêtre stable. Les décomptes restaurés doivent être identiques aux deux lectures source. La comparaison des reçus de migration inclut les horodatages à la microseconde.
 
 Ces décomptes ne remplacent pas les empreintes métier synthétiques ni la comparaison exacte des reçus. Ils ne prouvent pas à eux seuls l’identité de toutes les lignes métier. La restauration isolée complète et les contrôles de droits demeurent obligatoires.
 

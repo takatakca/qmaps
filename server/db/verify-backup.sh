@@ -34,6 +34,8 @@ counts_sql="SELECT jsonb_build_object(
   'reviews',(SELECT count(*) FROM public.reviews),
   'profiles',(SELECT count(*) FROM public.profiles),
   'business_content',(SELECT count(*) FROM public.business_content),
+  'guest_requests',(SELECT count(*) FROM public.guest_requests),
+  'directory_preferences',(SELECT count(*) FROM public.qmaps_directory_preferences),
   'private_accounts',(SELECT count(*) FROM qmaps_private.accounts),
   'migration_receipts',(SELECT count(*) FROM qmaps_private.schema_migrations)
 )"

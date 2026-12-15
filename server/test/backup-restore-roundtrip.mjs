@@ -64,6 +64,8 @@ const restoredCounts = JSON.parse(backupReport.match(/^restored_counts (.+)$/m)?
 const sourceCountsAfter = JSON.parse(backupReport.match(/^source_counts_after (.+)$/m)?.[1] ?? "null");
 assert.deepEqual(restoredCounts, sourceCounts, "Les décomptes source et restaurés doivent être identiques.");
 assert.deepEqual(sourceCountsAfter, sourceCounts, "La source doit rester stable pendant la vérification.");
+assert.ok(sourceCounts.guest_requests > 0 && sourceCounts.directory_preferences > 0,
+  "Les demandes et préférences synthétiques doivent figurer dans l’archive complète.");
 const restored = restore(archive, "qmaps_ci_restore_" + suffix);
 assert.ok(complete(restored), "La base restaurée doit contenir les données et conserver les droits attendus.");
 assert.ok(Object.keys(original).every(key => restored[key] === original[key]),
@@ -87,6 +89,14 @@ try {
     "La recette doit détecter une archive SQL valide dont il manque les publications.");
   assert.ok(Object.keys(original).filter(key => key !== "publicPosts" && key !== "postFingerprint")
     .every(key => incomplete[key] === original[key]), "Le témoin négatif ne doit perdre que les publications.");
+
+  for (const table of ["guest_requests", "qmaps_directory_preferences"]) {
+    execute("pg_dump", [...postgres, "--dbname=qmaps", "--format=custom",
+      "--exclude-table-data=public." + table, "--file=" + partial]);
+    assert.throws(() => docker(["exec", dbContainer, "sh", "/opt/qmaps/server/db/verify-backup.sh", partial]),
+      error => error.status === 1 && /^Restored business row counts differ from the source snapshot$/m.test(error.stderr ?? ""),
+      `Le vérificateur doit refuser une archive sans les données de ${table}.`);
+  }
 
   // A separate restored copy keeps every migration name and differs by only
   // one microsecond in its first receipt. The operator checker must reject it.
