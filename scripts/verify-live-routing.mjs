@@ -154,7 +154,7 @@ export async function verifyOwnerReviewsRouting(placeId, request = fetch) {
 
 async function verifyOwnershipConsole(request) {
   // These routes require a session before looking up the account or record.
-  // A fixture UUID keeps the check independent of any real private receipt.
+  // A fixture UUID stands in for any receipt or account identifier.
   const fixture = "00000000-0000-4000-8000-000000000000";
   const paths = [
     `/console/claims/${fixture}`,
@@ -163,6 +163,7 @@ async function verifyOwnershipConsole(request) {
     "/console/owner-transfers/page",
     `/console/owner-transfers/requests/${fixture}`,
     `/console/owner-transfers/${fixture}`,
+    `/console/photo-reports/page?account=${fixture}`,
   ];
   return Promise.all(privateApiBases.flatMap(base => paths.map(async path => {
     const url = base + path;
