@@ -42,7 +42,7 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
   refreshing: boolean;
   failedRefresh: boolean;
   sessionRejected: boolean;
-  reload: (sessionVerified?: boolean) => Promise<OwnedContact | null>;
+  reload: (signal: AbortSignal, sessionVerified?: boolean) => Promise<OwnedContact | null>;
   save: (contact: ContactRevision, expected: ContactRevision, signal: AbortSignal) => Promise<OwnedContact | null>;
   confirm: (contact: OwnedContact, signal: AbortSignal) => Promise<void>;
 }) {
@@ -112,7 +112,7 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
   }
 
   async function reconcile(submitted: ContactRevision, signal: AbortSignal, sessionVerified = false) {
-    const actual = await reload(sessionVerified);
+    const actual = await reload(signal, sessionVerified);
     if (!actual || signal.aborted) return;
     setAwaitingRead(null);
     if (sameValues(revision(actual), submitted)) await saved(actual, signal);
@@ -134,8 +134,8 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
           await reconcile(intended, signal);
         }
       } catch (error) {
-        if (signal.aborted) return;
-        if (revisionConflict(error)) await reload();
+        if (signal.aborted || contactSessionRejected(error)) return;
+        if (revisionConflict(error)) await reload(signal);
         if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
     });
@@ -144,7 +144,7 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
   function retry() {
     void run(async signal => {
       if (awaitingRead) await reconcile(awaitingRead, signal);
-      else await reload();
+      else await reload(signal);
     });
   }
 
@@ -169,7 +169,7 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
           return;
         }
         if (awaitingRead) await reconcile(awaitingRead, signal, true);
-        else await reload(true);
+        else await reload(signal, true);
       } catch {
         if (!signal.aborted) setSessionNotice("Impossible de vérifier la session.");
       }
@@ -223,15 +223,19 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
   const endpoint = `places/${encodeURIComponent(place)}/contact?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-contact", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
+  const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
+  async function readContact(signal: AbortSignal) {
+    const contact = verifiedContact(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
+    if (!contact) throw new Error("Coordonnées non confirmées.");
+    return contact;
+  }
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
       // A background refetch cannot bypass the same-account session check.
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const contact = verifiedContact(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
-        if (!contact) throw new Error("Coordonnées non confirmées.");
-        return contact;
+        return await readContact(signal);
       } catch (error) {
         if (!signal.aborted && contactSessionRejected(error) && cache.getQueryData(queryKey)) {
           blockedRead.current = { endpoint, error };
@@ -243,7 +247,8 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
     gcTime: 0,
   });
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
-  const sessionRejected = contactSessionRejected(result.error);
+  const rejectedWrite = refusedWrite?.endpoint === endpoint ? refusedWrite : null;
+  const sessionRejected = contactSessionRejected(result.error) || rejectedWrite !== null;
   if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement des coordonnées à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
@@ -252,7 +257,18 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
       onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <ContactEditor key={`${viewer}:${place}`} contact={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
+    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+      if (sessionVerified && rejectedWrite) {
+        // Keep passive refetches blocked while the explicitly verified read runs.
+        const fresh = await readContact(signal);
+        if (signal.aborted) return null;
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (signal.aborted || blockedRead.current !== rejectedWrite) return null;
+        cache.setQueryData(queryKey, fresh);
+        blockedRead.current = null;
+        setRefusedWrite(current => current === rejectedWrite ? null : current);
+        return fresh;
+      }
       if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
       const fresh = await result.refetch();
       return fresh.isSuccess ? fresh.data : null;
@@ -261,6 +277,12 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
       try {
         reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { ...changes, expected });
       } catch (error) {
+        if (!signal.aborted && contactSessionRejected(error)) {
+          const refusal = { endpoint, error };
+          blockedRead.current = refusal;
+          setRefusedWrite(refusal);
+          void cache.cancelQueries({ queryKey, exact: true });
+        }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }

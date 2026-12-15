@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-owner-write-session | quatre refus et une course reproduits, 174 tests et huit recettes Chromium-PostgreSQL verts | protéger les brouillons et borner la relecture après un refus de session à l’écriture | confirmer la CI et le module Web servi
+
 2026-12-15 | Codex | codex/qmaps-address-deadlines | trois défauts reproduits, 121 tests et recette Chromium-PostgreSQL verts | borner les GET et PUT de l’adresse marchande, conserver le brouillon et retrouver le reçu sans nouvel envoi automatique | confirmer les contrôles GitHub et le module servi
 
 2026-12-15 | Codex | codex/qmaps-qa-identities-before-role-reads | trois cas reproduits, 158 tests ciblés verts | vérifier les identités client, commerçant et administrateur avant leurs lectures métier sur chaque alias | confirmer la CI du contrôle de recette
