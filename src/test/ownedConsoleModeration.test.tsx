@@ -34,6 +34,7 @@ afterEach(() => {
   notifyManager.setNotifyFunction(callback => { callback(); });
   host.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function openConsole(roles: string[], consoleStatus = 200, photos: (typeof photo)[] = [], fixture?: {
@@ -121,6 +122,73 @@ describe("owned console moderation navigation", () => {
     await vi.waitFor(() => expect(getButton(), label).toBeEnabled());
     await act(async () => getButton()!.click());
   }
+
+  const claimQueue = api + "console/claims?account=" + owner.id;
+  const claimSection = () => host.querySelector('section[aria-labelledby="qmaps-claims-title"]');
+
+  it("permet de relire les accès de la console après un aperçu suspendu", async () => {
+    vi.useFakeTimers();
+    let overviewReads = 0;
+    let stalledSignal: AbortSignal | null | undefined;
+    const reads = await openConsole(owner.roles, 200, [], {
+      read: (url, options) => {
+        if (url === overviewUrl) {
+          if (++overviewReads === 1) {
+            stalledSignal = options?.signal;
+            return new Promise<Response>(() => {});
+          }
+          return Response.json(counts);
+        }
+        if (url === claimQueue) return Response.json([]);
+      },
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérification des accès…"));
+    expect(reads()).toEqual([api + "me", overviewUrl]);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(stalledSignal?.aborted).toBe(true);
+    expect(reads()).toEqual([api + "me", overviewUrl]);
+    await clickButton(retryAccess);
+    await vi.waitFor(() => expect(claimSection()).toHaveTextContent("Aucune demande en attente."));
+    expect(reads().filter(url => url === overviewUrl || url === claimQueue))
+      .toEqual([overviewUrl, overviewUrl, claimQueue]);
+  });
+
+  it("rend la vérification admin à nouveau disponible sans relire la file après un GET de session suspendu", async () => {
+    vi.useFakeTimers();
+    let identityReads = 0;
+    let claimReads = 0;
+    let stalledSignal: AbortSignal | null | undefined;
+    let finishStalledRead!: (response: Response) => void;
+    const stalledRead = new Promise<Response>(resolve => { finishStalledRead = resolve; });
+    const reads = await openConsole(owner.roles, 200, [], {
+      read: (url, options) => {
+        if (url === api + "me" && ++identityReads === 2) {
+          stalledSignal = options?.signal;
+          return stalledRead;
+        }
+        if (url === claimQueue) return ++claimReads === 1
+          ? Response.json({ error: "Session modifiée" }, { status: 409 })
+          : Response.json([]);
+      },
+    });
+    const verifyClaims = () => byLabel("Vérifier ma connexion", claimSection());
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(verifyClaims()).toBeEnabled();
+    await act(async () => verifyClaims()!.click());
+    expect(verifyClaims()).toBeDisabled();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(stalledSignal?.aborted).toBe(true);
+    expect(claimSection()).toHaveTextContent("Impossible de vérifier votre connexion.");
+    expect(claimReads).toBe(1);
+    await act(async () => finishStalledRead(Response.json(otherAdmin)));
+    expect(verifyClaims()).toBeEnabled();
+    expect(reads()).not.toContain(api + overviewPath(otherAdmin.id));
+    await act(async () => verifyClaims()!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(claimSection()).toHaveTextContent("Aucune demande en attente.");
+    expect(reads().filter(url => url === api + "me" || url === claimQueue))
+      .toEqual([api + "me", claimQueue, api + "me", api + "me", claimQueue]);
+  });
 
   const reportPanel = () => panelFor("Signalements des fiches et des éditeurs");
   const reportButton = (label: string) => () => byLabel(label, reportPanel() ?? null);

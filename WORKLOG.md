@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-console-read-deadlines | deux défauts reproduits et 289 tests ciblés verts | reprendre l’accès à la console et la vérification du même administrateur après une lecture suspendue | confirmer la recette Chromium, la CI et le module Web servi
+
 2026-12-15 | Codex | codex/qmaps-subscription-read-deadline | défaut reproduit, 26 tests de lecture et de périmètre verts | rendre la lecture d’abonnement récupérable après un GET suspendu | confirmer la CI et le module Web servi
 
 2026-12-15 | Codex | codex/qmaps-special-hours-deadlines | trois blocages reproduits, 103 tests ciblés et recette Chromium-PostgreSQL verts | reprendre la lecture et la sauvegarde des heures spéciales après une réponse suspendue | confirmer la CI et le module livré
