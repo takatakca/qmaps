@@ -28,6 +28,10 @@ export function storefrontActionUpdate(data) {
     (expected !== null && (!shaped(expected, ["id", ...editable]) || !content(expected) ||
       typeof expected.id !== "string" || expected.id.length !== 36 || !uuid.test(expected.id)))) invalid();
 
+  if (expected?.published === true && fields.published === false &&
+      fields.title === expected.title && fields.body === expected.body && fields.linkUrl === expected.linkUrl)
+    return { expected: JSON.stringify(expected), ...fields };
+
   const title = fields.title.trim();
   const body = fields.body.trim();
   const linkUrl = normalizedActionUrl(fields.linkUrl);
