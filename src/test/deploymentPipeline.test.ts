@@ -50,7 +50,7 @@ describe("QMAPS read-only production verification", () => {
     const start = publicWorkflow.indexOf(`  ${name}:\n`);
     if (start < 0) return "";
     const rest = publicWorkflow.slice(start);
-    const next = rest.slice(1).search(/\n  [a-z][a-z0-9-]*:\n/);
+    const next = rest.slice(1).search(/\n {2}[a-z][a-z0-9-]*:\n/);
     return next < 0 ? rest : rest.slice(0, next + 1);
   }
 
@@ -119,7 +119,7 @@ describe("QMAPS read-only production verification", () => {
   it("keeps the dedicated merchant owner-review workflow on its protected existing-session path", () => {
     const triggers = merchantWorkflow.match(/^on:\n((?: +.*\n)+)/m)?.[1] ?? "";
     expect(triggers.match(/^ {2}[\w-]+:/gm)).toEqual(["  workflow_dispatch:"]);
-    expect(merchantWorkflow).toMatch(/^  verify-existing-merchant-sessions:\n    environment: qmaps-merchant-qa-readonly$/m);
+    expect(merchantWorkflow).toMatch(/^ {2}verify-existing-merchant-sessions:\n {4}environment: qmaps-merchant-qa-readonly$/m);
     expect(merchantWorkflow).toContain("QMAPS_QA_EXPECTED_API_SHA: ${{ inputs.expected_api_sha }}");
     expect(merchantWorkflow).toContain("QMAPS_QA_MERCHANT_SESSIONS: ${{ secrets.QMAPS_QA_MERCHANT_SESSIONS }}");
     expect(merchantWorkflow).not.toMatch(/QMAPS_QA_\w+_PASSWORD/);
