@@ -38,6 +38,7 @@ afterEach(() => {
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function open(path = claimPage) {
@@ -87,6 +88,33 @@ describe("claiming a QMAPS listing", () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith(api + "me", expect.objectContaining({ method: "GET" }));
     expect(host.querySelector('a[href="/auth"]')).toBeNull();
+  });
+
+  it("relit la fiche exacte quand la lecture initiale du lien de revendication reste suspendue", async () => {
+    vi.useFakeTimers();
+    let detailReads = 0;
+    let stalledSignal: AbortSignal | null | undefined;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath && detailReads++ === 0) {
+        stalledSignal = options.signal;
+        return new Promise<Response>(() => {});
+      }
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath) return Response.json({ status: "none" });
+      throw new Error("Unexpected claim request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(button("Réessayer")).toBeEnabled();
+    expect(stalledSignal?.aborted).toBe(true);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", placePath]);
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    expect(host).toHaveTextContent("Gestion de la fiche · Restaurant Pilote");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", placePath, placePath, claimPath, placePath]);
   });
 
   it.each([
@@ -376,6 +404,33 @@ describe("claiming a QMAPS listing", () => {
   const oldApproval = { status: "approved" };
   const anotherOwned = { id: claimId, name: "Autre commerce détenu", city: "Laval" };
   const thisOwned = { id: placeId, name: "Restaurant Pilote", city: "Montréal" };
+
+  it("reprend le catalogue du compte après une lecture suspendue et refuse une fiche absente", async () => {
+    vi.useFakeTimers();
+    let catalogueReads = 0;
+    let stalledSignal: AbortSignal | null | undefined;
+    const terms = api + "me/publication-terms" + account;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(viewer);
+      if (url === terms) return Response.json({ version: "recette", accepted: true });
+      if (url === ownedCatalogue && catalogueReads++ === 0) {
+        stalledSignal = options.signal;
+        return new Promise<Response>(() => {});
+      }
+      if (url === ownedCatalogue) return Response.json([anotherOwned]);
+      throw new Error("Unexpected management request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open(managementUrl);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(button("Réessayer")).toBeEnabled();
+    expect(stalledSignal?.aborted).toBe(true);
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer."));
+    expect(host).not.toHaveTextContent("Modifier ma fiche");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", terms, ownedCatalogue, ownedCatalogue]);
+  });
 
   function approvedClaim(receipt: unknown, catalogue?: () => Response) {
     const request = vi.fn(async (url: string, options: RequestInit) => {
