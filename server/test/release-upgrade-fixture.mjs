@@ -10,6 +10,7 @@ const exact = (value, expression, length) => typeof value === "string" && value.
 const id = value => exact(value, uuid, 36);
 const names = ["client", "observer", "reviewer"];
 const preferences = "/me/directory-preferences";
+const baselineHasClaims = process.env.QMAPS_UPGRADE_BASELINE_HAS_CLAIMS === "1";
 
 class FixtureError extends Error {}
 function requireCheck(condition, message) {
@@ -193,11 +194,12 @@ async function run(request, file, origin) {
     message(wrongScope, "Changed preference account", "Session modifiée");
 
     const claim = `/places/${first}/claim`;
-    const claimError = phase === "candidate" ? [401, "Connexion requise"] : [404, "Introuvable"];
+    const claimsAvailable = phase === "candidate" || baselineHasClaims;
+    const claimError = claimsAvailable ? [401, "Connexion requise"] : [404, "Introuvable"];
     message((await request(claim, claimError[0], "Guest claim route")).data, "Guest claim route", claimError[1]);
-    const signedClaim = (await request(`${claim}?account=${observer.id}`, phase === "candidate" ? 200 : 404,
+    const signedClaim = (await request(`${claim}?account=${observer.id}`, claimsAvailable ? 200 : 404,
       "Signed-in claim route", observer)).data;
-    if (phase === "candidate") requireCheck(signedClaim?.status === "none", "Unexpected state for untouched synthetic claim");
+    if (claimsAvailable) requireCheck(signedClaim?.status === "none", "Unexpected state for untouched synthetic claim");
     else message(signedClaim, "Signed-in claim route", "Introuvable");
 
     const profilePath = (viewer) => `/places/${first}/profile?account=${viewer.id}`;
@@ -330,6 +332,37 @@ async function run(request, file, origin) {
         return fetch(origin + url.pathname.slice(4) + url.search, options);
       }, () => {}, "approved-claim");
       console.log("Read-only approved claim QA: exact merchant claim and management access confirmed; unrelated contexts refused on all three aliases.");
+    } else if (baselineHasClaims) {
+      const { data: profile } = await request(profilePath(client), 200, "Previous API owner profile", client);
+      requireCheck(profile?.id === first && profile.name === (seed ? listingName(0, fixture.seed) : editedName) &&
+        profile.description === null, "Previous API owner profile: wrong listing or revision");
+      message((await request(profilePath(observer), 404, "Previous API non-owner profile", observer)).data,
+        "Previous API non-owner profile", "Introuvable");
+
+      const { data: ownHistory } = await request(historyPath(observer), 200, "Previous API own claim history", observer);
+      const { data: otherHistory } = await request(historyPath(client), 200, "Previous API separate claim history", client);
+      requireCheck(Array.isArray(otherHistory?.items) && otherHistory.items.length === 0 && otherHistory.nextAfter === null,
+        "Previous API exposed another account's claim history");
+      if (seed) {
+        requireCheck(Array.isArray(ownHistory?.items) && ownHistory.items.length === 0 && ownHistory.nextAfter === null,
+          "Previous API unexpectedly found a claim before seeding");
+      } else {
+        requireCheck(Array.isArray(ownHistory?.items) && ownHistory.items.length === 2 && ownHistory.nextAfter === null &&
+          ownHistory.items.some(row => row?.placeId === second && row.status === "rejected") &&
+          ownHistory.items.some(row => row?.placeId === handoff && row.status === "approved"),
+          "Previous API did not preserve both exact claim decisions after rollback");
+        const { data: approved } = await request(`/places/${handoff}/claim?account=${observer.id}`, 200,
+          "Previous API approved claimant status after rollback", observer);
+        requireCheck(approved?.status === "approved" && approved.managementAvailable === true,
+          "Previous API no longer confirms the claimant's management access");
+        const { data: handoffProfile } = await request(`/places/${handoff}/profile?account=${observer.id}`, 200,
+          "Previous API newly attributed profile after rollback", observer);
+        requireCheck(handoffProfile?.id === handoff && handoffProfile.name === handoffName &&
+          handoffProfile.description === handoffDescription, "Previous API did not retain the newly attributed owner's profile");
+        await readEditedOwnerList();
+        await readHandoffOwner();
+        console.log("QMAPS previous API confirms the same claimant's approval and private owner profile after rollback.");
+      }
     } else {
       message((await request(profilePath(client), 404, "Legacy owner profile route", client)).data, "Legacy owner profile route", "Introuvable");
       message((await request(historyPath(observer), 404, "Legacy claim history route", observer)).data, "Legacy claim history route", "Introuvable");

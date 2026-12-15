@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-observed-api-rollback | recette locale réussie, 22 puis 61 reçus | ajouter une répétition CI depuis le code API observé et vérifier les lectures de revendication et de gestion après retour | confirmer les deux scénarios Compose et conserver la preuve de sauvegarde réelle à part dans #17
+
 2026-12-15 | Codex | codex/qmaps-linked-ownership-read-deadlines | deux blocages reproduits, 288 tests ciblés verts | borner les GET des liens de revendication et de gestion avec reprise sur la même fiche et le même compte | confirmer la recette Chromium puis la CI avant fusion
 
 2026-12-15 | Codex | codex/qmaps-merchant-contact-deadlines | trois blocages reproduits, 286 tests ciblés verts | borner la lecture et la mise à jour des coordonnées, puis relire la fiche après un envoi incertain en gardant le brouillon | confirmer la recette Chromium et la CI avant fusion
