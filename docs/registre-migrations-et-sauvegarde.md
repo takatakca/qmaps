@@ -134,9 +134,17 @@ La redirection transmet le script local à `sh` sans copier de fichier dans le
 conteneur.
 
 ```sh
-docker exec -i "$db" sh -s -- "$archive" \
+# Empreinte conservée lors de la création, issue du registre opérateur protégé.
+docker exec -i "$db" sh -s -- "$archive" "${QMAPS_ARCHIVE_SHA256:?}" \
   < "$QMAPS_CANDIDATE_CHECKOUT/server/db/verify-backup.sh"
 ```
+
+Pour la preuve de production, exiger à la fois le code de sortie zéro et
+`recorded_sha256_verified true`. Une empreinte vide, tronquée ou différente
+arrête le contrôle avant toute création de base. Le vérificateur recalcule
+le SHA-256 après restauration. Une modification détectée invalide le contrôle.
+Ne pas recalculer la valeur attendue depuis le fichier à vérifier. La forme
+historique à un seul argument ne prouve pas la correspondance au reçu initial.
 
 Le vérificateur lit sa liste informative dans `/opt/qmaps/server/db/upgrades`
 du conteneur **`qmaps-db` actif**. La ligne

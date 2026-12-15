@@ -55,7 +55,18 @@ function complete(result) {
 
 const original = evidence("qmaps");
 assert.ok(complete(original), "Les données synthétiques attendues doivent exister avant la comparaison.");
-const backupReport = execute("sh", ["/opt/qmaps/server/db/verify-backup.sh", archive]);
+const checker = "/opt/qmaps/server/db/verify-backup.sh";
+const expectedDigest = execute("sha256sum", [archive]).split(/\s+/)[0];
+assert.match(expectedDigest, /^[a-f0-9]{64}$/);
+const different = (expectedDigest[0] === "0" ? "1" : "0") + expectedDigest.slice(1);
+for (const badDigest of [different, "", expectedDigest.slice(1)]) {
+  assert.throws(() => docker(["exec", dbContainer, "sh", checker, archive, badDigest]),
+    error => error.status === 1 && /^Archive does not match the recorded SHA-256$/m.test(error.stderr ?? ""),
+    "La restauration doit refuser une empreinte erronée, vide ou tronquée.");
+}
+const backupReport = execute("sh", [checker, archive, expectedDigest]);
+assert.match(backupReport, /^recorded_sha256_verified true$/m);
+assert.equal(backupReport.match(/^archive_sha256 (.+)$/m)?.[1], expectedDigest);
 assert.match(backupReport, /^archive_sha256 [a-f0-9]{64}$/m, "Le vérificateur doit publier le SHA-256 de l'archive.");
 assert.match(backupReport, /^archive_bytes [1-9][0-9]*$/m, "Le vérificateur doit publier la taille de l'archive.");
 assert.match(backupReport, /^archive_toc_entries [1-9][0-9]*$/m, "Le vérificateur doit inspecter un TOC PostgreSQL non vide.");

@@ -7,18 +7,31 @@ test -s "$archive" || { echo 'Backup archive is empty' >&2; exit 1; }
 
 # Inspect the archive before creating a restore database. Keep the full TOC in
 # memory only: this verifier must not rotate, overwrite, truncate or remove files.
-if command -v sha256sum >/dev/null 2>&1; then
-  archive_sha256=$(sha256sum "$archive" | awk '{print $1}')
-elif command -v shasum >/dev/null 2>&1; then
-  archive_sha256=$(shasum -a 256 "$archive" | awk '{print $1}')
-else
-  echo 'SHA-256 utility unavailable (sha256sum or shasum required)' >&2
-  exit 2
+archive_digest() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    result=$(sha256sum < "$archive") || return 1
+  elif command -v shasum >/dev/null 2>&1; then
+    result=$(shasum -a 256 < "$archive") || return 1
+  else
+    echo 'SHA-256 utility unavailable (sha256sum or shasum required)' >&2
+    return 2
+  fi
+  digest=${result%% *}
+  case "$digest" in
+    *[!0-9a-f]*|'') echo 'Could not calculate a valid SHA-256 digest' >&2; return 1 ;;
+  esac
+  test "${#digest}" -eq 64 || { echo 'Invalid SHA-256 digest length' >&2; return 1; }
+  printf '%s\n' "$digest"
+}
+
+# The operator supplies the digest recorded when the dump was acquired.
+# Keep the single-argument form for existing standalone checks.
+test "$#" -le 2 || { echo 'Expected archive and optional SHA-256' >&2; exit 2; }
+archive_sha256=$(archive_digest)
+if [ "$#" -eq 2 ] && [ "$archive_sha256" != "$2" ]; then
+  echo 'Archive does not match the recorded SHA-256' >&2
+  exit 1
 fi
-case "$archive_sha256" in
-  *[!0-9a-f]*|'') echo 'Could not calculate a valid SHA-256 digest' >&2; exit 1 ;;
-esac
-test "${#archive_sha256}" -eq 64 || { echo 'Invalid SHA-256 digest length' >&2; exit 1; }
 archive_bytes=$(wc -c < "$archive" | tr -d '[:space:]')
 toc=$(pg_restore --list "$archive")
 archive_toc_entries=$(printf '%s\n' "$toc" | awk '/^[0-9]+;[[:space:]]/ { n++ } END { print n+0 }')
@@ -103,4 +116,13 @@ if [ "$restored_registry" != "$shipped" ]; then
   printf 'shipped:\n%s\nrestored:\n%s\n' "$shipped" "$restored_registry"
 else
   echo 'registry_matches_shipped_upgrades true'
+fi
+
+final_sha256=$(archive_digest)
+if [ "$final_sha256" != "$archive_sha256" ]; then
+  echo 'Archive changed during restore verification' >&2
+  exit 1
+fi
+if [ "$#" -eq 2 ]; then
+  printf 'recorded_sha256_verified true\n'
 fi

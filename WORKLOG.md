@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | quatre faux succès reproduits et corrigés, 6/6 scénarios locaux | comparer la restauration au SHA-256 consigné lors du dump et le revérifier à la fin | confirmer la CI et obtenir les preuves de production sur la ressource vérifiée
+
 2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | deux faux succès reproduits puis refusés, 20 tests ciblés verts | exiger les deux domaines publics dans la carte des sessions marchandes | confirmer les contrôles GitHub et les lectures lorsque les sessions autorisées seront disponibles
 
 2026-12-15 | Codex | codex/qmaps-owner-reviews-backup-proof-20261213 → PR #450 | défauts reproduits puis corrigés, 20 tests locaux réussis | exiger le SHA API avant et après la QA marchande et vérifier les identifiants Coolify | confirmer les contrôles GitHub sur le brouillon avant toute utilisation manuelle
