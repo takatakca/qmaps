@@ -1,5 +1,3 @@
-2026-12-12 | ChatGPT | codex/qmaps-classic-approval-transaction → PR #412 | PR · 42 tests ciblés réussis (Bun) | conserver la pagination de #439 et la vérification de session pendant une décision Classic | vérifier la CI puis la transaction en base avant livraison Web
-
 2026-12-13 | Codex | codex/qmaps-receipt-and-journeys | écrasement reproduit puis bloqué sur PostgreSQL jetable | exiger une révision structurée exacte des commodités tout en acceptant les anciens clients | confirmer la CI puis le SHA et la lecture sur les deux domaines après livraison autorisée
 
 2026-12-13 | Codex | codex/qmaps-receipt-and-journeys | réactivation reproduite, 20 tests ciblés verts | retirer les interrupteurs sans effet des notifications par courriel Classic et ouvrir le soutien depuis les paramètres | confirmer la CI et le module Web servi
@@ -147,6 +145,10 @@
 2026-12-12 | Codex | codex/qmaps-qa-session-revocation | six révocations et faux 204 vérifiés sur PostgreSQL jetable | relire l’ancien cookie de chaque session connectée sur son domaine avant de certifier la révocation | vérifier la CI et reprendre les parcours connectés avec les comptes autorisés
 
 2026-12-12 | Codex | codex/qmaps-qa-session-revocation | changement de tarif reproduit et reçu signé hors réseau vert | projeter le forfait Stripe actuel et garder le forfait d’origine du reçu Checkout | vérifier la CI Edge exacte et la recette du fournisseur en préproduction Sandbox autorisée
+
+2026-12-15 | Codex | codex/qmaps-classic-approval-transaction → PR #412 | PR #412, conflit de journal résolu localement | regrouper les deux reçus Classic sans toucher au code ni à la migration | vérifier la CI et attendre la décision de livraison Classic
+
+2026-12-12 | ChatGPT | codex/qmaps-classic-approval-transaction → PR #412 | PR · 42 tests ciblés réussis (Bun) | conserver la pagination de #439 et la vérification de session pendant une décision Classic | vérifier la CI puis la transaction en base avant livraison Web
 
 2026-12-12 | Codex | codex/qmaps-classic-approval-transaction | PostgreSQL, PostgREST et 249 tests Web isolés verts | utiliser le reçu atomique pour l’ancienne file Classic, avec relecture GET ou reprise explicite | confirmer la CI du brouillon et la migration Classic autorisée avant publication du Web
 
