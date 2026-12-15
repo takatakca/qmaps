@@ -14,6 +14,8 @@ Un `404` sur cette route signale que la disponibilité attendue reste à confirm
 
 Pour une révision qui livre le reçu exact de revendication, le mode `claim-receipt` du workflow vérifie aussi `GET /places/{fiche}/claim/receipt` sur l’API directe et ses alias navigateur. Le refus doit être un `401` JSON QMAPS avec `Cache-Control: private, no-store`. Utiliser le SHA de la révision et un UUID de fiche publique existante. Le contrôle s’exécute sans session ni écriture. La relecture du contenu du reçu reste un contrôle connecté séparé.
 
+Pour une révision qui livre le reçu de retrait, le mode `claim-withdrawal` vérifie `GET /places/{fiche}/claim/withdrawals/{demande}` sur l’API directe et ses alias navigateur. Il exige le SHA exact de l’API et un UUID de fiche publique. Le contrôle utilise un UUID de demande fictif et attend un `401` JSON avec `Cache-Control: private, no-store`. La relecture du reçu par le demandeur se vérifie avec sa session autorisée.
+
 Après livraison de l’API de gestion, le mode `ownership-console` contrôle les refus anonymes des reçus de revendication et de transfert, de l’historique des décisions et des files paginées de transferts et de photos signalées. Il exige le SHA API complet et le refus `401` JSON privé sur l’API directe et les trois alias navigateur. Le vérificateur envoie un UUID fictif pour les reçus et le paramètre de compte de la file photo. Les lectures connectées se vérifient avec les sessions déjà autorisées.
 
 ```sh
@@ -22,7 +24,7 @@ node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --ownership-c
 
 ## Vérifier un rôle en production, en lecture seule
 
-Le workflow manuel `qmaps-production-readonly.yml` exécute les contrôles anonymes `public`, `claim-receipt`, `owner-editor`, `owner-reviews` et `ownership-console`. Pour les lectures connectées, exécuter `scripts/verify-authenticated-routing.mjs` avec Node 22 ou plus récent et le mode `--existing-sessions`. Le vérificateur réutilise les sessions déjà autorisées et envoie uniquement des requêtes GET.
+Le workflow manuel `qmaps-production-readonly.yml` exécute les contrôles anonymes `public`, `claim-receipt`, `claim-withdrawal`, `owner-editor`, `owner-reviews` et `ownership-console`. Pour les lectures connectées, exécuter `scripts/verify-authenticated-routing.mjs` avec Node 22 ou plus récent et le mode `--existing-sessions`. Le vérificateur réutilise les sessions déjà autorisées et envoie uniquement des requêtes GET.
 
 | Mode | Variables à fournir par le coffre | Preuve attendue |
 | --- | --- | --- |

@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-claim-withdrawal-release-proof | 59 tests ciblés verts, recette PostgreSQL 17 | vérifier le refus privé du reçu de retrait sur le SHA exact de l’API | confirmer la CI et les contrôles en ligne sur la livraison autorisée
+
 2026-12-15 | Codex | codex/qmaps-exact-approved-claim-receipt | deux cas reproduits, 268 tests ciblés verts | conserver le reçu exact approuvé malgré une lecture de statut indisponible ou vide, et vérifier séparément l’accès courant | confirmer la recette Chromium et les contrôles GitHub avant fusion
 
 2026-12-15 | Codex | codex/qmaps-superseded-claim-receipt | 146 tests ciblés et recette Chromium PostgreSQL réussis | garder la relecture du reçu d’un envoi incertain quand une autre attribution ferme le formulaire | vérifier la CI puis la livraison Web autorisée

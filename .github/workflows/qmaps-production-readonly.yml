@@ -19,6 +19,7 @@ on:
         options:
           - public
           - claim-receipt
+          - claim-withdrawal
           - owner-editor
           - owner-reviews
           - ownership-console
@@ -68,6 +69,8 @@ jobs:
             args+=(--owner-reviews "$PUBLIC_LISTING_ID")
           elif [[ "$QA_SCOPE" == ownership-console ]]; then
             args+=(--ownership-console)
+          elif [[ "$QA_SCOPE" == claim-withdrawal ]]; then
+            args+=(--claim-withdrawal-route "$PUBLIC_LISTING_ID")
           else
             args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages)
             if [[ "$QA_SCOPE" == public ]]; then

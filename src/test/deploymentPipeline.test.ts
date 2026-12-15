@@ -49,7 +49,7 @@ describe("QMAPS read-only production verification", () => {
   it("offers only anonymous scopes in the general workflow", () => {
     const options = publicWorkflow.match(/^ {8}options:\n((?: {10}- [\w-]+\n)+)/m)?.[1] ?? "";
     const scopes = Array.from(options.matchAll(/^ {10}- ([\w-]+)$/gm), match => match[1]);
-    expect(scopes).toEqual(["public", "claim-receipt", "owner-editor", "owner-reviews", "ownership-console"]);
+    expect(scopes).toEqual(["public", "claim-receipt", "claim-withdrawal", "owner-editor", "owner-reviews", "ownership-console"]);
     expect(publicWorkflow).not.toMatch(/secrets\b|QMAPS_QA_|verify-authenticated-routing\.mjs|verify-owner-reviews-existing-session\.mjs/);
     expect(publicWorkflow).toMatch(/^on:\n {2}workflow_dispatch:/m);
     expect(publicWorkflow).toContain("contents: read");
@@ -63,6 +63,7 @@ describe("QMAPS read-only production verification", () => {
     expect(publicWorkflow).toContain('args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages)');
     expect(publicWorkflow).toContain('args+=(--subscription-route "$PUBLIC_LISTING_ID")');
     expect(publicWorkflow).toContain('args+=(--claim-receipt-route "$PUBLIC_LISTING_ID")');
+    expect(publicWorkflow).toContain('args+=(--claim-withdrawal-route "$PUBLIC_LISTING_ID")');
     expect(publicWorkflow).toContain('args+=(--owner-editor-routes "$PUBLIC_LISTING_ID")');
     expect(publicWorkflow).toContain('args+=(--owner-reviews "$PUBLIC_LISTING_ID")');
     expect(publicWorkflow).toContain('if [[ "$QA_SCOPE" != ownership-console ]]; then');
