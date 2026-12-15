@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { topPlaces } from "@/lib/ownedDirectory";
-import { ownedApi, type QmapsPlace } from "@/lib/ownedApi";
+import { ownedApi, withOwnedRequestDeadline, type QmapsPlace } from "@/lib/ownedApi";
 import { normalizeCity, rankRecommendations } from "@/lib/recommendations";
 
 type Preference = { id: string; city: string | null; dismissed: boolean; category_ids: string[] };
@@ -11,7 +11,9 @@ export const directoryPreferenceKey = ["qmaps-directory-preferences"] as const;
 
 export async function readDirectoryPreferences(accountId: string, signal?: AbortSignal) {
   const params = new URLSearchParams({ account: accountId });
-  const data = await ownedApi<Preference[]>("me/directory-preferences?" + params, "GET", undefined, signal);
+  const data = await withOwnedRequestDeadline(signal, bounded => ownedApi<Preference[]>(
+    "me/directory-preferences?" + params, "GET", undefined, bounded,
+  ));
   if (!Array.isArray(data) || data.some(row => typeof row?.id !== "string"
       || typeof row.dismissed !== "boolean" || !(row.city === null || typeof row.city === "string")
       || !Array.isArray(row.category_ids) || row.category_ids.some(id => typeof id !== "string"))) {

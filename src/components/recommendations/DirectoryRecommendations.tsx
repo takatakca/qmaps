@@ -8,7 +8,7 @@ import { formatRecommendationReasons, type RecommendationReasonCode } from "@/li
 import { currentDirectoryAccount, directoryAccountKey, useDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { directoryPreferenceKey, readDirectoryPreferences } from "@/hooks/useRecommendedBusinesses";
 import { useToast } from "@/hooks/use-toast";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 interface RecommendationItem {
   business: BusinessCardSource;
@@ -34,7 +34,7 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
 
   const verifyAccount = async (expectedAccount: string) => {
     if (cache.getQueryData(directoryAccountKey) !== expectedAccount) return false;
-    const current = await currentDirectoryAccount();
+    const current = await withOwnedRequestDeadline(undefined, currentDirectoryAccount);
     if (cache.getQueryData(directoryAccountKey) !== expectedAccount) return false;
     if (current === expectedAccount) return true;
     cache.setQueryData(directoryAccountKey, current);
@@ -48,7 +48,9 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
       if (!await verifyAccount(accountId)) return;
       const key = [...directoryPreferenceKey, accountId] as const;
       try {
-        await ownedApi("me/directory-preferences/" + encodeURIComponent(id), "PUT", { action: "dismiss", accountId });
+        await withOwnedRequestDeadline(undefined, signal => ownedApi(
+          "me/directory-preferences/" + encodeURIComponent(id), "PUT", { action: "dismiss", accountId }, signal,
+        ));
       } catch (error) {
         // Do not replay a write. If the session changed, start the new account's reads instead.
         if (error instanceof QmapsRequestError && (error.status === 401 || error.status === 409)

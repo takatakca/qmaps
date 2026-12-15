@@ -337,6 +337,8 @@ function dismissalFixture() {
   let nextAccountOnWrite: string | undefined;
   let failAfterCommit = false;
   let pendingWrite: Promise<void> | undefined;
+  let heldRequest: "identity" | "PUT" | "GET" | undefined;
+  let receiptSignal: AbortSignal | null | undefined;
   const hiddenBy = new Map<string, Set<string>>();
   const calls: { path: string; method: string; account: string | null; body: unknown }[] = [];
   const request = vi.fn(async (raw: string, init: RequestInit) => {
@@ -344,7 +346,14 @@ function dismissalFixture() {
     const method = init.method ?? "GET";
     const body = init.body === undefined ? null : JSON.parse(String(init.body));
     calls.push({ path: url.pathname, method, account: url.searchParams.get("account"), body });
-    if (url.pathname === api + "/me") return Response.json({ id: account });
+    if (url.pathname === api + "/me") {
+      if (heldRequest === "identity") {
+        heldRequest = undefined;
+        receiptSignal = init.signal;
+        return await new Promise<Response>(() => {});
+      }
+      return Response.json({ id: account });
+    }
     if (url.pathname === api + "/me/bookmarks") return Response.json([]);
     if (url.pathname === api + "/directory") return Response.json({
       items: url.searchParams.get("account") === "qa-two" ? [recommendation, nextAccountRecommendation] : [recommendation],
@@ -352,6 +361,11 @@ function dismissalFixture() {
     });
     if (url.pathname === preferencePath && method === "GET") {
       if (url.searchParams.get("account") !== account) return Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (heldRequest === "GET" && hiddenBy.get(account)?.has(recommendation.id)) {
+        heldRequest = undefined;
+        receiptSignal = init.signal;
+        return await new Promise<Response>(() => {});
+      }
       return Response.json([...hiddenBy.get(account) ?? []].map(recordedDismissal));
     }
     if (url.pathname === dismissalPath && method === "PUT") {
@@ -361,6 +375,10 @@ function dismissalFixture() {
       await pendingWrite;
       const dismissed = hiddenBy.get(writer) ?? new Set<string>();
       hiddenBy.set(writer, dismissed.add(recommendation.id));
+      if (heldRequest === "PUT") {
+        receiptSignal = init.signal;
+        return await new Promise<Response>(() => {});
+      }
       return failAfterCommit ? busy() : new Response(null, { status: 204 });
     }
     throw new Error("Requête de retrait inattendue");
@@ -372,6 +390,8 @@ function dismissalFixture() {
     changeAccount: () => { account = "qa-two"; },
     switchWhenWriting: () => { nextAccountOnWrite = "qa-two"; },
     loseReceipt: () => { failAfterCommit = true; },
+    holdRequest: (stage: "identity" | "PUT" | "GET") => { heldRequest = stage; },
+    receiptAborted: () => receiptSignal?.aborted,
     pauseReceipt: () => {
       let finish!: () => void;
       pendingWrite = new Promise(resolve => { finish = resolve; });
@@ -387,7 +407,54 @@ const withdrawalControls = () => [...host.querySelectorAll("button")].filter(but
 const appearances = () => [...host.querySelectorAll("p")].filter(node => node.textContent === recommendation.name);
 const clickWithdrawal = (control: HTMLButtonElement) => act(async () => { control.click(); });
 
+async function startWithdrawalAndAdvanceDeadline() {
+  vi.useFakeTimers();
+  try {
+    await clickWithdrawal(withdrawalControls()[0]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_050); });
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe("native directory recommendation withdrawal receipts", () => {
+  it("releases the controls when identity cannot be confirmed and sends no withdrawal", async () => {
+    const fixture = dismissalFixture();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    fixture.holdRequest("identity");
+    await startWithdrawalAndAdvanceDeadline();
+
+    await until(() => expect(withdrawalControls()[0]).toBeEnabled());
+    expect(fixture.receiptAborted()).toBe(true);
+    expect(fixture.writes()).toHaveLength(0);
+    expect(appearances()).toHaveLength(2);
+  });
+
+  it.each(["PUT", "GET"] as const)("recovers a held %s receipt with one withdrawal in the same account", async method => {
+    const fixture = dismissalFixture();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    fixture.holdRequest(method);
+    const before = fixture.calls.length;
+    await startWithdrawalAndAdvanceDeadline();
+    if (method === "GET") {
+      await until(() => expect(retryButton()).toBeEnabled());
+      expect(host).not.toHaveTextContent(recommendation.name);
+      await act(async () => retryButton()!.click());
+    }
+
+    await until(() => expect(appearances()).toHaveLength(0));
+    expect(retryButton()).toBeUndefined();
+    expect(fixture.receiptAborted()).toBe(true);
+    expect(fixture.writes().map(call => call.body)).toEqual([{ action: "dismiss", accountId: "qa-one" }]);
+    expect(fixture.calls.slice(before).filter(call => call.path === preferencePath)).toEqual(
+      Array.from({ length: method === "GET" ? 2 : 1 }, () => ({
+        path: preferencePath, method: "GET", account: "qa-one", body: null,
+      })),
+    );
+  });
+
   it("rechecks a stale withdrawer before writing and waits for a deliberate click in the new account", async () => {
     const fixture = dismissalFixture();
     await mount();
