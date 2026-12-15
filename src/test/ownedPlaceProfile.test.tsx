@@ -3,14 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { QmapsRequestError } from "@/lib/ownedApi";
 
-vi.mock("@/lib/ownedApi", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/ownedApi")>(),
-  ownedApi: vi.fn(),
-}));
-
-const api = vi.mocked(ownedApi);
+const api = vi.fn<(path: string, method: string, body: unknown, signal?: AbortSignal) => Promise<unknown>>();
 const place = "a1000000-0000-4000-8000-000000000001";
 const viewer = "b1000000-0000-4000-8000-000000000002";
 const endpoint = `places/${place}/profile?account=${viewer}`;
@@ -29,6 +24,17 @@ async function mount(onSave?: Parameters<typeof OwnedPlaceProfile>[0]["onSave"],
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
+    const path = url.replace(/^\/api\/v1\/browser\//, "");
+    const body = typeof request.body === "string" ? JSON.parse(request.body) : undefined;
+    try {
+      const reply = await api(path, request.method ?? "GET", body, request.signal ?? undefined);
+      return reply === undefined ? new Response(null, { status: 204 }) : Response.json(reply);
+    } catch (error) {
+      if (error instanceof QmapsRequestError) return Response.json({ error: error.message }, { status: error.status });
+      throw error;
+    }
+  });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -40,6 +46,7 @@ afterEach(() => {
   client.clear();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   api.mockReset();
 });
 
@@ -60,6 +67,52 @@ async function profileButton(label: string) {
 }
 
 describe("édition dans Mon commerce", () => {
+  it("reprend la lecture initiale suspendue sur le même compte et la même fiche", async () => {
+    vi.useFakeTimers();
+    const profile = { id: place, name: "Marché", description: null };
+    api.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce(profile);
+    await mount(undefined, false);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Impossible de charger le formulaire de modification.");
+    expect(api.mock.calls[0][3]?.aborted).toBe(true);
+    await profileButton("Réessayer");
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(profile.name));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([[endpoint, "GET"], [endpoint, "GET"]]);
+  });
+
+  it("propose de relire le reçu après un PUT puis un GET suspendus et ignore le reçu tardif", async () => {
+    vi.useFakeTimers();
+    const initial = { id: place, name: "Marché", description: null };
+    const saved = { ...initial, description: "Description enregistrée." };
+    let respond: ((value: unknown) => void) | undefined;
+    api.mockResolvedValueOnce(initial)
+      .mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }))
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce(saved);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, saved.description));
+    await submitProfile();
+
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(api.mock.calls[1][3]?.aborted).toBe(true);
+    expect(host).toHaveTextContent("Vérification de l’enregistrement…");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(api.mock.calls[2][3]?.aborted).toBe(true);
+    expect(host).toHaveTextContent("Impossible de revérifier la fiche. Votre brouillon est conservé.");
+    expect(host.querySelector("#owned-profile-description")).toHaveValue(saved.description);
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+
+    await profileButton("Réessayer");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Fiche enregistrée."));
+    await act(async () => respond?.(saved));
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"],
+    ]);
+  });
+
   it("allows the PostgreSQL character limits without submitting over-limit Unicode edits", async () => {
     const initial = { id: place, name: "Marché", description: null };
     const saved = { id: place, name: "🍎".repeat(512), description: "🍎".repeat(2000) };
@@ -81,7 +134,7 @@ describe("édition dans Mon commerce", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Fiche enregistrée."));
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
       name: saved.name, description: saved.description, expected: { name: initial.name, description: null },
-    });
+    }, expect.any(AbortSignal));
   });
 
   it.each(["  Description héritée\n ", "é".repeat(2001)])("garde la description héritée en renommant la fiche (%#)", async description => {
@@ -95,7 +148,7 @@ describe("édition dans Mon commerce", () => {
 
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
       name: saved.name, description, expected: { name: initial.name, description },
-    });
+    }, expect.any(AbortSignal));
     expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
     expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
   });
@@ -112,7 +165,7 @@ describe("édition dans Mon commerce", () => {
 
       expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
         description: saved.description, expected: { name, description: null },
-      });
+      }, expect.any(AbortSignal));
       expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
       expect(host.querySelector("#owned-profile-name")).toHaveValue(name);
       expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
@@ -145,7 +198,7 @@ describe("édition dans Mon commerce", () => {
 
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
       name: changed.name, description: "", expected: { name: initial.name, description: null },
-    });
+    }, expect.any(AbortSignal));
     expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
     expect(onSave).not.toHaveBeenCalled();
     expect(host).not.toHaveTextContent("Fiche enregistrée.");
@@ -167,7 +220,7 @@ describe("édition dans Mon commerce", () => {
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
       name: saved.name, description: saved.description,
       expected: { name: initial.name, description: initial.description },
-    });
+    }, expect.any(AbortSignal));
     expect(onSave).toHaveBeenCalledWith(saved);
   });
 
@@ -234,7 +287,7 @@ describe("édition dans Mon commerce", () => {
       expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
         name: saved.name, description: "",
         expected: { name: initial.name, description: initial.description },
-      });
+      }, expect.any(AbortSignal));
       expect(api).toHaveBeenNthCalledWith(3, endpoint, "GET", undefined, expect.any(AbortSignal));
       await submitProfile();
       expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
@@ -426,7 +479,7 @@ describe("édition dans Mon commerce", () => {
     expect(api).toHaveBeenNthCalledWith(3, endpoint, "PUT", {
       name: current.name, description: saved.description,
       expected: { name: current.name, description: current.description },
-    });
+    }, expect.any(AbortSignal));
     expect(host).toHaveTextContent("Fiche enregistrée.");
     expect(client.getQueryData(["qmaps-owned-place-profile", viewer, place])).toEqual(saved);
   });
