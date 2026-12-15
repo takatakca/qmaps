@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-listing-moderation-receipt-navigation | défaut reproduit puis corrigé en Chromium et PostgreSQL 17.12 jetable, 217 tests Web verts | conserver le reçu exact du signalement pendant la navigation du même administrateur | confirmer la CI et vérifier la publication Web et API séparément
+
 2026-12-15 | Codex | codex/qmaps-photo-moderation-release-check | absence de contrôle reproduite sur les quatre accès API | vérifier sans session la route paginée des photos signalées pendant le contrôle du SHA de gestion | exécuter après la livraison autorisée de l’API
 
 2026-12-15 | Codex | codex/qmaps-photo-moderation-pagination | plafond reproduit puis corrigé sur PostgreSQL 17.12 jetable, 62 tests Web ciblés et compilation verts | parcourir les photos signalées depuis la console, avec reprise de la lecture et projection historique conservée | confirmer la CI et vérifier les deux domaines après livraison autorisée
