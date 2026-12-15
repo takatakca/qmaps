@@ -25,6 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           node <<'NODE'
+          import { appendFileSync } from "node:fs";
           const targets = [
             { name: "api.qmaps.ca", base: "https://api.qmaps.ca/v1", release: "https://api.qmaps.ca/v1/release", health: "https://api.qmaps.ca/v1/health" },
             { name: "qmaps.ca proxy", base: "https://qmaps.ca/api/v1/browser", release: "https://qmaps.ca/api/v1/release", health: "https://qmaps.ca/api/v1/health" },
@@ -111,7 +112,7 @@ jobs:
             "Overall: " + (failed.length ? "NO-GO (" + failed.length + "/" + results.length + " probes failed)" : "PASS"),
           ];
           const summary = lines.join("\n") + "\n";
-          require("node:fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
           for (const row of results) console.log((row.ok ? "PASS " : "FAIL ") + row.label + " HTTP=" + (row.status || "network") + " — " + row.note);
           if (failed.length) process.exitCode = 1;
           NODE
