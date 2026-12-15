@@ -216,5 +216,160 @@ end;
 $$;
 reset role;
 
+-- Preserve a legacy cancellation until the exact Stripe subscription reports
+-- its reversible pause. The owner read changes without changing billing context.
+insert into public.businesses(name,city,address,owner_user_id,is_active)
+  values ('Recette pause facturation','Laval','Adresse de recette',:'owner_id',false)
+  returning id as paused_place_id \gset
+insert into public.merchant_subscriptions(business_id,user_id,plan,status,provider,provider_customer_id,provider_subscription_id)
+  values (:'paused_place_id',:'owner_id','pro','canceled','stripe','cus_node_pause','sub_node_pause');
+select set_config('qmaps.node_billing_paused_place',:'paused_place_id',true);
+
+set local role authenticated;
+select set_config('qmaps.user_id',:'owner_id',true);
+do $$
+declare place uuid := current_setting('qmaps.node_billing_paused_place')::uuid;
+begin
+  if (select status from public.qmaps_read_owned_place_subscription(place)) is distinct from 'canceled' then
+    raise exception 'An unmarked historical cancellation must remain readable as canceled';
+  end if;
+end;
+$$;
+reset role;
+
+set local role qmaps_gateway;
+do $$
+declare
+  actor uuid := current_setting('qmaps.node_billing_owner')::uuid;
+  place uuid := current_setting('qmaps.node_billing_paused_place')::uuid;
+  paused jsonb := '{"plan":"pro","status":"canceled","raw_stripe_status":"paused","provider_customer_id":"cus_node_pause","provider_subscription_id":"sub_node_pause"}';
+begin
+  if qmaps_private.billing_apply_stripe_event('evt_node_pause','customer.subscription.paused',place,actor,'{}',paused,false) is distinct from true then
+    raise exception 'A verified pause must retain its receipt';
+  end if;
+  if qmaps_private.billing_read_subscription(actor,place) is distinct from jsonb_build_object(
+      'user_id',actor,'provider','stripe','provider_customer_id','cus_node_pause','provider_subscription_id','sub_node_pause') then
+    raise exception 'A verified pause must retain its exact private Checkout context';
+  end if;
+end;
+$$;
+reset role;
+
+set local role authenticated;
+do $$
+declare place uuid := current_setting('qmaps.node_billing_paused_place')::uuid;
+begin
+  if (select status from public.qmaps_read_owned_place_subscription(place)) is distinct from 'paused' then
+    raise exception 'The owner projection confuses a verified Stripe pause with cancellation';
+  end if;
+  perform set_config('qmaps.user_id',current_setting('qmaps.node_billing_other'),true);
+  if exists (select 1 from public.qmaps_read_owned_place_subscription(place)) then
+    raise exception 'A verified pause is visible to a different owner';
+  end if;
+end;
+$$;
+reset role;
+
+set local role qmaps_gateway;
+do $$
+declare
+  actor uuid := current_setting('qmaps.node_billing_owner')::uuid;
+  place uuid := current_setting('qmaps.node_billing_paused_place')::uuid;
+  legacy jsonb := '{"plan":"pro","status":"canceled","provider_customer_id":"cus_node_pause","provider_subscription_id":"sub_node_pause"}';
+begin
+  if qmaps_private.billing_apply_stripe_event('evt_node_pause_legacy_canceled','customer.subscription.updated',
+    place,actor,'{}',legacy,false) is distinct from true then
+    raise exception 'An ambiguous legacy update must retain its receipt';
+  end if;
+end;
+$$;
+reset role;
+
+set local role authenticated;
+select set_config('qmaps.user_id',:'owner_id',true);
+do $$
+declare place uuid := current_setting('qmaps.node_billing_paused_place')::uuid;
+begin
+  if (select status from public.qmaps_read_owned_place_subscription(place)) is distinct from 'paused' then
+    raise exception 'An ambiguous legacy cancellation cleared a verified pause on the same Stripe subscription';
+  end if;
+end;
+$$;
+reset role;
+
+set local role qmaps_gateway;
+do $$
+declare
+  actor uuid := current_setting('qmaps.node_billing_owner')::uuid;
+  place uuid := current_setting('qmaps.node_billing_paused_place')::uuid;
+  resumed jsonb := '{"plan":"pro","status":"active","provider_customer_id":"cus_node_pause","provider_subscription_id":"sub_node_pause"}';
+begin
+  if qmaps_private.billing_apply_stripe_event('evt_node_pause_resume','customer.subscription.resumed',place,actor,'{}',resumed,false) is distinct from true then
+    raise exception 'An existing delivery without raw status must still resume the subscription';
+  end if;
+  if qmaps_private.billing_apply_stripe_event('evt_node_pause_other','customer.subscription.paused',place,actor,'{}',
+    resumed || '{"status":"canceled","raw_stripe_status":"paused","provider_subscription_id":"sub_node_old_pause"}',false) is distinct from true then
+    raise exception 'A different subscription pause should still receive its receipt';
+  end if;
+end;
+$$;
+reset role;
+
+set local role authenticated;
+select set_config('qmaps.user_id',:'owner_id',true);
+do $$
+declare place uuid := current_setting('qmaps.node_billing_paused_place')::uuid;
+begin
+  if (select status from public.qmaps_read_owned_place_subscription(place)) is distinct from 'active' then
+    raise exception 'Resuming or receiving a pause for a different Stripe subscription must leave the owner status active';
+  end if;
+  if has_column_privilege('authenticated','public.merchant_subscriptions','stripe_paused','SELECT')
+    or has_column_privilege('anon','public.merchant_subscriptions','stripe_paused','SELECT') then
+    raise exception 'A client role can read the verified pause marker directly';
+  end if;
+end;
+$$;
+reset role;
+
+do $$
+begin
+  if not exists (select 1 from public.merchant_subscriptions
+    where business_id=current_setting('qmaps.node_billing_paused_place')::uuid
+      and provider_subscription_id='sub_node_pause' and status='active' and not stripe_paused) then
+    raise exception 'An affirmative resume left the pause marker on the current subscription';
+  end if;
+end;
+$$;
+
+set local role qmaps_gateway;
+do $$
+declare
+  actor uuid := current_setting('qmaps.node_billing_owner')::uuid;
+  place uuid := current_setting('qmaps.node_billing_paused_place')::uuid;
+  paused jsonb := '{"plan":"pro","status":"canceled","raw_stripe_status":"paused","provider_customer_id":"cus_node_pause","provider_subscription_id":"sub_node_pause"}';
+begin
+  if qmaps_private.billing_apply_stripe_event('evt_node_pause_again','customer.subscription.paused',
+    place,actor,'{}',paused,false) is distinct from true then
+    raise exception 'A new verified pause after resumption must retain its receipt';
+  end if;
+  if qmaps_private.billing_apply_stripe_event('evt_node_pause_verified_cancel','customer.subscription.deleted',
+    place,actor,'{}',paused || '{"raw_stripe_status":"canceled"}',false) is distinct from true then
+    raise exception 'An affirmative cancellation of the paused subscription must retain its receipt';
+  end if;
+end;
+$$;
+reset role;
+
+do $$
+begin
+  if not exists (select 1 from public.merchant_subscriptions
+    where business_id=current_setting('qmaps.node_billing_paused_place')::uuid
+      and provider_subscription_id='sub_node_pause' and status='canceled' and stripe_terminal_status='canceled' and not stripe_paused) then
+    raise exception 'A cancellation with verified Stripe status must clear the pause and retain the terminal marker';
+  end if;
+end;
+$$;
+
 \echo QMAPS Node billing: narrow gateway grants, owned context, immutable Checkout, atomic receipts and Sandbox isolation verified
+\echo QMAPS owner billing: verified pause, ambiguous replay, resume and confirmed cancellation verified
 rollback;

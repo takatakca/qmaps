@@ -102,7 +102,9 @@ export default function OwnedSubscriptionStatus({ place, viewer, children }: {
       subscription === null ? <p>Aucun abonnement enregistré pour cette fiche.</p> :
       <dl className="grid gap-2 text-sm sm:grid-cols-2">
         <div><dt className="font-medium">Forfait</dt><dd>{subscription.plan}</dd></div>
-        <div><dt className="font-medium">Statut enregistré</dt><dd>{subscription.status}</dd></div>
+        <div><dt className="font-medium">Statut enregistré</dt>
+          <dd>{subscription.status === "paused" ? "En pause dans Stripe" : subscription.status}</dd>
+        </div>
         {subscription.currentPeriodStart && <div>
           <dt className="font-medium">Début de période</dt>
           <dd>{periodDate(subscription.currentPeriodStart)}</dd>
