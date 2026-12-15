@@ -144,6 +144,14 @@ async function verifyPrivateListingRoute(placeId, suffix, request) {
 const ownerEditorSections = ["profile", "contact", "address", "categories", "hours", "special-hours", "history", "amenities", "attributes"];
 
 // This proves routing and the anonymous refusal, not a successful owner read or write.
+export async function verifyOwnerReviewsRouting(placeId, request = fetch) {
+  requireListingId(placeId);
+  return Promise.all(privateApiBases.map(async base => {
+    const url = base + "/places/" + placeId + "/owner-reviews";
+    return { url, error: await verifyGuestRefusal(url, request, true) };
+  }));
+}
+
 async function verifyOwnerEditorRoutes(placeId, request) {
   return Promise.all(privateApiBases.flatMap(base => ownerEditorSections.map(async section => ({
     url: `${base}/places/[fiche-publique]/${section}`,
@@ -351,11 +359,11 @@ export async function runCli(args, request = fetch) {
     else if (args[i] === "--claim-routes" && claimPlace === undefined) claimPlace = args[++i] ?? "";
     else if (args[i] === "--claim-receipt-route" && claimReceiptPlace === undefined) claimReceiptPlace = args[++i] ?? "";
     else if (args[i] === "--subscription-route" && subscriptionPlace === undefined) subscriptionPlace = args[++i] ?? "";
-    else if (args[i] === "--owner-reviews-route" && ownerReviewsPlace === undefined) ownerReviewsPlace = args[++i] ?? "";
     else if (args[i] === "--owner-editor-routes" && ownerEditorPlace === undefined) ownerEditorPlace = args[++i] ?? "";
+    else if (args[i] === "--owner-reviews" && ownerReviewsPlace === undefined) ownerReviewsPlace = args[++i] ?? "";
     else if (args[i] === "--media-place" && mediaPlace === undefined) mediaPlace = args[++i] ?? "";
     else if (args[i] === "--media-photo" && mediaPhoto === undefined) mediaPhoto = args[++i] ?? "";
-    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--claim-receipt-route UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--owner-reviews-route UUID] [--media-place UUID --media-photo UUID]");
+    else throw new TypeError("Usage: node scripts/verify-live-routing.mjs [--directory-pages] [--api-sha SHA] [--web-sha SHA] [--claim-routes UUID] [--claim-receipt-route UUID] [--subscription-route UUID] [--owner-editor-routes UUID] [--owner-reviews UUID] [--media-place UUID --media-photo UUID]");
   }
   // Reject malformed operator input before sending any requests.
   if (sha !== undefined && !fullGitSha.test(sha))
@@ -371,13 +379,13 @@ export async function runCli(args, request = fetch) {
     if (sha === undefined) throw new TypeError("La vérification de la route d’abonnement exige --api-sha.");
     requireListingId(subscriptionPlace);
   }
-  if (ownerReviewsPlace !== undefined) {
-    if (sha === undefined) throw new TypeError("La vérification de la route des avis marchands exige --api-sha.");
-    requireListingId(ownerReviewsPlace);
-  }
   if (ownerEditorPlace !== undefined) {
     if (sha === undefined) throw new TypeError("La vérification des routes de gestion exige --api-sha.");
     requireListingId(ownerEditorPlace);
+  }
+  if (ownerReviewsPlace !== undefined) {
+    if (sha === undefined) throw new TypeError("La vérification des avis propriétaires exige --api-sha.");
+    requireListingId(ownerReviewsPlace);
   }
   const media = mediaPlace !== undefined || mediaPhoto !== undefined;
   if (media) {
@@ -387,7 +395,7 @@ export async function runCli(args, request = fetch) {
   // A Web publication is useful evidence even when the independent API has a
   // different release. With no API option, probe the Web only.
   if (webSha !== undefined && !pages && sha === undefined && claimPlace === undefined &&
-      subscriptionPlace === undefined && ownerEditorPlace === undefined && !media) return verifyWebRelease(webSha, request);
+      subscriptionPlace === undefined && ownerEditorPlace === undefined && ownerReviewsPlace === undefined && !media) return verifyWebRelease(webSha, request);
   const readRelease = async phase => (await verifyApiRelease(sha, request))
     .map(result => ({ ...result, phase }));
   // A manifest fetched alongside the route probes can still show the previous
@@ -403,8 +411,8 @@ export async function runCli(args, request = fetch) {
     claimPlace === undefined ? [] : verifyClaimRouting(claimPlace, request),
     claimReceiptPlace === undefined ? [] : verifyPrivateListingRoute(claimReceiptPlace, "claim/receipt", request),
     subscriptionPlace === undefined ? [] : verifyPrivateListingRoute(subscriptionPlace, "billing/subscription", request),
-    ownerReviewsPlace === undefined ? [] : verifyPrivateListingRoute(ownerReviewsPlace, "owner-reviews", request),
     ownerEditorPlace === undefined ? [] : verifyOwnerEditorRoutes(ownerEditorPlace, request),
+    ownerReviewsPlace === undefined ? [] : verifyOwnerReviewsRouting(ownerReviewsPlace, request),
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
     webSha === undefined ? [] : verifyWebRelease(webSha, request),
   ])).flat();

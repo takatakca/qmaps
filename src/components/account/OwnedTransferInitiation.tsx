@@ -13,13 +13,13 @@ const fields = {
 } as const;
 type Parties = Record<keyof typeof fields, string>;
 type Review = Parties & { reason: string | null };
-type Attempt = Review & { requestId: string };
+export type TransferInitiationAttempt = Review & { requestId: string };
 const names = Object.keys(fields) as (keyof Parties)[];
 const empty = { placeId: "", currentOwnerId: "", requestedOwnerId: "", reason: "" };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const isId = (value: unknown): value is string => typeof value === "string" && value.length === 36 && uuid.test(value);
 
-function confirmReceipt(value: unknown, attempt: Attempt) {
+function confirmReceipt(value: unknown, attempt: TransferInitiationAttempt) {
   return !!value && typeof value === "object" && "id" in value && isId(value.id) &&
     "requestId" in value && value.requestId === attempt.requestId &&
     "placeId" in value && value.placeId === attempt.placeId &&
@@ -45,8 +45,10 @@ async function request(path: string, signal: AbortSignal, method: "GET" | "POST"
   }
 }
 
-export default function OwnedTransferInitiation({ userId, visible, disabled, onRefused, onCreated }: {
+export default function OwnedTransferInitiation({ userId, visible, disabled, attempt, setAttempt, onRefused, onCreated }: {
   userId: string; visible: boolean; disabled: boolean;
+  attempt: TransferInitiationAttempt | null;
+  setAttempt: (attempt: TransferInitiationAttempt | null) => void;
   onRefused: (failure: QmapsRequestError) => void; onCreated: () => void;
 }) {
   const scope = "?" + new URLSearchParams({ account: userId });
@@ -54,7 +56,6 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, onR
   const [draft, setDraft] = useState(empty);
   const [review, setReview] = useState<Review | null>(null);
   const [confirmed, setConfirmed] = useState(false);
-  const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ success: boolean; text: string } | null>(null);
   const running = useRef<AbortController | null>(null);
@@ -80,7 +81,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, onR
     });
   }
 
-  function finish(value: unknown, expected: Attempt, signal: AbortSignal) {
+  function finish(value: unknown, expected: TransferInitiationAttempt, signal: AbortSignal) {
     if (signal.aborted || !confirmReceipt(value, expected)) return false;
     setAttempt(null);
     setReview(null);
@@ -92,7 +93,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, onR
     return true;
   }
 
-  async function verify(expected: Attempt, signal: AbortSignal) {
+  async function verify(expected: TransferInitiationAttempt, signal: AbortSignal) {
     try {
       finish(await request(`${route}/requests/${expected.requestId}${scope}`, signal, "GET"), expected, signal);
     } catch (failure) {

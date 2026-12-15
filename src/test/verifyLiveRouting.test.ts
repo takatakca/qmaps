@@ -154,7 +154,7 @@ describe("QMAPS live routing smoke", () => {
 
   describe.each([
     ["--subscription-route", "billing/subscription"],
-    ["--owner-reviews-route", "owner-reviews"],
+    ["--owner-reviews", "owner-reviews"],
   ])("%s on the direct API and browser aliases", (flag, suffix) => {
     const place = "b1230000-0000-4000-a000-000000000001";
     const sha = "1234567890abcdef1234567890abcdef12345678";

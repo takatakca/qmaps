@@ -20,7 +20,8 @@ const isRefused = (error: unknown): error is QmapsRequestError => error instance
     (error.status === 409 && error.message === "Session modifiée"));
 const record = (value: unknown) => value && typeof value === "object" && !Array.isArray(value)
   ? value as Record<string, unknown> : null;
-const sameFields = (a: Fields, b: Fields) => a.title === b.title && a.body === b.body && a.linkUrl === b.linkUrl && a.published === b.published;
+const sameContent = (a: Fields, b: Fields) => a.title === b.title && a.body === b.body && a.linkUrl === b.linkUrl;
+const sameFields = (a: Fields, b: Fields) => sameContent(a, b) && a.published === b.published;
 const sameRevision = (a: StorefrontAction | null, b: StorefrontAction | null) =>
   a && b ? a.id === b.id && sameFields(a, b) : a === b;
 const exactResult = (actual: StorefrontAction | null, attempt: Attempt): actual is StorefrontAction =>
@@ -201,16 +202,18 @@ export default function OwnedStorefrontAction({ viewer, place, disabled }: { vie
   const body = value.body.trim();
   const valid = title.length > 0 && title.length <= 100 && !/\p{Cc}/u.test(title) && body.length <= 2000 &&
     !/\p{Cc}/u.test(body.replace(/[\r\n\t]/g, "")) && href !== null && href.length <= 2048;
-  const normalized = href ? { title, body, linkUrl: href, published: value.published } : null;
+  const hideOnly = baseline?.published === true && value.published === false && sameContent(value, baseline);
+  const next = hideOnly ? { title: value.title, body: value.body, linkUrl: value.linkUrl, published: false }
+    : valid && href ? { title, body, linkUrl: href, published: value.published } : null;
   const locked = busy || disabled || !!waiting || changed;
-  const canReview = baseline !== undefined && !!draft && valid && !!normalized && !locked &&
-    (!baseline || !sameFields(normalized, baseline));
+  const canReview = baseline !== undefined && !!draft && !!next && !locked &&
+    (!baseline || !sameFields(next, baseline));
 
   function prepare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canReview || !normalized || baseline === undefined) return;
+    if (!canReview || !next || baseline === undefined) return;
     setNotice(null);
-    setReview({ expected: baseline, fields: normalized });
+    setReview({ expected: baseline, fields: next });
   }
 
   return <section aria-label="Bouton d’action" className="space-y-3 rounded border p-3">
@@ -230,7 +233,7 @@ export default function OwnedStorefrontAction({ viewer, place, disabled }: { vie
         </div>
       </div> : <>
         {!changed && <p className="text-sm">{baseline ? publicationState(baseline.published) : "Aucun bouton d’action pour le moment."}</p>}
-        <form onSubmit={prepare} className="space-y-2">
+        <form onSubmit={prepare} noValidate={hideOnly} className="space-y-2">
           <label className="block text-sm">Texte du bouton
             <Input name="storefront-title" value={value.title} maxLength={100} disabled={locked} required
               onChange={event => { setDraft({ ...value, title: event.target.value }); setNotice(null); }} />
@@ -243,7 +246,7 @@ export default function OwnedStorefrontAction({ viewer, place, disabled }: { vie
             <Input name="storefront-url" type="url" value={value.linkUrl} maxLength={2048} disabled={locked} required
               onChange={event => { setDraft({ ...value, linkUrl: event.target.value }); setNotice(null); }} />
           </label>
-          {draft?.linkUrl && !href && <p role="alert">Entrez une adresse HTTPS sans identifiant ni mot de passe.</p>}
+          {draft?.linkUrl && !href && !hideOnly && <p role="alert">Entrez une adresse HTTPS sans identifiant ni mot de passe.</p>}
           <label className="flex items-start gap-2">
             <input type="checkbox" checked={value.published} disabled={locked}
               onChange={event => { setDraft({ ...value, published: event.target.checked }); setNotice(null); }} />

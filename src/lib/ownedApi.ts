@@ -19,6 +19,7 @@ export type QmapsUser = {
   business_mail_available?: boolean;
   project_requests_available?: boolean;
   own_waitlist_cancellation_available?: boolean;
+  own_waitlist_current_available?: boolean;
   publisher_block_management_available?: boolean;
 };
 export type QmapsPlace = {
