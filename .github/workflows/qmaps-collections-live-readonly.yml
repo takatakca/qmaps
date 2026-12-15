@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 6
     steps:
       - name: Probe public API manifests and collections routes (GET only)
+        id: api
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
@@ -116,3 +118,21 @@ jobs:
           for (const row of results) console.log((row.ok ? "PASS " : "FAIL ") + row.label + " HTTP=" + (row.status || "network") + " — " + row.note);
           if (failed.length) process.exitCode = 1;
           NODE
+
+      - name: Verify currently served Web SHA and assets (GET only)
+        id: web
+        if: always()
+        continue-on-error: true
+        env:
+          EXPECTED_WEB_SHA: 81c40de5d8fba94d473da1023dae3329a93d195d
+        run: node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA"
+
+      - name: Enforce API and Web diagnostic outcomes
+        if: always()
+        env:
+          API_OUTCOME: ${{ steps.api.outcome }}
+          WEB_OUTCOME: ${{ steps.web.outcome }}
+        run: |
+          set -euo pipefail
+          printf 'API diagnostic outcome: %s\\nWeb diagnostic outcome: %s\\n' "$API_OUTCOME" "$WEB_OUTCOME"
+          [[ "$API_OUTCOME" == "success" && "$WEB_OUTCOME" == "success" ]] || exit 1
