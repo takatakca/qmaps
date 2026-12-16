@@ -22,6 +22,20 @@ Après livraison de l’API de gestion, le mode `ownership-console` contrôle le
 node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --ownership-console
 ```
 
+## Avis marchands après livraison de l’API
+
+Avec une fiche publique existante, vérifier la même version d’API avant et après les lectures sur les trois domaines et l’API directe.
+
+```sh
+node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --owner-reviews "$PUBLIC_LISTING_ID"
+```
+
+Le contrôle anonyme de `GET /places/{fiche}/owner-reviews` attend un refus JSON `401` avec `private, no-store`. Un `404` échoue. Ce contrôle n’ouvre aucune session. Il ne prouve ni le droit de réponse ni la présence des anciens avis.
+
+Pour vérifier la lecture sans publier, ouvrir `/merchant?tab=reviews` dans une session de recette marchande déjà autorisée. Vérifier la redirection vers `/merchant/reviews`, sélectionner le commerce prévu et comparer les avis au jeu de référence. Si la capacité de pagination manque, la liste publique reste limitée à 100 avis en lecture seule. Avec la capacité confirmée, vérifier les boutons de réponse et, sur une fiche ayant plus de 100 avis visibles, passer au 101e et revenir à la première page. Ne soumettre aucune réponse. Consigner séparément la portée du contrôle et les versions du Web et de l’API, sans données de compte.
+
+La recette Chromium utilise des données synthétiques. La suite PostgreSQL isolée vérifie la réponse au 101e avis et son masquage entre deux lectures. Une réponse tardive doit être refusée, le 102e avis doit rester accessible et la réponse précédente doit être intacte après rétablissement.
+
 ## Vérifier un rôle en production, en lecture seule
 
 Le workflow manuel `qmaps-production-readonly.yml` exécute les contrôles anonymes `public`, `claim-receipt`, `claim-withdrawal`, `owner-editor`, `owner-reviews` et `ownership-console`. Pour les lectures connectées, exécuter `scripts/verify-authenticated-routing.mjs` avec Node 22 ou plus récent et le mode `--existing-sessions`. Le vérificateur réutilise les sessions déjà autorisées et envoie uniquement des requêtes GET.

@@ -35,7 +35,7 @@ async function mount() {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root?.render(<MemoryRouter><Index /></MemoryRouter>));
+  await act(async () => root?.render(<MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }}><Index /></MemoryRouter>));
 }
 
 function cards(title: string) {

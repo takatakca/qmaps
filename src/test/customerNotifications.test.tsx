@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Notifications from "@/pages/Notifications";
@@ -36,6 +36,7 @@ let cache: QueryClient;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  notifyManager.setNotifyFunction(callback => { act(callback); });
   fake.user = { id: "owner-a" };
   fake.authLoading = false;
   failRead = false;
@@ -72,6 +73,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   cache.clear();
+  notifyManager.setNotifyFunction(callback => callback());
   vi.unstubAllGlobals();
 });
 

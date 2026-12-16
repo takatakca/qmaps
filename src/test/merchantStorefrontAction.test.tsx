@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StorefrontActionCard from "@/components/merchant/StorefrontActionCard";
@@ -41,6 +41,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  notifyManager.setNotifyFunction(callback => { act(callback); });
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   actions = [{ ...savedAction }];
   businesses = [shop, secondShop];
@@ -70,6 +71,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   cache.clear();
+  notifyManager.setNotifyFunction(callback => { callback(); });
   host.remove();
   sessionStorage.clear();
   vi.unstubAllGlobals();

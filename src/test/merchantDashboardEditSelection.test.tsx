@@ -78,9 +78,10 @@ const formValues = () => [...host.querySelectorAll<HTMLInputElement | HTMLTextAr
 const save = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === "Sauvegarder");
 
 async function open() {
-  await act(async () => root.render(<MemoryRouter initialEntries={["/merchant?tab=edit"]}>
+  await act(async () => root.render(<MemoryRouter initialEntries={["/merchant?tab=edit"]} future={{ v7_startTransition: false, v7_relativeSplatPath: false }}>
     <MerchantDashboard />
   </MemoryRouter>));
+  await act(async () => { await vi.dynamicImportSettled(); });
   await vi.waitFor(async () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 2)); });
     expect(nameField()).toHaveValue(first.name);

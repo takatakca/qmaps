@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import MerchantContentEditor from "@/components/merchant/MerchantContentEditor";
@@ -43,6 +43,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  notifyManager.setNotifyFunction(callback => { act(callback); });
   cache = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -105,13 +106,14 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   cache.clear();
+  notifyManager.setNotifyFunction(callback => { callback(); });
   host.remove();
   vi.unstubAllGlobals();
 });
 async function render(element: React.ReactNode) {
   await act(async () =>
     root.render(
-      <MemoryRouter>
+      <MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }}>
         <QueryClientProvider client={cache}>{element}</QueryClientProvider>
       </MemoryRouter>,
     ),
