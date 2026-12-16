@@ -139,6 +139,10 @@
 
 2026-12-13 | ChatGPT | codex/qmaps-finalisation-checkpoint-20261213 → PR #453 | blocked: NO-GO; current public LIVE probes could not resolve DNS from this execution environment; no production mutation | Re-read QMAPS source notes; verified main checkpoint f1e50b93, open duplicate privacy PRs #451/#452 with 4/4 CI success each; Coolify operator access, production backup/restore, migration ledger, API/web convergence, authenticated QA, Supabase exit, Stripe Sandbox, privacy/store approval and signed mobile distribution remain unproven; Yelp + Google Business Profile competitor analysis recorded | obtain owner-authorized Coolify access, perform non-pruning backup and isolated restore before any migration/deploy; owner to arbitrate #451/#452; repeat public GET verification from an authorized network
 
+2026-12-14 | ChatGPT / TAKATAK | codex/qmaps-ios-archive-metadata-20261212 → PR #446 | PR #446 brouillon, CI exacte à confirmer | appliquer le contrôle de métadonnées à la xcarchive signée avant export, test synthétique sans signature | confirmer les tests natifs et conserver le hold production/signature
+
+2026-12-13 | Codex | codex/qmaps-ios-archive-metadata-20261212 | 5 divergences reproduites puis bloquées, 9 tests réussis | comparer les métadonnées de l’archive iOS et de l’application au projet Release | confirmer la CI native et relire le reçu sans signature de distribution
+
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
