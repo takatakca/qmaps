@@ -1,3 +1,5 @@
+2026-12-15 | Codex | codex/qmaps-merchant-recovery-2130 | deux blocages reproduits, 267 tests ciblés verts | retrouver le formulaire et relire le reçu exact de création après une lecture privée suspendue | confirmer Chromium-PostgreSQL, la CI et le module Web servi
+
 2026-12-15 | Codex | codex/qmaps-recent-directory-read-deadline | quatre blocages reproduits, 62 tests ciblés et recette Chromium-PostgreSQL verts | relancer les consultations #35 quand une lecture ne répond plus | confirmer la CI et le module Web servi
 
 2026-12-15 | Codex | codex/qmaps-transfer-decision-note | trois rejets reproduits, 223 tests ciblés verts | respecter la limite de 500 caractères Unicode de la note de décision normalisée | confirmer la recette Chromium-PostgreSQL, la CI et le module Web servi
