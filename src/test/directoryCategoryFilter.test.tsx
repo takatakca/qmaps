@@ -11,6 +11,7 @@ let host: HTMLDivElement;
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
 
 const categories: CategoryLite[] = [
@@ -19,6 +20,7 @@ const categories: CategoryLite[] = [
 ];
 
 function openFilters() {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const onCategoryChange = vi.fn();
   host = document.createElement("div");
   document.body.append(host);

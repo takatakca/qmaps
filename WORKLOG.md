@@ -1,3 +1,59 @@
+2026-12-15 | Codex | codex/qmaps-merchant-recovery-2130 | deux blocages reproduits, 267 tests ciblés verts | retrouver le formulaire et relire le reçu exact de création après une lecture privée suspendue | confirmer Chromium-PostgreSQL, la CI et le module Web servi
+
+2026-12-15 | Codex | codex/qmaps-recent-directory-read-deadline | quatre blocages reproduits, 62 tests ciblés et recette Chromium-PostgreSQL verts | relancer les consultations #35 quand une lecture ne répond plus | confirmer la CI et le module Web servi
+
+2026-12-15 | Codex | codex/qmaps-transfer-decision-note | trois rejets reproduits, 223 tests ciblés verts | respecter la limite de 500 caractères Unicode de la note de décision normalisée | confirmer la recette Chromium-PostgreSQL, la CI et le module Web servi
+
+2026-12-15 | Codex | codex/qmaps-review-history-deadlines | deux blocages reproduits, 73 tests et recette Chromium-PostgreSQL verts | rétablir Mes avis après une lecture ou une vérification de compte suspendue | confirmer la CI et le Web servi
+
+2026-12-15 | Codex | codex/qmaps-workspace-account-retry | deux blocages reproduits et 297 tests ciblés verts | relire le compte vérifié à l’entrée et à la reprise d’une revendication | confirmer la recette Chromium-PostgreSQL et le module Web servi
+
+2026-12-15 | Codex | codex/qmaps-billing-preflight-deadline | défaut reproduit, 5 tests et recette Chromium verts | rendre la lecture du compte récupérable avant la facturation sans envoyer de POST | confirmer la CI et le module Web servi
+
+2026-12-15 | Codex | codex/qmaps-listing-report-deadline | trois blocages reproduits, 111 tests et recette Chromium-PostgreSQL verts | reprendre la lecture des signalements sans perdre le reçu confirmé | contrôler la CI et le module servi
+
+2026-12-15 | Codex | codex/qmaps-console-read-deadlines | deux défauts reproduits et 289 tests ciblés verts | reprendre l’accès à la console et la vérification du même administrateur après une lecture suspendue | confirmer la recette Chromium, la CI et le module Web servi
+
+2026-12-15 | Codex | codex/qmaps-subscription-read-deadline | défaut reproduit, 26 tests de lecture et de périmètre verts | rendre la lecture d’abonnement récupérable après un GET suspendu | confirmer la CI et le module Web servi
+
+2026-12-15 | Codex | codex/qmaps-special-hours-deadlines | trois blocages reproduits, 103 tests ciblés et recette Chromium-PostgreSQL verts | reprendre la lecture et la sauvegarde des heures spéciales après une réponse suspendue | confirmer la CI et le module livré
+
+2026-12-15 | Codex | codex/qmaps-claim-entry-recovery | deux défauts reproduits et tests ciblés verts | retrouver le lien privé de suivi après une lecture suspendue ou indisponible sur la fiche | confirmer la recette Chromium, la CI et le SHA servi
+
+2026-12-15 | Codex | codex/qmaps-hours-recovery | quatre défauts reproduits, 100 tests et six recettes Chromium-PostgreSQL verts | rendre les heures marchandes récupérables après une réponse suspendue ou un refus de session | confirmer la CI et le module livré
+
+2026-12-15 | Codex | codex/qmaps-withdrawal-after-session-refusal | deux défauts reproduits, 223 tests ciblés verts | rétablir le retrait après un refus de session et la relecture de la même demande encore en attente | confirmer la recette Chromium-PostgreSQL et la CI avant fusion
+
+2026-12-15 | Codex | codex/qmaps-address-write-session | deux refus reproduits, 127 tests ciblés et quatre recettes Chromium-PostgreSQL verts | protéger le brouillon d’adresse et relire la fiche exacte après confirmation du compte | confirmer la CI et le module Web servi
+
+2026-12-15 | Codex | codex/qmaps-address-unit-whitespace-pin | défaut reproduit, six cas PostgreSQL et 67 tests Web ciblés verts | préserver le repère lors d’une correction d’unité sur une adresse importée terminée par un espace insécable | confirmer la CI et le SHA servi par la voie autorisée
+
+2026-12-15 | Codex | codex/qmaps-owner-write-session | quatre refus et une course reproduits, 174 tests et huit recettes Chromium-PostgreSQL verts | protéger les brouillons et borner la relecture après un refus de session à l’écriture | confirmer la CI et le module Web servi
+
+2026-12-15 | Codex | codex/qmaps-address-deadlines | trois défauts reproduits, 121 tests et recette Chromium-PostgreSQL verts | borner les GET et PUT de l’adresse marchande, conserver le brouillon et retrouver le reçu sans nouvel envoi automatique | confirmer les contrôles GitHub et le module servi
+
+2026-12-15 | Codex | codex/qmaps-qa-identities-before-role-reads | trois cas reproduits, 158 tests ciblés verts | vérifier les identités client, commerçant et administrateur avant leurs lectures métier sur chaque alias | confirmer la CI du contrôle de recette
+
+2026-12-15 | Codex | codex/qmaps-transfer-paging-readiness | deux lacunes reproduites, recette PostgreSQL et 155 tests ciblés verts | contrôler la disponibilité de la file paginée des transferts et le refus privé du reçu de signalement | confirmer la CI et relever la réponse de l’API publiée
+
+2026-12-15 | Codex | codex/qmaps-existing-withdrawal-receipt | 94 tests authentifiés, 59 tests de publication et recette PostgreSQL verts | relire le reçu de retrait exact avec les sessions client autorisées | vérifier les GET avec les sessions autorisées après la livraison API
+
+2026-12-15 | Codex | codex/qmaps-profile-deadlines | deux blocages reproduits et corrigés en Chromium/PostgreSQL, 249 tests ciblés verts | borner les GET et PUT du profil marchand et relire le reçu sans rejouer l’écriture | confirmer la CI puis la publication Web autorisée
+
+2026-12-15 | Codex | codex/qmaps-claim-withdrawal-release-proof | 59 tests ciblés verts, recette PostgreSQL 17 | vérifier le refus privé du reçu de retrait sur le SHA exact de l’API | confirmer la CI et les contrôles en ligne sur la livraison autorisée
+
+2026-12-15 | Codex | codex/qmaps-exact-approved-claim-receipt | deux cas reproduits, 268 tests ciblés verts | conserver le reçu exact approuvé malgré une lecture de statut indisponible ou vide, et vérifier séparément l’accès courant | confirmer la recette Chromium et les contrôles GitHub avant fusion
+
+2026-12-15 | Codex | codex/qmaps-superseded-claim-receipt | 146 tests ciblés et recette Chromium PostgreSQL réussis | garder la relecture du reçu d’un envoi incertain quand une autre attribution ferme le formulaire | vérifier la CI puis la livraison Web autorisée
+
+2026-12-15 | Codex | codex/qmaps-observed-api-rollback | recette locale réussie, 22 puis 61 reçus | ajouter une répétition CI depuis le code API observé et vérifier les lectures de revendication et de gestion après retour | confirmer les deux scénarios Compose et conserver la preuve de sauvegarde réelle à part dans #17
+
+2026-12-15 | Codex | codex/qmaps-linked-ownership-read-deadlines | deux blocages reproduits, 288 tests ciblés verts | borner les GET des liens de revendication et de gestion avec reprise sur la même fiche et le même compte | confirmer la recette Chromium puis la CI avant fusion
+
+2026-12-15 | Codex | codex/qmaps-merchant-contact-deadlines | trois blocages reproduits, 286 tests ciblés verts | borner la lecture et la mise à jour des coordonnées, puis relire la fiche après un envoi incertain en gardant le brouillon | confirmer la recette Chromium et la CI avant fusion
+
+2026-12-15 | Codex | codex/qmaps-photo-moderation-timeouts | trois blocages reproduits, 277 tests ciblés verts | borner les lectures et décisions de modération photo, avec reprise de la même page et relecture après une décision incertaine | confirmer la recette Chromium et les contrôles GitHub avant fusion
+
 2026-12-15 | Codex | codex/qmaps-claim-submission-stalled-response | deux blocages reproduits, 183 tests ciblés verts | borner l’envoi de revendication et le suivi sans renvoyer automatiquement la demande | confirmer la recette Chromium, la CI et la publication Web autorisée
 
 2026-12-15 | Codex | codex/qmaps-transfer-creation-ambiguous-conflict | défaut reproduit, 67 tests ciblés verts | conserver la référence de création d’un transfert après un conflit HTTP ambigu | confirmer la recette Chromium et la CI avant fusion
@@ -19,6 +75,8 @@
 2026-12-15 | Codex | codex/qmaps-ownership-console-release-check | échecs reproduits, 56 tests ciblés et actionlint verts | contrôler anonymement les routes de décision et de transfert lors d’une livraison API | vérifier la recette HTTP et la CI exacte
 
 2026-12-15 | Codex | codex/qmaps-claim-decision-navigation | défaut reproduit puis corrigé avec 177 tests Web ciblés verts | préserver le reçu exact de décision de revendication pendant la navigation du même administrateur | confirmer la CI et vérifier les deux domaines après livraison autorisée
+
+2026-12-15 | Codex | codex/qmaps-347-reverification → PR #434 | quatre échecs reproduits sur main, 73 tests ciblés, Chromium et PostgreSQL 17.12 verts | intégrer la reprise des avis marchands masqués et les brouillons de réponse avec le vérificateur existant | confirmer la CI exacte et vérifier le résultat après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-transfer-initiation-receipt | défaut reproduit puis corrigé dans Chromium et PostgreSQL 17.12 jetable, 58 tests Web ciblés verts | préserver le reçu exact de création pendant la navigation du même administrateur | confirmer la CI puis vérifier les deux domaines après livraison autorisée
 
@@ -85,17 +143,29 @@
 
 2026-12-13 | ChatGPT | codex/qmaps-finalisation-checkpoint-20261213 → PR #453 | blocked: NO-GO; current public LIVE probes could not resolve DNS from this execution environment; no production mutation | Re-read QMAPS source notes; verified main checkpoint f1e50b93, open duplicate privacy PRs #451/#452 with 4/4 CI success each; Coolify operator access, production backup/restore, migration ledger, API/web convergence, authenticated QA, Supabase exit, Stripe Sandbox, privacy/store approval and signed mobile distribution remain unproven; Yelp + Google Business Profile competitor analysis recorded | obtain owner-authorized Coolify access, perform non-pruning backup and isolated restore before any migration/deploy; owner to arbitrate #451/#452; repeat public GET verification from an authorized network
 
+2026-12-14 | ChatGPT / TAKATAK | codex/qmaps-ios-archive-metadata-20261212 → PR #446 | PR #446 brouillon, CI exacte à confirmer | appliquer le contrôle de métadonnées à la xcarchive signée avant export, test synthétique sans signature | confirmer les tests natifs et conserver le hold production/signature
+
+2026-12-13 | Codex | codex/qmaps-ios-archive-metadata-20261212 | 5 divergences reproduites puis bloquées, 9 tests réussis | comparer les métadonnées de l’archive iOS et de l’application au projet Release | confirmer la CI native et relire le reçu sans signature de distribution
+
 2026-12-13 | Codex | codex/qmaps-history-receipt | trois défauts reproduits, 12 tests ciblés verts | confirmer le reçu exact de l’histoire sans renvoyer une écriture incertaine | confirmer la CI et le module Web servi
+
+2026-12-13 | ChatGPT | codex/qmaps-347-reverification → PR #434 | active | réconcilier WORKLOG.md avec main f1e50b93, vérifier les contrôles CI de la tête actuelle, inventorier les gates zéro-Supabase/natif et actualiser Yelp | terminer les vérifications et consigner fait/reste dans GitHub #17 + Drive; aucun merge ni déploiement
+
+2026-12-12 | Taktak | codex/qmaps-347-reverification → PR #434 | PR #434 | préserver les brouillons entre pages, corriger le message de page vide et les avertissements React après la nº 444 | vérifier la CI et attendre la preuve de livraison de l’API au ticket nº 17
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | écrasement reproduit puis bloqué sur PostgreSQL 17.12 jetable, éditeur couvert | préserver le texte inchangé d’une publication propriétaire | confirmer la CI et le reçu publié après livraison API autorisée
 
 2026-12-13 | Codex | codex/qmaps-public-qa-and-post-revisions | 72 tests ciblés et trois rôles relus sur PostgreSQL jetable | relire les sessions déjà autorisées sur qmaps.ca et www.qmaps.ca | confirmer la CI et les lectures quand des sessions sont autorisées en production
+
+2026-12-12 | Taktak | codex/qmaps-347-reverification → PR #434 | PR #434 | conserver les deux historiques et les contrôles des avis sur main 8f408b14 après les nº 441 et 443 | confirmer la CI du brouillon puis attendre la preuve de livraison API du ticket nº 17
 
 2026-12-13 | Codex | codex/qmaps-full-profile-revisions | régression reproduite et corrigée sur PostgreSQL 17.12 jetable | préserver le nom hérité quand une révision complète accompagne une modification de description | confirmer la CI du candidat et le SHA API après livraison autorisée
 
 2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | 70 tests ciblés verts sur sessions synthétiques | vérifier les lectures QA avec des sessions existantes sans déconnexion | confirmer la CI, les versions servies et les lectures lorsque des sessions autorisées sont disponibles
 
 2026-12-13 | Codex | codex/qmaps-existing-qa-sessions | perte du repère reproduite puis corrigée sur PostgreSQL jetable | préserver le repère d’une fiche après correction d’espaces insécables dans la rue, la ville, la province ou le code postal | confirmer la CI et le SHA de l’API après livraison autorisée
+
+2026-12-12 | ChatGPT | codex/qmaps-347-reverification → PR #434 | PR #434 · 69 tests ciblés réussis (Bun) | conserver les avis voisins et les deux historiques après #439 | prouver la CI et le refus invité de la route des avis
 
 2026-12-13 | Codex | codex/qmaps-receipt-and-journeys | écrasement reproduit puis bloqué sur PostgreSQL jetable | exiger une révision structurée exacte des commodités tout en acceptant les anciens clients | confirmer la CI puis le SHA et la lecture sur les deux domaines après livraison autorisée
 
@@ -116,6 +186,9 @@
 2026-12-12 | Codex | codex/qmaps-readable-claims-and-activity | régression reproduite et corrigée sur PostgreSQL jetable | garder les reçus de revendication lisibles lorsque leur motif facultatif est indisponible | confirmer la CI et le SHA de l’API après livraison autorisée
 
 2026-12-12 | Codex | codex/qmaps-readable-claims-and-activity | course et faux état vide reproduits, 12 tests ciblés verts | isoler le fil Activité par compte et permettre de relire les abonnements indisponibles en GET | confirmer la CI et le module Web servi
+
+2026-12-12 | Taktak | codex/qmaps-347-reverification | done | deux blocages reproduits puis corrigés après retrait d’un avis, 2 921 tests Web et Chromium verts | confirmer la CI PostgreSQL puis le refus invité de la route owner-reviews après livraison API autorisée
+
 
 2026-12-12 | Codex | codex/qmaps-verified-claims-and-journeys | faux indicateurs reproduits et corrigés sur PostgreSQL jetable | annoncer séparément la correction et le retrait des actualités selon leurs droits de lecture et d’écriture | confirmer la CI et le SHA de l’API après livraison autorisée
 

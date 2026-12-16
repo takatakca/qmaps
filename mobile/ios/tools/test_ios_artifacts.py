@@ -2,14 +2,17 @@
 import copy
 import datetime as dt
 import hashlib
+import plistlib
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from export_ipa import MATERIAL, decode_material, export_inputs
-from ios_artifacts import BUNDLE, CheckError, check_app_metadata, profile_preflight, validate_sha
+from export_ipa import MATERIAL, decode_material, export_inputs, verify_signed_archive
+from ios_artifacts import BUNDLE, CheckError, check_app_metadata, check_archive_metadata
+from ios_artifacts import profile_preflight, unsigned_archive, validate_sha
 
 SHA = "8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396"
 TEAM = "TESTTEAM01"
@@ -83,6 +86,70 @@ class ProfilePreflightTests(unittest.TestCase):
 
 
 class ArtifactMetadataTests(unittest.TestCase):
+    archive_properties = {
+        "ApplicationPath": "Applications/QMAPS.app", "Architectures": ["arm64"],
+        "CFBundleIdentifier": BUNDLE, "CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "4",
+    }
+
+    def test_archive_requires_complete_release_metadata(self):
+        version = ("1.0.0", "4")
+        check_archive_metadata({"ApplicationProperties": {**self.archive_properties, "Team": ""}}, version)
+        for invalid in [[], {}, {"ApplicationProperties": []}]:
+            with self.subTest(invalid=invalid), self.assertRaises(CheckError):
+                check_archive_metadata(invalid, version)
+        for key in self.archive_properties:
+            incomplete = self.archive_properties.copy()
+            del incomplete[key]
+            with self.subTest(missing=key), self.assertRaises(CheckError):
+                check_archive_metadata({"ApplicationProperties": incomplete}, version)
+
+    def test_rejects_inconsistent_archive_before_inspecting_device_app(self):
+        with tempfile.TemporaryDirectory() as directory, patch("ios_artifacts.verify_source"), \
+                patch("ios_artifacts.project_version", return_value=("1.0.0", "4")), \
+                patch("ios_artifacts.inspect_device_app") as inspect:
+            archive = Path(directory) / "QMAPS.xcarchive"
+            archive.mkdir()
+            output = Path(directory) / "output"
+            inspect.side_effect = AssertionError("Mismatched archive reached the device check")
+            for key, value in [
+                ("ApplicationPath", "Applications/Other.app"), ("Architectures", ["x86_64"]),
+                ("CFBundleIdentifier", "ca.other.mobile"), ("CFBundleShortVersionString", "0.9.0"),
+                ("CFBundleVersion", "3"), ("CFBundleVersion", 4),
+            ]:
+                with self.subTest(key=key, value=value):
+                    altered = {**self.archive_properties, key: value}
+                    (archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": altered}))
+                    with self.assertRaises(CheckError):
+                        unsigned_archive(archive, SHA, output)
+                    self.assertFalse(output.exists())
+
+    def test_signed_archive_validates_metadata_before_signed_app(self):
+        version = ("1.0.0", "4")
+        with tempfile.TemporaryDirectory() as directory, patch("export_ipa.verify_signed_app") as inspect:
+            temp = Path(directory)
+            archive = temp / "QMAPS.xcarchive"
+            archive.mkdir()
+            args = (version, b"synthetic profile", {}, FINGERPRINT, temp)
+            metadata = archive / "Info.plist"
+            metadata.write_bytes(plistlib.dumps({"ApplicationProperties": self.archive_properties}))
+            verify_signed_archive(archive, *args)
+            inspect.assert_called_once_with(archive / "Products/Applications/QMAPS.app", *args)
+            inspect.reset_mock()
+            for key, value in [
+                ("ApplicationPath", "Applications/Other.app"), ("Architectures", ["x86_64"]),
+                ("CFBundleIdentifier", "ca.other.mobile"), ("CFBundleShortVersionString", "0.9.0"),
+                ("CFBundleVersion", "3"), ("CFBundleVersion", 4),
+            ]:
+                with self.subTest(key=key, value=value):
+                    metadata.write_bytes(plistlib.dumps({"ApplicationProperties": {**self.archive_properties, key: value}}))
+                    with self.assertRaises(CheckError):
+                        verify_signed_archive(archive, *args)
+                    inspect.assert_not_called()
+            metadata.write_bytes(plistlib.dumps({"ApplicationProperties": []}))
+            with self.assertRaises(CheckError):
+                verify_signed_archive(archive, *args)
+            inspect.assert_not_called()
+
     def test_rejects_simulator_other_bundle_and_stale_build(self):
         info = {
             "CFBundleIdentifier": BUNDLE, "CFBundleExecutable": "QMAPS", "CFBundlePackageType": "APPL",

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -50,6 +50,7 @@ beforeEach(() => {
   specialHoursReply = () => { throw new Error("Écriture d’heures inattendue"); };
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
+  notifyManager.setNotifyFunction(callback => { act(callback); });
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   fake.fetch.mockReset().mockImplementation(async (input: string, options: RequestInit) => {
     const url = new URL(input);
@@ -76,6 +77,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   cache.clear();
+  notifyManager.setNotifyFunction(callback => { callback(); });
   host.remove();
   vi.unstubAllGlobals();
 });
@@ -192,6 +194,8 @@ async function openSpecialties() {
   await act(async () => label.parentElement!.querySelector("button")!.click());
   const modal = document.querySelector('[role="dialog"]')!;
   const draft = modal.querySelector("textarea")!;
+  expect.soft(modal).toHaveAccessibleDescription(/Ajoutez une brève description/);
+  expect.soft(draft).toHaveAccessibleName(/Qu'est-ce qui rend votre entreprise unique/);
   expect(draft).toHaveValue(originalSpecialties);
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(draft, newSpecialties);

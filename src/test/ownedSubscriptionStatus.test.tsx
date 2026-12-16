@@ -3,14 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedSubscriptionStatus from "@/components/account/OwnedSubscriptionStatus";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { QmapsRequestError } from "@/lib/ownedApi";
 
-vi.mock("@/lib/ownedApi", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/ownedApi")>(),
-  ownedApi: vi.fn(),
-}));
-
-const api = vi.mocked(ownedApi);
+const api = vi.fn<(path: string, method: string | undefined, signal: AbortSignal | null | undefined) => Promise<unknown>>();
 const place = "a1000000-0000-4000-8000-000000000001";
 const ownerA = "b1000000-0000-4000-8000-000000000002";
 const ownerB = "b1000000-0000-4000-8000-000000000003";
@@ -28,6 +23,14 @@ async function mount(viewer = ownerA) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
+    try {
+      return Response.json(await api(url.replace(/^\/api\/v1\/browser\//, ""), request.method, request.signal));
+    } catch (error) {
+      if (error instanceof QmapsRequestError) return Response.json({ error: error.message }, { status: error.status });
+      throw error;
+    }
+  });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -40,6 +43,7 @@ afterEach(() => {
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   api.mockReset();
 });
 
@@ -56,7 +60,7 @@ describe("abonnement propriétaire QMAPS", () => {
     expect(host).toHaveTextContent("pro");
     expect(host).toHaveTextContent("active");
     expect(host).not.toHaveTextContent("stripe");
-    expect(api).toHaveBeenCalledExactlyOnceWith(endpoint(ownerA), "GET", undefined, expect.any(AbortSignal));
+    expect(api).toHaveBeenCalledExactlyOnceWith(endpoint(ownerA), "GET", expect.any(AbortSignal));
   });
 
   it("distinguishes a confirmed empty subscription from errors", async () => {
@@ -64,7 +68,7 @@ describe("abonnement propriétaire QMAPS", () => {
     await mount();
     await vi.waitFor(() => expect(host).toHaveTextContent("Aucun abonnement enregistré pour cette fiche."));
     expect(host).not.toHaveTextContent("Actif");
-    expect(api).toHaveBeenCalledExactlyOnceWith(endpoint(ownerA), "GET", undefined, expect.any(AbortSignal));
+    expect(api).toHaveBeenCalledExactlyOnceWith(endpoint(ownerA), "GET", expect.any(AbortSignal));
   });
 
   it.each([
@@ -88,6 +92,35 @@ describe("abonnement propriétaire QMAPS", () => {
     expect(retry).toHaveTextContent("Réessayer");
     await act(async () => retry!.click());
     await vi.waitFor(() => expect(host).toHaveTextContent("Aucun abonnement enregistré pour cette fiche."));
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint(ownerA), "GET"], [endpoint(ownerA), "GET"],
+    ]);
+  });
+
+  it("allows only an explicit GET to recover a suspended subscription read", async () => {
+    vi.useFakeTimers();
+    let finishOld: (value: unknown) => void = () => {};
+    api.mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }))
+      .mockResolvedValueOnce({ placeId: place, subscription: null });
+    await mount();
+
+    expect(host).toHaveTextContent("Vérification de l’abonnement…");
+    expect(host.querySelector("button")).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de vérifier l’abonnement");
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(api.mock.calls[0][2]?.aborted).toBe(true);
+    expect(host).not.toHaveTextContent("Aucun abonnement enregistré");
+    const retry = host.querySelector("button");
+    expect(retry).toHaveTextContent("Réessayer de vérifier");
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucun abonnement enregistré pour cette fiche."));
+
+    await act(async () => finishOld({ placeId: place, subscription: {
+      plan: "premium", status: "active", currentPeriodStart: null, currentPeriodEnd: null, cancelAtPeriodEnd: false,
+    } }));
+    expect(host).not.toHaveTextContent("premium");
     expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
       [endpoint(ownerA), "GET"], [endpoint(ownerA), "GET"],
     ]);
