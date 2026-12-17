@@ -76,6 +76,31 @@ export async function ownedApi<T>(
   return parseOwnedResponse<T>(response);
 }
 
+export async function withOwnedRequestDeadline<T>(
+  signal: AbortSignal,
+  perform: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  if (signal.aborted) throw signal.reason;
+  // Expiry cancels the bounded work without canceling its caller's operation.
+  const request = new AbortController();
+  const cancel = () => request.abort(signal.reason);
+  signal.addEventListener("abort", cancel, { once: true });
+  const interrupted = new Promise<never>((_, reject) => {
+    request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+  });
+  const timeout = setTimeout(() => request.abort(new QmapsRequestError(408, "Délai de réponse dépassé.")), 8_000);
+  try {
+    return await Promise.race([perform(request.signal), interrupted]);
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+export function ownedApiWithDeadline<T>(path: string, signal: AbortSignal, method = "GET", body?: unknown) {
+  return withOwnedRequestDeadline(signal, bounded => ownedApi<T>(path, method, body, bounded));
+}
+
 async function parseOwnedResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));

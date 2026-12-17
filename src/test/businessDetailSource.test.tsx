@@ -85,7 +85,7 @@ async function mount(path: string) {
   let navigate!: NavigateFunction;
   function Detail() { navigate = useNavigate(); return <BusinessDetail />; }
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }} initialEntries={[path]}>
       <Routes>
         <Route path="/business/:id" element={<Detail />} />
         <Route path="/search" element={<TestCatalogue />} />

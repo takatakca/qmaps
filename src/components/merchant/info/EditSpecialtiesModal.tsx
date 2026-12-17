@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
@@ -16,6 +16,7 @@ interface Props {
 
 function EditSpecialtiesForm({ open, onClose, business, onSaved, ownerId }: Props & { ownerId?: string }) {
   const { toast } = useToast();
+  const questionId = useId();
   const [text, setText] = useState(business.description || "");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -57,13 +58,14 @@ function EditSpecialtiesForm({ open, onClose, business, onSaved, ownerId }: Prop
         <DialogHeader>
           <DialogTitle className="font-heading text-xl font-bold">Spécialités</DialogTitle>
         </DialogHeader>
-        <p className="text-sm text-muted-foreground mb-4">
+        <DialogDescription className="mb-4">
           Ajoutez une brève description de votre entreprise et démarquez-vous auprès des clients.
-        </p>
+        </DialogDescription>
 
         <div className="bg-muted/50 rounded-xl p-4 mb-4">
-          <p className="font-medium text-foreground mb-2">Qu'est-ce qui rend votre entreprise unique?</p>
+          <p id={questionId} className="font-medium text-foreground mb-2">Qu'est-ce qui rend votre entreprise unique?</p>
           <Textarea
+            aria-labelledby={questionId}
             value={text}
             disabled={saving}
             onChange={e => setText(e.target.value.slice(0, maxLen))}

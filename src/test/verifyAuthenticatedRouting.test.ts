@@ -263,6 +263,60 @@ describe("QMAPS authenticated release verification", () => {
       .toThrow("Quatre comptes de test distincts");
   });
 
+  it.each([
+    { scope: "client", roles: ["client", "observer"], anonymousPath: "/me/directory-preferences" },
+    { scope: "merchant", roles: ["merchant"], anonymousPath: "/me/places" },
+    { scope: "admin", roles: ["admin"], anonymousPath: "/console" },
+  ])("refuses a mismatched $scope identity on the other domain before its protected reads", async ({
+    scope, roles, anonymousPath,
+  }) => {
+    const env = { QMAPS_QA_PLACE_ID: ownerPlace };
+    const origins = clientOrigins.slice(0, 2);
+    const controlId = "74df0001-0000-4000-8000-000000000001";
+    const otherId = "74df0001-0000-4000-8000-000000000002";
+    const sessions = new Map<string, { origin: string; role: string; account: string }>();
+    roles.forEach((role, roleIndex) => {
+      const cookies = Object.fromEntries(origins.map((origin, index) => {
+        const cookie = "__Host-qmaps_session=" + String(roleIndex * origins.length + index).padStart(43, "z");
+        const account = roleIndex === 0 ? ownerId : controlId;
+        sessions.set(cookie, { origin, role, account: index === 1 && role === roles.at(-1) ? otherId : account });
+        return [origin, cookie];
+      }));
+      Object.assign(env, {
+        [`QMAPS_QA_${role.toUpperCase()}_HANDLE`]: `qa-${role}`,
+        [`QMAPS_QA_${role.toUpperCase()}_SESSIONS`]: JSON.stringify(cookies),
+      });
+    });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const target = new URL(url);
+      const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+      expect(options.method).toBe("GET");
+      expect(options.body).toBeUndefined();
+      const cookie = new Headers(options.headers).get("cookie");
+      if (!cookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+      const session = sessions.get(cookie);
+      expect(session?.origin).toBe(target.origin);
+      if (!session) throw new Error("Session de recette inconnue");
+      const { role, account } = session;
+      if (path === "/me") return Response.json({ id: account, handle: `qa-${role}`, roles: [role === "admin" ? "admin" : "user"] });
+      if (target.searchParams.has("account") && target.searchParams.get("account") !== account)
+        return Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (path === "/console") return role === "admin" ? Response.json(consoleStats) : consoleRefusal();
+      if (path === "/me/places") return Response.json([{ id: ownerPlace }]);
+      if (path === `/places/${ownerPlace}/profile`) return Response.json({ id: ownerPlace, name: privateMarker, description: null });
+      return Response.json([]);
+    });
+    const report = vi.fn();
+    await expect(verifyAuthenticatedRouting(env, request, report, scope, { existingSessions: true }))
+      .rejects.toThrow("https://www.qmaps.ca — comptes différents du domaine principal.");
+    const secondDomainPaths = request.mock.calls.map(([url]) => new URL(url))
+      .filter(target => target.origin === origins[1]).map(target => target.pathname);
+    expect(secondDomainPaths).toEqual([anonymousPath, ...roles.map(() => "/me")].map(path => "/api/v1/browser" + path));
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0][0]).toContain(origins[0]);
+    expect(JSON.stringify(report.mock.calls)).not.toContain(otherId);
+  });
+
   it("starts anonymously, refuses redirects and does not expose a failed response body", async () => {
     const request = vi.fn(async (_url: string, options: RequestInit) => {
       expect(options.redirect).toBe("error");
@@ -283,6 +337,164 @@ describe("QMAPS authenticated release verification", () => {
     expect(Object.keys(readQaFixture(env, "admin").accounts)).toEqual(["ADMIN"]);
     expect(() => readQaFixture(env, "merchant")).toThrow("QMAPS_QA_PLACE_ID");
     expect(() => readQaFixture(env, "owner-editor")).toThrow("QMAPS_QA_PLACE_ID");
+  });
+
+  const listingReportId = "d13e0001-0000-4000-8000-000000000023";
+  const moderationOrigins = clientOrigins.slice(0, 2);
+  const listingReceiptRoute = `/console/listing-reports/${listingReportId}/receipt`;
+  const photoPageRoute = "/console/photo-reports/page";
+  const adminModerationFixture = () => ({
+    QMAPS_QA_ADMIN_HANDLE: "qa-admin",
+    QMAPS_QA_ADMIN_SESSIONS: JSON.stringify(Object.fromEntries(moderationOrigins.map((origin, index) =>
+      [origin, "__Host-qmaps_session=" + String(index + 1).padStart(43, "x")]))),
+    QMAPS_QA_LISTING_REPORT_ID: listingReportId,
+  });
+
+  it("requires an existing admin session and exact moderation receipt ID before any request", async () => {
+    expect(readLiveQaScope(["--live-qa", "--admin-moderation-only", "--existing-sessions"])).toBe("admin-moderation");
+    expect(() => readLiveQaScope(["--live-qa", "--admin-moderation-only"])).toThrow();
+    const request = vi.fn();
+    await expect(verifyAuthenticatedRouting(adminModerationFixture(), request, vi.fn(), "admin-moderation"))
+      .rejects.toThrow("sessions existantes");
+    await expect(verifyAuthenticatedRouting({ ...adminModerationFixture(), QMAPS_QA_LISTING_REPORT_ID: "bad" },
+      request, vi.fn(), "admin-moderation", { existingSessions: true })).rejects.toThrow("QMAPS_QA_LISTING_REPORT_ID");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  const withdrawnClaimId = "a9bf0001-0000-4000-8000-000000000044";
+  const withdrawalRoute = `/places/${ownerPlace}/claim/withdrawals/${withdrawnClaimId}`;
+  const withdrawalCookies = Object.fromEntries(clientOrigins.map((origin, i) => [origin,
+    `__Host-qmaps_session=${String(i + 1).repeat(43)}`]));
+  const withdrawalFixture = () => ({
+    QMAPS_QA_CLIENT_HANDLE: "qa-client",
+    QMAPS_QA_CLIENT_SESSIONS: JSON.stringify(withdrawalCookies),
+    QMAPS_QA_PLACE_ID: ownerPlace,
+    QMAPS_QA_WITHDRAWN_CLAIM_ID: withdrawnClaimId,
+  });
+
+  it("requires the exact listing, withdrawn claim and existing client sessions before any request", async () => {
+    expect(readLiveQaScope(["--live-qa", "--claim-withdrawal-only", "--existing-sessions"])).toBe("claim-withdrawal");
+    expect(() => readLiveQaScope(["--live-qa", "--claim-withdrawal-only"])).toThrow("sessions existantes");
+    const request = vi.fn();
+    const env = withdrawalFixture();
+    await expect(verifyAuthenticatedRouting(env, request, vi.fn(), "claim-withdrawal"))
+      .rejects.toThrow("sessions existantes");
+    for (const key of ["QMAPS_QA_PLACE_ID", "QMAPS_QA_WITHDRAWN_CLAIM_ID"] as const) {
+      for (const value of [undefined, "uuid-invalide", `${env[key]}\n`]) {
+        await expect(verifyAuthenticatedRouting({ ...env, [key]: value }, request, vi.fn(), "claim-withdrawal",
+          { existingSessions: true })).rejects.toThrow(key);
+      }
+    }
+    const incompleteCookies = JSON.stringify({ [clientOrigins[0]]: withdrawalCookies[clientOrigins[0]] });
+    await expect(verifyAuthenticatedRouting({ ...env, QMAPS_QA_CLIENT_SESSIONS: incompleteCookies }, request, vi.fn(),
+      "claim-withdrawal", { existingSessions: true })).rejects.toThrow("QMAPS_QA_CLIENT_SESSIONS");
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["exact", ""], ["wrong place", "Reçu exact de retrait"], ["wrong claim", "Reçu exact de retrait"],
+    ["wrong account", "Reçu exact de retrait"], ["pending", "Reçu exact de retrait"], ["extra field", "Reçu exact de retrait"],
+    ["old API", "/places/{id}/claim/withdrawals/{id} — HTTP 404"], ["shared cache", "réponse privée"],
+    ["missing private", "réponse privée"], ["public directive", "réponse privée"], ["context accepted", "attendu 409"],
+    ["different session account", "comptes différents du domaine principal"],
+  ])("verifies the exact withdrawn receipt for the same applicant on both domains (%s)", async (scenario, failure) => {
+    const account = clientRoles["qa-client"];
+    const other = clientRoles["qa-observer"];
+    const receipt = { account, placeId: ownerPlace, claimId: withdrawnClaimId, status: "withdrawn" };
+    const privateHeaders = { "Cache-Control": "private, no-store" };
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const target = new URL(url);
+      const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+      const cookie = new Headers(options.headers).get("cookie");
+      expect(clientOrigins.slice(0, 2)).toContain(target.origin);
+      expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
+      expect(options.body).toBeUndefined();
+      if (!cookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+      expect(cookie).toBe(withdrawalCookies[target.origin]);
+      if (path === "/me") return Response.json({ id: scenario === "different session account" &&
+        target.origin === clientOrigins[1] ? other : account, handle: "qa-client", roles: ["user"] });
+      expect(path).toBe(withdrawalRoute);
+      const boundAccount = target.searchParams.get("account");
+      expect([...target.searchParams]).toEqual([["account", boundAccount]]);
+      if (boundAccount !== account && scenario !== "context accepted") {
+        expect(boundAccount).toBe("00000000-0000-4000-8000-000000000001");
+        return Response.json({ error: "Session modifiée" }, { status: 409, headers: privateHeaders });
+      }
+      if (scenario === "old API") return Response.json({ error: privateMarker }, { status: 404, headers: privateHeaders });
+      return Response.json({ ...receipt,
+        account: scenario === "wrong account" ? other : account,
+        placeId: scenario === "wrong place" ? other : ownerPlace,
+        claimId: scenario === "wrong claim" ? other : withdrawnClaimId,
+        status: scenario === "pending" ? "pending" : "withdrawn",
+        ...(scenario === "extra field" ? { secret: privateMarker } : {}),
+      }, { headers: {
+        "Cache-Control": scenario === "shared cache" ? "private, max-age=60" : scenario === "missing private" ? "no-store" :
+          scenario === "public directive" ? "public, private, no-store" : "private, no-store",
+      } });
+    });
+    const report = vi.fn();
+    const run = verifyAuthenticatedRouting(withdrawalFixture(), request, report, "claim-withdrawal", { existingSessions: true });
+    let outcome = "";
+    if (failure) {
+      await expect(run.catch((error: Error) => { outcome = error.message; throw error; })).rejects.toThrow(failure);
+    } else {
+      await run;
+      expect(report).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls.filter(([url]) => url.includes(withdrawalRoute))).toHaveLength(4);
+    }
+    if (scenario === "different session account")
+      expect(request.mock.calls.filter(([url]) => url.startsWith(clientOrigins[1]) && url.includes(withdrawalRoute))).toHaveLength(0);
+    const diagnostics = report.mock.calls.flat().join(" ") + outcome;
+    for (const value of [privateMarker, account, ownerPlace, withdrawnClaimId, ...Object.values(withdrawalCookies)])
+      expect(diagnostics).not.toContain(value);
+  });
+
+  it.each(["ready", "old photo route", "shared photo cache", "wrong receipt", "different reviewer", "context accepted",
+    "unavailable receipt", "empty receipt"])("verifies moderation reads for the same admin (%s)", async scenario => {
+    const env = adminModerationFixture();
+    const cookies = JSON.parse(env.QMAPS_QA_ADMIN_SESSIONS) as Record<string, string>;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const target = new URL(url);
+      const cookie = new Headers(options.headers).get("cookie");
+      const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+      expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
+      expect(options.body).toBeUndefined();
+      expect(moderationOrigins).toContain(target.origin);
+      if (!cookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+      expect(cookie).toBe(cookies[target.origin]);
+      if (path === "/me") return Response.json({ id: ownerId, handle: "qa-admin", roles: ["admin"] });
+      expect([listingReceiptRoute, photoPageRoute]).toContain(path);
+      const account = target.searchParams.get("account");
+      const privateHeaders = { "Cache-Control": "private, no-store" };
+      if (account !== ownerId && scenario !== "context accepted")
+        return Response.json({ error: "Session modifiée" }, { status: 409, headers: privateHeaders });
+      if (path === photoPageRoute)
+        return Response.json(scenario === "old photo route" ? [] : {
+          items: [{ id: ownerPlace, name: privateMarker, reports: 2 }], nextCursor: null,
+        }, { headers: scenario === "shared photo cache" ? { "Cache-Control": "no-store" } : privateHeaders });
+      if (scenario === "unavailable receipt") return Response.json({ error: "Introuvable" }, { status: 404, headers: privateHeaders });
+      return Response.json(scenario === "empty receipt" ? null : {
+        account: scenario === "different reviewer" ? ownerPlace : ownerId,
+        reportId: scenario === "wrong receipt" ? ownerPlace : listingReportId, decision: "hide", reviewedAt: "2026-12-15T12:00:00.123456Z",
+      }, { headers: privateHeaders });
+    });
+    const report = vi.fn();
+    const run = verifyAuthenticatedRouting(env, request, report, "admin-moderation", { existingSessions: true });
+    if (scenario === "ready") {
+      await run;
+      expect(report).toHaveBeenCalledTimes(moderationOrigins.length);
+      expect(request.mock.calls.filter(([url]) => url.includes(listingReceiptRoute))).toHaveLength(4);
+      expect(request.mock.calls.filter(([url]) => url.includes(photoPageRoute) && url.includes("?account="))).toHaveLength(4);
+    } else {
+      const failure = scenario === "old photo route" ? "Page de photos signalées inattendue" :
+        scenario === "shared photo cache" ? "réponse privée" :
+        scenario === "context accepted" ? "attendu 409" :
+        scenario === "unavailable receipt" ? "/console/listing-reports/{id}/receipt — HTTP 404" : "Reçu exact de modération";
+      await expect(run).rejects.toThrow(failure);
+      expect(report).not.toHaveBeenCalled();
+    }
+    expect(JSON.stringify(report.mock.calls)).not.toContain(privateMarker);
+    expect(JSON.stringify(report.mock.calls)).not.toContain(listingReportId);
   });
 
   it("requires an exact approved-claim reference before opening an administrator session", async () => {

@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import More from "@/pages/More";
@@ -36,7 +36,9 @@ afterEach(() => {
   cache.clear();
   host.remove();
   focusManager.setFocused(undefined);
+  notifyManager.setNotifyFunction(callback => callback());
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function mockFetch(handler: (path: string, options?: RequestInit) => Response | Promise<Response>) {
@@ -68,6 +70,61 @@ async function waitForText(text: string) {
 }
 
 describe("historique réel des consultations", () => {
+  it.each(["compte", "préférences", "fiche", "vérification finale"] as const)(
+    "relit les consultations sur le compte exact après une réponse suspendue (%s)",
+    async stage => {
+      vi.useFakeTimers();
+      notifyManager.setNotifyFunction(callback => { act(callback); });
+      let held: AbortSignal | null | undefined;
+      let completeLate: ((response: Response) => void) | undefined;
+      let identityReads = 0;
+      let resumed = false;
+      const pending = (options?: RequestInit) => {
+        held = options?.signal;
+        return new Promise<Response>(resolve => { completeLate = resolve; });
+      };
+      const preference = preferencePath + "?account=" + accountA;
+      const request = mockFetch((path, options) => {
+        if (path === prefix + "me") {
+          identityReads++;
+          if (!resumed && ((stage === "compte" && identityReads === 1) ||
+              (stage === "vérification finale" && identityReads === 2))) return pending(options);
+          return userResponse(accountA);
+        }
+        if (path === preference) {
+          if (!resumed && stage === "préférences") return pending(options);
+          return Response.json([row(1), { ...row(2), dismissed: true }]);
+        }
+        if (path === placePath + place(1)) {
+          expect(options).toMatchObject({ credentials: "omit", cache: "no-store" });
+          if (!resumed && stage === "fiche") return pending(options);
+          return detail(place(1), "Fiche exacte après relance");
+        }
+        throw new Error("Unexpected history read");
+      });
+      await open();
+      await vi.waitFor(() => expect(held).toBeDefined());
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(held?.aborted).toBe(true);
+      expect(host).toHaveTextContent("Impossible de charger vos consultations.");
+      expect(host).not.toHaveTextContent("Aucune consultation à afficher");
+      resumed = true;
+      const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+      expect(retry).toBeEnabled();
+      await act(async () => retry!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Fiche exacte après relance"));
+      const calls = () => request.mock.calls.map(([path]) => path);
+      expect(calls().slice(-4)).toEqual([prefix + "me", preference, placePath + place(1), prefix + "me"]);
+      const finishedCalls = calls();
+      await act(async () => completeLate?.(stage === "préférences" ? Response.json([row(2)])
+        : stage === "fiche" ? detail(place(1), "Ancienne réponse") : userResponse(accountB)));
+      expect(host).toHaveTextContent("Fiche exacte après relance");
+      expect(host).not.toHaveTextContent("Ancienne réponse");
+      expect(calls()).toEqual(finishedCalls);
+      expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    },
+  );
+
   it("connects the More menu and never fetches private history for a guest", async () => {
     const request = mockFetch(() => guestResponse());
     await open("/more");

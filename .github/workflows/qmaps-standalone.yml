@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 12
     env:
       QMAPS_UPGRADE_BASELINE_SHA: 6d828b39d57c808a667efefcf80ab8945956c888
+      QMAPS_OBSERVED_API_SHA: 8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +28,15 @@ jobs:
           node-version: 22
       - name: Upgrade and roll back the API on one disposable PostgreSQL volume
         run: bash candidate/server/test/release-upgrade-rollback.sh candidate baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.QMAPS_OBSERVED_API_SHA }}
+          path: observed-baseline
+          persist-credentials: false
+      - name: Rehearse returning to the API revision observed online using a disposable volume
+        env:
+          QMAPS_UPGRADE_BASELINE_SHA: ${{ env.QMAPS_OBSERVED_API_SHA }}
+        run: bash candidate/server/test/release-upgrade-rollback.sh candidate observed-baseline
 
   standalone:
     runs-on: ubuntu-latest

@@ -12,6 +12,7 @@ vi.mock("@/integrations/supabase/client", async () => {
   }) };
 });
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "qa-admin" } }) }));
 
 const business = {
   id: "8c9bfd00-00a0-4a2f-8748-03efe1928787", name: "Commerce de recette", city: "Laval",

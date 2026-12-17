@@ -43,7 +43,7 @@ let host: HTMLDivElement;
 let root: Root;
 async function render(path: string) {
   await act(async () => {
-    root.render(<MemoryRouter initialEntries={[path]}>
+    root.render(<MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }} initialEntries={[path]}>
       <Routes>
         <Route path="/merchant" element={<MerchantDashboard />} />
         <Route path="/merchant/billing" element={<MerchantBilling />} />

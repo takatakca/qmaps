@@ -129,6 +129,66 @@ describe("independent claim withdrawal", () => {
     expect(flow().slice(0, 5)).toEqual([[claim, "GET"], [exact, "POST"], [api + "me", "GET"], [api + "me", "GET"], [exact, "GET"]]);
     expect(flow().filter(([, method]) => method === "POST")).toEqual([[exact, "POST"]]);
   });
+  it.each([
+    ["detail", 401, "Connexion requise"],
+    ["hidden", 409, "Session modifiée"],
+  ] as const)("restores explicit withdrawal on %s after a definitive %i and an exact pending receipt", async (surface, status, refusal) => {
+    let account = other;
+    let posts = 0;
+    let receiptReads = 0;
+    let withdrawn = false;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(withdrawn ? optedOut : pending);
+      if (path === api + "me") return Response.json({ id: account });
+      if (path === exact && method === "POST") {
+        if (++posts === 1) return failed(status, refusal);
+        withdrawn = true;
+        return Response.json(receipt);
+      }
+      if (path === exact && method === "GET") {
+        const current = { ...receipt, status: "pending" };
+        return Response.json(++receiptReads === 1 ? { ...current, claimId: other } : current);
+      }
+      throw new Error("Unexpected request");
+    });
+    const withdrawalMethods = () => request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method);
+    await mount(surface); await click(begin); await click(confirm);
+    const verify = "Vérifier ma connexion";
+    await click(verify);
+    expect(withdrawalMethods()).toEqual(["POST"]);
+    expect(button(begin)).toBeUndefined();
+    account = viewer;
+    await click(verify);
+    await vi.waitFor(() => expect(button(recovery)).toBeEnabled());
+    expect(button(begin)).toBeUndefined();
+    await click(recovery);
+    await vi.waitFor(() => expect(button(begin)).toBeEnabled());
+    expect(host).not.toHaveTextContent(positive);
+    expect(withdrawalMethods()).toEqual(["POST", "GET", "GET"]);
+    await click(begin);
+    expect(withdrawalMethods()).toEqual(["POST", "GET", "GET"]);
+    await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(withdrawalMethods()).toEqual(["POST", "GET", "GET", "POST"]);
+  });
+  it("keeps an uncertain POST locked when only its receipt GET was refused", async () => {
+    let reads = 0;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(pending);
+      if (path === api + "me") return Response.json({ id: viewer });
+      if (path === exact && method === "POST") return failed(503, "Indisponible");
+      if (path === exact && method === "GET") return ++reads === 1
+        ? failed(401, "Connexion requise")
+        : Response.json({ ...receipt, status: "pending" });
+      throw new Error("Unexpected request");
+    });
+    await mount(); await click(begin); await click(confirm);
+    await click("Vérifier ma connexion");
+    await vi.waitFor(() => expect(button(recovery)).toBeEnabled());
+    expect(button(begin)).toBeUndefined();
+    expect(host).not.toHaveTextContent(positive);
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST", "GET", "GET"]);
+  });
   it("does not attribute a competing approval to a withdrawal", async () => {
     let processed = false;
     requestWith((path, method) => {
