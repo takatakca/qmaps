@@ -1,12 +1,13 @@
 import { directoryCandidateKey, directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import {
+  OwnedReportReceiptScope,
   PublisherModeration,
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
-import { ClaimQueue, OwnedClaim, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
-import OwnedTransferQueue from "@/components/account/OwnedTransferQueue";
+import { ClaimQueue, OwnedClaim, OwnedClaimDecisionScope, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
+import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
@@ -30,6 +31,7 @@ import OwnClaimHistory from "@/components/account/OwnClaimHistory";
 import OwnedReviewHistory from "@/components/account/OwnedReviewHistory";
 import OwnedPublisherBlocks from "@/components/account/OwnedPublisherBlocks";
 import OwnedReviews from "@/components/account/OwnedReviews";
+import MerchantReviews from "@/components/merchant/MerchantReviews";
 import OwnedWaitlistAvailability from "@/components/account/OwnedWaitlistAvailability";
 import { OwnedMerchantPosts, OwnedPostWithdrawalScope } from "@/components/account/OwnedPostWithdrawal";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
@@ -46,11 +48,12 @@ import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
-  ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, ownedPublisherBlocksUrl, ownedReviewHistoryUrl, wantsOwnedReviewHistory, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  isMerchantReviewsPath, ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, ownedPublisherBlocksUrl, ownedReviewHistoryUrl, wantsOwnedReviewHistory, wantsOwnedClaim, wantsOwnedFavoritesTab,
   wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedPublisherBlocks, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
   ownedApi,
+  ownedApiWithDeadline,
   QmapsRequestError,
   type QmapsUser,
   type QmapsPlace,
@@ -103,17 +106,19 @@ function Console({ userId, onVerifySession }: {
     queryFn: async ({ signal }) => {
       if (refusedAccess.current) throw refusedAccess.current;
       try {
-        return await ownedApi<{
+        return await ownedApiWithDeadline<{
           places: number;
           accounts: number;
           media: number;
           database: string;
           owner_transfers_available?: boolean;
           owner_transfer_create_available?: boolean;
+          owner_transfer_paging_available?: boolean;
           claim_rejection_reason_available?: boolean;
           claim_decision_history_available?: boolean;
           listing_report_receipt_available?: boolean;
-        }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
+          photo_report_paging_available?: boolean;
+        }>("console?" + new URLSearchParams({ account: userId }), signal);
       } catch (error) {
         // A background refresh is not a verification of the browser account.
         if (!signal.aborted && consoleSessionRefused(error)) refusedAccess.current = error;
@@ -160,6 +165,7 @@ function Console({ userId, onVerifySession }: {
       </Button>}
     </section>;
   }
+  const photoPagingAvailable = status.data.photo_report_paging_available === true;
   return (
     <section className="space-y-5">
       <h2 className="text-2xl font-bold">État de la plateforme</h2>
@@ -187,14 +193,16 @@ function Console({ userId, onVerifySession }: {
         <h2 id="moderation-title" className="text-2xl font-bold">Modération de l’annuaire QMAPS</h2>
         <PublisherModeration key={"listing-reports:" + userId} userId={userId} onVerifySession={onVerifySession}
           receiptAvailable={status.data.listing_report_receipt_available === true} />
-        <PhotoModeration key={userId} userId={userId} onVerifySession={onVerifySession} />
+        <PhotoModeration key={userId + ":" + photoPagingAvailable} userId={userId} onVerifySession={onVerifySession}
+          pagingAvailable={photoPagingAvailable} />
       </section>
       <ClosureQueue userId={userId} onVerifySession={onVerifySession} />
       <ClaimQueue key={userId} userId={userId} onVerifySession={onVerifySession}
         rejectionReasonAvailable={status.data.claim_rejection_reason_available === true}
         decisionHistoryAvailable={status.data.claim_decision_history_available === true} />
       {status.data.owner_transfers_available === true && <OwnedTransferQueue userId={userId} onVerifySession={onVerifySession}
-        creationAvailable={status.data.owner_transfer_create_available === true} />}
+        creationAvailable={status.data.owner_transfer_create_available === true}
+        pagingAvailable={status.data.owner_transfer_paging_available === true} />}
       <dl aria-label="Versions QMAPS" className="space-y-2 text-sm">
         <DashboardVersion userId={userId} component="web" />
         <DashboardVersion userId={userId} component="api" />
@@ -279,7 +287,7 @@ const merchantCatalogueSessionRefused = (error: unknown): error is QmapsRequestE
 const merchantPlaceQuery = (account: string) => ({
   queryKey: ["qmaps-owned-places", account, "merchant"] as const,
   queryFn: async ({ signal }: { signal: AbortSignal }) => {
-    const places = await ownedApi<QmapsPlace[]>("me/places?" + new URLSearchParams({ account }), "GET", undefined, signal);
+    const places = await ownedApiWithDeadline<QmapsPlace[]>("me/places?" + new URLSearchParams({ account }), signal);
     if (!Array.isArray(places) || places.some(place => !place || typeof place.id !== "string"))
       throw new Error("Impossible de vérifier vos commerces.");
     return places;
@@ -754,7 +762,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           )}
           {tab !== "merchant" && !selectedExampleTitle &&
             <OwnedWaitlistAvailability place={selected.id} viewer={user.id}
-              cancellationAvailable={user.own_waitlist_cancellation_available === true} />}
+              cancellationAvailable={user.own_waitlist_cancellation_available === true}
+              currentAvailable={user.own_waitlist_current_available === true} />}
           {tab === "merchant" && draftKey && (
             <form
               key={draftKey}
@@ -953,7 +962,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
 }) {
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
-    queryFn: () => ownedApi<QmapsPlace>("places/" + placeId),
+    queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
     retry: false,
   });
   if (place.isPending) return <p>Chargement de la fiche…</p>;
@@ -963,7 +972,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       <p>{place.error.message}</p>
       {expiredSession
         ? <Button variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
-        : <Button variant="outline" onClick={() => void place.refetch()}>Réessayer</Button>}{" "}
+        : <Button variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>}{" "}
       <Link className="underline" to="/compte">Retour au catalogue</Link>
     </div>;
     if (claimHistory && !(placeId in exampleListings) && place.error instanceof QmapsRequestError && place.error.status === 404) {
@@ -983,7 +992,8 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
           <p className="font-medium">{example || listing.name}</p>
           {example ? <p>Une fiche d’exemple n’accepte pas de demandes.</p> : (
             <OwnedWaitlistAvailability key={`${user.id}:${placeId}`} place={placeId} viewer={user.id} showDisabled
-              cancellationAvailable={user.own_waitlist_cancellation_available === true} />
+              cancellationAvailable={user.own_waitlist_cancellation_available === true}
+              currentAvailable={user.own_waitlist_current_available === true} />
           )}
         </>
       )}
@@ -1060,7 +1070,7 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
       <p>{error.message}</p>
       {needsSession
         ? <Button variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
-        : <Button variant="outline" onClick={() => void places.refetch()}>Réessayer</Button>}
+        : <Button variant="outline" disabled={places.isFetching} onClick={() => void places.refetch()}>Réessayer</Button>}
     </div>;
   }
   const place = places.data.find(item => item.id === placeId);
@@ -1084,8 +1094,7 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
   return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry onVerifySession={onVerifySession} />;
 }
 
-async function readBrowserAccount(signal?: AbortSignal): Promise<QmapsUser> {
-  const current = await ownedApi<QmapsUser>("me", "GET", undefined, signal);
+function verifiedBrowserAccount(current: QmapsUser): QmapsUser {
   if (!current || typeof current.id !== "string" || !current.id ||
       typeof current.handle !== "string" || !Array.isArray(current.roles) ||
       current.roles.some(role => typeof role !== "string")) {
@@ -1094,11 +1103,16 @@ async function readBrowserAccount(signal?: AbortSignal): Promise<QmapsUser> {
   return current;
 }
 
+async function readBrowserAccount(signal?: AbortSignal): Promise<QmapsUser> {
+  return verifiedBrowserAccount(await ownedApi<QmapsUser>("me", "GET", undefined, signal));
+}
+
 export default function OwnedWorkspace() {
   const cache = useQueryClient();
   const { pathname, search } = useLocation();
   const params = new URLSearchParams(search);
   const placeId = nativePlaceId(params.get("fiche"));
+  const merchantReviewsEntry = isMerchantReviewsPath(pathname);
   const merchantEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedMerchantTab(params);
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const claimHistoryEntry = pathname === ownedAccountUrl && wantsOwnedClaimHistory(params);
@@ -1125,6 +1139,7 @@ export default function OwnedWorkspace() {
   const [claimDraftOwner, setClaimDraftOwner] = useState<string | null>(null);
   const [recoveryEntry, setRecoveryEntry] = useState<typeof loginEntryMode | null>(null);
   const logoutInFlight = useRef(false);
+  const refreshRequest = useRef<AbortController | null>(null);
   const holdingRecovery = recoveryEntry === loginEntryMode;
   // Back/Forward may deliberately switch the login entry and remount its form.
   useEffect(() => { setRecoveryEntry(null); }, [loginEntryMode]);
@@ -1143,27 +1158,36 @@ export default function OwnedWorkspace() {
     setUser(null);
   };
   const refresh = useCallback(async () => {
+    refreshRequest.current?.abort();
+    const request = new AbortController();
+    refreshRequest.current = request;
     setReady(false);
     setError("");
     try {
-      setBrowserAccount(await readBrowserAccount());
+      const current = verifiedBrowserAccount(await ownedApiWithDeadline<QmapsUser>("me", request.signal));
+      if (!request.signal.aborted) setBrowserAccount(current);
     } catch (e) {
+      if (request.signal.aborted) return;
       setUser(null);
       if (e instanceof QmapsRequestError && e.status === 401) cache.setQueryData(["qmaps-bookmark-account"], null);
       if (!(e instanceof QmapsRequestError && e.status === 401))
         setError(e instanceof Error ? e.message : "Service indisponible");
     } finally {
-      setReady(true);
+      if (refreshRequest.current === request) {
+        refreshRequest.current = null;
+        if (!request.signal.aborted) setReady(true);
+      }
     }
   }, [cache, setBrowserAccount]);
   useEffect(() => {
     void refresh();
+    return () => refreshRequest.current?.abort();
   }, [refresh]);
   async function verifyConsoleSession(expectedAccount: string, signal: AbortSignal) {
     // Unlike refreshing the workspace, this read leaves sibling console
     // panels mounted so the same administrator keeps their local receipts.
     try {
-      const current = await readBrowserAccount(signal);
+      const current = verifiedBrowserAccount(await ownedApiWithDeadline<QmapsUser>("me", signal));
       if (signal.aborted || logoutInFlight.current) return false;
       setBrowserAccount(current);
       return current.id === expectedAccount && current.roles.includes("admin");
@@ -1255,8 +1279,11 @@ export default function OwnedWorkspace() {
             ? "Supprimer mon compte QMAPS"
             : consolePage
               ? "Console QMAPS"
-              : "Mon espace QMAPS"}
+              : merchantReviewsEntry ? "Avis de mon commerce" : "Mon espace QMAPS"}
         </h1>
+        {merchantReviewsEntry && !holdingRecovery && (
+          <Link className="inline-block underline" to="/merchant">Retour au tableau de bord Classic</Link>
+        )}
         {closurePage && !holdingRecovery && (
           <p>
             Connectez-vous avec l’identifiant de l’application QMAPS pour
@@ -1273,6 +1300,9 @@ export default function OwnedWorkspace() {
             exact account can render it, and another account discards it. */}
         <OwnedClaimDraftScope key={claimDraftOwner ?? "anonymous"}>
         <OwnedPostWithdrawalScope>
+        <OwnedTransferReceiptScope key={user?.roles.includes("admin") === false ? "anonymous" : claimDraftOwner ?? "anonymous"}>
+        <OwnedClaimDecisionScope>
+        <OwnedReportReceiptScope>
         {!ready ? (
           <p>Vérification de la session…</p>
         ) : error ? (
@@ -1284,6 +1314,7 @@ export default function OwnedWorkspace() {
           </div>
         ) : !user ? (
           <>
+            {merchantReviewsEntry && <p>Connectez-vous avec votre compte QMAPS pour gérer les avis de vos commerces.</p>}
             {merchantEntry && <p>Connectez-vous ou créez un compte QMAPS pour ajouter votre entreprise à l’annuaire.</p>}
             {favoritesEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos favoris de l’annuaire.</p>}
             {managementEntry && <p>Connectez-vous avec le compte QMAPS qui gère cette fiche.</p>}
@@ -1302,6 +1333,8 @@ export default function OwnedWorkspace() {
               onReady={() => void refresh()}
             />
           </>
+        ) : merchantReviewsEntry ? (
+          <MerchantReviews key={user.id} viewer={user.id} onVerifySession={() => void refresh()} />
         ) : closurePage ? (
           <OwnedClosure key={user.id} userId={user.id} />
         ) : consolePage ? (
@@ -1344,6 +1377,9 @@ export default function OwnedWorkspace() {
             )}
           </>
         )}
+        </OwnedReportReceiptScope>
+        </OwnedClaimDecisionScope>
+        </OwnedTransferReceiptScope>
         </OwnedPostWithdrawalScope>
         </OwnedClaimDraftScope>
       </div>

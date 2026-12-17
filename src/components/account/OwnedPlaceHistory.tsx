@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,8 +22,9 @@ const hasForbiddenControls = (value: string) => Array.from(value).some(character
 function verified(value: unknown, place: string): OwnedHistory | null {
   if (!value || typeof value !== "object" || (value as { id?: unknown }).id !== place) return null;
   const row = value as { founding_year?: unknown; business_history?: unknown };
+  // Private receipts reflect stored history, including legacy years the merchant can correct.
   if ((row.founding_year !== null && (!Number.isInteger(row.founding_year) ||
-      (row.founding_year as number) < 1000 || (row.founding_year as number) > currentYear)) ||
+      (row.founding_year as number) < 1000 || (row.founding_year as number) > 9999)) ||
       (row.business_history !== null && typeof row.business_history !== "string")) return null;
   return { id: place, founding_year: row.founding_year as number | null,
     business_history: row.business_history as string | null };
@@ -33,19 +34,23 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/history?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-history", viewer, place] as const;
+  async function read(signal: AbortSignal) {
+    const row = verified(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+    if (!row) throw new Error("Historique non confirmé.");
+    return row;
+  }
   const result = useQuery({
     queryKey,
-    queryFn: async ({ signal }) => {
-      const row = verified(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
-      if (!row) throw new Error("Historique non confirmé.");
-      return row;
-    },
+    queryFn: ({ signal }) => read(signal),
     retry: false,
     gcTime: 0,
   });
   const loaded = result.data;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [awaiting, setAwaiting] = useState<HistoryFields | null>(null);
+  const operation = useRef<AbortController>();
+  useEffect(() => () => operation.current?.abort(), []);
   const [conflict, setConflict] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   if (result.isPending) return <p>Chargement de l’histoire du commerce…</p>;
@@ -53,24 +58,28 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button></div>;
 
   const current: HistoryFields = { founding_year: loaded.founding_year, business_history: loaded.business_history };
-  const year = draft?.year ?? (loaded.founding_year === null ? "" : String(loaded.founding_year));
-  const story = draft?.story ?? (loaded.business_history ?? "");
+  const savedYear = loaded.founding_year === null ? "" : String(loaded.founding_year);
+  const savedStory = loaded.business_history ?? "";
+  const year = draft?.year ?? savedYear;
+  const story = draft?.story ?? savedStory;
+  const storyUnchanged = story === savedStory;
   const intended: HistoryFields = {
     founding_year: year === "" ? null : Number(year),
-    business_history: story === (loaded.business_history ?? "") ? loaded.business_history : (story.trim() || null),
+    business_history: storyUnchanged ? loaded.business_history : (story.trim() || null),
   };
   const baseline = draft?.baseline ?? current;
   const changed = !same(intended, current);
-  const yearValid = year === "" || (/^\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
+  const yearValid = year === savedYear || year === "" || (/^\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
     Number(year) >= 1000 && Number(year) <= currentYear);
-  const storyValid = countCharacters(story) <= 2000 && !hasForbiddenControls(story);
+  const storyValid = storyUnchanged || (countCharacters(story) <= 2000 && !hasForbiddenControls(story));
   const stale = conflict || (draft !== null && !same(baseline, current));
-  const canSave = Boolean(draft) && changed && yearValid && storyValid && !stale && !busy && !result.isFetching;
+  const locked = busy || awaiting !== null;
+  const canSave = Boolean(draft) && changed && yearValid && storyValid && !stale && !locked && !result.isFetching;
 
   function edit(patch: Partial<Pick<Draft, "year" | "story">>) {
     setDraft(previous => ({
-      year: patch.year ?? previous?.year ?? (loaded.founding_year === null ? "" : String(loaded.founding_year)),
-      story: patch.story ?? previous?.story ?? (loaded.business_history ?? ""),
+      year: patch.year ?? previous?.year ?? savedYear,
+      story: patch.story ?? previous?.story ?? savedStory,
       baseline: previous?.baseline ?? current,
     }));
     setNotice(null);
@@ -83,58 +92,91 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     }
   }
 
-  async function save() {
-    if (!canSave || !draft) return;
+  async function run(task: (signal: AbortSignal) => Promise<void>) {
+    if (operation.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    operation.current = controller;
     setBusy(true); setNotice(null);
     try {
-      if (await currentDirectoryAccount() !== viewer)
+      if (await currentDirectoryAccount(signal) !== viewer)
         throw new QmapsRequestError(409, "Session modifiée. Rechargez la page avant de réessayer.");
-      let receipt: OwnedHistory | null = null;
+      if (!signal.aborted) await task(signal);
+    } catch (error) {
+      if (!signal.aborted) {
+        setNotice({ ok: false, text: error instanceof Error ? error.message : "Impossible d’enregistrer l’histoire." });
+      }
+    } finally {
+      operation.current = undefined;
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+
+  async function confirm(receipt: OwnedHistory, submitted: HistoryFields, signal: AbortSignal) {
+    if (signal.aborted) return;
+    await cache.cancelQueries({ queryKey, exact: true });
+    if (signal.aborted) return;
+    cache.setQueryData(queryKey, receipt);
+    setAwaiting(null);
+    if (!same(receipt, submitted)) {
+      setNotice({ ok: false, text: "Enregistrement non confirmé. Votre brouillon est conservé." });
+      return;
+    }
+    setDraft(null); setConflict(false);
+    setNotice({ ok: true, text: "Historique enregistré." });
+  }
+
+  function save() {
+    if (!canSave || !draft) return;
+    void run(async signal => {
       try {
-        receipt = verified(await ownedApi<unknown>(endpoint, "PUT", {
+        const receipt = verified(await ownedApi<unknown>(endpoint, "PUT", {
           founding_year: intended.founding_year,
           business_history: intended.business_history,
           expected: baseline,
-        }), place);
-      } catch (error) {
-        if (error instanceof QmapsRequestError && error.status === 409) {
-          setConflict(true);
-          setNotice({ ok: false, text: "L’histoire a changé depuis sa lecture. Chargez la version actuelle avant de réessayer." });
+        }, signal), place);
+        if (receipt && same(receipt, intended)) {
+          await confirm(receipt, intended, signal);
           return;
         }
-        const readback = verified(await ownedApi<unknown>(endpoint, "GET"), place);
-        if (readback && same(readback, intended)) receipt = readback;
+      } catch (error) {
+        if (error instanceof QmapsRequestError && error.status === 409 && error.message === "La fiche a changé depuis sa lecture") {
+          if (!signal.aborted) {
+            setConflict(true);
+            setNotice({ ok: false, text: "L’histoire a changé depuis sa lecture. Chargez la version actuelle avant de réessayer." });
+          }
+          return;
+        }
+        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
       }
-      if (!receipt || !same(receipt, intended)) {
-        setNotice({ ok: false, text: "Enregistrement non confirmé. Votre brouillon est conservé." });
-        return;
-      }
-      await cache.cancelQueries({ queryKey, exact: true });
-      cache.setQueryData(queryKey, receipt);
-      setDraft(null); setConflict(false);
-      setNotice({ ok: true, text: "Historique enregistré." });
-    } catch (error) {
-      setNotice({ ok: false, text: error instanceof Error ? error.message : "Impossible d’enregistrer l’histoire." });
-    } finally { setBusy(false); }
+      if (signal.aborted) return;
+      setAwaiting(intended);
+      await confirm(await read(signal), intended, signal);
+    });
   }
 
   return <section className="space-y-4 rounded-xl border p-4" aria-label="Modifier l’histoire du commerce">
     <div><h3 className="font-semibold">Histoire du commerce</h3>
       <p className="text-xs text-muted-foreground">Présentez l’année de fondation et l’histoire de votre établissement.</p></div>
     <label className="block text-sm">Année de fondation
-      <Input type="number" min={1000} max={currentYear} step={1} value={year} disabled={busy}
+      <Input type="number" min={1000} max={currentYear} step={1} value={year} disabled={locked}
         onChange={event => edit({ year: event.target.value })} />
     </label>
     {!yearValid && <p role="alert">L’année doit être comprise entre 1000 et {currentYear}.</p>}
     <label className="block text-sm">Histoire
-      <Textarea maxLength={2000} value={story} disabled={busy}
+      <Textarea maxLength={2000} value={story} disabled={locked}
         onChange={event => edit({ story: event.target.value })} />
     </label>
     <p className="text-xs text-muted-foreground">{countCharacters(story)} / 2000 caractères</p>
     {!storyValid && <p role="alert">Le texte doit contenir au maximum 2000 caractères et aucun caractère de contrôle interdit.</p>}
-    {stale && <div className="space-y-2"><p role="alert">Cette fiche a été modifiée ailleurs. Votre brouillon est conservé.</p>
+    {awaiting ? <div className="space-y-2">
+      <p role={busy ? "status" : "alert"}>{busy ? "Vérification de l’enregistrement…" : "Votre brouillon est conservé dans l’attente de la vérification."}</p>
+      {!busy && <Button type="button" variant="outline" onClick={() => void run(async signal => {
+        await confirm(await read(signal), awaiting, signal);
+      })}>Vérifier l’enregistrement</Button>}
+    </div> : stale && <div className="space-y-2"><p role="alert">Cette fiche a été modifiée ailleurs. Votre brouillon est conservé.</p>
       <Button type="button" variant="outline" disabled={busy || result.isFetching} onClick={() => void refresh()}>Charger la version actuelle</Button></div>}
-    <Button type="button" disabled={!canSave} onClick={() => void save()}>Enregistrer l’histoire</Button>
+    <Button type="button" disabled={!canSave} onClick={save}>Enregistrer l’histoire</Button>
     {notice && <p role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
   </section>;
 }

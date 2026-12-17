@@ -170,6 +170,91 @@ describe("private history of a listing absent from the public directory", () => 
     ]);
   });
 
+  it.each([false, true])("unlocks a stalled claim history page and retries the same cursor (next: %s)", async isNext => {
+    const list = api + "me/claims?account=" + client.id;
+    const row = (i: number) => ({
+      placeId: "00000000-0000-4000-8000-" + String(i).padStart(12, "0"),
+      name: "Dossier de reprise " + i, status: "pending", createdAt: "2026-12-01T20:00:00.000Z",
+    });
+    const items = Array.from({ length: 20 }, (_, i) => row(i + 1));
+    const next = list + "&after=" + items[19].placeId;
+    const stalled = isNext ? next : list;
+    let reads = 0;
+    let stalledSignal: AbortSignal | null | undefined;
+    let respondLate!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { respondLate = resolve; });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...client, claim_history_available: true });
+      if (url === stalled && ++reads === 1) {
+        stalledSignal = options.signal;
+        return pending;
+      }
+      if (url === list && isNext) return Response.json({ items, nextAfter: items[19].placeId });
+      if (url === stalled) return Response.json({ items: [row(21)], nextAfter: null });
+      throw new Error("Lecture inattendue du suivi");
+    });
+    vi.stubGlobal("fetch", request);
+    vi.useFakeTimers();
+    try {
+      await open("/compte?onglet=revendications");
+      if (isNext) {
+        await vi.waitFor(() => expect(button("Voir les demandes suivantes")).toBeEnabled());
+        await act(async () => button("Voir les demandes suivantes")!.click());
+      }
+      await vi.waitFor(() => expect(stalledSignal?.aborted).toBe(false));
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+      expect(stalledSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+    expect(host).toHaveTextContent(isNext ? "Impossible de charger la suite de vos demandes." : "Impossible de vérifier vos demandes.");
+    expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(isNext ? 20 : 0);
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dossier de reprise 21"));
+    await act(async () => respondLate(Response.json({ items: [{ ...row(22), name: "Réponse arrivée trop tard" }], nextAfter: null })));
+    expect(host).not.toHaveTextContent("Réponse arrivée trop tard");
+    expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(isNext ? 21 : 1);
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual(
+      [api + "me", ...(isNext ? [list] : []), stalled, stalled].map(url => [url, "GET"]),
+    );
+  });
+
+  it("cancels the claim history read when leaving and ignores the previous response on return", async () => {
+    const history = "/compte?onglet=revendications";
+    const list = api + "me/claims?account=" + client.id;
+    let reads = 0;
+    let firstSignal: AbortSignal | null | undefined;
+    let respondLate!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { respondLate = resolve; });
+    const record = (name: string) => ({
+      items: [{ placeId: place, name, status: "pending", createdAt: "2026-12-01T20:00:00.000Z" }],
+      nextAfter: null,
+    });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json({ ...client, claim_history_available: true });
+      if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url.startsWith(api + "places?")) return Response.json([]);
+      if (url === list && ++reads === 1) {
+        firstSignal = options.signal;
+        return pending;
+      }
+      if (url === list) return Response.json(record("Dossier relu après navigation"));
+      throw new Error("Lecture inattendue du suivi");
+    });
+    vi.stubGlobal("fetch", request);
+    await open(history);
+    await vi.waitFor(() => expect(firstSignal?.aborted).toBe(false));
+    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/compte"]')!.click());
+    await vi.waitFor(() => expect(firstSignal?.aborted).toBe(true));
+    await act(async () => host.querySelector<HTMLAnchorElement>(`a[href="${history}"]`)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Dossier relu après navigation"));
+    await act(async () => respondLate(Response.json(record("Dossier d’une réponse périmée"))));
+    expect(host).not.toHaveTextContent("Dossier d’une réponse périmée");
+    expect(request.mock.calls.filter(([url]) => url === list)).toHaveLength(2);
+  });
+
   it.each([401, 409])("relit la session avant de rouvrir un historique privé refusé (%i)", async code => {
     const path = "/compte?onglet=revendications";
     const first = api + "me/claims?account=" + client.id;

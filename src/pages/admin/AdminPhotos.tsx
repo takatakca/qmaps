@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -16,43 +16,74 @@ interface Photo {
 }
 
 type PhotoTable = "business_photos" | "review_photos";
-type GalleryRead = { status: "loading" } | { status: "failed" } | { status: "ready"; photos: Photo[] };
+type PhotoCursor = Pick<Photo, "id" | "created_at">;
+type GalleryRead = { status: "loading" } | { status: "failed" } | {
+  status: "ready";
+  photos: Photo[];
+  next: PhotoCursor | null;
+  more: "idle" | "loading" | "failed";
+};
+const PAGE_SIZE = 60;
+const PHOTO_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const PHOTO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function photoCursor({ id, created_at }: Photo): PhotoCursor {
+  if (!PHOTO_ID.test(id) || typeof created_at !== "string" || !PHOTO_TIME.test(created_at) ||
+      !Number.isFinite(Date.parse(created_at))) throw new Error("Photo cursor unavailable");
+  return { id, created_at };
+}
 
 function useGallery(table: PhotoTable) {
   const [read, setRead] = useState<GalleryRead>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
+  const request = useRef<AbortController | null>(null);
+  const load = useCallback(async (after?: PhotoCursor) => {
+    if (request.current) return;
     const controller = new AbortController();
+    request.current = controller;
     const { signal } = controller;
-    const load = async () => {
-      try {
-        const query = table === "business_photos"
-          ? supabase.from("business_photos").select("id,url,created_at,business_id")
-          : supabase.from("review_photos").select("id,url,created_at,review_id");
-        const { data, error, status } = await query.order("created_at", { ascending: false }).limit(60).abortSignal(signal);
-        if (signal.aborted) return;
-        if (error || status !== 200 || !Array.isArray(data) ||
-            data.some(photo => !photo || typeof photo.id !== "string" || !photo.id.trim() ||
-              typeof photo.url !== "string" || !photo.url.trim())) {
-          setRead({ status: "failed" });
-        } else {
-          setRead({ status: "ready", photos: data });
-        }
-      } catch {
-        if (!signal.aborted) setRead({ status: "failed" });
+    setRead(current => after && current.status === "ready"
+      ? { ...current, more: "loading" } : { status: "loading" });
+    try {
+      const source = table === "business_photos"
+        ? supabase.from("business_photos").select("id,url,created_at,business_id")
+        : supabase.from("review_photos").select("id,url,created_at,review_id");
+      let query = source.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE + 1);
+      if (after) {
+        const { id, created_at: time } = after;
+        query = query.or(`created_at.lt.${time},and(created_at.eq.${time},id.lt.${id})`);
       }
-    };
+      const { data, error, status } = await query.abortSignal(signal);
+      if (signal.aborted) return;
+      if (error || status !== 200 || !Array.isArray(data) || data.length > PAGE_SIZE + 1 ||
+          data.some(photo => !photo || typeof photo.id !== "string" || !photo.id.trim() ||
+            typeof photo.url !== "string" || !photo.url.trim())) throw new Error("Gallery unavailable");
+      const page = data.slice(0, PAGE_SIZE);
+      const next = data.length > PAGE_SIZE ? photoCursor(page[PAGE_SIZE - 1]) : null;
+      if (next && next.id === after?.id) throw new Error("Photo cursor did not advance");
+      setRead(current => ({
+        status: "ready", next, more: "idle",
+        photos: after && current.status === "ready" ? [...current.photos, ...page] : page,
+      }));
+    } catch {
+      if (!signal.aborted) setRead(current => after && current.status === "ready"
+        ? { ...current, more: "failed" } : { status: "failed" });
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }, [table]);
+  useEffect(() => {
     void load();
-    return () => controller.abort();
-  }, [table, attempt]);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [load]);
   return {
     read,
-    retry: () => {
-      setRead({ status: "loading" });
-      setAttempt(value => value + 1);
-    },
+    retry: () => void load(),
+    loadMore: () => { if (read.status === "ready" && read.next) void load(read.next); },
     removePhoto: (id: string) => setRead(previous => previous.status === "ready"
-      ? { status: "ready", photos: previous.photos.filter(photo => photo.id !== id) }
+      ? { ...previous, photos: previous.photos.filter(photo => photo.id !== id) }
       : previous),
   };
 }
@@ -93,11 +124,12 @@ function AdminPhotoGallery() {
         <Button type="button" variant="outline" onClick={gallery.retry}>Réessayer la lecture</Button>
       </Card>
     );
-    const photos = gallery.read.photos;
-    return photos.length === 0 ? (
-      <Card className="p-8 text-center"><p className="text-muted-foreground">Aucune photo.</p></Card>
-    ) : (
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+    const { photos, next, more } = gallery.read;
+    return <>
+      {photos.length === 0 && !next && (
+        <Card className="p-8 text-center"><p className="text-muted-foreground">Aucune photo.</p></Card>
+      )}
+      {photos.length > 0 && <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
         {photos.map(p => (
           <Card key={p.id} className="overflow-hidden">
             <img src={p.url} alt="" className="w-full aspect-square object-cover" />
@@ -108,8 +140,14 @@ function AdminPhotoGallery() {
             </div>
           </Card>
         ))}
-      </div>
-    );
+      </div>}
+      {next && <div className="mt-4 space-y-2">
+        {more === "failed" && <p role="alert">Impossible de charger les photos suivantes.</p>}
+        <Button type="button" variant="outline" disabled={more === "loading" || deleting !== null} onClick={gallery.loadMore}>
+          {more === "loading" ? "Chargement…" : "Afficher les photos suivantes"}
+        </Button>
+      </div>}
+    </>;
   };
   const count = (read: GalleryRead) => read.status === "ready" ? ` (${read.photos.length})` : "";
 

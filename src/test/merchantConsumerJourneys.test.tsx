@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import MerchantContentEditor from "@/components/merchant/MerchantContentEditor";
@@ -43,6 +43,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  notifyManager.setNotifyFunction(callback => { act(callback); });
   cache = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -79,8 +80,11 @@ beforeEach(() => {
       if (init.method === "PATCH") {
         const index = stored.findIndex(row => "eq." + row.id === url.searchParams.get("id")
           && "eq." + row.business_id === url.searchParams.get("business_id")
-          && "eq." + row.kind === url.searchParams.get("kind"));
-        if (index < 0) return json({ code: "PGRST116", message: "No matching content" }, 406);
+          && "eq." + row.kind === url.searchParams.get("kind")
+          && (["title", "body", "link_url", "is_published"] as const).every(field =>
+            !url.searchParams.has(field) || url.searchParams.get(field) ===
+              (row[field] === null ? "is.null" : `eq.${row[field]}`)));
+        if (index < 0) return json({ code: "PGRST116", details: "The result contains 0 rows", message: "No matching content" }, 406);
         if (patchOutcome === "refused") return json({ code: "42501", message: "Denied" }, 403);
         if (patchOutcome === "removed") stored.splice(index, 1);
         else if (patchOutcome !== "not-applied") stored[index] = { ...stored[index], ...JSON.parse(String(init.body)) };
@@ -102,13 +106,14 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   cache.clear();
+  notifyManager.setNotifyFunction(callback => { callback(); });
   host.remove();
   vi.unstubAllGlobals();
 });
 async function render(element: React.ReactNode) {
   await act(async () =>
     root.render(
-      <MemoryRouter>
+      <MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }}>
         <QueryClientProvider client={cache}>{element}</QueryClientProvider>
       </MemoryRouter>,
     ),
@@ -236,6 +241,33 @@ it("updates the exact existing shop button and confirms its new public destinati
   expect(params.get("id")).toBe("eq.bouton-de-recette");
   expect(params.get("kind")).toBe("eq.action");
   expect(params.get("select")).toBe("id,business_id,kind,title,body,link_url,is_published");
+});
+
+it("garde une publication retirée dans un autre onglet et conserve le brouillon", async () => {
+  stored.push({
+    id: "actualite-de-recette", business_id: "shop", kind: "post", title: "Première actualité",
+    body: "Texte original", link_url: null, is_published: true, created_at: "2026-11-21T00:00:00Z",
+  });
+  await render(<MerchantContentEditor kind="post" />);
+  await vi.waitFor(() => expect(button("Modifier")).toBeEnabled());
+  await click(button("Modifier")!);
+  const title = host.querySelector<HTMLInputElement>('input:not([type="url"]):not([type="checkbox"])')!;
+  await input(title, "Titre corrigé");
+  stored[0] = { ...stored[0], is_published: false };
+  await click(button("Enregistrer")!);
+
+  expect(stored[0]).toMatchObject({ title: "Première actualité", is_published: false });
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Le contenu a changé depuis sa lecture."));
+  expect(title).toHaveValue("Titre corrigé");
+  expect(button("Enregistrer")).toBeDisabled();
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  const [request] = writes();
+  const params = new URL(request[0]).searchParams;
+  expect(params.get("is_published")).toBe("eq.true");
+  expect(params.get("link_url")).toBe("is.null");
+  await click(button("Annuler")!);
+  await vi.waitFor(() => expect(host).toHaveTextContent("Brouillon"));
+  expect(writes()).toHaveLength(1);
 });
 
 const updatedDestination = "https://example.ca/nouveau-menu";

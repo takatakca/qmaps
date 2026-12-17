@@ -20,8 +20,7 @@ describe("MerchantOverview truthful data presentation", () => {
     expect(code).not.toContain("Produits & Services FLEXS");
   });
 
-  it("connects call and photo actions to real user flows", () => {
+  it("connects the call action to the dialer", () => {
     expect(code).toContain("window.location.href = `tel:${phone}`");
-    expect(code).toContain('onClick={() => navigate("/merchant/photos")}');
   });
 });

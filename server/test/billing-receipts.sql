@@ -438,6 +438,7 @@ declare
   terminal_status text;
   previous_snapshot jsonb;
   terminal_snapshot jsonb;
+  replacement_snapshot jsonb;
   delayed_delivery text;
   paused_snapshot jsonb := fixture || '{"provider_subscription_id":"sub_pause_fixture","status":"canceled","raw_stripe_status":"paused"}';
 begin
@@ -481,6 +482,30 @@ begin
       and stripe_terminal_status = terminal) then
       raise exception 'The verified terminal Stripe status was not retained';
     end if;
+
+    replacement_snapshot := fixture || jsonb_build_object('provider_subscription_id', 'sub_replacement_' || terminal,
+      'plan', 'premium', 'status', 'active', 'raw_stripe_status', 'active', 'current_period_end', '2027-03-01T00:00:00Z');
+    if not public.qmaps_apply_stripe_billing_event('evt_replacement_' || terminal,
+      'checkout.session.completed', listing, merchant, '{}', replacement_snapshot) then
+      raise exception 'Expected the replacement Checkout after %', terminal;
+    end if;
+    if not public.qmaps_apply_stripe_billing_event('evt_after_replacement_' || terminal,
+      'customer.subscription.updated', listing, merchant, '{}', previous_snapshot) then
+      raise exception 'Expected the first receipt for the delayed delivery after %', terminal;
+    end if;
+    if public.qmaps_apply_stripe_billing_event('evt_after_replacement_' || terminal,
+      'customer.subscription.updated', listing, merchant, '{}', previous_snapshot) then
+      raise exception 'A replay must retain just one receipt after %', terminal;
+    end if;
+    if not exists (select 1 from public.merchant_subscriptions where business_id = listing
+      and provider_subscription_id = 'sub_replacement_' || terminal and status = 'active' and plan = 'premium'
+      and current_period_end = '2027-03-01T00:00:00Z'::timestamptz) then
+      raise exception 'A delayed Stripe snapshot after % overwrote its active replacement', terminal;
+    end if;
+    if (select count(*) from public.merchant_billing_events
+      where provider = 'stripe' and provider_event_id = 'evt_after_replacement_' || terminal) <> 1 then
+      raise exception 'A delayed delivery after replacement lost its exact receipt';
+    end if;
   end loop;
 
   if not public.qmaps_apply_stripe_billing_event('evt_pause_fixture_start', 'checkout.session.completed',
@@ -506,6 +531,15 @@ begin
 end;
 $$;
 reset role;
+
+do $$
+begin
+  if has_table_privilege('anon', 'qmaps_billing_private.replaced_terminal_stripe_subscriptions', 'select')
+    or has_table_privilege('authenticated', 'qmaps_billing_private.replaced_terminal_stripe_subscriptions', 'select,insert') then
+    raise exception 'A browser role can access the private terminal Stripe history';
+  end if;
+end;
+$$;
 
 set local role service_role;
 do $$

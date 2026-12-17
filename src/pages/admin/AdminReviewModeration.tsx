@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
-import { useAdminReviewModeration, type FlaggedReview, type ReviewDecisionAction, type ReviewDecisionIssue, type ReviewDecisionState } from "@/hooks/useAdminReviewModeration";
+import {
+  useAdminReviewModeration,
+  type DecisionAudit,
+  type FlaggedReview,
+  type ModerationCursor,
+  type ReviewDecisionAction,
+  type ReviewDecisionIssue,
+  type ReviewDecisionState,
+} from "@/hooks/useAdminReviewModeration";
 import { useAuth } from "@/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,14 +65,14 @@ function AdminReviewDecisionPage() {
   const [riskLevel, setRiskLevel] = useState<ReviewRiskLevel | "all">("all");
   const [status, setStatus] = useState<ReviewModerationStatus | "all">("all");
   const [search, setSearch] = useState("");
-  const { items, loading, queueUnavailable, refresh, updateStatus, verifyDecisionAudit, readDecisionState, recompute, addNote } = useAdminReviewModeration({
-    riskLevel,
-    status,
-  });
+  const [pages, setPages] = useState<(ModerationCursor | null)[]>([null]);
+  const { items, next, loading, queueUnavailable, refresh, updateStatus, verifyDecisionAudit, readDecisionState, recompute, addNote } =
+    useAdminReviewModeration({ riskLevel, status }, pages[pages.length - 1]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [audit, setAudit] = useState<Record<string, AuditRow[]>>({});
   const [auditRevision, setAuditRevision] = useState(0);
   const [noteStates, setNoteStates] = useState<Record<string, "saving" | "saved" | "error">>({});
+  const [noteReceipts, setNoteReceipts] = useState<Record<string, DecisionAudit>>({});
   const noteSaves = useRef(new Set<string>());
   const [recalculationStates, setRecalculationStates] = useState<
     Record<string, "pending" | "calculated" | "unconfirmed" | "audit-unconfirmed">
@@ -114,13 +122,23 @@ function AdminReviewDecisionPage() {
     return () => { cancelled = true; };
   }, [auditReviewIds, auditRevision]);
 
-  const saveNote = async (reviewId: string) => {
+  const saveNote = async (reviewId: string, readOnly = false) => {
     const draft = notes[reviewId]?.trim();
+    const pending = noteReceipts[reviewId];
     if (!draft || noteSaves.current.has(reviewId)) return;
+    if (readOnly && !pending) return;
     noteSaves.current.add(reviewId);
     setNoteStates(current => ({ ...current, [reviewId]: "saving" }));
     try {
-      await addNote(reviewId, draft);
+      let unconfirmed = pending;
+      if (!readOnly) unconfirmed = (await addNote(reviewId, draft, pending)) ?? undefined;
+      else if (pending && await verifyDecisionAudit(pending)) unconfirmed = undefined;
+      if (unconfirmed) {
+        setNoteReceipts(current => ({ ...current, [reviewId]: unconfirmed }));
+        setNoteStates(current => ({ ...current, [reviewId]: "error" }));
+        return;
+      }
+      setNoteReceipts(({ [reviewId]: _confirmed, ...current }) => current);
       setNotes(current => ({ ...current, [reviewId]: "" }));
       setNoteStates(current => ({ ...current, [reviewId]: "saved" }));
     } catch {
@@ -228,7 +246,10 @@ function AdminReviewDecisionPage() {
 
       <div className="flex flex-wrap gap-3 mb-4">
         <Select value={riskLevel} onValueChange={(value) => {
-          if (isOneOf(value, riskOptions)) setRiskLevel(value);
+          if (isOneOf(value, riskOptions)) {
+            setRiskLevel(value);
+            setPages([null]);
+          }
         }}>
           <SelectTrigger className="w-44"><SelectValue placeholder="Niveau de risque" /></SelectTrigger>
           <SelectContent>
@@ -236,7 +257,10 @@ function AdminReviewDecisionPage() {
           </SelectContent>
         </Select>
         <Select value={status} onValueChange={(value) => {
-          if (isOneOf(value, statusOptions)) setStatus(value);
+          if (isOneOf(value, statusOptions)) {
+            setStatus(value);
+            setPages([null]);
+          }
         }}>
           <SelectTrigger className="w-44"><SelectValue placeholder="Statut" /></SelectTrigger>
           <SelectContent>
@@ -246,7 +270,7 @@ function AdminReviewDecisionPage() {
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Rechercher commerce ou texte d'avis…"
+          placeholder="Rechercher sur cette page…"
           className="flex-1 min-w-[220px]"
         />
       </div>
@@ -263,7 +287,8 @@ function AdminReviewDecisionPage() {
       ) : filtered.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-8 text-center">
           <p className="text-sm font-medium text-foreground">
-            {search.trim() ? "Aucun résultat pour cette recherche." : "Aucun avis à examiner pour ces filtres."}
+            {search.trim() ? "Aucun résultat sur cette page." : pages.length > 1 || next
+              ? "Aucun avis à examiner sur cette page." : "Aucun avis à examiner pour ces filtres."}
           </p>
         </div>
       ) : (
@@ -358,7 +383,7 @@ function AdminReviewDecisionPage() {
                       setNotes(current => ({ ...current, [review.id]: draft }));
                       setNoteStates(({ [review.id]: _previous, ...current }) => current);
                     }}
-                    disabled={noteStates[review.id] === "saving"}
+                    disabled={noteStates[review.id] === "saving" || !!noteReceipts[review.id]}
                     rows={2}
                     className="flex-1"
                   />
@@ -369,17 +394,31 @@ function AdminReviewDecisionPage() {
                     disabled={noteStates[review.id] === "saving" || !notes[review.id]?.trim()}
                     onClick={() => void saveNote(review.id)}
                   >
-                    {noteStates[review.id] === "saving" ? "Enregistrement…" : "Ajouter"}
+                    {noteStates[review.id] === "saving" ? "Vérification…" : noteReceipts[review.id] ? "Réessayer la note" : "Ajouter"}
                   </Button>
                 </div>
                 {noteStates[review.id] === "error" && (
-                  <p role="alert" className="text-sm text-destructive">L’enregistrement de la note n’a pas été confirmé. Vérifiez l’historique avant de réessayer.</p>
+                  <div className="space-y-2">
+                    <p role="alert" className="text-sm text-destructive">L’enregistrement de la note n’a pas été confirmé. Vérifiez l’historique avant de réessayer.</p>
+                    {noteReceipts[review.id] && <Button type="button" size="sm" variant="outline"
+                      onClick={() => void saveNote(review.id, true)}>Relire la note</Button>}
+                  </div>
                 )}
                 {noteStates[review.id] === "saved" && <p role="status" className="text-sm">Note enregistrée.</p>}
               </div>
             </li>
           ); })}
         </ul>
+      )}
+
+      {(pages.length > 1 || next) && (
+        <nav aria-label="Pages de la file de modération" className="mt-4 flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" disabled={pages.length === 1 || loading || decisionPending || !!confirmation}
+            onClick={() => setPages(pages.slice(0, -1))}>Avis à modérer plus récents</Button>
+          <span className="text-sm text-muted-foreground">Page {pages.length}</span>
+          <Button type="button" variant="outline" disabled={!next || loading || decisionPending || !!confirmation}
+            onClick={() => { if (next) setPages([...pages, next]); }}>Avis à modérer plus anciens</Button>
+        </nav>
       )}
 
       <AlertDialog open={!!confirmation} onOpenChange={(open) => { if (!open && !decisionLock.current) setConfirmation(null); }}>

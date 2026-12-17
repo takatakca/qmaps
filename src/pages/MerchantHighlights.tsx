@@ -9,6 +9,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 type ProfileUpdate = { logo_url: string | null; profile_highlights: string[] };
+type ProfileDraft = {
+  baseline: ProfileUpdate;
+  logo_url: string;
+  profile_highlights: string[];
+};
+
+const sameHighlights = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((item, index) => item === b[index]);
 
 function ProfileEditor({
   businessId,
@@ -22,41 +30,61 @@ function ProfileEditor({
   const inFlight = useRef(false);
   const result = useQuery({
     queryKey: key,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data, error } = await supabase
         .from("businesses")
-        .select("logo_url,profile_highlights")
+        .select("id,logo_url,profile_highlights")
         .eq("id", businessId)
         .eq("owner_user_id", userId)
+        .abortSignal(signal)
         .single();
       if (error) throw error;
+      if (data?.id !== businessId || !Array.isArray(data.profile_highlights)) throw new Error("Profil non confirmé");
       return data;
     },
   });
-  const [draft, setDraft] = useState<{
-    logo_url: string;
-    profile_highlights: string[];
-  } | null>(null);
+  const [draft, setDraft] = useState<ProfileDraft | null>(null);
   const current = draft ?? {
     logo_url: result.data?.logo_url ?? "",
     profile_highlights: result.data?.profile_highlights ?? [],
   };
   const url = publicContentUrl(current.logo_url.trim());
+  const logoEdited = draft !== null && current.logo_url !== (draft.baseline.logo_url ?? "");
+  const invalidLogo = logoEdited && !!current.logo_url.trim() && !url;
+  const changes: Partial<ProfileUpdate> = {};
+  if (draft && logoEdited && url !== draft.baseline.logo_url) changes.logo_url = url;
+  if (draft && !sameHighlights(current.profile_highlights, draft.baseline.profile_highlights)) {
+    changes.profile_highlights = current.profile_highlights;
+  }
+  const hasChanges = Object.keys(changes).length > 0;
+  function edit(next: Partial<Pick<ProfileDraft, "logo_url" | "profile_highlights">>) {
+    const baseline = draft?.baseline ?? result.data;
+    if (!inFlight.current && baseline) setDraft({ ...current, ...next, baseline });
+  }
   const write = useMutation({
-    mutationFn: async (update: ProfileUpdate) => {
+    mutationFn: async ({ update, baseline }: { update: Partial<ProfileUpdate>; baseline: ProfileUpdate }) => {
       await cache.cancelQueries({ queryKey: key, exact: true });
-      const { data, error } = await supabase
+      let query = supabase
         .from("businesses")
         .update(update)
         .eq("owner_user_id", userId)
-        .eq("id", businessId)
-        .select("id,logo_url,profile_highlights")
-        .single();
+        .eq("id", businessId);
+      if (update.logo_url !== undefined) {
+        query = baseline.logo_url === null
+          ? query.is("logo_url", null)
+          : query.eq("logo_url", baseline.logo_url);
+      }
+      if (update.profile_highlights !== undefined) {
+        // Classic stores only the fixed highlight codes in this text array.
+        query = query.filter("profile_highlights", "eq", `{${baseline.profile_highlights.join(",")}}`);
+      }
+      const { data, error } = await query.select("id,logo_url,profile_highlights").maybeSingle();
       if (error) throw error;
-      if (data?.id !== businessId || data.logo_url !== update.logo_url
-        || !Array.isArray(data.profile_highlights) || data.profile_highlights.length !== update.profile_highlights.length
-        || !data.profile_highlights.every((item, index) => item === update.profile_highlights[index])) {
-        throw new Error("Profile update not confirmed");
+      if (data?.id !== businessId || !Array.isArray(data.profile_highlights)
+        || (data.logo_url !== null && typeof data.logo_url !== "string")
+        || (update.logo_url !== undefined && data.logo_url !== update.logo_url)
+        || (update.profile_highlights !== undefined && !sameHighlights(data.profile_highlights, update.profile_highlights))) {
+        throw new Error("Profil non confirmé");
       }
       return data;
     },
@@ -66,8 +94,21 @@ function ProfileEditor({
     },
     onSettled: () => { inFlight.current = false; },
   });
+  async function useCurrentProfile() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      const fresh = await result.refetch();
+      if (fresh.isSuccess) {
+        setDraft(null);
+        write.reset();
+      }
+    } finally {
+      inFlight.current = false;
+    }
+  }
   if (result.isPending) return <p>Chargement…</p>;
-  if (result.isError)
+  if (result.isError && !result.data)
     return (
       <Button onClick={() => result.refetch()}>
         Recharger les informations
@@ -78,9 +119,9 @@ function ProfileEditor({
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!draft || inFlight.current || write.isPending || (!!current.logo_url.trim() && !url)) return;
+        if (!draft || !hasChanges || invalidLogo || inFlight.current || write.isPending || result.isFetching) return;
         inFlight.current = true;
-        write.mutate({ logo_url: url, profile_highlights: current.profile_highlights });
+        write.mutate({ update: changes, baseline: draft.baseline });
       }}
     >
       <label>
@@ -89,13 +130,11 @@ function ProfileEditor({
           type="url"
           maxLength={2048}
           value={current.logo_url}
-          disabled={write.isPending}
-          onChange={(e) => {
-            if (!inFlight.current) setDraft({ ...current, logo_url: e.target.value });
-          }}
+          disabled={write.isPending || result.isFetching}
+          onChange={(e) => edit({ logo_url: e.target.value })}
         />
       </label>
-      <fieldset disabled={write.isPending} className="space-y-2">
+      <fieldset disabled={write.isPending || result.isFetching} className="space-y-2">
         <legend>Points forts de votre commerce (jusqu’à six)</legend>
         {Object.entries(highlights).map(([id, label]) => (
           <label key={id} className="flex gap-2">
@@ -107,9 +146,7 @@ function ProfileEditor({
                 current.profile_highlights.length >= 6
               }
               onChange={(e) => {
-                if (inFlight.current) return;
-                setDraft({
-                  ...current,
+                edit({
                   profile_highlights: e.target.checked
                     ? [...current.profile_highlights, id]
                     : current.profile_highlights.filter((x) => x !== id),
@@ -121,15 +158,16 @@ function ProfileEditor({
         ))}
       </fieldset>
       {write.isError && (
-        <p role="alert">
-          Enregistrement impossible. Votre saisie est conservée.
-        </p>
+        <div className="space-y-2">
+          <p role="alert">Enregistrement impossible. Votre saisie est conservée.</p>
+          <Button type="button" variant="outline" disabled={result.isFetching} onClick={useCurrentProfile}>
+            Remplacer la saisie par le profil actuel
+          </Button>
+        </div>
       )}
       {write.isSuccess && !draft && <p role="status">Profil enregistré.</p>}
       <Button
-        disabled={
-          !draft || write.isPending || (!!current.logo_url.trim() && !url)
-        }
+        disabled={!hasChanges || invalidLogo || write.isPending || result.isFetching}
       >
         Enregistrer
       </Button>

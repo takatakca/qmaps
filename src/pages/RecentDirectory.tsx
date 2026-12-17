@@ -9,13 +9,14 @@ import { Button } from "@/components/ui/button";
 import { directoryAccountKey } from "@/hooks/useDirectoryAccount";
 import { ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
 import { recentDirectory, recentPlaceLimit } from "@/lib/recentDirectory";
+import { withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 export default function RecentDirectory() {
   const cache = useQueryClient();
   const [holdingRecovery, setHoldingRecovery] = useState(false);
   const history = useQuery({
     queryKey: ["qmaps-recent-directory"],
-    queryFn: ({ signal }) => recentDirectory(signal),
+    queryFn: ({ signal }) => withOwnedRequestDeadline(signal, recentDirectory),
     retry: false,
     refetchOnMount: "always",
     // A successful registration/recovery changes the cookie before its one-time

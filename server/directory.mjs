@@ -337,12 +337,13 @@ export async function directoryPreferences(db, userId) {
 
 export async function saveDirectoryPreference(db, userId, businessId, action) {
   if (!["view", "dismiss"].includes(action)) throw new ApiError(400, "Action invalide");
+  // Transactions can commit out of order. Keep the latest captured visit time.
   const result = await db.query(`
     INSERT INTO public.qmaps_directory_preferences (user_id, business_id, viewed_at, dismissed)
     SELECT $1, b.id, CASE WHEN $3 = 'view' THEN now() END, $3 = 'dismiss'
     FROM public.businesses b WHERE b.id = $2 AND ${visible}
     ON CONFLICT (user_id, business_id) DO UPDATE SET
-      viewed_at = coalesce(excluded.viewed_at, qmaps_directory_preferences.viewed_at),
+      viewed_at = greatest(excluded.viewed_at, qmaps_directory_preferences.viewed_at),
       dismissed = excluded.dismissed OR qmaps_directory_preferences.dismissed
     WHERE excluded.dismissed OR NOT qmaps_directory_preferences.dismissed`, [userId, businessId, action]);
   if (!result.rowCount) {

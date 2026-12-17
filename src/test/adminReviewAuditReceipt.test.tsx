@@ -31,7 +31,7 @@ beforeEach(() => {
   api.eq.mockReturnValue({ maybeSingle: api.read });
   api.select.mockReturnValue({ eq: api.eq });
   api.from.mockImplementation((table: string) => {
-    if (table === "reviews") return { select: () => ({ order: () => ({ limit: async () => ({ data: [review], error: null }) }) }) };
+    if (table === "reviews") return { select: () => ({ order: () => ({ order: () => ({ limit: async () => ({ data: [review], error: null }) }) }) }) };
     if (table === "admin_audit_logs") return { insert: api.insert, select: api.select };
     throw new Error("Unexpected table " + table);
   });

@@ -23,6 +23,10 @@ const CHOICE_GROUPS = {
   large_party_gratuity: { kind: "single", values: ["Gratuity included", "Tipping optional", "Tip"] },
   tip: { kind: "single", values: ["We suggest gratuity", "Tipping optional"] },
 };
+export const editableLegacyAmenities = [
+  ...BOOLEAN_KEYS,
+  ...Object.entries(CHOICE_GROUPS).flatMap(([key, { values }]) => values.map(value => `${key}::${value}`)),
+];
 const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 export const AMENITY_SUBKEYS = ["boolean", "single", "multi"];
 
@@ -35,6 +39,19 @@ export function rawAmenityProjection(attributes) {
     single: isObject(a.single) ? a.single : {},
     multi: isObject(a.multi) ? a.multi : {},
   };
+}
+
+// An edit must provide the exact sections from the previous read. Older
+// clients can still omit the separate legacy snapshot.
+export function parseAmenityRevision(input) {
+  if (!isObject(input) ||
+      !AMENITY_SUBKEYS.every(key => Object.hasOwn(input, key) && isObject(input[key])) ||
+      Object.keys(input).some(key => key !== "legacyAmenities" && !AMENITY_SUBKEYS.includes(key))) return null;
+  const { boolean, single, multi, legacyAmenities } = input;
+  if (legacyAmenities !== undefined && legacyAmenities !== null &&
+      (!Array.isArray(legacyAmenities) || !legacyAmenities.every(value =>
+        value === null || (typeof value === "string" && value.isWellFormed() && !value.includes("\0"))))) return null;
+  return { structured: { boolean, single, multi }, legacy: legacyAmenities };
 }
 
 // Lecture structurée avec repli sur le tableau hérité amenities.

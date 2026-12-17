@@ -11,6 +11,7 @@ import {
   publishingTerms,
   termsVersion,
 } from "./publishers.mjs";
+import { isUtf8 } from "node:buffer";
 import { createServer } from "node:http";
 import { listVisibleReviews, readOwnReview } from "./review-list.mjs";
 import { randomUUID } from "node:crypto";
@@ -20,13 +21,17 @@ import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
-import { ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
+import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
+import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
-import { parseAttributes, sanitizeAttributes, toLegacyAmenities, rawAmenityProjection } from "./attributes.mjs";
+import {
+  editableLegacyAmenities, parseAmenityRevision, parseAttributes, rawAmenityProjection,
+  sanitizeAttributes, toLegacyAmenities,
+} from "./attributes.mjs";
 import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
-import { canonicalSpecialHours } from "./special-hours.mjs";
+import { canonicalSpecialHours, specialHoursBodyLimit } from "./special-hours.mjs";
 import { canonicalBusinessHistory } from "./history.mjs";
 import { storefrontActionUpdate } from "./storefront-action.mjs";
 import { menuDraftContentInput, menuDraftInput } from "./menu-draft.mjs";
@@ -71,6 +76,13 @@ const ownConversationReadRoute = new RegExp('^/v1/me/conversations/(' + uuid + '
 const ownNotificationReadRoute = new RegExp('^/v1/me/notifications/(' + uuid + ')/read$', 'i');
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
+const ownerPostWithdrawalReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_withdraw_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const ownerPostEditReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post_content(uuid,uuid)'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),'EXECUTE') IS TRUE`;
 const ownerMenuRoute = /^\/v1\/places\/([^/]+)\/owner-menu(?:\/([^/]+))?$/i;
 const ownerMenuReady = `
   NOT EXISTS (
@@ -122,42 +134,39 @@ const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/r
 const placeClaimWithdrawalRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/withdrawals/(" + uuid + ")$", "i");
 const ownerSubscriptionRoute = new RegExp("^/v1/places/(" + uuid + ")/billing/subscription$", "i");
 const ownWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/(" + uuid + ")$", "i");
+const currentWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/current$", "i");
 const ownerWaitlistRoute = new RegExp("^/v1/places/(" + uuid + ")/waitlist/queue(?:/(" + uuid + "))?$", "i");
 const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject|reject-with-reason))?)?$",
   "i",
 );
-const claimRejectionReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_reject_place_claim_with_code(uuid,text)'),
-      ('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),
-      ('public.qmaps_admin_claim_rejection_code(uuid)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+const applicantClaimRejectionCodeReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const adminClaimRejectionCodeReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_admin_claim_rejection_code(uuid)'),'EXECUTE') IS TRUE`;
+const claimRejectionReady = `(${applicantClaimRejectionCodeReady}) AND (${adminClaimRejectionCodeReady})
+  AND has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_reject_place_claim_with_code(uuid,text)'),'EXECUTE') IS TRUE`;
 const claimDecisionHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_recent_place_claim_decisions()'),'EXECUTE') IS TRUE`;
-const claimWithdrawalReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),
-      ('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),
-      ('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+const claimWithdrawalContextReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const claimWithdrawalReceiptReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const claimWithdrawalReady = `(${claimWithdrawalContextReady}) AND (${claimWithdrawalReceiptReady})
+  AND has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)'),'EXECUTE') IS TRUE`;
 const listingReportReceiptRoute = new RegExp("^/v1/console/listing-reports/(" + uuid + ")/receipt$", "i");
-const listingReportReceiptReady = `
+const listingReportReceiptStoreReady = `
   EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname='qmaps_private' AND c.relname='listing_report_receipts' AND c.relkind='r') AND NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_moderate_listing(uuid,text)'),
-      ('public.qmaps_read_listing_report_receipt(uuid)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+    WHERE n.nspname='qmaps_private' AND c.relname='listing_report_receipts' AND c.relkind='r')`;
+const listingReportReceiptReaderReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_listing_report_receipt(uuid)'),'EXECUTE') IS TRUE`;
+const listingReportReceiptReady = `(${listingReportReceiptStoreReady}) AND (${listingReportReceiptReaderReady})`;
+const listingReportModerationReady = `(${listingReportReceiptReady})
+  AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_moderate_listing(uuid,text)'),'EXECUTE') IS TRUE`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
+const ownerTransferPageSize = 100;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
   AND NOT EXISTS (
@@ -168,6 +177,8 @@ const ownerTransferReady = `
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
+const ownerTransferPagingReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_pending_owner_transfers_page(timestamptz,uuid)'), 'EXECUTE') IS TRUE`;
 const ownerTransferInitiationReady = `
   to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL
   AND NOT EXISTS (
@@ -181,6 +192,7 @@ const moderationRoute = new RegExp(
   "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove|preview))?$",
   "i",
 );
+const photoReportPageSize = 50;
 const photoRoute = new RegExp(
   "^/v1/photos/(" + uuid + ")(?:/(cover|report))?$",
   "i",
@@ -209,12 +221,14 @@ async function read(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-async function body(req, limit = 16384) {
+async function body(req, limit = 16384, { strictUtf8 = false } = {}) {
   if (req.headers["content-type"]?.split(";")[0] !== "application/json")
     throw new ApiError(415, "JSON requis");
   let obj;
   try {
-    obj = JSON.parse((await read(req, limit)).toString());
+    const payload = await read(req, limit);
+    if (strictUtf8 && !isUtf8(payload)) throw new ApiError(400, "JSON invalide");
+    obj = JSON.parse(payload.toString("utf8"));
   } catch (e) {
     if (e instanceof ApiError) throw e;
     throw new ApiError(400, "JSON invalide");
@@ -263,8 +277,10 @@ function ownedPostContentFields(data) {
       Object.keys(expected).length !== 2 || !Object.hasOwn(expected, "title") || !Object.hasOwn(expected, "body") ||
       ![data.title, data.body, expected.title, expected.body].every(expectedText))
     throw new ApiError(400, "Contenu de publication invalide");
-  // New content follows the publishing limits. The revision stays raw.
-  return [field(data, "title", 100), field(data, "body", 2000), expected.title, expected.body];
+  // Preserve unchanged historical content while validating each new value.
+  const title = data.title === expected.title ? expected.title : field(data, "title", 100);
+  const text = data.body === expected.body ? expected.body : field(data, "body", 2000);
+  return [title, text, expected.title, expected.body];
 }
 function ownedOperatingStatusFields(data) {
   const allowed = ["open", "temporarily_closed", "seasonal"];
@@ -312,9 +328,13 @@ function scoped(id, fn, options) {
   }, options);
 }
 
-async function claimWithdrawalAvailable(db) {
-  const { rows: [{ available }] } = await db.query(`SELECT (${claimWithdrawalReady}) AS available`);
-  return available === true;
+async function applicantClaimCapabilities(db) {
+  const { rows: [capabilities] } = await db.query(
+    `SELECT (${applicantClaimRejectionCodeReady}) AS "includeRejectionCode",
+      (${claimWithdrawalContextReady}) AS "includeWithdrawal",
+      (${claimWithdrawalReady}) AS "canWithdraw"`,
+  );
+  return capabilities;
 }
 async function publicPlaceMenuAvailable(db) {
   const { rows: [{ ready }] } = await db.query(`SELECT has_function_privilege(
@@ -371,6 +391,7 @@ async function route(req, res) {
   const moderation = moderationRoute.exec(path);
   const photoOperation = moderation?.[2]?.toLowerCase();
   const photoPreview = photoOperation === "preview";
+  const photoReportsPage = path === "/v1/console/photo-reports/page";
   const ownerPost = (method === "GET" || method === "DELETE") && ownerPostRoute.exec(path);
   const ownerPostContent = ownerPostContentRoute.exec(path);
   const ownerMenu = ownerMenuRoute.exec(path);
@@ -398,11 +419,11 @@ async function route(req, res) {
   const claimDecisionHistory = path === "/v1/console/claim-decisions";
   const listingReportReceipt = listingReportReceiptRoute.exec(path);
   const place = placeRoute.exec(path);
-  if (photoPreview || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
+  if (photoPreview || photoReportsPage || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
       ownerTransfer || ownReview || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
       ownNotificationsReadAll || ownUnreadCounts || ownConversationThread || ownConversationMessages ||
       ownConversationMessageReceipt || ownConversationRead || ownNotificationRead ||
-      (method === "GET" && placeClaim) || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
+      placeClaim || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
       place?.[2]?.toLowerCase() === "menu")
     res.setHeader("Cache-Control", "private, no-store");
   if (method === "GET" && path === "/v1/release")
@@ -451,18 +472,26 @@ async function route(req, res) {
         AND (${ownerMenuDraftReady})
         AND (${ownerMenuDraftEditReady})
         AND (${ownerTransferReady})
+        AND (${ownerTransferPagingReady})
         AND (${ownerTransferInitiationReady})
+        AND (${ownerReviewsReady})
+        AND (${ownerPostWithdrawalReady})
+        AND (${ownerPostEditReady})
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
-        AND (${listingReportReceiptReady})
+        AND (${listingReportModerationReady})
         AND (${ownReviewHistoryReady})
         AND (${messagingReady})
         AND (${claimWithdrawalReady})
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND NOT EXISTS (
+          -- The scoped owner catalogue and direct editor reads use column grants.
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description'),
-            ('is_active'), ('status')) AS needed(column_name)
+            ('is_active'), ('status'), ('phone'), ('website'), ('address'), ('region'),
+            ('postal_code'), ('latitude'), ('longitude'), ('hours_json'), ('hours'), ('special_hours'),
+            ('founding_year'), ('business_history'), ('attributes'), ('amenities'), ('payment_methods'),
+            ('languages'), ('accessibility')) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
             AND attribute.attname=needed.column_name AND attribute.attnum>0 AND NOT attribute.attisdropped
           WHERE has_column_privilege('authenticated',businesses,attribute.attnum,'SELECT') IS DISTINCT FROM true
@@ -474,16 +503,20 @@ async function route(req, res) {
             ('public.qmaps_submit_place_claim(uuid,text,text,text)'),
             ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
             ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
-            ('public.qmaps_read_owned_post(uuid,uuid)'),
-            ('public.qmaps_withdraw_owned_post(uuid,uuid)'),
-            ('public.qmaps_read_owned_post_content(uuid,uuid)'),
-            ('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
             ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
             ('public.qmaps_edit_owned_place_profile(uuid,text,text)'),
             ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)'),
             ('public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text)'),
+            ('public.qmaps_edit_owned_place_contact_guarded(uuid,text,text,text,text)'),
+            ('public.qmaps_edit_owned_place_address_guarded(uuid,text,text,text,text,text,text,text,text)'),
+            ('public.qmaps_set_owned_place_categories_guarded(uuid,uuid[],uuid[])'),
+            ('public.qmaps_set_owned_place_hours_guarded(uuid,jsonb,text,jsonb)'),
+            ('public.qmaps_set_owned_place_special_hours_guarded(uuid,jsonb,jsonb)'),
+            ('public.qmaps_set_owned_place_history_guarded(uuid,integer,text,integer,text)'),
+            ('public.qmaps_set_owned_place_attributes_guarded(uuid,text[],text[],text[],text[],text[],text[])'),
+            ('public.qmaps_set_owned_place_amenities_guarded(uuid,jsonb,text[],jsonb,jsonb,text[])'),
             ('public.qmaps_read_owned_place_subscription(uuid)')
           ) AS required(signature)
           WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
@@ -706,6 +739,21 @@ async function route(req, res) {
         throw error;
       }
     }
+    if (method === "GET" && target?.toLowerCase() === "page" && !decision) {
+      const result = await scoped(viewer, async db => {
+        const { rows: [{ allowed, available }] } = await db.query(
+          `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${ownerTransferPagingReady}) AS available`,
+        );
+        if (!allowed) throw new ApiError(403, "Accès administrateur requis");
+        if (!available) throw new ApiError(404, "Introuvable");
+        const cursor = timestampCursor(url.searchParams, "Curseur de transfert invalide");
+        return db.query(`SELECT * FROM public.qmaps_pending_owner_transfers_page($1,$2) ORDER BY "createdAt",id`, cursor);
+      }, { readOnly: true });
+      const items = result.rows.slice(0, ownerTransferPageSize).map(({ cursorTime, ...row }) => row);
+      const last = result.rows[ownerTransferPageSize - 1];
+      const nextCursor = result.rows.length > ownerTransferPageSize ? encodeTimestampCursor(last.cursorTime, last.id) : null;
+      return reply(res, 200, { items, nextCursor });
+    }
     if (target && (target.length !== 36 || !uuidValue.test(target)))
       throw new ApiError(404, "Demande introuvable");
     if (method === "GET" && !decision) {
@@ -806,6 +854,19 @@ async function route(req, res) {
     const selection = ownerReviewSelection(url.searchParams, placeId, viewer);
     return reply(res, 200, await scoped(viewer, db => readOwnerReviews(db, placeId, viewer, selection), { readOnly: true }));
   }
+  const currentWaitlist = currentWaitlistRoute.exec(path);
+  if (currentWaitlist && method === "GET") {
+    res.setHeader("Cache-Control", "private, no-store");
+    const viewer = requireUser(id);
+    requireBoundAccount(url.searchParams, viewer);
+    const { rows: [request] } = await scoped(viewer, db => db.query(
+      `SELECT id,status FROM public.guest_requests
+       WHERE business_id=$1 AND user_id=$2 AND kind='waitlist'
+       AND status IN ('pending','accepted')`,
+      [currentWaitlist[1], viewer],
+    ), { readOnly: true });
+    return reply(res, 200, { request: request ?? null });
+  }
   const ownRequest = ownWaitlistRoute.exec(path);
   if (ownRequest && ["GET", "PATCH"].includes(method)) {
     res.setHeader("Cache-Control", "private, no-store");
@@ -840,8 +901,10 @@ async function route(req, res) {
     const viewer = requireUser(id);
     const after = ownClaimHistoryCursor(url.searchParams);
     checkExpectedAccount(url.searchParams, viewer);
-    return reply(res, 200, await scoped(viewer, async db =>
-      ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && await claimWithdrawalAvailable(db)), { readOnly: true }));
+    return reply(res, 200, await scoped(viewer, async db => {
+      const { rows: [capability] } = await db.query(`SELECT (${claimWithdrawalContextReady}) AS available`);
+      return ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && capability.available);
+    }, { readOnly: true }));
   }
   if (placeClaimWithdrawal && ["GET", "POST"].includes(method)) {
     const viewer = requireUser(id);
@@ -851,7 +914,9 @@ async function route(req, res) {
     const subject = { account: viewer, placeId: place.toLowerCase(), claimId: claim.toLowerCase() };
     const write = method === "POST";
     return reply(res, 200, await scoped(viewer, async db => {
-      if (!await claimWithdrawalAvailable(db)) throw new ApiError(404, "Retrait des demandes indisponible");
+      const readiness = write ? claimWithdrawalReady : claimWithdrawalReceiptReady;
+      const { rows: [capability] } = await db.query(`SELECT (${readiness}) AS available`);
+      if (!capability.available) throw new ApiError(404, "Retrait des demandes indisponible");
       if (write) {
         const data = await body(req, 1024);
         if (Object.keys(data).length !== 1 || data.confirmed !== true)
@@ -868,7 +933,7 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const requestId = claimReceiptRequestId(url.searchParams);
     return reply(res, 200, await scoped(viewer, async db =>
-      readClaimSubmission(db, claimSubmission[1], requestId, await claimWithdrawalAvailable(db)), { readOnly: true }));
+      readClaimSubmission(db, claimSubmission[1], requestId, await applicantClaimCapabilities(db)), { readOnly: true }));
   }
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
@@ -877,13 +942,13 @@ async function route(req, res) {
     const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
       return reply(res, 200, await scoped(id, async db =>
-        readClaim(db, placeId, bound, bound && await claimWithdrawalAvailable(db)), { readOnly: true }));
+        readClaim(db, placeId, bound ? await applicantClaimCapabilities(db) : undefined), { readOnly: true }));
     }
-    const input = await body(req);
+    const input = await body(req, undefined, { strictUtf8: true });
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {
-      withdrawalAvailable: bound ? () => claimWithdrawalAvailable(db) : undefined,
+      rejectedReplayCapabilities: bound ? () => applicantClaimCapabilities(db) : undefined,
     })));
   }
   if (claimDecisionHistory && method === "GET") {
@@ -904,8 +969,14 @@ async function route(req, res) {
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
-    if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1]
-      ? db => readClaimDecision(db, consoleClaim[1], hasExactAccount(url.searchParams, id)) : claimQueue, { readOnly: true }));
+    if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1] ? async db => {
+      let includeRejectionCode = false;
+      if (hasExactAccount(url.searchParams, id)) {
+        const { rows: [capability] } = await db.query(`SELECT (${adminClaimRejectionCodeReady}) AS available`);
+        includeRejectionCode = capability.available === true;
+      }
+      return readClaimDecision(db, consoleClaim[1], includeRejectionCode);
+    } : claimQueue, { readOnly: true }));
     return reply(res, 200, await scoped(id, async db => {
       const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
       if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
@@ -919,6 +990,8 @@ async function route(req, res) {
         if (!hasExactAccount(url.searchParams, id))
           throw new ApiError(400, "Compte de gestion invalide");
         if (!Object.hasOwn(data, "rejectionCode")) throw new ApiError(400, "Motif de refus requis");
+        const { rows: [capability] } = await db.query(`SELECT (${claimRejectionReady}) AS available`);
+        if (!capability.available) throw new ApiError(404, "Motif de refus indisponible");
         return decideClaim(db, consoleClaim[1], "reject", data.rejectionCode);
       }
       if (decision === "reject" && Object.hasOwn(data, "rejectionCode"))
@@ -1080,11 +1153,13 @@ async function route(req, res) {
   if (
     (path === "/v1/console" && method === "GET") ||
     moderation ||
+    photoReportsPage ||
     closures ||
     listingReport
   ) {
     requireUser(id);
-    checkExpectedAccount(url.searchParams, id);
+    if (photoReportsPage) requireBoundAccount(url.searchParams, id);
+    else checkExpectedAccount(url.searchParams, id);
     const roles = await scoped(id, (db) =>
       db.query(
         "SELECT 1 FROM public.user_roles WHERE user_id=$1 AND role='admin'",
@@ -1099,12 +1174,14 @@ async function route(req, res) {
         return reply(res, 200, entries.rows);
       }
       if (listingReport[1] && method === "POST") {
-        const result = await scoped(id, (db) =>
-          db.query("SELECT public.qmaps_moderate_listing($1,$2) AS changed", [
-            listingReport[1],
-            listingReport[2],
-          ]),
-        );
+        const result = await scoped(id, async (db) => {
+          // Upgraded moderation writes a durable receipt. Only accept a new
+          // decision if that receipt can be read back on the upgraded schema.
+          const { rows: [{ receiptUnavailable }] } = await db.query(`SELECT
+            (${listingReportReceiptStoreReady}) AND NOT (${listingReportReceiptReaderReady}) AS "receiptUnavailable"`);
+          if (receiptUnavailable) throw new ApiError(503, "Confirmation de modération indisponible");
+          return db.query("SELECT public.qmaps_moderate_listing($1,$2) AS changed", listingReport.slice(1));
+        });
         if (!result.rows[0].changed)
           throw new ApiError(409, "Signalement déjà traité");
         return reply(res, 204);
@@ -1150,7 +1227,7 @@ async function route(req, res) {
       }
       throw new ApiError(404, "Introuvable");
     }
-    if (moderation) {
+    if (moderation || photoReportsPage) {
       if (photoPreview) {
         if (method !== "GET") throw new ApiError(404, "Introuvable");
         const value = first(await pool.query(
@@ -1160,18 +1237,28 @@ async function route(req, res) {
         ));
         return replyPhoto(res, value);
       }
-      if (method === "GET" && !moderation[1]) {
+      if (method === "GET" && !moderation?.[1]) {
+        const cursor = photoReportsPage
+          ? timestampCursor(url.searchParams, "Curseur des photos signalées invalide")
+          : [null, null];
         const flagged = await pool.query(
           // A hidden listing may no longer be readable by the gateway role.
           // Keep its report reviewable without granting access to its names.
-          `SELECT r.photo_id AS id,coalesce(b.name,'Fiche masquée') AS name,count(*)::int AS reports
+          `SELECT r.photo_id AS id,coalesce(b.name,'Fiche masquée') AS name,count(*)::int AS reports,
+             to_char(min(r.created_at) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "cursorTime"
            FROM qmaps_private.gallery_reports r JOIN qmaps_private.media m ON m.id=r.photo_id
            LEFT JOIN public.businesses b ON b.id=m.business_id GROUP BY r.photo_id,b.name
-           ORDER BY min(r.created_at),r.photo_id LIMIT 50`,
+           HAVING $1::timestamptz IS NULL OR (min(r.created_at),r.photo_id) > ($1::timestamptz,$2::uuid)
+           ORDER BY min(r.created_at),r.photo_id LIMIT $3`,
+          [...cursor, photoReportPageSize + Number(photoReportsPage)],
         );
-        return reply(res, 200, flagged.rows);
+        const items = flagged.rows.slice(0, photoReportPageSize).map(({ id, name, reports }) => ({ id, name, reports }));
+        if (!photoReportsPage) return reply(res, 200, items);
+        const last = flagged.rows[photoReportPageSize - 1];
+        const nextCursor = flagged.rows.length > photoReportPageSize ? encodeTimestampCursor(last.cursorTime, last.id) : null;
+        return reply(res, 200, { items, nextCursor });
       }
-      if (method === "POST" && moderation[1]) {
+      if (method === "POST" && moderation?.[1]) {
         await transaction(pool, async (db) => {
           // Lock the photo before resolving reports so concurrent decisions serialize.
           first(
@@ -1199,9 +1286,11 @@ async function route(req, res) {
         (SELECT count(*)::int FROM qmaps_private.accounts) AS accounts,
         (SELECT count(*)::int FROM qmaps_private.media) AS media,
         (${ownerTransferReady}) AS owner_transfers_available,
+        ((${ownerTransferReady}) AND (${ownerTransferPagingReady})) AS owner_transfer_paging_available,
         ((${ownerTransferReady}) AND (${ownerTransferInitiationReady})) AS owner_transfer_create_available,
         (${claimRejectionReady}) AS claim_rejection_reason_available,
         (${claimDecisionHistoryReady}) AS claim_decision_history_available,
+        true AS photo_report_paging_available,
         (${listingReportReceiptReady}) AS listing_report_receipt_available`,
     );
     return reply(res, 200, {
@@ -1236,6 +1325,7 @@ async function route(req, res) {
       business_mail_available: first(result).business_mail_available,
       project_requests_available: first(result).project_requests_available,
       own_waitlist_cancellation_available: true,
+      own_waitlist_current_available: true,
       publisher_block_management_available: true,
     });
   }
@@ -1294,9 +1384,12 @@ async function route(req, res) {
       (
         await scoped(id, (db) =>
           db.query(
-            `SELECT id,name,city,true AS waitlist_queue_available,true AS waitlist_settings_available,
-                is_active AS owner_review_paging_available, is_active AS owner_post_withdrawal_available,
-                is_active AS owner_post_edit_available,
+            `SELECT id,name,city,true AS waitlist_queue_available,
+                is_active IS TRUE AS waitlist_settings_available,
+                CASE WHEN is_active IS FALSE THEN false WHEN is_active AND (${ownerReviewsReady}) THEN true END
+                  AS owner_review_paging_available,
+                (is_active AND (${ownerPostWithdrawalReady})) AS owner_post_withdrawal_available,
+                (is_active AND (${ownerPostEditReady})) AS owner_post_edit_available,
                 (is_active AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
                   AND (${ownerStorefrontActionReady})) AS owner_storefront_action_available,
                 (is_active IS TRUE AND ${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)
@@ -1353,23 +1446,26 @@ async function route(req, res) {
     }
     // The two exact snapshots may contain up to four UTF-8 bytes per character
     // or escaped characters. Leave room for both while bounding this route.
-    const data = await body(req, 32768);
+    const data = await body(req, 32768, { strictUtf8: true });
+    const profileText = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
     if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const { expected } = data;
-    const descriptionOnly = expected !== undefined && !Object.hasOwn(data, "name");
+    if (expected !== undefined && (!expected || typeof expected !== "object" || Array.isArray(expected) ||
+        Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
+        !profileText(expected.name) || (expected.description !== null && !profileText(expected.description)))) {
+      throw new ApiError(400, "Version de la fiche invalide");
+    }
+    // Clients that submit the complete snapshot may echo the unedited name.
+    // Compare it before trimming and leave the stored value intact under lock.
+    const descriptionOnly = expected !== undefined && (!Object.hasOwn(data, "name") || data.name === expected.name);
     const name = descriptionOnly ? null : field(data, "name", 512, codePointLength);
-    if (name !== null && /\p{Cc}/u.test(name)) throw new ApiError(400, "Profil du commerce invalide");
+    if (name !== null && (!profileText(name) || /\p{Cc}/u.test(name))) {
+      throw new ApiError(400, "Profil du commerce invalide");
+    }
     let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
     if (expected !== undefined) {
-      if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
-          Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
-          typeof expected.name !== "string" || expected.name.includes("\0") ||
-          (expected.description !== null &&
-            (typeof expected.description !== "string" || expected.description.includes("\0")))) {
-        throw new ApiError(400, "Version de la fiche invalide");
-      }
       statement = descriptionOnly ?
         "SELECT * FROM public.qmaps_edit_owned_place_description_guarded($1,$2,$3,$4)" :
         "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)";
@@ -1379,7 +1475,7 @@ async function route(req, res) {
     const keepDescription = expected !== undefined && data.description === expected.description;
     const description = keepDescription ? data.description :
       typeof data.description === "string" ? data.description.trim() : null;
-    if (!keepDescription && (description === null || codePointLength(description) > 2000 || description.includes("\0"))) {
+    if (!keepDescription && (!profileText(description) || codePointLength(description) > 2000)) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const values = descriptionOnly ? [profileRoute[1], description] : [profileRoute[1], name, description];
@@ -1406,24 +1502,29 @@ async function route(req, res) {
       ));
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 8192);
+    // Classic could percent-encode a 2,048-unit website after validating its
+    // input length. Each UTF-16 unit can expand to nine bytes. Allow both
+    // copies of that legacy URL in the revision envelope, plus the phone fields.
+    const data = await body(req, 48 * 1024, { strictUtf8: true });
     const invalidContact = () => { throw new ApiError(400, "Coordonnées du commerce invalides"); };
+    // Keep the values compared by PostgreSQL identical to the decoded text.
+    const contactText = (value) => value === null ||
+      (typeof value === "string" && value.isWellFormed() && !value.includes("\0"));
     if (Object.keys(data).some((key) => !["phone", "website", "expected"].includes(key)) ||
         !Object.hasOwn(data, "phone") || !Object.hasOwn(data, "website")) invalidContact();
     const { expected } = data;
     if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         !Object.hasOwn(expected, "phone") || !Object.hasOwn(expected, "website") ||
         Object.keys(expected).some((key) => !["phone", "website"].includes(key)) ||
-        ![expected.phone, expected.website].every((value) =>
-          value === null || (typeof value === "string" && !value.includes("\0")))) {
+        ![expected.phone, expected.website].every(contactText)) {
       throw new ApiError(400, "Version de la fiche invalide");
     }
+    if (!contactText(data.phone) || !contactText(data.website)) invalidContact();
     // The guarded function preserves a verbatim legacy value the client
     // resubmits unchanged (including NULL or text outside current limits).
     const keepPhone = data.phone === expected.phone;
     let phone = data.phone;
     if (!keepPhone) {
-      if (phone !== null && typeof phone !== "string") invalidContact();
       phone = typeof phone === "string" ? phone.trim() : null;
       if (phone === "") phone = null;
       if (phone !== null && (codePointLength(phone) > 40 || /\p{Cc}/u.test(phone))) invalidContact();
@@ -1431,7 +1532,6 @@ async function route(req, res) {
     const keepWebsite = data.website === expected.website;
     let website = data.website;
     if (!keepWebsite) {
-      if (website !== null && typeof website !== "string") invalidContact();
       website = typeof website === "string" ? normalizeBusinessWebsite(website) : null;
       if (typeof data.website === "string" && data.website.trim() && website === null) invalidContact();
     }
@@ -1530,16 +1630,20 @@ async function route(req, res) {
     if (Object.keys(data).some((key) => !["category_ids", "expected"].includes(key)) ||
         !isUuidList(data.category_ids) || !isUuidList(data.expected)) invalidCategories();
     try {
-      // The guarded function returns an empty set both for "not owned" and for
-      // "owner cleared all categories", so ownership is checked explicitly.
       const result = await scoped(viewer, async (db) => {
-        const owned = await db.query(
-          "SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=$2", [categoriesRoute[1], viewer]);
-        if (!owned.rowCount) return null;
         const written = await db.query(
           "SELECT * FROM public.qmaps_set_owned_place_categories_guarded($1,$2,$3)",
           [categoriesRoute[1], data.category_ids, data.expected]);
-        return written.rows.map((r) => r.category_id);
+        if (written.rowCount) return written.rows.map((r) => r.category_id);
+        // The same empty set can mean an actual clear or loss of ownership
+        // while waiting for the lock. Confirm the empty result after the
+        // guarded call, which keeps the listing locked on success.
+        const { rows: [listing] } = await db.query(
+          `SELECT NOT EXISTS (SELECT 1 FROM public.business_categories bc WHERE bc.business_id=b.id) AS empty
+           FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2`, [categoriesRoute[1], viewer]);
+        if (!listing) return null;
+        if (!listing.empty || data.category_ids.length) throw new ApiError(409, "La fiche a changé depuis sa lecture");
+        return [];
       });
       if (!result) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, { id: categoriesRoute[1], category_ids: result });
@@ -1598,7 +1702,7 @@ async function route(req, res) {
       ), { readOnly: true });
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 32768);
+    const data = await body(req, specialHoursBodyLimit);
     const invalidSpecialHours = () => { throw new ApiError(400, "Heures spéciales invalides"); };
     if (Object.keys(data).some((key) => !["special_hours", "expected"].includes(key)) ||
         !Object.hasOwn(data, "special_hours") || !Object.hasOwn(data, "expected")) invalidSpecialHours();
@@ -1639,9 +1743,9 @@ async function route(req, res) {
         !data.expected || typeof data.expected !== "object" || Array.isArray(data.expected) ||
         Object.keys(data.expected).some((key) => !["founding_year", "business_history"].includes(key)) ||
         !Object.hasOwn(data.expected, "founding_year") || !Object.hasOwn(data.expected, "business_history")) invalidHistory();
-    const next = canonicalBusinessHistory(data.founding_year, data.business_history);
-    const expected = canonicalBusinessHistory(data.expected.founding_year, data.expected.business_history);
-    if (!next || !expected) invalidHistory();
+    const { expected } = data;
+    const next = canonicalBusinessHistory(data.founding_year, data.business_history, expected);
+    if (!next) invalidHistory();
     const history = next.business_history !== expected.business_history && typeof next.business_history === "string" && next.business_history.trim() === ""
       ? null : next.business_history;
     try {
@@ -1674,9 +1778,9 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const projectRow = (row) => ({
       id: row.id,
-      // Display model with legacy fallback; expected is the raw stored projection.
+      // The legacy fallback is visible to the owner and part of the revision.
       attributes: parseAttributes({ attributes: row.attributes, amenities: row.amenities }),
-      expected: rawAmenityProjection(row.attributes),
+      expected: { ...rawAmenityProjection(row.attributes), legacyAmenities: row.amenities },
     });
     if (method === "GET") {
       const result = await scoped(viewer, (db) => db.query(
@@ -1690,16 +1794,16 @@ async function route(req, res) {
     const invalidAmenities = () => { throw new ApiError(400, "Commodités invalides"); };
     if (Object.keys(data).some((key) => !["attributes", "expected"].includes(key)) ||
         !Object.hasOwn(data, "attributes") || !Object.hasOwn(data, "expected")) invalidAmenities();
-    // Reject reserved keys / unknown values; keep only the current schema.
     const sanitized = sanitizeAttributes(data.attributes);
-    if (!sanitized) invalidAmenities();
-    const amenityJson = JSON.stringify({ boolean: sanitized.boolean, single: sanitized.single, multi: sanitized.multi });
+    const expected = parseAmenityRevision(data.expected);
+    if (!sanitized || !expected) invalidAmenities();
+    const amenityJson = JSON.stringify(sanitized);
     const legacy = toLegacyAmenities(sanitized);
-    const expected = rawAmenityProjection(data.expected);
     try {
       const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4)",
-        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected)],
+        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
+        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected.structured),
+          expected.legacy === undefined ? null : JSON.stringify(expected.legacy), editableLegacyAmenities],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, projectRow(first(result)));
@@ -1733,11 +1837,17 @@ async function route(req, res) {
         !keys.every((key) => Object.hasOwn(data.expected, key))) invalidAttrs();
     const next = {}, expected = {};
     for (const key of keys) {
-      const value = sanitizeAttributeList(data[key], ATTRIBUTE_LISTS[key]);
-      const exp = sanitizeAttributeList(data.expected[key], ATTRIBUTE_LISTS[key]);
-      if (!value || !exp) invalidAttrs();
-      next[key] = value;
-      expected[key] = exp;
+      const allowed = ATTRIBUTE_LISTS[key];
+      const value = sanitizeAttributeList(data[key], allowed);
+      const snapshot = data.expected[key];
+      if (!value || !Array.isArray(snapshot) || !snapshot.every(item =>
+        item === null || (typeof item === "string" && item.isWellFormed() && !item.includes("\0")))) invalidAttrs();
+      // The guarded SQL update validates the entire snapshot against the
+      // stored row under lock. Keep existing legacy choices, including nulls,
+      // from that snapshot and accept edits only to current options.
+      const legacy = new Set(snapshot.filter(item => !allowed.includes(item)));
+      next[key] = [...value, ...legacy];
+      expected[key] = snapshot;
     }
     try {
       const result = await scoped(viewer, (db) => db.query(
@@ -2046,18 +2156,18 @@ async function route(req, res) {
       obj.party_size > 30
     )
       throw new ApiError(400, "Nombre de personnes invalide");
-    return reply(
-      res,
-      201,
-      first(
-        await scoped(id, (db) =>
-          db.query(
-            "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
-            [business, obj.party_size, field(obj, "name", 80)],
-          ),
-        ),
-      ),
-    );
+    const name = field(obj, "name", 80);
+    try {
+      const result = await scoped(id, db => db.query(
+        "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
+        [business, obj.party_size, name],
+      ));
+      return reply(res, 201, first(result));
+    } catch (error) {
+      if (error?.code === "23505" && error.constraint === "guest_one_open_request")
+        throw new ApiError(409, "Une demande est déjà active");
+      throw error;
+    }
   }
   if (action === "photos" && method === "POST") {
     const data = await read(req, 3 * 1024 * 1024),

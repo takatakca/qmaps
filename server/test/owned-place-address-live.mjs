@@ -74,9 +74,28 @@ export async function verifyOwnedPlaceAddress({ localApi, place, owner, observer
   assert.equal(qcKept.latitude, 45.5);
   assert.equal(qcKept.region, "QC");
 
-  // Un vrai changement de ville déplace et retire le repère.
-  const moved = await save({ address: qcKept.address, city: "Laval", region: "QC",
-    postal_code: qcKept.postal_code, expected: expectedFrom(qcKept) });
+  // L’éditeur plie le complément dans l’adresse. L’ajout ou le remplacement
+  // d’une unité n’altère pas le repère de l’entrée du même bâtiment.
+  const withSuite = await save({ ...expectedFrom(qcKept), address: qcKept.address + ", Ste 200", expected: expectedFrom(qcKept) });
+  assert.deepEqual(withSuite, { ...qcKept, address: qcKept.address + ", Ste 200" });
+  const withUnit = await save({ ...expectedFrom(withSuite), address: qcKept.address + ", Unité #12-B", expected: expectedFrom(withSuite) });
+  assert.deepEqual(withUnit, { ...qcKept, address: qcKept.address + ", Unité #12-B" });
+  const pinnedDetail = await request("/v1/browser/directory/" + place.id);
+  assert.equal(pinnedDetail.address, withUnit.address);
+  assert.equal(pinnedDetail.latitude, withUnit.latitude);
+  assert.equal(pinnedDetail.longitude, withUnit.longitude);
+  await save({ ...expectedFrom(withUnit), expected: expectedFrom(withSuite) }, 409);
+  assert.deepEqual(await read(), withUnit);
+
+  // Changer l’adresse civique retire le repère, même avec la même unité.
+  const newStreet = await save({ ...expectedFrom(withUnit), address: "2000 rue Sainte-Catherine O, Unité #12-B",
+    expected: expectedFrom(withUnit) });
+  assert.equal(newStreet.latitude, null);
+  assert.equal(newStreet.longitude, null);
+
+  // Réattester un repère sur la fiche de recette avant le changement de ville.
+  await seed({ latitude: 45.5, longitude: -73.57 });
+  const moved = await save({ ...expectedFrom(newStreet), city: "Laval", expected: expectedFrom(newStreet) });
   assert.equal(moved.city, "Laval");
   assert.equal(moved.latitude, null);
   assert.equal(moved.longitude, null);
@@ -99,6 +118,84 @@ export async function verifyOwnedPlaceAddress({ localApi, place, owner, observer
   await save({ address: moved.address, city: moved.city, region: moved.region, postal_code: "y".repeat(21), expected: expectedFrom(moved) }, 400);
   await save({ address: moved.address, city: moved.city, region: moved.region, postal_code: moved.postal_code, autre: 1, expected: expectedFrom(moved) }, 400);
   assert.deepEqual(await read(), moved);
+
+  // Fold imported whitespace before comparing the location. Changing one of
+  // these labels should preserve the existing pin and its public projection.
+  const pin = { latitude: 45.5, longitude: -73.57 };
+  for (const [field, inherited, normalized] of [
+    ["region", "\tQC\t", "Québec"],
+    ["region", "\t ", "Québec"],
+    ["city", "\tLaval\t", "Laval"],
+  ]) {
+    await seed({ [field]: inherited, ...pin });
+    const before = await read();
+    assert.equal(before[field], inherited);
+    const corrected = await save({ ...expectedFrom(before), [field]: normalized, expected: expectedFrom(before) });
+    const label = `Formatting correction for inherited ${field} ${JSON.stringify(inherited)}`;
+    assert.equal(corrected[field], normalized, label);
+    assert.deepEqual({ latitude: corrected.latitude, longitude: corrected.longitude }, pin, label);
+    assert.deepEqual(await read(), corrected);
+    const publicAddress = await request(`/v1/browser/directory/${place.id}`);
+    assert.equal(publicAddress[field], normalized, label);
+    assert.equal(publicAddress.latitude, pin.latitude, label);
+    assert.equal(publicAddress.longitude, pin.longitude, label);
+  }
+  console.log("Owner address preserves the public pin after whitespace-only corrections to inherited city and province labels.");
+
+  const formattedAddress = {
+    address: "2000 rue Sainte-Catherine O, Unité #12-B",
+    city: "Laval",
+    region: "QC",
+    postal_code: "H7N 2J4",
+  };
+  const inheritedAddress = {
+    address: "2000\u00a0rue Sainte-Catherine O,\u202fUnité #12-B",
+    city: "\u00a0Laval\u202f",
+    region: "\u202fQC\u00a0",
+    postal_code: "H7N\u20072J4",
+  };
+  for (const field of Object.keys(formattedAddress)) {
+    await seed({ ...formattedAddress, [field]: inheritedAddress[field], ...pin });
+    const before = await read();
+    assert.equal(before[field], inheritedAddress[field]);
+    const corrected = await save({ ...formattedAddress, expected: expectedFrom(before) });
+    const label = `Non-breaking whitespace correction for ${field}`;
+    assert.deepEqual(corrected, { id: place.id, ...formattedAddress, ...pin }, label);
+    assert.deepEqual(await read(), corrected, label);
+    const publicAddress = await request(`/v1/browser/directory/${place.id}`);
+    assert.equal(publicAddress[field], formattedAddress[field], label);
+    assert.equal(publicAddress.latitude, pin.latitude, label);
+    assert.equal(publicAddress.longitude, pin.longitude, label);
+  }
+  console.log("Owner address preserves its public pin after non-breaking whitespace corrections in street, city, province, and postal code.");
+
+  // An imported trailing separator must not hide the unit from the entrance comparison.
+  const updatedUnit = { ...formattedAddress, address: "2000 rue Sainte-Catherine O, Unité #12-C" };
+  for (const space of ["\u00a0", "\u2007", "\u202f"]) {
+    const imported = { ...formattedAddress, address: space + formattedAddress.address + space };
+    await seed({ ...imported, ...pin });
+    const before = await read();
+    assert.deepEqual(expectedFrom(before), imported);
+    const edited = await save({ ...updatedUnit, expected: expectedFrom(before) });
+    const label = `Unit edit with inherited U+${space.codePointAt(0).toString(16).toUpperCase()} at the edges`;
+    assert.deepEqual(edited, { id: place.id, ...updatedUnit, ...pin }, label);
+    const publicAddress = await request(`/v1/browser/directory/${place.id}`);
+    assert.equal(publicAddress.address, updatedUnit.address, label);
+    assert.equal(publicAddress.latitude, pin.latitude, label);
+    assert.equal(publicAddress.longitude, pin.longitude, label);
+  }
+  const importedMove = { ...formattedAddress, address: formattedAddress.address + "\u00a0" };
+  await seed({ ...importedMove, ...pin });
+  const movedEntrance = await save({ ...formattedAddress,
+    address: "2100 rue Sainte-Catherine O, Unité #12-B", expected: importedMove });
+  assert.deepEqual(await read(), movedEntrance);
+  assert.equal(movedEntrance.latitude, null);
+  assert.equal(movedEntrance.longitude, null);
+  const publicMove = await request(`/v1/browser/directory/${place.id}`);
+  assert.equal(publicMove.address, movedEntrance.address);
+  assert.equal(publicMove.latitude, null);
+  assert.equal(publicMove.longitude, null);
+  console.log("Owner address preserves the public pin when changing an inherited unit with trailing non-breaking space and clears it after a street move.");
 
   // Valeur héritée hors limites, semée par la fixture : lecture verbatim, et un
   // changement d'un autre champ la préserve sans la revalider.

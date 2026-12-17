@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import OwnedTransferInitiation from "@/components/account/OwnedTransferInitiation";
+import OwnedTransferInitiation, { type TransferInitiationAttempt } from "@/components/account/OwnedTransferInitiation";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 
 const route = "console/owner-transfers";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const cursorFormat = /^[A-Za-z0-9_-]{1,160}$/;
 const isId = (value: unknown): value is string => typeof value === "string" && value.length === 36 && uuid.test(value);
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const validTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
@@ -18,9 +19,19 @@ const staleDecision = "La demande ou le propriétaire a changé.";
 
 type Identity = { id: string; placeId: string; currentOwnerId: string; requestedOwnerId: string };
 type Transfer = Identity & { placeName: string; reason: string | null; createdAt: string; approvalAvailable: boolean };
+type TransferPage = { items: Transfer[]; nextCursor: string | null };
 type Decision = "approve" | "reject";
-type Attempt = { transfer: Transfer; decision: Decision; note: string | null };
+type Attempt = { transfer: Identity; decision: Decision; note: string | null };
 type Check = "confirmed" | "other" | "unconfirmed";
+type ReceiptState<T> = [T | null, Dispatch<SetStateAction<T | null>>];
+const ReceiptContext = createContext<{ decision: ReceiptState<Attempt>; creation: ReceiptState<TransferInitiationAttempt> } | null>(null);
+
+export function OwnedTransferReceiptScope({ children }: { children: ReactNode }) {
+  const decision = useState<Attempt | null>(null);
+  const creation = useState<TransferInitiationAttempt | null>(null);
+  return <ReceiptContext.Provider value={{ decision, creation }}>{children}</ReceiptContext.Provider>;
+}
+
 const sameParties = (a: Identity, b: Identity) => a.id === b.id && a.placeId === b.placeId &&
   a.currentOwnerId === b.currentOwnerId && a.requestedOwnerId === b.requestedOwnerId;
 
@@ -31,6 +42,14 @@ function queue(value: unknown): Transfer[] {
       typeof row.approvalAvailable !== "boolean" || (row.reason !== null && typeof row.reason !== "string")) ||
       new Set(value.map(row => row.id)).size !== value.length) throw new Error(publicFailure);
   return value as Transfer[];
+}
+
+function transferPage(value: unknown): TransferPage {
+  if (!isRecord(value) || (value.nextCursor !== null &&
+      (typeof value.nextCursor !== "string" || !cursorFormat.test(value.nextCursor)))) throw new Error(publicFailure);
+  const items = queue(value.items);
+  if (items.length > 100 || (!items.length && value.nextCursor !== null)) throw new Error(publicFailure);
+  return { items, nextCursor: typeof value.nextCursor === "string" ? value.nextCursor : null };
 }
 
 function check(value: unknown, attempt: Attempt): Check {
@@ -60,37 +79,71 @@ async function withTimeout<T>(signal: AbortSignal, fetchResult: (signal: AbortSi
   }
 }
 
-export default function OwnedTransferQueue({ userId, onVerifySession, creationAvailable = false }: {
-  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; creationAvailable?: boolean;
+export default function OwnedTransferQueue({ userId, onVerifySession, creationAvailable = false, pagingAvailable = false }: {
+  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; creationAvailable?: boolean; pagingAvailable?: boolean;
 }) {
-  return <ScopedTransferQueue key={userId} userId={userId} onVerifySession={onVerifySession} creationAvailable={creationAvailable} />;
+  return <ScopedTransferQueue key={userId} userId={userId} onVerifySession={onVerifySession}
+    creationAvailable={creationAvailable} pagingAvailable={pagingAvailable} />;
 }
 
-function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
-  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; creationAvailable: boolean;
+function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagingAvailable }: {
+  userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; creationAvailable: boolean; pagingAvailable: boolean;
 }) {
-  const scope = "?" + new URLSearchParams({ account: userId });
+  const account = new URLSearchParams({ account: userId });
+  const scope = "?" + account;
+  const [history, setHistory] = useState<(string | null)[]>([null]);
+  const cursor = pagingAvailable ? history[history.length - 1] : undefined;
+  const params = new URLSearchParams(account);
+  if (cursor) params.set("after", cursor);
+  const listRoute = pagingAvailable ? route + "/page?" + params : route + scope;
   const [review, setReview] = useState<Transfer | null>(null);
   const [decision, setDecision] = useState<Decision | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [note, setNote] = useState("");
-  const [pending, setPending] = useState<Attempt | null>(null);
+  const localDecision = useState<Attempt | null>(null);
+  const localCreation = useState<TransferInitiationAttempt | null>(null);
+  const receipts = useContext(ReceiptContext);
+  const [pending, setPending] = receipts?.decision ?? localDecision;
+  const [creationAttempt, setCreationAttempt] = receipts?.creation ?? localCreation;
+  const openListingSeparately = !!(pending || creationAttempt);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const running = useRef<AbortController | null>(null);
   useEffect(() => () => running.current?.abort(), []);
 
-  function closeReview() { setReview(null); setDecision(null); setConfirmed(false); setNote(""); }
-  const access = useModerationQueue({
-    userId, name: "owner-transfers", readFailureMessage: publicFailure, onVerifySession,
+  const closeReview = useCallback(() => { setReview(null); setDecision(null); setConfirmed(false); setNote(""); }, []);
+  useEffect(() => {
+    closeReview();
+    if (!pagingAvailable) setHistory([null]);
+  }, [closeReview, pagingAvailable]);
+  const access = useModerationQueue<TransferPage>({
+    userId, name: "owner-transfers", cursor, readFailureMessage: publicFailure, onVerifySession,
     onRefused: () => { closeReview(); setStatus(""); setError(""); },
-    read: signal => withTimeout(signal, async bounded => queue(await ownedApi<unknown>(route + scope, "GET", undefined, bounded))),
+    read: signal => withTimeout(signal, async bounded => {
+      const value = await ownedApi<unknown>(listRoute, "GET", undefined, bounded);
+      return pagingAvailable ? transferPage(value) : { items: queue(value), nextCursor: null };
+    }),
   });
   const { query } = access;
   const locked = busy || access.refusal !== null || query.isFetching || query.isError;
-  const selected = review && query.data?.find(row => sameParties(row, review));
-  const noteValid = note.length <= 500 && !/\p{Cc}/u.test(note);
+  const selected = review && query.data?.items.find(row => sameParties(row, review));
+  const previous = pagingAvailable && history.length > 1;
+  const nextCursor = query.isSuccess ? query.data.nextCursor : null;
+  const next = nextCursor !== null && !history.includes(nextCursor) ? nextCursor : null;
+  const navigationLocked = busy || query.isFetching || !!pending;
+  const decisionNote = note.trim();
+  const noteValid = Array.from(decisionNote).length <= 500 && !/\p{Cc}/u.test(note);
+
+  function changePage(direction: "previous" | "next") {
+    if (navigationLocked || running.current || access.refusal) return;
+    if (direction === "previous" && previous) setHistory(current => current === history ? current.slice(0, -1) : current);
+    else if (direction === "next" && next !== null) setHistory(current => current === history ? [...current, next] : current);
+    else return;
+    closeReview();
+    setStatus("");
+    setError("");
+  }
 
   async function run(task: (signal: AbortSignal) => Promise<void>) {
     if (running.current || access.refusal) return;
@@ -127,7 +180,8 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
   function decide() {
     if (locked || pending || !review || !selected || !decision || !confirmed || !noteValid ||
         (decision === "approve" && !selected.approvalAvailable)) return;
-    const attempt: Attempt = { transfer: review, decision, note: note.trim() || null };
+    const { id, placeId, currentOwnerId, requestedOwnerId } = review;
+    const attempt: Attempt = { transfer: { id, placeId, currentOwnerId, requestedOwnerId }, decision, note: decisionNote || null };
     void run(async signal => {
       setStatus("");
       setError("");
@@ -137,7 +191,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
         const receipt = await withTimeout(signal, bounded => ownedApi<unknown>(
           `${route}/${attempt.transfer.id}/${attempt.decision}${scope}`, "POST", {
             confirmed: true, note: attempt.note,
-            expected: { placeId: review.placeId, currentOwnerId: review.currentOwnerId, requestedOwnerId: review.requestedOwnerId },
+            expected: { placeId, currentOwnerId, requestedOwnerId },
           }, bounded));
         if (signal.aborted) return;
         const result = check(receipt, attempt);
@@ -164,7 +218,8 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
   return <section className="space-y-3" aria-labelledby="qmaps-owner-transfers-title">
     <h3 id="qmaps-owner-transfers-title" className="text-xl font-semibold">Transferts de gestion des fiches</h3>
     {creationAvailable && <OwnedTransferInitiation userId={userId} visible={!access.refusal && query.isSuccess}
-      disabled={locked || !!pending} onRefused={access.refuse} onCreated={() => void query.refetch()} />}
+      disabled={locked || !!pending} attempt={creationAttempt} setAttempt={setCreationAttempt}
+      onRefused={access.refuse} onCreated={() => void query.refetch()} />}
     {access.refusal ? <div className="space-y-2">
       <p role="alert">{access.recoveryError || access.refusal.message}</p>
       <Button type="button" variant="outline" disabled={busy || access.verifying}
@@ -184,9 +239,11 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
         <Button type="button" variant="outline" disabled={busy || query.isFetching} onClick={() => void query.refetch()}>
           Réessayer de charger les transferts
         </Button>
-      </div> : !query.data?.length ? <p>Aucun transfert en attente.</p> : <ul className="space-y-2">
-        {query.data.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
-          <Link className="font-semibold underline" to={ownedListingUrl(row.placeId)}>{row.placeName}</Link>
+      </div> : !query.data?.items.length ? <p>{previous ? "Aucun transfert en attente sur cette page." : "Aucun transfert en attente."}</p> : <ul className="space-y-2">
+        {query.data.items.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
+          <Link className="font-semibold underline" to={ownedListingUrl(row.placeId)}
+            target={openListingSeparately ? "_blank" : undefined} rel={openListingSeparately ? "noopener" : undefined}
+            aria-label={openListingSeparately ? `${row.placeName} (nouvel onglet)` : undefined}>{row.placeName}</Link>
           <p>Demande reçue le <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
           {!selected || selected.id !== row.id ? <Button type="button" variant="outline" disabled={locked || !!pending}
             onClick={() => { closeReview(); setStatus(""); setError(""); setReview(row); }}>Examiner le transfert</Button> : <>
@@ -204,7 +261,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
             </div>
             {decision && <div className="space-y-2">
               <label className="block text-sm">Note interne facultative
-                <Textarea value={note} maxLength={500} disabled={locked} onChange={event => setNote(event.target.value)} />
+                <Textarea value={note} disabled={locked} onChange={event => setNote(event.target.value)} />
               </label>
               {!noteValid && <p role="alert">La note doit être sur une seule ligne et compter au plus 500 caractères.</p>}
               <label className="flex items-start gap-2">
@@ -219,6 +276,14 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable }: {
           </>}
         </li>)}
       </ul>}
+      {(previous || next !== null) && <nav className="flex flex-wrap gap-2" aria-label="Pages des transferts de gestion">
+        <Button type="button" variant="outline" disabled={navigationLocked || !previous} onClick={() => changePage("previous")}>
+          Page précédente
+        </Button>
+        <Button type="button" variant="outline" disabled={navigationLocked || next === null} onClick={() => changePage("next")}>
+          Page suivante
+        </Button>
+      </nav>}
     </>}
   </section>;
 }

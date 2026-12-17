@@ -18,6 +18,8 @@ const postgres = ["-h", "/var/run/postgresql", "-U", "postgres"];
 const sql = readFileSync(new URL("./backup-restore-evidence.sql", import.meta.url), "utf8");
 const suffix = randomBytes(6).toString("hex");
 const partial = "/tmp/qmaps-ci-no-posts-" + suffix + ".dump";
+const stale = "/tmp/qmaps-ci-stale-receipt-" + suffix + ".dump";
+const accountColumns = "/tmp/qmaps-ci-account-columns-" + suffix + ".dump";
 
 function execute(command, args, input) {
   try {
@@ -32,11 +34,11 @@ function evidence(database) {
   return JSON.parse(execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], sql));
 }
 
-function restore(copy, name) {
+function restore(copy, name, inspect = evidence) {
   execute("createdb", [...postgres, "--template=template0", name]);
   try {
     execute("pg_restore", [...postgres, "--exit-on-error", "--dbname=" + name, copy]);
-    return evidence(name);
+    return inspect(name);
   } finally {
     execute("dropdb", [...postgres, "--if-exists", name]);
   }
@@ -53,6 +55,29 @@ function complete(result) {
 
 const original = evidence("qmaps");
 assert.ok(complete(original), "Les données synthétiques attendues doivent exister avant la comparaison.");
+const checker = "/opt/qmaps/server/db/verify-backup.sh";
+const expectedDigest = execute("sha256sum", [archive]).split(/\s+/)[0];
+assert.match(expectedDigest, /^[a-f0-9]{64}$/);
+const different = (expectedDigest[0] === "0" ? "1" : "0") + expectedDigest.slice(1);
+for (const badDigest of [different, "", expectedDigest.slice(1)]) {
+  assert.throws(() => docker(["exec", dbContainer, "sh", checker, archive, badDigest]),
+    error => error.status === 1 && /^Archive does not match the recorded SHA-256$/m.test(error.stderr ?? ""),
+    "La restauration doit refuser une empreinte erronée, vide ou tronquée.");
+}
+const backupReport = execute("sh", [checker, archive, expectedDigest]);
+assert.match(backupReport, /^recorded_sha256_verified true$/m);
+assert.match(backupReport, /^claim_workflow_restored true$/m);
+assert.equal(backupReport.match(/^archive_sha256 (.+)$/m)?.[1], expectedDigest);
+assert.match(backupReport, /^archive_sha256 [a-f0-9]{64}$/m, "Le vérificateur doit publier le SHA-256 de l'archive.");
+assert.match(backupReport, /^archive_bytes [1-9][0-9]*$/m, "Le vérificateur doit publier la taille de l'archive.");
+assert.match(backupReport, /^archive_toc_entries [1-9][0-9]*$/m, "Le vérificateur doit inspecter un TOC PostgreSQL non vide.");
+const sourceCounts = JSON.parse(backupReport.match(/^source_counts_before (.+)$/m)?.[1] ?? "null");
+const restoredCounts = JSON.parse(backupReport.match(/^restored_counts (.+)$/m)?.[1] ?? "null");
+const sourceCountsAfter = JSON.parse(backupReport.match(/^source_counts_after (.+)$/m)?.[1] ?? "null");
+assert.deepEqual(restoredCounts, sourceCounts, "Les décomptes source et restaurés doivent être identiques.");
+assert.deepEqual(sourceCountsAfter, sourceCounts, "La source doit rester stable pendant la vérification.");
+assert.ok(sourceCounts.guest_requests > 0 && sourceCounts.directory_preferences > 0,
+  "Les demandes et préférences synthétiques doivent figurer dans l’archive complète.");
 const restored = restore(archive, "qmaps_ci_restore_" + suffix);
 assert.ok(complete(restored), "La base restaurée doit contenir les données et conserver les droits attendus.");
 assert.ok(Object.keys(original).every(key => restored[key] === original[key]),
@@ -63,14 +88,92 @@ try {
   // It must still restore successfully, but fail the semantic completion gate.
   execute("pg_dump", [...postgres, "--dbname=qmaps", "--format=custom",
     "--exclude-table-data=public.business_content", "--file=" + partial]);
-  execute("sh", ["/opt/qmaps/server/db/verify-backup.sh", partial]);
+  let partialRejected = false;
+  try {
+    docker(["exec", dbContainer, "sh", "/opt/qmaps/server/db/verify-backup.sh", partial]);
+  } catch (error) {
+    partialRejected = error.status === 1 &&
+      /^Restored business row counts differ from the source snapshot$/m.test(error.stderr ?? "");
+  }
+  assert.ok(partialRejected, "Le vérificateur doit refuser une archive dont les décomptes métier diffèrent de la source.");
   const incomplete = restore(partial, "qmaps_ci_restore_partial_" + suffix);
   assert.ok(incomplete.publicPosts === 0 && incomplete.postFingerprint === "" && !complete(incomplete),
     "La recette doit détecter une archive SQL valide dont il manque les publications.");
   assert.ok(Object.keys(original).filter(key => key !== "publicPosts" && key !== "postFingerprint")
     .every(key => incomplete[key] === original[key]), "Le témoin négatif ne doit perdre que les publications.");
+
+  for (const table of ["guest_requests", "qmaps_directory_preferences"]) {
+    execute("pg_dump", [...postgres, "--dbname=qmaps", "--format=custom",
+      "--exclude-table-data=public." + table, "--file=" + partial]);
+    assert.throws(() => docker(["exec", dbContainer, "sh", "/opt/qmaps/server/db/verify-backup.sh", partial]),
+      error => error.status === 1 && /^Restored business row counts differ from the source snapshot$/m.test(error.stderr ?? ""),
+      `Le vérificateur doit refuser une archive sans les données de ${table}.`);
+  }
+
+  // These copies keep the same row counts. Change one part of the approved
+  // synthetic claim's workflow in each copy, then verify the resulting archive.
+  const fixtureClaim = `SELECT c.id, c.business_id, c.user_id, c.reviewed_by
+    FROM public.business_claim_requests c JOIN public.businesses b ON b.id = c.business_id
+    JOIN qmaps_private.accounts a ON a.user_id = c.user_id
+    WHERE b.is_active AND b.is_claimed AND b.owner_user_id = c.user_id
+      AND c.status = 'approved' AND c.reviewed_at IS NOT NULL
+      AND b.name ~ '^Commerce QMAPS de recette [0-9a-f]{12} — vérifiée$'
+      AND a.handle ~ '^qa-applicant-[0-9a-f]{12}$'`;
+  for (const [state, change] of [
+    ["decision", `UPDATE public.business_claim_requests SET reviewed_at = reviewed_at + interval '1 microsecond'
+      WHERE id = (SELECT id FROM fixture_claim) RETURNING id`],
+    ["ownership", `UPDATE public.businesses SET owner_user_id = (SELECT reviewed_by FROM fixture_claim)
+      WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
+    ["role", `UPDATE public.user_roles r SET user_id = (SELECT user_id FROM fixture_claim)
+      WHERE r.user_id = (SELECT reviewed_by FROM fixture_claim) AND r.role = 'admin'
+        AND NOT EXISTS (SELECT 1 FROM public.user_roles existing
+          WHERE existing.user_id = (SELECT user_id FROM fixture_claim) AND existing.role = 'admin')
+      RETURNING r.id`],
+  ]) {
+    restore(archive, "qmaps_ci_restore_claim_" + state + "_" + suffix, database => {
+      const changed = execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], `
+        WITH fixture_claim AS (${fixtureClaim}), changed AS (${change})
+        SELECT count(*) FROM changed;
+      `).trim();
+      assert.equal(changed, "1", "Le témoin doit modifier exactement une ligne de recette.");
+      execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
+    });
+    const digest = execute("sha256sum", [stale]).split(/\s+/)[0];
+    assert.throws(() => docker(["exec", dbContainer, "sh", checker, stale, digest]),
+      error => error.status === 1 && /^Restored claim workflow state differs from the source snapshot$/m.test(error.stderr ?? ""),
+      `Le vérificateur doit refuser le témoin de revendication modifié (${state}) malgré des décomptes identiques.`);
+  }
+
+  // A separate restored copy keeps every migration name and differs by only
+  // one microsecond in its first receipt. The operator checker must reject it.
+  restore(archive, "qmaps_ci_restore_stale_" + suffix, database => {
+    execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", `
+      UPDATE qmaps_private.schema_migrations SET applied_at=applied_at - interval '1 microsecond'
+      WHERE filename=(SELECT min(filename) FROM qmaps_private.schema_migrations)
+    `]);
+    execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
+  });
+  let rejected = false;
+  try {
+    docker(["exec", dbContainer, "sh", "/opt/qmaps/server/db/verify-backup.sh", stale]);
+  } catch (error) {
+    rejected = error.status === 1 && /^Registry mismatch between source database and restored archive$/m.test(error.stderr ?? "");
+  }
+  assert.ok(rejected, "Le vérificateur doit refuser un reçu de migration daté différemment.");
+
+  // Only alter a restored disposable copy. Verify permissions without reading account fields.
+  for (const role of ["anon", "authenticated"]) {
+    restore(archive, "qmaps_ci_restore_acl_" + role + "_" + suffix, database => {
+      execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c",
+        `GRANT SELECT (user_id) ON qmaps_private.accounts TO ${role}`]);
+      execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + accountColumns]);
+    });
+    assert.throws(() => docker(["exec", dbContainer, "sh", "/opt/qmaps/server/db/verify-backup.sh", accountColumns]),
+      error => error.status === 3 && /^ERROR:\s+Private account read privilege after restore$/m.test(error.stderr ?? ""),
+      `Le vérificateur doit refuser un droit de lecture sur une colonne de comptes pour ${role}.`);
+  }
 } finally {
-  execute("rm", ["-f", partial]);
+  execute("rm", ["-f", partial, stale, accountColumns]);
 }
 
-console.log("QMAPS restore drill passed: ownership, public publication, private preferences and role isolation; incomplete archive detected");
+console.log("QMAPS restore drill passed: ownership, public publication, private preferences and role isolation; incomplete or stale archives detected");

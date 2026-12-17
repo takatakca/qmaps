@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 
@@ -97,7 +97,13 @@ const decisionUnconfirmed = "La décision n’a pas été confirmée. Vérifiez 
 type ReportDecision = "hide" | "dismiss";
 type ReportAttempt = { reportId: string; decision: ReportDecision };
 type ReportReceipt = ReportAttempt & { reviewedAt: string };
+const ReportAttemptContext = createContext<[ReportAttempt | null, (attempt: ReportAttempt | null) => void] | null>(null);
 const reviewedTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+
+export function OwnedReportReceiptScope({ children }: { children: ReactNode }) {
+  const attempt = useState<ReportAttempt | null>(null);
+  return <ReportAttemptContext.Provider value={attempt}>{children}</ReportAttemptContext.Provider>;
+}
 
 function exactReportReceipt(value: unknown, admin: string, intended: ReportAttempt): ReportReceipt {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(decisionUnconfirmed);
@@ -129,7 +135,8 @@ export function PublisherModeration({ userId, onVerifySession, receiptAvailable 
 }) {
   const account = "?" + new URLSearchParams({ account: userId });
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [confirm, setConfirm] = useState("");
-  const [pendingReceipt, setPendingReceipt] = useState<ReportAttempt | null>(null);
+  const localAttempt = useState<ReportAttempt | null>(null);
+  const [pendingReceipt, setPendingReceipt] = useContext(ReportAttemptContext) ?? localAttempt;
   const [receipt, setReceipt] = useState<ReportReceipt | null>(null);
   const submission = useRef<AbortController | null>(null);
   useEffect(() => () => { const old = submission.current; submission.current = null; old?.abort(); }, []);
@@ -137,7 +144,7 @@ export function PublisherModeration({ userId, onVerifySession, receiptAvailable 
     userId, name: "listing-reports", onVerifySession,
     onRefused: () => { setConfirm(""); setReceipt(null); }, onRecovered: () => setError(""),
     read: async signal => {
-      const rows = await ownedApi<Report[]>(reportRoute + account, "GET", undefined, signal);
+      const rows = await ownedApiWithDeadline<Report[]>(reportRoute + account, signal);
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" || !row.id ||
           !["user", "business"].includes(row.target_type) || typeof row.target_id !== "string" ||
           typeof row.details !== "string" || typeof row.created_at !== "string")) {
@@ -189,6 +196,8 @@ export function PublisherModeration({ userId, onVerifySession, receiptAvailable 
     const intended = { reportId: id, decision: action };
     setReceipt(null);
     run(async signal => {
+      // Navigation can abort the response after the server records the decision.
+      if (receiptAvailable) setPendingReceipt(intended);
       try {
         const result = await bounded(signal, source => ownedApi<unknown>(
           `${reportRoute}/${encodeURIComponent(id)}/${action}${account}`, "POST", undefined, source));
@@ -198,22 +207,17 @@ export function PublisherModeration({ userId, onVerifySession, receiptAvailable 
       } catch (e) {
         if (signal.aborted) return;
         setConfirm("");
-        if (isModerationAccessRefusal(e)) {
-          if (receiptAvailable) setPendingReceipt(intended);
-          return access.refuse(e);
-        }
+        if (isModerationAccessRefusal(e)) return access.refuse(e);
         if (!(e instanceof QmapsRequestError) || [404, 408, 409, 429].includes(e.status) || e.status >= 500) {
           if (!receiptAvailable) setError(e instanceof QmapsRequestError && e.status === 409 ? e.message : decisionUnconfirmed);
         } else {
+          if (receiptAvailable) setPendingReceipt(null);
           setError(e.message);
           return;
         }
       }
       setConfirm("");
-      if (receiptAvailable) {
-        setPendingReceipt(intended);
-        if (!(await readReceipt(intended, signal))) return;
-      }
+      if (receiptAvailable && !(await readReceipt(intended, signal))) return;
       if (!signal.aborted) await query.refetch();
     });
   }
@@ -313,6 +317,7 @@ export function PublisherModeration({ userId, onVerifySession, receiptAvailable 
       )}
       {!access.refusal && error && <p role="alert">{error}</p>}
       {!access.refusal && pendingReceipt && <div className="flex flex-wrap gap-2">
+        {!busy && !error && <p role="status" className="w-full">{decisionUnconfirmed}</p>}
         {receiptAvailable && <Button type="button" variant="outline" disabled={busy} onClick={retryReceipt}>
           Relire le reçu du signalement
         </Button>}

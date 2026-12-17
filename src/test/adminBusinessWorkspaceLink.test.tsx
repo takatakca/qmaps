@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({ from: vi.fn(), update: vi.fn(), eq: vi.fn(), is:
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: api.from } }));
 vi.mock("@/components/admin/AdminLayout", () => ({ default: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: api.toast }) }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "qa-admin" } }) }));
 
 const linked = "10000000-0000-4000-8000-000000000001";
 const edited = "1b300000-0000-4000-8000-000000000002";
@@ -33,7 +34,7 @@ beforeEach(() => {
     if (table !== "businesses") throw new Error("Unexpected table " + table);
     return { update: api.update, select: (columns: string) => columns === "id,takatak_client_id"
       ? { eq: () => ({ maybeSingle: api.readBack }) }
-      : { order: () => ({ limit: async () => ({ data: [{ ...listing, takatak_client_id: initialLink }] }) }) } };
+      : { order: () => ({ order: () => ({ limit: async () => ({ data: [{ ...listing, takatak_client_id: initialLink }] }) }) }) } };
   });
 });
 

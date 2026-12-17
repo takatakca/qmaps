@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { defaultScheduler, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import { ownedListingManageUrl } from "@/lib/ownedRoutes";
@@ -31,13 +31,14 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  notifyManager.setNotifyFunction(callback => { act(callback); });
+  // Let the editor's initial read settle in the same act as the catalogue notification.
+  notifyManager.setScheduler(queueMicrotask);
 });
 afterEach(() => {
   act(() => root.unmount());
   cache.clear();
   host.remove();
-  notifyManager.setNotifyFunction(callback => { callback(); });
+  notifyManager.setScheduler(defaultScheduler);
   vi.unstubAllGlobals();
 });
 
@@ -99,6 +100,25 @@ describe("storefront button in the verified independent merchant workspace", () 
     expect(panel()).toHaveTextContent(mode === "direct" ? "Bouton d’action enregistré." : "Le bouton actuel correspond à votre choix.");
     expect(reads()).toEqual(mode === "direct" ? ["GET", "PUT"] : ["GET", "PUT", "GET"]);
   });
+  it.each(["https://example.invalid", "https://example.invalid:abc/legacy"])(
+    "unpublishes the inherited button without editing its contents (%s)", async linkUrl => {
+      const original = { ...start, title: "  Bouton hérité  ", body: "  Description  ", linkUrl, published: true };
+      const hidden = { title: original.title, body: original.body, linkUrl, published: false };
+      const reads = await mount(req => {
+        if (req.method === "GET") return Response.json(envelope(original));
+        expect(JSON.parse(String(req.body))).toEqual({ expected: original, fields: hidden, confirmed: true });
+        return Response.json(envelope({ id, ...hidden }));
+      });
+      await vi.waitFor(() => expect(panel()).toHaveTextContent("Publié sur la fiche"));
+      await act(async () => panel()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+      await click("Vérifier le bouton");
+      expect(reads()).toEqual(["GET"]);
+      await click("Confirmer l’enregistrement");
+      expect(panel()).toHaveTextContent("Brouillon, non affiché sur la fiche");
+      expect(reads()).toEqual(["GET", "PUT"]);
+    },
+  );
+
   it("does not load the editor without the capability for this exact managed listing", async () => {
     const reads = await mount(() => Response.json(envelope()), { capable: false });
     await vi.waitFor(() => expect(host).toHaveTextContent(shop.name));

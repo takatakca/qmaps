@@ -22,7 +22,7 @@ beforeEach(async () => {
   fixture.from.mockImplementation((table: string) => {
     expect(table).toBe("sponsored_campaigns");
     return {
-      select: () => ({ order: () => ({ limit: () => ({ eq: async () => ({
+      select: () => ({ order: () => ({ order: () => ({ limit: () => ({ eq: async () => ({
         data: [{
           id: "qa-campaign", business_id: "qa-business", user_id: "qa-merchant",
           status: "pending_review", placement: "all", headline: "Campagne de recette",
@@ -30,7 +30,7 @@ beforeEach(async () => {
           business: { id: "qa-business", name: "Commerce de recette", city: "Laval", is_active: true, is_claimed: true },
         }],
         error: null,
-      }) }) }) }),
+      }) }) }) }) }),
       update: fixture.update,
     };
   });

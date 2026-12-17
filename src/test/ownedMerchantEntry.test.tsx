@@ -24,7 +24,7 @@ const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const ownedPlacesUrl = "/api/v1/browser/me/places?account=qa-owner";
 const ownerProfileUrl = "/api/v1/browser/places/" + placeId + "/profile?account=qa-owner";
 const ownedPlace = { id: placeId, name: "Commerce de recette", city: "Montréal" };
-type Place = { id: string; name: string; city: string; waitlist_queue_available?: unknown };
+type Place = { id: string; name: string; city: string; waitlist_queue_available?: unknown; waitlist_settings_available?: unknown };
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
@@ -80,7 +80,7 @@ function LocationWitness() {
 
 async function open(path: string, watchLocation = false) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }} initialEntries={[path]}>
       {watchLocation && <LocationWitness />}
       <OwnedWorkspace />
     </MemoryRouter>
@@ -412,6 +412,99 @@ describe("entry to the owned merchant catalogue", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Gérer la fiche créée"));
     expect(writes).toEqual([{ ...listingDraft, requestId: expect.stringMatching(/^[a-f0-9-]{36}$/) }]);
     expect(reads).toEqual([`/api/v1/browser/me/place-creations/${writes[0].requestId}?account=qa-owner`]);
+  });
+
+  it("returns the form and preserves the draft when the creation account check stalls", async () => {
+    signedIn = true;
+    const normal = apiMock();
+    const identity = "/api/v1/browser/me";
+    const session = Response.json({ id: "qa-owner", handle: "qa-owner", roles: ["user"] });
+    let lateIdentity: ((response: Response) => void) | undefined;
+    let heldRequest: RequestInit | undefined;
+    let holdIdentity = false;
+    const writes = vi.fn(() => Response.json(ownedPlace, { status: 201 }));
+    const fetchOwned = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === identity && holdIdentity) {
+        holdIdentity = false;
+        heldRequest = options;
+        return new Promise<Response>(resolve => { lateIdentity = resolve; });
+      }
+      if (options?.method === "POST" && url === "/api/v1/browser/places") return writes();
+      return normal(url, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    const form = () => host.querySelector("details form");
+    const submit = () => form()?.querySelector("button");
+    await vi.waitFor(() => expect(submit()).toBeEnabled());
+    fillCreation();
+    holdIdentity = true;
+    vi.useFakeTimers();
+    try {
+      await act(async () => submitCreation());
+      expect(submit()).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(submit()).toBeEnabled();
+      expect(heldRequest?.signal?.aborted).toBe(true);
+      expect(form()?.querySelector('[role="alert"]')).toHaveTextContent("Délai de réponse dépassé.");
+      for (const [key, value] of Object.entries(listingDraft)) {
+        expect(host.querySelector(`#place-${key}`)).toHaveValue(value);
+      }
+      await act(async () => lateIdentity?.(session));
+      expect(writes).not.toHaveBeenCalled();
+      await act(async () => submitCreation());
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(host).toHaveTextContent("Fiche créée");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries the same private receipt after a stalled read without creating another listing", async () => {
+    signedIn = true;
+    const normal = apiMock();
+    const current = { id: "qa-owner", handle: "qa-owner", roles: ["user"], place_creation_request_available: true };
+    const requestId = "b5c55324-989a-4664-b933-37f9f192ff36";
+    const stored = JSON.stringify({ key: requestId, draft: listingDraft, keyed: true });
+    const storageKey = "qmaps:place-creation:qa-owner";
+    const receiptPath = `/api/v1/browser/me/place-creations/${requestId}?account=qa-owner`;
+    sessionStorage.setItem(storageKey, stored);
+    let heldRequest: RequestInit | undefined;
+    let lateReceipt: ((response: Response) => void) | undefined;
+    const readReceipt = vi.fn<(options?: RequestInit) => Promise<Response>>()
+      .mockImplementationOnce(options => new Promise<Response>(resolve => {
+        heldRequest = options;
+        lateReceipt = resolve;
+      }))
+      .mockResolvedValueOnce(Response.json({ ...ownedPlace, requestId }));
+    const fetchOwned = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === "/api/v1/browser/me") return Response.json(current);
+      if (url === receiptPath) return readReceipt(options);
+      return normal(url, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    const verify = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Vérifier la création");
+    await vi.waitFor(() => expect(verify()).toBeEnabled());
+    vi.useFakeTimers();
+    try {
+      await act(async () => verify()!.click());
+      expect(verify()).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(verify()).toBeEnabled();
+      expect(heldRequest?.signal?.aborted).toBe(true);
+      expect(sessionStorage.getItem(storageKey)).toBe(stored);
+      expect(host.querySelector("#place-name")).toHaveValue(listingDraft.name);
+      await act(async () => lateReceipt?.(Response.json({ ...ownedPlace, requestId })));
+      expect(host).not.toHaveTextContent("Gérer la fiche créée");
+      await act(async () => verify()!.click());
+      expect(host).toHaveTextContent("Gérer la fiche créée");
+      expect(sessionStorage.getItem(storageKey)).toBeNull();
+      expect(fetchOwned.mock.calls.filter(([, options]) => options?.method !== "GET")).toEqual([]);
+      expect(fetchOwned.mock.calls.filter(([url]) => url === receiptPath)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("preserves one key in a mixed rollout and retries only the dedicated route on explicit submit", async () => {
@@ -760,6 +853,21 @@ describe("entry to the owned merchant catalogue", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
     expect(host).not.toHaveTextContent("Ouvrir la liste d’attente");
     expect(fetchOwned.mock.calls.some(([path]) => path.includes("/waitlist/queue"))).toBe(false);
+  });
+
+  it("ouvre la file existante sans les réglages publics indisponibles", async () => {
+    signedIn = true;
+    const normal = apiMock([], [{ ...ownedPlace, waitlist_queue_available: true, waitlist_settings_available: false }]);
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) =>
+      path.includes("/waitlist/queue") ? Response.json({ requests: [], nextCursor: null }) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Ouvrir la liste d’attente"));
+    expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull();
+    const toggle = [...host.querySelectorAll("button")].find(button => button.textContent === "Ouvrir la liste d’attente")!;
+    await act(async () => toggle.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en cours"));
+    expect(fetchOwned.mock.calls.some(([path]) => path.includes("/guest-settings"))).toBe(false);
   });
 
   it("does not trust cached support while the private catalogue is revalidated or fails", async () => {

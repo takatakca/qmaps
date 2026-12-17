@@ -1,9 +1,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MerchantAnalytics from "@/pages/MerchantAnalytics";
+import MerchantBusinessInfo from "@/pages/MerchantBusinessInfo";
+import MerchantMenu from "@/pages/MerchantMenu";
+import MerchantPhotos from "@/pages/MerchantPhotos";
+import MerchantServiceSetup from "@/pages/MerchantServiceSetup";
 import AnalyticsCards from "@/components/merchant/AnalyticsCards";
 import MerchantPerformance from "@/components/merchant/MerchantPerformance";
 import type { Tables } from "@/integrations/supabase/types";
@@ -276,7 +280,7 @@ describe("onglet Performance", () => {
 
   it("opens detailed statistics for the selected sibling instead of the saved default", async () => {
     const first = selected();
-    const second = selected("owner-a", "listing-sibling", "Autre boutique");
+    const second = selected("owner-a", "a1000000-0000-4000-8000-000000000012", "Autre boutique");
     saveMerchantBusinessId("owner-a", first.id);
     fixture.request.mockImplementation(async (raw: string, options: RequestInit) => {
       const url = new URL(raw);
@@ -297,6 +301,135 @@ describe("onglet Performance", () => {
     await show("Pas encore d'activité");
     expect(host).toHaveTextContent(second.name);
     expect(host).not.toHaveTextContent(first.name);
+  });
+
+  describe("continuité des raccourcis des statistiques Classic", () => {
+    const first = { ...selected("owner-a", "a1000000-0000-4000-8000-000000000001", "Premier commerce"),
+      photos: ["https://fixture.invalid/commerce-a.png"], updated_at: "2026-12-12T20:00:00.000Z" };
+    const second = { ...selected("owner-a", "a1000000-0000-4000-8000-000000000002", "Second commerce"),
+      photos: ["https://fixture.invalid/commerce-b.png"], updated_at: "2026-12-12T20:00:00.000Z" };
+    const guide = () => <Routes>
+      <Route path="/merchant/analytics" element={<MerchantAnalytics />} />
+      <Route path="/merchant/business-info" element={<MerchantBusinessInfo />} />
+      <Route path="/merchant/photos" element={<MerchantPhotos />} />
+      <Route path="/merchant/services" element={<MerchantServiceSetup />} />
+      <Route path="/merchant/menu" element={<MerchantMenu />} />
+    </Routes>;
+
+    beforeEach(() => {
+      saveMerchantBusinessId("owner-a", first.id);
+      fixture.request.mockImplementation(async (raw: string, options: RequestInit) => {
+        const url = new URL(raw);
+        const target = url.searchParams.get("id")?.slice(3);
+        const businessId = url.searchParams.get("business_id")?.slice(3);
+        expect(options.method).toBe("GET");
+        if (url.pathname === "/rest/v1/businesses") {
+          expect(filterOwner(url)).toBe("owner-a");
+          return apiJson(target ? [first, second].filter(row => row.id === target) : [first, second]);
+        }
+        if (url.pathname === "/rest/v1/business_events") return apiJson([], 200, "*/0");
+        if (url.pathname === "/rest/v1/merchant_service_areas") {
+          return apiJson([{ id: "area", business_id: businessId, city: businessId === second.id ? "Zone du second" : "Zone du premier" }]);
+        }
+        return apiJson([]);
+      });
+    });
+
+    async function openShortcut(label: string) {
+      await render(guide(), `/merchant/analytics?fiche=${second.id}`);
+      await show("Faites décoller vos statistiques");
+      const button = [...host.querySelectorAll("button")].find(item => item.textContent?.startsWith(label));
+      expect(button).toBeDefined();
+      await act(async () => button!.click());
+      expect(sessionStorage.getItem(merchantBusinessPreferenceKey("owner-a"))).toBe(first.id);
+    }
+
+    it("ouvre les coordonnées puis le menu de la fiche des statistiques", async () => {
+      await openShortcut("Compléter les infos de base");
+      await show(second.name);
+      expect(host).not.toHaveTextContent(first.name);
+      const menu = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("Gérer les articles du menu"));
+      expect(menu).toBeDefined();
+      await act(async () => menu!.click());
+      await show("Menu");
+      for (let i = 0; i < 40 && !fixture.request.mock.calls.some(([raw]) => new URL(raw).pathname.endsWith("/business_menu_items")); i += 1)
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 4)); });
+      const menuRead = fixture.request.mock.calls.find(([raw]) => new URL(raw).pathname.endsWith("/business_menu_items"));
+      expect(new URL(menuRead?.[0]).searchParams.get("business_id")).toBe(`eq.${second.id}`);
+    });
+
+    it("lit la galerie correspondant aux statistiques sans changer le commerce mémorisé", async () => {
+      await openShortcut("Ajouter au moins 3 photos");
+      await show("Photos & Vidéos");
+      for (let i = 0; i < 40 && !host.querySelector(`img[src="${second.photos[0]}"]`); i += 1)
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 4)); });
+      expect(host.querySelector(`img[src="${second.photos[0]}"]`)).not.toBeNull();
+      expect(host.querySelector(`img[src="${first.photos[0]}"]`)).toBeNull();
+    });
+
+    it("ouvre la configuration des services de la même fiche", async () => {
+      await openShortcut("Configurer vos services");
+      await show("Zone du second");
+      expect(host).not.toHaveTextContent("Zone du premier");
+    });
+
+    it.each(["business-info", "photos", "services", "menu"])("refuse une fiche mal formée, dupliquée ou disparue dans %s", async page => {
+      const link = (value: string) => `/merchant/${page}?${value}`;
+      const attempts = [link("fiche=pas-un-uuid"), link(`fiche=${first.id}&fiche=${second.id}`),
+        link("fiche=a1000000-0000-4000-8000-000000000003")];
+      await render(<><Link to={attempts[1]}>Adresse ambiguë</Link><Link to={attempts[2]}>Adresse disparue</Link>{guide()}</>, attempts[0]);
+      await show("Cette fiche n’est plus disponible");
+      expect(fixture.request).not.toHaveBeenCalled();
+      const follow = async (label: string) => {
+        const link = [...host.querySelectorAll("a")].find(element => element.textContent === label);
+        await act(async () => link!.click());
+        await show("Cette fiche n’est plus disponible");
+      };
+      await follow("Adresse ambiguë");
+      expect(fixture.request).not.toHaveBeenCalled();
+      await follow("Adresse disparue");
+      expect(fixture.request).toHaveBeenCalledTimes(1);
+      const requested = new URL(fixture.request.mock.calls[0][0]);
+      expect(requested.searchParams.get("id")).toBe("eq.a1000000-0000-4000-8000-000000000003");
+      expect(filterOwner(requested)).toBe("owner-a");
+      expect(host).not.toHaveTextContent(first.name);
+    });
+
+    it("écarte une réponse de l’ancienne fiche reçue pendant le chargement de la nouvelle", async () => {
+      let oldSignal: AbortSignal | null | undefined;
+      let finishOld: (response: Response) => void = () => undefined;
+      fixture.request.mockImplementation(async (raw: string, options: RequestInit) => {
+        const url = new URL(raw);
+        expect(filterOwner(url)).toBe("owner-a");
+        if (url.searchParams.get("id") === `eq.${second.id}`) {
+          oldSignal = options.signal;
+          return new Promise<Response>(resolve => { finishOld = resolve; });
+        }
+        expect(url.searchParams.get("id")).toBe(`eq.${first.id}`);
+        return apiJson([first]);
+      });
+      await render(<><Link to={`/merchant/business-info?fiche=${first.id}`}>Changer de fiche</Link>{guide()}</>, `/merchant/business-info?fiche=${second.id}`);
+      expect(oldSignal).toBeTruthy();
+      const change = [...host.querySelectorAll("a")].find(link => link.textContent === "Changer de fiche");
+      await act(async () => change!.click());
+      await show(first.name);
+      expect(oldSignal?.aborted).toBe(true);
+      await act(async () => finishOld(apiJson([second])));
+      expect(host).not.toHaveTextContent(second.name);
+    });
+
+    it("ferme l’éditeur de l’ancienne fiche lorsqu’une autre fiche est ouverte sur la même page", async () => {
+      await render(<><Link to={`/merchant/business-info?fiche=${first.id}`}>Changer de fiche</Link>{guide()}</>, `/merchant/business-info?fiche=${second.id}`);
+      await show(second.name);
+      const editor = [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith("Informations de base"));
+      await act(async () => editor!.click());
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+      const change = [...host.querySelectorAll("a")].find(link => link.textContent === "Changer de fiche");
+      await act(async () => change!.click());
+      await show(first.name);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(host).not.toHaveTextContent(second.name);
+    });
   });
 
   it.each(["fiche=listing-owner-b", "fiche=listing-owner-a&fiche=listing-owner-b", "fiche="])(

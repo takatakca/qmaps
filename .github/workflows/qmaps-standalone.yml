@@ -12,6 +12,7 @@ jobs:
     timeout-minutes: 12
     env:
       QMAPS_UPGRADE_BASELINE_SHA: 6d828b39d57c808a667efefcf80ab8945956c888
+      QMAPS_OBSERVED_API_SHA: 8e6ffa9052b4c2fbf1c9b24ef99f852c596e1396
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +28,15 @@ jobs:
           node-version: 22
       - name: Upgrade and roll back the API on one disposable PostgreSQL volume
         run: bash candidate/server/test/release-upgrade-rollback.sh candidate baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.QMAPS_OBSERVED_API_SHA }}
+          path: observed-baseline
+          persist-credentials: false
+      - name: Rehearse returning to the API revision observed online using a disposable volume
+        env:
+          QMAPS_UPGRADE_BASELINE_SHA: ${{ env.QMAPS_OBSERVED_API_SHA }}
+        run: bash candidate/server/test/release-upgrade-rollback.sh candidate observed-baseline
 
   standalone:
     runs-on: ubuntu-latest
@@ -102,7 +112,9 @@ jobs:
             PGDATABASE=qmaps_category_overlay_test PGUSER=postgres sh /opt/qmaps/server/test/verified-restaurant-categories.sh'
           compose exec -T qmaps-db psql -X -U postgres -d qmaps < server/test/directory-results.sql
           node --test server/test/directory-result-filters.mjs server/test/directory-recommended-index.mjs server/test/release.mjs server/test/release-inputs.test.mjs server/test/directory-credit.mjs server/test/browser-origin.test.mjs server/test/stripe-billing-pg.test.mjs
-          node --test server/test/stripe-routing-smoke.test.mjs server/test/owner-reviews.test.mjs
+          node --test server/test/stripe-routing-smoke.test.mjs server/test/owner-reviews.test.mjs \
+            server/test/owner-reviews-routing.test.mjs server/test/owner-reviews-existing-session.test.mjs \
+            server/test/coolify-health.test.mjs
           QMAPS_TEST_RESULTS_FIXTURE=1 node server/test/live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
           node server/test/waitlist-owner-live.mjs || { compose logs --tail 20 qmaps-api; exit 1; }
           export QMAPS_TEST_CLAIMS_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')"
@@ -140,6 +152,7 @@ jobs:
           archive=$(compose exec -T qmaps-db sh /opt/qmaps/server/db/backup.sh)
           compose exec -T qmaps-db sh /opt/qmaps/server/db/verify-backup.sh "$archive"
           node server/test/backup-restore-roundtrip.mjs "$(compose ps -q --no-trunc qmaps-api)" "$(compose ps -q --no-trunc qmaps-db)" "$archive"
+          node --test scripts/audit-migrations-registry.test.mjs
           node scripts/audit-migrations-registry.mjs --container "$(compose ps -q --no-trunc qmaps-db)"
           (
             new_token() { node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))'; }

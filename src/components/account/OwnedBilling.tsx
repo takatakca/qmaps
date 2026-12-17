@@ -3,20 +3,33 @@ import { useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import OwnedSubscriptionStatus, { type OwnedSubscription } from "@/components/account/OwnedSubscriptionStatus";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, ownedApiWithDeadline, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
 import { ownedListingManageUrl } from "@/lib/ownedRoutes";
 import { OWNED_BILLING_JOURNEY, billingSessionRejected, openStripeBilling, ownedBillingEndpoint, ownedBillingError,
-  ownedBillingReturn, verifiedStripeSessionUrl, type OwnedBillingOperation, type OwnedBillingPlan } from "@/lib/ownedBilling";
+  ownedBillingReturn, readOwnedCheckoutPlan, saveOwnedCheckoutPlan, verifiedStripeSessionUrl,
+  type OwnedBillingOperation, type OwnedBillingPlan } from "@/lib/ownedBilling";
 
-function BillingControls({ place, viewer, subscription, canOpenStripePortal, refresh }: {
+function BillingControls({ place, viewer, subscription, canOpenStripePortal, refresh, plan, setPlan }: {
   place: string; viewer: string; subscription: OwnedSubscription | null; canOpenStripePortal: boolean; refresh: () => void;
+  plan: OwnedBillingPlan; setPlan: (plan: OwnedBillingPlan) => void;
 }) {
-  const [plan, setPlan] = useState<OwnedBillingPlan>("starter");
   const [state, setState] = useState<{ place: string; viewer: string; busy: boolean; error?: string; blocked?: boolean } | null>(null);
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
-    setPlan("starter");
-    return () => { pending.current?.abort(); pending.current = null; };
+    function restoreBillingControls(event: PageTransitionEvent) {
+      if (!event.persisted || !pending.current) return;
+      // Browser Back can restore the mounted page and its in-progress handoff.
+      pending.current.abort();
+      pending.current = null;
+      setState(current => current?.place === place && current.viewer === viewer
+        ? { ...current, busy: false } : current);
+    }
+    window.addEventListener("pageshow", restoreBillingControls);
+    return () => {
+      window.removeEventListener("pageshow", restoreBillingControls);
+      pending.current?.abort();
+      pending.current = null;
+    };
   }, [place, viewer]);
   const currentState = state?.place === place && state.viewer === viewer ? state : null;
   const busy = currentState?.busy === true;
@@ -32,7 +45,7 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
     let handedOff = false;
     setState({ place, viewer, busy: true });
     try {
-      const before = await currentDirectoryAccount(request.signal);
+      const { id: before } = await ownedApiWithDeadline<QmapsUser>("me", request.signal);
       if (!isCurrent()) return;
       if (before !== viewer) throw new QmapsRequestError(409, "session_changed");
       const receipt = await ownedApi<unknown>(ownedBillingEndpoint(place, viewer, operation), "POST",
@@ -44,6 +57,7 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
       const after = await currentDirectoryAccount(request.signal);
       if (!isCurrent()) return;
       if (after !== viewer) throw new QmapsRequestError(409, "session_changed");
+      if (operation === "checkout") saveOwnedCheckoutPlan(place, viewer, plan);
       openStripeBilling(url);
       handedOff = true;
     } catch (error) {
@@ -83,12 +97,18 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
 export default function OwnedBilling({ place, viewer }: { place: string; viewer: string }) {
   const { pathname, search } = useLocation();
   const returned = ownedBillingReturn(pathname, search, place);
+  const checkoutCanceled = returned === "cancel";
+  // The controls remount while the private subscription is rechecked on return.
+  const [plan, setPlan] = useState<OwnedBillingPlan>("starter");
+  useLayoutEffect(() => {
+    setPlan((checkoutCanceled ? readOwnedCheckoutPlan(place, viewer) : null) ?? "starter");
+  }, [place, viewer, checkoutCanceled]);
   return <div className="space-y-3">
     {returned && <p role="status">Vous êtes de retour à la facturation de ce commerce.
       {" "}Ce retour ne confirme ni paiement ni modification. Consultez le statut enregistré et actualisez-le au besoin.</p>}
     <OwnedSubscriptionStatus place={place} viewer={viewer}>
       {(subscription, refresh, canOpenStripePortal) => <BillingControls key={`${viewer}:${place}`} place={place} viewer={viewer}
-        subscription={subscription} canOpenStripePortal={canOpenStripePortal} refresh={refresh} />}
+        subscription={subscription} canOpenStripePortal={canOpenStripePortal} refresh={refresh} plan={plan} setPlan={setPlan} />}
     </OwnedSubscriptionStatus>
   </div>;
 }

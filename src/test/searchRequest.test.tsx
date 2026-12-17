@@ -57,7 +57,7 @@ async function mount(path = "/search") {
       <Route path="/city/:citySlug/:categorySlug" element={<CategoryPage />} />
     </Routes></>;
   }
-  await act(async () => root.render(<MemoryRouter initialEntries={[path]}><Page /></MemoryRouter>));
+  await act(async () => root.render(<MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }} initialEntries={[path]}><Page /></MemoryRouter>));
   return navigate;
 }
 
@@ -351,14 +351,15 @@ describe("directory search requests", () => {
   });
 
   it("routes /map to the filter-preserving view and offers the list when none can be mapped", async () => {
-    await act(async () => root.render(<MemoryRouter initialEntries={["/map?city=Laval&category=restaurants"]}>
+    await act(async () => root.render(<MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }} initialEntries={["/map?city=Laval&category=restaurants"]}>
       <Routes><Route path="/map" element={<SearchMapRoute />} /><Route path="/search" element={<Search />} /></Routes>
     </MemoryRouter>));
     expect(requests).toHaveLength(1);
     expect(requests[0].url.searchParams.get("city")).toBe("Laval");
     expect(requests[0].url.searchParams.get("category")).toBe("restaurants");
     await act(async () => requests[0].reply([listing("no-coords", "Commerce sans point")]));
-    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune fiche à afficher sur la carte"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune fiche réelle avec des coordonnées valides à afficher sur la carte."));
+    expect(host).toHaveTextContent("1 fiche sans coordonnées valides reste accessible dans Liste.");
     expect(host.querySelector('[role="group"][aria-label="Affichage des résultats"] button[aria-pressed="true"]')).toHaveTextContent("Carte");
     await click("Liste");
     expect(host).toHaveTextContent("Commerce sans point");

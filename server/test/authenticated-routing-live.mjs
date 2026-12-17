@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { promisify } from "node:util";
 import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
 import { verifyDirectoryPreferencesVisibility } from "./directory-preferences-visibility-live.mjs";
 import { verifyLegacyProfileDescription } from "./legacy-profile-description-live.mjs";
 import { verifyOwnedPlaceContact } from "./owned-place-contact-live.mjs";
+import { verifyOwnedWaitlistCapabilities } from "./owned-waitlist-capabilities-live.mjs";
 import { verifyOwnedPlaceAddress } from "./owned-place-address-live.mjs";
-import { verifyOwnedPlaceCategories } from "./owned-place-categories-live.mjs";
+import { verifyOwnedCategoryTransferReceipt, verifyOwnedPlaceCategories } from "./owned-place-categories-live.mjs";
 import { verifyOwnedPlaceHours } from "./owned-place-hours-live.mjs";
 import { verifyOwnedPlaceAmenities } from "./owned-place-amenities-live.mjs";
 import { verifyOwnedPlaceAttributes } from "./owned-place-attributes-live.mjs";
@@ -31,6 +34,7 @@ import { verifyOwnerTransfers } from "./owner-transfers-live.mjs";
 import { verifyOwnerTransferInitiation } from "./owner-transfer-initiation-live.mjs";
 import { verifyClaimRejectionCode } from "./claim-rejection-live.mjs";
 import { verifyListingReportReceipts } from "./listing-report-receipt-live.mjs";
+import { verifyPhotoReportPaging } from "./photo-report-paging-live.mjs";
 
 const [apiContainer, dbContainer, ...extra] = process.argv.slice(2);
 assert.ok(!extra.length, "Deux conteneurs de recette Docker sont requis.");
@@ -53,6 +57,7 @@ const roles = ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"];
 const fixture = {};
 const created = {};
 const suffix = randomBytes(8).toString("hex");
+let inheritedAttributesPlace;
 try {
   for (const role of roles) {
     const handle = "qa-" + role.toLowerCase() + "-" + suffix;
@@ -78,6 +83,16 @@ try {
     const terms = await setup("/v1/me/publication-terms", { method: "PUT", token: merchant.token, body: { version } });
     assert.equal(terms.accepted, true);
   }
+  const waitlistPlace = await setup("/v1/places", {
+    method: "POST", token, status: 201,
+    body: { name: "Fiche de liste d’attente de recette", city: "Montréal", address: "Adresse de recette" },
+  });
+  await verifyOwnedWaitlistCapabilities({ localApi, place: waitlistPlace, owner: created.MERCHANT, guest: created.CLIENT,
+    setActive: active => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", "place=" + waitlistPlace.id, "-v", "active=" + active, "-f", "-",
+    ], "UPDATE public.businesses SET is_active=:'active'::boolean WHERE id=:'place'::uuid;"),
+  });
   const reviewPlace = await setup("/v1/places", {
     method: "POST", token, status: 201,
     body: { name: "Fiche d’avis QMAPS de recette", city: "Montréal", address: "Adresse de recette" },
@@ -237,7 +252,11 @@ try {
       const vars = ["-v", `fixture_id=${legacyPlace.id}`];
       if ("latitude" in columns) assignments.push("latitude=:lat");
       if ("longitude" in columns) assignments.push("longitude=:lng");
-      if ("region" in columns) { assignments.push("region=:'region'"); vars.push("-v", `region=${columns.region}`); }
+      for (const field of ["address", "city", "region", "postal_code"]) {
+        if (!(field in columns)) continue;
+        assignments.push(`${field}=:'${field}'`);
+        vars.push("-v", `${field}=${columns[field]}`);
+      }
       vars.push("-v", `lat=${columns.latitude ?? "NULL"}`, "-v", `lng=${columns.longitude ?? "NULL"}`);
       return docker([
         "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
@@ -245,33 +264,83 @@ try {
       ], `UPDATE public.businesses SET ${assignments.join(", ")} WHERE id=:'fixture_id'::uuid;`);
     },
   });
-  await verifyOwnedPlaceCategories({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
-  await verifyOwnedPlaceHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedPlaceCategories({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    setCategoryActive: (categoryId, active) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `category_id=${categoryId}`, "-v", `active=${active}`, "-f", "-",
+    ], `UPDATE public.categories SET is_active=:'active'::boolean WHERE id=:'category_id'::uuid;`),
+  });
+  await verifyOwnedPlaceHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", ...Object.entries(variables).flatMap(([key, value]) => ["-v", key + "=" + value]), "-f", "-",
+    ], sql),
+  });
   await verifyOwnedPlaceAmenities({
     localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
     seedAttributes: (attributes) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
       "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `attrs=${JSON.stringify(attributes)}`, "-f", "-",
     ], `UPDATE public.businesses SET attributes=:'attrs'::jsonb WHERE id=:'fixture_id'::uuid;`),
+    seedLegacyAmenities: amenities => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `amenities=${JSON.stringify(amenities)}`, "-f", "-",
+    ], `UPDATE public.businesses SET amenities=ARRAY(SELECT jsonb_array_elements_text(:'amenities'::jsonb))
+        WHERE id=:'fixture_id'::uuid;`),
     readAttributes: () => JSON.parse(docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
       "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-f", "-",
     ], `SELECT coalesce(attributes,'{}'::jsonb) FROM public.businesses WHERE id=:'fixture_id'::uuid;`).trim()),
   });
   await verifyOwnedPlaceSpecialHours({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
-  await verifyOwnedPlaceAttributes({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
-  await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER });
+  await verifyOwnedPlaceAttributes({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    seedLegacyPayment: payment => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-v", `payments=${JSON.stringify(["Espèces", payment])}`, "-f", "-",
+    ], `UPDATE public.businesses SET payment_methods=ARRAY(SELECT jsonb_array_elements_text(:'payments'::jsonb))
+        WHERE id=:'fixture_id'::uuid;`),
+  });
+  inheritedAttributesPlace = legacyPlace.id;
+  await verifyOwnedPlaceHistory({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    seedLegacyHistory: () => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", `fixture_id=${legacyPlace.id}`, "-f", "-",
+    ], `UPDATE public.businesses SET founding_year=9999,
+          business_history='Récit hérité' || chr(1) || ' de recette'
+        WHERE id=:'fixture_id'::uuid;`),
+  });
   assert.match(created.ADMIN.user_id, /^[0-9a-f-]{36}$/i);
   docker([
     "exec", dbContainer, "psql", "-X", "-U", "postgres", "-d", "qmaps",
     "-v", "owner_id=" + created.ADMIN.user_id, "-f", "/opt/qmaps/server/db/grant-owner.sql",
   ]);
   const admin = created.ADMIN;
+  created.CATEGORY_SUCCESSOR = await setup("/v1/accounts/register", {
+    method: "POST", status: 201, body: { handle: "qa-cat-next-" + suffix, password: randomBytes(24).toString("base64url") },
+  });
+  await verifyOwnedCategoryTransferReceipt({ localApi, owner: otherBillingOwner, successor: created.CATEGORY_SUCCESSOR, admin,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+    startSql: (application, variables) => promisify(execFile)("docker", [
+      "exec", "-i", "-e", `PGAPPNAME=${application}`, dbContainer,
+      "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], { timeout: 25_000 }),
+  });
   created.TRANSFER_ADMIN = await setup("/v1/accounts/register", {
     method: "POST", status: 201, body: { handle: "qa-transfer-" + suffix, password: randomBytes(24).toString("base64url") },
   });
   await verifyOwnerTransfers({ localApi, owner: created.MERCHANT, successor: created.OBSERVER,
     admin, otherAdmin: created.TRANSFER_ADMIN,
+    fixtureSql: (variables, sql) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+    ], sql),
+  });
+  await verifyPhotoReportPaging({ localApi, owner: created.MERCHANT, admin, otherAdmin: created.TRANSFER_ADMIN,
+    reporter: created.OBSERVER,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
@@ -284,7 +353,7 @@ try {
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
     ], sql),
   });
-  await verifyClaimRejectionCode({ localApi, applicant: created.CLIENT, unrelated: created.OBSERVER,
+  fixture.QMAPS_QA_APPROVED_CLAIM_ID = await verifyClaimRejectionCode({ localApi, applicant: created.CLIENT, unrelated: created.OBSERVER,
     admin, otherAdmin: created.TRANSFER_ADMIN,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
@@ -353,6 +422,7 @@ try {
 
 const browserPath = "/api/v1/browser/";
 const origins = new Set(["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"]);
+const awaitingRevocation = new Set();
 let closed = 0;
 async function localTransport(address, options) {
   const url = new URL(address);
@@ -360,12 +430,12 @@ async function localTransport(address, options) {
     "Origine ou chemin de recette inattendu.");
   const path = url.pathname.slice(4);
   const response = await fetch(localApi + path + url.search, { ...options, redirect: "error" });
+  const session = `${url.origin} ${options.headers.Cookie}`;
   if (path === "/v1/browser/accounts/logout" && response.status === 204) {
-    const revoked = await fetch(localApi + "/v1/browser/me", {
-      headers: { Cookie: options.headers.Cookie }, redirect: "error",
-      signal: AbortSignal.timeout(10000),
-    });
-    assert.equal(revoked.status, 401, "La session fermée doit être révoquée.");
+    awaitingRevocation.add(session);
+  }
+  if (path === "/v1/browser/me" && awaitingRevocation.delete(session)) {
+    assert.equal(response.status, 401, "La session fermée doit être révoquée.");
     closed += 1;
   }
   return response;
@@ -386,12 +456,17 @@ function readOnlyTransport(address, options) {
 const beforeClient = closed;
 await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "client");
 assert.equal(closed - beforeClient, 2 * origins.size, "Les six sessions du parcours client doivent être révoquées.");
-console.log("Read-only browser QA: two customers, scoped reads and six revoked sessions without fixture writes.");
+console.log("Read-only browser QA: two customers, scoped reads, unrelated account contexts refused, and six revoked sessions without fixture writes.");
 
 const beforeOwner = closed;
-await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "owner-editor");
+await verifyAuthenticatedRouting({ ...fixture, QMAPS_QA_PLACE_ID: inheritedAttributesPlace }, readOnlyTransport, log, "owner-editor");
 assert.equal(closed - beforeOwner, origins.size, "Les trois sessions propriétaire doivent être révoquées.");
-console.log("Read-only owner editor QA: nine exact sections and revocation verified on all three browser aliases.");
+console.log("Read-only owner editor QA: nine exact sections, inherited null attributes and revocation verified on all three browser aliases.");
+
+const beforeApproval = closed;
+await verifyAuthenticatedRouting(fixture, readOnlyTransport, log, "admin-approval");
+assert.equal(closed - beforeApproval, origins.size, "Les trois sessions administrateur doivent être révoquées.");
+console.log("Read-only admin approval QA: console, claim queue and exact approval receipt confirmed; unrelated account contexts refused on all three aliases.");
 
 await verifyDirectoryPreferencesVisibility(localApi, ({ viewer, observer, prefix }, sql) => docker([
   "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",

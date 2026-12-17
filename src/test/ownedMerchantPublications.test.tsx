@@ -154,6 +154,56 @@ describe("editing a published bulletin exactly", () => {
     expect(workspace.send).not.toHaveBeenCalled();
   });
 
+  it.each(["\n  Texte hérité\r\navec marges  ", ""])("conserve le corps hérité lors d’une correction de titre (%j)", async body => {
+    const baseline = { ...original, body };
+    let stored = baseline;
+    const respond = vi.fn((_post: string, method: string, payload: unknown) => {
+      if (method === "GET") return exact(stored);
+      expect(payload).toEqual({ title: revised.title, body, expected: baseline });
+      stored = { title: revised.title, body };
+      return exact(stored);
+    });
+    await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...stored }]), undefined,
+      undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    await click("Modifier l’actualité");
+    await vi.waitFor(() => expect(controls()?.querySelector('input[name="title"]')).toHaveValue(original.title));
+    const title = controls().querySelector<HTMLInputElement>('input[name="title"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, " " + revised.title + " ");
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Enregistrer l’actualité");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité mise à jour"));
+    expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined],
+      [legacyId, "PUT", { title: revised.title, body, expected: baseline }]]);
+  });
+
+  it("accepte le titre Classic exact même si le champ de formulaire omet ses retours à la ligne", async () => {
+    const baseline = { ...original, title: "\n" };
+    let stored = baseline;
+    const respond = vi.fn((_post: string, method: string, payload: unknown) => {
+      if (method === "GET") return exact(stored);
+      expect(payload).toEqual({ title: baseline.title, body: revised.body, expected: baseline });
+      stored = { title: baseline.title, body: revised.body };
+      return exact(stored);
+    });
+    await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...stored }]), undefined,
+      undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    await click("Modifier l’actualité");
+    await vi.waitFor(() => expect(controls()?.querySelector('input[name="title"]')).toHaveValue(""));
+    const body = controls().querySelector<HTMLTextAreaElement>('textarea[name="body"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(body, revised.body);
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Enregistrer l’actualité");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité mise à jour"));
+    expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined],
+      [legacyId, "PUT", { title: baseline.title, body: revised.body, expected: baseline }]]);
+  });
+
   it("protects a concurrent edit and keeps the local draft for explicit comparison", async () => {
     let saved = false;
     const respond = vi.fn((_post: string, method: string, _payload: unknown) => {

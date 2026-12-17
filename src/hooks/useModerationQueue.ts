@@ -8,11 +8,12 @@ export function isModerationAccessRefusal(error: unknown): error is QmapsRequest
     ([401, 403].includes(error.status) || (error.status === 409 && error.message === "Session modifiée"));
 }
 
-export function useModerationQueue<T>({ userId, name, read, onVerifySession, onRefused, onRecovered,
+export function useModerationQueue<T>({ userId, name, cursor, read, onVerifySession, onRefused, onRecovered,
   readFailureMessage = "Impossible de vérifier la file de modération.",
 }: {
   userId: string;
   name: "photo-reports" | "listing-reports" | "closures" | "claims" | "owner-transfers";
+  cursor?: string | null;
   read: (signal: AbortSignal) => Promise<T>;
   onVerifySession?: (signal: AbortSignal) => Promise<boolean>;
   onRefused: () => void;
@@ -20,7 +21,8 @@ export function useModerationQueue<T>({ userId, name, read, onVerifySession, onR
   readFailureMessage?: string;
 }) {
   const cache = useQueryClient();
-  const key = [...ownedAdminQueryKey(userId), name] as const;
+  const queueKey = [...ownedAdminQueryKey(userId), name] as const;
+  const key = cursor === undefined ? queueKey : [...queueKey, cursor] as const;
   const refusedAccess = useRef<QmapsRequestError | null>(null);
   const recovery = useRef<AbortController | null>(null);
   const [refusal, setRefusal] = useState<QmapsRequestError | null>(null);

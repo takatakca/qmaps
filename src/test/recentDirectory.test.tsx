@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import More from "@/pages/More";
@@ -36,7 +36,9 @@ afterEach(() => {
   cache.clear();
   host.remove();
   focusManager.setFocused(undefined);
+  notifyManager.setNotifyFunction(callback => callback());
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function mockFetch(handler: (path: string, options?: RequestInit) => Response | Promise<Response>) {
@@ -68,6 +70,61 @@ async function waitForText(text: string) {
 }
 
 describe("historique réel des consultations", () => {
+  it.each(["compte", "préférences", "fiche", "vérification finale"] as const)(
+    "relit les consultations sur le compte exact après une réponse suspendue (%s)",
+    async stage => {
+      vi.useFakeTimers();
+      notifyManager.setNotifyFunction(callback => { act(callback); });
+      let held: AbortSignal | null | undefined;
+      let completeLate: ((response: Response) => void) | undefined;
+      let identityReads = 0;
+      let resumed = false;
+      const pending = (options?: RequestInit) => {
+        held = options?.signal;
+        return new Promise<Response>(resolve => { completeLate = resolve; });
+      };
+      const preference = preferencePath + "?account=" + accountA;
+      const request = mockFetch((path, options) => {
+        if (path === prefix + "me") {
+          identityReads++;
+          if (!resumed && ((stage === "compte" && identityReads === 1) ||
+              (stage === "vérification finale" && identityReads === 2))) return pending(options);
+          return userResponse(accountA);
+        }
+        if (path === preference) {
+          if (!resumed && stage === "préférences") return pending(options);
+          return Response.json([row(1), { ...row(2), dismissed: true }]);
+        }
+        if (path === placePath + place(1)) {
+          expect(options).toMatchObject({ credentials: "omit", cache: "no-store" });
+          if (!resumed && stage === "fiche") return pending(options);
+          return detail(place(1), "Fiche exacte après relance");
+        }
+        throw new Error("Unexpected history read");
+      });
+      await open();
+      await vi.waitFor(() => expect(held).toBeDefined());
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(held?.aborted).toBe(true);
+      expect(host).toHaveTextContent("Impossible de charger vos consultations.");
+      expect(host).not.toHaveTextContent("Aucune consultation à afficher");
+      resumed = true;
+      const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+      expect(retry).toBeEnabled();
+      await act(async () => retry!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Fiche exacte après relance"));
+      const calls = () => request.mock.calls.map(([path]) => path);
+      expect(calls().slice(-4)).toEqual([prefix + "me", preference, placePath + place(1), prefix + "me"]);
+      const finishedCalls = calls();
+      await act(async () => completeLate?.(stage === "préférences" ? Response.json([row(2)])
+        : stage === "fiche" ? detail(place(1), "Ancienne réponse") : userResponse(accountB)));
+      expect(host).toHaveTextContent("Fiche exacte après relance");
+      expect(host).not.toHaveTextContent("Ancienne réponse");
+      expect(calls()).toEqual(finishedCalls);
+      expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    },
+  );
+
   it("connects the More menu and never fetches private history for a guest", async () => {
     const request = mockFetch(() => guestResponse());
     await open("/more");
@@ -123,7 +180,7 @@ describe("historique réel des consultations", () => {
     await waitForText("Aucune consultation à afficher");
     expect(host.querySelector("output")).toBeNull();
     expect(request.mock.calls.map(([path]) => path)).toEqual([
-      prefix + "me", write, prefix + "me", preferencePath + "?account=" + accountA,
+      prefix + "me", write, prefix + "me", preferencePath + "?account=" + accountA, prefix + "me",
     ]);
   });
 
@@ -248,6 +305,7 @@ describe("historique réel des consultations", () => {
     const request = mockFetch(path => {
       if (path === prefix + "me") {
         if (account === accountA) return userResponse(accountA);
+        if (refreshStarted) return userResponse(accountB);
         refreshStarted = true;
         return new Promise(resolve => { finish = resolve; });
       }
@@ -315,6 +373,47 @@ describe("historique réel des consultations", () => {
     await open();
     await waitForText("Impossible de charger vos consultations");
     expect(host).not.toHaveTextContent("Ne doit pas apparaître");
+  });
+
+  it.each(["dismissed", "expired"] as const)("does not present a late %s response as the replacement account’s history", async response => {
+    let viewer = accountA;
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const request = mockFetch(path => {
+      if (path === prefix + "me") return userResponse(viewer);
+      if (path === preferencePath + "?account=" + accountA) return pending;
+      if (path === preferencePath + "?account=" + accountB) return Response.json([row(2)]);
+      if (path === placePath + place(2)) return detail(place(2), "Consultation du second compte");
+      throw new Error("Unexpected request");
+    });
+    await open();
+    expect(request).toHaveBeenCalledWith(preferencePath + "?account=" + accountA, expect.objectContaining({ method: "GET" }));
+
+    viewer = accountB;
+    await act(async () => finish(response === "expired" ? guestResponse() : Response.json([{ ...row(1), dismissed: true }])));
+    await waitForText("Impossible de charger vos consultations");
+    expect(host).not.toHaveTextContent("Aucune consultation à afficher pour ce compte.");
+    expect(host.querySelector("form")).toBeNull();
+    await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer")!.click());
+    await waitForText("Consultation du second compte");
+    expect(request.mock.calls.filter(([path]) => path.startsWith(preferencePath + "?")).map(([path]) => path)).toEqual([
+      preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountB,
+    ]);
+  });
+
+  it("offers sign-in when a history refusal is followed by a confirmed signed-out session", async () => {
+    let active = true;
+    mockFetch(path => {
+      if (path === prefix + "me") return active ? userResponse(accountA) : guestResponse();
+      if (path === preferencePath + "?account=" + accountA) {
+        active = false;
+        return guestResponse();
+      }
+      throw new Error("Unexpected request");
+    });
+    await open();
+    await waitForText("Connexion par identifiant");
+    expect(host).toHaveTextContent("Connectez-vous pour retrouver les fiches");
   });
 
   it("bounds the number of public lookups and does not load summaries of demo listings", async () => {

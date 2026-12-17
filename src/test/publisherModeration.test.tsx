@@ -27,6 +27,7 @@ afterEach(() => {
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function mount(fetcher: (url: string, init: RequestInit) => Promise<Response>, content = <PublisherModeration userId="qa-admin" />) {
@@ -137,6 +138,88 @@ describe("publisher terms after an administrator action", () => {
 
 describe("admin moderation of listing reports", () => {
   const originName = "Consulter la fiche d’origine (nouvel onglet)";
+
+  it("permet de relire la file exacte si son GET initial ne répond pas", async () => {
+    vi.useFakeTimers();
+    let held: AbortSignal | null | undefined;
+    let reads = 0;
+    const requests = await mount(async (url, options) => {
+      expect([options.method, url]).toEqual(["GET", queue]);
+      if (++reads === 1) {
+        held = options.signal;
+        return new Promise(() => {});
+      }
+      return Response.json([listing]);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(held?.aborted).toBe(true);
+    expect(host).not.toHaveTextContent("Aucun signalement ouvert.");
+    await click("Réessayer de charger les signalements");
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    expect(requests()).toEqual([["GET", queue], ["GET", queue]]);
+  });
+
+  it("conserve le reçu confirmé si la relecture de la file après classement se bloque", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    let held: AbortSignal | null | undefined;
+    const dismiss = `${base}/${listing.id}/dismiss${accountHint}`;
+    const receipt = `${base}/${listing.id}/receipt${accountHint}`;
+    const requests = await mount(async (url, options) => {
+      if (url === queue && options.method === "GET") {
+        if (++reads === 1) return Response.json([listing, publisher]);
+        if (reads === 2) {
+          held = options.signal;
+          return new Promise(() => {});
+        }
+        return Response.json([publisher]);
+      }
+      if (url === dismiss && options.method === "POST") return new Response(null, { status: 204 });
+      if (url === receipt && options.method === "GET") return Response.json({
+        account: "qa-admin", reportId: listing.id, decision: "dismiss", reviewedAt: "2026-12-15T20:00:00Z",
+      });
+      throw new Error("Unexpected moderation request");
+    }, <PublisherModeration userId="qa-admin" receiptAvailable />);
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    await click("Classer sans action");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Classement confirmé par le reçu."));
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(held?.aborted).toBe(true);
+    expect(host).toHaveTextContent("Classement confirmé par le reçu.");
+    await click("Réessayer de charger les signalements");
+    await vi.waitFor(() => expect(host).toHaveTextContent(publisher.details));
+    expect(host).not.toHaveTextContent(listing.details);
+    expect(requests()).toEqual([["GET", queue], ["POST", dismiss], ["GET", receipt], ["GET", queue], ["GET", queue]]);
+  });
+
+  it("maintient le refus si la relecture après confirmation de l’administrateur ne répond pas", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    let held: AbortSignal | null | undefined;
+    const verifySession = vi.fn(async () => true);
+    const requests = await mount(async (url, options) => {
+      expect([options.method, url]).toEqual(["GET", queue]);
+      switch (++reads) {
+        case 1:
+          return Response.json({ error: "Connexion requise" }, { status: 401 });
+        case 2:
+          held = options.signal;
+          return new Promise(() => {});
+        default:
+          return Response.json([listing]);
+      }
+    }, <PublisherModeration userId="qa-admin" onVerifySession={verifySession} />);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Connexion requise"));
+    await click("Vérifier ma connexion");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(held?.aborted).toBe(true);
+    expect(host).toHaveTextContent("Impossible de vérifier la file de modération.");
+    expect(host).not.toHaveTextContent(listing.details);
+    await click("Vérifier ma connexion");
+    await vi.waitFor(() => expect(host).toHaveTextContent(listing.details));
+    expect(verifySession).toHaveBeenCalledTimes(2);
+    expect(requests()).toEqual([["GET", queue], ["GET", queue], ["GET", queue]]);
+  });
 
   it("uses the saved origin for a publisher report without changing the direct business report link", async () => {
     const origin = "2d08ed5b-d599-49fe-a119-60386d88c0a4";

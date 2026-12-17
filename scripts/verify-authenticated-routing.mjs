@@ -1,23 +1,28 @@
 import { pathToFileURL } from "node:url";
 
-const origins = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"];
+const publicOrigins = ["https://qmaps.ca", "https://www.qmaps.ca"];
+const mirrorOrigin = "https://qmaps.takatak.ca";
+const origins = [...publicOrigins, mirrorOrigin];
 const scopes = {
   full: ["CLIENT", "OBSERVER", "MERCHANT", "ADMIN"],
   client: ["CLIENT", "OBSERVER"],
+  "claim-withdrawal": ["CLIENT"],
   merchant: ["MERCHANT"],
   "owner-editor": ["MERCHANT"],
   "approved-claim": ["MERCHANT"],
   admin: ["ADMIN"],
   "admin-approval": ["ADMIN"],
+  "admin-moderation": ["ADMIN"],
 };
 const preferences = "/me/directory-preferences";
+const existingSessionsFlag = "--existing-sessions";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const isUuid = value => typeof value === "string" && value.length === 36 && uuid.test(value);
+const unrelatedAccount = id => id === "00000000-0000-4000-8000-000000000001"
+  ? "00000000-0000-4000-8000-000000000002" : "00000000-0000-4000-8000-000000000001";
 const isNullableText = value => value === null || typeof value === "string";
 const isCity = isNullableText;
-const isPreference = row => isUuid(row?.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
-  Array.isArray(row.category_ids) && row.category_ids.every(isUuid);
 const isBookmark = row => isUuid(row?.id) && typeof row.name === "string" && isCity(row.city);
 const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
   typeof row.placeName === "string" && row.placeName.trim().length > 0 &&
@@ -26,13 +31,37 @@ const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const exactFields = (row, fields) => isRecord(row) && Object.keys(row).length === fields.length &&
   fields.every(field => Object.hasOwn(row, field));
+const hasPrivateCache = response => {
+  const cache = response.headers.get("cache-control")?.toLowerCase().split(",").map(value => value.trim()) ?? [];
+  return cache.includes("private") && cache.includes("no-store") && !cache.includes("public");
+};
+const isPhotoReportPage = page => exactFields(page, ["items", "nextCursor"]) &&
+  Array.isArray(page.items) && page.items.length <= 50 &&
+  page.items.every(row => exactFields(row, ["id", "name", "reports"]) && isUuid(row.id) &&
+    typeof row.name === "string" && Number.isSafeInteger(row.reports) && row.reports > 0) &&
+  (page.nextCursor === null || (page.items.length === 50 && typeof page.nextCursor === "string" &&
+    /^[A-Za-z0-9_-]{1,160}$/.test(page.nextCursor)));
+const isModerationReceipt = (row, account, reportId) =>
+  exactFields(row, ["account", "reportId", "decision", "reviewedAt"]) &&
+  row.account === account && row.reportId === reportId && ["hide", "dismiss"].includes(row.decision) &&
+  typeof row.reviewedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(row.reviewedAt) &&
+  Number.isFinite(Date.parse(row.reviewedAt));
+const isPreference = row => exactFields(row, ["id", "city", "dismissed", "category_ids"]) &&
+  isUuid(row.id) && isCity(row.city) && typeof row.dismissed === "boolean" &&
+  Array.isArray(row.category_ids) && row.category_ids.every(isUuid) &&
+  (!row.dismissed || (row.city === null && row.category_ids.length === 0));
 const isTextList = value => Array.isArray(value) && value.every(item => typeof item === "string");
 const isNullableNumber = value => value === null || Number.isFinite(value);
 const isNullableRecord = value => value === null || isRecord(value);
 const isProfile = (row, placeId) => row?.id === placeId &&
   typeof row.name === "string" && row.name.trim().length > 0 && isNullableText(row.description);
 const amenityGroups = ["boolean", "single", "multi"];
-const hasAmenityGroups = value => exactFields(value, amenityGroups) && amenityGroups.every(group => isRecord(value[group]));
+const hasAmenityGroups = (value, fields = amenityGroups) =>
+  exactFields(value, fields) && amenityGroups.every(group => isRecord(value[group]));
+const hasAmenityRevision = value => hasAmenityGroups(value) || (
+  hasAmenityGroups(value, [...amenityGroups, "legacyAmenities"]) &&
+  (value.legacyAmenities === null || (Array.isArray(value.legacyAmenities) && value.legacyAmenities.every(isNullableText)))
+);
 const ownerSections = [
   ["profile", ["name", "description"], (row, placeId) => isProfile(row, placeId)],
   ["contact", ["phone", "website"], row => isNullableText(row.phone) && isNullableText(row.website)],
@@ -48,12 +77,12 @@ const ownerSections = [
   ["history", ["founding_year", "business_history"], row =>
     (row.founding_year === null || Number.isInteger(row.founding_year)) && isNullableText(row.business_history)],
   ["amenities", ["attributes", "expected"], row =>
-    hasAmenityGroups(row.expected) && hasAmenityGroups(row.attributes) &&
+    hasAmenityRevision(row.expected) && hasAmenityGroups(row.attributes) &&
     Object.values(row.attributes.boolean).every(value => typeof value === "boolean") &&
     Object.values(row.attributes.single).every(value => typeof value === "string") &&
     Object.values(row.attributes.multi).every(isTextList)],
   ["attributes", ["payment_methods", "languages", "accessibility"], row =>
-    [row.payment_methods, row.languages, row.accessibility].every(isTextList)],
+    [row.payment_methods, row.languages, row.accessibility].every(list => Array.isArray(list) && list.every(isNullableText))],
 ];
 
 function must(condition, message) {
@@ -62,51 +91,101 @@ function must(condition, message) {
 
 export function readLiveQaScope(args) {
   const flag = args[1];
-  must(args.length === 2 && args[0] === "--live-qa" &&
-    ["--client-only", "--merchant-only", "--owner-editor-only", "--admin-only", "--approved-claim-only", "--admin-approval-only"].includes(flag),
-    "En production, choisir --live-qa avec --client-only, --merchant-only, --owner-editor-only, --approved-claim-only, --admin-only ou --admin-approval-only. Le parcours avec écritures est réservé à la CI isolée.");
+  const validLength = args.length === 2 || (args.length === 3 && args[2] === existingSessionsFlag);
+  must(validLength && args[0] === "--live-qa" &&
+    ["--client-only", "--claim-withdrawal-only", "--merchant-only", "--owner-editor-only", "--admin-only", "--approved-claim-only",
+      "--admin-approval-only", "--admin-moderation-only"].includes(flag),
+    "En production, choisir --live-qa avec --client-only, --claim-withdrawal-only, --merchant-only, --owner-editor-only, --approved-claim-only, --admin-only, --admin-approval-only ou --admin-moderation-only. Le parcours avec écritures est réservé à la CI isolée.");
+  must(flag !== "--admin-moderation-only" || args[2] === existingSessionsFlag,
+    "La modération exige des sessions existantes.");
+  must(flag !== "--claim-withdrawal-only" || args[2] === existingSessionsFlag,
+    "La relecture du retrait exige des sessions existantes.");
   return flag.slice(2, -5);
 }
 
-export function readQaFixture(env, scope = "full") {
+function readQaCookies(env, key) {
+  const name = `${key}_SESSIONS`;
+  const error = `${name} doit fournir un cookie de session QMAPS pour qmaps.ca et www.qmaps.ca, et éventuellement qmaps.takatak.ca.`;
+  let cookies;
+  try { cookies = JSON.parse(env[name]); }
+  catch { throw new Error(error); }
+  const cookieOrigins = isRecord(cookies) && Object.hasOwn(cookies, mirrorOrigin) ? origins : publicOrigins;
+  must(exactFields(cookies, cookieOrigins) && cookieOrigins.every(origin => {
+    const cookie = cookies[origin];
+    return typeof cookie === "string" && cookie === cookie.trim() &&
+      /^__Host-qmaps_session=[A-Za-z0-9_-]{43}$/.test(cookie);
+  }), error);
+  return cookies;
+}
+
+export function readQaFixture(env, scope = "full", { existingSessions = false } = {}) {
   must(Object.hasOwn(scopes, scope), "Mode de recette inconnu.");
+  must(!existingSessions || scope !== "full", "Les sessions existantes exigent un parcours en lecture seule.");
+  must(scope !== "admin-moderation" || existingSessions, "La modération exige des sessions existantes.");
+  must(scope !== "claim-withdrawal" || existingSessions, "La relecture du retrait exige des sessions existantes.");
   const roles = scopes[scope];
   const accounts = Object.fromEntries(roles.map(role => {
     const key = `QMAPS_QA_${role}`;
     const handle = env[`${key}_HANDLE`];
-    const password = env[`${key}_PASSWORD`];
     must(/^qa-[a-z0-9_-]{1,37}$/.test(handle ?? ""), `${key}_HANDLE doit désigner un compte de test qa-.`);
+    if (existingSessions) return [role, { handle, cookies: readQaCookies(env, key) }];
+    const password = env[`${key}_PASSWORD`];
     must(typeof password === "string" && password.length >= 12 && Buffer.byteLength(password) <= 256,
       `${key}_PASSWORD absent ou invalide.`);
     return [role, { handle, password }];
   }));
   must(new Set(Object.values(accounts).map(account => account.handle)).size === roles.length,
     roles.length === 4 ? "Quatre comptes de test distincts sont requis." : "Les comptes de test doivent être distincts.");
+  let selectedOrigins = origins;
+  if (existingSessions) {
+    const cookieSets = Object.values(accounts).map(account => account.cookies);
+    const includesMirror = Object.hasOwn(cookieSets[0], mirrorOrigin);
+    must(cookieSets.every(cookies => Object.hasOwn(cookies, mirrorOrigin) === includesMirror),
+      "Les sessions de recette doivent couvrir les mêmes domaines pour chaque rôle.");
+    const cookies = cookieSets.flatMap(Object.values);
+    must(new Set(cookies).size === cookies.length, "Les sessions doivent être distinctes par rôle et par domaine.");
+    if (!includesMirror || scope === "claim-withdrawal") selectedOrigins = publicOrigins;
+  }
   let placeId;
   if (roles.includes("MERCHANT")) {
     must(uuid.test(env.QMAPS_QA_PLACE_ID ?? ""), "QMAPS_QA_PLACE_ID doit désigner la fiche du commerçant de test.");
     placeId = env.QMAPS_QA_PLACE_ID.toLowerCase();
+  }
+  let withdrawnClaimId;
+  if (scope === "claim-withdrawal") {
+    must(isUuid(env.QMAPS_QA_PLACE_ID), "QMAPS_QA_PLACE_ID doit désigner la fiche de la revendication retirée.");
+    must(isUuid(env.QMAPS_QA_WITHDRAWN_CLAIM_ID), "QMAPS_QA_WITHDRAWN_CLAIM_ID doit désigner une revendication déjà retirée par ce compte.");
+    placeId = env.QMAPS_QA_PLACE_ID.toLowerCase();
+    withdrawnClaimId = env.QMAPS_QA_WITHDRAWN_CLAIM_ID.toLowerCase();
   }
   let approvedClaimId;
   if (scope === "admin-approval") {
     must(isUuid(env.QMAPS_QA_APPROVED_CLAIM_ID), "QMAPS_QA_APPROVED_CLAIM_ID doit désigner une revendication déjà approuvée.");
     approvedClaimId = env.QMAPS_QA_APPROVED_CLAIM_ID.toLowerCase();
   }
-  return { accounts, placeId, approvedClaimId };
+  let listingReportId;
+  if (scope === "admin-moderation") {
+    must(isUuid(env.QMAPS_QA_LISTING_REPORT_ID), "QMAPS_QA_LISTING_REPORT_ID doit désigner un signalement déjà traité par cet administrateur.");
+    listingReportId = env.QMAPS_QA_LISTING_REPORT_ID.toLowerCase();
+  }
+  return { accounts, placeId, approvedClaimId, withdrawnClaimId, listingReportId, selectedOrigins };
 }
 
-export async function verifyAuthenticatedRouting(env, request = fetch, report = console.log, scope = "full") {
-  const { accounts, placeId, approvedClaimId } = readQaFixture(env, scope);
+export async function verifyAuthenticatedRouting(env, request = fetch, report = console.log, scope = "full",
+  { existingSessions = false } = {}) {
+  const { accounts, placeId, approvedClaimId, withdrawnClaimId, listingReportId, selectedOrigins } = readQaFixture(env, scope, { existingSessions });
   must(scope !== "full" || request !== fetch, "Le parcours complet exige un transport de recette isolé.");
   const roles = Object.keys(accounts);
   const opened = [];
 
   async function call(origin, path, status, { method = "GET", cookie, body } = {}) {
-    must(scope === "full" || method === "GET" ||
-      (method === "POST" && ["/accounts/login", "/accounts/logout"].includes(path)),
+    must(method === "GET" || (!existingSessions && (scope === "full" ||
+      (method === "POST" && ["/accounts/login", "/accounts/logout"].includes(path)))),
       "Une vérification en ligne ne peut pas modifier les données de recette.");
     const safePath = path.split("?", 1)[0]
       .replace(/^\/console\/claims\/[^/]+$/, "/console/claims/{id}")
+      .replace(/^\/console\/listing-reports\/[^/]+\/receipt$/, "/console/listing-reports/{id}/receipt")
+      .replace(/^(\/places\/[^/]+\/claim\/withdrawals\/)[^/]+$/, "$1{id}")
       .replace(/^\/places\/[^/]+(?=\/|$)/, "/places/{id}");
     const label = `${origin} ${method} ${safePath}`;
     const headers = { Accept: "application/json" };
@@ -133,6 +212,14 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     catch { throw new Error("Réponse JSON invalide."); }
   }
 
+  async function readIdentity(origin, role, cookie) {
+    const me = await json(await call(origin, "/me", 200, { cookie }));
+    must(isUuid(me?.id) && me.handle === accounts[role].handle &&
+      Array.isArray(me.roles) && me.roles.includes("admin") === (role === "ADMIN"),
+      `${origin} — identité ou rôle de recette inattendu (${role}).`);
+    return { origin, cookie, id: me.id };
+  }
+
   async function signIn(origin, role) {
     const response = await call(origin, "/accounts/login", 200, { method: "POST", body: accounts[role] });
     const header = response.headers.get("set-cookie") ?? "";
@@ -142,12 +229,19 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       /;\s*Secure(?:;|$)/i.test(header) && /;\s*HttpOnly(?:;|$)/i.test(header) &&
       /;\s*SameSite=Strict(?:;|$)/i.test(header), `${origin} — cookie de session inattendu.`);
     const result = await json(response);
-    const me = await json(await call(origin, "/me", 200, { cookie }));
-    must(uuid.test(me?.id) && me.id === result?.user_id && result.token === undefined &&
-      me.handle === accounts[role].handle &&
-      Array.isArray(me.roles) && me.roles.includes("admin") === (role === "ADMIN"),
+    const session = await readIdentity(origin, role, cookie);
+    must(session.id === result?.user_id && result.token === undefined,
       `${origin} — identité ou rôle de recette inattendu (${role}).`);
-    return { origin, cookie, id: me.id };
+    return session;
+  }
+
+  async function revokeSession({ origin, cookie }) {
+    await call(origin, "/accounts/logout", 204, { method: "POST", cookie });
+    const response = await call(origin, "/me", 401, { cookie });
+    const noStore = response.headers.get("cache-control")?.split(",")
+      .some(directive => directive.trim().toLowerCase() === "no-store");
+    must(noStore && (await json(response))?.error === "Session expirée",
+      "Refus QMAPS non confirmé après la déconnexion.");
   }
 
   const get = async (session, path, status = 200) =>
@@ -162,7 +256,43 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     const refused = await get(session, "/console", 403);
     must(refused?.error === "Accès propriétaire requis", `${session.origin} — l’API QMAPS ne confirme pas le refus de la console.`);
   };
-  const preference = async session => (await list(session, preferences)).find(item => item?.id === placeId);
+  async function verifyModeration(session) {
+    const photoPagePath = "/console/photo-reports/page";
+    const receiptPath = `/console/listing-reports/${listingReportId}/receipt`;
+    const scopedPath = (path, account) => `${path}?${new URLSearchParams({ account })}`;
+    const readPrivate = async (path, account, status = 200) => {
+      const response = await call(session.origin, scopedPath(path, account), status, { cookie: session.cookie });
+      must(hasPrivateCache(response),
+        `${session.origin} — réponse privée de modération sans mise en cache requise.`);
+      return json(response);
+    };
+    const page = await readPrivate(photoPagePath, session.id);
+    must(isPhotoReportPage(page), `${session.origin} — Page de photos signalées inattendue.`);
+    const receipt = await readPrivate(receiptPath, session.id);
+    must(isModerationReceipt(receipt, session.id, listingReportId),
+      `${session.origin} — Reçu exact de modération non confirmé pour cet administrateur.`);
+    for (const path of [photoPagePath, receiptPath]) {
+      const refusal = await readPrivate(path, unrelatedAccount(session.id), 409);
+      must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+        `${session.origin} — la modération ne confirme pas le refus du contexte de compte différent.`);
+    }
+  }
+  async function verifyClaimWithdrawal(session) {
+    const path = `/places/${placeId}/claim/withdrawals/${withdrawnClaimId}`;
+    const readPrivate = async (account, status) => {
+      const response = await call(session.origin, `${path}?${new URLSearchParams({ account })}`, status, { cookie: session.cookie });
+      must(hasPrivateCache(response), `${session.origin} — réponse privée de retrait sans mise en cache requise.`);
+      return json(response);
+    };
+    const receipt = await readPrivate(session.id, 200);
+    must(exactFields(receipt, ["account", "placeId", "claimId", "status"]) &&
+      receipt.account === session.id && receipt.placeId === placeId && receipt.claimId === withdrawnClaimId &&
+      receipt.status === "withdrawn", `${session.origin} — Reçu exact de retrait non confirmé pour ce compte.`);
+    const refusal = await readPrivate(unrelatedAccount(session.id), 409);
+    must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+      `${session.origin} — le retrait ne confirme pas le refus du contexte de compte différent.`);
+  }
+  const preference = async session => (await list(session, preferences, isPreference)).find(item => item.id === placeId);
   const write = (session, action) => call(session.origin, `${preferences}/${placeId}`, 204, {
     method: "PUT", cookie: session.cookie, body: { action, accountId: session.id },
   });
@@ -171,14 +301,21 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
   try {
     const anonymousPath = roles.length === 1 ? (roles[0] === "ADMIN" ? "/console" : "/me/places") : preferences;
     const sessions = [];
-    for (const origin of origins) {
+    for (const origin of selectedOrigins) {
       const anon = await json(await call(origin, anonymousPath, 401));
       must(anon?.error === "Connexion requise", `${origin} — l’API anonyme ne confirme pas l’absence de session.`);
       const current = {};
-      for (const role of roles) current[role] = await signIn(origin, role);
+      for (const role of roles) {
+        current[role] = existingSessions
+          ? await readIdentity(origin, role, accounts[role].cookies[origin])
+          : await signIn(origin, role);
+      }
       const { CLIENT: client, MERCHANT: merchant, ADMIN: admin } = current;
       must(new Set(roles.map(role => current[role].id)).size === roles.length,
         `${origin} — comptes de recette non distincts.`);
+      const canonical = sessions[0];
+      must(!canonical || roles.every(role => current[role].id === canonical[role].id),
+        `${origin} — comptes différents du domaine principal.`);
       if (merchant) {
         const query = new URLSearchParams({ account: merchant.id });
         const mine = scope === "owner-editor" ? "/me/places?" + query : "/me/places";
@@ -195,38 +332,60 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           const profile = await get(merchant, scopedProfile(merchant.id));
           must(isProfile(profile, placeId), `${origin} — le profil exact de la fiche de recette n’a pas été confirmé.`);
         }
-        const unrelated = "00000000-0000-4000-8000-000000000001";
-        const otherAccount = merchant.id === unrelated ? "00000000-0000-4000-8000-000000000002" : unrelated;
-        const refusal = await get(merchant, scopedProfile(otherAccount), 409);
+        const refusal = await get(merchant, scopedProfile(unrelatedAccount(merchant.id)), 409);
         must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
         if (scope === "approved-claim") {
-          const claim = await get(merchant, `/places/${placeId}/claim?` + query);
-          must(claim?.status === "approved" && claim.managementAvailable === true,
+          const claimPath = `/places/${placeId}/claim`;
+          const claim = await get(merchant, `${claimPath}?${query}`);
+          must(exactFields(claim, ["status", "managementAvailable"]) && claim.status === "approved" && claim.managementAvailable === true,
             `${origin} — revendication approuvée et droit de gestion actuel non confirmés.`);
+          const otherAccount = new URLSearchParams({ account: unrelatedAccount(merchant.id) });
+          const refusedClaim = await get(merchant, `${claimPath}?${otherAccount}`, 409);
+          must(exactFields(refusedClaim, ["error"]) && refusedClaim.error === "Session modifiée",
+            `${origin} — la revendication ne confirme pas le refus du contexte de compte différent.`);
         }
         await verifyConsoleRefusal(merchant);
       }
-      if (admin) {
-        const adminConsole = await get(admin, "/console");
+      if (scope === "admin-moderation") await verifyModeration(admin);
+      else if (admin) {
+        const account = new URLSearchParams({ account: admin.id });
+        const otherAccount = new URLSearchParams({ account: unrelatedAccount(admin.id) });
+        const consolePath = "/console";
+        const queuePath = "/console/claims";
+        const receiptPath = approvedClaimId ? `${queuePath}/${approvedClaimId}` : null;
+        const adminConsole = await get(admin, `${consolePath}?${account}`);
         must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
           [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
           `${origin} — console QMAPS inattendue.`);
-        const query = new URLSearchParams({ account: admin.id });
-        await list(admin, "/console/claims?" + query, isClaimQueueRow);
-        if (approvedClaimId) {
-          const receipt = await get(admin, `/console/claims/${approvedClaimId}?` + query);
+        await list(admin, `${queuePath}?${account}`, isClaimQueueRow);
+        if (receiptPath) {
+          const receipt = await get(admin, `${receiptPath}?${account}`);
           must(receipt?.id === approvedClaimId && receipt.status === "approved" &&
             receipt.decidedByViewer === true && receipt.attributionConfirmed === true && Object.keys(receipt).length === 4,
             `${origin} — reçu exact, décision de cet administrateur et attribution actuelle non confirmés.`);
         }
+        const protectedReads = receiptPath ? [consolePath, queuePath, receiptPath] : [consolePath, queuePath];
+        for (const path of protectedReads) {
+          const refusal = await get(admin, `${path}?${otherAccount}`, 409);
+          must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+            `${origin} — la console ne confirme pas le refus du contexte de compte différent.`);
+        }
       }
       if (scope === "client") {
-        for (const session of [client, current.OBSERVER]) {
+        const observer = current.OBSERVER;
+        for (const [session, peer] of [[client, observer], [observer, client]]) {
           const account = new URLSearchParams({ account: session.id });
-          await list(session, preferences + "?" + account, isPreference);
-          await list(session, "/me/bookmarks?" + account, isBookmark);
+          const otherAccount = new URLSearchParams({ account: peer.id });
+          for (const [path, acceptsRow] of [[preferences, isPreference], ["/me/bookmarks", isBookmark]]) {
+            await list(session, path + "?" + account, acceptsRow);
+            const refusal = await get(session, path + "?" + otherAccount, 409);
+            must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+              `${origin} — l’API ne confirme pas le refus du contexte de compte différent (${path}).`);
+          }
           await verifyConsoleRefusal(session);
         }
+      } else if (scope === "claim-withdrawal") {
+        await verifyClaimWithdrawal(client);
       } else if (client) {
         must(!(await list(client, "/me/places")).some(item => item?.id === placeId),
           `${origin} — la fiche commerçant apparaît dans les fiches du client.`);
@@ -234,16 +393,15 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         must((await get(client, `/directory/${placeId}`))?.id === placeId,
           `${origin} — la fiche de recette n’est pas accessible au client.`);
       }
-      const canonical = sessions[0];
-      must(!canonical || roles.every(role => current[role].id === canonical[role].id),
-        `${origin} — comptes différents du domaine principal.`);
       sessions.push(current);
       const result = scope === "admin-approval" ? "reçu exact relu, approbation de cet administrateur et attribution actuelle confirmées" :
+        scope === "admin-moderation" ? "page photo et reçu exact de modération relus, contexte de compte différent refusé" :
         scope === "admin" ? "console et file de revendications lisibles, aucune décision envoyée" :
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
-        scope === "client" ? "deux comptes clients, préférences et favoris lisibles, console refusée, aucune écriture métier" :
+        scope === "claim-withdrawal" ? "reçu exact de retrait relu par le demandeur, contexte de compte différent refusé" :
+        scope === "client" ? "deux comptes clients, préférences et favoris lisibles, contexte de compte différent et console refusés" :
         "sessions, fiche du commerçant et accès console";
       report(`OK ${origin} — ${result}.`);
     }
@@ -269,11 +427,10 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     }
     completed = true;
   } finally {
-    const cleanup = await Promise.allSettled(opened.map(({ origin, cookie }) =>
-      call(origin, "/accounts/logout", 204, { method: "POST", cookie })));
+    const cleanup = await Promise.allSettled(opened.map(revokeSession));
     const failures = cleanup.filter(result => result.status === "rejected").length;
     if (failures) {
-      const message = `Impossible de fermer ${failures} session(s) de recette.`;
+      const message = `Révocation non confirmée pour ${failures} session(s) de recette.`;
       if (completed) throw new Error(message);
       report(message);
     }
@@ -282,8 +439,10 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const scope = readLiveQaScope(process.argv.slice(2));
-    await verifyAuthenticatedRouting(process.env, fetch, console.log, scope);
+    const args = process.argv.slice(2);
+    const scope = readLiveQaScope(args);
+    await verifyAuthenticatedRouting(process.env, fetch, console.log, scope,
+      { existingSessions: args[2] === existingSessionsFlag });
   } catch (error) {
     console.error(`ÉCHEC — ${error.message}`);
     process.exitCode = 1;

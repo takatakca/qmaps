@@ -4,7 +4,7 @@ import { runCli, verifyApiRelease, verifyClaimRouting, verifyDirectoryPages, ver
 function apiResponse(url: string) {
   if (url.endsWith("/health")) return Response.json({ service: "QMAPS", database: "PostgreSQL" });
   if (url.includes("/directory?")) return Response.json({ items: [], next: null });
-  return Response.json({ error: "Connexion requise" }, { status: 401 });
+  return Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 }
 
 describe("QMAPS live routing smoke", () => {
@@ -22,6 +22,25 @@ describe("QMAPS live routing smoke", () => {
     expect(request.mock.calls.filter(([url]) => url.startsWith("https://qmaps.ca/"))).toHaveLength(4);
     expect(request.mock.calls.filter(([url]) => url.startsWith("https://www.qmaps.ca/"))).toHaveLength(4);
     expect(request.mock.calls.filter(([url]) => url.startsWith("https://qmaps.takatak.ca/"))).toHaveLength(4);
+  });
+
+  it("rejects a cacheable or expanded 401 as proof of the anonymous preferences refusal", async () => {
+    const path = "/api/v1/browser/me/directory-preferences";
+    const cached = "https://qmaps.ca" + path;
+    const expanded = "https://www.qmaps.ca" + path;
+    const request = vi.fn(async (url: string) => {
+      if (url === cached) return Response.json({ error: "Connexion requise" }, {
+        status: 401, headers: { "Cache-Control": "public, max-age=60" },
+      });
+      if (url === expanded) return Response.json({ error: "Connexion requise", hint: "local fixture" }, {
+        status: 401, headers: { "Cache-Control": "no-store" },
+      });
+      return apiResponse(url);
+    });
+    expect((await verifyLiveRouting(request)).filter(row => row.error)).toEqual([
+      { url: cached, error: expect.stringContaining("mise en cache") },
+      { url: expanded, error: expect.stringContaining("champs supplémentaires") },
+    ]);
   });
 
   describe("opt-in public media proof", () => {
@@ -133,16 +152,19 @@ describe("QMAPS live routing smoke", () => {
     expect(results.filter(result => result.error)).toHaveLength(2);
   });
 
-  describe("subscription route on the direct API and browser aliases", () => {
+  describe.each([
+    ["--subscription-route", "billing/subscription"],
+    ["--owner-reviews", "owner-reviews"],
+  ])("%s on the direct API and browser aliases", (flag, suffix) => {
     const place = "b1230000-0000-4000-a000-000000000001";
     const sha = "1234567890abcdef1234567890abcdef12345678";
-    const args = ["--api-sha", sha, "--subscription-route", place];
-    const path = `/places/${place}/billing/subscription`;
+    const args = ["--api-sha", sha, flag, place];
+    const path = `/places/${place}/${suffix}`;
     const urls = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"]
       .map(origin => origin + "/api/v1/browser" + path).concat("https://api.qmaps.ca/v1" + path);
     const denied = (cache = "private, no-store", error = "Connexion requise") =>
       Response.json({ error }, { status: 401, headers: { "Cache-Control": cache } });
-    it.each(["ready", "old direct API", "cached refusal", "unrelated JSON", "wrong 401 shape"])("checks all origins between matching release manifests (%s)", async scenario => {
+    it.each(["ready", "old direct API", "cached refusal", "missing private", "unrelated JSON", "wrong 401 shape"])("checks all origins between matching release manifests (%s)", async scenario => {
       const request = vi.fn(async (url: string, options: RequestInit) => {
         if (url.endsWith("/release")) return Response.json({ service: "QMAPS", component: "api", sha }, { headers: { "Cache-Control": "no-store" } });
         if (!url.endsWith(path)) return apiResponse(url);
@@ -152,6 +174,7 @@ describe("QMAPS live routing smoke", () => {
         if (url === urls[3]) {
           if (scenario === "old direct API") return Response.json({ error: "Introuvable" }, { status: 404 });
           if (scenario === "cached refusal") return denied("public, max-age=60");
+          if (scenario === "missing private") return denied("no-store");
           if (scenario === "unrelated JSON") return denied("private, no-store", "Autre service");
           if (scenario === "wrong 401 shape") return Response.json({ error: "Connexion requise", subscription: {} }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
         }
@@ -167,8 +190,9 @@ describe("QMAPS live routing smoke", () => {
 
     it("validates the release and listing before reading any route", async () => {
       const request = vi.fn();
-      await expect(runCli(["--subscription-route", place], request)).rejects.toThrow("--api-sha");
-      await expect(runCli(["--api-sha", sha, "--subscription-route", "not-a-uuid"], request)).rejects.toThrow("UUID");
+      await expect(runCli([...args, flag, place], request)).rejects.toThrow("Usage");
+      await expect(runCli([flag, place], request)).rejects.toThrow("--api-sha");
+      await expect(runCli(["--api-sha", sha, flag, "not-a-uuid"], request)).rejects.toThrow("UUID");
       expect(request).not.toHaveBeenCalled();
     });
   });
@@ -223,11 +247,11 @@ describe("QMAPS live routing smoke", () => {
     const place = "b1230000-0000-4000-a000-000000000001";
 
     it("checks four protected routes on every QMAPS origin without a session or mutation", async () => {
-      const request = vi.fn(async (_url: string, options: RequestInit) => {
+      const request = vi.fn(async (url: string, options: RequestInit) => {
         expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
         expect(new Headers(options.headers).has("Authorization")).toBe(false);
         expect(new Headers(options.headers).has("Cookie")).toBe(false);
-        return Response.json({ error: "Connexion requise" }, { status: 401 });
+        return apiResponse(url);
       });
       const expected = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"].flatMap(origin => [
         `${origin}/api/v1/browser/places/${place}/claim`,
@@ -242,6 +266,16 @@ describe("QMAPS live routing smoke", () => {
       ]);
       expect(await verifyClaimRouting(place, request)).toEqual(expected.map(url => ({ url, error: null })));
       expect(request).toHaveBeenCalledTimes(16);
+    });
+
+    it("rejects a claim refusal with cache permission even when its status and message match", async () => {
+      const cached = `https://api.qmaps.ca/v1/places/${place}/claim`;
+      const request = vi.fn(async (url: string) => url === cached
+        ? Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": "public, no-store" } })
+        : apiResponse(url));
+      expect((await verifyClaimRouting(place, request)).filter(row => row.error)).toEqual([
+        { url: cached, error: expect.stringContaining("mise en cache") },
+      ]);
     });
 
     it("reports missing routes instead of treating them as successful guest protection", async () => {
@@ -280,9 +314,175 @@ describe("QMAPS live routing smoke", () => {
       expect(results.slice(0, 12).every(row => row.error === null)).toBe(true);
     });
 
+    it("requires the exact claim receipt route on every origin when validating a newer API release", async () => {
+      const sha = "1234567890abcdef1234567890abcdef12345678";
+      const receipt = `/places/${place}/claim/receipt`;
+      const missing = `https://www.qmaps.ca/api/v1/browser${receipt}`;
+      const cacheable = `https://api.qmaps.ca/v1${receipt}`;
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
+        expect(new Headers(options.headers).has("Cookie")).toBe(false);
+        expect(new Headers(options.headers).has("Authorization")).toBe(false);
+        if (url.endsWith("/release")) return Response.json({ service: "QMAPS", component: "api", sha }, {
+          headers: { "Cache-Control": "no-store" },
+        });
+        if (url === missing) return Response.json({ error: "Introuvable" }, { status: 404 });
+        if (url === cacheable) return apiResponse(url);
+        if (url.endsWith(receipt)) return Response.json({ error: "Connexion requise" }, {
+          status: 401, headers: { "Cache-Control": "private, no-store" },
+        });
+        return apiResponse(url);
+      });
+      const legacy = await runCli(["--api-sha", sha, "--claim-routes", place], request);
+      expect(legacy.every(row => row.error === null)).toBe(true);
+      expect(request.mock.calls.some(([url]) => url.endsWith(receipt))).toBe(false);
+      request.mockClear();
+
+      const candidate = await runCli(["--api-sha", sha, "--claim-routes", place, "--claim-receipt-route", place], request);
+      expect(candidate.filter(row => row.error)).toEqual([
+        { url: missing, error: expect.stringContaining("HTTP 404") },
+        { url: cacheable, error: expect.stringContaining("privé") },
+      ]);
+      const urls = request.mock.calls.map(([url]) => url);
+      expect(urls.filter(url => url.endsWith(receipt))).toHaveLength(4);
+      expect(urls.slice(0, 4).every(url => url.endsWith("/release"))).toBe(true);
+      expect(urls.slice(-4).every(url => url.endsWith("/release"))).toBe(true);
+    });
+
+    it("validates the receipt route arguments before making any request", async () => {
+      const sha = "1234567890abcdef1234567890abcdef12345678";
+      const request = vi.fn();
+      await expect(runCli(["--claim-receipt-route", place], request)).rejects.toThrow("exige --api-sha");
+      await expect(runCli(["--api-sha", sha, "--claim-receipt-route", "restaurant"], request)).rejects.toThrow("UUID");
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it("checks the withdrawal receipt on all origins inside the exact API release verification", async () => {
+      const sha = "1234567890abcdef1234567890abcdef12345678";
+      const withdrawal = `/places/${place}/claim/withdrawals/00000000-0000-4000-8000-000000000000`;
+      const missing = `https://www.qmaps.ca/api/v1/browser${withdrawal}`;
+      const cacheable = `https://api.qmaps.ca/v1${withdrawal}`;
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
+        expect(options.body).toBeUndefined();
+        expect(new Headers(options.headers).has("Cookie")).toBe(false);
+        expect(new Headers(options.headers).has("Authorization")).toBe(false);
+        if (url.endsWith("/release")) return Response.json({ service: "QMAPS", component: "api", sha }, {
+          headers: { "Cache-Control": "no-store" },
+        });
+        if (url === missing) return Response.json({ error: "Introuvable" }, { status: 404 });
+        if (url === cacheable) return apiResponse(url);
+        if (url.endsWith(withdrawal) || url.endsWith("/claim/receipt"))
+          return Response.json({ error: "Connexion requise" }, {
+            status: 401, headers: { "Cache-Control": "private, no-store" },
+          });
+        return apiResponse(url);
+      });
+      const submission = await runCli(["--api-sha", sha, "--claim-receipt-route", place], request);
+      expect(submission.every(row => row.error === null)).toBe(true);
+      expect(request.mock.calls.some(([url]) => url.endsWith(withdrawal))).toBe(false);
+      request.mockClear();
+
+      const candidate = await runCli(["--api-sha", sha, "--claim-withdrawal-route", place], request);
+      expect(candidate.filter(row => row.error)).toEqual([
+        { url: missing, error: expect.stringContaining("HTTP 404") },
+        { url: cacheable, error: expect.stringContaining("privé") },
+      ]);
+      const urls = request.mock.calls.map(([url]) => url);
+      expect(urls.filter(url => url.endsWith(withdrawal))).toEqual([
+        `https://qmaps.ca/api/v1/browser${withdrawal}`,
+        missing,
+        `https://qmaps.takatak.ca/api/v1/browser${withdrawal}`,
+        cacheable,
+      ]);
+      expect(urls.slice(0, 4).every(url => url.endsWith("/release"))).toBe(true);
+      expect(urls.slice(-4).every(url => url.endsWith("/release"))).toBe(true);
+    });
+
+    it("validates the withdrawal receipt arguments before making any request", async () => {
+      const sha = "1234567890abcdef1234567890abcdef12345678";
+      const request = vi.fn();
+      await expect(runCli(["--claim-withdrawal-route", place], request)).rejects.toThrow("exige --api-sha");
+      await expect(runCli(["--api-sha", sha, "--claim-withdrawal-route", "restaurant"], request)).rejects.toThrow("UUID");
+      await expect(runCli(["--api-sha", sha, "--claim-withdrawal-route", place, "--claim-withdrawal-route", place], request))
+        .rejects.toThrow("Usage");
+      expect(request).not.toHaveBeenCalled();
+    });
+
     it("rejects an invalid listing identifier before sending any request", async () => {
       const request = vi.fn();
       await expect(verifyClaimRouting("restaurant", request)).rejects.toThrow("UUID");
+      expect(request).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("ownership console publication proof", () => {
+    const sha = "1234567890abcdef1234567890abcdef12345678";
+    const fixture = "00000000-0000-4000-8000-000000000000";
+    const photoPage = `/console/photo-reports/page?account=${fixture}`;
+    const listingReceipt = `/console/listing-reports/${fixture}/receipt?account=${fixture}`;
+    const paths = [
+      `/console/claims/${fixture}`, "/console/claim-decisions", "/console/owner-transfers",
+      "/console/owner-transfers/page", `/console/owner-transfers/requests/${fixture}`,
+      `/console/owner-transfers/${fixture}`, photoPage, listingReceipt,
+    ];
+    const bases = ["https://qmaps.ca", "https://www.qmaps.ca", "https://qmaps.takatak.ca"]
+      .map(origin => origin + "/api/v1/browser").concat("https://api.qmaps.ca/v1");
+    const expected = bases.flatMap(base => paths.map(path => base + path));
+
+    it.each(["ready", "missing queue", "missing photo page", "missing listing receipt",
+      "shared listing receipt cache", "shared receipt cache", "changed API"])(
+      "requires protected ownership routes and the same API release (%s)", async scenario => {
+        let manifests = 0;
+        const request = vi.fn(async (url: string, options: RequestInit) => {
+          expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "manual" });
+          const headers = new Headers(options.headers);
+          expect(headers.has("Authorization") || headers.has("Cookie")).toBe(false);
+          if (url.endsWith("/release")) {
+            const observed = ++manifests > 4 && scenario === "changed API" ? "a".repeat(40) : sha;
+            return Response.json({ service: "QMAPS", component: "api", sha: observed }, {
+              headers: { "Cache-Control": "no-store" },
+            });
+          }
+          if (!expected.includes(url)) return apiResponse(url);
+          if (scenario === "missing queue" && url === bases[0] + paths[3])
+            return Response.json({ error: "Introuvable" }, { status: 404 });
+          if (scenario === "missing photo page" && url === bases[1] + photoPage)
+            return Response.json({ error: "Introuvable" }, { status: 404 });
+          if (scenario === "missing listing receipt" && url === bases[1] + listingReceipt)
+            return Response.json({ error: "Introuvable" }, { status: 404 });
+          const shared = (scenario === "shared receipt cache" && url === bases[3] + paths[4]) ||
+            (scenario === "shared listing receipt cache" && url === bases[3] + listingReceipt);
+          const cache = shared ? "no-store" : "private, no-store";
+          return Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": cache } });
+        });
+
+        const results = await runCli(["--api-sha", sha, "--ownership-console"], request);
+        expect(results.filter(row => expected.includes(row.url)).map(row => row.url)).toEqual(expected);
+        const calls = request.mock.calls.map(([url]) => url);
+        expect(calls.slice(0, 4).every(url => url.endsWith("/release"))).toBe(true);
+        expect(calls.slice(-4)).toEqual(calls.slice(0, 4));
+        const errors = results.filter(row => row.error);
+        if (scenario === "missing queue") expect(errors).toEqual([{ url: bases[0] + paths[3], error: expect.stringContaining("HTTP 404") }]);
+        else if (scenario === "missing photo page")
+          expect(errors).toEqual([{ url: bases[1] + photoPage, error: expect.stringContaining("HTTP 404") }]);
+        else if (scenario === "missing listing receipt")
+          expect(errors).toEqual([{ url: bases[1] + listingReceipt, error: expect.stringContaining("HTTP 404") }]);
+        else if (scenario === "shared listing receipt cache")
+          expect(errors).toEqual([{ url: bases[3] + listingReceipt, error: expect.stringContaining("privé") }]);
+        else if (scenario === "shared receipt cache") expect(errors).toEqual([{ url: bases[3] + paths[4], error: expect.stringContaining("privé") }]);
+        else if (scenario === "changed API") {
+          expect(errors).toHaveLength(4);
+          expect(errors.every(row => row.phase === "après les contrôles" && row.error?.includes("SHA API reçu"))).toBe(true);
+        } else expect(errors).toEqual([]);
+      },
+    );
+
+    it("requires an exact API SHA and rejects duplicate scopes before any request", async () => {
+      const request = vi.fn();
+      await expect(runCli(["--ownership-console"], request)).rejects.toThrow("exige --api-sha");
+      await expect(runCli(["--api-sha", "court", "--ownership-console"], request)).rejects.toThrow("40 caractères");
+      await expect(runCli(["--api-sha", sha, "--ownership-console", "--ownership-console"], request)).rejects.toThrow("Usage");
       expect(request).not.toHaveBeenCalled();
     });
   });

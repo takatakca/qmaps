@@ -6,6 +6,16 @@ import {
   stripeSandboxPolicy, stripePortalCustomerId,
 } from "./stripe-billing-policy.mjs";
 
+const VALID_PLANS = ["starter", "pro", "premium"];
+
+function configuredPlanPrices(getEnv) {
+  return {
+    starter: getEnv("STRIPE_STARTER_PRICE_ID"),
+    pro: getEnv("STRIPE_PRO_PRICE_ID"),
+    premium: getEnv("STRIPE_PREMIUM_PRICE_ID"),
+  };
+}
+
 export class StripeBillingError extends Error {
   constructor(status, code, message) {
     super(message || code);
@@ -69,14 +79,6 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   };
-  const VALID_PLANS = ["starter", "pro", "premium"];
-  function configuredPlanPrices() {
-      return {
-          starter: getEnv("STRIPE_STARTER_PRICE_ID"),
-          pro: getEnv("STRIPE_PRO_PRICE_ID"),
-          premium: getEnv("STRIPE_PREMIUM_PRICE_ID"),
-      };
-  }
   function subscriptionConflict(error, message) {
       return new Response(JSON.stringify({ error, message }), {
           status: 409,
@@ -114,8 +116,8 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
   function checkoutPending() {
       return subscriptionConflict("checkout_pending", "Une tentative de paiement doit être vérifiée avant de recommencer. Consultez la facturation puis contactez l’assistance QMAPS si le résultat reste inconnu.");
   }
-  function differentCheckout(attempt) {
-      return subscriptionConflict("checkout_in_progress", `Une tentative de paiement est déjà ouverte pour le forfait ${attempt.plan}. Reprenez ce forfait sur la même adresse, ou attendez l’expiration de la session.`);
+  function checkoutInProgress(attempt) {
+      return new StripeBillingError(409, "checkout_in_progress", `Une tentative de paiement est en cours pour le forfait ${attempt.plan}. Reprenez ce forfait sur la même adresse ou attendez l’expiration de la session.`);
   }
   return async (req) => {
       if (req.method === "OPTIONS") {
@@ -171,7 +173,7 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
                   message: "Cette adresse n’est pas autorisée pour la facturation QMAPS.",
               }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
           }
-          const priceIds = configuredPlanPrices();
+          const priceIds = configuredPlanPrices(getEnv);
           const priceId = priceIds[plan];
           if (!priceId) {
               return new Response(JSON.stringify({
@@ -296,7 +298,7 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
           }
           if (attempt.plan !== plan || attempt.price_id !== priceId || attempt.return_origin !== origin ||
               attempt.customer_id !== (customer ?? null))
-              return differentCheckout(attempt);
+              throw checkoutInProgress(attempt);
           if (!session && !attempt.session_id) {
               // Unknown response: retry the exact immutable operation, never a new
               // generation. Do not POST past the recorded retry deadline.
@@ -318,7 +320,13 @@ function checkoutHandler({ getEnv, createStripe, authenticate, store, now, logge
                   expires_at: attempt.expires_at,
                   metadata,
                   subscription_data: { metadata },
-              }, { idempotencyKey: `qmaps-checkout-v1:${attempt.attempt_id}` });
+              }, { idempotencyKey: `qmaps-checkout-v1:${attempt.attempt_id}` }).catch(error => {
+                  // Stripe can refuse a second request while this key is executing.
+                  // Leave the attempt reserved for the same plan and origin.
+                  if (error?.statusCode === 409 && error.code === "idempotency_key_in_use")
+                      throw checkoutInProgress(attempt);
+                  throw error;
+              });
               if (productionSandbox && created.livemode !== false)
                   return stripeModeMismatch(corsHeaders);
               if (!created.id)
@@ -500,13 +508,25 @@ function webhookHandler({ getEnv, createStripe, authenticate, store, now, logger
               return "incomplete";
       }
   }
+  function soleSubscriptionItem(sub) {
+      const items = sub.items;
+      return items?.has_more === false && Array.isArray(items.data) && items.data.length === 1
+          ? items.data[0]
+          : undefined;
+  }
   function verifiedSubscriptionPlan(sub, expectedId, businessId, userId) {
       const plan = sub.metadata?.plan;
       if (sub.id !== expectedId || sub.metadata?.business_id !== businessId ||
           sub.metadata?.user_id !== userId || !plan) {
           throw new Error("Stripe subscription no longer matches the event target");
       }
-      return plan;
+      // Stripe can change the item price while leaving Checkout's original plan metadata intact.
+      // Use the metadata for historical prices or when the current price cannot map uniquely.
+      const priceId = soleSubscriptionItem(sub)?.price?.id;
+      if (!priceId) return plan;
+      const priceIds = configuredPlanPrices(getEnv);
+      const matches = VALID_PLANS.filter(candidate => priceIds[candidate] === priceId);
+      return matches.length === 1 ? matches[0] : plan;
   }
   function invoiceSubscriptionMetadata(invoice) {
       if (invoice.parent) {
@@ -565,10 +585,7 @@ function webhookHandler({ getEnv, createStripe, authenticate, store, now, logger
       }
       // Basil moves the period to each item. QMAPS Checkout creates a single item;
       // a partial or multi-item list is not evidence of a shared period.
-      const items = sub.items;
-      const item = items?.has_more === false && Array.isArray(items.data) && items.data.length === 1
-          ? items.data[0]
-          : undefined;
+      const item = soleSubscriptionItem(sub);
       const start = periodDate(item?.current_period_start);
       const end = periodDate(item?.current_period_end);
       if (!start || !end || Date.parse(end) <= Date.parse(start)) {

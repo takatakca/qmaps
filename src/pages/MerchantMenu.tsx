@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import MerchantPageHeader from "@/components/merchant/layout/MerchantPageHeader";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Plus, Pencil, Trash2, Loader2, EyeOff, Eye, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,18 +9,16 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { chooseMerchantBusiness, getSavedMerchantBusinessId } from "@/lib/merchantSelection";
+import { chooseMerchantBusiness, getSavedMerchantBusinessId, requestedMerchantBusinessId } from "@/lib/merchantSelection";
 import { useToast } from "@/hooks/use-toast";
 import {
   formatPriceCents,
   groupMenuItemsByCategory,
   parseMenuPriceCents,
-  type MenuItem,
 } from "@/lib/menuItems";
 import type { Tables } from "@/integrations/supabase/types";
 
-interface Draft {
-  id?: string;
+interface DraftFields {
   name: string;
   description: string;
   category: string;
@@ -29,6 +27,7 @@ interface Draft {
   is_available: boolean;
   sort_order: number;
 }
+type Draft = DraftFields & { id?: string };
 
 const emptyDraft = (): Draft => ({
   name: "",
@@ -43,6 +42,8 @@ const emptyDraft = (): Draft => ({
 type MenuWriteReceipt = Pick<Tables<"business_menu_items">, "id" | "business_id">;
 type MenuCreateFields = Pick<Tables<"business_menu_items">,
   "name" | "description" | "category" | "price_cents" | "photo_url" | "is_available" | "sort_order">;
+type MenuItem = MenuWriteReceipt & MenuCreateFields & Pick<Tables<"business_menu_items">, "updated_at" | "currency">;
+type MenuSnapshot = Omit<MenuItem, "currency">;
 type MenuCreateAttempt = {
   id: string;
   businessId: string;
@@ -50,12 +51,30 @@ type MenuCreateAttempt = {
   revision: number;
 };
 type MenuCreateRecovery = { attempt: MenuCreateAttempt; status: "unconfirmed" | "absent" | "session-changed" };
-const menuCreateFields = "id,business_id,name,description,category,price_cents,photo_url,is_available,sort_order";
+const menuWriteFields = "id,business_id,name,description,category,price_cents,photo_url,is_available,sort_order,updated_at";
 
-function exactCreatedItem(row: (MenuWriteReceipt & MenuCreateFields) | null, attempt: MenuCreateAttempt) {
-  return row?.id === attempt.id && row.business_id === attempt.businessId &&
-    (Object.keys(attempt.changes) as (keyof MenuCreateFields)[]).every(key => row[key] === attempt.changes[key]);
+const hasMenuRevision = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() === value && Number.isFinite(Date.parse(value));
+
+function exactMenuWrite(
+  row: MenuSnapshot | null,
+  id: string,
+  businessId: string,
+  changes: MenuCreateFields,
+): row is MenuSnapshot {
+  return row?.id === id && row.business_id === businessId && hasMenuRevision(row.updated_at) &&
+    (Object.keys(changes) as (keyof MenuCreateFields)[]).every(key => row[key] === changes[key]);
 }
+
+const menuDraftFields = (item: MenuSnapshot): DraftFields => ({
+  name: item.name,
+  description: item.description ?? "",
+  category: item.category ?? "",
+  price_dollars: item.price_cents != null ? (item.price_cents / 100).toFixed(2).replace(".", ",") : "",
+  photo_url: item.photo_url ?? "",
+  is_available: item.is_available !== false,
+  sort_order: item.sort_order ?? 0,
+});
 
 function requireMenuReceipt(data: MenuWriteReceipt | null, error: unknown, businessId: string, itemId?: string) {
   if (error || !data?.id || data.business_id !== businessId || (itemId && data.id !== itemId)) {
@@ -69,7 +88,9 @@ type MenuRead = {
   items: MenuItem[];
 };
 
-function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
+const MENU_LISTING_UNAVAILABLE = "Cette fiche n’est plus disponible dans votre menu.";
+
+function MerchantMenuEditor({ ownerId, businessId }: { ownerId: string; businessId?: string }) {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [business, setBusiness] = useState<Tables<"businesses"> | null>(null);
@@ -77,6 +98,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
   const [businessError, setBusinessError] = useState(false);
   const [menu, setMenu] = useState<MenuRead | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
+  const [editBase, setEditBase] = useState<MenuSnapshot | null>(null);
   const [createRecovery, setCreateRecovery] = useState<MenuCreateRecovery | null>(null);
   const draftRevision = useRef(0);
   const [saving, setSaving] = useState(false);
@@ -91,6 +113,9 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
   const ownMenu = menu && menu.businessId === business?.id ? menu : null;
   const menuReady = ownMenu?.status === "ready";
   const canEdit = menuReady && !saving;
+  const latestItem = editBase && ownMenu?.items.find(item => item.id === editBase.id);
+  const needsLatestItem = Boolean(editBase && (!latestItem || !hasMenuRevision(latestItem.updated_at) ||
+    latestItem.updated_at !== editBase.updated_at));
 
   const updateDraft = (changes: Partial<Draft>) => {
     draftRevision.current++;
@@ -102,6 +127,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
     imageUpload.current = null;
     setCreateRecovery(null);
     setUploadingImage(false);
+    setEditBase(null);
     setEditing(null);
   };
 
@@ -166,16 +192,14 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
     setLoading(true);
     setBusinessError(false);
     try {
-      const { data, error } = await supabase
-        .from("businesses")
-        .select("*")
-        .eq("owner_user_id", ownerId)
-        .order("name", { ascending: true });
+      const rows = supabase.from("businesses").select("*").eq("owner_user_id", ownerId);
+      const { data, error } = await (businessId ? rows.eq("id", businessId) : rows.order("name", { ascending: true }));
       if (error || !Array.isArray(data) || data.some(row => row?.owner_user_id !== ownerId)) {
         throw new Error("menu_business_read_unconfirmed");
       }
       if (request !== scope.businesses) return;
-      const next = chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
+      const next = businessId ? data.find(row => row.id === businessId) ?? null
+        : chooseMerchantBusiness(data, getSavedMerchantBusinessId(ownerId));
       setBusiness(next);
       if (next) void fetchMenu(next.id);
     } catch {
@@ -183,7 +207,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
     } finally {
       if (request === scope.businesses) setLoading(false);
     }
-  }, [ownerId, fetchMenu]);
+  }, [ownerId, businessId, fetchMenu]);
 
   useEffect(() => {
     const scope = reads.current;
@@ -197,27 +221,28 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
     };
   }, [fetchBusiness]);
 
-  const openDraft = (draft: Draft) => {
+  const openDraft = (draft: Draft, base: MenuSnapshot | null = null) => {
     if (!menuReady || menuWrite.current) return;
     imageUpload.current = null;
     draftRevision.current++;
     setCreateRecovery(null);
     setUploadingImage(false);
     setPriceInvalid(false);
+    setEditBase(base);
     setEditing(draft);
   };
   const startNew = () => openDraft(emptyDraft());
-  const startEdit = (item: MenuItem) =>
-    openDraft({
-      id: item.id,
-      name: item.name,
-      description: item.description ?? "",
-      category: item.category ?? "",
-      price_dollars: item.price_cents != null ? (item.price_cents / 100).toFixed(2).replace(".", ",") : "",
-      photo_url: item.photo_url ?? "",
-      is_available: item.is_available !== false,
-      sort_order: item.sort_order ?? 0,
-    });
+  const startEdit = (item: MenuItem) => openDraft({ id: item.id, ...menuDraftFields(item) }, item);
+  const useLatestItem = () => {
+    if (!editing || !editBase || !latestItem || !canEdit || !hasMenuRevision(latestItem.updated_at)) return;
+    const earlier = menuDraftFields(editBase);
+    const latest = menuDraftFields(latestItem);
+    const edited = (Object.keys(earlier) as (keyof DraftFields)[])
+      .filter(field => editing[field] !== earlier[field]);
+    const retained = Object.fromEntries(edited.map(field => [field, editing[field]]));
+    setEditBase(latestItem);
+    setEditing({ id: latestItem.id, ...latest, ...retained });
+  };
 
   const runMenuWrite = async (businessId: string, failureTitle: string, write: () => Promise<void | false>, readOnly = false) => {
     if (!reads.current.active || (!readOnly && !menuReady) || menuWrite.current) return;
@@ -241,21 +266,23 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
     }
   };
 
-  function confirmCreate(attempt: MenuCreateAttempt) {
+  function confirmCreate(attempt: MenuCreateAttempt, row: MenuSnapshot) {
     setCreateRecovery(null);
     toast({ title: "Article ajouté" });
     const changedDuringCreate = draftRevision.current !== attempt.revision;
+    setEditBase(changedDuringCreate ? row : null);
     setEditing(current => current && changedDuringCreate ? { ...current, id: attempt.id } : null);
   }
 
   async function readCreate(attempt: MenuCreateAttempt, authorization: string, signal: AbortSignal) {
     try {
-      const { data, error } = await supabase.from("business_menu_items").select(menuCreateFields)
+      const { data, error } = await supabase.from("business_menu_items").select(menuWriteFields)
         .eq("business_id", attempt.businessId).eq("id", attempt.id).limit(2)
         .setHeader("Authorization", authorization).abortSignal(signal);
       if (signal.aborted || !reads.current.active) return;
       if (!error && Array.isArray(data) && data.length === 0) setCreateRecovery({ attempt, status: "absent" });
-      else if (!error && Array.isArray(data) && data.length === 1 && exactCreatedItem(data[0], attempt)) confirmCreate(attempt);
+      else if (!error && Array.isArray(data) && data.length === 1 &&
+          exactMenuWrite(data[0], attempt.id, attempt.businessId, attempt.changes)) confirmCreate(attempt, data[0]);
       else setCreateRecovery({ attempt, status: "unconfirmed" });
     } catch {
       if (!signal.aborted && reads.current.active) setCreateRecovery({ attempt, status: "unconfirmed" });
@@ -282,10 +309,10 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
           try {
             const { data: row, error: writeError } = await supabase.from("business_menu_items")
               .insert({ ...attempt.changes, id: attempt.id, business_id: attempt.businessId })
-              .select(menuCreateFields).setHeader("Authorization", authorization).abortSignal(signal).maybeSingle();
+              .select(menuWriteFields).setHeader("Authorization", authorization).abortSignal(signal).maybeSingle();
             if (signal.aborted || !reads.current.active) return false;
-            if (!writeError && exactCreatedItem(row, attempt)) {
-              confirmCreate(attempt);
+            if (!writeError && exactMenuWrite(row, attempt.id, attempt.businessId, attempt.changes)) {
+              confirmCreate(attempt, row);
               return;
             }
           } catch { /* Only a re-read of this ID can resolve an uncertain creation. */ }
@@ -304,7 +331,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
   }
 
   const handleSave = async () => {
-    if (!business || !menuReady || !editing || createRecovery || imageUpload.current || menuWrite.current) return;
+    if (!business || !menuReady || !editing || createRecovery || needsLatestItem || imageUpload.current || menuWrite.current) return;
     if (!editing.name.trim()) {
       toast({ title: "Nom requis", variant: "destructive" });
       return;
@@ -332,14 +359,20 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
       await runCreate({ id: crypto.randomUUID(), businessId: business.id, changes, revision: draftRevision.current });
       return;
     }
+    if (!editBase || !hasMenuRevision(editBase.updated_at)) return;
+    const revision = draftRevision.current;
     await runMenuWrite(business.id, "Enregistrement non confirmé", async () => {
       const { data, error } = await supabase.from("business_menu_items").update(changes)
-        .eq("id", editing.id).eq("business_id", business.id).select("id,business_id").maybeSingle();
+        .eq("id", editBase.id).eq("business_id", business.id).eq("updated_at", editBase.updated_at)
+        .select(menuWriteFields).maybeSingle();
       if (!reads.current.active) return;
-      requireMenuReceipt(data, error, business.id, editing.id);
-
+      if (error || !exactMenuWrite(data, editBase.id, business.id, changes) || data.updated_at === editBase.updated_at) {
+        throw new Error("menu_write_not_confirmed");
+      }
       toast({ title: "Article mis à jour" });
-      setEditing(null);
+      const changedDuringEdit = draftRevision.current !== revision;
+      setEditBase(changedDuringEdit ? data : null);
+      if (!changedDuringEdit) setEditing(null);
     });
   };
 
@@ -377,6 +410,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
       </div>
     </div>;
   }
+  if (!business && businessId) return <p role="alert" className="p-4 text-muted-foreground">{MENU_LISTING_UNAVAILABLE}</p>;
   if (!business) {
     return <div className="min-h-screen flex items-center justify-center"><p className="text-muted-foreground">Aucune entreprise trouvée.</p></div>;
   }
@@ -489,6 +523,17 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
                     onClick={() => void fetchMenu(business.id)}>Relire le menu</Button>
                 </div>
               )}
+              {menuReady && needsLatestItem && (
+                <div className="space-y-2">
+                  <p role="alert">{latestItem
+                    ? "L’article a changé. Reprenez depuis la version relue pour conserver vos modifications."
+                    : "L’article n’est plus dans ce menu. Votre saisie est conservée."}</p>
+                  {latestItem && hasMenuRevision(latestItem.updated_at) && (
+                    <Button type="button" variant="outline" disabled={!canEdit || uploadingImage}
+                      onClick={useLatestItem}>Reprendre avec la version relue</Button>
+                  )}
+                </div>
+              )}
               <div>
                 <label className="text-xs text-muted-foreground">Nom *</label>
                 <Input
@@ -583,7 +628,7 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
               </div>
               <div className="flex gap-3 justify-end pt-2">
                 <Button variant="outline" onClick={dismissDraft} disabled={saving}>Annuler</Button>
-                <Button onClick={handleSave} disabled={!canEdit || uploadingImage || Boolean(createRecovery)}>
+                <Button onClick={handleSave} disabled={!canEdit || uploadingImage || needsLatestItem || Boolean(createRecovery)}>
                   {saving ? <Loader2 size={14} className="animate-spin mr-2" /> : null}
                   Sauvegarder
                 </Button>
@@ -598,6 +643,9 @@ function MerchantMenuEditor({ ownerId }: { ownerId: string }) {
 
 export default function MerchantMenu() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const businessId = requestedMerchantBusinessId(searchParams);
   if (!user?.id) return <p role="status" className="p-4 text-muted-foreground">Connectez-vous pour gérer le menu.</p>;
-  return <MerchantMenuEditor key={user.id} ownerId={user.id} />;
+  if (businessId === null) return <p role="alert" className="p-4 text-muted-foreground">{MENU_LISTING_UNAVAILABLE}</p>;
+  return <MerchantMenuEditor key={JSON.stringify([user.id, businessId])} ownerId={user.id} businessId={businessId} />;
 }

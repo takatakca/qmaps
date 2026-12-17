@@ -1,43 +1,164 @@
 #!/bin/sh
 set -eu
 export PGHOST=/var/run/postgresql PGUSER=postgres
-archive=${1:?Provide the path returned by backup.sh}
+archive=${1:?Provide a custom-format PostgreSQL archive}
+test -f "$archive" || { echo 'Backup archive is not a regular file' >&2; exit 1; }
+test -s "$archive" || { echo 'Backup archive is empty' >&2; exit 1; }
+
+# Inspect the archive before creating a restore database. Keep the full TOC in
+# memory only: this verifier must not rotate, overwrite, truncate or remove files.
+archive_digest() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    result=$(sha256sum < "$archive") || return 1
+  elif command -v shasum >/dev/null 2>&1; then
+    result=$(shasum -a 256 < "$archive") || return 1
+  else
+    echo 'SHA-256 utility unavailable (sha256sum or shasum required)' >&2
+    return 2
+  fi
+  digest=${result%% *}
+  case "$digest" in
+    *[!0-9a-f]*|'') echo 'Could not calculate a valid SHA-256 digest' >&2; return 1 ;;
+  esac
+  test "${#digest}" -eq 64 || { echo 'Invalid SHA-256 digest length' >&2; return 1; }
+  printf '%s\n' "$digest"
+}
+
+# The operator supplies the digest recorded when the dump was acquired.
+# Keep the single-argument form for existing standalone checks.
+test "$#" -le 2 || { echo 'Expected archive and optional SHA-256' >&2; exit 2; }
+archive_sha256=$(archive_digest)
+if [ "$#" -eq 2 ] && [ "$archive_sha256" != "$2" ]; then
+  echo 'Archive does not match the recorded SHA-256' >&2
+  exit 1
+fi
+archive_bytes=$(wc -c < "$archive" | tr -d '[:space:]')
+toc=$(pg_restore --list "$archive")
+archive_toc_entries=$(printf '%s\n' "$toc" | awk '/^[0-9]+;[[:space:]]/ { n++ } END { print n+0 }')
+test "$archive_toc_entries" -gt 0 || { echo 'Archive TOC is empty or invalid' >&2; exit 1; }
+printf 'archive_sha256 %s\narchive_bytes %s\narchive_toc_entries %s\n' \
+  "$archive_sha256" "$archive_bytes" "$archive_toc_entries"
+
+# Compare business-level row counts before and after restore. Requiring the
+# source counts to remain stable across the restore detects a moving source
+# snapshot and fails closed; rerun against a fresh archive during a quiet window.
+counts_sql="SELECT jsonb_build_object(
+  'active_businesses',(SELECT count(*) FROM public.businesses WHERE is_active),
+  'reviews',(SELECT count(*) FROM public.reviews),
+  'profiles',(SELECT count(*) FROM public.profiles),
+  'business_content',(SELECT count(*) FROM public.business_content),
+  'guest_requests',(SELECT count(*) FROM public.guest_requests),
+  'directory_preferences',(SELECT count(*) FROM public.qmaps_directory_preferences),
+  'private_accounts',(SELECT count(*) FROM qmaps_private.accounts),
+  'migration_receipts',(SELECT count(*) FROM qmaps_private.schema_migrations)
+)"
+count_snapshot() {
+  psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$1" -c "$counts_sql"
+}
+
+# Compare exact decisions and ownership, not just row counts. Hash inside
+# PostgreSQL and keep contact, evidence and note fields out of the projection.
+claim_workflow_snapshot() {
+  psql -XqAt -v ON_ERROR_STOP=1 -d "$1" -c "SET TIME ZONE 'UTC'" -f - <<'SQL'
+WITH workflow_state AS (
+  SELECT 'claim' AS kind, r.id::text AS identity, jsonb_build_array(
+      to_jsonb(r) - ARRAY['contact_name', 'business_email', 'business_phone', 'message', 'evidence_url', 'admin_note'],
+      b.owner_user_id, b.is_claimed, b.is_active
+    ) AS state
+    FROM public.business_claim_requests r
+    JOIN public.businesses b ON b.id = r.business_id
+  UNION ALL
+  SELECT 'role', r.user_id::text || '/' || r.role::text, jsonb_build_array(r.user_id, r.role)
+    FROM public.user_roles r
+)
+SELECT kind, encode(sha256(convert_to(string_agg(
+    encode(sha256(convert_to(state::text, 'UTF8')), 'hex'), '' ORDER BY identity COLLATE "C"
+  ), 'UTF8')), 'hex')
+  FROM workflow_state GROUP BY kind ORDER BY kind;
+SQL
+}
+
+source_counts_before=$(count_snapshot qmaps)
+source_claim_workflow_before=$(claim_workflow_snapshot qmaps)
+
 target=qmaps_restore_check_$$
 createdb --template=template0 "$target"
-trap 'dropdb --if-exists "$target"' EXIT
+# Report cleanup failures explicitly without losing the original restore status.
+cleanup_restore() {
+  status=$?
+  trap - EXIT
+  if ! dropdb --if-exists "$target"; then
+    printf '%s\n' 'Temporary restore database cleanup failed' >&2
+    if [ "$status" -eq 0 ]; then status=1; fi
+  fi
+  exit "$status"
+}
+trap cleanup_restore EXIT
 pg_restore --exit-on-error --dbname="$target" "$archive"
 psql -X -d "$target" -v ON_ERROR_STOP=1 <<'SQL'
 SELECT 'public_catalogue', count(*) FROM public.businesses WHERE is_active;
 SELECT 'private_accounts', count(*) FROM qmaps_private.accounts;
 DO $check$
 BEGIN
-  IF has_table_privilege('anon','qmaps_private.accounts','SELECT') THEN
-    RAISE EXCEPTION 'Anonymous account-table access after restore';
+  IF has_any_column_privilege('anon','qmaps_private.accounts','SELECT')
+      OR has_any_column_privilege('authenticated','qmaps_private.accounts','SELECT') THEN
+    RAISE EXCEPTION 'Private account read privilege after restore';
   END IF;
 END
 $check$;
 SQL
-# The migrations registry must come back from the archive verbatim. A backup
-# that loses or reorders qmaps_private.schema_migrations is not usable for the
-# recovery and audit procedure, so a source/restore difference is fatal.
-registry="SELECT filename FROM qmaps_private.schema_migrations ORDER BY filename"
-restored_registry=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$registry")
-source_registry=$(psql -X -At -d qmaps -v ON_ERROR_STOP=1 -c "$registry")
-if [ "$restored_registry" != "$source_registry" ]; then
+restored_counts=$(count_snapshot "$target")
+source_counts_after=$(count_snapshot qmaps)
+if [ "$source_counts_before" != "$source_counts_after" ]; then
+  echo 'Source row counts changed during verification; create a fresh archive and retry in a stable window' >&2
+  exit 1
+fi
+if [ "$restored_counts" != "$source_counts_before" ]; then
+  echo 'Restored business row counts differ from the source snapshot' >&2
+  printf 'source_counts %s\nrestored_counts %s\n' "$source_counts_before" "$restored_counts" >&2
+  exit 1
+fi
+printf 'source_counts_before %s\nrestored_counts %s\nsource_counts_after %s\n' \
+  "$source_counts_before" "$restored_counts" "$source_counts_after"
+
+restored_claim_workflow=$(claim_workflow_snapshot "$target")
+source_claim_workflow_after=$(claim_workflow_snapshot qmaps)
+if [ "$source_claim_workflow_before" != "$source_claim_workflow_after" ]; then
+  echo 'Source claim workflow state changed during verification; create a fresh archive and retry in a stable window' >&2
+  exit 1
+fi
+if [ "$restored_claim_workflow" != "$source_claim_workflow_before" ]; then
+  echo 'Restored claim workflow state differs from the source snapshot' >&2
+  exit 1
+fi
+
+# Compare exact migration receipts, retaining microseconds and timezone independence.
+receipts='SELECT jsonb_build_array(filename, extract(epoch FROM applied_at))
+  FROM qmaps_private.schema_migrations ORDER BY filename COLLATE "C"'
+restored_receipts=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$receipts")
+source_receipts=$(psql -X -At -d qmaps -v ON_ERROR_STOP=1 -c "$receipts")
+if [ "$restored_receipts" != "$source_receipts" ]; then
   echo 'Registry mismatch between source database and restored archive' >&2
   exit 1
 fi
-printf 'registry_rows %s\n' "$(printf '%s\n' "$restored_registry" | wc -l)"
-# Informational only: the shipped upgrade files of this image, compared with
-# what the registry has applied. A pending upgrade is reported, not fatal —
-# applying it is apply-upgrades.sh's job, audited by the operator runbook.
-shipped=$(find /opt/qmaps/server/db/upgrades -maxdepth 1 -name '[0-9][0-9][0-9]-*.sql' -exec basename {} \; | sort)
+printf 'registry_rows %s\n' "$(printf '%s' "$restored_receipts" | awk 'END { print NR }')"
+registry='SELECT filename FROM qmaps_private.schema_migrations ORDER BY filename COLLATE "C"'
+restored_registry=$(psql -X -At -d "$target" -v ON_ERROR_STOP=1 -c "$registry")
+# Informational only: shipped files may legitimately be ahead of the registry.
+shipped=$(find /opt/qmaps/server/db/upgrades -maxdepth 1 -name '[0-9][0-9][0-9]-*.sql' -exec basename {} \; | LC_ALL=C sort)
 if [ "$restored_registry" != "$shipped" ]; then
   echo 'registry_pending_or_unknown:'
-  printf '%s\n' "$shipped" > /tmp/qmaps-shipped-$$
-  printf '%s\n' "$restored_registry" > /tmp/qmaps-applied-$$
-  diff -u /tmp/qmaps-shipped-$$ /tmp/qmaps-applied-$$ || true
-  rm -f /tmp/qmaps-shipped-$$ /tmp/qmaps-applied-$$
+  printf 'shipped:\n%s\nrestored:\n%s\n' "$shipped" "$restored_registry"
 else
   echo 'registry_matches_shipped_upgrades true'
+fi
+
+final_sha256=$(archive_digest)
+if [ "$final_sha256" != "$archive_sha256" ]; then
+  echo 'Archive changed during restore verification' >&2
+  exit 1
+fi
+printf 'claim_workflow_restored true\n'
+if [ "$#" -eq 2 ]; then
+  printf 'recorded_sha256_verified true\n'
 fi

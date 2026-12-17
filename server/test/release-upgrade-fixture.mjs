@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 
 const [phase, filename, ...extra] = process.argv.slice(2);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -9,6 +10,7 @@ const exact = (value, expression, length) => typeof value === "string" && value.
 const id = value => exact(value, uuid, 36);
 const names = ["client", "observer", "reviewer"];
 const preferences = "/me/directory-preferences";
+const baselineHasClaims = process.env.QMAPS_UPGRADE_BASELINE_HAS_CLAIMS === "1";
 
 class FixtureError extends Error {}
 function requireCheck(condition, message) {
@@ -52,7 +54,7 @@ function validFixture(record) {
     new Set(names.map(role => record.actors[role].id)).size === names.length;
 }
 
-async function run(request, file) {
+async function run(request, file, origin) {
   const openSessions = new Set();
   try {
     const { data: health } = await request("/health", 200, "Local database health");
@@ -100,6 +102,22 @@ async function run(request, file) {
       const { data: profile } = await request(`/places/${first}/profile?${account}`, 200, "Owner profile with exact column grants", client);
       requireCheck(profile?.id === first && profile.name === name && profile.description === null,
         "The scoped owner profile must remain available with exact column grants");
+      const sections = {
+        contact: ["phone", "website"],
+        address: ["address", "city", "region", "postal_code", "latitude", "longitude"],
+        categories: ["category_ids", "catalogue"],
+        hours: ["hours_json", "hours"],
+        "special-hours": ["special_hours"],
+        history: ["founding_year", "business_history"],
+        amenities: ["attributes", "expected"],
+        attributes: ["payment_methods", "languages", "accessibility"],
+      };
+      for (const [section, fields] of Object.entries(sections)) {
+        const label = `Owner section ${section} with exact column grants`;
+        const { data: value } = await request(`/places/${first}/${section}?${account}`, 200, label, client);
+        requireCheck(value?.id === first && fields.every(field => Object.hasOwn(value, field)),
+          `${label}: wrong listing or incomplete projection`);
+      }
       return;
     }
     requireCheck(new Set(names.map(role => sessions[role].id)).size === names.length,
@@ -176,11 +194,12 @@ async function run(request, file) {
     message(wrongScope, "Changed preference account", "Session modifiée");
 
     const claim = `/places/${first}/claim`;
-    const claimError = phase === "candidate" ? [401, "Connexion requise"] : [404, "Introuvable"];
+    const claimsAvailable = phase === "candidate" || baselineHasClaims;
+    const claimError = claimsAvailable ? [401, "Connexion requise"] : [404, "Introuvable"];
     message((await request(claim, claimError[0], "Guest claim route")).data, "Guest claim route", claimError[1]);
-    const signedClaim = (await request(`${claim}?account=${observer.id}`, phase === "candidate" ? 200 : 404,
+    const signedClaim = (await request(`${claim}?account=${observer.id}`, claimsAvailable ? 200 : 404,
       "Signed-in claim route", observer)).data;
-    if (phase === "candidate") requireCheck(signedClaim?.status === "none", "Unexpected state for untouched synthetic claim");
+    if (claimsAvailable) requireCheck(signedClaim?.status === "none", "Unexpected state for untouched synthetic claim");
     else message(signedClaim, "Signed-in claim route", "Introuvable");
 
     const profilePath = (viewer) => `/places/${first}/profile?account=${viewer.id}`;
@@ -266,7 +285,16 @@ async function run(request, file) {
       requireCheck(owned?.id === handoff && owned.name === handoffName && owned.description === null,
         "The newly approved owner cannot read the exact profile");
       const original = { name: owned.name, description: owned.description };
-      const descriptionWrite = { description: handoffDescription, expected: original };
+      const firstDescription = "Description de recette envoyée avec le nom inchangé.";
+      const { data: fullProfileReceipt } = await request(ownerPath(observer), 200, "Full profile edit with the original name", {
+        ...observer, method: "PUT", body: { name: original.name, description: firstDescription, expected: original },
+      });
+      requireCheck(fullProfileReceipt?.id === handoff && fullProfileReceipt.name === handoffName &&
+        fullProfileReceipt.description === firstDescription, "Full profile edit normalized the unchanged imported name");
+      await readPublicListing(handoff, handoffName, firstDescription);
+      console.log("QMAPS owner profile saves a full revision with the exact unchanged imported name.");
+
+      const descriptionWrite = { description: handoffDescription, expected: { ...original, description: firstDescription } };
       const { data: descriptionReceipt } = await request(ownerPath(observer), 200, "Description-only edit for the new owner", {
         ...observer, method: "PUT", body: descriptionWrite,
       });
@@ -287,6 +315,54 @@ async function run(request, file) {
         "Unrelated account after approval", "Introuvable");
       await readEditedOwnerList();
       await readHandoffOwner();
+
+      // This volume has its own authentication budget. Exercise the
+      // production read-only verifier before the separate browser smoke stack.
+      const browserPrefix = "/api/v1/browser/";
+      await verifyAuthenticatedRouting({
+        QMAPS_QA_MERCHANT_HANDLE: accountHandle("observer", fixture.seed),
+        QMAPS_QA_MERCHANT_PASSWORD: fixture.actors.observer.password,
+        QMAPS_QA_PLACE_ID: handoff,
+      }, async (address, options) => {
+        const url = new URL(address);
+        requireCheck(url.pathname.startsWith(browserPrefix), "Expected a browser route in the approval verifier");
+        requireCheck(options.method === "GET" || (options.method === "POST" &&
+          ["accounts/login", "accounts/logout"].some(action => url.pathname === browserPrefix + action)),
+        "The approval verifier may only write sessions");
+        return fetch(origin + url.pathname.slice(4) + url.search, options);
+      }, () => {}, "approved-claim");
+      console.log("Read-only approved claim QA: exact merchant claim and management access confirmed; unrelated contexts refused on all three aliases.");
+    } else if (baselineHasClaims) {
+      const { data: profile } = await request(profilePath(client), 200, "Previous API owner profile", client);
+      requireCheck(profile?.id === first && profile.name === (seed ? listingName(0, fixture.seed) : editedName) &&
+        profile.description === null, "Previous API owner profile: wrong listing or revision");
+      message((await request(profilePath(observer), 404, "Previous API non-owner profile", observer)).data,
+        "Previous API non-owner profile", "Introuvable");
+
+      const { data: ownHistory } = await request(historyPath(observer), 200, "Previous API own claim history", observer);
+      const { data: otherHistory } = await request(historyPath(client), 200, "Previous API separate claim history", client);
+      requireCheck(Array.isArray(otherHistory?.items) && otherHistory.items.length === 0 && otherHistory.nextAfter === null,
+        "Previous API exposed another account's claim history");
+      if (seed) {
+        requireCheck(Array.isArray(ownHistory?.items) && ownHistory.items.length === 0 && ownHistory.nextAfter === null,
+          "Previous API unexpectedly found a claim before seeding");
+      } else {
+        requireCheck(Array.isArray(ownHistory?.items) && ownHistory.items.length === 2 && ownHistory.nextAfter === null &&
+          ownHistory.items.some(row => row?.placeId === second && row.status === "rejected") &&
+          ownHistory.items.some(row => row?.placeId === handoff && row.status === "approved"),
+          "Previous API did not preserve both exact claim decisions after rollback");
+        const { data: approved } = await request(`/places/${handoff}/claim?account=${observer.id}`, 200,
+          "Previous API approved claimant status after rollback", observer);
+        requireCheck(approved?.status === "approved" && approved.managementAvailable === true,
+          "Previous API no longer confirms the claimant's management access");
+        const { data: handoffProfile } = await request(`/places/${handoff}/profile?account=${observer.id}`, 200,
+          "Previous API newly attributed profile after rollback", observer);
+        requireCheck(handoffProfile?.id === handoff && handoffProfile.name === handoffName &&
+          handoffProfile.description === handoffDescription, "Previous API did not retain the newly attributed owner's profile");
+        await readEditedOwnerList();
+        await readHandoffOwner();
+        console.log("QMAPS previous API confirms the same claimant's approval and private owner profile after rollback.");
+      }
     } else {
       message((await request(profilePath(client), 404, "Legacy owner profile route", client)).data, "Legacy owner profile route", "Introuvable");
       message((await request(historyPath(observer), 404, "Legacy claim history route", observer)).data, "Legacy claim history route", "Introuvable");
@@ -321,11 +397,11 @@ try {
     const stats = await file.stat();
     requireCheck(stats.isFile() && stats.nlink === 1 && (stats.mode & 0o777) === 0o600 && stats.uid === process.getuid() &&
       stats.size <= 8_192, "Fixture file must be private, regular and bounded");
-    await run(transport(origin), file);
+    await run(transport(origin), file, origin);
   } finally {
     await file.close();
   }
-  if (phase === "owner-columns") console.log("QMAPS catalogue, capability flags and exact profile verified under the owner column grants.");
+  if (phase === "owner-columns") console.log("QMAPS owner catalogue, capability flags and exact editor reads verified under column grants.");
   else console.log(`QMAPS release ${phase}: exact listings, isolated consultations and dismissals, and claim route verified`);
   if (phase === "candidate") console.log("QMAPS upgraded volume: exact owner profile and isolated nonempty legacy claim history verified.");
   if (phase === "candidate") console.log("QMAPS upgraded volume: guarded owner profile edit and stale revision verified.");

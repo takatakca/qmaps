@@ -19,6 +19,7 @@ export type QmapsUser = {
   business_mail_available?: boolean;
   project_requests_available?: boolean;
   own_waitlist_cancellation_available?: boolean;
+  own_waitlist_current_available?: boolean;
   publisher_block_management_available?: boolean;
 };
 export type QmapsPlace = {
@@ -38,7 +39,7 @@ export type QmapsPlace = {
   claimable?: boolean;
   waitlist_queue_available?: boolean;
   waitlist_settings_available?: boolean;
-  owner_review_paging_available?: boolean;
+  owner_review_paging_available?: boolean | null;
   owner_post_withdrawal_available?: boolean;
   owner_post_edit_available?: boolean;
   owner_storefront_action_available?: boolean;
@@ -73,6 +74,31 @@ export async function ownedApi<T>(
           : JSON.stringify(body),
   });
   return parseOwnedResponse<T>(response);
+}
+
+export async function withOwnedRequestDeadline<T>(
+  signal: AbortSignal,
+  perform: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  if (signal.aborted) throw signal.reason;
+  // Expiry cancels the bounded work without canceling its caller's operation.
+  const request = new AbortController();
+  const cancel = () => request.abort(signal.reason);
+  signal.addEventListener("abort", cancel, { once: true });
+  const interrupted = new Promise<never>((_, reject) => {
+    request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+  });
+  const timeout = setTimeout(() => request.abort(new QmapsRequestError(408, "Délai de réponse dépassé.")), 8_000);
+  try {
+    return await Promise.race([perform(request.signal), interrupted]);
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+export function ownedApiWithDeadline<T>(path: string, signal: AbortSignal, method = "GET", body?: unknown) {
+  return withOwnedRequestDeadline(signal, bounded => ownedApi<T>(path, method, body, bounded));
 }
 
 async function parseOwnedResponse<T>(response: Response): Promise<T> {
