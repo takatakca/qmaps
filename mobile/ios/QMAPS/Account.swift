@@ -51,6 +51,7 @@ struct AccountView: View {
                 }
             }
             Section("Confidentialité") {
+                Link("Politique de confidentialité", destination: URL(string: "https://qmaps.ca/privacy")!)
                 Link("Supprimer mon compte QMAPS", destination: URL(string: "https://qmaps.ca/compte/fermeture")!)
             }
             if loading { ProgressView() }
