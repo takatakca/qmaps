@@ -1,3 +1,6 @@
+2026-12-17 | Codex | PR #479 | Pause Stripe et contrôles de récupération de main réunis | Vérifier CI et statut LIVE avant fusion.
+2026-12-15 | Codex | codex/qmaps-paused-billing | candidat en revue, PostgreSQL jetable et dix tests Web verts | distinguer la pause Stripe vérifiée d’une résiliation dans la facturation de la fiche en conservant les dossiers historiques | vérifier la CI puis la préproduction Stripe Sandbox autorisée
+
 2026-12-15 | Codex | codex/qmaps-merchant-recovery-2130 | deux blocages reproduits, 267 tests ciblés verts | retrouver le formulaire et relire le reçu exact de création après une lecture privée suspendue | confirmer Chromium-PostgreSQL, la CI et le module Web servi
 
 2026-12-15 | Codex | codex/qmaps-recent-directory-read-deadline | quatre blocages reproduits, 62 tests ciblés et recette Chromium-PostgreSQL verts | relancer les consultations #35 quand une lecture ne répond plus | confirmer la CI et le module Web servi

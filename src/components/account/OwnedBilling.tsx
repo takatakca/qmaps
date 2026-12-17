@@ -34,8 +34,8 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
   const currentState = state?.place === place && state.viewer === viewer ? state : null;
   const busy = currentState?.busy === true;
   const blocked = currentState?.blocked === true;
-  const canCheckout = !subscription || subscription.plan === "free" ||
-    ["canceled", "incomplete_expired"].includes(subscription.status);
+  const canCheckout = subscription?.status !== "paused" && (!subscription || subscription.plan === "free" ||
+    ["canceled", "incomplete_expired"].includes(subscription.status));
 
   async function launch(operation: OwnedBillingOperation) {
     if (pending.current || blocked) return;

@@ -176,6 +176,46 @@ describe("independent owner billing journey", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it.each(["pro", "free"])("keeps only the confirmed portal available during a verified Stripe pause (%s)", async plan => {
+    read.mockResolvedValueOnce(Response.json({
+      placeId: placeA, billingJourney, canOpenStripePortal: true,
+      subscription: { ...subscription, plan, status: "paused" },
+    }));
+    await mount();
+    await vi.waitFor(() => expect(button("Gérer l’abonnement dans Stripe")).toBeEnabled());
+    expect(button("Continuer vers Stripe")).toBeUndefined();
+    expect(host).toHaveTextContent("En pause dans Stripe");
+    expect(button("Actualiser le statut")).toBeEnabled();
+    expect(fetchOwned.mock.calls.map(([, options]) => options?.method)).toEqual(["GET"]);
+    expect(post).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("can reread a resumed subscription and keeps Checkout available for the historical canceled status", async () => {
+    read.mockResolvedValueOnce(Response.json({
+      placeId: placeA, billingJourney, canOpenStripePortal: false,
+      subscription: { ...subscription, status: "paused" },
+    }));
+    await mount();
+    await vi.waitFor(() => expect(host).toHaveTextContent("En pause dans Stripe"));
+    expect(button("Gérer l’abonnement dans Stripe")).toBeUndefined();
+    expect(button("Continuer vers Stripe")).toBeUndefined();
+    read.mockResolvedValueOnce(Response.json({ placeId: placeA, billingJourney, subscription }));
+    await click("Actualiser le statut");
+    await vi.waitFor(() => expect(host).toHaveTextContent("active"));
+    expect(button("Continuer vers Stripe")).toBeUndefined();
+
+    read.mockResolvedValueOnce(Response.json({
+      placeId: placeA, billingJourney, subscription: { ...subscription, status: "canceled" },
+    }));
+    await click("Actualiser le statut");
+    await ready();
+    expect(button("Gérer l’abonnement dans Stripe")).toBeUndefined();
+    expect(fetchOwned.mock.calls.map(([, options]) => options?.method)).toEqual(["GET", "GET", "GET"]);
+    expect(post).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
   it("offers a new Checkout only after the exact owner read confirms that the initial subscription expired", async () => {
     read.mockResolvedValueOnce(Response.json({ placeId: placeA, subscription: { ...subscription, status: "incomplete" }, billingJourney, canOpenStripePortal: true }));
     await mount();
