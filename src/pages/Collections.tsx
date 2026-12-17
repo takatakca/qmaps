@@ -79,7 +79,7 @@ const CollectionIndex = () => {
       />
       <div className="sticky top-0 z-20 bg-card border-b border-border flex items-center justify-between px-4 py-3">
         <h1 className="font-heading text-xl font-bold text-foreground">Collections</h1>
-        {user && <button onClick={() => void runCollectionAttempt("create")} disabled={!canCreate} className="text-sm font-semibold text-primary disabled:text-muted-foreground">CRÉER</button>}
+        {user && <button type="button" onClick={() => void runCollectionAttempt("create")} disabled={!canCreate} className="text-sm font-semibold text-primary disabled:text-muted-foreground">CRÉER</button>}
       </div>
 
       <section className="space-y-2 border-b border-border px-4 py-4" aria-labelledby="directory-favorites-title">
@@ -96,6 +96,7 @@ const CollectionIndex = () => {
             value={draftName}
             onChange={(e) => setDraftName(e.target.value)}
             placeholder="Créer une collection"
+            aria-label="Nom de la nouvelle collection"
             disabled={creating || (pending !== null && !pending.canRetry)}
           />
           <div className="flex items-center justify-between rounded-xl border border-border px-3 py-3">
@@ -103,7 +104,7 @@ const CollectionIndex = () => {
               <p className="text-sm font-medium text-foreground">Collection publique</p>
               <p className="text-xs text-muted-foreground">Permettre aux autres utilisateurs de la découvrir</p>
             </div>
-            <Switch checked={draftPublic} onCheckedChange={setDraftPublic} disabled={creating || (pending !== null && !pending.canRetry)} />
+            <Switch checked={draftPublic} onCheckedChange={setDraftPublic} aria-label="Rendre la collection publique" disabled={creating || (pending !== null && !pending.canRetry)} />
           </div>
           {pending && <div className="space-y-2">
             <p role="status">{pending.canRetry ? "Aucune collection trouvée pour cette tentative. Vous pouvez corriger la saisie ou réessayer."
@@ -124,7 +125,7 @@ const CollectionIndex = () => {
         {!user ? (
           <div className="text-center py-10">
             <Bookmark size={40} className="mx-auto text-muted-foreground mb-3" />
-            <p className="text-sm text-muted-foreground mb-4">Pour retrouver vos anciennes collections, utilisez leur connexion.</p>
+            <p className="text-sm text-muted-foreground mb-4">Pour retrouver vos anciennes collections, connectez-vous.</p>
             <Button asChild variant="outline" className="rounded-full gap-2">
               <Link to="/auth"><LogIn size={16} aria-hidden="true" /> Connexion aux anciennes collections</Link>
             </Button>
@@ -161,7 +162,7 @@ const CollectionIndex = () => {
               </div>
             ))}
 
-            <button disabled={!canCreate} onClick={() => void runCollectionAttempt("create")} className="min-w-[160px] flex-shrink-0 flex flex-col items-center justify-center h-36 rounded-xl border-2 border-dashed border-border disabled:opacity-50">
+            <button type="button" disabled={!canCreate} onClick={() => void runCollectionAttempt("create")} aria-label="Créer une collection" className="min-w-[160px] flex-shrink-0 flex flex-col items-center justify-center h-36 rounded-xl border-2 border-dashed border-border disabled:opacity-50">
               <Plus size={32} className="text-muted-foreground mb-1" />
               <span className="text-sm font-semibold text-foreground">Créer</span>
             </button>
@@ -174,7 +175,7 @@ const CollectionIndex = () => {
       <div className="px-4 pt-4 pb-6">
         <h2 className="font-heading text-lg font-bold text-foreground mb-3">Collections publiques</h2>
         {failed ? (
-          <p role="alert">Impossible de charger les collections publiques. <button className="underline" onClick={() => void retry()}>Réessayer</button></p>
+          <p role="alert">Impossible de charger les collections publiques. <button type="button" className="underline" onClick={() => void retry()}>Réessayer</button></p>
         ) : loading ? <p>Chargement…</p> : publicCollections.length === 0 ? (
           <div className="text-center py-8">
             <p className="text-sm text-muted-foreground">Aucune collection publique à afficher.</p>

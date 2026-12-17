@@ -1,0 +1,150 @@
+name: QMAPS collections LIVE diagnostic (read-only)
+
+on:
+  push:
+    branches:
+      - taktak/qmaps-classic-collections-20261210
+    paths:
+      - .github/workflows/qmaps-collections-live-readonly.yml
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/qmaps-collections-live-readonly.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qmaps-collections-live-readonly
+  cancel-in-progress: false
+
+jobs:
+  public-probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Probe public API manifests and collections routes (GET only)
+        id: api
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          import { appendFileSync } from "node:fs";
+          const targets = [
+            { name: "api.qmaps.ca", base: "https://api.qmaps.ca/v1", release: "https://api.qmaps.ca/v1/release", health: "https://api.qmaps.ca/v1/health" },
+            { name: "qmaps.ca proxy", base: "https://qmaps.ca/api/v1/browser", release: "https://qmaps.ca/api/v1/release", health: "https://qmaps.ca/api/v1/health" },
+            { name: "www.qmaps.ca proxy", base: "https://www.qmaps.ca/api/v1/browser", release: "https://www.qmaps.ca/api/v1/release", health: "https://www.qmaps.ca/api/v1/health" },
+            { name: "qmaps.takatak.ca proxy", base: "https://qmaps.takatak.ca/api/v1/browser", release: "https://qmaps.takatak.ca/api/v1/release", health: "https://qmaps.takatak.ca/api/v1/health" },
+          ];
+
+          const results = [];
+          async function getJson(label, url, expected, validate) {
+            const row = { label, url, expected, status: 0, ok: false, note: "" };
+            try {
+              const response = await fetch(url, {
+                method: "GET",
+                credentials: "omit",
+                redirect: "manual",
+                cache: "no-store",
+                headers: { Accept: "application/json", "Cache-Control": "no-cache" },
+                signal: AbortSignal.timeout(8000),
+              });
+              row.status = response.status;
+              row.contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+              const size = Number(response.headers.get("content-length") || "0");
+              if (size > 65536) {
+                await response.body?.cancel();
+                row.note = "response too large";
+              } else {
+                const raw = await response.text();
+                let data;
+                try { data = JSON.parse(raw); } catch { data = null; }
+                const check = validate(data, response.headers);
+                row.ok = response.status === expected && row.contentType === "application/json" && check.ok;
+                row.note = check.note || (row.ok ? "contract matched" : "HTTP/content contract mismatch");
+                if (label.endsWith("release") && typeof data?.sha === "string") row.sha = data.sha;
+              }
+            } catch (error) {
+              row.note = error?.name === "TimeoutError" ? "request timeout" : "request/network failure";
+            }
+            results.push(row);
+          }
+
+          const releaseShas = [];
+          for (const target of targets) {
+            await getJson(target.name + " release", target.release, 200, (data, headers) => {
+              const shaOk = data?.service === "QMAPS" && data?.component === "api" &&
+                typeof data?.sha === "string" && /^[a-f0-9]{40}$/.test(data.sha);
+              if (shaOk) releaseShas.push(data.sha);
+              const cache = (headers.get("cache-control") || "").toLowerCase().split(",").map(x => x.trim());
+              return { ok: shaOk && cache.includes("no-store"), note: shaOk ? (cache.includes("no-store") ? "valid API SHA; no-store" : "release missing no-store") : "invalid API release manifest" };
+            });
+            await getJson(target.name + " health", target.health, 200, data => ({
+              ok: data?.service === "QMAPS" && data?.database === "PostgreSQL",
+              note: data?.service === "QMAPS" && data?.database === "PostgreSQL" ? "QMAPS/PostgreSQL healthy" : "health contract mismatch",
+            }));
+            await getJson(target.name + " GET /collections", target.base + "/collections", 200, data => ({
+              ok: Array.isArray(data) && data.length <= 8 && data.every(x => x && typeof x.id === "string" && typeof x.name === "string"),
+              note: Array.isArray(data) ? "public collections JSON list" : "collections route not live or invalid response",
+            }));
+            for (const path of ["/me/collections", "/me/collection-names"]) {
+              await getJson(target.name + " GET " + path + " (anonymous refusal)", target.base + path, 401, data => ({
+                ok: data && !Array.isArray(data) && Object.keys(data).length === 1 && data.error === "Connexion requise",
+                note: data?.error === "Connexion requise" ? "protected route refuses anonymous access" : "expected QMAPS 401 refusal absent",
+              }));
+            }
+          }
+
+          const uniqueShas = [...new Set(releaseShas)];
+          if (uniqueShas.length !== 1 || releaseShas.length !== targets.length) {
+            results.push({ label: "API release convergence", url: "four API bases", status: 0, expected: "one identical SHA", ok: false, note: "release SHAs missing or differ: " + uniqueShas.join(", ") });
+          } else {
+            results.push({ label: "API release convergence", url: "four API bases", status: 200, expected: "one identical SHA", ok: true, note: uniqueShas[0] });
+          }
+
+          const failed = results.filter(x => !x.ok);
+          const lines = [
+            "## QMAPS collections LIVE diagnostic (anonymous GET only)",
+            "",
+            "Timestamp: " + new Date().toISOString(),
+            "No credentials, secrets, database commands, or write methods were used.",
+            "",
+            "| Probe | HTTP | Expected | Result | Detail |",
+            "|---|---:|---:|---|---|",
+            ...results.map(x => "| " + x.label.replaceAll("|", "/") + " | " + (x.status || "network") + " | " + x.expected + " | " + (x.ok ? "PASS" : "FAIL") + " | " + (x.note || "") + " |"),
+            "",
+            "Overall: " + (failed.length ? "NO-GO (" + failed.length + "/" + results.length + " probes failed)" : "PASS"),
+          ];
+          const summary = lines.join("\n") + "\n";
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          for (const row of results) console.log((row.ok ? "PASS " : "FAIL ") + row.label + " HTTP=" + (row.status || "network") + " — " + row.note);
+          if (failed.length) process.exitCode = 1;
+          NODE
+
+      - name: Check out the exact PR source for the Web verification
+        if: always()
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify currently served Web SHA and assets (GET only)
+        id: web
+        if: always()
+        continue-on-error: true
+        env:
+          EXPECTED_WEB_SHA: e5a6de61b902f118fb7b9e4d872bde749661d7c5
+        run: node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA"
+
+      - name: Enforce API and Web diagnostic outcomes
+        if: always()
+        env:
+          API_OUTCOME: ${{ steps.api.outcome }}
+          WEB_OUTCOME: ${{ steps.web.outcome }}
+        run: |
+          set -euo pipefail
+          printf 'API diagnostic outcome: %s\nWeb diagnostic outcome: %s\n' "$API_OUTCOME" "$WEB_OUTCOME"
+          [[ "$API_OUTCOME" == "success" && "$WEB_OUTCOME" == "success" ]] || exit 1

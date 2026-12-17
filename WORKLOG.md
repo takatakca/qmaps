@@ -77,6 +77,12 @@
 
 2026-12-15 | Codex | codex/qmaps-ownership-console-release-check | échecs reproduits, 56 tests ciblés et actionlint verts | contrôler anonymement les routes de décision et de transfert lors d’une livraison API | vérifier la recette HTTP et la CI exacte
 
+2026-12-15 | Codex | taktak/qmaps-classic-collections-20261210 → PR #349 | PR #349 | regrouper les reçus de collections après #470 | confirmer la CI et les lectures publiques
+
+2026-12-15 | Codex | taktak/qmaps-classic-collections-20261210 → PR #349 | réconcilié sur bfcd32b, ACL et HTTP en recette verts, 147 tests ciblés verts | conserver les historiques et les deux recettes API | confirmer la CI exacte et obtenir l’accord de Matt avant fusion
+
+2026-12-15 | Codex | taktak/qmaps-classic-collections-20261210 → PR #349 | recette locale verte, branche réservée au propriétaire | limiter les droits SQL après 050 et valider la recette HTTP PostgreSQL 17.12 | confirmer la CI exacte; fusion et livraison réservées à Matt
+
 2026-12-15 | Codex | codex/qmaps-claim-decision-navigation | défaut reproduit puis corrigé avec 177 tests Web ciblés verts | préserver le reçu exact de décision de revendication pendant la navigation du même administrateur | confirmer la CI et vérifier les deux domaines après livraison autorisée
 
 2026-12-15 | Codex | codex/qmaps-347-reverification → PR #434 | quatre échecs reproduits sur main, 73 tests ciblés, Chromium et PostgreSQL 17.12 verts | intégrer la reprise des avis marchands masqués et les brouillons de réponse avec le vérificateur existant | confirmer la CI exacte et vérifier le résultat après livraison autorisée
@@ -146,6 +152,18 @@
 
 2026-12-13 | ChatGPT | codex/qmaps-finalisation-checkpoint-20261213 → PR #453 | blocked: NO-GO; current public LIVE probes could not resolve DNS from this execution environment; no production mutation | Re-read QMAPS source notes; verified main checkpoint f1e50b93, open duplicate privacy PRs #451/#452 with 4/4 CI success each; Coolify operator access, production backup/restore, migration ledger, API/web convergence, authenticated QA, Supabase exit, Stripe Sandbox, privacy/store approval and signed mobile distribution remain unproven; Yelp + Google Business Profile competitor analysis recorded | obtain owner-authorized Coolify access, perform non-pruning backup and isolated restore before any migration/deploy; owner to arbitrate #451/#452; repeat public GET verification from an authorized network
 
+2026-12-15 | GPT-6 | diagnostic QMAPS #349 | manifeste Web observé mis à jour à main 24545d16; suite à la sonde 10:09Z qui a vu 24545d16 sur apex+www | vérifier HTML, entrée, modules et stabilité du manifeste avant/après | API collections 404 restent NO-GO; aucun déploiement/SQL
+
+2026-12-15 | GPT-6 | taktak/qmaps-classic-collections-20261210 → PR #349 | diagnostic GET-only mis à jour pour comparer les assets publics au SHA Web observé 4fba4b48 après changement de release; aucun code métier touché | confirmer pages, bundles et modules apex/www; API collections 404 reste bloquant | pas de déploiement ni de migration production
+
+2026-12-14 | Claude (opérateur Taktak) | taktak/qmaps-classic-collections-20261210 → PR #349 | audit frontend + correctifs a11y/FR | Collections.tsx + CollectionContents.tsx : input nom de collection et Switch « publique » sans nom accessible → aria-label ajoutés ; texte FR fautif « utilisez leur connexion » → « connectez-vous » ; lien de connexion favoris non stylé → text-primary underline ; « Chargement… » → role=status ; boutons bruts (CRÉER, carte Créer, Réessayer) → type=button | états d'erreur 401/404/503 vérifiés OK (404→introuvable, isError→alerte+Réessayer, mutation role=alert/status) | tsc+build+17 tests collections verts
+
+2026-12-14 | Claude (opérateur Taktak) | taktak/qmaps-classic-collections-20261210 → PR #349 | revue code + correctif | revue lecture collections (auth/migrations/routes/tests) : OK, 1 défaut réel corrigé — POST /v1/me/collections/:id/items avec businessId inexistant (clé étrangère 23503) renvoyait 500, désormais 404 « Commerce introuvable » (même motif que 23505→409) ; assertion ajoutée au pilote live | re-prouvé pile jetable (pilote owned-collections vert incl. garde commerce inconnu), tsc/build/collection tests verts | BLOCAGE inchangé = 2 gestes propriétaire
+
+2026-12-13 | Claude (opérateur Taktak) | taktak/qmaps-classic-collections-20261210 → PR #349 | rebasé sur main f1e50b9, vert | collections API indépendante, migration 050 (toujours libre sur main) ; passe de finalisation profonde + 2e vérification indépendante | BLOCAGE PERSISTANT = geste propriétaire : Redeploy API Coolify (qmaps-api-postgresql) + Merge #349, refusés au garde-fou d'exécution | API LIVE reste 8e6ffa9 (404 prod sur /collections,/attributes) ; web live 81c40de
+
+2026-12-12 | ChatGPT | taktak/qmaps-classic-collections-20261210 → PR #349 | PR · 9 tests ciblés réussis (Bun) | conserver les deux historiques et vérifier les collections sur #439 | confirmer la CI et la disponibilité de l’API avant le Web
+
 2026-12-14 | ChatGPT / TAKATAK | codex/qmaps-ios-archive-metadata-20261212 → PR #446 | PR #446 brouillon, CI exacte à confirmer | appliquer le contrôle de métadonnées à la xcarchive signée avant export, test synthétique sans signature | confirmer les tests natifs et conserver le hold production/signature
 
 2026-12-13 | Codex | codex/qmaps-ios-archive-metadata-20261212 | 5 divergences reproduites puis bloquées, 9 tests réussis | comparer les métadonnées de l’archive iOS et de l’application au projet Release | confirmer la CI native et relire le reçu sans signature de distribution
@@ -196,6 +214,11 @@
 2026-12-12 | Codex | codex/qmaps-verified-claims-and-journeys | faux indicateurs reproduits et corrigés sur PostgreSQL jetable | annoncer séparément la correction et le retrait des actualités selon leurs droits de lecture et d’écriture | confirmer la CI et le SHA de l’API après livraison autorisée
 
 2026-12-12 | Codex | codex/qmaps-verified-claims-and-journeys | limite reproduite dans les deux galeries, 28 tests Web ciblés verts | atteindre les anciennes photos Classic avec un curseur stable et conserver les photos déjà chargées | confirmer le module de modération servi et la CI exacte
+
+2026-12-12 | Claude (opérateur Taktak) | taktak/qmaps-classic-collections-20261210 → PR #349 | rebasé sur main bf5f327, vert, prêt à fusionner | collections (listes nommées) sur l'API indépendante, migration 050-collections-grants (050 toujours libre sur main) ; remis à jour après +37 commits (harness: pris les pilotes attributes/history enrichis de main + ajout verifyOwnedCollections) | BLOCAGE PERSISTANT = geste propriétaire : déploiement API Coolify (bouton Redeploy sur qmaps-api-postgresql) + clic Merge sur #349, les deux refusés au garde-fou d'exécution de l'agent (auto-mode) | API LIVE reste 8e6ffa9 (404 en prod sur /v1/collections, /v1/places/:id/attributes, /hours) ; web live bf5f327
+
+2026-12-11 | Claude | taktak/qmaps-classic-collections-20261210 → PR #349 | prouvé & remis à jour sur main #394 | collections (listes nommées) sur l'API indépendante (migration 050-collections-grants, identique au rebase ChatGPT; routes /v1/collections, /v1/me/collections[/:id][/items], /v1/me/collection-names; useCollections+CollectionContents via ownedApi) — PR rebasée sur main courant, conflit WORKLOG résolu | re-prouvé: migration 050 appliquée pile jetable (ledger), pilote live owned-collections vert, 2673 tests web, typecheck+build OK, launch 16/16 | API LIVE reste 8e6ffa9 → inerte jusqu'au déploiement API opérateur (Coolify)
+2026-12-10 | ChatGPT | taktak/qmaps-classic-collections-20261210 → PR #349 | reprise sur main, migration 050 | reprendre le port des collections nommées vers l’API indépendante sans écraser 037–049; routes propriétaire/publiques, RLS existante et reçus idempotents conservés | CI complète sur le nouveau head puis fusion seulement si verte; aucun SQL/LIVE avant registre + sauvegarde
 
 2026-12-12 | Codex | codex/qmaps-classic-review-receipt-432 | boucle et faux reçu reproduits, 57 tests Web ciblés verts | ouvrir l’onglet Avis et confirmer l’avis de la fiche Classic sans rejouer l’envoi | confirmer PostgreSQL jetable, la CI et le module Web servi
 
