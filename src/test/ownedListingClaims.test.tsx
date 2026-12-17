@@ -90,6 +90,61 @@ describe("claiming a QMAPS listing", () => {
     expect(host.querySelector('a[href="/auth"]')).toBeNull();
   });
 
+  it.each(["à l’ouverture", "après un refus"] as const)(
+    "permet de relire la session de la revendication quand le GET ne répond plus %s",
+    async when => {
+      vi.useFakeTimers();
+      const afterRefusal = when === "après un refus";
+      const accountRoute = api + "me";
+      let accountReads = 0;
+      let refusal = false;
+      let heldSignal: AbortSignal | null | undefined;
+      let releaseHeld: ((response: Response) => void) | undefined;
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        expect(options.method).toBe("GET");
+        if (url === accountRoute) {
+          if (++accountReads === (afterRefusal ? 2 : 1)) {
+            heldSignal = options.signal;
+            return new Promise<Response>(resolve => { releaseHeld = resolve; });
+          }
+          return Response.json(viewer);
+        }
+        if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal" });
+        if (url === claimPath) return refusal ? Response.json({ error: "Session modifiée" }, { status: 409 })
+          : Response.json({ status: "pending" });
+        throw new Error("Unexpected claim recovery GET");
+      });
+      vi.stubGlobal("fetch", request);
+      await open();
+      if (afterRefusal) {
+        await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+        refusal = true;
+        await act(async () => button("Actualiser le statut")!.click());
+        await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+        await act(async () => button("Vérifier ma connexion")!.click());
+      }
+      const beforeRetry = request.mock.calls.map(([url]) => url);
+      expect(beforeRetry).toEqual(afterRefusal
+        ? [accountRoute, placePath, claimPath, claimPath, accountRoute]
+        : [accountRoute]);
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(heldSignal?.aborted).toBe(true);
+      expect(host).toHaveTextContent("Délai de réponse dépassé.");
+      expect(button("Réessayer")).toBeEnabled();
+      expect(request.mock.calls.map(([url]) => url)).toEqual(beforeRetry);
+
+      refusal = false;
+      await act(async () => button("Réessayer")!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+      await act(async () => releaseHeld?.(Response.json({ ...viewer, id: claimId, handle: "compte-tardif" })));
+      expect(host).toHaveTextContent("Votre demande est en cours de vérification.");
+      expect(host).not.toHaveTextContent("compte-tardif");
+      const afterRetry = request.mock.calls.slice(beforeRetry.length).map(([url]) => url);
+      expect(afterRetry[0]).toBe(accountRoute);
+      expect(afterRetry.slice(1).sort()).toEqual([placePath, claimPath].sort());
+    },
+  );
+
   it("relit la fiche exacte quand la lecture initiale du lien de revendication reste suspendue", async () => {
     vi.useFakeTimers();
     let detailReads = 0;

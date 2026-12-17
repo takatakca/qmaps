@@ -106,7 +106,7 @@ function Console({ userId, onVerifySession }: {
     queryFn: async ({ signal }) => {
       if (refusedAccess.current) throw refusedAccess.current;
       try {
-        return await ownedApi<{
+        return await ownedApiWithDeadline<{
           places: number;
           accounts: number;
           media: number;
@@ -118,7 +118,7 @@ function Console({ userId, onVerifySession }: {
           claim_decision_history_available?: boolean;
           listing_report_receipt_available?: boolean;
           photo_report_paging_available?: boolean;
-        }>("console?" + new URLSearchParams({ account: userId }), "GET", undefined, signal);
+        }>("console?" + new URLSearchParams({ account: userId }), signal);
       } catch (error) {
         // A background refresh is not a verification of the browser account.
         if (!signal.aborted && consoleSessionRefused(error)) refusedAccess.current = error;
@@ -1094,14 +1094,17 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
   return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry onVerifySession={onVerifySession} />;
 }
 
-async function readBrowserAccount(signal?: AbortSignal): Promise<QmapsUser> {
-  const current = await ownedApi<QmapsUser>("me", "GET", undefined, signal);
+function verifiedBrowserAccount(current: QmapsUser): QmapsUser {
   if (!current || typeof current.id !== "string" || !current.id ||
       typeof current.handle !== "string" || !Array.isArray(current.roles) ||
       current.roles.some(role => typeof role !== "string")) {
     throw new Error("Impossible de vérifier la session.");
   }
   return current;
+}
+
+async function readBrowserAccount(signal?: AbortSignal): Promise<QmapsUser> {
+  return verifiedBrowserAccount(await ownedApi<QmapsUser>("me", "GET", undefined, signal));
 }
 
 export default function OwnedWorkspace() {
@@ -1136,6 +1139,7 @@ export default function OwnedWorkspace() {
   const [claimDraftOwner, setClaimDraftOwner] = useState<string | null>(null);
   const [recoveryEntry, setRecoveryEntry] = useState<typeof loginEntryMode | null>(null);
   const logoutInFlight = useRef(false);
+  const refreshRequest = useRef<AbortController | null>(null);
   const holdingRecovery = recoveryEntry === loginEntryMode;
   // Back/Forward may deliberately switch the login entry and remount its form.
   useEffect(() => { setRecoveryEntry(null); }, [loginEntryMode]);
@@ -1154,27 +1158,36 @@ export default function OwnedWorkspace() {
     setUser(null);
   };
   const refresh = useCallback(async () => {
+    refreshRequest.current?.abort();
+    const request = new AbortController();
+    refreshRequest.current = request;
     setReady(false);
     setError("");
     try {
-      setBrowserAccount(await readBrowserAccount());
+      const current = verifiedBrowserAccount(await ownedApiWithDeadline<QmapsUser>("me", request.signal));
+      if (!request.signal.aborted) setBrowserAccount(current);
     } catch (e) {
+      if (request.signal.aborted) return;
       setUser(null);
       if (e instanceof QmapsRequestError && e.status === 401) cache.setQueryData(["qmaps-bookmark-account"], null);
       if (!(e instanceof QmapsRequestError && e.status === 401))
         setError(e instanceof Error ? e.message : "Service indisponible");
     } finally {
-      setReady(true);
+      if (refreshRequest.current === request) {
+        refreshRequest.current = null;
+        if (!request.signal.aborted) setReady(true);
+      }
     }
   }, [cache, setBrowserAccount]);
   useEffect(() => {
     void refresh();
+    return () => refreshRequest.current?.abort();
   }, [refresh]);
   async function verifyConsoleSession(expectedAccount: string, signal: AbortSignal) {
     // Unlike refreshing the workspace, this read leaves sibling console
     // panels mounted so the same administrator keeps their local receipts.
     try {
-      const current = await readBrowserAccount(signal);
+      const current = verifiedBrowserAccount(await ownedApiWithDeadline<QmapsUser>("me", signal));
       if (signal.aborted || logoutInFlight.current) return false;
       setBrowserAccount(current);
       return current.id === expectedAccount && current.roles.includes("admin");

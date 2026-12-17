@@ -268,7 +268,7 @@ const Listing = () => {
           {!!business.profile_highlights?.length && <ul className="flex flex-wrap gap-2">{business.profile_highlights.filter(id=>Object.prototype.hasOwnProperty.call(highlights,id)).map(id =>
             <li className="rounded-full border px-2 py-1 text-xs" key={id}>{highlights[id]}</li>)}</ul>}
         </section>}
-      <BusinessContentFeed key={business.id} businessId={business.id} />
+      <BusinessContentFeed key={"feed-" + business.id} businessId={business.id} />
       <GuestRequests key={"guest-" + business.id} businessId={business.id} />
       <BusinessTrustBadges business={business} />
 
@@ -375,7 +375,7 @@ const Listing = () => {
         </div>
       )}
 
-      <ListingMedia key={business.id} businessId={business.id} />
+      <ListingMedia key={"media-" + business.id} businessId={business.id} />
 
       {/* Similar businesses (Phase 9F) */}
       <SimilarBusinessesSection businessId={business.id} />

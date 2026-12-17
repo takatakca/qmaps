@@ -190,7 +190,7 @@ export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; plac
     queryFn: async ({ signal }) => {
       try {
         const route = forAccount(`places/${encodeURIComponent(placeId)}/claim`, userId);
-        const result = await ownedApi<Partial<Status> | null>(route, "GET", undefined, signal);
+        const result = await ownedApiWithDeadline<Partial<Status> | null>(route, signal);
         return result?.status === "pending" || result?.status === "approved" || result?.status === "rejected";
       } catch (error) {
         if (missingRoute(error)) return false;
@@ -200,6 +200,8 @@ export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; plac
     retry: false,
     gcTime: 0,
   });
+  if (query.isError && ambiguousResponse(query.error)) return <Button type="button" variant="outline"
+    disabled={query.isFetching} onClick={() => void query.refetch()}>Réessayer le suivi de ma demande</Button>;
   if (!query.isSuccess || query.fetchStatus !== "idle" || !query.data) return null;
   return <Button asChild variant="outline"><Link to={ownedListingClaimUrl(placeId)}>Suivre ma demande de gestion</Link></Button>;
 }

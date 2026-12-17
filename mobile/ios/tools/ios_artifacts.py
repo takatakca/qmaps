@@ -62,17 +62,35 @@ def project_version():
     return version, build
 
 
-def check_app_metadata(info, version):
-    expected = {
+def release_metadata(version):
+    return {
         "CFBundleIdentifier": BUNDLE,
-        "CFBundleExecutable": "QMAPS",
-        "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": version[0],
         "CFBundleVersion": version[1],
+    }
+
+
+def check_archive_metadata(info, version):
+    properties = info.get("ApplicationProperties") if isinstance(info, dict) else None
+    expected = {
+        **release_metadata(version),
+        "ApplicationPath": "Applications/QMAPS.app",
+        "Architectures": ["arm64"],
+    }
+    require(isinstance(properties, dict) and all(properties.get(k) == v for k, v in expected.items()),
+            "Archive metadata differs from the device Release target")
+
+
+def check_app_metadata(info, version):
+    expected = {
+        **release_metadata(version),
+        "CFBundleExecutable": "QMAPS",
+        "CFBundlePackageType": "APPL",
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
         "DTPlatformName": "iphoneos",
     }
-    require(all(info.get(key) == value for key, value in expected.items()), "Application metadata differs from the device Release target")
+    require(isinstance(info, dict) and all(info.get(key) == value for key, value in expected.items()),
+            "Application metadata differs from the device Release target")
 
 
 def inspect_device_app(app, version):
@@ -126,9 +144,9 @@ def unsigned_archive(archive, source_sha, output):
     archive, output = Path(archive), Path(output)
     require(archive.is_dir() and archive.suffix == ".xcarchive" and not archive.is_symlink(), "Expected an xcarchive directory")
     archive_info = plistlib.loads((archive / "Info.plist").read_bytes())
-    require(archive_info.get("ApplicationProperties", {}).get("ApplicationPath") == "Applications/QMAPS.app", "Archive does not contain the QMAPS application")
-    app = archive / "Products/Applications/QMAPS.app"
     version = project_version()
+    check_archive_metadata(archive_info, version)
+    app = archive / "Products/Applications/QMAPS.app"
     inspect_device_app(app, version)
     require(not (app / "embedded.mobileprovision").exists() and not (app / "_CodeSignature").exists(), "Unsigned archive contains signing material")
     signature = subprocess.run(["codesign", "-d", str(app)], capture_output=True, check=False)

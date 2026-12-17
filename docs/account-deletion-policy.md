@@ -27,7 +27,7 @@ Les éléments suivants sont **supprimés** une fois la demande approuvée :
 - Collections personnelles (`collections`, `collection_items`)
 - Préférences de recommandations (`user_preference_profiles`)
 - Notifications personnelles (`notifications`)
-- Conversations privées et messages 1:1
+- Conversations privées et messages 1:1 : traitement à vérifier avant clôture ; le contenu peut rester visible à la contrepartie selon la politique publique. Ne pas promettre une suppression intégrale automatique.
 - Réactions d'avis (`review_reactions`)
 - Demandes de projets ouvertes sans devis acceptés
 
@@ -81,4 +81,8 @@ La suppression définitive du compte Supabase Auth (`auth.users`) est effectuée
 
 ## 8. Contact
 
-Pour toute question : `support@qmaps.app`
+Pour toute question : [Assistance QMAPS](https://qmaps.ca/support)
+
+## 9. Distinction des deux parcours (audit du 11 décembre 2026)
+
+Le compte indépendant utilise `/compte/fermeture` et `/v1/me/closure`. La demande est annulable au statut pending seulement. La console administrative exige une confirmation du dossier et appelle `qmaps_finish_closure`. Les migrations 003 et 017 contrôlent les références UUID non autorisées et renvoient `review_required` avant effacement si des liens subsistent. Les comptes administrateurs sont protégés. Le test `server/test/closure.sql` vérifie la suppression de l’identité, des accès, du profil et des reçus privés de création, ainsi que la conservation du dossier et de son historique. Il ne démontre pas l’anonymisation automatique des messages ou avis. Le parcours Classic `/settings/delete-account` et son administration restent distincts ; le changement de statut seul ne prouve pas l’effacement réel. Le script support mentionné dans la procédure n’a pas été retrouvé par recherche du dépôt. Les délais et traitements de conservation restent à confirmer par le responsable avant certification publique. Aucun changement de politique publique déployé.

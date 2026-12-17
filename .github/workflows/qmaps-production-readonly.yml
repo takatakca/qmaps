@@ -8,11 +8,11 @@ on:
         required: true
         type: string
       public_listing_id:
-        description: "Public listing UUID required for scopes other than ownership-console"
+        description: "Existing listing UUID used by anonymous route checks and merchant QA"
         required: false
         type: string
       qa_scope:
-        description: "Public read-only verification scope"
+        description: "Public or role-scoped authenticated read-only verification"
         required: true
         default: public
         type: choice
@@ -23,6 +23,11 @@ on:
           - owner-editor
           - owner-reviews
           - ownership-console
+          - client
+          - merchant
+          - approved-claim
+          - admin
+          - admin-approval
 
 permissions:
   contents: read
@@ -32,12 +37,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  read-only-evidence:
+  public-evidence:
+    name: Anonymous API and route evidence (no credentials)
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -51,32 +58,183 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$EXPECTED_API_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo "Full lowercase API SHA required" >&2; exit 1; }
-          if [[ "$QA_SCOPE" != ownership-console ]]; then
-            [[ "$PUBLIC_LISTING_ID" =~ ^[a-fA-F0-9]{8}-([a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$ ]] || { echo "Public listing UUID required" >&2; exit 1; }
-          fi
-      - name: Verify independent API, proxy routes, pagination and stable SHA
+          case "$QA_SCOPE" in
+            client|admin|admin-approval|ownership-console) ;;
+            *)
+              [[ "$PUBLIC_LISTING_ID" =~ ^[a-fA-F0-9]{8}-([a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}$ ]] || {
+                echo "Public listing UUID required for this scope" >&2
+                exit 1
+              }
+              ;;
+          esac
+      - name: Verify API release and anonymous routes
         shell: bash
         env:
           QA_SCOPE: ${{ inputs.qa_scope }}
           EXPECTED_API_SHA: ${{ inputs.api_sha }}
           PUBLIC_LISTING_ID: ${{ inputs.public_listing_id }}
         run: |
+          set -euo pipefail
           args=(--api-sha "$EXPECTED_API_SHA")
-          if [[ "$QA_SCOPE" == owner-editor ]]; then
-            args+=(--owner-editor-routes "$PUBLIC_LISTING_ID")
-          elif [[ "$QA_SCOPE" == owner-reviews ]]; then
-            # Anonymous GET gate: exact 401 JSON and private,no-store on all four API origins.
-            args+=(--owner-reviews "$PUBLIC_LISTING_ID")
-          elif [[ "$QA_SCOPE" == ownership-console ]]; then
-            args+=(--ownership-console)
-          elif [[ "$QA_SCOPE" == claim-withdrawal ]]; then
-            args+=(--claim-withdrawal-route "$PUBLIC_LISTING_ID")
-          else
-            args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages)
-            if [[ "$QA_SCOPE" == public ]]; then
-              args+=(--subscription-route "$PUBLIC_LISTING_ID")
-            elif [[ "$QA_SCOPE" == claim-receipt ]]; then
-              args+=(--claim-receipt-route "$PUBLIC_LISTING_ID")
-            fi
-          fi
+          case "$QA_SCOPE" in
+            public)
+              args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages --subscription-route "$PUBLIC_LISTING_ID")
+              ;;
+            claim-receipt)
+              args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages --claim-receipt-route "$PUBLIC_LISTING_ID")
+              ;;
+            claim-withdrawal)
+              args+=(--claim-withdrawal-route "$PUBLIC_LISTING_ID")
+              ;;
+            owner-editor)
+              args+=(--owner-editor-routes "$PUBLIC_LISTING_ID")
+              ;;
+            owner-reviews)
+              args+=(--owner-reviews "$PUBLIC_LISTING_ID")
+              ;;
+            ownership-console|admin|admin-approval)
+              args+=(--ownership-console)
+              ;;
+            merchant|approved-claim)
+              args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages)
+              ;;
+            client)
+              args+=(--directory-pages)
+              ;;
+            *)
+              echo "Unsupported QA scope" >&2
+              exit 1
+              ;;
+          esac
           node scripts/verify-live-routing.mjs "${args[@]}"
+
+  client-evidence:
+    name: Authenticated client and observer reads
+    needs: public-evidence
+    if: ${{ inputs.qa_scope == 'client' }}
+    environment: qmaps-client-qa-readonly
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Confirm API revision before authenticated reads
+        env:
+          EXPECTED_API_SHA: ${{ inputs.api_sha }}
+        run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"
+      - name: Read only with the pre-existing client and observer sessions
+        shell: bash
+        env:
+          QMAPS_QA_CLIENT_HANDLE: ${{ secrets.QMAPS_QA_CLIENT_HANDLE }}
+          QMAPS_QA_CLIENT_SESSIONS: ${{ secrets.QMAPS_QA_CLIENT_SESSIONS }}
+          QMAPS_QA_OBSERVER_HANDLE: ${{ secrets.QMAPS_QA_OBSERVER_HANDLE }}
+          QMAPS_QA_OBSERVER_SESSIONS: ${{ secrets.QMAPS_QA_OBSERVER_SESSIONS }}
+        run: |
+          set -euo pipefail
+          for key in QMAPS_QA_CLIENT_HANDLE QMAPS_QA_CLIENT_SESSIONS QMAPS_QA_OBSERVER_HANDLE QMAPS_QA_OBSERVER_SESSIONS; do
+            if [ -z "${!key}" ]; then echo "Missing pre-existing QA input: $key" >&2; exit 1; fi
+          done
+          node scripts/verify-authenticated-routing.mjs --live-qa --client-only --existing-sessions
+      - name: Recheck API revision after authenticated reads
+        if: success()
+        env:
+          EXPECTED_API_SHA: ${{ inputs.api_sha }}
+        run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"
+
+  merchant-evidence:
+    name: Authenticated merchant reads
+    needs: public-evidence
+    if: ${{ inputs.qa_scope == 'merchant' || inputs.qa_scope == 'owner-editor' || inputs.qa_scope == 'approved-claim' }}
+    environment: qmaps-merchant-qa-readonly
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Confirm API revision before authenticated reads
+        env:
+          EXPECTED_API_SHA: ${{ inputs.api_sha }}
+        run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"
+      - name: Read only with the pre-existing merchant session
+        shell: bash
+        env:
+          QA_SCOPE: ${{ inputs.qa_scope }}
+          QMAPS_QA_MERCHANT_HANDLE: ${{ secrets.QMAPS_QA_MERCHANT_HANDLE }}
+          QMAPS_QA_MERCHANT_SESSIONS: ${{ secrets.QMAPS_QA_MERCHANT_SESSIONS }}
+          QMAPS_QA_PLACE_ID: ${{ secrets.QMAPS_QA_PLACE_ID }}
+        run: |
+          set -euo pipefail
+          for key in QMAPS_QA_MERCHANT_HANDLE QMAPS_QA_MERCHANT_SESSIONS QMAPS_QA_PLACE_ID; do
+            if [ -z "${!key}" ]; then echo "Missing pre-existing QA input: $key" >&2; exit 1; fi
+          done
+          case "$QA_SCOPE" in
+            merchant) mode=--merchant-only ;;
+            owner-editor) mode=--owner-editor-only ;;
+            approved-claim) mode=--approved-claim-only ;;
+            *) echo "Unsupported merchant QA scope" >&2; exit 1 ;;
+          esac
+          node scripts/verify-authenticated-routing.mjs --live-qa "$mode" --existing-sessions
+      - name: Recheck API revision after authenticated reads
+        if: success()
+        env:
+          EXPECTED_API_SHA: ${{ inputs.api_sha }}
+        run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"
+
+  admin-evidence:
+    name: Authenticated administrator reads
+    needs: public-evidence
+    if: ${{ inputs.qa_scope == 'admin' || inputs.qa_scope == 'admin-approval' }}
+    environment: qmaps-admin-qa-readonly
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Confirm API revision before authenticated reads
+        env:
+          EXPECTED_API_SHA: ${{ inputs.api_sha }}
+        run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"
+      - name: Read only with the pre-existing administrator session
+        shell: bash
+        env:
+          QA_SCOPE: ${{ inputs.qa_scope }}
+          QMAPS_QA_ADMIN_HANDLE: ${{ secrets.QMAPS_QA_ADMIN_HANDLE }}
+          QMAPS_QA_ADMIN_SESSIONS: ${{ secrets.QMAPS_QA_ADMIN_SESSIONS }}
+          QMAPS_QA_APPROVED_CLAIM_ID: ${{ secrets.QMAPS_QA_APPROVED_CLAIM_ID }}
+        run: |
+          set -euo pipefail
+          for key in QMAPS_QA_ADMIN_HANDLE QMAPS_QA_ADMIN_SESSIONS; do
+            if [ -z "${!key}" ]; then echo "Missing pre-existing QA input: $key" >&2; exit 1; fi
+          done
+          case "$QA_SCOPE" in
+            admin) mode=--admin-only ;;
+            admin-approval)
+              if [ -z "$QMAPS_QA_APPROVED_CLAIM_ID" ]; then
+                echo "Missing pre-existing approved claim reference" >&2
+                exit 1
+              fi
+              mode=--admin-approval-only
+              ;;
+            *) echo "Unsupported administrator QA scope" >&2; exit 1 ;;
+          esac
+          node scripts/verify-authenticated-routing.mjs --live-qa "$mode" --existing-sessions
+      - name: Recheck API revision after authenticated reads
+        if: success()
+        env:
+          EXPECTED_API_SHA: ${{ inputs.api_sha }}
+        run: node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"

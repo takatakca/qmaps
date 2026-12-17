@@ -3,7 +3,7 @@ import { useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import OwnedSubscriptionStatus, { type OwnedSubscription } from "@/components/account/OwnedSubscriptionStatus";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, ownedApiWithDeadline, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
 import { ownedListingManageUrl } from "@/lib/ownedRoutes";
 import { OWNED_BILLING_JOURNEY, billingSessionRejected, openStripeBilling, ownedBillingEndpoint, ownedBillingError,
   ownedBillingReturn, readOwnedCheckoutPlan, saveOwnedCheckoutPlan, verifiedStripeSessionUrl,
@@ -45,7 +45,7 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
     let handedOff = false;
     setState({ place, viewer, busy: true });
     try {
-      const before = await currentDirectoryAccount(request.signal);
+      const { id: before } = await ownedApiWithDeadline<QmapsUser>("me", request.signal);
       if (!isCurrent()) return;
       if (before !== viewer) throw new QmapsRequestError(409, "session_changed");
       const receipt = await ownedApi<unknown>(ownedBillingEndpoint(place, viewer, operation), "POST",

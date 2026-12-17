@@ -169,6 +169,34 @@ export async function verifyOwnedPlaceAddress({ localApi, place, owner, observer
   }
   console.log("Owner address preserves its public pin after non-breaking whitespace corrections in street, city, province, and postal code.");
 
+  // An imported trailing separator must not hide the unit from the entrance comparison.
+  const updatedUnit = { ...formattedAddress, address: "2000 rue Sainte-Catherine O, Unité #12-C" };
+  for (const space of ["\u00a0", "\u2007", "\u202f"]) {
+    const imported = { ...formattedAddress, address: space + formattedAddress.address + space };
+    await seed({ ...imported, ...pin });
+    const before = await read();
+    assert.deepEqual(expectedFrom(before), imported);
+    const edited = await save({ ...updatedUnit, expected: expectedFrom(before) });
+    const label = `Unit edit with inherited U+${space.codePointAt(0).toString(16).toUpperCase()} at the edges`;
+    assert.deepEqual(edited, { id: place.id, ...updatedUnit, ...pin }, label);
+    const publicAddress = await request(`/v1/browser/directory/${place.id}`);
+    assert.equal(publicAddress.address, updatedUnit.address, label);
+    assert.equal(publicAddress.latitude, pin.latitude, label);
+    assert.equal(publicAddress.longitude, pin.longitude, label);
+  }
+  const importedMove = { ...formattedAddress, address: formattedAddress.address + "\u00a0" };
+  await seed({ ...importedMove, ...pin });
+  const movedEntrance = await save({ ...formattedAddress,
+    address: "2100 rue Sainte-Catherine O, Unité #12-B", expected: importedMove });
+  assert.deepEqual(await read(), movedEntrance);
+  assert.equal(movedEntrance.latitude, null);
+  assert.equal(movedEntrance.longitude, null);
+  const publicMove = await request(`/v1/browser/directory/${place.id}`);
+  assert.equal(publicMove.address, movedEntrance.address);
+  assert.equal(publicMove.latitude, null);
+  assert.equal(publicMove.longitude, null);
+  console.log("Owner address preserves the public pin when changing an inherited unit with trailing non-breaking space and clears it after a street move.");
+
   // Valeur héritée hors limites, semée par la fixture : lecture verbatim, et un
   // changement d'un autre champ la préserve sans la revalider.
   const legacyRegion = "Province héritée dont le nom dépasse de beaucoup la limite actuelle fixée par le contrat serveur";

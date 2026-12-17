@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import { directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
@@ -25,6 +25,7 @@ let cache: QueryClient;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  notifyManager.setNotifyFunction(callback => { act(callback); });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -37,6 +38,7 @@ afterEach(() => {
   act(() => root.unmount());
   cache.clear();
   host.remove();
+  notifyManager.setNotifyFunction(callback => callback());
   vi.unstubAllGlobals();
 });
 

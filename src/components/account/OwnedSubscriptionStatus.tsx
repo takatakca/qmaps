@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { OWNED_BILLING_JOURNEY } from "@/lib/ownedBilling";
 
 export type OwnedSubscription = {
@@ -72,7 +72,7 @@ export default function OwnedSubscriptionStatus({ place, viewer, children }: {
     queryFn: async ({ signal }) => {
       const endpoint = "places/" + encodeURIComponent(place) +
         "/billing/subscription?" + new URLSearchParams({ account: viewer });
-      const receipt = await ownedApi<unknown>(endpoint, "GET", undefined, signal);
+      const receipt = await ownedApiWithDeadline<unknown>(endpoint, signal);
       const subscription = verifiedSubscription(receipt, place);
       const billingJourney = receipt && typeof receipt === "object" && "billingJourney" in receipt &&
         receipt.billingJourney === OWNED_BILLING_JOURNEY ? OWNED_BILLING_JOURNEY : null;

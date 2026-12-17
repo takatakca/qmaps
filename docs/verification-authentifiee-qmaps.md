@@ -16,11 +16,25 @@ Pour une révision qui livre le reçu exact de revendication, le mode `claim-rec
 
 Pour une révision qui livre le reçu de retrait, le mode `claim-withdrawal` vérifie `GET /places/{fiche}/claim/withdrawals/{demande}` sur l’API directe et ses alias navigateur. Il exige le SHA exact de l’API et un UUID de fiche publique. Le contrôle utilise un UUID de demande fictif et attend un `401` JSON avec `Cache-Control: private, no-store`. La relecture du reçu par le demandeur se vérifie avec sa session autorisée.
 
-Après livraison de l’API de gestion, le mode `ownership-console` contrôle les refus anonymes des reçus de revendication et de transfert, de l’historique des décisions et des files paginées de transferts et de photos signalées. Il exige le SHA API complet et le refus `401` JSON privé sur l’API directe et les trois alias navigateur. Le vérificateur envoie un UUID fictif pour les reçus et le paramètre de compte de la file photo. Les lectures connectées se vérifient avec les sessions déjà autorisées.
+Après livraison de l’API de gestion, le mode `ownership-console` contrôle les refus anonymes des reçus de revendication, de transfert et de signalement de fiche, de l’historique des décisions et des files paginées de transferts et de photos signalées. Il exige le SHA API complet et le refus `401` JSON privé sur l’API directe et les trois alias navigateur. Le vérificateur envoie un UUID fictif pour les reçus et les paramètres de compte requis. Les lectures connectées se vérifient avec les sessions déjà autorisées.
 
 ```sh
 node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --ownership-console
 ```
+
+## Avis marchands après livraison de l’API
+
+Avec une fiche publique existante, vérifier la même version d’API avant et après les lectures sur les trois domaines et l’API directe.
+
+```sh
+node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA" --owner-reviews "$PUBLIC_LISTING_ID"
+```
+
+Le contrôle anonyme de `GET /places/{fiche}/owner-reviews` attend un refus JSON `401` avec `private, no-store`. Un `404` échoue. Ce contrôle n’ouvre aucune session. Il ne prouve ni le droit de réponse ni la présence des anciens avis.
+
+Pour vérifier la lecture sans publier, ouvrir `/merchant?tab=reviews` dans une session de recette marchande déjà autorisée. Vérifier la redirection vers `/merchant/reviews`, sélectionner le commerce prévu et comparer les avis au jeu de référence. Si la capacité de pagination manque, la liste publique reste limitée à 100 avis en lecture seule. Avec la capacité confirmée, vérifier les boutons de réponse et, sur une fiche ayant plus de 100 avis visibles, passer au 101e et revenir à la première page. Ne soumettre aucune réponse. Consigner séparément la portée du contrôle et les versions du Web et de l’API, sans données de compte.
+
+La recette Chromium utilise des données synthétiques. La suite PostgreSQL isolée vérifie la réponse au 101e avis et son masquage entre deux lectures. Une réponse tardive doit être refusée, le 102e avis doit rester accessible et la réponse précédente doit être intacte après rétablissement.
 
 ## Vérifier un rôle en production, en lecture seule
 
@@ -46,7 +60,7 @@ node scripts/verify-authenticated-routing.mjs --live-qa --admin-approval-only --
 node scripts/verify-authenticated-routing.mjs --live-qa --admin-moderation-only --existing-sessions
 ```
 
-Chaque variable `QMAPS_QA_<RÔLE>_SESSIONS` contient un objet JSON qui associe à `https://qmaps.ca` et `https://www.qmaps.ca` le cookie complet `__Host-qmaps_session` déjà autorisé pour l’origine en question. Ajouter `https://qmaps.takatak.ca` pour chaque rôle si ses sessions y sont également autorisées. Le vérificateur contacte uniquement les origines fournies. Les cookies doivent être distincts pour chaque rôle et chaque domaine. Les identifiants `HANDLE` et les identifiants de fiche ou de revendication restent requis selon le rôle. Une session manquante, expirée ou associée à un autre compte fait échouer le parcours.
+Chaque variable `QMAPS_QA_<RÔLE>_SESSIONS` contient un objet JSON qui associe à `https://qmaps.ca` et `https://www.qmaps.ca` le cookie complet `__Host-qmaps_session` déjà autorisé pour l’origine en question. Ajouter `https://qmaps.takatak.ca` pour chaque rôle si ses sessions y sont également autorisées. Le vérificateur contacte uniquement les origines fournies. Les cookies doivent être distincts pour chaque rôle et chaque domaine. Les identifiants `HANDLE` et les identifiants de fiche ou de revendication restent requis selon le rôle. Avant les lectures métier d’un domaine, le vérificateur confirme avec `GET /me` que chaque rôle correspond au même UUID de compte que sur le domaine principal. Une session manquante, expirée ou associée à un autre compte fait échouer le parcours.
 
 Pour la preuve côté commerçant, utiliser `--approved-claim-only`. Pour le reçu de l’administrateur qui a pris la décision, utiliser `--admin-approval-only`. Comparer la révision de l’API servie avec `node scripts/verify-live-routing.mjs --api-sha "$EXPECTED_API_SHA"` avant et après les lectures connectées. Une fiche attribuée directement ne suffit pas. Si aucun couple compte/fiche autorisé ne possède déjà cet historique, consigner le contrôle comme bloqué. Le reçu atteste l’état enregistré au moment de la lecture. Le parcours de soumission et de décision se rejoue sur la pile jetable.
 

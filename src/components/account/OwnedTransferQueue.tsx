@@ -132,7 +132,8 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const nextCursor = query.isSuccess ? query.data.nextCursor : null;
   const next = nextCursor !== null && !history.includes(nextCursor) ? nextCursor : null;
   const navigationLocked = busy || query.isFetching || !!pending;
-  const noteValid = note.length <= 500 && !/\p{Cc}/u.test(note);
+  const decisionNote = note.trim();
+  const noteValid = Array.from(decisionNote).length <= 500 && !/\p{Cc}/u.test(note);
 
   function changePage(direction: "previous" | "next") {
     if (navigationLocked || running.current || access.refusal) return;
@@ -180,7 +181,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
     if (locked || pending || !review || !selected || !decision || !confirmed || !noteValid ||
         (decision === "approve" && !selected.approvalAvailable)) return;
     const { id, placeId, currentOwnerId, requestedOwnerId } = review;
-    const attempt: Attempt = { transfer: { id, placeId, currentOwnerId, requestedOwnerId }, decision, note: note.trim() || null };
+    const attempt: Attempt = { transfer: { id, placeId, currentOwnerId, requestedOwnerId }, decision, note: decisionNote || null };
     void run(async signal => {
       setStatus("");
       setError("");
@@ -260,7 +261,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
             </div>
             {decision && <div className="space-y-2">
               <label className="block text-sm">Note interne facultative
-                <Textarea value={note} maxLength={500} disabled={locked} onChange={event => setNote(event.target.value)} />
+                <Textarea value={note} disabled={locked} onChange={event => setNote(event.target.value)} />
               </label>
               {!noteValid && <p role="alert">La note doit être sur une seule ligne et compter au plus 500 caractères.</p>}
               <label className="flex items-start gap-2">

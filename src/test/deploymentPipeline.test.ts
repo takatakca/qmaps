@@ -46,39 +46,83 @@ describe("QMAPS read-only production verification", () => {
     "utf8",
   );
 
-  it("offers only anonymous scopes in the general workflow", () => {
-    const options = publicWorkflow.match(/^ {8}options:\n((?: {10}- [\w-]+\n)+)/m)?.[1] ?? "";
-    const scopes = Array.from(options.matchAll(/^ {10}- ([\w-]+)$/gm), match => match[1]);
-    expect(scopes).toEqual(["public", "claim-receipt", "claim-withdrawal", "owner-editor", "owner-reviews", "ownership-console"]);
-    expect(publicWorkflow).not.toMatch(/secrets\b|QMAPS_QA_|verify-authenticated-routing\.mjs|verify-owner-reviews-existing-session\.mjs/);
+  function jobBlock(name: string): string {
+    const start = publicWorkflow.indexOf(`  ${name}:\n`);
+    if (start < 0) return "";
+    const rest = publicWorkflow.slice(start);
+    const next = rest.slice(1).search(/\n {2}[a-z][a-z0-9-]*:\n/);
+    return next < 0 ? rest : rest.slice(0, next + 1);
+  }
+
+  const publicJob = jobBlock("public-evidence");
+  const clientJob = jobBlock("client-evidence");
+  const merchantJob = jobBlock("merchant-evidence");
+  const adminJob = jobBlock("admin-evidence");
+
+  it("keeps the public job credential-free and validates the exact API SHA", () => {
     expect(publicWorkflow).toMatch(/^on:\n {2}workflow_dispatch:/m);
     expect(publicWorkflow).toContain("contents: read");
-    expect(publicWorkflow).toContain("persist-credentials: false");
+    expect(publicJob).toContain('ref: ${{ github.sha }}');
+    expect(publicJob).toContain("persist-credentials: false");
+    expect(publicJob).not.toMatch(/secrets\b|QMAPS_QA_|PASSWORD|--existing-sessions/);
+    expect(publicJob).toContain('[[ "$EXPECTED_API_SHA" =~ ^[a-f0-9]{40}$ ]]');
+    expect(publicJob).toContain('args=(--api-sha "$EXPECTED_API_SHA")');
+    expect(publicJob).toContain('args+=(--claim-withdrawal-route "$PUBLIC_LISTING_ID")');
+    expect(publicJob).toContain('args+=(--owner-editor-routes "$PUBLIC_LISTING_ID")');
+    expect(publicJob).toContain('args+=(--owner-reviews "$PUBLIC_LISTING_ID")');
+    expect(publicJob).toContain('args+=(--ownership-console)');
+    expect(publicJob).toContain('--subscription-route "$PUBLIC_LISTING_ID"');
+    expect(publicJob).toContain('--claim-receipt-route "$PUBLIC_LISTING_ID"');
+    expect(publicJob).toContain('node scripts/verify-live-routing.mjs "${args[@]}"');
   });
 
-  it("selects the public route probes and always supplies the deployed API SHA", () => {
-    expect(publicWorkflow).toContain("EXPECTED_API_SHA: ${{ inputs.api_sha }}");
-    expect(publicWorkflow).toContain('[[ "$EXPECTED_API_SHA" =~ ^[a-f0-9]{40}$ ]]');
-    expect(publicWorkflow).toContain('args=(--api-sha "$EXPECTED_API_SHA")');
-    expect(publicWorkflow).toContain('args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages)');
-    expect(publicWorkflow).toContain('args+=(--subscription-route "$PUBLIC_LISTING_ID")');
-    expect(publicWorkflow).toContain('args+=(--claim-receipt-route "$PUBLIC_LISTING_ID")');
-    expect(publicWorkflow).toContain('args+=(--claim-withdrawal-route "$PUBLIC_LISTING_ID")');
-    expect(publicWorkflow).toContain('args+=(--owner-editor-routes "$PUBLIC_LISTING_ID")');
-    expect(publicWorkflow).toContain('args+=(--owner-reviews "$PUBLIC_LISTING_ID")');
-    expect(publicWorkflow).toContain('if [[ "$QA_SCOPE" != ownership-console ]]; then');
-    expect(publicWorkflow).toContain('args+=(--ownership-console)');
-    expect(publicWorkflow).toContain('node scripts/verify-live-routing.mjs "${args[@]}"');
+  it("offers anonymous scopes and routes authenticated scopes to distinct protected jobs", () => {
+    const options = publicWorkflow.match(/^ {8}options:\n((?: {10}- [\w-]+\n)+)/m)?.[1] ?? "";
+    const scopes = Array.from(options.matchAll(/^ {10}- ([\w-]+)$/gm), match => match[1]);
+    expect(scopes).toEqual([
+      "public", "claim-receipt", "claim-withdrawal", "owner-editor", "owner-reviews", "ownership-console",
+      "client", "merchant", "approved-claim", "admin", "admin-approval",
+    ]);
+    expect(clientJob).toContain("environment: qmaps-client-qa-readonly");
+    expect(merchantJob).toContain("environment: qmaps-merchant-qa-readonly");
+    expect(adminJob).toContain("environment: qmaps-admin-qa-readonly");
+    for (const job of [clientJob, merchantJob, adminJob]) {
+      expect(job).toContain("needs: public-evidence");
+      expect(job).toContain("persist-credentials: false");
+    }
+    expect(clientJob).toContain("if: ${{ inputs.qa_scope == 'client' }}");
+    expect(merchantJob).toContain("inputs.qa_scope == 'merchant'");
+    expect(merchantJob).toContain("inputs.qa_scope == 'owner-editor'");
+    expect(merchantJob).toContain("inputs.qa_scope == 'approved-claim'");
+    expect(adminJob).toContain("inputs.qa_scope == 'admin'");
+    expect(adminJob).toContain("inputs.qa_scope == 'admin-approval'");
   });
 
-  it("reads the exact expected API SHA both before and after the public route probes", () => {
-    const script = readFileSync(resolve(process.cwd(), "scripts/verify-live-routing.mjs"), "utf8");
-    expect(script).toContain("await verifyApiRelease(sha, request)");
-    expect(script).toMatch(/await readRelease\("avant les contrôles"\)[\s\S]+verifyLiveRouting\(request\)[\s\S]+await readRelease\("après les contrôles"\)/);
-    expect(script).toContain("return [...before, ...routes, ...after];");
+  it("injects only the matching role's existing sessions into each protected job", () => {
+    expect(clientJob).toContain("QMAPS_QA_CLIENT_SESSIONS: ${{ secrets.QMAPS_QA_CLIENT_SESSIONS }}");
+    expect(clientJob).toContain("QMAPS_QA_OBSERVER_SESSIONS: ${{ secrets.QMAPS_QA_OBSERVER_SESSIONS }}");
+    expect(clientJob).not.toMatch(/QMAPS_QA_MERCHANT_|QMAPS_QA_ADMIN_|PASSWORD/);
+    expect(clientJob).toContain("--client-only --existing-sessions");
+
+    expect(merchantJob).toContain("QMAPS_QA_MERCHANT_SESSIONS: ${{ secrets.QMAPS_QA_MERCHANT_SESSIONS }}");
+    expect(merchantJob).not.toMatch(/QMAPS_QA_CLIENT_|QMAPS_QA_OBSERVER_|QMAPS_QA_ADMIN_|PASSWORD/);
+    expect(merchantJob).toContain('--existing-sessions');
+
+    expect(adminJob).toContain("QMAPS_QA_ADMIN_SESSIONS: ${{ secrets.QMAPS_QA_ADMIN_SESSIONS }}");
+    expect(adminJob).toContain("QMAPS_QA_APPROVED_CLAIM_ID: ${{ secrets.QMAPS_QA_APPROVED_CLAIM_ID }}");
+    expect(adminJob).not.toMatch(/QMAPS_QA_CLIENT_|QMAPS_QA_OBSERVER_|QMAPS_QA_MERCHANT_|PASSWORD/);
+    expect(adminJob).toContain("--existing-sessions");
   });
 
-  it("allows existing merchant sessions only in the dedicated manual workflow", () => {
+  it("rechecks the exact deployed API SHA before and after every authenticated journey", () => {
+    for (const job of [clientJob, merchantJob, adminJob]) {
+      expect(job.match(/node scripts\/verify-live-routing\.mjs --api-sha/g)?.length).toBe(2);
+      expect(job).toContain("Confirm API revision before authenticated reads");
+      expect(job).toContain("Recheck API revision after authenticated reads");
+    }
+  });
+
+  it("keeps the dedicated merchant owner-review workflow on its protected existing-session path", () => {
     const triggers = merchantWorkflow.match(/^on:\n((?: +.*\n)+)/m)?.[1] ?? "";
     expect(triggers.match(/^ {2}[\w-]+:/gm)).toEqual(["  workflow_dispatch:"]);
     expect(merchantWorkflow).toMatch(/^ {2}verify-existing-merchant-sessions:\n {4}environment: qmaps-merchant-qa-readonly$/m);

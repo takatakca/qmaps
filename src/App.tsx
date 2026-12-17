@@ -146,7 +146,7 @@ const App = () => (
       <Toaster />
       <Sonner />
       <OfflineBanner />
-      <BrowserRouter>
+      <BrowserRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }}>
         <PrivacyConsentBanner />
         <ClassicAuthScope>
           <Suspense fallback={<RouteFallback />}>
