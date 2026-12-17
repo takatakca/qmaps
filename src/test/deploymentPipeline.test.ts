@@ -67,6 +67,12 @@ describe("QMAPS read-only production verification", () => {
     expect(publicJob).not.toMatch(/secrets\b|QMAPS_QA_|PASSWORD|--existing-sessions/);
     expect(publicJob).toContain('[[ "$EXPECTED_API_SHA" =~ ^[a-f0-9]{40}$ ]]');
     expect(publicJob).toContain('args=(--api-sha "$EXPECTED_API_SHA")');
+    expect(publicJob).toContain('args+=(--claim-withdrawal-route "$PUBLIC_LISTING_ID")');
+    expect(publicJob).toContain('args+=(--owner-editor-routes "$PUBLIC_LISTING_ID")');
+    expect(publicJob).toContain('args+=(--owner-reviews "$PUBLIC_LISTING_ID")');
+    expect(publicJob).toContain('args+=(--ownership-console)');
+    expect(publicJob).toContain('--subscription-route "$PUBLIC_LISTING_ID"');
+    expect(publicJob).toContain('--claim-receipt-route "$PUBLIC_LISTING_ID"');
     expect(publicJob).toContain('node scripts/verify-live-routing.mjs "${args[@]}"');
   });
 
@@ -74,7 +80,7 @@ describe("QMAPS read-only production verification", () => {
     const options = publicWorkflow.match(/^ {8}options:\n((?: {10}- [\w-]+\n)+)/m)?.[1] ?? "";
     const scopes = Array.from(options.matchAll(/^ {10}- ([\w-]+)$/gm), match => match[1]);
     expect(scopes).toEqual([
-      "public", "claim-receipt", "owner-editor", "owner-reviews", "ownership-console",
+      "public", "claim-receipt", "claim-withdrawal", "owner-editor", "owner-reviews", "ownership-console",
       "client", "merchant", "approved-claim", "admin", "admin-approval",
     ]);
     expect(clientJob).toContain("environment: qmaps-client-qa-readonly");
