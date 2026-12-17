@@ -52,7 +52,10 @@ async function open() {
       </MemoryRouter>
     </AuthProvider>,
   ));
-  await vi.waitFor(() => expect(mock.readRoles).toHaveBeenCalled());
+  // AuthProvider defers the role lookup until the session callback returns.
+  await act(async () => {
+    await vi.waitFor(() => expect(mock.readRoles).toHaveBeenCalled());
+  });
 }
 
 function noRepair() {

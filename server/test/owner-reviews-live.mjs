@@ -109,6 +109,22 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
   assert.equal(exact.nextAfter, null);
   assert.deepEqual(ids(await request(route(place, { ...scope(owner), after: first.nextAfter }), { member: owner })), ids(next));
 
+  // Moderation may hide a review after its editor opened. The empty exact
+  // result is distinct from losing the business, and must not hide its neighbour.
+  const setVisibility = visible => seed(`UPDATE public.reviews SET moderation_status='${visible ? "visible" : "hidden"}'
+    WHERE business_id=:'first_place' AND id=(left(:'first_place',24) || lpad(to_hex(101),12,'0'))::uuid;`);
+  await setVisibility(false);
+  try {
+    assert.deepEqual(await request(reply, { member: owner, method: "PUT", body: { body: "Réponse tardive" }, status: 404 }),
+      { error: "Avis introuvable" });
+    assert.deepEqual(await exactReview(older), { items: [], nextAfter: null });
+    assert.deepEqual(ids(await request(route(place, { ...scope(owner), after: first.nextAfter }), { member: owner })), [reviewId(102)]);
+  } finally {
+    await setVisibility(true);
+  }
+  assert.deepEqual(await exactReview(older), exact);
+  console.log("Owner reviews: hidden review refused, neighbour retained and prior reply unchanged after restoration.");
+
   // Exercise the capability through both the catalogue and health rather
   // than mistaking a healthy, active listing for a working scoped workflow.
   const setSecondActive = active => seed(`UPDATE public.businesses SET is_active=${active} WHERE id=:'second_place';`);

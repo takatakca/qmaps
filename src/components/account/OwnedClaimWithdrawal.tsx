@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
-export type ClaimWithdrawalAttempt = { claimId: string; sessionRequired: boolean };
+export type ClaimWithdrawalAttempt = { claimId: string; sessionRequired: boolean; writeRefused: boolean };
 const unconfirmed = "Le retrait n’a pas été confirmé. Vérifiez le reçu avant de conclure.";
 const deniedSession = (error: unknown) => error instanceof QmapsRequestError &&
   (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
@@ -49,23 +49,29 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
   useEffect(() => () => { const old = active.current; active.current = null; old?.abort(); }, []);
   const path = (id: string) => `places/${encodeURIComponent(place)}/claim/withdrawals/${encodeURIComponent(id)}?` +
     new URLSearchParams({ account: viewer });
-  const rememberSession = (id: string) => { remember({ claimId: id, sessionRequired: true }); setNotice(""); };
+  function rememberSession(pending: ClaimWithdrawalAttempt) {
+    remember({ ...pending, sessionRequired: true });
+    setNotice("");
+  }
 
   function resolved(id: string, withdrawn: boolean) {
     remember(null);
     setNotice("");
     onResolved(id, withdrawn);
   }
-  async function reread(id: string, signal: AbortSignal) {
+  async function reread(pending: ClaimWithdrawalAttempt, signal: AbortSignal) {
+    const id = pending.claimId;
     try {
       const value = await withDeadline(signal, scoped => ownedApi<unknown>(path(id), "GET", undefined, scoped));
       if (signal.aborted) return;
       const state = readReceipt(value, viewer, place, id);
-      if (!state || state === "pending") setNotice(unconfirmed);
+      // A matching pending receipt reopens confirmation only after the POST
+      // was refused before the withdrawal could run.
+      if (!state || (state === "pending" && !pending.writeRefused)) setNotice(unconfirmed);
       else resolved(id, state === "withdrawn");
     } catch (error) {
       if (signal.aborted) return;
-      if (deniedSession(error)) rememberSession(id);
+      if (deniedSession(error)) rememberSession(pending);
       else setNotice(unconfirmed);
     }
   }
@@ -86,7 +92,8 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
   function confirm() {
     if (disabled || attempt || !claimId || confirmation !== claimId || active.current) return;
     setConfirmation(null);
-    remember({ claimId, sessionRequired: false });
+    const submitted = { claimId, sessionRequired: false, writeRefused: false };
+    remember(submitted);
     void run(async signal => {
       try {
         const receipt = await withDeadline(signal, scoped => ownedApi<unknown>(path(claimId), "POST", { confirmed: true }, scoped));
@@ -94,14 +101,14 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
         if (readReceipt(receipt, viewer, place, claimId) === "withdrawn") return resolved(claimId, true);
       } catch (error) {
         if (signal.aborted) return;
-        if (deniedSession(error)) return rememberSession(claimId);
+        if (deniedSession(error)) return rememberSession({ ...submitted, writeRefused: true });
         if (error instanceof QmapsRequestError && error.status === 409 && error.message === "La demande n’est plus en attente") {
           return resolved(claimId, false);
         }
       }
       // Transport failure, a missing route or an unexpected receipt does not
       // allow another POST. Only this account's exact receipt can resolve it.
-      await reread(claimId, signal);
+      await reread(submitted, signal);
     });
   }
   function check() {
@@ -118,7 +125,7 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
           return;
         }
       }
-      await reread(attempt.claimId, signal);
+      await reread(attempt, signal);
     });
   }
 

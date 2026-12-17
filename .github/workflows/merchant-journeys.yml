@@ -117,7 +117,7 @@ jobs:
           sh ops/self-host/install.sh
           sh ops/self-host/install.sh
           test "$(psql -XAtc "select count(*) from public.businesses where is_active and name like 'QMAPS Démo%'")" = 3
-      - name: Verify Classic admin ownership and visibility receipts
+      - name: Verify Classic admin ownership, visibility and claim receipts
         env:
           PGHOST: 127.0.0.1
           PGUSER: postgres
@@ -125,7 +125,8 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 \
             -f scripts/testdb/owner-transfer-receipts.sql \
-            -f scripts/testdb/business-visibility-receipts.sql
+            -f scripts/testdb/business-visibility-receipts.sql \
+            -f scripts/testdb/legacy-business-claim-approval.sql
       - name: Exercise Auth, Data API and Storage
         run: node scripts/testdb/supabase-stack.mjs "$QMAPS_CI_STACK_DIR/connection.json"
       - name: Remove this job's disposable stack

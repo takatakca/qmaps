@@ -3,8 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
 import { formatDateKey, isValidBlock, parseSpecialHours, type DayHours, type SpecialHours } from "@/lib/businessHours";
 
 type OwnedSpecialHours = { id: string; special_hours: unknown };
@@ -64,7 +63,7 @@ function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }
   const [blocked, setBlocked] = useState(false);
   const [identityChanged, setIdentityChanged] = useState(false);
   const read = async (signal: AbortSignal) => {
-    const value = validReceipt(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+    const value = validReceipt(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
     if (!value || canonical(value.special_hours) === undefined) throw new Error("Heures spéciales non confirmées.");
     return value;
   };
@@ -169,7 +168,13 @@ function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }
     }
   }
   async function verifyAccount(signal: AbortSignal) {
-    const account = await currentDirectoryAccount(signal);
+    let account: string | null;
+    try {
+      account = (await ownedApiWithDeadline<QmapsUser>("me", signal)).id;
+    } catch (error) {
+      if (!(error instanceof QmapsRequestError) || error.status !== 401) throw error;
+      account = null;
+    }
     if (signal.aborted || account === viewer) return !signal.aborted;
     if (typeof account === "string" && account) { setEdit(null); setAwaiting(null); setIdentityChanged(true); }
     else { setBlocked(true); setNotice({ ok: false, text: "Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion." }); }
@@ -180,9 +185,9 @@ function SpecialHoursEditor({ place, viewer }: { place: string; viewer: string }
     void run(async signal => {
       if (!await verifyAccount(signal)) return;
       try {
-        const receipt = validReceipt(await ownedApi<unknown>(endpoint, "PUT", {
+        const receipt = validReceipt(await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", {
           special_hours: submitted, expected: loaded.special_hours,
-        }, signal), place);
+        }), place);
         if (signal.aborted) return;
         if (receipt && same(receipt.special_hours, submitted)) { await checked(receipt, submitted, signal); return; }
       } catch (error) {

@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import OwnedBilling from "@/components/account/OwnedBilling";
 
 export type OwnedProfile = { id: string; name: string; description: string | null };
@@ -36,9 +36,9 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
   refreshing: boolean;
   failedRefresh: boolean;
   sessionRejected: boolean;
-  reload: (sessionVerified?: boolean) => Promise<OwnedProfile | null>;
-  save: (profile: ProfileChanges, expected: ProfileRevision) => Promise<OwnedProfile | null>;
-  confirm: (profile: OwnedProfile) => Promise<void>;
+  reload: (signal: AbortSignal, sessionVerified?: boolean) => Promise<OwnedProfile | null>;
+  save: (profile: ProfileChanges, expected: ProfileRevision, signal: AbortSignal) => Promise<OwnedProfile | null>;
+  confirm: (profile: OwnedProfile, signal: AbortSignal) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -47,9 +47,8 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
   const [savedReceipt, setSavedReceipt] = useState<{ prior: OwnedProfile; verified: OwnedProfile } | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [accountChanged, setAccountChanged] = useState(false);
-  const sessionRead = useRef<AbortController | null>(null);
-  useEffect(() => () => sessionRead.current?.abort(), []);
-  const saving = useRef(false);
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
   // The mutation receipt and clearing the draft must paint together, even
   // if the query observer has not yet delivered the updated profile prop.
   const shown = savedReceipt?.prior === profile ? savedReceipt.verified : profile;
@@ -85,69 +84,72 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
     setStatus(null);
   }
 
-  async function run(work: () => Promise<void>) {
-    if (saving.current) return;
-    saving.current = true;
+  async function run(work: (signal: AbortSignal) => Promise<void>) {
+    if (running.current) return;
+    const request = new AbortController();
+    running.current = request;
+    const { signal } = request;
     setBusy(true);
     try {
-      await work();
+      await work(signal);
     } finally {
-      saving.current = false;
-      setBusy(false);
+      running.current = null;
+      if (!signal.aborted) setBusy(false);
     }
   }
 
-  async function saved(verified: OwnedProfile) {
-    await confirm(verified);
+  async function saved(verified: OwnedProfile, signal: AbortSignal) {
+    await confirm(verified, signal);
+    if (signal.aborted) return;
     setSavedReceipt({ prior: profile, verified });
     setDraft(null);
     setStatus({ ok: true, text: "Fiche enregistrée." });
   }
 
-  async function reconcile(submitted: ProfileRevision, verifiedSession?: AbortSignal) {
-    const actual = await reload(Boolean(verifiedSession));
-    if (!actual || verifiedSession?.aborted) return;
+  async function reconcile(submitted: ProfileRevision, signal: AbortSignal, sessionVerified = false) {
+    const actual = await reload(signal, sessionVerified);
+    if (!actual || signal.aborted) return;
     setAwaitingRead(null);
-    if (sameFields(actual, submitted)) await saved(actual);
+    if (sameFields(actual, submitted)) await saved(actual, signal);
     else setStatus({ ok: false, text: uncertainReceipt });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft || !canSave) return;
-    await run(async () => {
+    await run(async signal => {
       setStatus(null);
       try {
-        const receipt = await save(changes, draft.baseline);
-        if (receipt && sameFields(receipt, intended)) await saved(receipt);
+        const receipt = await save(changes, draft.baseline, signal);
+        if (signal.aborted) return;
+        if (receipt && sameFields(receipt, intended)) await saved(receipt, signal);
         else {
           // A lost response does not tell us whether the first PUT committed.
           setAwaitingRead(intended);
-          await reconcile(intended);
+          await reconcile(intended, signal);
         }
       } catch (error) {
-        if (revisionConflict(error)) await reload();
-        setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
+        if (signal.aborted || profileSessionRejected(error)) return;
+        if (revisionConflict(error)) await reload(signal);
+        if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
     });
   }
 
   function retry() {
-    void run(async () => {
-      if (awaitingRead) await reconcile(awaitingRead);
-      else await reload();
+    void run(async signal => {
+      if (awaitingRead) await reconcile(awaitingRead, signal);
+      else await reload(signal);
     });
   }
 
   function verifySession() {
-    if (saving.current || !sessionRejected || accountChanged) return;
-    const controller = new AbortController();
-    sessionRead.current = controller;
-    void run(async () => {
+    if (!sessionRejected || accountChanged) return;
+    void run(async signal => {
       setSessionNotice(null);
       try {
-        const current = await currentDirectoryAccount(controller.signal);
-        if (controller.signal.aborted) return;
+        const current = await currentDirectoryAccount(signal);
+        if (signal.aborted) return;
         if (current === null) {
           setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion.");
           return;
@@ -161,12 +163,10 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
           setAccountChanged(true);
           return;
         }
-        if (awaitingRead) await reconcile(awaitingRead, controller.signal);
-        else await reload(true);
+        if (awaitingRead) await reconcile(awaitingRead, signal, true);
+        else await reload(signal, true);
       } catch {
-        if (!controller.signal.aborted) setSessionNotice("Impossible de vérifier la session.");
-      } finally {
-        sessionRead.current = null;
+        if (!signal.aborted) setSessionNotice("Impossible de vérifier la session.");
       }
     });
   }
@@ -219,15 +219,19 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscript
   const endpoint = `places/${encodeURIComponent(place)}/profile?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-profile", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
+  const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
+  async function readProfile(signal: AbortSignal) {
+    const profile = verifiedProfile(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
+    if (!profile) throw new Error("Profil non confirmé.");
+    return profile;
+  }
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
       // A background refetch cannot bypass the same-account session check.
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const profile = verifiedProfile(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
-        if (!profile) throw new Error("Profil non confirmé.");
-        return profile;
+        return await readProfile(signal);
       } catch (error) {
         if (!signal.aborted && profileSessionRejected(error) && cache.getQueryData(queryKey)) {
           blockedRead.current = { endpoint, error };
@@ -239,7 +243,8 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscript
     gcTime: 0,
   });
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
-  const sessionRejected = profileSessionRejected(result.error);
+  const rejectedWrite = refusedWrite?.endpoint === endpoint ? refusedWrite : null;
+  const sessionRejected = profileSessionRejected(result.error) || rejectedWrite !== null;
   if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement de la fiche à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
@@ -249,26 +254,44 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscript
   </div>;
   return <>
     <ProfileEditor key={`${viewer}:${place}`} profile={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
+    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+      if (sessionVerified && rejectedWrite) {
+        // Keep passive refetches blocked while the explicitly verified read runs.
+        const fresh = await readProfile(signal);
+        if (signal.aborted) return null;
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (signal.aborted || blockedRead.current !== rejectedWrite) return null;
+        cache.setQueryData(queryKey, fresh);
+        blockedRead.current = null;
+        setRefusedWrite(current => current === rejectedWrite ? null : current);
+        return fresh;
+      }
       if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
       const fresh = await result.refetch();
       return fresh.isSuccess ? fresh.data : null;
-    }} save={async (changes, expected) => {
+    }} save={async (changes, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await ownedApi<unknown>(endpoint, "PUT", { ...changes, expected });
+        reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { ...changes, expected });
       } catch (error) {
-      if (changes.name === undefined && error instanceof QmapsRequestError &&
-          error.status === 400 && error.message === "Champ invalide: name") {
-        throw new Error("Cette version ne peut pas conserver le nom actuel. Votre brouillon est conservé.");
-      }
+        if (!signal.aborted && profileSessionRejected(error)) {
+          const refusal = { endpoint, error };
+          blockedRead.current = refusal;
+          setRefusedWrite(refusal);
+          void cache.cancelQueries({ queryKey, exact: true });
+        }
+        if (changes.name === undefined && error instanceof QmapsRequestError &&
+            error.status === 400 && error.message === "Champ invalide: name") {
+          throw new Error("Cette version ne peut pas conserver le nom actuel. Votre brouillon est conservé.");
+        }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }
       return verifiedProfile(reply, place);
-    }} confirm={async (updated) => {
+    }} confirm={async (updated, signal) => {
       // A GET started during the save must not replace the freshly saved values.
       await cache.cancelQueries({ queryKey, exact: true });
+      if (signal.aborted) return;
       cache.setQueryData(queryKey, updated);
       onSave?.(updated);
     }} />

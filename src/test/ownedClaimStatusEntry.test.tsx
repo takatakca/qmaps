@@ -31,6 +31,7 @@ afterEach(() => {
   host.remove();
   notifyManager.setNotifyFunction(callback => callback());
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function open(listing = place) {
@@ -72,6 +73,8 @@ describe("recovering a private claim link from the exact account listing", () =>
 
   it.each([
     { response: { status: "none" }, http: 200 },
+    { response: { error: "Connexion requise" }, http: 401 },
+    { response: { error: "Accès refusé" }, http: 403 },
     { response: { error: "Introuvable" }, http: 404 },
     { response: { error: "Session modifiée", status: "approved" }, http: 409 },
   ])("keeps the generic listing usable without an existing claim ($http)", async ({ response, http }) => {
@@ -84,7 +87,60 @@ describe("recovering a private claim link from the exact account listing", () =>
     await open();
     await vi.waitFor(() => expect(request).toHaveBeenCalledWith(claim(client), expect.objectContaining({ method: "GET" })));
     expect(followLink()).toBeNull();
+    expect(host).not.toHaveTextContent("Réessayer le suivi de ma demande");
     expect(host).toHaveTextContent("Retour aux fiches");
+  });
+
+  it("retries the suspended private follow-up read for the same account and listing", async () => {
+    const signals: AbortSignal[] = [];
+    let finishFirst!: (response: Response) => void;
+    const held = new Promise<Response>(resolve => { finishFirst = resolve; });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === claim(client)) {
+        signals.push(options.signal!);
+        return signals.length === 1 ? held : Response.json({ status: "pending" });
+      }
+      return commonRead(url);
+    });
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    expect(followLink()).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(signals[0].aborted).toBe(true);
+    const retry = [...host.querySelectorAll("button")].find(button =>
+      button.textContent === "Réessayer le suivi de ma demande");
+    expect(retry).toBeEnabled();
+    expect(host).toHaveTextContent("Retour aux fiches");
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(followLink()).toHaveTextContent("Suivre ma demande de gestion"));
+    await act(async () => finishFirst(Response.json({ status: "none" })));
+    expect(followLink()).toHaveTextContent("Suivre ma demande de gestion");
+    expect(request.mock.calls.filter(([url]) => url.includes("/claim?")).map(([url, options]) =>
+      [url, options.method])).toEqual([[claim(client), "GET"], [claim(client), "GET"]]);
+  });
+
+  it("offers the same read after a temporarily unavailable claim service", async () => {
+    let checks = 0;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === claim(client)) return ++checks === 1
+        ? Response.json({ error: "Service indisponible" }, { status: 503 })
+        : Response.json({ status: "none" });
+      return commonRead(url);
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    const retry = () => [...host.querySelectorAll("button")].find(button =>
+      button.textContent === "Réessayer le suivi de ma demande");
+    await vi.waitFor(() => expect(retry()).toBeEnabled());
+    await act(async () => retry()!.click());
+    await vi.waitFor(() => expect(retry()).toBeUndefined());
+    expect(followLink()).toBeNull();
+    expect(request.mock.calls.filter(([url]) => url.includes("/claim?")).map(([url, options]) =>
+      [url, options.method])).toEqual([[claim(client), "GET"], [claim(client), "GET"]]);
   });
 
   it("does not look up a claim for a known example", async () => {
