@@ -114,6 +114,14 @@ it("ouvre l’onglet Avis même si le commerce n’a encore aucun avis", async (
   expect(refreshes()).toBe(1);
 });
 
+it("distingue les clés du fil et des médias pendant la consultation des avis", async () => {
+  const errors = vi.spyOn(console, "error");
+  await show();
+  await show();
+  expect(reviewCard()).toHaveTextContent("Laisser un avis");
+  expect(errors.mock.calls.flat().join(" ")).not.toMatch(/two children with the same key/i);
+});
+
 it("garde le brouillon dans la fiche lorsque le serveur répond 204 sans reçu", async () => {
   await prepareAndSubmit();
   expect(fixture.toast).not.toHaveBeenCalled();

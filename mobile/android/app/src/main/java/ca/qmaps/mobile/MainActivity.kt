@@ -626,6 +626,9 @@ class MainActivity : Activity() {
             }
             AccountEntry.Ordinary, is AccountEntry.VerifyLogin, is AccountEntry.Rejected -> Unit
         }
+        content.addView(action("Politique de confidentialité", availableWhileLoading=true) {
+            openExternalLink("https://qmaps.ca/privacy")
+        })
         content.addView(action("Supprimer mon compte QMAPS", availableWhileLoading=true) {
             val url = "https://qmaps.ca/compte/fermeture"
             try {

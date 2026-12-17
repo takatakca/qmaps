@@ -14,6 +14,19 @@ candidate_sha=$(git -C "$candidate" rev-parse --verify HEAD)
 [[ $candidate_sha =~ ^[0-9a-f]{40}$ && $candidate_sha != "$baseline_sha" ]] || fail "Expected a distinct candidate checkout"
 [[ $candidate != "$baseline/"* && $baseline != "$candidate/"* ]] || fail "Checkouts must not be nested"
 
+export QMAPS_UPGRADE_BASELINE_HAS_CLAIMS=0
+checkpoint=011-place-claim-supersession.sql
+marker_query="select exists (select 1 from information_schema.columns where table_schema='public' and table_name='business_claim_requests' and column_name='resolution_reason')"
+if [[ -f $baseline/server/db/upgrades/018-own-place-claim-history.sql ]]; then
+  # The API observed online already includes claim history and migration 011.
+  # Exercise receipt failure on the first migration absent from that checkout.
+  QMAPS_UPGRADE_BASELINE_HAS_CLAIMS=1
+  checkpoint=023-owner-place-contact.sql
+  marker_query="select to_regprocedure('public.qmaps_edit_owned_place_contact_guarded(uuid,text,text,text,text)') is not null"
+fi
+[[ ! -e "$baseline/server/db/upgrades/$checkpoint" && -f "$candidate/server/db/upgrades/$checkpoint" ]] ||
+  fail "Expected a candidate-only checkpoint migration: $checkpoint"
+
 # This test must use the local Docker socket, not a configured remote context.
 unset DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
 export DOCKER_HOST=unix:///var/run/docker.sock
@@ -108,7 +121,7 @@ check_database() {
     fail "The PostgreSQL container or volume changed during the rehearsal"
 }
 schema_marker() {
-  execute_sql "select exists (select 1 from information_schema.columns where table_schema='public' and table_name='business_claim_requests' and column_name='resolution_reason')"
+  execute_sql "$marker_query"
 }
 bind_api() {
   local phase=$1 image_id=$2 api binding
@@ -136,6 +149,7 @@ db_volume=$(volume_identity "$db_id")
 old_image_id=$(docker image inspect --format '{{.Id}}' "$old_image")
 before=$(ledger)
 check_ledger "$baseline" "$before"
+printf 'QMAPS baseline migration receipts: %s\n' "$(printf '%s\n' "$before" | wc -l)"
 [[ $(schema_marker) == f ]] || fail "Baseline already has the candidate schema marker"
 check_api baseline "$old_image_id"
 
@@ -216,40 +230,41 @@ check_database
 bind_api pending "$new_image_id"
 node "$candidate/server/test/schema-readiness-live.mjs" pending
 
-# Force failure at the exact receipt-persistence step of a real migration.
-# PostgreSQL must not leave #011's new column visible without its receipt.
+# Force failure at the exact receipt-persistence step. PostgreSQL must roll
+# back the checkpoint schema change along with its receipt.
 receipt_refusal=$(cat <<'SQL'
-CREATE FUNCTION qmaps_private.qmaps_ci_refuse_011_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION qmaps_private.qmaps_ci_refuse_checkpoint_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.filename = '011-place-claim-supersession.sql' THEN
-    RAISE EXCEPTION 'QMAPS CI refused migration receipt 011';
+  IF NEW.filename = TG_ARGV[0] THEN
+    RAISE EXCEPTION 'QMAPS CI refused migration receipt %', NEW.filename;
   END IF;
   RETURN NEW;
 END;
 $$;
-CREATE TRIGGER qmaps_ci_refuse_011_receipt BEFORE INSERT ON qmaps_private.schema_migrations
-  FOR EACH ROW EXECUTE FUNCTION qmaps_private.qmaps_ci_refuse_011_receipt();
 SQL
 )
-execute_sql "$receipt_refusal" >/dev/null
+execute_sql "$receipt_refusal
+CREATE TRIGGER qmaps_ci_refuse_checkpoint_receipt BEFORE INSERT ON qmaps_private.schema_migrations
+  FOR EACH ROW EXECUTE FUNCTION qmaps_private.qmaps_ci_refuse_checkpoint_receipt('$checkpoint');" >/dev/null
 if compose run --rm --no-deps qmaps-migrate >"$qa/command.log" 2>&1; then
   fail "The deliberately refused migration receipt did not stop the migrator"
 fi
-grep -Fq 'QMAPS CI refused migration receipt 011' "$qa/command.log" ||
+grep -Fq "QMAPS CI refused migration receipt $checkpoint" "$qa/command.log" ||
   fail "The disposable migrator failed before the expected receipt refusal"
-execute_sql 'DROP TRIGGER qmaps_ci_refuse_011_receipt ON qmaps_private.schema_migrations;
-DROP FUNCTION qmaps_private.qmaps_ci_refuse_011_receipt()' >/dev/null
+execute_sql 'DROP TRIGGER qmaps_ci_refuse_checkpoint_receipt ON qmaps_private.schema_migrations;
+DROP FUNCTION qmaps_private.qmaps_ci_refuse_checkpoint_receipt()' >/dev/null
 check_database
 failed=$(ledger)
-prior_to_011=$(expected_migrations "$candidate" | sed '/^011-place-claim-supersession\.sql$/,$d')
-[[ $(printf '%s\n' "$failed" | cut -f 1) == "$prior_to_011" ]] ||
-  fail "Receipt failure changed the completed migration prefix or recorded #011"
-[[ $(schema_marker) == f ]] || fail "A failed receipt left migration #011's schema committed"
+before_checkpoint=$(expected_migrations "$candidate" | awk -v checkpoint="$checkpoint" '$0 == checkpoint { exit } { print }')
+[[ $(printf '%s\n' "$failed" | cut -f 1) == "$before_checkpoint" ]] ||
+  fail "Receipt failure changed the completed migration prefix or recorded $checkpoint"
+[[ $(schema_marker) == f ]] || fail "A failed receipt left the checkpoint schema committed"
 
 run "Apply candidate migrations in place" compose run --rm --no-deps qmaps-migrate
 check_database
 after=$(ledger)
 check_ledger "$candidate" "$after"
+printf 'QMAPS candidate migration receipts: %s\n' "$(printf '%s\n' "$after" | wc -l)"
 before_count=$(printf '%s\n' "$before" | wc -l)
 [[ $(printf '%s\n' "$after" | sed -n "1,${before_count}p") == "$before" ]] || fail "An applied migration receipt changed"
 [[ $before != "$after" && $(schema_marker) == t ]] || fail "The upgrade did not apply the expected schema changes"
@@ -260,7 +275,7 @@ run "Confirm migration replay is a no-op" compose run --rm --no-deps qmaps-migra
 check_database
 [[ $(ledger) == "$after" ]] || fail "Migration replay changed the applied ledger"
 [[ $(rating_receipt) == "$corrected_ratings" ]] || fail "Migration replay changed the reconciled ratings"
-printf '%s\n' 'QMAPS migration 011 and its receipt roll back together, then retry exactly once.'
+printf 'QMAPS migration %s and its receipt roll back together, then retry exactly once.\n' "$checkpoint"
 printf '%s\n' 'QMAPS retained-volume review totals repaired, with the original reviews and unrelated imported rating preserved.'
 
 run "Start only the candidate API" compose up --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 qmaps-api
@@ -389,6 +404,9 @@ check_schema_grant 'the guarded owner menu availability write EXECUTE grant' \
 check_schema_grant 'the owner transfer queue EXECUTE grant' \
   'revoke execute on function public.qmaps_pending_owner_transfers() from authenticated' \
   'grant execute on function public.qmaps_pending_owner_transfers() to authenticated'
+check_schema_grant 'the paginated owner transfer queue EXECUTE grant' \
+  'revoke execute on function public.qmaps_pending_owner_transfers_page(timestamptz,uuid) from authenticated' \
+  'grant execute on function public.qmaps_pending_owner_transfers_page(timestamptz,uuid) to authenticated'
 check_schema_grant 'the exact owner transfer receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owner_transfer_decision(uuid) from authenticated' \
   'grant execute on function public.qmaps_read_owner_transfer_decision(uuid) to authenticated'

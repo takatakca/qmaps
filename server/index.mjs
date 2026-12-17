@@ -486,6 +486,7 @@ async function route(req, res) {
         AND (${ownerMenuDraftReady})
         AND (${ownerMenuDraftEditReady})
         AND (${ownerTransferReady})
+        AND (${ownerTransferPagingReady})
         AND (${ownerTransferInitiationReady})
         AND (${ownerReviewsReady})
         AND (${ownerPostWithdrawalReady})
