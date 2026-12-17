@@ -19,6 +19,7 @@ on:
         options:
           - public
           - claim-receipt
+          - claim-withdrawal
           - owner-editor
           - owner-reviews
           - ownership-console
@@ -81,6 +82,9 @@ jobs:
               ;;
             claim-receipt)
               args+=(--claim-routes "$PUBLIC_LISTING_ID" --directory-pages --claim-receipt-route "$PUBLIC_LISTING_ID")
+              ;;
+            claim-withdrawal)
+              args+=(--claim-withdrawal-route "$PUBLIC_LISTING_ID")
               ;;
             owner-editor)
               args+=(--owner-editor-routes "$PUBLIC_LISTING_ID")
