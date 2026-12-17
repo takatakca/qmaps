@@ -54,7 +54,7 @@ function mockReads(respond: (url: string, options: RequestInit) => Response | Pr
 }
 
 async function show(id: string) {
-  await act(async () => root.render(<QueryClientProvider client={cache}><MemoryRouter>
+  await act(async () => root.render(<QueryClientProvider client={cache}><MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }}>
     <PublicOwnedListing id={id} />
   </MemoryRouter></QueryClientProvider>));
 }

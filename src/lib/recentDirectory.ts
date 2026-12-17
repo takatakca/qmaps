@@ -30,15 +30,18 @@ async function historySessionStillActive(account: string, signal: AbortSignal) {
 
 export async function recentDirectory(signal: AbortSignal): Promise<History> {
   const account = await currentDirectoryAccount(signal);
+  if (signal.aborted) throw signal.reason;
   if (!account) return null;
   const params = new URLSearchParams({ account });
   let preferences: { id?: unknown; dismissed?: unknown }[];
   try {
     preferences = await ownedApi("me/directory-preferences?" + params, "GET", undefined, signal);
   } catch (error) {
+    if (signal.aborted) throw signal.reason;
     if (error instanceof QmapsRequestError && error.status === 401 && !await historySessionStillActive(account, signal)) return null;
     throw error;
   }
+  if (signal.aborted) throw signal.reason;
   if (!Array.isArray(preferences)) throw new Error("Réponse de l’historique invalide.");
   const ids = [...new Set(preferences.flatMap(row =>
     row?.dismissed === false && typeof row.id === "string" && uuid.test(row.id) ? [row.id] : [],
@@ -46,6 +49,7 @@ export async function recentDirectory(signal: AbortSignal): Promise<History> {
   const details = await Promise.all(ids.map(id => readPublicDetail(id, signal)));
   // The preferences read or public detail reads can finish after a session change.
   // An empty history belongs to the original account too.
+  if (signal.aborted) throw signal.reason;
   const places = details.filter((item): item is HistoryPlace => item !== null);
   return await historySessionStillActive(account, signal) ? { places } : null;
 }

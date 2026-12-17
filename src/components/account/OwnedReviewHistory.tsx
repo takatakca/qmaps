@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
 import { ownedAccountUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = "visible" | "hidden" | "needs_review";
@@ -64,8 +63,8 @@ export default function OwnedReviewHistory({ viewer, available }: { viewer: stri
   const query = useQuery({
     enabled: available, queryKey: ["qmaps-private-review-history", viewer], gcTime: 0, retry: false,
     refetchOnReconnect: false, refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => reviewPage(await ownedApi<unknown>(
-      "me/reviews?" + new URLSearchParams({ account: viewer }), "GET", undefined, signal), viewer),
+    queryFn: async ({ signal }) => reviewPage(await ownedApiWithDeadline<unknown>(
+      "me/reviews?" + new URLSearchParams({ account: viewer }), signal), viewer),
   });
   const code = query.error instanceof QmapsRequestError ? query.error.status : null;
   const blocked = code === 401 || code === 403 || code === 409;
@@ -76,12 +75,13 @@ export default function OwnedReviewHistory({ viewer, available }: { viewer: stri
     processing.current = task;
     setVerifying(true); setVerifyNotice("");
     try {
-      const current = await currentDirectoryAccount(task.signal);
+      const { id: current } = await ownedApiWithDeadline<QmapsUser>("me", task.signal);
       if (task.signal.aborted) return;
       if (current !== viewer) { setVerifyNotice(reconnect); return; }
       await query.refetch();
-    } catch {
-      if (!task.signal.aborted) setVerifyNotice("Impossible de vérifier votre connexion.");
+    } catch (error) {
+      if (!task.signal.aborted) setVerifyNotice(error instanceof QmapsRequestError && error.status === 401
+        ? reconnect : "Impossible de vérifier votre connexion.");
     } finally {
       if (processing.current === task) { processing.current = null; setVerifying(false); }
     }

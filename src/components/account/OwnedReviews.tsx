@@ -150,18 +150,43 @@ function ScopedReviews({
     ? reviewSessionRefused(reviews.error) || portalReadRefused(reviews.error) : changedReviewAccount(reviews.error));
   const privateSessionError = exactAuthor && reviewSessionRefused(authored.error);
   const scopeBlocked = sessionChanged || scopeReadRefused || privateSessionError;
+  // Keep unsent text only for this mounted business and account, never in the query cache.
+  const drafts = useRef(new Map<string, { original: string | null; text: string }>());
+  useEffect(() => {
+    if (scopeBlocked) drafts.current.clear();
+    for (const item of reviews.data?.items ?? []) {
+      const draft = drafts.current.get(item.id);
+      if (draft && draft.original !== item.owner_reply) drafts.current.delete(item.id);
+    }
+  }, [reviews.data, scopeBlocked]);
+  function initialReply(item: Review) {
+    const draft = drafts.current.get(item.id);
+    return draft && draft.original === item.owner_reply ? draft.text : item.owner_reply ?? "";
+  }
   const navigationLocked = busy || scopeBlocked || needsRead || pendingReply !== null || reviews.fetchStatus !== "idle" ||
     (portalOwner && !reviews.isFetchedAfterMount);
   const actionsDisabled = exactAuthor
     ? busy || scopeBlocked || needsRead || !authored.isSuccess || authored.isFetching
     : navigationLocked || !reviews.isSuccess;
+  async function dropUnavailableReview(id: string, notice: string) {
+    // A background page read started before the removal must not restore its editor.
+    await cache.cancelQueries({ queryKey: reviewQueryKey, exact: true });
+    drafts.current.delete(id);
+    cache.setQueryData<ReviewPage>(reviewQueryKey, previous => previous && ({
+      ...previous, items: previous.items.filter(row => row.id !== id),
+    }));
+    setPendingReply(null);
+    setMessage(notice);
+  }
   function finishReplyCheck(attempt: ReplyAttempt, matchingSubject: Review[]) {
     if (matchingSubject.length !== 1) {
       setMessage("Impossible de vérifier si votre réponse a été publiée.");
       return;
     }
     setPendingReply(null);
-    setMessage(matchingSubject[0].owner_reply === attempt.body ? "Réponse publiée" : unconfirmed);
+    const published = matchingSubject[0].owner_reply === attempt.body;
+    if (published) drafts.current.delete(attempt.id);
+    setMessage(published ? "Réponse publiée" : unconfirmed);
   }
   async function checkReply(attempt: ReplyAttempt) {
     setPendingReply(attempt);
@@ -171,6 +196,12 @@ function ScopedReviews({
       try {
         const receipt = await readOwnerPage({ review: attempt.id }, request.signal);
         if (request.signal.aborted) return;
+        // Only a successful lookup by review ID can establish absence. An
+        // unrelated receipt, failed read or incomplete public page cannot.
+        if (receipt.nextAfter === null && receipt.items.length === 0) {
+          await dropUnavailableReview(attempt.id, unconfirmed);
+          return;
+        }
         const exact = receipt.nextAfter === null && receipt.items.length === 1 && receipt.items[0].id === attempt.id
           ? receipt.items : [];
         if (exact.length) cache.setQueryData<ReviewPage>(reviewQueryKey, previous => previous && ({
@@ -232,6 +263,7 @@ function ScopedReviews({
         else markUnconfirmed();
         return;
       }
+      if (reply) drafts.current.delete(reply.id);
       setMessage(success);
       // A failed follow-up read must not make an accepted write look unsuccessful.
       await Promise.all([
@@ -239,7 +271,9 @@ function ScopedReviews({
         ...(exactAuthor ? [authored.refetch({ throwOnError: false })] : []),
       ]);
     } catch (error) {
-      if (portalOwner && error instanceof QmapsRequestError && error.status === 403 && error.message === "Accès refusé") {
+      if (reply && error instanceof QmapsRequestError && error.status === 404 && error.message === "Avis introuvable") {
+        await dropUnavailableReview(reply.id, error.message);
+      } else if (portalOwner && error instanceof QmapsRequestError && error.status === 403 && error.message === "Accès refusé") {
         // An ownership refusal is distinct from the explicit publication-terms requirement.
         setSessionChanged(true);
         setMessage("Vérifiez de nouveau votre accès à ce commerce.");
@@ -283,7 +317,7 @@ function ScopedReviews({
         <PublicReviewList key={preview ?? "default"} items={reviews.data.items} readFailed={reviews.isError} />
       ) : (
         <>
-          {!reviews.isError && !reviews.data.items.length && <p>{paging && cursor
+          {!reviews.isError && !reviews.data.items.length && <p>{paging && (cursor || older)
             ? "Aucun avis sur cette page." : "Aucun avis publié."}</p>}
           {reviews.data.items.map((review) => (
             <article
@@ -316,7 +350,13 @@ function ScopedReviews({
                     Votre réponse
                     <textarea
                       name="reply"
-                      defaultValue={review.owner_reply ?? ""}
+                      defaultValue={initialReply(review)}
+                      onInput={event => {
+                        if (!paging || scopeBlocked) return;
+                        const text = event.currentTarget.value;
+                        if (text === (review.owner_reply ?? "")) drafts.current.delete(review.id);
+                        else drafts.current.set(review.id, { original: review.owner_reply, text });
+                      }}
                       required
                       maxLength={2000}
                       className="block w-full rounded border p-2"

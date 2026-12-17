@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { defaultScheduler, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import { ownedListingManageUrl } from "@/lib/ownedRoutes";
@@ -29,13 +29,14 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  notifyManager.setNotifyFunction(callback => { act(callback); });
+  // Let the editor's initial read settle in the same act as the catalogue notification.
+  notifyManager.setScheduler(queueMicrotask);
 });
 afterEach(() => {
   act(() => root.unmount());
   cache.clear();
   host.remove();
-  notifyManager.setNotifyFunction(callback => { callback(); });
+  notifyManager.setScheduler(defaultScheduler);
   vi.unstubAllGlobals();
 });
 

@@ -8,7 +8,7 @@ import {
   type DayKey, type WeeklyHours,
 } from "@/lib/businessHours";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 // Section « horaires » de la fiche du propriétaire. Mêmes mécanismes que les
 // autres sections (brouillon, version attendue, conflit 409, reçu exact,
@@ -53,9 +53,9 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
   refreshing: boolean;
   failedRefresh: boolean;
   sessionRejected: boolean;
-  reload: (sessionVerified?: boolean) => Promise<OwnedHours | null>;
-  save: (week: WeeklyHours, expected: unknown) => Promise<OwnedHours | null>;
-  confirm: (hours: OwnedHours) => Promise<void>;
+  reload: (signal: AbortSignal, sessionVerified?: boolean) => Promise<OwnedHours | null>;
+  save: (week: WeeklyHours, expected: unknown, signal: AbortSignal) => Promise<OwnedHours | null>;
+  confirm: (hours: OwnedHours, signal: AbortSignal) => Promise<void>;
 }) {
   const { storedWeek, needsSummaryRepair } = useMemo(() => {
     const parsed = parseWeeklyHours(loaded.hours_json);
@@ -76,9 +76,8 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
   const [savedReceipt, setSavedReceipt] = useState<{ prior: OwnedHours; verified: OwnedHours } | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [accountChanged, setAccountChanged] = useState(false);
-  const sessionRead = useRef<AbortController | null>(null);
-  useEffect(() => () => sessionRead.current?.abort(), []);
-  const saving = useRef(false);
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
   const shown = savedReceipt?.prior === loaded ? savedReceipt.verified : loaded;
   useEffect(() => {
     if (savedReceipt && savedReceipt.prior !== loaded) setSavedReceipt(c => c === savedReceipt ? null : c);
@@ -108,56 +107,74 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
     if (w[d].blocks.length === 0) w[d].closed = true;
   });
 
-  async function run(work: () => Promise<void>) {
-    if (saving.current) return;
-    saving.current = true; setBusy(true);
-    try { await work(); } finally { saving.current = false; setBusy(false); }
+  async function run(work: (signal: AbortSignal) => Promise<void>) {
+    if (running.current) return;
+    const request = new AbortController();
+    running.current = request;
+    const { signal } = request;
+    setBusy(true);
+    try {
+      await work(signal);
+    } finally {
+      running.current = null;
+      if (!signal.aborted) setBusy(false);
+    }
   }
-  async function saved(verified: OwnedHours) {
-    await confirm(verified);
+  async function saved(verified: OwnedHours, signal: AbortSignal) {
+    await confirm(verified, signal);
+    if (signal.aborted) return;
     setSavedReceipt({ prior: loaded, verified });
     setDraft(null);
     setStatus({ ok: true, text: "Heures enregistrées." });
   }
-  async function reconcile(submitted: WeeklyHours, verifiedSession?: AbortSignal) {
-    const actual = await reload(Boolean(verifiedSession));
-    if (!actual || verifiedSession?.aborted) return;
+  async function reconcile(submitted: WeeklyHours, signal: AbortSignal, sessionVerified = false) {
+    const actual = await reload(signal, sessionVerified);
+    if (!actual || signal.aborted) return;
     setAwaitingRead(null);
-    if (matchesSavedHours(actual, submitted)) await saved(actual);
+    if (matchesSavedHours(actual, submitted)) await saved(actual, signal);
     else setStatus({ ok: false, text: uncertainReceipt });
   }
   async function submit() {
     if (!canSave) return;
     const submitted = cloneWeek(week);
-    await run(async () => {
+    await run(async signal => {
       setStatus(null);
       try {
-        const receipt = await save(submitted, draft ? draft.baseline : loaded.hours_json);
-        if (receipt && matchesSavedHours(receipt, submitted)) await saved(receipt);
-        else { setAwaitingRead(submitted); await reconcile(submitted); }
+        const receipt = await save(submitted, draft ? draft.baseline : loaded.hours_json, signal);
+        if (signal.aborted) return;
+        if (receipt && matchesSavedHours(receipt, submitted)) await saved(receipt, signal);
+        else { setAwaitingRead(submitted); await reconcile(submitted, signal); }
       } catch (error) {
-        if (revisionConflict(error)) await reload();
-        setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
+        if (signal.aborted || sessionRejectedError(error)) return;
+        if (revisionConflict(error)) await reload(signal);
+        if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
     });
   }
-  function retry() { void run(async () => { if (awaitingRead) await reconcile(awaitingRead); else await reload(); }); }
+  function retry() {
+    void run(async signal => {
+      if (awaitingRead) await reconcile(awaitingRead, signal);
+      else await reload(signal);
+    });
+  }
   function verifySession() {
-    if (saving.current || !sessionRejected || accountChanged) return;
-    const controller = new AbortController();
-    sessionRead.current = controller;
-    void run(async () => {
+    if (!sessionRejected || accountChanged) return;
+    void run(async signal => {
       setSessionNotice(null);
       try {
-        const account = await currentDirectoryAccount(controller.signal);
-        if (controller.signal.aborted) return;
+        const account = await currentDirectoryAccount(signal);
+        if (signal.aborted) return;
         if (account === null) { setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion."); return; }
         if (typeof account !== "string" || !account) throw new Error("Session non confirmée");
-        if (account !== viewer) { setDraft(null); setAwaitingRead(null); setSavedReceipt(null); setStatus(null); setAccountChanged(true); return; }
-        if (awaitingRead) await reconcile(awaitingRead, controller.signal); else await reload(true);
+        if (account !== viewer) {
+          setDraft(null); setAwaitingRead(null); setSavedReceipt(null); setStatus(null); setAccountChanged(true);
+          return;
+        }
+        if (awaitingRead) await reconcile(awaitingRead, signal, true);
+        else await reload(signal, true);
       } catch {
-        if (!controller.signal.aborted) setSessionNotice("Impossible de vérifier la session.");
-      } finally { sessionRead.current = null; }
+        if (!signal.aborted) setSessionNotice("Impossible de vérifier la session.");
+      }
     });
   }
 
@@ -223,14 +240,18 @@ export default function OwnedPlaceHours({ place, viewer, onSave }: {
   const endpoint = `places/${encodeURIComponent(place)}/hours?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-hours", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
+  const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
+  async function readHours(signal: AbortSignal) {
+    const hours = verifiedHours(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
+    if (!hours) throw new Error("Heures non confirmées.");
+    return hours;
+  }
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const loaded = verifiedHours(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
-        if (!loaded) throw new Error("Heures non confirmées.");
-        return loaded;
+        return await readHours(signal);
       } catch (error) {
         if (!signal.aborted && sessionRejectedError(error) && cache.getQueryData(queryKey)) {
           blockedRead.current = { endpoint, error };
@@ -242,7 +263,8 @@ export default function OwnedPlaceHours({ place, viewer, onSave }: {
     gcTime: 0,
   });
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
-  const sessionRejected = sessionRejectedError(result.error);
+  const rejectedWrite = refusedWrite?.endpoint === endpoint ? refusedWrite : null;
+  const sessionRejected = sessionRejectedError(result.error) || rejectedWrite !== null;
   if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement des heures à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
@@ -250,21 +272,39 @@ export default function OwnedPlaceHours({ place, viewer, onSave }: {
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <HoursEditor key={`${viewer}:${place}`} loaded={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
+    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+      if (sessionVerified && rejectedWrite) {
+        // Keep passive reads blocked until the verified account finishes this read.
+        const fresh = await readHours(signal);
+        if (signal.aborted) return null;
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (signal.aborted || blockedRead.current !== rejectedWrite) return null;
+        cache.setQueryData(queryKey, fresh);
+        blockedRead.current = null;
+        setRefusedWrite(current => current === rejectedWrite ? null : current);
+        return fresh;
+      }
       if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
       const fresh = await result.refetch();
       return fresh.isSuccess ? fresh.data : null;
-    }} save={async (week, expected) => {
+    }} save={async (week, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await ownedApi<unknown>(endpoint, "PUT", { hours_json: week, expected });
+        reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { hours_json: week, expected });
       } catch (error) {
+        if (!signal.aborted && sessionRejectedError(error)) {
+          const refusal = { endpoint, error };
+          blockedRead.current = refusal;
+          setRefusedWrite(refusal);
+          void cache.cancelQueries({ queryKey, exact: true });
+        }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }
       return verifiedHours(reply, place);
-    }} confirm={async (updated) => {
+    }} confirm={async (updated, signal) => {
       await cache.cancelQueries({ queryKey, exact: true });
+      if (signal.aborted) return;
       cache.setQueryData(queryKey, updated);
       onSave?.(updated);
     }} />;

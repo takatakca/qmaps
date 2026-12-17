@@ -32,6 +32,7 @@ afterEach(() => {
   host.remove();
   notifyManager.setNotifyFunction(callback => callback());
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent === label);
@@ -40,13 +41,95 @@ async function click(label: string) {
   await act(async () => button(label)!.click());
 }
 
-async function open() {
+async function open(pagingAvailable = false) {
   await act(async () => root.render(
-    <QueryClientProvider client={cache}><PhotoModeration userId={owner} /></QueryClientProvider>,
+    <QueryClientProvider client={cache}><PhotoModeration userId={owner} pagingAvailable={pagingAvailable} /></QueryClientProvider>,
   ));
 }
 
 describe("native console photo decision receipts", () => {
+  it("times out a stalled next page and retries the same cursor", async () => {
+    vi.useFakeTimers();
+    const firstPage = `${resource}/page${account}`;
+    const secondPage = firstPage + "&after=next_page";
+    const nextPhoto = { ...photo, name: "Commerce suivant" };
+    let stalled: RequestInit | undefined;
+    const request = vi.fn((url: string, options: RequestInit) => {
+      if (url === firstPage && options.method === "GET") return Promise.resolve(Response.json({ items: [photo], nextCursor: "next_page" }));
+      if (url === secondPage && options.method === "GET") {
+        if (stalled) return Promise.resolve(Response.json({ items: [nextPhoto], nextCursor: null }));
+        stalled = options;
+        return new Promise<Response>(() => {});
+      }
+      throw new Error("Unexpected fixture route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open(true);
+    await click("Page suivante");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(button(retry)).toBeEnabled();
+    expect(stalled?.signal?.aborted).toBe(true);
+    await click(retry);
+    await vi.waitFor(() => expect(host).toHaveTextContent(nextPhoto.name));
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [firstPage, "GET"], [secondPage, "GET"], [secondPage, "GET"],
+    ]);
+  });
+
+  it("rereads after a stalled decision and ignores a late successful response", async () => {
+    vi.useFakeTimers();
+    const action = decide("remove");
+    let respond: ((response: Response) => void) | undefined;
+    let stalled: RequestInit | undefined;
+    const request = vi.fn((url: string, options: RequestInit) => {
+      if (url === queue && options.method === "GET") return Promise.resolve(stalled ? empty() : initial());
+      if (url === action && options.method === "POST") {
+        stalled = options;
+        return new Promise<Response>(resolve => { respond = resolve; });
+      }
+      throw new Error("Unexpected fixture route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await click("Retirer la photo");
+    await click("Confirmer le retrait");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Aucun signalement en attente.");
+    expect(host).toHaveTextContent(unconfirmed);
+    expect(stalled?.signal?.aborted).toBe(true);
+    await act(async () => respond?.(new Response(null, { status: 204 })));
+    expect(host).not.toHaveTextContent("Photo retirée");
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [queue, "GET"], [action, "POST"], [queue, "GET"],
+    ]);
+  });
+
+  it("keeps an exact 204 and allows a GET-only retry when the refresh stalls", async () => {
+    vi.useFakeTimers();
+    const action = decide("dismiss");
+    let gets = 0;
+    const request = vi.fn((url: string, options: RequestInit) => {
+      if (url === queue && options.method === "GET") {
+        gets += 1;
+        if (gets === 2) return new Promise<Response>(() => {});
+        return Promise.resolve(gets === 1 ? initial() : empty());
+      }
+      if (url === action && options.method === "POST") return Promise.resolve(new Response(null, { status: 204 }));
+      throw new Error("Unexpected fixture route");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await click("Conserver la photo");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Signalement classé");
+    expect(button(retry)).toBeEnabled();
+    await click(retry);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucun signalement en attente."));
+    expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+      [queue, "GET"], [action, "POST"], [queue, "GET"], [queue, "GET"],
+    ]);
+  });
+
   it.each([404, 408, 409, 503, 200, 201])("relists without claiming a removal after HTTP %s", async status => {
     let posted = false;
     const action = decide("remove");

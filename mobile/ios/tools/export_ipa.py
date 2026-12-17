@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ios_artifacts import BUNDLE, CheckError, inspect_device_app, profile_preflight, project_version
+from ios_artifacts import BUNDLE, CheckError, check_archive_metadata, inspect_device_app, profile_preflight, project_version
 from ios_artifacts import require, run, sha256, validate_sha, verify_source, write_receipt
 
 MATERIAL = (
@@ -51,6 +51,13 @@ def verify_signed_app(app, version, profile_bytes, profile, certificate_sha256, 
         require(sha256(Path(str(prefix) + "0")) == certificate_sha256.lower(), "Signed app uses another certificate")
     entitlements = plistlib.loads(run("codesign", "-d", "--entitlements", ":-", app))
     require(entitlements.get("application-identifier") == profile["app_id"] and entitlements.get("com.apple.developer.team-identifier") == profile["team"] and entitlements.get("get-task-allow", False) is False, "Signed app entitlements differ from the distribution profile")
+
+
+def verify_signed_archive(archive, version, profile_bytes, profile, certificate_sha256, temp):
+    archive = Path(archive)
+    require(archive.is_dir() and archive.suffix == ".xcarchive" and not archive.is_symlink(), "Expected an xcarchive directory")
+    check_archive_metadata(plistlib.loads((archive / "Info.plist").read_bytes()), version)
+    verify_signed_app(archive / "Products/Applications/QMAPS.app", version, profile_bytes, profile, certificate_sha256, temp)
 
 
 def export(source_sha, output):
@@ -98,7 +105,7 @@ def export(source_sha, output):
                 "CODE_SIGN_STYLE=Manual", "CODE_SIGNING_ALLOWED=YES", "CODE_SIGNING_REQUIRED=YES",
                 "DEVELOPMENT_TEAM=" + material["QMAPS_IOS_TEAM_ID"], "CODE_SIGN_IDENTITY=" + profile["certificate_sha1"],
                 "PROVISIONING_PROFILE_SPECIFIER=" + profile["uuid"], "OTHER_CODE_SIGN_FLAGS=--keychain " + shlex.quote(str(keychain)), "archive")
-            verify_signed_app(archive / "Products/Applications/QMAPS.app", version, profile_bytes, profile, material["QMAPS_IOS_DISTRIBUTION_CERT_SHA256"], temp)
+            verify_signed_archive(archive, version, profile_bytes, profile, material["QMAPS_IOS_DISTRIBUTION_CERT_SHA256"], temp)
             options = {
                 "method": "app-store-connect", "destination": "export", "signingStyle": "manual",
                 "teamID": material["QMAPS_IOS_TEAM_ID"], "signingCertificate": profile["certificate_sha1"],

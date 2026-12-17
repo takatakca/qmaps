@@ -222,6 +222,59 @@ describe("pagination des transferts dans la console autonome", () => {
 });
 
 describe("reprise des décisions de transfert dans la console autonome", () => {
+
+  function typeDecisionNote(note: string) {
+    const field = item(row.placeName)!.querySelector("textarea")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, note);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  it.each([
+    ["caractère supplémentaire", "é".repeat(499) + "🚧"],
+    ["espaces aux extrémités", "  " + "é".repeat(500) + "  "],
+    ["500 caractères supplémentaires avec espaces", "  " + "🚧".repeat(500) + "  "],
+  ])("confirme la note de 500 caractères (%s) sans la modifier", async (_scenario, note) => {
+    const normalized = note.trim();
+    let dismissed = false;
+    const { reads, writes } = serve((url, options) => {
+      if (url === queue) return Response.json(dismissed ? [] : [row]);
+      if (url === reject && options.method === "POST") {
+        expect(JSON.parse(String(options.body))).toEqual({ confirmed: true, note: normalized, expected: parties });
+        dismissed = true;
+        return Response.json({ ...pending, status: "rejected", decidedAt: "2026-12-10T15:00:00Z",
+          decidedByViewer: true, note: normalized });
+      }
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount();
+    await click(examine);
+    await click("Refuser le transfert");
+    await act(async () => typeDecisionNote(note));
+    await act(async () => item(row.placeName)!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(button("Confirmer le refus du transfert")).toBeEnabled();
+    expect(item(row.placeName)!.querySelector("textarea")).not.toHaveAttribute("maxlength");
+    await click("Confirmer le refus du transfert");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Refus du transfert confirmé."));
+    expect(reads()).toEqual([queue, queue]);
+    expect(writes()).toEqual([reject]);
+  });
+
+  it.each(["é".repeat(501), "Une ligne\nUne deuxième ligne"])("bloque une note trop longue ou multilignes sans envoyer de décision", async note => {
+    const { reads, writes } = serve(url => {
+      if (url === queue) return Response.json([row]);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount();
+    await click(examine);
+    await click("Refuser le transfert");
+    await act(async () => typeDecisionNote(note));
+    await act(async () => item(row.placeName)!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(button("Confirmer le refus du transfert")).toBeDisabled();
+    expect(host).toHaveTextContent("La note doit être sur une seule ligne et compter au plus 500 caractères.");
+    expect(reads()).toEqual([queue]);
+    expect(writes()).toEqual([]);
+  });
+
   it("refreshes a definitive 409 and permits an explicit rejection without repeating the approval", async () => {
     let available = true;
     let rejected = false;

@@ -190,7 +190,7 @@ export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; plac
     queryFn: async ({ signal }) => {
       try {
         const route = forAccount(`places/${encodeURIComponent(placeId)}/claim`, userId);
-        const result = await ownedApi<Partial<Status> | null>(route, "GET", undefined, signal);
+        const result = await ownedApiWithDeadline<Partial<Status> | null>(route, signal);
         return result?.status === "pending" || result?.status === "approved" || result?.status === "rejected";
       } catch (error) {
         if (missingRoute(error)) return false;
@@ -200,6 +200,8 @@ export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; plac
     retry: false,
     gcTime: 0,
   });
+  if (query.isError && ambiguousResponse(query.error)) return <Button type="button" variant="outline"
+    disabled={query.isFetching} onClick={() => void query.refetch()}>Réessayer le suivi de ma demande</Button>;
   if (!query.isSuccess || query.fetchStatus !== "idle" || !query.data) return null;
   return <Button asChild variant="outline"><Link to={ownedListingClaimUrl(placeId)}>Suivre ma demande de gestion</Link></Button>;
 }
@@ -497,9 +499,13 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         if (activeClaimScope.current === draftKey) await query.refetch();
         return;
       } else if (exact && result.status === "approved") {
-        await query.refetch();
-      } else throw new Error("La demande n’a pas pu être confirmée.");
-      patch({ submission: null, draft: emptyClaimContact, error: "" });
+        // This proves delivery of the exact attempt. Only the current status
+        // read can establish whether this account still manages the listing.
+        patch({ submission: null, draft: emptyClaimContact, error: "", deliveryConfirmed: true });
+        if (activeClaimScope.current === draftKey) await query.refetch({ throwOnError: false });
+        return;
+      }
+      throw new Error("La demande n’a pas pu être confirmée.");
     } catch (failure) {
       const ambiguous = ambiguousResponse(failure);
       const refusal = failure instanceof QmapsRequestError ? failure : null;
@@ -590,6 +596,11 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         </div> : !showForm && <p>{status === "rejected"
           ? "Cette fiche n’accepte pas de nouvelle demande de gestion."
           : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>}
+        {!showForm && submissionNotice && <p role={outcome === "unconfirmed" ? "alert" : "status"}>
+          {submissionNotice} Votre saisie est conservée.
+        </p>}
+        {!showForm && outcome === "unconfirmed" && eligibility !== "unknown" && <Button type="button" variant="outline"
+          disabled={locked} onClick={() => void refreshStatus()}>Actualiser le statut</Button>}
         {showForm && <form className="space-y-3" aria-busy={locked} onSubmit={submit}>
           <p>Expliquez votre lien avec le commerce. L’accès n’est accordé qu’après vérification par QMAPS.</p>
           {/* HTML maxlength counts UTF-16 units. The submit check enforces the API's character limits. */}
