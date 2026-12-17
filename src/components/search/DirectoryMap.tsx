@@ -21,7 +21,7 @@ export default function DirectoryMap({ places }: { places: readonly MapPlace[] }
   const selection = useId();
   const [chosen, choose] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
-  const { locations, mapped, unmapped } = useMemo(() => directoryMapLocations(places), [places]);
+  const { locations, mapped, unmapped, excludedExamples } = useMemo(() => directoryMapLocations(places), [places]);
   const frame = useMemo(() => locations.length ? fitDirectoryMap(locations) : null, [locations]);
   const selected = locations.find(location => location.id === chosen) ?? locations[0];
   const project = useMemo(() => frame && directoryMapProjection(frame, zoom, zoom > 1 ? selected : undefined), [frame, selected, zoom]);
@@ -33,10 +33,16 @@ export default function DirectoryMap({ places }: { places: readonly MapPlace[] }
 
   return <section aria-labelledby={heading} className="space-y-3 rounded-2xl border bg-card p-3 sm:p-4">
     <h2 id={heading} className="font-heading text-lg font-semibold">Carte des résultats chargés</h2>
-    {!project || !paths || !selected ? <p className="text-sm text-muted-foreground">Aucune fiche à afficher sur la carte. Les résultats sont toujours accessibles dans Liste.</p> : <>
+    {!project || !paths || !selected ? <div className="space-y-1 text-sm text-muted-foreground">
+      <p role="status">Aucune fiche réelle avec des coordonnées valides à afficher sur la carte.</p>
+      {unmapped > 0 && <p>{unmapped} {unmapped === 1 ? "fiche sans coordonnées valides reste accessible" : "fiches sans coordonnées valides restent accessibles"} dans Liste.</p>}
+      {excludedExamples > 0 && <p>{excludedExamples} {excludedExamples === 1 ? "fiche de démonstration est" : "fiches de démonstration sont"} volontairement exclue{excludedExamples === 1 ? "" : "s"} de la carte.</p>}
+      <p>Consultez les mêmes résultats dans Liste.</p>
+    </div> : <>
       <p className="text-sm text-muted-foreground">
         {mapped} {mapped === 1 ? "fiche géolocalisée" : "fiches géolocalisées"} à {locations.length} {locations.length === 1 ? "emplacement" : "emplacements"}.
         {unmapped > 0 && <> {unmapped} {unmapped === 1 ? "fiche sans coordonnées reste accessible" : "fiches sans coordonnées restent accessibles"} dans Liste.</>}
+        {excludedExamples > 0 && <> {excludedExamples} {excludedExamples === 1 ? "fiche de démonstration exclue" : "fiches de démonstration exclues"} de la carte.</>}
       </p>
       <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-2">

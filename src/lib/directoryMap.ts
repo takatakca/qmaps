@@ -8,8 +8,12 @@ export function directoryMapLocations(places: readonly MapPlace[]) {
   const locations = new Map<string, MapLocation>();
   let unmapped = 0;
   let mapped = 0;
+  let excludedExamples = 0;
   for (const place of places) {
-    if (exampleListingTitle(place)) continue;
+    if (exampleListingTitle(place)) {
+      excludedExamples += 1;
+      continue;
+    }
     const { latitude, longitude } = place;
     if (typeof latitude !== "number" || !Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
         typeof longitude !== "number" || !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
@@ -22,7 +26,7 @@ export function directoryMapLocations(places: readonly MapPlace[]) {
     else locations.set(id, { id, latitude, longitude, places: [place] });
     mapped += 1;
   }
-  return { locations: [...locations.values()], mapped, unmapped };
+  return { locations: [...locations.values()], mapped, unmapped, excludedExamples };
 }
 
 export const mapWidth = 720;
