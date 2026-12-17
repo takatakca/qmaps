@@ -57,7 +57,7 @@ async function mount(path = "/search") {
       <Route path="/city/:citySlug/:categorySlug" element={<CategoryPage />} />
     </Routes></>;
   }
-  await act(async () => root.render(<MemoryRouter initialEntries={[path]}><Page /></MemoryRouter>));
+  await act(async () => root.render(<MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }} initialEntries={[path]}><Page /></MemoryRouter>));
   return navigate;
 }
 
@@ -351,7 +351,7 @@ describe("directory search requests", () => {
   });
 
   it("routes /map to the filter-preserving view and offers the list when none can be mapped", async () => {
-    await act(async () => root.render(<MemoryRouter initialEntries={["/map?city=Laval&category=restaurants"]}>
+    await act(async () => root.render(<MemoryRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }} initialEntries={["/map?city=Laval&category=restaurants"]}>
       <Routes><Route path="/map" element={<SearchMapRoute />} /><Route path="/search" element={<Search />} /></Routes>
     </MemoryRouter>));
     expect(requests).toHaveLength(1);
