@@ -101,3 +101,7 @@ Modèles d'email recommandés :
   anonymisées conformément à notre politique. »
 - **Refusée** : « Nous ne pouvons pas traiter votre demande pour la raison
   suivante : … »
+
+## 10. Garde de certification (11 décembre 2026)
+
+Classic : la console modifie le statut et écrit séparément un événement d’audit ; elle ne démontre pas la suppression Auth. Le script `account_deletion.py` cité ci-dessus n’a pas été retrouvé dans la recherche du dépôt : ne pas exécuter une commande supposée ni marquer completed sans preuve de traitement. PostgreSQL indépendant : `qmaps_finish_closure` (003, remplacée par 017) bloque les références UUID non autorisées, protège les administrateurs et conserve le dossier et les événements. Les messages liés nécessitent une décision de conservation/anonymisation vérifiée ; aucun automatisme de suppression intégrale ou d’anonymisation n’est attesté. Conserver les engagements publics existants et escalader les écarts au responsable de la politique avant publication. Aucun compte réel utilisé pour cet audit.
