@@ -151,7 +151,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
-          EXPECTED_WEB_SHA: ${{ github.event_name == 'workflow_dispatch' && (inputs.web_sha || github.sha) || 'e5a6de61b902f118fb7b9e4d872bde749661d7c5' }}
+          EXPECTED_WEB_SHA: ${{ github.event_name == 'workflow_dispatch' && (inputs.web_sha || github.sha) || github.event.pull_request.base.sha || 'e5a6de61b902f118fb7b9e4d872bde749661d7c5' }}
         run: node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA"
 
       - name: Enforce API and Web diagnostic outcomes

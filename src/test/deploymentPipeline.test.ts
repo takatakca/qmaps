@@ -42,9 +42,10 @@ describe("QMAPS collections read-only diagnostic", () => {
     "utf8",
   );
 
-  it("checks the Web SHA selected for a manual run", () => {
+  it("checks the selected Web SHA for manual runs and the base SHA for pull requests", () => {
     expect(workflow).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}web_sha:/m);
     expect(workflow).toContain("github.event_name == 'workflow_dispatch' && (inputs.web_sha || github.sha)");
+    expect(workflow).toContain("|| github.event.pull_request.base.sha ||");
     expect(workflow).toContain('node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA"');
   });
 
