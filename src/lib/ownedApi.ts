@@ -77,14 +77,14 @@ export async function ownedApi<T>(
 }
 
 export async function withOwnedRequestDeadline<T>(
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
   perform: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  if (signal.aborted) throw signal.reason;
+  if (signal?.aborted) throw signal.reason;
   // Expiry cancels the bounded work without canceling its caller's operation.
   const request = new AbortController();
-  const cancel = () => request.abort(signal.reason);
-  signal.addEventListener("abort", cancel, { once: true });
+  const cancel = () => request.abort(signal?.reason);
+  signal?.addEventListener("abort", cancel, { once: true });
   const interrupted = new Promise<never>((_, reject) => {
     request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
   });
@@ -93,7 +93,7 @@ export async function withOwnedRequestDeadline<T>(
     return await Promise.race([perform(request.signal), interrupted]);
   } finally {
     clearTimeout(timeout);
-    signal.removeEventListener("abort", cancel);
+    signal?.removeEventListener("abort", cancel);
   }
 }
 
