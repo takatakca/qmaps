@@ -36,6 +36,28 @@ describe("QMAPS deployment pipeline contract", () => {
   });
 });
 
+describe("QMAPS collections read-only diagnostic", () => {
+  const workflow = readFileSync(
+    resolve(process.cwd(), ".github/workflows/qmaps-collections-live-readonly.yml"),
+    "utf8",
+  );
+
+  it("checks the Web SHA selected for a manual run", () => {
+    expect(workflow).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}web_sha:/m);
+    expect(workflow).toContain("github.event_name == 'workflow_dispatch' && (inputs.web_sha || github.sha)");
+    expect(workflow).toContain('node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA"');
+  });
+
+  it("requires a private JSON 401 from the directory preferences on both Web domains", () => {
+    const publicTargets = [...workflow.matchAll(/\{ name: "([^"]+)",.*checkDirectoryPreferences: true \}/g)];
+    expect(publicTargets.map(target => target[1])).toEqual(["qmaps.ca proxy", "www.qmaps.ca proxy"]);
+    expect(workflow).toContain('target.base + "/me/directory-preferences", 401');
+    expect(workflow).toContain("refusesGuest(data) && preventsCaching(headers)");
+    expect(workflow).toContain('method: "GET"');
+    expect(workflow).toContain('credentials: "omit"');
+  });
+});
+
 describe("QMAPS read-only production verification", () => {
   const publicWorkflow = readFileSync(
     resolve(process.cwd(), ".github/workflows/qmaps-production-readonly.yml"),

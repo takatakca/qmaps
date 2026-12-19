@@ -1,3 +1,5 @@
+2026-12-19 | Codex | codex/qmaps-live-diagnostic-exact-web | deux défauts reproduits, 86 tests ciblés et cinq réponses simulées vérifiés | contrôler le SHA Web demandé et le 401 JSON des préférences sur les deux domaines | confirmer la CI et le diagnostic en production
+
 2026-12-15 | Codex | codex/qmaps-recommendation-dismiss-deadline | deux blocages reproduits, 70 tests ciblés et recette Chromium-PostgreSQL verts | confirmer un retrait #35 après une réponse suspendue sans réécrire | confirmer la CI et le module Web servi
 
 2026-12-17 | Codex | PR #479 | Pause Stripe et contrôles de récupération de main réunis | Vérifier CI et statut LIVE avant fusion.
