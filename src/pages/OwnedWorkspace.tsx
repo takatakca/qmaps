@@ -48,6 +48,7 @@ import { recordDirectoryVisit } from "@/lib/directoryVisit";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
+import { postBodyLimit, postTextLength, postTitleLimit, validNewPostText } from "@/lib/ownedPostText";
 import {
   isMerchantReviewsPath, ownedAccountUrl, ownedClaimHistoryUrl, ownedConversationsUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, ownedPublisherBlocksUrl, ownedReviewHistoryUrl, wantsOwnedReviewHistory, wantsOwnedClaim, wantsOwnedFavoritesTab,
   wantsOwnedClaimHistory, wantsOwnedConversations, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedPublisherBlocks, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
@@ -241,8 +242,8 @@ function readPostDraft(key: string): { text: PostDraft; stored: string } | null 
     const stored = sessionStorage.getItem(key);
     if (!stored) return null;
     const text = JSON.parse(stored);
-    if (typeof text?.title === "string" && text.title.length <= 100 &&
-        typeof text.body === "string" && text.body.length <= 2000) return { text, stored };
+    if (typeof text?.title === "string" && postTextLength(text.title) <= postTitleLimit &&
+        typeof text.body === "string" && postTextLength(text.body) <= postBodyLimit) return { text, stored };
   } catch { /* An unavailable or invalid local draft is not a publication. */ }
   return null;
 }
@@ -252,8 +253,8 @@ function readPostAttempt(draftKey: string): PostAttempt | null {
     const stored = sessionStorage.getItem(postAttemptKey(draftKey));
     if (!stored || stored.length > 25000) return null;
     const value = JSON.parse(stored);
-    if (nativePlaceId(value?.requestId) && typeof value.title === "string" && value.title.length <= 100 &&
-        typeof value.body === "string" && value.body.length <= 2000 &&
+    if (nativePlaceId(value?.requestId) && typeof value.title === "string" && postTextLength(value.title) <= postTitleLimit &&
+        typeof value.body === "string" && postTextLength(value.body) <= postBodyLimit &&
         (value.savedDraft === null || typeof value.savedDraft === "string") &&
         (value.sessionRequired === undefined || value.sessionRequired === true)) return value;
   } catch { /* An inaccessible local receipt does not confirm a publication. */ }
@@ -539,11 +540,15 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
 
   async function publishPost(key: string, place: string, form: HTMLFormElement) {
     if (busy || postSubmission.current || holdPublication) return;
-    const data = new FormData(form);
-    const title = String(data.get("title") ?? "").trim();
-    const body = String(data.get("body") ?? "").trim();
+    const title = form.querySelector<HTMLInputElement>('input[name="title"]')?.value.trim() ?? "";
+    const body = form.querySelector<HTMLTextAreaElement>('textarea[name="body"]')?.value.trim() ?? "";
     if (!title || !body) {
       setPostFeedback(key, { text: "Indiquez un titre et un texte avant de publier.", failed: true });
+      return;
+    }
+    if (!validNewPostText(title, postTitleLimit) || !validNewPostText(body, postBodyLimit)) {
+      setPostFeedback(key, { failed: true,
+        text: "Vérifiez les caractères saisis. Le titre est limité à 100 caractères et le texte à 2 000." });
       return;
     }
     const continuing = postAttempt?.title === title && postAttempt.body === body ? postAttempt : null;
@@ -800,14 +805,13 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               {!requiresPostSession && <>
                 <p className="text-sm text-muted-foreground">Un brouillon reste dans cet onglet. Il n’est ni publié ni synchronisé.</p>
                 <Label htmlFor="post-title">Titre</Label>
-                <Input id="post-title" name="title" maxLength={100} required disabled={busy} defaultValue={editorDraft?.title} />
+                <Input id="post-title" name="title" required disabled={busy} defaultValue={editorDraft?.title} />
                 <Label htmlFor="post-body">Texte</Label>
                 <textarea
                   id="post-body"
                   name="body"
                   className="w-full rounded-md border p-2"
                   rows={3}
-                  maxLength={2000}
                   disabled={busy}
                   required
                   defaultValue={editorDraft?.body}
@@ -819,7 +823,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                     const data = new FormData(event.currentTarget.form);
                     const title = String(data.get("title") ?? "");
                     const body = String(data.get("body") ?? "");
-                    if ((!title.trim() && !body.trim()) || title.length > 100 || body.length > 2000) {
+                    if ((!title.trim() && !body.trim()) || postTextLength(title) > postTitleLimit || postTextLength(body) > postBodyLimit) {
                       setNote("Ajoutez un titre ou du texte de longueur valide avant d’enregistrer le brouillon.");
                       return;
                     }
