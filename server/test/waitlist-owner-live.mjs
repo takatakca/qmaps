@@ -101,7 +101,10 @@ const sendGuest = (member, name, party_size, target = listing) => payload(`${pla
 });
 await request(`${place(listing)}/waitlist${accountQuery(other)}`, { method: "POST", member: guest, browser: true,
   body: { name: "Changement de session", party_size: 2 }, status: 409 });
-const waiting = await sendGuest(guest, "Client de recette A", 2);
+const guestName = "𠮷".repeat(80);
+await request(`${place(listing)}/waitlist${accountQuery(guest)}`, { method: "POST", member: guest, browser: true,
+  body: { name: guestName + "𠮷", party_size: 2 }, status: 400 });
+const waiting = await sendGuest(guest, ` ${guestName} `, 2);
 const rival = await sendGuest(other, "Client de recette B", 4);
 assert.deepEqual(Object.keys(waiting).sort(), ["id", "status"]);
 assert.equal(waiting.status, "pending");
@@ -184,10 +187,11 @@ assert.equal(queue.requests.length, 2);
 const waitingEntry = queue.requests.find(({ id }) => id === waiting.id);
 assert.deepEqual(Object.keys(waitingEntry).sort(), ["created_at", "guest_name", "id", "party_size", "status"]);
 assert.deepEqual(waitingEntry, {
-  id: waiting.id, guest_name: "Client de recette A", party_size: 2, status: "pending", created_at: waitingEntry.created_at,
+  id: waiting.id, guest_name: guestName, party_size: 2, status: "pending", created_at: waitingEntry.created_at,
 });
 assert.ok(Number.isFinite(Date.parse(waitingEntry.created_at)));
 assert.equal(queue.requests.some(({ id }) => id === rival.id), true);
+console.log("QMAPS waitlist names: 80 Unicode code points are stored and read exactly; 81 are refused.");
 
 assert.deepEqual((await transition(listing, waiting.id, owner, "pending", "accepted", { browser: true })).data,
   { id: waiting.id, status: "accepted" });

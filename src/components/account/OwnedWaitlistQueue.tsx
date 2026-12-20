@@ -24,11 +24,18 @@ const requestTime = new Intl.DateTimeFormat("fr-CA", {
   dateStyle: "medium", timeStyle: "short", timeZone: "America/Toronto",
 });
 
+function validGuestName(value: unknown) {
+  if (typeof value !== "string") return false;
+  // The stored constraint counts code points after trimming ordinary spaces.
+  const name = value.replace(/^ +| +$/g, "");
+  return name.trim().length > 0 && Array.from(name).length <= 80;
+}
+
 function confirmedPage(value: QueuePage): QueuePage {
   if (!value || (value.nextCursor !== null && (typeof value.nextCursor !== "string" || !cursorFormat.test(value.nextCursor)))
     || !Array.isArray(value.requests) || value.requests.length > 20
     || value.requests.some(row => !row || typeof row.id !== "string" || !idFormat.test(row.id)
-      || typeof row.guest_name !== "string" || !row.guest_name.trim() || row.guest_name.length > 80
+      || !validGuestName(row.guest_name)
       || !Number.isInteger(row.party_size) || row.party_size < 1 || row.party_size > 30
       || (row.status !== "pending" && row.status !== "accepted")
       || typeof row.created_at !== "string" || !Number.isFinite(Date.parse(row.created_at)))) {
@@ -46,6 +53,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
   const [working, setWorking] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<QueueRequest[]>([]);
+  const [verifiedStatuses, setVerifiedStatuses] = useState(() => new Map<string, NextStatus>());
   const changing = useRef(false);
   const path = "places/" + encodeURIComponent(place) + "/waitlist/queue";
   const account = new URLSearchParams({ account: viewer });
@@ -68,10 +76,21 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
   const previous = history.length > 1;
   const next = query.isSuccess && query.data.nextCursor !== null && !history.includes(query.data.nextCursor)
     ? query.data.nextCursor : null;
+  // A page can still show the earlier status after an exact receipt. Apply the
+  // verified status only to rows already on the page and leave its cursor alone.
+  const requests = query.data?.requests.flatMap(row => {
+    const verified = verifiedStatuses.get(row.id);
+    if (verified === undefined) return [row];
+    return verified === "accepted" ? [{ ...row, status: verified }] : [];
+  }) ?? [];
+
+  function rememberVerified(id: string, status: RequestStatus) {
+    if (status !== "pending") setVerifiedStatuses(current => new Map(current).set(id, status));
+  }
 
   async function transition(row: QueueRequest, to: NextStatus) {
     if (changing.current || blocked || !open || !query.isSuccess || unconfirmed.some(item => item.id === row.id) ||
-      !query.data?.requests.some(
+      !requests.some(
       current => current.id === row.id && current.status === row.status,
     ) || !actions[row.status].some(action => action.to === to)) return;
 
@@ -83,6 +102,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
         path + "/" + encodeURIComponent(row.id) + "?" + account, "PATCH", { from: row.status, to },
       );
       if (receipt?.id !== row.id || receipt.status !== to) throw new Error("Unconfirmed transition");
+      rememberVerified(row.id, to);
       setFeedback({ text: "La demande a été mise à jour." });
     } catch (error) {
       if (!(error instanceof QmapsRequestError) || error.status === 408 || error.status === 409 || error.status >= 500)
@@ -110,19 +130,7 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
       if (state?.id !== id || !isStatus(state.status))
         throw new Error("Unconfirmed waitlist status");
       const verified = state.status;
-      if (verified !== "pending" && cache.getQueryData<QueuePage>(queryKey)?.requests.some(
-        row => row.id === id && row.status !== verified,
-      )) {
-        // Do not re-enable actions for the older row shown by the page read.
-        // The exact read can update an existing row, never add one or move the cursor.
-        await cache.cancelQueries({ queryKey, exact: true });
-        cache.setQueryData<QueuePage>(queryKey, page => {
-          if (!page?.requests.some(row => row.id === id)) return page;
-          return { ...page, requests: verified === "accepted"
-            ? page.requests.map(row => row.id === id ? { ...row, status: verified } : row)
-            : page.requests.filter(row => row.id !== id) };
-        });
-      }
+      rememberVerified(id, verified);
       // This read verifies the current state, not who made the decision.
       setFeedback({ text: "La demande est actuellement " + statusText[verified] + "." });
       setUnconfirmed(items => items.filter(item => item.id !== id));
@@ -170,9 +178,9 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
               Recharger les demandes
             </Button>
           </div> : <>
-            {query.data.requests.length === 0 ? <p>Aucune demande en cours sur cette page.</p>
+            {requests.length === 0 ? <p>Aucune demande en cours sur cette page.</p>
               : <ul className="space-y-2">
-                {query.data.requests.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
+                {requests.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
                   <h4 className="font-medium">{row.guest_name}</h4>
                   <p>{row.party_size} {row.party_size === 1 ? "personne" : "personnes"} · {row.status === "pending" ? "En attente" : "Acceptée"}</p>
                   <p className="text-sm text-muted-foreground">Demande du <time dateTime={row.created_at}>{requestTime.format(new Date(row.created_at))}</time></p>
