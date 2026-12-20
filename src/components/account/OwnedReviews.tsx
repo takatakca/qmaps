@@ -130,9 +130,10 @@ function ScopedReviews({
   const authored = useQuery({
     queryKey: ["qmaps-private-authored-review", exactAuthor ? viewer : null, exactAuthor ? place : null],
     queryFn: async ({ signal }) => readAuthoredReview(
-      await ownedApi<unknown>(`${path}/mine?${account}`, "GET", undefined, signal), place, viewer,
+      await ownedApiWithDeadline<unknown>(`${path}/mine?${account}`, signal), place, viewer,
     ),
     enabled: exactAuthor,
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
