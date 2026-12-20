@@ -36,6 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   cache.clear();
   host.remove();
   notifyManager.setNotifyFunction(callback => callback());
@@ -73,6 +74,26 @@ async function open(verify: () => Response | Promise<Response>, submit: () => Re
 }
 
 describe("relecture de la déconnexion QMAPS", () => {
+  it("borne la déconnexion et sa relecture sans renvoyer le POST ni afficher les anciennes données", async () => {
+    const request = deferred();
+    const verify = vi.fn(async () => guest()).mockImplementationOnce(() => deferred().response);
+    const { actions, fetch } = await open(verify, () => request.response);
+    vi.useFakeTimers();
+    await act(async () => out().click());
+    expect(host).not.toHaveTextContent(sourceName);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(actions()).toEqual([["GET", me], ["POST", logout], ["GET", me]]);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Impossible de vérifier la session.");
+    expect(host).not.toHaveTextContent(sourceName);
+    expect(fetch.mock.calls.filter(([url]) => [me, logout].includes(url)).slice(1).map(([, init]) => init.signal?.aborted))
+      .toEqual([true, true]);
+    await act(async () => button("Réessayer")!.click());
+    expect(host).toHaveTextContent("Connexion par identifiant");
+    expect(cache.getQueryData(oldFavorites)).toBeUndefined();
+    expect(actions()).toEqual([["GET", me], ["POST", logout], ["GET", me], ["GET", me]]);
+  });
+
   it("vérifie une réponse perdue une seule fois et retire les caches privés après le 401", async () => {
     const pending = deferred();
     const { actions } = await open(guest, () => pending.response);
@@ -86,6 +107,15 @@ describe("relecture de la déconnexion QMAPS", () => {
     expect(cache.getQueryData(oldFavorites)).toBeUndefined();
     expect(cache.getQueryData(oldRecommendations)).toBeUndefined();
     expect(cache.getQueryData(oldOwnedCatalogue)).toBeUndefined();
+    expect(actions()).toEqual([["GET", me], ["POST", logout], ["GET", me]]);
+  });
+
+  it("revient à la connexion si le cookie retenu désigne une session révoquée", async () => {
+    const { actions } = await open(() => Response.json({ error: "Session expirée" }, { status: 401 }));
+    await act(async () => out().click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Connexion par identifiant"));
+    expect(host).not.toHaveTextContent(sourceName);
+    expect(cache.getQueryData(oldFavorites)).toBeUndefined();
     expect(actions()).toEqual([["GET", me], ["POST", logout], ["GET", me]]);
   });
 

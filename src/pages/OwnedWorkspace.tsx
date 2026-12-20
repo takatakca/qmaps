@@ -57,6 +57,7 @@ import {
   ownedApi,
   ownedApiWithDeadline,
   QmapsRequestError,
+  withOwnedRequestDeadline,
   type QmapsUser,
   type QmapsPlace,
 } from "@/lib/ownedApi";
@@ -363,9 +364,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   }
   const list = useQuery<QmapsPlace[]>(tab === "merchant" ? merchantPlaceQuery(user.id) : {
     queryKey: ["qmaps-owned-places", user.id, tab, search] as const,
-    queryFn: () => ownedApi<QmapsPlace[]>(
+    queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace[]>(
       tab === "saved" ? "me/bookmarks?" + new URLSearchParams({ account: user.id }) : "places?" + new URLSearchParams(search),
+      signal,
     ),
+    networkMode: "always",
     retry: false,
   });
   const merchantSessionRefusal = tab === "merchant" && merchantCatalogueSessionRefused(list.error) ? list.error : null;
@@ -948,9 +951,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               })}
             </div>
           )}
-          {tab === "saved" && list.isError && (
+          {tab !== "merchant" && list.isError && (
             <Button type="button" variant="outline" disabled={list.isFetching} onClick={() => void list.refetch()}>
-              Recharger les favoris
+              {tab === "saved" ? "Recharger les favoris" : "Recharger les fiches"}
             </Button>
           )}
           {tab === "merchant" && list.isError && (
@@ -1112,7 +1115,9 @@ function verifiedBrowserAccount(current: QmapsUser): QmapsUser {
 }
 
 async function readBrowserAccount(signal?: AbortSignal): Promise<QmapsUser> {
-  return verifiedBrowserAccount(await ownedApi<QmapsUser>("me", "GET", undefined, signal));
+  return verifiedBrowserAccount(await withOwnedRequestDeadline(signal,
+    bounded => ownedApi<QmapsUser>("me", "GET", undefined, bounded),
+  ));
 }
 
 export default function OwnedWorkspace() {
@@ -1175,7 +1180,7 @@ export default function OwnedWorkspace() {
     setReady(false);
     setError("");
     try {
-      const current = verifiedBrowserAccount(await ownedApiWithDeadline<QmapsUser>("me", request.signal));
+      const current = await readBrowserAccount(request.signal);
       if (!request.signal.aborted) setBrowserAccount(current);
     } catch (e) {
       if (request.signal.aborted) return;
@@ -1198,7 +1203,7 @@ export default function OwnedWorkspace() {
     // Unlike refreshing the workspace, this read leaves sibling console
     // panels mounted so the same administrator keeps their local receipts.
     try {
-      const current = verifiedBrowserAccount(await ownedApiWithDeadline<QmapsUser>("me", signal));
+      const current = await readBrowserAccount(signal);
       if (signal.aborted || logoutInFlight.current) return false;
       setBrowserAccount(current);
       return current.id === expectedAccount && current.roles.includes("admin");
@@ -1218,8 +1223,9 @@ export default function OwnedWorkspace() {
     setError("");
     try {
       // A 204 has no body. An unrelated success response is not a receipt.
-      const receipt = await ownedApi<unknown>("accounts/logout", "POST");
-      if (receipt !== undefined) throw new Error("Déconnexion non confirmée.");
+      await withOwnedRequestDeadline(undefined,
+        signal => ownedApi("accounts/logout", "POST", undefined, signal, 204),
+      );
       clearBrowserAccount(signedInAccount);
     } catch {
       // The cookie may already be gone. Do not replay the POST or keep
@@ -1232,7 +1238,8 @@ export default function OwnedWorkspace() {
           setError("Déconnexion non confirmée. La session est encore active.");
         }
       } catch (e) {
-        if (!(e instanceof QmapsRequestError && e.status === 401 && e.message === "Connexion requise")) {
+        if (!(e instanceof QmapsRequestError && e.status === 401 &&
+            ["Connexion requise", "Session invalide", "Session expirée"].includes(e.message))) {
           setError("Déconnexion non confirmée. Impossible de vérifier la session.");
         }
       }
