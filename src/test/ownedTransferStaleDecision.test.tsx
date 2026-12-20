@@ -145,6 +145,40 @@ describe("pagination des transferts dans la console autonome", () => {
     expect(writes()).toEqual([]);
   });
 
+  it("recovers the same page after a stalled transfer request", async () => {
+    let finishLate: ((response: Response) => void) | undefined;
+    const readPage = vi.fn(async () => Response.json({ items: [next], nextCursor: null })).mockImplementationOnce(() =>
+      new Promise<Response>(resolve => { finishLate = resolve; }));
+    const { reads, writes } = serve(url => {
+      if (url === firstPage) return Response.json({ items: [row], nextCursor: cursor });
+      if (url === secondPage) return readPage();
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount(admin, true);
+    await vi.waitFor(() => expect(button(following)).toBeEnabled());
+    vi.useFakeTimers();
+    try {
+      await act(async () => button(following)!.click());
+      expect(host).toHaveTextContent("Chargement des transferts…");
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(button("Réessayer de charger les transferts")).toBeEnabled();
+      expect(reads()).toEqual([firstPage, secondPage]);
+
+      await act(async () => button("Réessayer de charger les transferts")!.click());
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(item(next.placeName)).toBeInTheDocument();
+      await act(async () => {
+        finishLate?.(Response.json({ items: [], nextCursor: null }));
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(item(next.placeName)).toBeInTheDocument();
+      expect(reads()).toEqual([firstPage, secondPage, secondPage]);
+      expect(writes()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([undefined, false])("keeps the original queue when the paging capability is %s", async capability => {
     const { reads, writes } = serve((url, options) => {
       if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
@@ -333,6 +367,75 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     expect(reads()).toEqual([queue, exact, exact]);
     expect(writes()).toEqual([approve]);
     expect(host).not.toHaveTextContent(confirmed);
+  });
+
+  it("reads back the registered decision after a stalled transfer request", async () => {
+    let committed = false;
+    let finishLate: ((response: Response) => void) | undefined;
+    const { request, writes } = serve((url, options) => {
+      if (url === queue) return Response.json(committed ? [next] : [row, next]);
+      if (url === approve && options.method === "POST") {
+        committed = true;
+        return new Promise<Response>(resolve => { finishLate = resolve; });
+      }
+      if (url === exact && committed) return Response.json(approved);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount();
+    await click(examine);
+    await click("Approuver le transfert");
+    vi.useFakeTimers();
+    try {
+      await confirmDecision("Confirmer le transfert");
+      expect(button(reread)).toBeDisabled();
+      expect(request.mock.calls.map(([url]) => url)).toEqual([queue, approve]);
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(host).toHaveTextContent(confirmed);
+      expect(item(next.placeName)).toBeInTheDocument();
+      await act(async () => finishLate?.(Response.json(approved)));
+      expect(host).toHaveTextContent(confirmed);
+      expect(request.mock.calls.map(([url]) => url)).toEqual([queue, approve, exact, queue]);
+      expect(writes()).toEqual([approve]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reenables the exact receipt after a stalled transfer request", async () => {
+    let committed = false;
+    let finishLate: ((response: Response) => void) | undefined;
+    const readReceipt = vi.fn(async () => Response.json(approved)).mockImplementationOnce(() =>
+      new Promise<Response>(resolve => { finishLate = resolve; }));
+    const { request, writes } = serve((url, options) => {
+      if (url === queue) return Response.json(committed ? [next] : [row, next]);
+      if (url === approve && options.method === "POST") {
+        committed = true;
+        return responseError(503, "Réponse de recette non confirmée");
+      }
+      if (url === exact && committed) return readReceipt();
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount();
+    await click(examine);
+    await click("Approuver le transfert");
+    vi.useFakeTimers();
+    try {
+      await confirmDecision("Confirmer le transfert");
+      expect(button(reread)).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(button(reread)).toBeEnabled();
+      expect(button(examine, item(next.placeName))).toBeDisabled();
+      expect(request.mock.calls.map(([url]) => url)).toEqual([queue, approve, exact]);
+
+      await act(async () => button(reread)!.click());
+      expect(host).toHaveTextContent(confirmed);
+      await act(async () => finishLate?.(Response.json({ ...approved, attributionConfirmed: false })));
+      expect(host).toHaveTextContent(confirmed);
+      expect(request.mock.calls.map(([url]) => url)).toEqual([queue, approve, exact, exact, queue]);
+      expect(writes()).toEqual([approve]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the pending receipt available when the public listing is opened", async () => {
