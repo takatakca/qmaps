@@ -8,6 +8,7 @@ const requestId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const isRequestId = (value: unknown): value is string =>
   typeof value === "string" && value.length === 36 && requestId.test(value);
 const refusedBeforeCommit = new Set([400, 401, 403, 404, 409]);
+const nameLimit = 80;
 
 const statusText = {
   pending: "en attente",
@@ -123,8 +124,8 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get("name") ?? "").trim();
     const people = Number(fields.get("people"));
-    if (!name || name.length > 80 || !Number.isInteger(people) || people < 1 || people > 30) {
-      setError("Indiquez un nom et un nombre entier de 1 à 30 personnes.");
+    if (!name || Array.from(name).length > nameLimit || !Number.isInteger(people) || people < 1 || people > 30) {
+      setError("Indiquez un nom de 80 caractères maximum et un nombre entier de 1 à 30 personnes.");
       return;
     }
     const write = new AbortController();
@@ -331,7 +332,7 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
       </Button>}
     </> : activeNotice && !needsVerification ? activeNotice : <form className="space-y-3" aria-busy={busy} onSubmit={event => void submit(event)}>
       <Label htmlFor={label + "-name"}>Nom pour l’accueil</Label>
-      <Input id={label + "-name"} name="name" required maxLength={80} disabled={busy} readOnly={needsVerification} />
+      <Input id={label + "-name"} name="name" required maxLength={2 * nameLimit} disabled={busy} readOnly={needsVerification} />
       <Label htmlFor={label + "-people"}>Personnes</Label>
       <Input id={label + "-people"} type="number" name="people" defaultValue={2} min={1} max={30} required disabled={busy} readOnly={needsVerification} />
       {error && <p role="alert">{error}</p>}

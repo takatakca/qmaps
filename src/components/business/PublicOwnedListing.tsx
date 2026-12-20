@@ -1,7 +1,6 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import BottomNav from "@/components/BottomNav";
 import Seo from "@/components/Seo";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedReviews from "@/components/account/OwnedReviews";
@@ -66,10 +65,11 @@ function publicBusinessHistory(year: unknown, story: unknown) {
   return foundingYear === null && text === null ? null : { foundingYear, text };
 }
 
-export default function PublicOwnedListing({ id: requestedId, legacyUnavailable = false, retryLegacy }: {
+export default function PublicOwnedListing({ id: requestedId, legacyUnavailable = false, retryLegacy, footer }: {
   id: string;
   legacyUnavailable?: boolean;
   retryLegacy?: () => Promise<void>;
+  footer?: ReactNode;
 }) {
   // The API accepts either spelling of a UUID and PostgreSQL returns lowercase.
   const id = requestedId.toLowerCase();
@@ -115,7 +115,7 @@ export default function PublicOwnedListing({ id: requestedId, legacyUnavailable 
         if (legacyUnavailable) void retryLegacy?.();
       }}>Réessayer</Button>}
       <DirectoryReturnLink className="block underline" state={state} />
-      <BottomNav />
+      {footer}
     </main>;
   }
   const place = result.place;
@@ -191,6 +191,6 @@ export default function PublicOwnedListing({ id: requestedId, legacyUnavailable 
     {!exampleTitle && <PublicPlacePosts key={id + ":" + result.credentials} id={id} credentials={result.credentials} />}
     <OwnedGallery place={id} viewer={preview} publicCredentials={result.credentials} readOnly />
     <OwnedReviews place={id} viewer={preview} publicCredentials={result.credentials} owner={false} readOnly />
-    <BottomNav />
+    {footer}
   </main>;
 }

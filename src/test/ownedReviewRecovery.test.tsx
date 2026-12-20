@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -66,6 +66,43 @@ const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit",
 const privateReview = { id: saved.id, user_id: viewer, rating: 5, body: "Avis de recette non public.", status: "hidden" };
 
 describe("private exact authored review", () => {
+  it("preserves an overlength draft and submits all 4,000 Unicode code points at the limit", async () => {
+    const limit = "🌳".repeat(4_000);
+    let stored: string | null = null;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === ownReviewFor(viewer) && options.method === "GET") return Response.json({
+        placeId: listing,
+        review: stored === null ? null : { ...privateReview, body: stored, status: "visible" },
+      });
+      if (url === reviewFor(viewer) && options.method === "GET") return Response.json([]);
+      if (url === reviewFor(viewer) && options.method === "PUT") {
+        stored = JSON.parse(String(options.body)).body;
+        return Response.json({ id: saved.id });
+      }
+      throw new Error("Unexpected authored review route");
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false, false, false, viewer, true);
+    await shown("Écrire un avis");
+    const form = host.querySelector("form")!;
+    const input = form.querySelector("textarea")!;
+    const save = button("Enregistrer mon avis");
+    expect(save).toBeEnabled();
+    form.querySelector("select")!.value = "5";
+    input.value = `${limit}a`;
+    await act(async () => submit(form));
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("L’avis doit contenir de 1 à 4 000 caractères.");
+    expect(input.value).toBe(`${limit}a`);
+    expect(input).not.toHaveAttribute("maxlength");
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(0);
+
+    input.value = limit;
+    await act(async () => submit(form));
+    await shown("Avis enregistré");
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1);
+    expect(stored).toBe(limit);
+  });
+
   it.each([
     ["hidden", "Cet avis est masqué et n’est pas affiché publiquement."],
     ["needs_review", "Cet avis est en cours d’examen et n’est pas affiché publiquement."],
@@ -85,6 +122,70 @@ describe("private exact authored review", () => {
     expect(host.querySelector("form")).toBeNull();
     expect(button("Retirer mon avis")).toBeUndefined();
     expect(request.mock.calls.every(([,o]) => o.method === "GET")).toBe(true);
+  });
+
+  it("restores a private review after a stalled read without offering a blank edit", async () => {
+    let stalledSignal: AbortSignal | null | undefined;
+    const own = vi.fn(async (_options: RequestInit) => Response.json({ placeId: listing, review: privateReview }))
+      .mockImplementationOnce(options => {
+        stalledSignal = options.signal;
+        return new Promise<Response>(() => {});
+      });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === ownReviewFor(viewer) && options.method === "GET") return own(options);
+      if (url === reviewFor(viewer) && options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected private review route");
+    });
+    vi.stubGlobal("fetch", request);
+    vi.useFakeTimers();
+    try {
+      await mount(false, false, false, viewer, true);
+      expect(host).toHaveTextContent("Vérification de votre avis…");
+      expect(own).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(host).toHaveTextContent("Impossible de vérifier votre avis.");
+      expect(stalledSignal?.aborted).toBe(true);
+      expect(host.querySelector("form")).toBeNull();
+      const retry = button("Réessayer la lecture de mon avis");
+      expect(retry).toBeEnabled();
+      await act(async () => retry!.click());
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(host.querySelector('section[aria-label="Mon avis"]')).toHaveTextContent(privateReview.body);
+      expect(host.querySelector("form")).toBeNull();
+      expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+        [reviewFor(viewer), "GET"], [ownReviewFor(viewer), "GET"], [ownReviewFor(viewer), "GET"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows a private review read and explicit retry while the browser still reports offline", async () => {
+    let attempts = 0;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === reviewFor(viewer) && options.method === "GET") return Response.json([]);
+      if (url === ownReviewFor(viewer) && options.method === "GET") {
+        if (++attempts === 1) throw new TypeError("Connexion interrompue");
+        return Response.json({ placeId: listing, review: privateReview });
+      }
+      throw new Error("Unexpected private review route");
+    });
+    vi.stubGlobal("fetch", request);
+    act(() => onlineManager.setOnline(false));
+    try {
+      await mount(false, false, false, viewer, true);
+      await shown("Impossible de vérifier votre avis.");
+      expect(host.querySelector("form")).toBeNull();
+      await act(async () => button("Réessayer la lecture de mon avis")!.click());
+      await shown(privateReview.body);
+      expect(onlineManager.isOnline()).toBe(false);
+      expect(request.mock.calls.filter(([url]) => url === ownReviewFor(viewer)).map(([url, options]) => [url, options.method])).toEqual([
+        [ownReviewFor(viewer), "GET"], [ownReviewFor(viewer), "GET"],
+      ]);
+      expect(request.mock.calls.every(([,options]) => options.method === "GET")).toBe(true);
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
   });
 
   it.each(["wrong listing", "wrong account", "unavailable", "session"])(
@@ -166,6 +267,53 @@ describe("private exact authored review", () => {
     expect(host.querySelector("textarea")).toHaveValue("");
     expect(request.mock.calls.filter(([,o]) => o.method !== "GET").map(([p,o]) => [p,o.method])).toEqual([[reviewFor(viewer), "DELETE"]]);
     expect(request.mock.calls.some(([url]) => url === ownReviewFor(observer))).toBe(true);
+  });
+
+  it.each(["PUT", "DELETE"] as const)("offers only a fresh read after the response to %s stalls", async method => {
+    const edited = "Une expérience revue après une seconde visite.";
+    let current: typeof privateReview | null = { ...privateReview, status: "visible", body: saved.body };
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === ownReviewFor(viewer) && options.method === "GET") return Response.json({ placeId: listing, review: current });
+      if (url === reviewFor(viewer) && options.method === "GET") return Response.json(current ? [{ ...saved, body: current.body }] : []);
+      if (url !== reviewFor(viewer) || options.method !== method) throw new Error("Unexpected authored review request");
+      if (method === "PUT") expect(JSON.parse(String(options.body))).toEqual({ rating: 5, body: edited });
+      current = method === "DELETE" ? null : { ...privateReview, status: "visible", body: edited };
+      return new Promise<Response>(() => {});
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false, false, false, viewer, true);
+    await shown("Modifier mon avis");
+    const form = host.querySelector("form")!;
+    const text = form.querySelector("textarea")!;
+    if (method === "PUT") text.value = edited;
+    vi.useFakeTimers();
+    try {
+      await act(async () => { if (method === "PUT") submit(form); else button("Retirer mon avis")!.click(); });
+      expect(button("Enregistrer mon avis")).toBeDisabled();
+      expect(button("Retirer mon avis")).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(host).toHaveTextContent("La modification de l’avis n’a pas été confirmée.");
+      expect(text).toHaveValue(method === "PUT" ? edited : saved.body);
+      expect(button("Enregistrer mon avis")).toBeDisabled();
+      expect(button("Retirer mon avis")).toBeDisabled();
+      const retry = button("Réessayer la lecture de mon avis");
+      expect(retry).toBeEnabled();
+      const before = request.mock.calls.length;
+      await act(async () => retry!.click());
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(request.mock.calls.slice(before).map(([url, options]) => [url, options.method])).toEqual([
+        [ownReviewFor(viewer), "GET"], [reviewFor(viewer), "GET"],
+      ]);
+      expect(host).toHaveTextContent(method === "PUT" ? "Modifier mon avis" : "Écrire un avis");
+      if (method === "PUT") expect(host.querySelector("article")).toHaveTextContent(edited);
+      else expect(host.querySelector("article")).toBeNull();
+      expect(host).not.toHaveTextContent(method === "PUT" ? "Avis enregistré" : "Avis retiré");
+      expect(request.mock.calls.filter(([, options]) => options.method !== "GET")).toEqual([
+        [reviewFor(viewer), expect.objectContaining({ method, signal: expect.objectContaining({ aborted: true }) })],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

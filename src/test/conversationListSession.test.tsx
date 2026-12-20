@@ -1,8 +1,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Messages from "@/pages/Messages";
+import NewMessage from "@/pages/NewMessage";
 import { useConversations } from "@/hooks/useConversations";
 
 const fake = vi.hoisted(() => ({
@@ -180,5 +181,85 @@ describe("liste des conversations liée à la session", () => {
     expect(host).toHaveTextContent("Aucun message pour l'instant!");
     expect(host).not.toHaveTextContent("Impossible de charger les conversations.");
     expect(fake.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ouverture d’une conversation avec un destinataire", () => {
+  const existing = "c304a271-f425-4f2c-b573-fb6d6d9a99ec";
+  const created = "c304a271-f425-4f2c-b573-fb6d6d9a99ed";
+  const accountId = "client-a";
+  const recipient = { id: "contact-a", display_name: "Contact de recette" };
+  const recipientButton = () => [...host.querySelectorAll("button")].find(button => button.textContent?.includes(recipient.display_name));
+  const writes = () => fake.fetch.mock.calls.filter(([, options]) => options.method !== "GET")
+    .map(([source, options]) => `${options.method} ${new URL(source).pathname}`);
+
+  async function openComposer(relationship: "shared" | "own only" | "none" = "shared") {
+    let refusedAccount: string | undefined;
+    fake.fetch.mockImplementation(async (source: string, options: RequestInit) => {
+      const url = new URL(source);
+      expect(url.origin).toBe("https://recette.invalid");
+      const table = url.pathname.split("/").at(-1);
+      if (options.method === "POST" && table === "conversations") {
+        expect(JSON.parse(String(options.body))).toEqual({ created_by: accountId });
+        return Response.json({ id: created }, { status: 201 });
+      }
+      if (options.method === "POST" && table === "conversation_participants") {
+        expect(JSON.parse(String(options.body))).toEqual([
+          { conversation_id: created, user_id: accountId }, { conversation_id: created, user_id: recipient.id },
+        ]);
+        return new Response(null, { status: 201 });
+      }
+      expect(options.method).toBe("GET");
+      if (table === "conversation_participants") {
+        const filter = url.searchParams.get("user_id");
+        if (filter === `eq.${refusedAccount}`) {
+          refusedAccount = undefined;
+          return Response.json({ message: "Lecture indisponible" }, { status: 503 });
+        }
+        if (filter === `eq.${accountId}`) return Response.json(relationship === "none" ? [] : [{ conversation_id: existing }]);
+        if (filter === `eq.${recipient.id}`) {
+          expect(url.searchParams.get("conversation_id")).toContain(existing);
+          return Response.json(relationship === "shared" ? [{ conversation_id: existing, user_id: recipient.id }] : []);
+        }
+        return Response.json([{ conversation_id: existing, user_id: accountId }, { conversation_id: existing, user_id: recipient.id }]);
+      }
+      if (table === "conversations") return Response.json([{ id: existing, created_at: timestamp, updated_at: timestamp }]);
+      if (table === "messages") return Response.json([]);
+      expect(table).toBe("profiles");
+      return Response.json([recipient]);
+    });
+    function CurrentThread() { return <p>Conversation affichée : {useParams().id}</p>; }
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={["/messages/new"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route path="/messages/new" element={<NewMessage />} />
+          <Route path="/messages/:id" element={<CurrentThread />} />
+        </Routes>
+      </MemoryRouter>,
+    ));
+    expect(recipientButton()).toBeEnabled();
+    return (account: string) => { refusedAccount = account; };
+  }
+
+  it.each([accountId, recipient.id])("préserve le fil existant après une lecture de participation refusée (%s)", async failedAccount => {
+    const refuseLookup = await openComposer();
+    refuseLookup(failedAccount);
+    fake.fetch.mockClear();
+    await act(async () => recipientButton()!.click());
+    expect(writes()).toEqual([]);
+    expect(host).toHaveTextContent("Impossible de confirmer l’ouverture de cette conversation.");
+    expect(recipientButton()).toBeEnabled();
+    expect(host).not.toHaveTextContent("Conversation affichée");
+
+    await act(async () => recipientButton()!.click());
+    expect(host).toHaveTextContent(`Conversation affichée : ${existing}`);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each(["none", "own only"] as const)("ouvre un nouveau fil uniquement après une recherche vide réussie (%s)", async relationship => {
+    await openComposer(relationship);
+    await act(async () => recipientButton()!.click());
+    expect(host).toHaveTextContent(`Conversation affichée : ${created}`);
+    expect(writes()).toEqual(["POST /rest/v1/conversations", "POST /rest/v1/conversation_participants"]);
   });
 });

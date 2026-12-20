@@ -151,6 +151,32 @@ describe("storefront button in the verified independent merchant workspace", () 
     expect(panel()).toHaveTextContent("Le bouton actuel correspond à votre choix.");
     expect(reads()).toEqual(["GET", "PUT", "GET", "GET"]);
   });
+  it("lets the owner review the same draft again after rereading an unchanged button", async () => {
+    let mayReread = false;
+    let attempts = 0;
+    const reads = await mount(req => {
+      if (req.method === "GET") return mayReread || attempts === 0
+        ? Response.json(envelope()) : failed(503, "Lecture indisponible");
+      expect(JSON.parse(String(req.body))).toEqual({ expected: start, fields, confirmed: true });
+      attempts += 1;
+      return attempts === 1 ? failed(503, "Envoi indisponible") : Response.json(envelope(saved));
+    });
+    await prepare();
+    await click("Confirmer l’enregistrement");
+    expect(button("Vérifier le bouton")).toBeDisabled();
+    expect(reads()).toEqual(["GET", "PUT", "GET"]);
+    mayReread = true;
+    await click("Relire le bouton");
+    expect(button("Vérifier le bouton")).toBeEnabled();
+    expect(panel()?.querySelector('[name="storefront-title"]')).toHaveValue(fields.title);
+    expect(panel()?.querySelector('[name="storefront-url"]')).toHaveValue(fields.linkUrl);
+    expect(reads()).toEqual(["GET", "PUT", "GET", "GET"]);
+    await click("Vérifier le bouton");
+    expect(attempts).toBe(1);
+    await click("Confirmer l’enregistrement");
+    expect(panel()).toHaveTextContent("Bouton d’action enregistré.");
+    expect(reads()).toEqual(["GET", "PUT", "GET", "GET", "PUT"]);
+  });
   it("shows a concurrent revision and keeps the draft out of the write path until explicitly accepted", async () => {
     let conflict = false;
     const reads = await mount(req => {

@@ -52,6 +52,13 @@ describe("QMAPS collections read-only diagnostic", () => {
     expect(workflow).toContain('node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA"');
   });
 
+  it("counts only fully validated release responses toward API convergence", () => {
+    expect(workflow.match(/releaseShas\.push\(/g)).toHaveLength(1);
+    expect(workflow).toContain('if (row.ok && label.endsWith("release")) releaseShas.push(data.sha);');
+    expect(workflow).toContain('row.ok = response.status === expected && row.contentType === "application/json" && check.ok;');
+    expect(workflow).toContain("releaseShas.length !== targets.length");
+  });
+
   it("requires a private JSON 401 from the directory preferences on both Web domains", () => {
     const publicTargets = [...workflow.matchAll(/\{ name: "([^"]+)",.*checkDirectoryPreferences: true \}/g)];
     expect(publicTargets.map(target => target[1])).toEqual(["qmaps.ca proxy", "www.qmaps.ca proxy"]);

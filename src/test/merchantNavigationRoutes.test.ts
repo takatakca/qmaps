@@ -12,7 +12,8 @@ describe("merchant menu links to real routes", () => {
     const app = read("src/App.tsx");
     expect(dashboard).toContain("navigate(merchantReviewsUrl)");
     expect(app).toContain("<Navigate to={merchantReviewsUrl} replace />");
-    expect(app).toContain("path={merchantReviewsUrl} element={<OwnedWorkspace />}");
+    expect(app).toContain("{ownedWorkspaceRoutes}");
+    expect(read("src/components/account/workspaceRoutes.tsx")).toContain("path={merchantReviewsUrl} element={<OwnedWorkspace />}");
   });
   it("opens existing account, legal and support screens", () => {
     const menu = read("src/pages/MerchantMore.tsx");

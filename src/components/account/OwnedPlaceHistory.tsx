@@ -4,12 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 type OwnedHistory = { id: string; founding_year: number | null; business_history: string | null };
 type HistoryFields = Pick<OwnedHistory, "founding_year" | "business_history">;
 type Draft = { year: string; story: string; baseline: HistoryFields };
-const currentYear = new Date().getFullYear();
+const storyLimit = 2000;
 const same = (a: HistoryFields, b: HistoryFields) =>
   a.founding_year === b.founding_year && a.business_history === b.business_history;
 const countCharacters = (value: string) => Array.from(value).length;
@@ -35,13 +35,17 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
   const endpoint = `places/${encodeURIComponent(place)}/history?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-history", viewer, place] as const;
   async function read(signal: AbortSignal) {
-    const row = verified(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+    const value = await withOwnedRequestDeadline(signal,
+      bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
+    );
+    const row = verified(value, place);
     if (!row) throw new Error("Historique non confirmé.");
     return row;
   }
   const result = useQuery({
     queryKey,
     queryFn: ({ signal }) => read(signal),
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
@@ -69,9 +73,10 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
   };
   const baseline = draft?.baseline ?? current;
   const changed = !same(intended, current);
+  const currentYear = new Date().getFullYear();
   const yearValid = year === savedYear || year === "" || (/^\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
     Number(year) >= 1000 && Number(year) <= currentYear);
-  const storyValid = storyUnchanged || (countCharacters(story) <= 2000 && !hasForbiddenControls(story));
+  const storyValid = storyUnchanged || (countCharacters(story) <= storyLimit && !hasForbiddenControls(story));
   const stale = conflict || (draft !== null && !same(baseline, current));
   const locked = busy || awaiting !== null;
   const canSave = Boolean(draft) && changed && yearValid && storyValid && !stale && !locked && !result.isFetching;
@@ -99,7 +104,7 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     operation.current = controller;
     setBusy(true); setNotice(null);
     try {
-      if (await currentDirectoryAccount(signal) !== viewer)
+      if (await withOwnedRequestDeadline(signal, currentDirectoryAccount) !== viewer)
         throw new QmapsRequestError(409, "Session modifiée. Rechargez la page avant de réessayer.");
       if (!signal.aborted) await task(signal);
     } catch (error) {
@@ -130,11 +135,11 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     if (!canSave || !draft) return;
     void run(async signal => {
       try {
-        const receipt = verified(await ownedApi<unknown>(endpoint, "PUT", {
+        const receipt = verified(await withOwnedRequestDeadline(signal, bounded => ownedApi<unknown>(endpoint, "PUT", {
           founding_year: intended.founding_year,
           business_history: intended.business_history,
           expected: baseline,
-        }, signal), place);
+        }, bounded)), place);
         if (receipt && same(receipt, intended)) {
           await confirm(receipt, intended, signal);
           return;
@@ -164,11 +169,11 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     </label>
     {!yearValid && <p role="alert">L’année doit être comprise entre 1000 et {currentYear}.</p>}
     <label className="block text-sm">Histoire
-      <Textarea maxLength={2000} value={story} disabled={locked}
+      <Textarea value={story} disabled={locked}
         onChange={event => edit({ story: event.target.value })} />
     </label>
-    <p className="text-xs text-muted-foreground">{countCharacters(story)} / 2000 caractères</p>
-    {!storyValid && <p role="alert">Le texte doit contenir au maximum 2000 caractères et aucun caractère de contrôle interdit.</p>}
+    <p className="text-xs text-muted-foreground">{countCharacters(story)} / {storyLimit} caractères</p>
+    {!storyValid && <p role="alert">Le texte doit contenir au maximum {storyLimit} caractères et aucun caractère de contrôle interdit.</p>}
     {awaiting ? <div className="space-y-2">
       <p role={busy ? "status" : "alert"}>{busy ? "Vérification de l’enregistrement…" : "Votre brouillon est conservé dans l’attente de la vérification."}</p>
       {!busy && <Button type="button" variant="outline" onClick={() => void run(async signal => {

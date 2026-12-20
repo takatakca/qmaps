@@ -74,6 +74,34 @@ async function typeToken() {
 }
 
 describe("client closure bound to its current account", () => {
+  it("bounds a suspended request read and lets the same account retry the GET", async () => {
+    const signals: AbortSignal[] = [];
+    const request = vi.fn(async (_url: string, options: RequestInit) => {
+      if (!options.signal) throw new Error("Expected a cancellable account read");
+      signals.push(options.signal);
+      return signals.length === 1
+        ? new Promise<Response>(() => {})
+        : Response.json({ request: pending });
+    });
+    vi.stubGlobal("fetch", request);
+    vi.useFakeTimers();
+    try {
+      await mount();
+      await vi.waitFor(() => expect(signals).toHaveLength(1));
+      expect(host.querySelector("form")).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(signals[0].aborted).toBe(true);
+      await vi.waitFor(() => expect(control("Réessayer")).toBeEnabled());
+      await act(async () => control("Réessayer")!.click());
+      await vi.waitFor(() => expect(control(cancelLabel)).toBeEnabled());
+      expect(request.mock.calls.map(([url, options]) => [options.method, url])).toEqual([
+        ["GET", route(a)], ["GET", route(a)],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["POST", "DELETE"] as const)("does not change account B from account A's open form (%s)", async method => {
     const f = fixture(method === "DELETE" ? new Map([[a, pending], [b, pending]]) : undefined);
     const label = method === "POST" ? requestLabel : cancelLabel;
@@ -99,6 +127,41 @@ describe("client closure bound to its current account", () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
     if (method === "POST") expect(confirmation()).toHaveValue("");
     else expect(control(label)).toBeEnabled();
+  });
+
+  it.each(["POST", "DELETE"] as const)("recovers the scoped state after suspended %s and a suspended first read", async method => {
+    const initial = method === "POST" ? null : pending;
+    const recorded = method === "POST" ? pending : { ...pending, status: "canceled" };
+    const label = method === "POST" ? requestLabel : cancelLabel;
+    const stalled = new Promise<Response>(() => {});
+    const request = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ request: initial }))
+      .mockReturnValueOnce(stalled).mockReturnValueOnce(stalled)
+      .mockResolvedValueOnce(Response.json({ request: recorded }));
+    vi.stubGlobal("fetch", request);
+    await mount();
+    if (method === "POST") await typeToken();
+    await vi.waitFor(() => expect(control(label)).toBeEnabled());
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => control(label)!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_100); });
+      expect(request.mock.calls[1][1].signal?.aborted).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_100); });
+      expect(request.mock.calls[2][1].signal?.aborted).toBe(true);
+      expect(control(label)).toBeUndefined();
+      expect(control("Réessayer")).toBeEnabled();
+      await act(async () => control("Réessayer")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(25); });
+      if (method === "POST") expect(control(cancelLabel)).toBeEnabled();
+      else expect(control(requestLabel)).toBeDisabled();
+      expect(request.mock.calls.map(([url, options]) => [options.method, url])).toEqual([
+        ["GET", route(a)], [method, route(a)], ["GET", route(a)], ["GET", route(a)],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not show B’s pending request or offer a retry when the initial read expects A", async () => {

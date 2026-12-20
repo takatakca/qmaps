@@ -118,6 +118,19 @@ function storedWaitlistValues() {
 }
 
 describe("QMAPS browser waitlist request confirmation", () => {
+  it("applies the 80-point name limit without cutting a name in UTF-16", async () => {
+    const { post } = await mount(receipt);
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    const name = "𠮷".repeat(80);
+    const input = host.querySelector<HTMLInputElement>('input[name="name"]')!;
+    await act(async () => { fill(name + "𠮷", 2)(); });
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => { fill(name, 2)(); });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(post.mock.calls[0][0].body))).toEqual({ name, party_size: 2 });
+    expect(input.maxLength).toBeGreaterThanOrEqual(name.length);
+    expect(host).toHaveTextContent("Demande reçue pour 2 personnes.");
+  });
   it("sends one request even on a repeated submit and stops offering another after confirmation", async () => {
     let finish!: (response: Response) => void;
     const pending = new Promise<Response>(resolve => { finish = resolve; });

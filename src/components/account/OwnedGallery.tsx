@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { loadPublicPlaceSection, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { loadPublicPlaceSection, ownedApi, ownedApiWithDeadline, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
 
 type Photo = {
@@ -12,13 +12,14 @@ type Photo = {
   cover: boolean;
 };
 type Page = { photos: Photo[]; next: number | null };
-type CoverAttempt = { photo: string; sessionRefused: boolean };
+type PhotoCheck = { photo: string; sessionRefused: boolean };
 const publishedPhotoId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const changedAccount = (error: unknown) => error instanceof QmapsRequestError &&
   error.status === 409 && error.message === "Session modifiée";
 const refusedSession = (error: unknown) => changedAccount(error) ||
   (error instanceof QmapsRequestError && error.status === 401);
 const unconfirmedCover = "La couverture choisie n’a pas été confirmée.";
+const unconfirmedRemoval = "Le retrait de la photo reste à vérifier.";
 
 function readGalleryPage(value: unknown, offset: number): Page {
   const invalid = () => new Error("Page de galerie illisible");
@@ -55,19 +56,23 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
   const account = new URLSearchParams({ account: viewer }).toString();
   const photoAction = (id: string, action = "") => "photos/" + encodeURIComponent(id) + action + "?" + account;
   const queryKey = preview ? ["qmaps-gallery", place, viewer, preview] : ["qmaps-gallery", place, viewer];
-  const [coverAttempt, setCoverAttempt] = useState<CoverAttempt | null>(null);
-  const coverRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => coverRequest.current?.abort(), []);
-  const loadPage = async (offset: number, signal: AbortSignal) => readGalleryPage(preview
-    ? await loadPublicPlaceSection<unknown>(place, "photos", preview, signal, offset)
-    : await ownedApi<unknown>(path + "?offset=" + offset + (readOnly ? "" : "&" + account), "GET", undefined, signal), offset);
+  const [coverAttempt, setCoverAttempt] = useState<PhotoCheck | null>(null);
+  const [removalCheck, setRemovalCheck] = useState<PhotoCheck | null>(null);
+  const [removedPhotos, setRemovedPhotos] = useState<Set<string>>(() => new Set());
+  const photoRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => photoRequest.current?.abort(), []);
+  const loadPage = async (offset: number, signal: AbortSignal) =>
+    withOwnedRequestDeadline(signal, async bounded => readGalleryPage(preview
+      ? await loadPublicPlaceSection<unknown>(place, "photos", preview, bounded, offset)
+      : await ownedApi<unknown>(path + "?offset=" + offset + (readOnly ? "" : "&" + account), "GET", undefined, bounded), offset));
   const gallery = useInfiniteQuery({
     queryKey,
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => loadPage(pageParam, signal),
+    networkMode: "always",
     retry: false,
-    refetchOnWindowFocus: !coverAttempt,
-    refetchOnReconnect: !coverAttempt,
+    refetchOnWindowFocus: !coverAttempt && !removalCheck,
+    refetchOnReconnect: !coverAttempt && !removalCheck,
     getNextPageParam: (last) => last.next ?? undefined,
   });
   const [busy, setBusy] = useState(false);
@@ -75,8 +80,9 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
   const [needsGalleryRead, setNeedsGalleryRead] = useState(false);
   const [sessionChanged, setSessionChanged] = useState(false);
   const verifyCoverSession = !!coverAttempt && (coverAttempt.sessionRefused || refusedSession(gallery.error));
-  const wrongAccount = !readOnly && (sessionChanged || changedAccount(gallery.error) || verifyCoverSession);
-  const writeDisabled = busy || needsGalleryRead || wrongAccount || !!coverAttempt;
+  const verifyRemovalSession = !!removalCheck && (removalCheck.sessionRefused || refusedSession(gallery.error));
+  const wrongAccount = !readOnly && (sessionChanged || changedAccount(gallery.error) || verifyCoverSession || verifyRemovalSession);
+  const writeDisabled = busy || needsGalleryRead || wrongAccount || !!coverAttempt || !!removalCheck;
   const sending = useRef(false);
   const [removal, setRemoval] = useState<string | null>(null);
   async function refreshGallery() {
@@ -104,16 +110,16 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
       setBusy(false);
     }
   }
-  async function runCover(task: (signal: AbortSignal) => Promise<void>) {
+  async function runPhotoOperation(task: (signal: AbortSignal) => Promise<void>) {
     if (readOnly || sending.current) return;
     const request = new AbortController();
-    coverRequest.current = request;
+    photoRequest.current = request;
     sending.current = true;
     setBusy(true);
     setMessage("");
     try { await task(request.signal); }
     finally {
-      coverRequest.current = null;
+      photoRequest.current = null;
       sending.current = false;
       if (!request.signal.aborted) setBusy(false);
     }
@@ -146,8 +152,8 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
   function chooseCover(photo: string) {
     if (writeDisabled || sending.current) return;
     setCoverAttempt({ photo, sessionRefused: false });
-    void runCover(async signal => {
-      try { await ownedApi(photoAction(photo, "/cover"), "PUT", undefined, signal); }
+    void runPhotoOperation(async signal => {
+      try { await ownedApiWithDeadline(photoAction(photo, "/cover"), signal, "PUT"); }
       catch (error) {
         if (signal.aborted) return;
         if (refusedSession(error)) {
@@ -165,10 +171,10 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
   }
   function retryCover() {
     if (!coverAttempt) return;
-    void runCover(async signal => {
+    void runPhotoOperation(async signal => {
       if (verifyCoverSession) {
         try {
-          const actual = await currentDirectoryAccount(signal);
+          const actual = await withOwnedRequestDeadline(signal, currentDirectoryAccount);
           if (signal.aborted) return;
           if (actual !== viewer) {
             setMessage("Reconnectez-vous au compte qui gérait cette fiche avant de vérifier la couverture.");
@@ -180,6 +186,89 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
         }
       }
       await readCover(coverAttempt.photo, signal);
+    });
+  }
+  async function confirmRemoval(photo: string, message: string, signal: AbortSignal) {
+    // A failed refresh must not make a confirmed removal reappear in an older page.
+    setRemovedPhotos(previous => new Set(previous).add(photo));
+    setRemovalCheck(null);
+    setRemoval(null);
+    setMessage(message);
+    await cache.cancelQueries({ queryKey, exact: true });
+    if (signal.aborted) return;
+    // Deletion shifts offsets. Discard later pages and rebuild from the first.
+    cache.setQueryData<InfiniteData<Page, number>>(queryKey, current => {
+      const first = current?.pages[0];
+      return first ? { pages: [{ photos: first.photos.filter(item => item.id !== photo), next: null }], pageParams: [0] }
+        : current;
+    });
+    void gallery.refetch({ throwOnError: false });
+  }
+  async function readRemoval(photo: string, signal: AbortSignal) {
+    try {
+      const route = `me/places/${encodeURIComponent(place)}/photos/${encodeURIComponent(photo)}?${account}`;
+      const result = await ownedApiWithDeadline<unknown>(route, signal, "GET", undefined, 200);
+      if (signal.aborted) return;
+      if (!result || typeof result !== "object" || Array.isArray(result) || Object.keys(result).length !== 3 ||
+          !("id" in result) || result.id !== photo ||
+          !("placeId" in result) || result.placeId !== place || !("present" in result) || typeof result.present !== "boolean") {
+        throw new Error(unconfirmedRemoval);
+      }
+      if (result.present) {
+        setRemovalCheck(null);
+        setRemoval(null);
+        setMessage("Votre photo est toujours présente.");
+      } else {
+        await confirmRemoval(photo, "Votre photo n’est plus dans cette galerie.", signal);
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      setRemovalCheck({ photo, sessionRefused: refusedSession(error) });
+      setMessage(unconfirmedRemoval);
+    }
+  }
+  function removePhoto(photo: string) {
+    if (writeDisabled || removal !== photo) return;
+    void runPhotoOperation(async signal => {
+      try {
+        const result = await ownedApiWithDeadline(photoAction(photo), signal, "DELETE");
+        if (signal.aborted) return;
+        if (result === undefined) {
+          await confirmRemoval(photo, "Photo retirée", signal);
+          return;
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        if (refusedSession(error)) {
+          setSessionChanged(true);
+          return;
+        }
+        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408 && error.status !== 429) {
+          setMessage(error.message);
+          return;
+        }
+      }
+      setRemovalCheck({ photo, sessionRefused: false });
+      await readRemoval(photo, signal);
+    });
+  }
+  function retryRemoval() {
+    if (!removalCheck) return;
+    void runPhotoOperation(async signal => {
+      if (verifyRemovalSession) {
+        try {
+          const actual = await withOwnedRequestDeadline(signal, currentDirectoryAccount);
+          if (signal.aborted) return;
+          if (actual !== viewer) {
+            setMessage("Reconnectez-vous au compte qui a ajouté cette photo avant de vérifier le retrait.");
+            return;
+          }
+        } catch {
+          if (!signal.aborted) setMessage("Impossible de vérifier la connexion.");
+          return;
+        }
+      }
+      await readRemoval(removalCheck.photo, signal);
     });
   }
   function upload(event: FormEvent<HTMLFormElement>) {
@@ -205,7 +294,7 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
       form.reset();
     }, "Photo publiée");
   }
-  const photos = gallery.data?.pages.flatMap((p) => p.photos) ?? [];
+  const photos = gallery.data?.pages.flatMap((p) => p.photos.filter(photo => !removedPhotos.has(photo.id))) ?? [];
   return (
     <section className="space-y-3">
       <h3 className="text-xl font-semibold">Photos</h3>
@@ -234,18 +323,21 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
           <p role="alert">{gallery.isFetchNextPageError ? "Impossible de charger la suite des photos."
             : gallery.data ? "Impossible d’actualiser les photos." : "Impossible de charger les photos."}</p>
         </div>
-      ) : !photos.length ? (
+      ) : !gallery.isFetching && !photos.length ? (
         <p>Aucune photo publiée.</p>
       ) : null}
       {coverAttempt && <Button type="button" variant="outline" disabled={busy || gallery.isFetching} onClick={retryCover}>
         {verifyCoverSession ? "Vérifier ma connexion" : "Vérifier la couverture"}
       </Button>}
-      {!coverAttempt && !wrongAccount && (needsGalleryRead || (gallery.isError && !gallery.isFetchNextPageError)) && (
+      {removalCheck && <Button type="button" variant="outline" disabled={busy} onClick={retryRemoval}>
+        {verifyRemovalSession ? "Vérifier ma connexion" : "Vérifier le retrait de la photo"}
+      </Button>}
+      {!coverAttempt && !removalCheck && !wrongAccount && (needsGalleryRead || (gallery.isError && !gallery.isFetchNextPageError)) && (
         <Button type="button" variant="outline" disabled={busy || gallery.isFetching}
           onClick={() => void refreshGallery()}>Réessayer la lecture des photos</Button>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        {!verifyCoverSession && photos.map((photo) => (
+        {!verifyCoverSession && !verifyRemovalSession && photos.map((photo) => (
           <figure className="space-y-2 rounded border p-2" key={photo.id}>
             <img
               src={"/api/v1/photos/" + photo.id}
@@ -275,12 +367,7 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
                 <div className="flex gap-2">
                   <Button
                     disabled={writeDisabled}
-                    onClick={() =>
-                      void run(
-                        () => ownedApi(photoAction(photo.id), "DELETE"),
-                        "Photo retirée",
-                      )
-                    }
+                    onClick={() => removePhoto(photo.id)}
                   >
                     Confirmer le retrait
                   </Button>
@@ -314,7 +401,7 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
           </figure>
         ))}
       </div>
-      {!coverAttempt && !wrongAccount && gallery.hasNextPage && (
+      {!coverAttempt && !removalCheck && !wrongAccount && gallery.hasNextPage && (
         <Button
           variant="outline"
           disabled={busy || gallery.isFetching}

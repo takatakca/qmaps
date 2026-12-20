@@ -29,6 +29,7 @@ import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
 import OwnClaimHistory from "@/components/account/OwnClaimHistory";
 import OwnedReviewHistory from "@/components/account/OwnedReviewHistory";
+import OwnedConversations from "@/components/account/OwnedConversations";
 import OwnedPublisherBlocks from "@/components/account/OwnedPublisherBlocks";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import MerchantReviews from "@/components/merchant/MerchantReviews";
@@ -47,14 +48,16 @@ import { recordDirectoryVisit } from "@/lib/directoryVisit";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
+import { postBodyLimit, postTextLength, postTitleLimit, validNewPostText } from "@/lib/ownedPostText";
 import {
-  isMerchantReviewsPath, ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, ownedPublisherBlocksUrl, ownedReviewHistoryUrl, wantsOwnedReviewHistory, wantsOwnedClaim, wantsOwnedFavoritesTab,
-  wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedPublisherBlocks, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
+  isMerchantReviewsPath, ownedAccountUrl, ownedClaimHistoryUrl, ownedConversationsUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, ownedPublisherBlocksUrl, ownedReviewHistoryUrl, wantsOwnedReviewHistory, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  wantsOwnedClaimHistory, wantsOwnedConversations, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedPublisherBlocks, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
   ownedApi,
   ownedApiWithDeadline,
   QmapsRequestError,
+  withOwnedRequestDeadline,
   type QmapsUser,
   type QmapsPlace,
 } from "@/lib/ownedApi";
@@ -240,8 +243,8 @@ function readPostDraft(key: string): { text: PostDraft; stored: string } | null 
     const stored = sessionStorage.getItem(key);
     if (!stored) return null;
     const text = JSON.parse(stored);
-    if (typeof text?.title === "string" && text.title.length <= 100 &&
-        typeof text.body === "string" && text.body.length <= 2000) return { text, stored };
+    if (typeof text?.title === "string" && postTextLength(text.title) <= postTitleLimit &&
+        typeof text.body === "string" && postTextLength(text.body) <= postBodyLimit) return { text, stored };
   } catch { /* An unavailable or invalid local draft is not a publication. */ }
   return null;
 }
@@ -251,16 +254,16 @@ function readPostAttempt(draftKey: string): PostAttempt | null {
     const stored = sessionStorage.getItem(postAttemptKey(draftKey));
     if (!stored || stored.length > 25000) return null;
     const value = JSON.parse(stored);
-    if (nativePlaceId(value?.requestId) && typeof value.title === "string" && value.title.length <= 100 &&
-        typeof value.body === "string" && value.body.length <= 2000 &&
+    if (nativePlaceId(value?.requestId) && typeof value.title === "string" && postTextLength(value.title) <= postTitleLimit &&
+        typeof value.body === "string" && postTextLength(value.body) <= postBodyLimit &&
         (value.savedDraft === null || typeof value.savedDraft === "string") &&
         (value.sessionRequired === undefined || value.sessionRequired === true)) return value;
   } catch { /* An inaccessible local receipt does not confirm a publication. */ }
   return null;
 }
 
-async function readPublishedPosts(place: string, signal?: AbortSignal) {
-  const rows = await ownedApi<PublishedPost[]>("places/" + encodeURIComponent(place) + "/posts", "GET", undefined, signal);
+async function readPublishedPosts(place: string, signal: AbortSignal) {
+  const rows = await ownedApiWithDeadline<PublishedPost[]>("places/" + encodeURIComponent(place) + "/posts", signal);
   if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
       typeof row.title !== "string" || typeof row.body !== "string")) {
     throw new Error("Impossible de vérifier les actualités publiées.");
@@ -293,6 +296,7 @@ const merchantPlaceQuery = (account: string) => ({
     return places;
   },
   staleTime: 0,
+  networkMode: "always" as const,
   retry: false as const,
 });
 
@@ -360,9 +364,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   }
   const list = useQuery<QmapsPlace[]>(tab === "merchant" ? merchantPlaceQuery(user.id) : {
     queryKey: ["qmaps-owned-places", user.id, tab, search] as const,
-    queryFn: () => ownedApi<QmapsPlace[]>(
+    queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace[]>(
       tab === "saved" ? "me/bookmarks?" + new URLSearchParams({ account: user.id }) : "places?" + new URLSearchParams(search),
+      signal,
     ),
+    networkMode: "always",
     retry: false,
   });
   const merchantSessionRefusal = tab === "merchant" && merchantCatalogueSessionRefused(list.error) ? list.error : null;
@@ -381,6 +387,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const posts = useQuery({
     queryKey: postListKey(postsPlace),
     enabled: !!postsPlace,
+    networkMode: "always",
     retry: false,
     queryFn: ({ signal }) => readPublishedPosts(postsPlace!, signal),
   });
@@ -491,7 +498,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     try {
       await cache.cancelQueries({ queryKey, exact: true });
       const published = await cache.fetchQuery({
-        queryKey, queryFn: ({ signal }) => readPublishedPosts(place, signal), staleTime: 0, retry: false,
+        queryKey, queryFn: ({ signal }) => readPublishedPosts(place, signal), networkMode: "always", staleTime: 0, retry: false,
       });
       const matches = (row: PublishedPost) => row.title === attempt.title && row.body === attempt.body;
       if (published.some(row => row.id === attempt.requestId && matches(row))) return confirmPost(key, attempt, form);
@@ -537,11 +544,15 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
 
   async function publishPost(key: string, place: string, form: HTMLFormElement) {
     if (busy || postSubmission.current || holdPublication) return;
-    const data = new FormData(form);
-    const title = String(data.get("title") ?? "").trim();
-    const body = String(data.get("body") ?? "").trim();
+    const title = form.querySelector<HTMLInputElement>('input[name="title"]')?.value.trim() ?? "";
+    const body = form.querySelector<HTMLTextAreaElement>('textarea[name="body"]')?.value.trim() ?? "";
     if (!title || !body) {
       setPostFeedback(key, { text: "Indiquez un titre et un texte avant de publier.", failed: true });
+      return;
+    }
+    if (!validNewPostText(title, postTitleLimit) || !validNewPostText(body, postBodyLimit)) {
+      setPostFeedback(key, { failed: true,
+        text: "Vérifiez les caractères saisis. Le titre est limité à 100 caractères et le texte à 2 000." });
       return;
     }
     const continuing = postAttempt?.title === title && postAttempt.body === body ? postAttempt : null;
@@ -798,14 +809,13 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               {!requiresPostSession && <>
                 <p className="text-sm text-muted-foreground">Un brouillon reste dans cet onglet. Il n’est ni publié ni synchronisé.</p>
                 <Label htmlFor="post-title">Titre</Label>
-                <Input id="post-title" name="title" maxLength={100} required disabled={busy} defaultValue={editorDraft?.title} />
+                <Input id="post-title" name="title" required disabled={busy} defaultValue={editorDraft?.title} />
                 <Label htmlFor="post-body">Texte</Label>
                 <textarea
                   id="post-body"
                   name="body"
                   className="w-full rounded-md border p-2"
                   rows={3}
-                  maxLength={2000}
                   disabled={busy}
                   required
                   defaultValue={editorDraft?.body}
@@ -817,7 +827,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
                     const data = new FormData(event.currentTarget.form);
                     const title = String(data.get("title") ?? "");
                     const body = String(data.get("body") ?? "");
-                    if ((!title.trim() && !body.trim()) || title.length > 100 || body.length > 2000) {
+                    if ((!title.trim() && !body.trim()) || postTextLength(title) > postTitleLimit || postTextLength(body) > postBodyLimit) {
                       setNote("Ajoutez un titre ou du texte de longueur valide avant d’enregistrer le brouillon.");
                       return;
                     }
@@ -941,9 +951,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               })}
             </div>
           )}
-          {tab === "saved" && list.isError && (
+          {tab !== "merchant" && list.isError && (
             <Button type="button" variant="outline" disabled={list.isFetching} onClick={() => void list.refetch()}>
-              Recharger les favoris
+              {tab === "saved" ? "Recharger les favoris" : "Recharger les fiches"}
             </Button>
           )}
           {tab === "merchant" && list.isError && (
@@ -963,6 +973,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
     queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
+    networkMode: "always",
     retry: false,
   });
   if (place.isPending) return <p>Chargement de la fiche…</p>;
@@ -1104,7 +1115,9 @@ function verifiedBrowserAccount(current: QmapsUser): QmapsUser {
 }
 
 async function readBrowserAccount(signal?: AbortSignal): Promise<QmapsUser> {
-  return verifiedBrowserAccount(await ownedApi<QmapsUser>("me", "GET", undefined, signal));
+  return verifiedBrowserAccount(await withOwnedRequestDeadline(signal,
+    bounded => ownedApi<QmapsUser>("me", "GET", undefined, bounded),
+  ));
 }
 
 export default function OwnedWorkspace() {
@@ -1117,6 +1130,9 @@ export default function OwnedWorkspace() {
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const claimHistoryEntry = pathname === ownedAccountUrl && wantsOwnedClaimHistory(params);
   const reviewHistoryEntry = pathname === ownedAccountUrl && wantsOwnedReviewHistory(params);
+  const conversationsEntry = pathname === ownedAccountUrl && wantsOwnedConversations(params);
+  const threadParams = params.getAll("fil");
+  const threadId = threadParams.length > 1 ? "" : threadParams[0]?.toLowerCase() ?? null;
   const publisherBlocksEntry = pathname === ownedAccountUrl && wantsOwnedPublisherBlocks(params);
   const reviewManagementEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedListingReviewManagement(params);
   const managementEntry = reviewManagementEntry || (pathname === ownedAccountUrl && Boolean(placeId) &&
@@ -1164,7 +1180,7 @@ export default function OwnedWorkspace() {
     setReady(false);
     setError("");
     try {
-      const current = verifiedBrowserAccount(await ownedApiWithDeadline<QmapsUser>("me", request.signal));
+      const current = await readBrowserAccount(request.signal);
       if (!request.signal.aborted) setBrowserAccount(current);
     } catch (e) {
       if (request.signal.aborted) return;
@@ -1187,7 +1203,7 @@ export default function OwnedWorkspace() {
     // Unlike refreshing the workspace, this read leaves sibling console
     // panels mounted so the same administrator keeps their local receipts.
     try {
-      const current = verifiedBrowserAccount(await ownedApiWithDeadline<QmapsUser>("me", signal));
+      const current = await readBrowserAccount(signal);
       if (signal.aborted || logoutInFlight.current) return false;
       setBrowserAccount(current);
       return current.id === expectedAccount && current.roles.includes("admin");
@@ -1207,8 +1223,9 @@ export default function OwnedWorkspace() {
     setError("");
     try {
       // A 204 has no body. An unrelated success response is not a receipt.
-      const receipt = await ownedApi<unknown>("accounts/logout", "POST");
-      if (receipt !== undefined) throw new Error("Déconnexion non confirmée.");
+      await withOwnedRequestDeadline(undefined,
+        signal => ownedApi("accounts/logout", "POST", undefined, signal, 204),
+      );
       clearBrowserAccount(signedInAccount);
     } catch {
       // The cookie may already be gone. Do not replay the POST or keep
@@ -1221,7 +1238,8 @@ export default function OwnedWorkspace() {
           setError("Déconnexion non confirmée. La session est encore active.");
         }
       } catch (e) {
-        if (!(e instanceof QmapsRequestError && e.status === 401 && e.message === "Connexion requise")) {
+        if (!(e instanceof QmapsRequestError && e.status === 401 &&
+            ["Connexion requise", "Session invalide", "Session expirée"].includes(e.message))) {
           setError("Déconnexion non confirmée. Impossible de vérifier la session.");
         }
       }
@@ -1323,6 +1341,7 @@ export default function OwnedWorkspace() {
             {waitlistEntry && <p>Connectez-vous à votre compte QMAPS pour rejoindre la liste d’attente de cette fiche.</p>}
             {claimHistoryEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos demandes de gestion.</p>}
             {reviewHistoryEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos avis.</p>}
+            {conversationsEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos conversations.</p>}
             {publisherBlocksEntry && <p>Connectez-vous à votre compte QMAPS pour gérer vos éditeurs bloqués.</p>}
             {claimEntry && <p>Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche.</p>}
             <OwnedLogin
@@ -1350,6 +1369,9 @@ export default function OwnedWorkspace() {
                 onVerifySession={() => void refresh()} />
             ) : reviewHistoryEntry ? (
               <OwnedReviewHistory key={user.id} viewer={user.id} available={user.own_review_history_available === true} />
+            ) : conversationsEntry ? (
+              <OwnedConversations key={user.id + ":" + (threadId ?? "list")} viewer={user.id} threadId={threadId}
+                available={user.messaging_available === true} />
             ) : publisherBlocksEntry ? (
               <OwnedPublisherBlocks key={user.id} viewer={user.id} available={user.publisher_block_management_available === true}
                 onVerifySession={() => void refresh()} />
@@ -1360,6 +1382,8 @@ export default function OwnedWorkspace() {
                 </Link>}
                 {!placeId && user.own_review_history_available === true &&
                   <Link className="block underline" to={ownedReviewHistoryUrl}>Mes avis</Link>}
+                {!placeId && user.messaging_available === true &&
+                  <Link className="block underline" to={ownedConversationsUrl}>Mes conversations</Link>}
                 {!placeId && user.publisher_block_management_available === true &&
                   <Link className="block underline" to={ownedPublisherBlocksUrl}>Éditeurs bloqués</Link>}
                 {!claimEntry && !waitlistEntry && !reviewManagementEntry && <PublicationTerms key={user.id} userId={user.id} />}

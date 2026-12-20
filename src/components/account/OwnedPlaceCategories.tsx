@@ -3,14 +3,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 // Section « catégories » de la fiche du propriétaire. Remplacement d'ensemble
 // avec les mêmes mécanismes qu'OwnedPlaceContact/Address : brouillon, version
 // attendue (comparée comme un ensemble), conflit 409, reçu exact, relecture
 // après réponse ambiguë et garde de session.
 type Category = { id: string; slug: string; name: string; icon: string | null };
-type OwnedCategories = { id: string; category_ids: string[]; catalogue: Category[] };
+type InactiveCategory = Pick<Category, "id" | "name">;
+type OwnedCategories = {
+  id: string;
+  category_ids: string[];
+  catalogue: Category[];
+  inactive_assigned: InactiveCategory[];
+};
 const sameSet = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(id => b.has(id));
 const sortedIds = (set: Set<string>) => [...set].sort();
 const uncertainReceipt = "La sélection n’a pas été entièrement enregistrée. Vos choix sont conservés.";
@@ -28,6 +34,7 @@ function verifiedResult(value: unknown, place: string, withCatalogue: boolean): 
   const ids = stringArray((value as { category_ids?: unknown }).category_ids);
   if (!ids) return null;
   let catalogue: Category[] = [];
+  const inactiveAssigned: InactiveCategory[] = [];
   if (withCatalogue) {
     const raw = (value as { catalogue?: unknown }).catalogue;
     if (!Array.isArray(raw)) return null;
@@ -36,8 +43,20 @@ function verifiedResult(value: unknown, place: string, withCatalogue: boolean): 
         || typeof (c as Category).name !== "string" || typeof (c as Category).slug !== "string") return null;
     }
     catalogue = raw as Category[];
+    const inactive = (value as { inactive_assigned?: unknown }).inactive_assigned;
+    if (inactive !== undefined) {
+      if (!Array.isArray(inactive)) return null;
+      const activeIds = new Set(catalogue.map(category => category.id));
+      const seen = new Set<string>();
+      for (const entry of inactive) {
+        if (!entry || typeof entry.id !== "string" || typeof entry.name !== "string" ||
+            !ids.includes(entry.id) || seen.has(entry.id)) return null;
+        seen.add(entry.id);
+        if (!activeIds.has(entry.id)) inactiveAssigned.push({ id: entry.id, name: entry.name });
+      }
+    }
   }
-  return { id: place, category_ids: ids, catalogue };
+  return { id: place, category_ids: ids, catalogue, inactive_assigned: inactiveAssigned };
 }
 
 function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejected, reload, save, confirm }: {
@@ -72,6 +91,7 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
   const canSave = dirty && !conflict && !busy && !refreshing && !failedRefresh && !awaitingRead
     && !sessionRejected && !accountChanged;
   const catalogue = loaded.catalogue;
+  const inactive = loaded.inactive_assigned.filter(category => stored.has(category.id));
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
     return q ? catalogue.filter(c => c.name.toLowerCase().includes(q)) : catalogue;
@@ -126,7 +146,7 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
     void run(async () => {
       setSessionNotice(null);
       try {
-        const account = await currentDirectoryAccount(controller.signal);
+        const account = await withOwnedRequestDeadline(controller.signal, currentDirectoryAccount);
         if (controller.signal.aborted) return;
         if (account === null) { setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion."); return; }
         if (typeof account !== "string" || !account) throw new Error("Session non confirmée");
@@ -160,6 +180,20 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
             </button>;
           })}
       </div>
+      {inactive.length > 0 && <div className="space-y-2">
+        <h4 className="text-sm font-medium">Catégories inactives</h4>
+        <ul className="space-y-2">
+          {inactive.map(category => {
+            const action = selected.has(category.id) ? "Retirer" : "Rétablir";
+            return <li key={category.id} className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm">{category.name}</span>
+              <Button type="button" size="sm" variant="outline" disabled={busy || Boolean(awaitingRead)}
+                aria-label={`${action} la catégorie inactive ${category.name}`}
+                onClick={() => toggle(category.id)}>{action}</Button>
+            </li>;
+          })}
+        </ul>
+      </div>}
       <p className="text-xs text-muted-foreground">{selected.size} catégorie(s) sélectionnée(s)</p>
       {awaitingRead && busy ? <p role="status">Vérification de l’enregistrement…</p> : failedRefresh || awaitingRead ? <div className="space-y-2">
         <p role="alert">Impossible de revérifier les catégories.{draft && " Vos choix sont conservés."}</p>
@@ -188,7 +222,10 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
     queryFn: async ({ signal }) => {
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const loaded = verifiedResult(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place, true);
+        const value = await withOwnedRequestDeadline(signal,
+          bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
+        );
+        const loaded = verifiedResult(value, place, true);
         if (!loaded) throw new Error("Catégories non confirmées.");
         return loaded;
       } catch (error) {
@@ -198,6 +235,7 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
         throw error;
       }
     },
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
@@ -217,7 +255,9 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
     }} save={async (ids, expected) => {
       let reply: unknown;
       try {
-        reply = await ownedApi<unknown>(endpoint, "PUT", { category_ids: ids, expected });
+        reply = await withOwnedRequestDeadline(undefined,
+          signal => ownedApi<unknown>(endpoint, "PUT", { category_ids: ids, expected }, signal),
+        );
       } catch (error) {
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
@@ -226,7 +266,11 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
       return verified ? verified.category_ids : null;
     }} confirm={async (ids) => {
       await cache.cancelQueries({ queryKey, exact: true });
-      cache.setQueryData(queryKey, (prev?: OwnedCategories) => prev ? { ...prev, category_ids: ids } : prev);
+      cache.setQueryData(queryKey, (prev?: OwnedCategories) => prev ? {
+        ...prev,
+        category_ids: ids,
+        inactive_assigned: prev.inactive_assigned.filter(category => ids.includes(category.id)),
+      } : prev);
       onSave?.(ids);
     }} />;
 }

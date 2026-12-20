@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { directoryCandidateKey } from "@/hooks/useRecommendedBusinesses";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedAccountUrl } from "@/lib/ownedRoutes";
 
 type PublisherBlock = { id: string; label: string };
@@ -54,7 +54,7 @@ export default function OwnedPublisherBlocks({ viewer, available, onVerifySessio
     queryKey,
     queryFn: async ({ signal }) => {
       if (refusal.current) throw refusal.current;
-      try { return verifyList(await ownedApi<unknown>(route + account, "GET", undefined, signal), viewer); }
+      try { return verifyList(await ownedApiWithDeadline<unknown>(route + account, signal), viewer); }
       catch (error) {
         if (!signal.aborted && rejectedSession(error)) refuse(error);
         throw error;
@@ -104,8 +104,8 @@ export default function OwnedPublisherBlocks({ viewer, available, onVerifySessio
     setArmed(null);
     setNote("");
     try {
-      const receipt = await ownedApi<{ id?: unknown; account?: unknown; status?: unknown }>(
-        route + "/" + encodeURIComponent(id) + account, "DELETE", undefined, request.signal,
+      const receipt = await ownedApiWithDeadline<{ id?: unknown; account?: unknown; status?: unknown }>(
+        route + "/" + encodeURIComponent(id) + account, request.signal, "DELETE",
       );
       if (request.signal.aborted || refusal.current) return;
       if (receipt?.id !== id || receipt.account !== viewer || receipt.status !== "unblocked") throw new Error("Reçu inattendu");

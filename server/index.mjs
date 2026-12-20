@@ -25,10 +25,10 @@ import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
 import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
-import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
+import { canonicalWeeklyHours, summarizeWeeklyHours, weeklyHoursBodyLimit } from "./hours.mjs";
 import {
   editableLegacyAmenities, parseAmenityRevision, parseAttributes, rawAmenityProjection,
-  sanitizeAttributes, toLegacyAmenities,
+  retainUneditableAmenityValues, sanitizeAttributes, toLegacyAmenities,
 } from "./attributes.mjs";
 import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
 import { canonicalSpecialHours, specialHoursBodyLimit } from "./special-hours.mjs";
@@ -197,6 +197,7 @@ const photoRoute = new RegExp(
   "^/v1/photos/(" + uuid + ")(?:/(cover|report))?$",
   "i",
 );
+const ownPhotoRoute = new RegExp("^/v1/me/places/(" + uuid + ")/photos/(" + uuid + ")$", "i");
 // Collections (Classic parity): public reads are anon-or-owner (RLS keeps them
 // to public-or-owned rows); owner routes create collections and add/remove items.
 const publicCollectionRoute = new RegExp("^/v1/collections/(" + uuid + ")$", "i");
@@ -277,17 +278,22 @@ async function requirePublishingTerms(id) {
       "Acceptez les conditions de publication dans votre compte QMAPS.",
     );
 }
+const postContentBodyLimit = 32_768;
+// An edit carries both the proposed and previously read content, which may use JSON escapes.
+const postEditBodyLimit = 65_536;
+const storablePostText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\u0000");
+const postField = (data, name) => field(data, name, name === "title" ? 100 : 2000, codePointLength);
+
 function ownedPostContentFields(data) {
   const { expected } = data;
-  const expectedText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\u0000");
   if (Object.keys(data).length !== 3 || !Object.hasOwn(data, "title") || !Object.hasOwn(data, "body") ||
       !Object.hasOwn(data, "expected") || !expected || typeof expected !== "object" || Array.isArray(expected) ||
       Object.keys(expected).length !== 2 || !Object.hasOwn(expected, "title") || !Object.hasOwn(expected, "body") ||
-      ![data.title, data.body, expected.title, expected.body].every(expectedText))
+      ![data.title, data.body, expected.title, expected.body].every(storablePostText))
     throw new ApiError(400, "Contenu de publication invalide");
   // Preserve unchanged historical content while validating each new value.
-  const title = data.title === expected.title ? expected.title : field(data, "title", 100);
-  const text = data.body === expected.body ? expected.body : field(data, "body", 2000);
+  const title = data.title === expected.title ? expected.title : postField(data, "title");
+  const text = data.body === expected.body ? expected.body : postField(data, "body");
   return [title, text, expected.title, expected.body];
 }
 function ownedOperatingStatusFields(data) {
@@ -415,6 +421,7 @@ async function route(req, res) {
   const ownerMenuDraftEdit = ownerMenuDraftEditRoute.exec(path);
   const ownerTransfer = ownerTransferRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
+  const ownPhoto = method === "GET" && ownPhotoRoute.exec(path);
   const ownReviewHistory = path === "/v1/me/reviews";
   const ownConversations = path === "/v1/me/conversations";
   const ownMessageRecipients = path === "/v1/me/message-recipients";
@@ -434,7 +441,7 @@ async function route(req, res) {
   const listingReportReceipt = listingReportReceiptRoute.exec(path);
   const place = placeRoute.exec(path);
   if (photoPreview || photoReportsPage || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
-      ownerTransfer || ownReview || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
+      ownerTransfer || ownReview || ownPhoto || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
       ownNotificationsReadAll || ownUnreadCounts || ownConversationThread || ownConversationMessages ||
       ownConversationMessageReceipt || ownConversationRead || ownNotificationRead ||
       placeClaim || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
@@ -846,7 +853,7 @@ async function route(req, res) {
       if (error instanceof ApiError && error.status === 403) first(await readContent());
       throw error;
     }
-    const fields = ownedPostContentFields(await body(req, 32768));
+    const fields = ownedPostContentFields(await body(req, postEditBodyLimit));
     try {
       const result = await scoped(viewer, db => db.query(
         "SELECT * FROM public.qmaps_edit_owned_post_content_guarded($1,$2,$3,$4,$5,$6)", [...targets, ...fields],
@@ -1504,9 +1511,9 @@ async function route(req, res) {
       ));
       return reply(res, 200, first(result));
     }
-    // The two exact snapshots may contain up to four UTF-8 bytes per character
-    // or escaped characters. Leave room for both while bounding this route.
-    const data = await body(req, 32768, { strictUtf8: true });
+    // Allow both the new values and the expected revision at their limits.
+    // A JSON-escaped supplementary code point can take 12 bytes.
+    const data = await body(req, 64 * 1024, { strictUtf8: true });
     const profileText = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
     if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key))) {
       throw new ApiError(400, "Profil du commerce invalide");
@@ -1667,21 +1674,29 @@ async function route(req, res) {
   // de l'ensemble des associations ; l'overlay vérifié (009) n'est pas touché.
   const categoriesRoute = new RegExp("^/v1/places/(" + uuid + ")/categories$", "i").exec(path);
   if (categoriesRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, async (db) => {
-        const owned = await db.query(
-          "SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=$2", [categoriesRoute[1], viewer]);
-        if (!owned.rowCount) return null;
-        const assigned = await db.query(
-          "SELECT category_id FROM public.business_categories WHERE business_id=$1 ORDER BY category_id", [categoriesRoute[1]]);
-        const catalogue = await db.query(
-          "SELECT id,slug,name,icon FROM public.categories WHERE is_active ORDER BY sort_order NULLS LAST, name");
-        return { id: categoriesRoute[1], category_ids: assigned.rows.map((r) => r.category_id), catalogue: catalogue.rows };
-      }, { readOnly: true });
-      if (!result) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, result);
+      const result = await scoped(viewer, (db) => db.query(`
+        SELECT ARRAY(
+          SELECT bc.category_id FROM public.business_categories bc
+          WHERE bc.business_id=b.id ORDER BY bc.category_id
+        ) AS category_ids,
+        coalesce((
+          SELECT jsonb_agg(jsonb_build_object('id',c.id,'slug',c.slug,'name',c.name,'icon',c.icon)
+            ORDER BY c.sort_order NULLS LAST,c.name)
+          FROM public.categories c WHERE c.is_active
+        ),'[]'::jsonb) AS catalogue,
+        coalesce((
+          SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name) ORDER BY c.name,c.id)
+          FROM public.business_categories bc JOIN public.categories c ON c.id=bc.category_id
+          WHERE bc.business_id=b.id AND c.is_active IS NOT TRUE
+        ),'[]'::jsonb) AS inactive_assigned
+        FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2
+      `, [categoriesRoute[1], viewer]), { readOnly: true });
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, { id: categoriesRoute[1], ...first(result) });
     }
     const data = await body(req, 16384);
     const invalidCategories = () => { throw new ApiError(400, "Catégories invalides"); };
@@ -1727,12 +1742,12 @@ async function route(req, res) {
       ), { readOnly: true });
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 16384);
+    const data = await body(req, weeklyHoursBodyLimit);
     const invalidHours = () => { throw new ApiError(400, "Heures invalides"); };
     if (Object.keys(data).some((key) => !["hours_json", "expected"].includes(key)) ||
         !Object.hasOwn(data, "hours_json") || !Object.hasOwn(data, "expected")) invalidHours();
     // The canonical week also validates every active block and the ≤2-blocks rule.
-    const week = canonicalWeeklyHours(data.hours_json);
+    const week = canonicalWeeklyHours(data.hours_json, data.expected);
     if (!week) invalidHours();
     const summary = summarizeWeeklyHours(week);
     try {
@@ -1796,7 +1811,9 @@ async function route(req, res) {
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 32768);
+    // A guarded write includes the new story and the stored story. Each can
+    // contain 2,000 code points that take 12 JSON bytes when escaped.
+    const data = await body(req, 64 * 1024);
     const invalidHistory = () => { throw new ApiError(400, "Historique invalide"); };
     if (Object.keys(data).some((key) => !["founding_year", "business_history", "expected"].includes(key)) ||
         !Object.hasOwn(data, "founding_year") || !Object.hasOwn(data, "business_history") ||
@@ -1857,7 +1874,7 @@ async function route(req, res) {
     const sanitized = sanitizeAttributes(data.attributes);
     const expected = parseAmenityRevision(data.expected);
     if (!sanitized || !expected) invalidAmenities();
-    const amenityJson = JSON.stringify(sanitized);
+    const amenityJson = JSON.stringify(retainUneditableAmenityValues(sanitized, expected.structured));
     const legacy = toLegacyAmenities(sanitized);
     try {
       const result = await scoped(viewer, (db) => db.query(
@@ -2041,7 +2058,9 @@ async function route(req, res) {
   }
   if (ownerReply && method === "PUT") {
     requireUser(id);
-    const message = field(await body(req), "body", 2000);
+    // Up to 2,000 code points, including 12-byte JSON-escaped characters.
+    const message = field(await body(req, 32 * 1024, { strictUtf8: true }), "body", 2000, codePointLength);
+    if (!message.isWellFormed() || message.includes("\0")) throw new ApiError(400, "Réponse invalide");
     const answer = await scoped(id, (db) =>
       db.query("SELECT public.qmaps_publish_owner_reply($1,$2,$3) AS updated", [
         ownerReply[1],
@@ -2051,6 +2070,16 @@ async function route(req, res) {
     );
     if (!answer.rows[0].updated) throw new ApiError(404, "Avis introuvable");
     return reply(res, 204);
+  }
+  if (ownPhoto) {
+    const viewer = requireUser(id);
+    requireBoundAccount(url.searchParams, viewer);
+    const [, placeId, photoId] = ownPhoto;
+    const { rows: [result] } = await pool.query(
+      "SELECT EXISTS (SELECT 1 FROM qmaps_private.media WHERE id=$1 AND business_id=$2 AND user_id=$3) AS present",
+      [photoId, placeId, viewer],
+    );
+    return reply(res, 200, { id: photoId, placeId, present: result.present });
   }
   const photo = photoRoute.exec(path);
   if (
@@ -2128,7 +2157,8 @@ async function route(req, res) {
           CASE WHEN ${publicContact} THEN b.website END AS website,
           CASE WHEN ${publicContact} THEN b.status END AS operating_status,
           owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
-          owner_user_id IS NULL AND NOT is_claimed AND NOT public.qmaps_is_demo_place(id,name) AS claimable,
+          (${directoryListedStatus} AND owner_user_id IS NULL AND NOT is_claimed
+            AND NOT public.qmaps_is_demo_place(b.id,b.name)) IS TRUE AS claimable,
           attributes->'qmaps_directory_import' AS directory_import,
           (SELECT json_build_object('title', c.title, 'body', c.body, 'link_url', c.link_url)
             FROM public.business_content c
@@ -2162,10 +2192,12 @@ async function route(req, res) {
   }
   if (action === "reviews" && method === "PUT") {
     requireUser(id);
-    const data = await body(req);
+    // A 4,000-code-point review can require up to 48,000 bytes in JSON escapes.
+    const data = await body(req, 64 * 1024, { strictUtf8: true });
     if (!Number.isInteger(data.rating) || data.rating < 1 || data.rating > 5)
       throw new ApiError(400, "Note de 1 à 5 requise");
-    const message = field(data, "body", 4000);
+    const message = field(data, "body", 4000, codePointLength);
+    if (!message.isWellFormed() || message.includes("\0")) throw new ApiError(400, "Avis invalide");
     const review = await scoped(id, async (db) => {
       const place = first(
         await db.query(
@@ -2249,8 +2281,10 @@ async function route(req, res) {
   }
   if (action === "posts" && method === "POST") {
     checkExpectedAccount(url.searchParams, id);
-    const obj = await body(req);
-    const values = [business, field(obj, "title", 100), field(obj, "body", 2000)];
+    const obj = await body(req, postContentBodyLimit, { strictUtf8: true });
+    if (![obj.title, obj.body].every(storablePostText))
+      throw new ApiError(400, "Contenu de publication invalide");
+    const values = [business, postField(obj, "title"), postField(obj, "body")];
     const { requestId } = obj;
     if (requestId !== undefined && (typeof requestId !== "string" || requestId.length !== 36 ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) {
@@ -2316,7 +2350,7 @@ async function route(req, res) {
       obj.party_size > 30
     )
       throw new ApiError(400, "Nombre de personnes invalide");
-    const name = field(obj, "name", 80);
+    const name = field(obj, "name", 80, codePointLength);
     try {
       const result = await scoped(id, db => db.query(
         "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",

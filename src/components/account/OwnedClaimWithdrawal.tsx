@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 export type ClaimWithdrawalAttempt = { claimId: string; sessionRequired: boolean; writeRefused: boolean };
 const unconfirmed = "Le retrait n’a pas été confirmé. Vérifiez le reçu avant de conclure.";
@@ -9,22 +9,7 @@ const deniedSession = (error: unknown) => error instanceof QmapsRequestError &&
   (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
 const states = ["pending", "withdrawn", "approved", "rejected", "superseded"] as const;
 type ReceiptStatus = (typeof states)[number];
-
-async function withDeadline<T>(signal: AbortSignal, task: (signal: AbortSignal) => Promise<T>) {
-  if (signal.aborted) throw new Error("Lecture interrompue");
-  const request = new AbortController();
-  const abort = () => request.abort();
-  signal.addEventListener("abort", abort, { once: true });
-  const timeout = setTimeout(abort, 9_000);
-  try {
-    const result = await task(request.signal);
-    if (request.signal.aborted) throw new Error("Lecture interrompue");
-    return result;
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener("abort", abort);
-  }
-}
+const withdrawalDeadlineMs = 9_000;
 
 function readReceipt(value: unknown, account: string, placeId: string, claimId: string): ReceiptStatus | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -62,7 +47,9 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
   async function reread(pending: ClaimWithdrawalAttempt, signal: AbortSignal) {
     const id = pending.claimId;
     try {
-      const value = await withDeadline(signal, scoped => ownedApi<unknown>(path(id), "GET", undefined, scoped));
+      const value = await withOwnedRequestDeadline(
+        signal, scoped => ownedApi<unknown>(path(id), "GET", undefined, scoped), withdrawalDeadlineMs,
+      );
       if (signal.aborted) return;
       const state = readReceipt(value, viewer, place, id);
       // A matching pending receipt reopens confirmation only after the POST
@@ -96,7 +83,9 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
     remember(submitted);
     void run(async signal => {
       try {
-        const receipt = await withDeadline(signal, scoped => ownedApi<unknown>(path(claimId), "POST", { confirmed: true }, scoped));
+        const receipt = await withOwnedRequestDeadline(
+          signal, scoped => ownedApi<unknown>(path(claimId), "POST", { confirmed: true }, scoped), withdrawalDeadlineMs,
+        );
         if (signal.aborted) return;
         if (readReceipt(receipt, viewer, place, claimId) === "withdrawn") return resolved(claimId, true);
       } catch (error) {
@@ -116,7 +105,7 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
     void run(async signal => {
       if (attempt.sessionRequired) {
         try {
-          const account = await withDeadline(signal, currentDirectoryAccount);
+          const account = await withOwnedRequestDeadline(signal, currentDirectoryAccount, withdrawalDeadlineMs);
           if (signal.aborted) return;
           if (account !== viewer) { setNotice("Reconnectez-vous au compte qui a envoyé cette demande."); return; }
           remember({ ...attempt, sessionRequired: false });

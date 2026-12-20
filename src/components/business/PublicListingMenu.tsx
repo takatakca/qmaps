@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
 import { formatPriceCents, groupMenuItemsByCategory, type MenuItem } from "@/lib/menuItems";
+import { withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 const itemLimit = 60;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -48,18 +49,17 @@ export default function PublicListingMenu({ place, credentials }: { place: strin
     const commit = (value: Result) => {
       if (!signal.aborted) setLoaded({ place, credentials, attempt, value });
     };
-    async function read() {
-      try {
-        const response = await fetch(`/api/v1/browser/places/${encodeURIComponent(place)}/menu`, {
-          method: "GET", credentials, cache: "no-store", signal,
-        });
-        if (response.status === 404) return;
-        const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
-        if (response.status !== 200 || mime !== "application/json") throw new Error("Menu public indisponible");
-        if (!signal.aborted) commit({ items: publicMenu(await response.json(), place) });
-      } catch { commit({ unavailable: true }); }
-    }
-    void read();
+    void withOwnedRequestDeadline(signal, async bounded => {
+      const response = await fetch(`/api/v1/browser/places/${encodeURIComponent(place)}/menu`, {
+        method: "GET", credentials, cache: "no-store", signal: bounded,
+      });
+      if (response.status === 404) return null;
+      const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+      if (response.status !== 200 || mime !== "application/json") throw new Error("Menu public indisponible");
+      return publicMenu(await response.json(), place);
+    }).then(items => {
+      if (items) commit({ items });
+    }).catch(() => commit({ unavailable: true }));
     return () => request.abort();
   }, [place, credentials, attempt]);
 

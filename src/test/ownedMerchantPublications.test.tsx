@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import { ownedListingManageUrl } from "@/lib/ownedRoutes";
@@ -113,20 +113,48 @@ describe("editing a published bulletin exactly", () => {
   const exact = (fields: typeof original) => Response.json({ id: legacyId, placeId: place.id, ...fields });
   const controls = () => host.querySelector<HTMLFormElement>('form[aria-label="Modifier l’actualité"]')!;
 
-  async function editFields() {
+  async function editFields(fields = revised) {
     await click("Modifier l’actualité");
     await vi.waitFor(() => expect(controls()?.querySelector('input[name="title"]')).toHaveValue(original.title));
     const title = controls().querySelector<HTMLInputElement>('input[name="title"]')!;
     const body = controls().querySelector<HTMLTextAreaElement>('textarea[name="body"]')!;
     expect(body).toHaveValue(original.body);
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, revised.title);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, fields.title);
       title.dispatchEvent(new Event("input", { bubbles: true }));
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(body, revised.body);
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(body, fields.body);
       body.dispatchEvent(new Event("input", { bubbles: true }));
     });
     return controls();
   }
+
+  const unicodeLimit = { title: "🌱".repeat(100), body: "🌱".repeat(2000) };
+
+  it("accepts the exact Unicode length limits in both fields of a published bulletin", async () => {
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) =>
+      exact(method === "GET" ? original : unicodeLimit));
+    await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }]), undefined,
+      undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    const form = await editFields(unicodeLimit);
+    await click("Enregistrer l’actualité");
+    expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined],
+      [legacyId, "PUT", { ...unicodeLimit, expected: original }]]);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité mise à jour"));
+    expect(form.querySelector('input[name="title"]')).not.toHaveAttribute("maxlength");
+    expect(form.querySelector('textarea[name="body"]')).not.toHaveAttribute("maxlength");
+  });
+
+  it.each(["title", "body"] as const)("rejects one code point beyond the %s limit before sending", async field => {
+    const respond = vi.fn((_post: string, _method: string, _payload: unknown) => exact(original));
+    await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }]), undefined,
+      undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    await editFields({ ...unicodeLimit, [field]: unicodeLimit[field] + "🌱" });
+    await click("Enregistrer l’actualité");
+    expect(host).toHaveTextContent("Vérifiez le titre et le texte de l’actualité.");
+    expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined]]);
+  });
 
   it.each(["direct", "lost after commit"])("keeps the same public bulletin after confirmation (%s)", async mode => {
     let stored = original;
@@ -152,6 +180,103 @@ describe("editing a published bulletin exactly", () => {
       ...(mode === "direct" ? [] : [[legacyId, "GET", undefined]]),
     ]);
     expect(workspace.send).not.toHaveBeenCalled();
+  });
+
+  it("retries the exact revision after a stalled bulletin request", async () => {
+    let finishLate: ((response: Response) => void) | undefined;
+    const read = vi.fn(async () => exact(original)).mockImplementationOnce(() =>
+      new Promise<Response>(resolve => { finishLate = resolve; }));
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) => {
+      expect(method).toBe("GET");
+      return read();
+    });
+    const workspace = await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }, otherPost]),
+      undefined, undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    vi.useFakeTimers();
+    try {
+      await click("Modifier l’actualité");
+      expect(host).toHaveTextContent("Lecture de l’actualité…");
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(button("Réessayer la lecture de l’actualité")).toBeEnabled();
+      expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined]]);
+      await click("Réessayer la lecture de l’actualité");
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(original.title);
+      await act(async () => {
+        finishLate?.(exact(competing));
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(original.title);
+      expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined], [legacyId, "GET", undefined]]);
+      expect(workspace.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("confirms a recorded edit by readback after a stalled bulletin request", async () => {
+    let stored = original;
+    let finishLate: ((response: Response) => void) | undefined;
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) => {
+      if (method === "GET") return exact(stored);
+      stored = revised;
+      return new Promise<Response>(resolve => { finishLate = resolve; });
+    });
+    const workspace = await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...stored }, otherPost]),
+      undefined, undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    await editFields();
+    vi.useFakeTimers();
+    try {
+      await click("Enregistrer l’actualité");
+      expect(host).toHaveTextContent("Enregistrement…");
+      expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined], [legacyId, "PUT", { ...revised, expected: original }]]);
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(host).toHaveTextContent("Actualité mise à jour");
+      await act(async () => finishLate?.(exact(competing)));
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(revised.title);
+      expect(respond.mock.calls).toEqual([
+        [legacyId, "GET", undefined], [legacyId, "PUT", { ...revised, expected: original }], [legacyId, "GET", undefined],
+      ]);
+      expect(workspace.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows manual readback of the edit after a stalled bulletin request", async () => {
+    let finishLate: ((response: Response) => void) | undefined;
+    const read = vi.fn<() => Response | Promise<Response>>(() => exact(revised))
+      .mockReturnValueOnce(exact(original))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finishLate = resolve; }));
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) => method === "GET" ? read()
+      : Response.json({ error: "Réponse perdue" }, { status: 503 }));
+    const workspace = await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }, otherPost]),
+      undefined, undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    await editFields();
+    vi.useFakeTimers();
+    try {
+      await click("Enregistrer l’actualité");
+      expect(host).toHaveTextContent("Vérification de l’actualité…");
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(button("Vérifier l’actualité")).toBeEnabled();
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(revised.title);
+      const firstAttempt = [
+        [legacyId, "GET", undefined], [legacyId, "PUT", { ...revised, expected: original }], [legacyId, "GET", undefined],
+      ];
+      expect(respond.mock.calls).toEqual(firstAttempt);
+      await click("Vérifier l’actualité");
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(host).toHaveTextContent("Actualité mise à jour");
+      await act(async () => finishLate?.(exact(competing)));
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(revised.title);
+      expect(respond.mock.calls).toEqual([...firstAttempt, [legacyId, "GET", undefined]]);
+      expect(workspace.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(["\n  Texte hérité\r\navec marges  ", ""])("conserve le corps hérité lors d’une correction de titre (%j)", async body => {
@@ -358,6 +483,28 @@ describe("publishing from the native merchant workspace", () => {
     expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
   });
 
+  it("allows a retry when refreshing published news stalls", async () => {
+    const read = vi.fn(async (_id: string) => Response.json([storedPost]))
+      .mockImplementationOnce(async () => Response.json([]))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const editor = await open(accepted, owner, place, read);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune actualité publiée."));
+    vi.useFakeTimers();
+    try {
+      await act(async () => { void cache.invalidateQueries({ queryKey: ["qmaps-owned-posts", place.id], exact: true }); });
+      expect(read.mock.calls).toEqual([[place.id], [place.id]]);
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(button("Réessayer de charger les actualités")).toBeEnabled();
+      await click("Réessayer de charger les actualités");
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(host).toHaveTextContent(draft.title);
+      expect(read.mock.calls).toEqual([[place.id], [place.id], [place.id]]);
+      expect(editor.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("restores an explicitly saved draft only to that account and listing, without any publication", async () => {
     const original = await open(accepted);
     original.title.value = draft.title;
@@ -381,6 +528,62 @@ describe("publishing from the native merchant workspace", () => {
     const restored = await open(accepted);
     expect(restored.title.value).toBe(draft.title);
     expect(restored.body.value).toBe(draft.body);
+    expect(restored.send).not.toHaveBeenCalled();
+  });
+
+  it("restores and publishes a draft at the Unicode character limits without truncation", async () => {
+    const unicode = { title: "𠮷".repeat(100), body: "🧪".repeat(2000) };
+    const original = await open(accepted);
+    original.title.value = unicode.title;
+    original.body.value = unicode.body;
+    await click("Enregistrer le brouillon");
+    expect(host).toHaveTextContent("Brouillon enregistré dans cet onglet.");
+    expect(original.send).not.toHaveBeenCalled();
+
+    restart();
+    const restored = await open(({ requestId, title }) => Response.json({ id: requestId, title }, { status: 201 }));
+    expect(restored.title.value).toBe(unicode.title);
+    expect(restored.body.value).toBe(unicode.body);
+    await act(async () => restored.submit());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
+    expect(restored.send).toHaveBeenCalledExactlyOnceWith({ ...unicode, requestId: expect.stringMatching(uuid) });
+  });
+
+  it.each([
+    { title: "𠮷".repeat(101), body: draft.body },
+    { title: draft.title, body: "🧪".repeat(2001) },
+    { title: "Titre\ud800", body: draft.body },
+    { title: draft.title, body: "Texte\u0000interdit" },
+  ])("rejects invalid new post content without POST", async ({ title, body }) => {
+    const editor = await open(accepted);
+    editor.title.value = title;
+    editor.body.value = body;
+    await act(async () => editor.submit());
+    expect(host).toHaveTextContent("Le titre est limité à 100 caractères et le texte à 2 000.");
+    expect(editor.send).not.toHaveBeenCalled();
+    expect(editor.title.value).toBe(title);
+    expect(editor.body.value).toBe(body);
+  });
+
+  it("recovers the exact Unicode publication reference across a reload after a lost response", async () => {
+    const unicode = { title: "𠮷".repeat(100), body: "🧪".repeat(2000) };
+    let published: { id: string; title: string; body: string };
+    const original = await open(({ requestId, title, body }) => {
+      published = { id: requestId, title, body };
+      return Response.json({ error: "Réponse temporairement indisponible" }, { status: 503 });
+    });
+    original.title.value = unicode.title;
+    original.body.value = unicode.body;
+    await click("Enregistrer le brouillon");
+    await act(async () => original.submit());
+    await vi.waitFor(() => expect(button("Reprendre le brouillon")).toBeEnabled());
+    expect(original.send).toHaveBeenCalledExactlyOnceWith({ ...unicode, requestId: expect.stringMatching(uuid) });
+
+    restart();
+    const restored = await open(accepted, owner, place, () => Response.json([published]));
+    expect(restored.form).toHaveTextContent("L’envoi n’est pas confirmé. Consultez les actualités");
+    await click("Vérifier les actualités");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
     expect(restored.send).not.toHaveBeenCalled();
   });
 
@@ -481,6 +684,43 @@ describe("publishing from the native merchant workspace", () => {
       expect(next.send).not.toHaveBeenCalled();
     },
   );
+
+  it("retries a stalled publication check without sending the draft again", async () => {
+    let committed: (typeof draft & { id: string }) | null = null;
+    const read = vi.fn(async (_id: string) => Response.json(committed ? [committed] : []))
+      .mockImplementationOnce(async () => Response.json([]))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const editor = await open(({ requestId, title, body }) => {
+      committed = { id: requestId, title, body };
+      return Response.json({ error: "Réponse temporairement indisponible" }, { status: 503 });
+    }, owner, place, read);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith(place.id));
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await click("Enregistrer le brouillon");
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => { editor.submit(); });
+      expect(button("Vérifier les actualités")).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(host).toHaveTextContent("Impossible de vérifier les actualités. Votre saisie est conservée.");
+      expect(editor.title.value).toBe(draft.title);
+      expect(editor.body.value).toBe(draft.body);
+      expect(button("Vérifier les actualités")).toBeEnabled();
+
+      act(() => onlineManager.setOnline(false));
+      await click("Vérifier les actualités");
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(host).toHaveTextContent("Actualité publiée");
+      expect(editor.body.value).toBe("");
+      expect(read.mock.calls).toEqual([[place.id], [place.id], [place.id]]);
+      expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+    } finally {
+      act(() => onlineManager.setOnline(true));
+      vi.useRealTimers();
+    }
+  });
 
   it("ne déduit pas un reçu d’un texte identique enregistré sous un identifiant classique différent", async () => {
     let seenByPublic = false;

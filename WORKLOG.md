@@ -1,10 +1,51 @@
-2026-12-20 | Codex | codex/qmaps-live-diagnostic-exact-web → PR #500 | active | Actualiser la base et vérifier les critères de convergence | Valider les réponses avant comparaison.
-
-2026-12-20 | Codex | codex/qmaps-claim-decision-history-deadline | deux blocages reproduits et 209 tests ciblés verts | relancer la lecture des décisions et de leur reçu exact après une réponse suspendue | confirmer la recette Chromium et la CI avant fusion
+2026-12-20 | Codex | codex/qmaps-live-diagnostic-exact-web → PR #500 | base 448752e8 intégrée, diagnostic public à confirmer | Seules les réponses release validées comptent pour la convergence API. Sept scénarios locaux réussis. | Maintenir le brouillon jusqu’à confirmation du Web et des API.
 
 2026-12-20 | ChatGPT | codex/qmaps-live-diagnostic-exact-web → PR #500 | contrôle relancé après #524 | Vérifier la version Web contre la base actuelle et les routes Collections sans modifier les critères | Conserver le brouillon tant que les preuves Web et API divergent.
 
 2026-12-20 | Codex | codex/qmaps-live-diagnostic-exact-web → PR #500 | observations horodatées et diagnostic de production encore en échec | contrôler le SHA Web demandé, les refus des préférences et l’heure de chaque lecture publique | attendre les versions Web et API attendues avant fusion
+
+2026-12-20 | Codex | codex/qmaps-standalone-recent-directory | blocage reproduit, 39 tests ciblés et recettes Chromium/PostgreSQL vertes | ouvrir les consultations récentes depuis la recherche autonome | confirmer la CI puis relever les versions servies
+
+2026-12-20 | Codex | codex/qmaps-independent-directory-and-closure | défauts reproduits, 175 tests ciblés et recettes Chromium/PostgreSQL réussis | ouvrir l’annuaire autonome et relire la fermeture client après une réponse suspendue | confirmer la CI puis relever les versions servies
+
+2026-12-20 | Codex | codex/qmaps-independent-claim-and-client-reviews | défauts reproduits, 363 tests ciblés et recettes Chromium/PostgreSQL réussis | ouvrir la fiche de revendication autonome et respecter la limite Unicode des avis client | confirmer la CI puis relever les versions Web et API servies
+
+2026-12-20 | Codex | codex/qmaps-independent-browser-start | blocage reproduit, 99 tests et recettes Chromium/PostgreSQL vertes | démarrer le compte, la console, la fermeture et les avis marchands sans configuration Classic | confirmer les deux builds en CI et vérifier le Web servi
+2026-12-20 | Codex | codex/qmaps-cover-confirmation-and-posts | trois défauts reproduits, 178 tests Web ciblés et recette PostgreSQL réussis | relire la couverture après une réponse suspendue et accepter l’édition des actualités Unicode avec leur version attendue | confirmer Chromium et la CI puis relever les versions Web et API servies
+
+2026-12-20 | Codex | codex/qmaps-merchant-categories-history-recovery | défauts reproduits, 233 tests ciblés et recettes Chromium et PostgreSQL réussis | relancer les relectures de catégories, d’histoire, d’avis et de prise en charge, puis aligner la limite Unicode des réponses marchandes | confirmer la CI puis relever les SHA Web et API en production
+
+2026-12-20 | Codex | codex/qmaps-merchant-listing-verification | défauts reproduits, 239 tests ciblés verts et recettes isolées | reprendre la visibilité publique, les commodités, les attributs et la disponibilité côté client, puis accepter les deux récits Unicode échappés | confirmer les contrôles puis relever les SHA Web et API en ligne
+
+2026-12-20 | Codex | codex/qmaps-account-read-recovery | défauts reproduits, 242 tests ciblés et recettes Chromium et PostgreSQL réussis | rétablir les listes, la déconnexion, la lecture d’avis et le statut marchand, puis préserver les commodités héritées | confirmer la CI puis relever les versions Web et API en production
+
+2026-12-20 | Codex | codex/qmaps-public-listing-read-recovery | défauts reproduits, 239 tests ciblés et recettes Chromium et PostgreSQL réussis | rétablir les lectures de fiche, de publication et de déblocage, puis préserver les notes d’horaire héritées | confirmer la CI et vérifier les SHA Web et API en production
+
+2026-12-20 | Codex | codex/qmaps-waitlist-queue-recovery | défauts reproduits, 215 tests ciblés verts | rétablir les lectures de la file marchande et de l’annuaire, puis préserver les champs d’adresse hérités | confirmer la CI puis vérifier le Web et l’API en production
+
+2026-12-20 | Codex | codex/qmaps-console-read-recovery | défauts reproduits, 177 tests ciblés et recettes Chromium et PostgreSQL réussis | reprendre les lectures de fermeture du compte et de la file administrative, puis aligner la création d’actualités sur les bornes Unicode de l’édition | confirmer la CI puis vérifier Web et API séparément
+
+2026-12-20 | Codex | codex/qmaps-photo-removal-and-history | défauts reproduits, 230 tests ciblés et recette PostgreSQL réussis | vérifier le retrait d’une photo personnelle après une réponse perdue et enregistrer l’histoire du commerce sans écrêter la saisie Unicode | confirmer la CI puis vérifier séparément le Web et l’API en production
+
+2026-12-20 | Codex | PR #512 | défauts reproduits, 265 tests ciblés et recettes Chromium et PostgreSQL réussis | reprendre l’accès au suivi et à la gestion, confirmer le réglage de liste d’attente et retirer une catégorie désactivée déjà assignée | confirmer la CI du vérificateur compatible et vérifier Web et API en production
+
+2026-12-20 | Codex | codex/qmaps-verify-publication-consent | défauts reproduits, 73 tests ciblés et recette Chromium-PostgreSQL réussis | confirmer le consentement marchand du même compte après une réponse perdue, avec relance de la lecture | confirmer la CI puis le module Web servi
+
+2026-12-20 | Codex | PR #510 | défauts reproduits, 78 tests ciblés et recette Chromium-PostgreSQL réussis sur deux comptes isolés | consulter les conversations QMAPS depuis Mon espace sans les marquer comme lues et reprendre la lecture après une panne réseau | confirmer la CI et contrôler le module Web servi
+
+2026-12-20 | Codex | codex/qmaps-verified-read-recovery | trois défauts reproduits, 160 tests ciblés et recette PostgreSQL réussis | préserver le fil de messagerie, reprendre la disponibilité du menu après relecture et accepter le JSON échappé du profil d’un propriétaire approuvé | confirmer la CI et vérifier séparément Web et API en ligne
+
+2026-12-20 | Codex | codex/qmaps-claim-listing-availability | défaut d’admissibilité reproduit, recettes HTTP et PostgreSQL réussies avec la migration 066 | bloquer les nouvelles demandes et approbations sur les fiches hors annuaire tout en gardant les reçus exacts | confirmer la CI du candidat et vérifier séparément la révision de l’API publique
+
+2026-12-20 | Codex | codex/qmaps-management-confirmed-state | 224 tests ciblés et recette HTTP PostgreSQL réussis | préserver les décisions confirmées et les noms Unicode dans la liste d’attente, permettre de reprendre le brouillon du bouton d’action | confirmer Chromium et la CI avant fusion puis vérifier le Web servi
+
+2026-12-20 | Codex | codex/qmaps-merchant-validation | deux défauts reproduits, 161 tests et recette API PostgreSQL verts | aligner la longueur Unicode des modifications d’actualité et la longueur encodée des sites web du commerçant | confirmer la CI avant fusion et vérifier les SHA en production
+
+2026-12-20 | Codex | codex/qmaps-claim-management-recovery | huit régressions reproduites et 401 tests ciblés verts | relire les reçus de retrait et d’édition d’actualité après une réponse suspendue et recalculer l’année de fondation autorisée | confirmer les recettes isolées et la CI avant fusion
+
+2026-12-20 | Codex | codex/qmaps-management-request-deadlines | cinq blocages reproduits et 145 tests ciblés verts | relancer la file et les reçus de transfert, puis relire les réponses aux avis après un envoi suspendu | confirmer Chromium et la CI puis vérifier le Web servi
+
+2026-12-20 | Codex | codex/qmaps-claim-decision-history-deadline | deux blocages reproduits et 209 tests ciblés verts | relancer la lecture des décisions et de leur reçu exact après une réponse suspendue | confirmer la recette Chromium et la CI avant fusion
 
 2026-12-20 | Codex | codex/qmaps-creation-post-deadline → PR #502 | 213 tests ciblés et recette Chromium-PostgreSQL réussis | relire la fiche créée après une réponse POST suspendue en conservant la clé de création | confirmer la CI avant fusion puis vérifier le Web servi
 

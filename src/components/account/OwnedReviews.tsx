@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import PublicReviewList from "@/components/business/PublicReviewList";
-import { loadPublicPlaceSection, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { loadPublicPlaceSection, ownedApi, ownedApiWithDeadline, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
 
 type Review = {
@@ -110,18 +110,18 @@ function ScopedReviews({
   const reviewQueryKey = ["qmaps-owned-reviews", place, viewer,
     ...(portalOwner ? ["merchant-portal"] : []),
     ...(paging ? ["owner-pages-v1", cursor] : [scopedEdit ? (owner ? "merchant" : "customer") : preview ?? "default"])];
-  async function readOwnerPage(selector: { after?: string; review?: string }, signal?: AbortSignal) {
+  async function readOwnerPage(selector: { after?: string; review?: string }, signal: AbortSignal) {
     const params = new URLSearchParams({ account: viewer });
     if (selector.after) params.set("after", selector.after);
     if (selector.review) params.set("review", selector.review);
-    return readOwnerReviewPage(await ownedApi<unknown>(`places/${encodeURIComponent(place)}/owner-reviews?${params}`, "GET", undefined, signal));
+    return readOwnerReviewPage(await ownedApiWithDeadline<unknown>(`places/${encodeURIComponent(place)}/owner-reviews?${params}`, signal));
   }
   const reviews = useQuery({
     queryKey: reviewQueryKey,
     queryFn: async ({ signal }): Promise<ReviewPage> => paging ? readOwnerPage({ after: cursor }, signal) : {
       items: readReviewList(preview
         ? await loadPublicPlaceSection<unknown>(place, "reviews", preview, signal)
-        : await ownedApi<unknown>(scopedEdit ? scopedPath : path, "GET", undefined, signal)),
+        : await ownedApiWithDeadline<unknown>(scopedEdit ? scopedPath : path, signal)),
       nextAfter: null,
     },
     ...(portalOwner ? { refetchOnMount: "always" as const, gcTime: 0 } : {}),
@@ -130,9 +130,10 @@ function ScopedReviews({
   const authored = useQuery({
     queryKey: ["qmaps-private-authored-review", exactAuthor ? viewer : null, exactAuthor ? place : null],
     queryFn: async ({ signal }) => readAuthoredReview(
-      await ownedApi<unknown>(`${path}/mine?${account}`, "GET", undefined, signal), place, viewer,
+      await ownedApiWithDeadline<unknown>(`${path}/mine?${account}`, signal), place, viewer,
     ),
     enabled: exactAuthor,
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
@@ -339,9 +340,15 @@ function ScopedReviews({
                   onSubmit={(e) => {
                     const draft = values(e).get("reply");
                     if (typeof draft !== "string") return;
-                    const reply = { id: review.id, body: draft.trim() };
+                    const body = draft.trim();
+                    if (!body || Array.from(body).length > 2000) {
+                      setMessage("La réponse doit contenir de 1 à 2 000 caractères.");
+                      return;
+                    }
+                    const reply = { id: review.id, body };
+                    const replyPath = `${path}/${encodeURIComponent(review.id)}/reply?${account}`;
                     void save(
-                      () => ownedApi(`${path}/${encodeURIComponent(review.id)}/reply?${account}`, "PUT", { body: reply.body }),
+                      () => withOwnedRequestDeadline(undefined, signal => ownedApi(replyPath, "PUT", { body: reply.body }, signal)),
                       noContentReceipt, "Réponse publiée", reply,
                     );
                   }}
@@ -358,7 +365,6 @@ function ScopedReviews({
                         else drafts.current.set(review.id, { original: review.owner_reply, text });
                       }}
                       required
-                      maxLength={2000}
                       className="block w-full rounded border p-2"
                     />
                   </label>
@@ -390,11 +396,16 @@ function ScopedReviews({
           className="space-y-2"
           onSubmit={(e) => {
             const data = values(e);
+            const draft = data.get("review");
+            if (typeof draft !== "string") return;
+            const body = draft.trim();
+            if (!body || Array.from(body).length > 4_000) {
+              setMessage("L’avis doit contenir de 1 à 4 000 caractères.");
+              return;
+            }
+            const review = { rating: Number(data.get("rating")), body };
             void save(
-              () => ownedApi(scopedPath, "PUT", {
-                rating: Number(data.get("rating")),
-                body: data.get("review"),
-              }),
+              () => withOwnedRequestDeadline(undefined, signal => ownedApi(scopedPath, "PUT", review, signal)),
               receipt => reviewReceipt(receipt, mine?.id), "Avis enregistré",
             );
           }}
@@ -426,7 +437,6 @@ function ScopedReviews({
               defaultValue={mine?.body ?? ""}
               required
               disabled={scopeBlocked}
-              maxLength={4000}
               className="block w-full rounded border p-2"
             />
           </label>
@@ -436,9 +446,10 @@ function ScopedReviews({
               disabled={actionsDisabled}
               type="button"
               variant="outline"
-              onClick={() =>
-                void save(() => ownedApi(scopedPath, "DELETE"), noContentReceipt, "Avis retiré")
-              }
+              onClick={() => void save(
+                () => withOwnedRequestDeadline(undefined, signal => ownedApi(scopedPath, "DELETE", undefined, signal)),
+                noContentReceipt, "Avis retiré",
+              )}
             >
               Retirer mon avis
             </Button>

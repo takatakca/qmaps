@@ -23,6 +23,7 @@ export default function OwnedWaitlistAvailability(props: Props) {
       }
       return settings.waitlist;
     },
+    networkMode: "always",
     retry: false,
   });
 

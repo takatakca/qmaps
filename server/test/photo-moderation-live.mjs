@@ -45,9 +45,24 @@ try {
     method: "POST", token: owner.token, image: png, status: 201,
   })).json();
   const photo = `/v1/photos/${id}`;
+  const presence = `/v1/browser/me/places/${place.id}/photos/${id}`;
+  const ownerPresence = presence + "?account=" + owner.user_id;
+  async function checkPresence(path, token, present, placeId = place.id) {
+    const response = await request(path, { token });
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await response.json(), { id, placeId, present });
+  }
   const preview = `/v1/browser/console/photo-reports/${id}/preview`;
   const account = `?account=${admin.id}`;
   assert.deepEqual(Buffer.from(await (await request(photo)).arrayBuffer()), png);
+  await checkPresence(ownerPresence, owner.token, true);
+  const otherPlace = "10000000-0000-4000-8000-000000000000";
+  await checkPresence(ownerPresence.replace(place.id, otherPlace), owner.token, false, otherPlace);
+  await checkPresence(presence + "?account=" + visitor.user_id, visitor.token, false);
+  await request(ownerPresence, { token: visitor.token, status: 409 });
+  await request(presence, { token: owner.token, status: 400 });
+  await request(ownerPresence + "&account=" + owner.user_id, { token: owner.token, status: 400 });
+  await request(ownerPresence, { status: 401 });
   await request(preview + account, { token: adminToken, status: 404 });
   await request(photo + "/report", { method: "POST", token: visitor.token, status: 204 });
   await request(`/v1/places/${place.id}/report`, {
@@ -61,6 +76,7 @@ try {
   const queue = await (await request("/v1/console/photo-reports", { token: adminToken })).json();
   assert.deepEqual(queue.find(item => item.id === id), { id, name: "Fiche masquée", reports: 1 });
   await request(photo, { status: 404 });
+  await checkPresence(ownerPresence, owner.token, true);
 
   const anonymous = await request(preview, { status: 401 });
   assert.equal(anonymous.headers.get("cache-control"), "private, no-store");
@@ -88,6 +104,7 @@ try {
   await request(preview + account, { token: adminToken, status: 404 });
   await request(photo, { status: 404 });
   await request(photo, { method: "DELETE", token: owner.token, status: 204 });
+  await checkPresence(ownerPresence, owner.token, false);
 
   const [origin, sibling] = await Promise.all(["A", "B"].map(async label => (await (await request("/v1/places", {
     method: "POST", token: owner.token, status: 201,

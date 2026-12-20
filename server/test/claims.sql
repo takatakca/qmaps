@@ -27,6 +27,13 @@ insert into public.businesses (id, name, address, city, is_active, is_claimed, o
   ('f3000000-0000-4000-8000-000000000004','QA occupied claim','4 rue Fictive','Gatineau',true,true,'f3000000-0000-4000-8000-000000000012','{}'),
   ('f3000000-0000-4000-8000-000000000005','QA inactive claim','5 rue Fictive','Gatineau',false,false,null,'{}'),
   ('f3000000-0000-4000-8000-000000000006','QA previously claimed','6 rue Fictive','Gatineau',true,true,null,'{}');
+-- Legacy rows can have a directory status that disagrees with is_active.
+insert into public.businesses (id,name,address,city,is_active,is_open,status) values
+  ('f3000000-0000-4000-8000-000000000030','QA définitivement fermé','30 rue Fictive','Gatineau',true,false,'permanently_closed'),
+  ('f3000000-0000-4000-8000-000000000031','QA temporairement fermé','31 rue Fictive','Gatineau',true,false,'temporarily_closed'),
+  ('f3000000-0000-4000-8000-000000000032','QA suivi de fermeture','32 rue Fictive','Gatineau',true,true,'open'),
+  ('f3000000-0000-4000-8000-000000000033','QA retrait après fermeture','33 rue Fictive','Gatineau',true,true,'open'),
+  ('f3000000-0000-4000-8000-000000000034','QA statut masqué','34 rue Fictive','Gatineau',true,false,'hidden');
 -- A storefront may have both public news and a separate shop action.
 insert into public.business_content (id,business_id,kind,title,body,link_url,is_published) values
   ('f3000000-0000-4000-8000-000000000020','f3000000-0000-4000-8000-000000000004','post',
@@ -302,6 +309,72 @@ do $test$
 begin
   if exists(select 1 from public.qmaps_own_place_claim_history(null)) then
     raise exception 'Claim history included a different account';
+  end if;
+end
+$test$;
+rollback;
+
+-- A listing may leave the directory while a claim is waiting for review.
+-- Keep the old receipts and decisions independently of new claim eligibility.
+begin;
+do $test$
+declare
+  applicant uuid := 'f3000000-0000-4000-8000-000000000013';
+  reviewer uuid := 'f3000000-0000-4000-8000-000000000010';
+  closed_place uuid := 'f3000000-0000-4000-8000-000000000030';
+  keyed_place uuid := 'f3000000-0000-4000-8000-000000000032';
+  legacy_place uuid := 'f3000000-0000-4000-8000-000000000033';
+  receipt_key uuid := 'f3000000-0000-4000-8000-000000000036';
+  keyed_claim uuid;
+  legacy_claim uuid;
+  test_name text := 'Demandeur de recette';
+  test_email text := 'qa-closed@example.invalid';
+  test_message text := 'Lien attesté avec le commerce de recette.';
+begin
+  perform set_config('qmaps.user_id',applicant::text,true);
+  if public.qmaps_submit_place_claim(closed_place,test_name,test_email,test_message) is distinct from 'not_found'
+    or public.qmaps_submit_place_claim_with_receipt(closed_place,test_name,test_email,test_message,receipt_key)
+      is distinct from 'not_found'
+    or exists (select 1 from public.business_claim_requests where business_id=closed_place) then
+    raise exception 'A new request could be recorded for a permanently closed place';
+  end if;
+  if public.qmaps_submit_place_claim_with_receipt(keyed_place,test_name,test_email,test_message,receipt_key)
+      is distinct from 'pending'
+    or public.qmaps_submit_place_claim(legacy_place,test_name,test_email,test_message) is distinct from 'pending' then
+    raise exception 'An open listing was unavailable';
+  end if;
+  select id into strict keyed_claim from public.business_claim_requests where business_id=keyed_place;
+  select id into strict legacy_claim from public.business_claim_requests where business_id=legacy_place;
+  update public.businesses set status='permanently_closed',is_open=false where id in (keyed_place,legacy_place);
+
+  if public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'pending'
+    or public.qmaps_submit_place_claim_with_receipt(keyed_place,test_name,test_email,test_message,receipt_key)
+      is distinct from 'pending'
+    or public.qmaps_submit_place_claim(legacy_place,test_name,test_email,test_message) is distinct from 'pending'
+    or public.qmaps_read_place_claim_withdrawal(legacy_place,legacy_claim) is distinct from 'pending'
+    or public.qmaps_withdraw_place_claim(legacy_place,legacy_claim,true) is distinct from 'withdrawn' then
+    raise exception 'A pending receipt, original retry or withdrawal became unavailable after closure';
+  end if;
+
+  perform set_config('qmaps.user_id',reviewer::text,true);
+  if (select q."approvalAvailable" from public.qmaps_pending_place_claims_with_availability() q
+      where q.id=keyed_claim) is distinct from false
+    or public.qmaps_decide_place_claim(keyed_claim,'approve',true) is distinct from 'conflict'
+    or exists (select 1 from public.businesses where id=keyed_place and (owner_user_id is not null or is_claimed)) then
+    raise exception 'Approval was allowed after permanent closure';
+  end if;
+  if public.qmaps_decide_place_claim(keyed_claim,'reject',true) is distinct from 'rejected'
+    or public.qmaps_decide_place_claim(keyed_claim,'reject',true) is distinct from 'rejected' then
+    raise exception 'Rejection and exact replays must remain available';
+  end if;
+
+  perform set_config('qmaps.user_id',applicant::text,true);
+  if public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'rejected' then
+    raise exception 'The rejected claim receipt was lost';
+  end if;
+  update public.businesses set status='open',is_open=true where id=keyed_place;
+  if public.qmaps_submit_place_claim(keyed_place,test_name,test_email,test_message) is distinct from 'pending' then
+    raise exception 'A reopened listing did not accept a new request';
   end if;
 end
 $test$;

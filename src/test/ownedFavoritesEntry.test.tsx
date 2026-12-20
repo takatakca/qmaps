@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Collections from "@/pages/Collections";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
@@ -48,6 +48,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  onlineManager.setOnline(true);
+  vi.useRealTimers();
   cache.clear();
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
@@ -105,6 +107,36 @@ async function openSavedDetail() {
 }
 
 describe("Favorites entry from Collections", () => {
+  it.each([
+    { entryPath: entry, endpoint: favorites, label: "Recharger les favoris" },
+    { entryPath: "/compte", endpoint: api + "places?q=&city=", label: "Recharger les fiches" },
+  ])("relance la même lecture après une réponse suspendue ($entryPath)", async ({ entryPath, endpoint, label }) => {
+    vi.useFakeTimers();
+    let reads = 0;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(viewer);
+      if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url === endpoint) return ++reads === 1 ? new Promise<Response>(() => {}) : Response.json([nativePlace]);
+      throw new Error("Unexpected account request: " + url);
+    });
+    vi.stubGlobal("fetch", request);
+    await open(entryPath);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(reads).toBe(1);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Délai de réponse dépassé.");
+    expect(buttonNamed(label)).toBeEnabled();
+    act(() => onlineManager.setOnline(false));
+    await act(async () => buttonNamed(label)!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    expect(host).toHaveTextContent(nativePlace.name);
+    const scoped = request.mock.calls.filter(([url]) => url === endpoint);
+    expect(scoped).toHaveLength(2);
+    expect(scoped[0][1].signal?.aborted).toBe(true);
+    expect(request.mock.calls.filter(([url]) => url.startsWith(api + "me/bookmarks") || url.startsWith(api + "places?"))).toEqual(scoped);
+  });
+
   it("does not issue two removals from consecutive clicks before re-render", async () => {
     let finish!: (receipt: Response) => void;
     const receipt = new Promise<Response>(resolve => { finish = resolve; });

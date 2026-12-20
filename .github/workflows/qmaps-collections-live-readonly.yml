@@ -88,7 +88,7 @@ jobs:
                 const check = validate(data, response.headers);
                 row.ok = response.status === expected && row.contentType === "application/json" && check.ok;
                 row.note = check.note || (row.ok ? "contract matched" : "HTTP/content contract mismatch");
-                if (label.endsWith("release") && typeof data?.sha === "string") row.sha = data.sha;
+                if (row.ok && label.endsWith("release")) releaseShas.push(data.sha);
               }
             } catch (error) {
               row.note = error?.name === "TimeoutError" ? "request timeout" : "request/network failure";
@@ -102,7 +102,6 @@ jobs:
             await getJson(target.name + " release", target.release, 200, (data, headers) => {
               const shaOk = data?.service === "QMAPS" && data?.component === "api" &&
                 typeof data?.sha === "string" && /^[a-f0-9]{40}$/.test(data.sha);
-              if (shaOk) releaseShas.push(data.sha);
               const noStore = preventsCaching(headers);
               return { ok: shaOk && noStore, note: shaOk ? (noStore ? "valid API SHA; no-store" : "release missing no-store") : "invalid API release manifest" };
             });

@@ -33,6 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   cache.clear();
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
@@ -40,6 +41,24 @@ afterEach(() => {
 });
 
 describe("the merchant's link to the exact public storefront", () => {
+  it("lets the merchant retry a stalled guest body without using the signed-in account", async () => {
+    vi.useFakeTimers();
+    const stalled = Response.json({ id: place });
+    vi.spyOn(stalled, "json").mockReturnValueOnce(new Promise(() => {}));
+    const request = vi.fn().mockResolvedValueOnce(stalled).mockResolvedValueOnce(Response.json({ id: place }));
+    vi.stubGlobal("fetch", request);
+    await render();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("La visibilité publique de cette fiche n’a pas pu être vérifiée.");
+    expect(host.querySelector("a")).toBeNull();
+    expect(request.mock.calls[0][1].signal.aborted).toBe(true);
+    await act(async () => host.querySelector("button")!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    expect(host.querySelector("a")).toHaveAttribute("href", canonical);
+    expect(request.mock.calls.map(([url, init]) => [url, init.method, init.credentials, init.redirect]))
+      .toEqual([[endpoint, "GET", "omit", "error"], [endpoint, "GET", "omit", "error"]]);
+  });
+
   it("verifies the guest route once and opens the canonical listing without discarding edits", async () => {
     const request = vi.fn(async () => Response.json({ id: place }));
     vi.stubGlobal("fetch", request);

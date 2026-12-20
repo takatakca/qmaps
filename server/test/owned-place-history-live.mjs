@@ -6,12 +6,13 @@ export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const path = `/v1/browser/places/${place.id}/history`;
   const guarded = `${path}?account=${owner.user_id}`;
-  async function request(endpoint, { token, method = "GET", data, status = 200 } = {}) {
+  async function request(endpoint, { token, method = "GET", data,
+    json = data === undefined ? undefined : JSON.stringify(data), status = 200 } = {}) {
     const response = await fetch(new URL(endpoint, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(10_000),
       headers: { Origin: "https://qmaps.ca", ...(token && { Cookie: `__Host-qmaps_session=${token}` }),
-        ...(data !== undefined && { "Content-Type": "application/json" }) },
-      body: data === undefined ? undefined : JSON.stringify(data),
+        ...(json !== undefined && { "Content-Type": "application/json" }) },
+      body: json,
     });
     const payload = await response.text();
     assert.equal(response.status, status,
@@ -84,6 +85,26 @@ export async function verifyOwnedPlaceHistory({ localApi, place, owner, observer
   await save(9998, correctedStory.business_history, correctedStory, 400);
   assert.deepEqual(await read(), correctedStory);
   assert.deepEqual(await save(null, null, correctedStory), cleared);
+
+  const fullStory = "🍁".repeat(2000);
+  const replacementStory = "🏪".repeat(2000);
+  const full = await save(1985, fullStory, cleared);
+  const escaped = JSON.stringify({
+    founding_year: 1985,
+    business_history: replacementStory,
+    expected: { founding_year: full.founding_year, business_history: full.business_history },
+  }).replace(/[🍁🏪]/gu, character => Array.from({ length: character.length }, (_, index) =>
+    "\\u" + character.charCodeAt(index).toString(16).padStart(4, "0")).join(""));
+  assert.ok(Buffer.byteLength(escaped) > 32768);
+  const escapedReceipt = await request(guarded, { ...auth, method: "PUT", json: escaped });
+  assert.deepEqual(escapedReceipt, { ...full, business_history: replacementStory });
+  assert.deepEqual(await read(), escapedReceipt);
+  assert.equal((await request(canonicalDetail)).business_history, replacementStory);
+  await request(guarded, { ...auth, method: "PUT", json: escaped, status: 409 });
+  await save(1985, replacementStory + "🍁", escapedReceipt, 400);
+  await request(guarded, { ...auth, method: "PUT", json: escaped + " ".repeat(65536), status: 413 });
+  assert.deepEqual(await read(), escapedReceipt);
+  console.log(`Owner business history: both 2,000-code-point stories fit one guarded request with ${Buffer.byteLength(escaped)} JSON bytes; stale 409, longer story 400 and oversized body 413.`);
   console.log("Owner business history legacy revision: corrections preserve unchanged stored fields; stale 409 and new invalid values 400.");
   console.log("Canonical public place history reflects an owner save and clear on the disposable API.");
   console.log("Owner business history: year/story pair, public projection, conflicts, isolation and validation verified.");

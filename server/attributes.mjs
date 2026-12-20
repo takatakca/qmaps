@@ -14,6 +14,7 @@ const BOOLEAN_KEYS = [
   "Heated outdoor seating", "Rooftop seating", "Caters", "Private dining", "Dogs Allowed", "Good for Happy Hour",
   "Has TV", "Reusable cup discount",
 ];
+const allowedBoolean = new Set(BOOLEAN_KEYS);
 // group id → { kind, values }
 const CHOICE_GROUPS = {
   accepted_cards: { kind: "multi", values: ["Credit", "Debit", "None"] },
@@ -89,7 +90,6 @@ export function sanitizeAttributes(input) {
   if (Object.keys(input).some((k) => !AMENITY_SUBKEYS.includes(k))) return null;
   const { boolean: b = {}, single: s = {}, multi: m = {} } = input;
   if (!isObject(b) || !isObject(s) || !isObject(m)) return null;
-  const allowedBoolean = new Set(BOOLEAN_KEYS);
   const out = { boolean: {}, single: {}, multi: {} };
   for (const [k, v] of Object.entries(b)) {
     if (typeof v !== "boolean") return null;
@@ -108,6 +108,34 @@ export function sanitizeAttributes(input) {
     if (cleaned.length) out.multi[k] = cleaned;
   }
   return out;
+}
+
+// The guarded SQL write compares expected with the stored document under lock.
+// Only retain uneditable data from that snapshot, never from the submitted choices.
+export function retainUneditableAmenityValues(choices, expected) {
+  const boolean = Object.fromEntries(Object.entries(expected.boolean)
+    .filter(([key]) => !allowedBoolean.has(key)));
+  const single = Object.fromEntries(Object.entries(expected.single).filter(([key, value]) => {
+    const group = Object.hasOwn(CHOICE_GROUPS, key) ? CHOICE_GROUPS[key] : null;
+    return group?.kind !== "single" || !group.values.includes(value);
+  }));
+  const multi = Object.fromEntries(Object.entries(expected.multi).flatMap(([key, previous]) => {
+    const group = Object.hasOwn(CHOICE_GROUPS, key) ? CHOICE_GROUPS[key] : null;
+    if (group?.kind !== "multi" || !Array.isArray(previous)) {
+      return Object.hasOwn(choices.multi, key) ? [] : [[key, previous]];
+    }
+    const uneditable = previous.filter(value => !group.values.includes(value));
+    if (!uneditable.length) return [];
+    const selected = choices.multi[key] ?? [];
+    const known = [...new Set(previous.filter(value => group.values.includes(value)))];
+    const unchanged = known.length === selected.length && known.every((value, index) => value === selected[index]);
+    return [[key, unchanged ? previous : [...selected, ...uneditable]]];
+  }));
+  return {
+    boolean: { ...boolean, ...choices.boolean },
+    single: { ...single, ...choices.single },
+    multi: { ...choices.multi, ...multi },
+  };
 }
 
 export function toLegacyAmenities(attrs) {

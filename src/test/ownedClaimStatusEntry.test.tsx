@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
@@ -34,12 +34,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function open(listing = place) {
+async function mount(listing = place, path = `/compte?fiche=${listing.id}`) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
-    <MemoryRouter initialEntries={[`/compte?fiche=${listing.id}`]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <OwnedWorkspace />
     </MemoryRouter>
   </QueryClientProvider>));
+}
+
+async function open(listing = place) {
+  await mount(listing);
   await vi.waitFor(() => expect(host).toHaveTextContent(listing.name));
 }
 
@@ -120,6 +124,77 @@ describe("recovering a private claim link from the exact account listing", () =>
     expect(followLink()).toHaveTextContent("Suivre ma demande de gestion");
     expect(request.mock.calls.filter(([url]) => url.includes("/claim?")).map(([url, options]) =>
       [url, options.method])).toEqual([[claim(client), "GET"], [claim(client), "GET"]]);
+  });
+
+  it("propose de relire le suivi quand la connexion tombe avant son montage", async () => {
+    const previousOnlineState = onlineManager.isOnline();
+    const listingPath = api + "places/" + place.id;
+    let releaseListing!: (result: Response) => void;
+    const listingRead = new Promise<Response>(resolve => { releaseListing = resolve; });
+    const statusRead = vi.fn(() => Response.json({ status: "pending" })).mockImplementationOnce(() => {
+      throw new TypeError("Échec réseau simulé");
+    });
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === listingPath) return listingRead;
+      if (url === claim(client)) return statusRead();
+      return commonRead(url);
+    });
+    vi.stubGlobal("fetch", request);
+    const get = expect.objectContaining({ method: "GET", credentials: "same-origin", cache: "no-store" });
+    const button = (label: string) => [...host.querySelectorAll("button")]
+      .find(element => element.textContent?.trim() === label);
+    const reads = () => request.mock.calls.filter(([url]) => url.includes("/claim?"));
+    try {
+      await mount();
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith(listingPath, get));
+      expect(reads()).toEqual([]);
+      await act(async () => {
+        onlineManager.setOnline(false);
+        releaseListing(Response.json(place));
+      });
+
+      await vi.waitFor(() => expect(host).toHaveTextContent(place.name));
+      expect(button("Retour aux fiches")).toBeEnabled();
+      await vi.waitFor(() => expect(button("Réessayer le suivi de ma demande")).toBeEnabled());
+      expect(onlineManager.isOnline()).toBe(false);
+      expect(followLink()).toBeNull();
+      expect(reads()).toEqual([[claim(client), get]]);
+
+      await act(async () => button("Réessayer le suivi de ma demande")!.click());
+      await vi.waitFor(() => expect(followLink()).toHaveTextContent("Suivre ma demande de gestion"));
+      expect(reads()).toEqual([[claim(client), get], [claim(client), get]]);
+      expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    } finally {
+      await act(async () => onlineManager.setOnline(previousOnlineState));
+    }
+  });
+
+  it("reprend la lecture de la fiche à revendiquer quand le navigateur se dit hors ligne", async () => {
+    const wasOnline = onlineManager.isOnline();
+    const listingPath = api + "places/" + place.id;
+    let placeReads = 0;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === listingPath && ++placeReads === 1) throw new TypeError("Lecture interrompue");
+      if (url === claim(client)) return Response.json({ status: "pending" });
+      return commonRead(url);
+    });
+    vi.stubGlobal("fetch", request);
+    try {
+      await act(async () => onlineManager.setOnline(false));
+      await mount(place, destination);
+      const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+      await vi.waitFor(() => expect(retry()).toBeEnabled());
+      expect(placeReads).toBe(1);
+      expect(request.mock.calls.some(([url]) => url === claim(client))).toBe(false);
+      await act(async () => retry()!.click());
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith(claim(client), expect.objectContaining({ method: "GET" })));
+      expect(placeReads).toBe(2);
+      expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    } finally {
+      await act(async () => onlineManager.setOnline(wasOnline));
+    }
   });
 
   it("offers the same read after a temporarily unavailable claim service", async () => {

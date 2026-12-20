@@ -7,15 +7,16 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
   const scope = (member) => ({ account: member.user_id });
   const reviewId = (number) => `${place.id.slice(0, 24)}${number.toString(16).padStart(12, "0")}`;
 
-  async function request(path, { member, method = "GET", body, status = 200 } = {}) {
+  async function request(path, { member, method = "GET", body,
+    json = body === undefined ? undefined : JSON.stringify(body), status = 200 } = {}) {
     const url = new URL(path, origin);
     const response = await fetch(url, {
       method, redirect: "error", signal: AbortSignal.timeout(10000),
       headers: {
         ...(member ? { Cookie: `__Host-qmaps_session=${member.token}` } : {}),
-        ...(body === undefined ? {} : { "Content-Type": "application/json", Origin: "https://qmaps.ca" }),
+        ...(json === undefined ? {} : { "Content-Type": "application/json", Origin: "https://qmaps.ca" }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: json,
     });
     assert.equal(response.status, status, method + " " + url.pathname);
     if (url.pathname.endsWith("/owner-reviews")) {
@@ -157,6 +158,20 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
     await setSecondActive(true);
   }
   for (const health of ["/v1/health", "/v1/browser/health"]) await request(health);
+  const fullReply = "🍁".repeat(2000);
+  await request(reply, { member: owner, method: "PUT", body: { body: fullReply }, status: 204 });
+  assert.equal((await exactReview(older)).items[0].owner_reply, fullReply);
+  const replacement = "🏪".repeat(2000);
+  const escaped = JSON.stringify({ body: replacement }).replaceAll("🏪", "\\ud83c\\udfea");
+  assert.ok(Buffer.byteLength(escaped) > 16384);
+  await request(reply, { member: owner, method: "PUT", json: escaped, status: 204 });
+  const unicodeReceipt = await exactReview(older);
+  assert.equal(unicodeReceipt.items[0].owner_reply, replacement);
+  for (const invalid of [replacement + "🍁", "   ", "aucun\u0000texte", "unicode\ud83c"]) {
+    await request(reply, { member: owner, method: "PUT", body: { body: invalid }, status: 400 });
+  }
+  assert.deepEqual(await exactReview(older), unicodeReceipt);
+  console.log(`Owner review reply preserves 2,000 Unicode code points in raw UTF-8 and ${Buffer.byteLength(escaped)} escaped JSON bytes; invalid replies leave the exact receipt intact.`);
   console.log("Owner reviews: 102 visible rows, stable microsecond tie, old public array, scoped older reply and exact receipt verified.");
   console.log("Owner reviews: missing read or publication privileges remove the active capability and readiness until restored.");
 }

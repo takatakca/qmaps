@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
+import { postBodyLimit, postTextLength, postTitleLimit } from "@/lib/ownedPostText";
 
 export type PublishedPostFields = { title: string; body: string };
 type Phase = "editing" | "saving" | "verifying" | "uncertain" | "compare" | "refused";
@@ -14,15 +15,15 @@ const sessionRefused = (error: unknown) => error instanceof QmapsRequestError &&
 function validStoredTitle(value: unknown): value is string {
   if (typeof value !== "string") return false;
   // The Classic column constraint trims ordinary spaces and counts code points.
-  const length = Array.from(value.replace(/^ +| +$/g, "")).length;
-  return length >= 1 && length <= 100;
+  const length = postTextLength(value.replace(/^ +| +$/g, ""));
+  return length >= 1 && length <= postTitleLimit;
 }
 
 function exactFields(value: unknown, place: string, id: string): PublishedPostFields {
   if (!value || typeof value !== "object" || !("id" in value) || value.id !== id ||
       !("placeId" in value) || value.placeId !== place || !("title" in value) || !("body" in value) ||
       !validStoredTitle(value.title) ||
-      typeof value.body !== "string" || Array.from(value.body).length > 2000)
+      typeof value.body !== "string" || postTextLength(value.body) > postBodyLimit)
     throw new Error("Le reçu de l’actualité ne correspond pas à cette fiche.");
   return { title: value.title, body: value.body };
 }
@@ -38,21 +39,7 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
   const path = `places/${encodeURIComponent(place)}/posts/${encodeURIComponent(id)}/content?${new URLSearchParams({ account: viewer })}`;
   const query = useQuery({
     queryKey: ["qmaps-owned-post-edit", viewer, place, id],
-    queryFn: async ({ signal }) => {
-      const request = new AbortController();
-      const abort = () => request.abort();
-      signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted) abort();
-      const timer = setTimeout(abort, 8_000);
-      try {
-        const response = await ownedApi<unknown>(path, "GET", undefined, request.signal);
-        if (request.signal.aborted) throw new Error("Délai de lecture dépassé.");
-        return exactFields(response, place, id);
-      } finally {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", abort);
-      }
-    },
+    queryFn: async ({ signal }) => exactFields(await ownedApiWithDeadline<unknown>(path, signal), place, id),
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -119,8 +106,8 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
       title: titleChanged ? fields.title.trim() : expected.title,
       body: bodyChanged ? fields.body.trim() : expected.body,
     };
-    if ((titleChanged && (!next.title || next.title.length > 100)) ||
-        (bodyChanged && (!next.body || next.body.length > 2000))) {
+    if ((titleChanged && (!next.title || postTextLength(next.title) > postTitleLimit)) ||
+        (bodyChanged && (!next.body || postTextLength(next.body) > postBodyLimit))) {
       setConfirmed(false);
       setNote("Vérifiez le titre et le texte de l’actualité.");
       return;
@@ -128,7 +115,6 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
     if (same(expected, next)) return;
     const controller = new AbortController();
     write.current = controller;
-    const timer = setTimeout(() => controller.abort(), 8_000);
     operation.current = true;
     setConfirmed(false);
     setNote("");
@@ -137,13 +123,13 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
     setDraft(next);
     setPhase("saving");
     try {
-      const response = await ownedApi<unknown>(path, "PUT", { ...next, expected }, controller.signal);
-      if (!mounted.current) return;
+      const response = await ownedApiWithDeadline<unknown>(path, controller.signal, "PUT", { ...next, expected });
+      if (!mounted.current || controller.signal.aborted) return;
       const receipt = exactFields(response, place, id);
-      if (!controller.signal.aborted && same(receipt, next)) confirm(receipt);
+      if (same(receipt, next)) confirm(receipt);
       else await reconcile(next);
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || controller.signal.aborted) return;
       if (sessionRefused(error)) {
         setPhase("refused");
         setNote("Vérifiez votre session pour retrouver l’actualité. Votre saisie est conservée.");
@@ -154,7 +140,6 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
         setNote(error.message);
       }
     } finally {
-      clearTimeout(timer);
       write.current = null;
       operation.current = false;
     }
@@ -178,11 +163,11 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
       <h4 className="font-semibold">Modifier l’actualité</h4>
       <label className="block">Titre de l’actualité
         <Input name="title" value={fields.title} onChange={event => setDraft({ ...fields, title: event.target.value })}
-          disabled={locked} maxLength={100} required={fields.title !== expected?.title} />
+          disabled={locked} required={fields.title !== expected?.title} />
       </label>
       <label className="block">Texte de l’actualité
         <Textarea name="body" value={fields.body} onChange={event => setDraft({ ...fields, body: event.target.value })}
-          disabled={locked} maxLength={2000} required={fields.body !== expected?.body} />
+          disabled={locked} required={fields.body !== expected?.body} />
       </label>
       <Button type="submit" disabled={locked}>Enregistrer l’actualité</Button>
     </form>}

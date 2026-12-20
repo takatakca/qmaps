@@ -38,7 +38,7 @@ describe("guest retry for public listing reads", () => {
     });
     vi.stubGlobal("fetch", request);
 
-    await expect(loadPublicPlace(id, controller.signal)).rejects.toMatchObject({ status: 401 });
+    await expect(loadPublicPlace(id, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(request).toHaveBeenCalledTimes(1);
   });
 

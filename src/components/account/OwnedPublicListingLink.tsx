@@ -2,11 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 import { Button } from "@/components/ui/button";
+import { withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 export default function OwnedPublicListingLink({ place, viewer }: { place: string; viewer: string }) {
   const publicListing = useQuery({
     queryKey: ["qmaps-owned-public-listing", viewer, place],
-    queryFn: async ({ signal }) => {
+    queryFn: ({ signal }) => withOwnedRequestDeadline(signal, async bounded => {
       // Owning a listing does not make it public. Probe the actual storefront
       // endpoint as a guest so an unpublished listing never gains a preview link.
       const response = await fetch("/api/v1/browser/places/" + encodeURIComponent(place), {
@@ -15,7 +16,7 @@ export default function OwnedPublicListingLink({ place, viewer }: { place: strin
         cache: "no-store",
         redirect: "error",
         headers: { Accept: "application/json" },
-        signal,
+        signal: bounded,
       });
       if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
         throw new Error("Unexpected storefront response");
@@ -23,7 +24,8 @@ export default function OwnedPublicListingLink({ place, viewer }: { place: strin
       if (response.status === 200 && data?.id === place) return "public";
       if (response.status === 404 && data?.error === "Introuvable") return "not-public";
       throw new Error("Unconfirmed storefront response");
-    },
+    }),
+    networkMode: "always",
     retry: false,
     gcTime: 0,
     refetchOnMount: "always",

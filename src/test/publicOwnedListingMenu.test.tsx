@@ -46,6 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   cache.clear();
   host.remove();
   vi.unstubAllGlobals();
@@ -74,6 +75,31 @@ function menuHeading() {
 }
 
 describe("canonical public listing menu", () => {
+  it("keeps the guest listing visible and retries its exact menu after the menu stops responding", async () => {
+    vi.useFakeTimers();
+    let menuRequests = 0;
+    const request = mockReads((url, options) => {
+      if (url === placePath(a)) return options.credentials === "same-origin"
+        ? Response.json({ error: "Session expirée" }, { status: 401 })
+        : Response.json(place(a, { menu_available: true }));
+      if (url === menuPath(a)) {
+        return ++menuRequests === 1 ? new Promise(() => {}) : menuReply(a, [menuItem(1, "Menu retrouvé")]);
+      }
+      throw new Error("Unexpected request");
+    });
+    await show(a);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host.querySelector("h1")).toHaveTextContent("Commerce A");
+    expect(host).toHaveTextContent("Impossible de charger le menu.");
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer le menu");
+    await act(async () => retry!.click());
+    expect(host).toHaveTextContent("Menu retrouvé");
+    const menuCalls = request.mock.calls.filter(([url]) => url === menuPath(a));
+    expect(menuCalls.map(([, options]) => options.credentials)).toEqual(["omit", "omit"]);
+    expect(menuCalls[0][1].signal?.aborted).toBe(true);
+    expect(request.mock.calls.filter(([url]) => url === placePath(a))).toHaveLength(2);
+  });
+
   it("reads once only after the matching detail advertises the menu, and shows exact public text and prices", async () => {
     const detail = deferred();
     const request = mockReads(url => {

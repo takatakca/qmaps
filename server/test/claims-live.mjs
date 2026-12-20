@@ -337,6 +337,18 @@ assert.equal((await queue()).some(({ id }) => id === inactiveClaimId), false);
 assert.equal((await data(place("0006"))).claimable, false);
 await post(claim("0006"), first, primary, { status: 409 });
 
+for (const suffix of ["0030", "0034"]) {
+  for (const browser of [false, true]) {
+    assert.equal((await data(place(suffix), { browser })).claimable, false);
+    await request("/v1/directory/" + fixture(suffix), { browser, status: 404 });
+    await post(claim(suffix), first, primary, { browser, status: 404 });
+    const closedAttempt = randomUUID();
+    await post(claim(suffix), first, { ...primary, requestId: closedAttempt }, { browser, status: 404 });
+    await request(submissionReceipt(suffix, first, closedAttempt), { member: first, browser, status: 404 });
+  }
+  assert.equal((await queue()).some(({ placeId }) => placeId === fixture(suffix)), false);
+}
+
 for (const suffix of ["1", "2", "3"]) {
   const example = `/v1/places/a9bf0001-0000-4000-8000-00000000000${suffix}`;
   assert.equal((await data(example)).claimable, false);
@@ -465,3 +477,37 @@ assert.deepEqual(await data(submissionReceipt("0003", first, requestId), { membe
 console.log("QMAPS private exact submission receipts: no replay, native/browser, terminal states and scoped lookup verified");
 
 console.log("QMAPS native and browser claim authenticity, private decision receipts, concurrent approval and keyed rejection replay verified");
+
+for (const browser of [false, true]) {
+  assert.equal((await data(place("0031"), { browser })).claimable, true);
+}
+const temporaryAttempt = randomUUID();
+assert.deepEqual((await post(claim("0031"), first, { ...primary, requestId: temporaryAttempt }, { browser: true })).data,
+  { status: "pending", requestId: temporaryAttempt });
+const temporaryClaim = (await queue()).find(({ placeId }) => placeId === fixture("0031"));
+assert.equal(temporaryClaim.approvalAvailable, true);
+assert.deepEqual((await review(temporaryClaim.id, "approve")).data, { status: "approved" });
+assert.deepEqual(await data(submissionReceipt("0031", first, temporaryAttempt), { member: first }),
+  { status: "approved", requestId: temporaryAttempt });
+
+const approvedProfilePath = inAccount(profile("0031"), first);
+const readApprovedProfile = () => data(approvedProfilePath, { member: first, browser: true });
+const saveApprovedProfile = (profile, status = 200) =>
+  data(approvedProfilePath, { member: first, browser: true, method: "PUT", data: profile, status });
+const initialApprovedProfile = await readApprovedProfile();
+const initialRevision = { name: initialApprovedProfile.name, description: initialApprovedProfile.description };
+const utf8Profile = { name: "🌲".repeat(512), description: "🌲".repeat(2000) };
+assert.deepEqual(await saveApprovedProfile({ ...utf8Profile, expected: initialRevision }), { id: fixture("0031"), ...utf8Profile });
+
+const nextProfile = { name: "🍁".repeat(512), description: "🍁".repeat(2000) };
+const profileChange = { ...nextProfile, expected: utf8Profile };
+const asciiJson = value => Buffer.from(JSON.stringify(value).replace(/[\u0080-\uFFFF]/g,
+  unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")));
+const escapedProfile = asciiJson(profileChange);
+assert.deepEqual(JSON.parse(escapedProfile.toString("utf8")), profileChange);
+assert.ok(escapedProfile.byteLength > 32 * 1024);
+assert.deepEqual(await saveApprovedProfile(escapedProfile), { id: fixture("0031"), ...nextProfile });
+await saveApprovedProfile(escapedProfile, 409);
+await saveApprovedProfile(asciiJson({ description: nextProfile.description + "x", expected: nextProfile }), 400);
+assert.deepEqual(await readApprovedProfile(), { id: fixture("0031"), ...nextProfile });
+console.log("QMAPS approved owner profile accepts direct and escaped JSON at its character limits and preserves version checks.");

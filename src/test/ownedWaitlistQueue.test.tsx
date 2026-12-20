@@ -41,6 +41,7 @@ afterEach(() => {
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   api.mockReset();
 });
 
@@ -59,6 +60,51 @@ async function open() {
 }
 
 describe("native merchant waitlist", () => {
+  it("offers a same-account retry after the waitlist page stops responding", async () => {
+    vi.useFakeTimers();
+    api.mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce({ requests: [row], nextCursor: cursor });
+    await render();
+    await open();
+    const read = api.mock.calls[0][3];
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(button("Recharger les demandes")).toBeEnabled();
+    expect(read?.aborted).toBe(true);
+    await act(async () => button("Recharger les demandes").click());
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(host).toHaveTextContent(row.guest_name);
+    expect(api.mock.calls.map(([route, method]) => [route, method])).toEqual([[getPath, "GET"], [getPath, "GET"]]);
+  });
+
+  it("recovers a stalled transition and exact status read without sending another decision", async () => {
+    vi.useFakeTimers();
+    api.mockResolvedValueOnce({ requests: [{ ...row, status: "accepted" }], nextCursor: null })
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce({ id, status: "completed" });
+    await render();
+    await open();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    await act(async () => button("Terminer").click());
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("La mise à jour n’a pas pu être confirmée.");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(button("Vérifier l’état de la demande")).toBeEnabled();
+    expect(button("Terminer")).toBeUndefined();
+    await act(async () => button("Vérifier l’état de la demande").click());
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Impossible de vérifier l’état de cette demande.");
+    expect(button("Vérifier l’état de la demande")).toBeEnabled();
+    await act(async () => button("Vérifier l’état de la demande").click());
+    expect(host).toHaveTextContent("La demande est actuellement terminée.");
+    expect(host).not.toHaveTextContent("La demande a été mise à jour.");
+    expect(api.mock.calls.slice(1, 4).map(call => call[3]?.aborted)).toEqual([true, true, true]);
+    expect(api.mock.calls.map(([route, method]) => [route, method])).toEqual([
+      [getPath, "GET"], [patchPath, "PATCH"], [getPath, "GET"], [patchPath, "GET"], [patchPath, "GET"],
+    ]);
+  });
+
   it("loads lazily and uses only the opaque cursor and its scoped back history", async () => {
     api.mockResolvedValueOnce({ requests: [row], nextCursor: cursor })
       .mockResolvedValueOnce({ requests: [otherRow], nextCursor: null })
@@ -81,6 +127,21 @@ describe("native merchant waitlist", () => {
     expect(button("Précédent")).toBeDisabled();
   });
 
+  it("keeps the page usable with an inherited name of 80 code points plus outer spaces", async () => {
+    const guestName = "  Chloé " + "🌿".repeat(74) + "  ";
+    expect(Array.from(guestName.trim())).toHaveLength(80);
+    expect(guestName.length).toBeGreaterThan(80);
+    api.mockResolvedValueOnce({ requests: [{ ...row, guest_name: guestName }, otherRow], nextCursor: null });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent(otherRow.guest_name));
+    expect(host).toHaveTextContent(guestName.trim());
+    const otherAction = [...host.querySelectorAll("button")].find(element =>
+      element.getAttribute("aria-label") === `Accepter la demande de ${otherRow.guest_name}`);
+    expect(otherAction).toBeEnabled();
+    expect(api).toHaveBeenCalledExactlyOnceWith(getPath, "GET", undefined, expect.any(AbortSignal));
+  });
+
   it("keeps the same cursor when the final request leaves its page and allows going back", async () => {
     api.mockResolvedValueOnce({ requests: [row], nextCursor: cursor })
       .mockResolvedValueOnce({ requests: [{ ...otherRow, status: "accepted" }], nextCursor: null })
@@ -95,7 +156,7 @@ describe("native merchant waitlist", () => {
     await act(async () => button("Terminer").click());
     await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en cours sur cette page."));
     expect(host).toHaveTextContent("La demande a été mise à jour.");
-    expect(api).toHaveBeenNthCalledWith(3, `${path}/${otherRow.id}?account=${viewer}`, "PATCH", { from: "accepted", to: "completed" });
+    expect(api).toHaveBeenNthCalledWith(3, `${path}/${otherRow.id}?account=${viewer}`, "PATCH", { from: "accepted", to: "completed" }, expect.any(AbortSignal));
     expect(api).toHaveBeenNthCalledWith(4, nextPath, "GET", undefined, expect.any(AbortSignal));
     await act(async () => button("Précédent").click());
     await vi.waitFor(() => expect(host).toHaveTextContent(row.guest_name));
@@ -116,7 +177,7 @@ describe("native merchant waitlist", () => {
     const accept = button("Accepter");
     await act(async () => { accept.click(); accept.click(); });
     expect(api).toHaveBeenCalledTimes(2);
-    expect(api).toHaveBeenNthCalledWith(2, patchPath, "PATCH", { from: "pending", to: "accepted" });
+    expect(api).toHaveBeenNthCalledWith(2, patchPath, "PATCH", { from: "pending", to: "accepted" }, expect.any(AbortSignal));
     expect(button("Accepter")).toBeDisabled();
     await act(async () => resolve({ id, status: "accepted" }));
     await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger les demandes de liste d’attente."));
@@ -125,6 +186,62 @@ describe("native merchant waitlist", () => {
     await act(async () => button("Recharger les demandes").click());
     await vi.waitFor(() => expect(button("Terminer")).toBeEnabled());
     expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "PATCH", "GET", "GET"]);
+  });
+
+  it("keeps confirmed acceptance and completion when the page still shows the previous status", async () => {
+    const pending = { requests: [row, otherRow], nextCursor: cursor };
+    const accepted = { requests: [{ ...row, status: "accepted" }, otherRow], nextCursor: cursor };
+    const actionFor = (verb: string) => [...host.querySelectorAll("button")]
+      .find(element => element.getAttribute("aria-label") === `${verb} la demande de ${row.guest_name}`);
+    api.mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({ id, status: "accepted" })
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({ id, status: "completed" })
+      .mockResolvedValueOnce(accepted)
+      .mockResolvedValueOnce({ requests: [], nextCursor: null })
+      .mockResolvedValueOnce(accepted);
+    await render();
+    await open();
+    await vi.waitFor(() => expect(actionFor("Accepter")).toBeEnabled());
+    await act(async () => actionFor("Accepter")!.click());
+    await vi.waitFor(() => expect(button("Suivant")).toBeEnabled());
+    expect(host).toHaveTextContent("La demande a été mise à jour.");
+    expect(actionFor("Accepter")).toBeUndefined();
+    expect(actionFor("Terminer")).toBeEnabled();
+
+    await act(async () => actionFor("Terminer")!.click());
+    await vi.waitFor(() => expect(button("Suivant")).toBeEnabled());
+    expect(host).toHaveTextContent("La demande a été mise à jour.");
+    expect(host).not.toHaveTextContent(row.guest_name);
+    expect(host).toHaveTextContent(otherRow.guest_name);
+    await act(async () => button("Suivant").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en cours sur cette page."));
+    await act(async () => button("Précédent").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(otherRow.guest_name));
+    expect(host).not.toHaveTextContent(row.guest_name);
+    expect(api).toHaveBeenNthCalledWith(2, patchPath, "PATCH", { from: "pending", to: "accepted" }, expect.any(AbortSignal));
+    expect(api).toHaveBeenNthCalledWith(4, patchPath, "PATCH", { from: "accepted", to: "completed" }, expect.any(AbortSignal));
+    expect(api.mock.calls.map(([route, method]) => [route, method])).toEqual([
+      [getPath, "GET"], [patchPath, "PATCH"], [getPath, "GET"], [patchPath, "PATCH"], [getPath, "GET"], [nextPath, "GET"], [getPath, "GET"],
+    ]);
+  });
+
+  it("keeps a confirmed terminal request out of a stale waitlist page", async () => {
+    const stale = { requests: [{ ...row, status: "accepted" }, otherRow], nextCursor: cursor };
+    api.mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce({ id, status: "completed" })
+      .mockResolvedValueOnce(stale);
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Terminer")).toBeEnabled());
+    await act(async () => button("Terminer").click());
+    await vi.waitFor(() => expect(button("Suivant")).toBeEnabled());
+    expect(host).toHaveTextContent("La demande a été mise à jour.");
+    expect(host).not.toHaveTextContent(row.guest_name);
+    expect(host).toHaveTextContent(otherRow.guest_name);
+    expect(api.mock.calls.map(([route, method]) => [route, method])).toEqual([
+      [getPath, "GET"], [patchPath, "PATCH"], [getPath, "GET"],
+    ]);
   });
 
   it("refreshes after a stale status without confirming it or repeating the transition", async () => {
@@ -161,7 +278,7 @@ describe("native merchant waitlist", () => {
       expect(host).not.toHaveTextContent("La demande a été mise à jour.");
       expect(button("Vérifier l’état de la demande")).toBeUndefined();
       expect(api.mock.calls.map(call => call[1])).toEqual(["GET", "PATCH", "GET", "GET"]);
-      expect(api).toHaveBeenNthCalledWith(4, patchPath, "GET");
+      expect(api).toHaveBeenNthCalledWith(4, patchPath, "GET", undefined, expect.any(AbortSignal));
     },
   );
 

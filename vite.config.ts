@@ -1,10 +1,20 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { readFileSync } from "node:fs";
 
+function appEntry(mode: string) {
+  const urlKey = "VITE_SUPABASE_URL";
+  const publicKey = "VITE_SUPABASE_PUBLISHABLE_KEY";
+  const env = loadEnv(mode, __dirname, [urlKey, publicKey]);
+  const hasUrl = Boolean(env[urlKey]?.trim());
+  const hasKey = Boolean(env[publicKey]?.trim());
+  if (hasUrl !== hasKey) throw new Error("Classic requires both VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.");
+  return path.resolve(__dirname, hasUrl ? "src/App.tsx" : "src/IndependentApp.tsx");
+}
+
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   server: {
     host: "::",
     port: 8080,
@@ -26,9 +36,11 @@ export default defineConfig({
     },
   }],
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
+    alias: [
+      // Select the entry at build time so the independent bundle cannot initialize Classic.
+      { find: /^@\/App$/, replacement: appEntry(mode) },
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+    ],
   },
   build: {
     rollupOptions: {
@@ -47,4 +59,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

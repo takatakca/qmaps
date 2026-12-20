@@ -11,6 +11,8 @@ const priorCover = "a7aa7cd1-24d5-4d0a-88d8-bfd0c4228fa0";
 const galleryPath = "/api/v1/browser/places/" + id + "/photos";
 const firstPage = galleryPath + "?offset=0&account=qa-gallery";
 const coverPath = "/api/v1/browser/photos/" + publishedPhoto + "/cover?account=qa-gallery";
+const removePath = "/api/v1/browser/photos/" + publishedPhoto + "?account=qa-gallery";
+const presencePath = "/api/v1/browser/me/places/" + id + "/photos/" + publishedPhoto + "?account=qa-gallery";
 const failure = () => Response.json({ error: "Service indisponible" }, { status: 503 });
 const photo = (id: string) => ({ id, merchant_photo: false, mine: false, cover: false });
 const gallery = (ids: string[], next: number | null = null) => Response.json({ photos: ids.map(photo), next });
@@ -227,6 +229,81 @@ describe("QMAPS public and account gallery recovery", () => {
     ]);
   });
 
+  it("checks the exact photo after an ambiguous deletion without replaying the DELETE", async () => {
+    let persisted = true;
+    const request = vi.fn(async (path: string, options: RequestInit) => {
+      if (path === removePath && options.method === "DELETE") {
+        persisted = false;
+        return failure();
+      }
+      if (path === presencePath) return Response.json({ id: publishedPhoto, placeId: id, present: persisted });
+      return persisted ? Response.json({ photos: [{ ...photo(publishedPhoto), mine: true }], next: null }) : failure();
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Retirer ma photo")).toBeEnabled());
+    await act(async () => button("Retirer ma photo")!.click());
+    await act(async () => button("Confirmer le retrait")!.click());
+    expect(persisted).toBe(false);
+    await until(() => expect(host).toHaveTextContent("Votre photo n’est plus dans cette galerie."));
+    expect(button("Confirmer le retrait")).toBeUndefined();
+    expect(urls()).toEqual([]);
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [firstPage, "GET"], [removePath, "DELETE"], [presencePath, "GET"], [firstPage, "GET"],
+    ]);
+  });
+
+  it.each([
+    () => Response.json({ error: "Introuvable" }, { status: 404 }),
+    () => Response.json({ id: publishedPhoto, placeId: id, present: false }, { status: 201 }),
+    () => Response.json({ id: priorCover, placeId: id, present: false }),
+    () => Response.json({ id: publishedPhoto, placeId: id, present: "false" }),
+    () => Response.json({ id: publishedPhoto, placeId: id, present: false, other: true }),
+  ])("requires a concordant private check before confirming the photo is absent", async invalid => {
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage()).mockResolvedValueOnce(failure()).mockResolvedValueOnce(invalid())
+      .mockResolvedValueOnce(Response.json({ id: publishedPhoto, placeId: id, present: false }))
+      .mockResolvedValueOnce(gallery([priorCover]));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Retirer ma photo")).toBeEnabled());
+    await act(async () => {
+      const photo = [...host.querySelectorAll("figure")].find(item => item.querySelector("img")?.src.endsWith(publishedPhoto))!;
+      photo.querySelector<HTMLButtonElement>("button:last-child")!.click();
+    });
+    await act(async () => button("Confirmer le retrait")!.click());
+    await until(() => expect(button("Vérifier le retrait de la photo")).toBeEnabled());
+    expect(button("Confirmer le retrait")).toBeDisabled();
+    expect(host).toHaveTextContent("Le retrait de la photo reste à vérifier.");
+    await act(async () => button("Vérifier le retrait de la photo")!.click());
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/" + priorCover]));
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [firstPage, "GET"], [removePath, "DELETE"], [presencePath, "GET"], [presencePath, "GET"], [firstPage, "GET"],
+    ]);
+  });
+
+  it("restarts pagination at zero when a removal shifts the next page", async () => {
+    const secondPage = galleryPath + "?offset=24&account=qa-gallery";
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ photos: [{ ...photo(publishedPhoto), mine: true }], next: 24 }))
+      .mockResolvedValueOnce(gallery(["ancienne-suite"]))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(gallery(["première-page-refaite"], 24));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Voir plus de photos")).toBeEnabled());
+    await act(async () => button("Voir plus de photos")!.click());
+    await until(() => expect(urls()).toContain("/api/v1/photos/ancienne-suite"));
+    await act(async () => button("Retirer ma photo")!.click());
+    await act(async () => button("Confirmer le retrait")!.click());
+    await until(() => expect(urls()).toEqual(["/api/v1/photos/première-page-refaite"]));
+    expect(host).toHaveTextContent("Photo retirée");
+    expect(button("Voir plus de photos")).toBeEnabled();
+    expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+      [firstPage, "GET"], [secondPage, "GET"], [removePath, "DELETE"], [firstPage, "GET"],
+    ]);
+  });
+
   it("confirms only the chosen current cover after a lost PUT, rereading only the account's first page", async () => {
     const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(coverPage(priorCover, 24)).mockResolvedValueOnce(gallery(["next"]))
@@ -288,6 +365,67 @@ describe("QMAPS public and account gallery recovery", () => {
       [firstPage, "GET"], [coverPath, "PUT"], [firstPage, "GET"],
       ["/api/v1/browser/me", "GET"], ["/api/v1/browser/me", "GET"], [firstPage, "GET"],
     ]);
+  });
+
+  it("recovers from a suspended cover PUT and first read without sending another PUT", async () => {
+    const pending = new Promise<Response>(() => {});
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage())
+      .mockReturnValueOnce(pending).mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(coverPage(publishedPhoto));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => button("Choisir comme couverture")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+      expect(request.mock.calls[1][1].signal?.aborted).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+      expect(request.mock.calls[2][1].signal?.aborted).toBe(true);
+      expect(button("Vérifier la couverture")).toBeEnabled();
+      expect(button("Choisir comme couverture")).toBeDisabled();
+      await act(async () => button("Vérifier la couverture")!.click());
+      expect(host).toHaveTextContent("La photo choisie est actuellement en couverture.");
+      expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+        [firstPage, "GET"], [coverPath, "PUT"], [firstPage, "GET"], [firstPage, "GET"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows retrying a suspended session check before reading the cover", async () => {
+    const pending = new Promise<Response>(() => {});
+    const me = "/api/v1/browser/me";
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage())
+      .mockResolvedValueOnce(Response.json({ error: "Connexion requise" }, { status: 401 }))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(Response.json({ id: "qa-gallery" }))
+      .mockResolvedValueOnce(coverPage(publishedPhoto));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => button("Vérifier ma connexion")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+      expect(request.mock.calls[2][1].signal?.aborted).toBe(true);
+      expect(button("Vérifier ma connexion")).toBeEnabled();
+      expect(urls()).toEqual([]);
+      await act(async () => button("Vérifier ma connexion")!.click());
+      expect(host).toHaveTextContent("La photo choisie est actuellement en couverture.");
+      expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+        [firstPage, "GET"], [coverPath, "PUT"], [me, "GET"], [me, "GET"], [firstPage, "GET"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("cancels an old listing's ongoing cover read and does not apply it to the next account or place", async () => {

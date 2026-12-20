@@ -171,6 +171,37 @@ describe("coordonnées dans Mon commerce", () => {
     expect(host.querySelector("#owned-contact-website")).toHaveValue(website);
   });
 
+  it("applique la limite du site après encodage avant d’envoyer les coordonnées", async () => {
+    const initial = { id: place, phone: null, website: null };
+    const website = "https://exemple.ca/" + "é".repeat(338) + "a";
+    const normalized = new URL(website).href;
+    const saved = { ...initial, website: normalized };
+    expect(normalized).toHaveLength(2048);
+    expect(new URL(website + "b").href).toHaveLength(2049);
+    api.mockResolvedValueOnce(initial).mockImplementation(async (_path, _method, body) => {
+      if ((body as { website?: string } | undefined)?.website === normalized) return saved;
+      throw new QmapsRequestError(400, "Coordonnées du commerce invalides");
+    });
+    await mount();
+
+    await act(async () => type("#owned-contact-website", website + "b"));
+    await submitContact();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET"]);
+    expect(host.querySelector("#owned-contact-website")).toHaveValue(website + "b");
+    expect(host.querySelector("#owned-contact-website")).toHaveAttribute("aria-invalid", "true");
+    expect(host.querySelector("#owned-contact-website-error")).toHaveTextContent("2 048 caractères après encodage");
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+
+    await act(async () => type("#owned-contact-website", website));
+    expect(host.querySelector("button[type=submit]")).toBeEnabled();
+    await submitContact();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Coordonnées enregistrées."));
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      phone: null, website: normalized, expected: { phone: null, website: null },
+    }, expect.any(AbortSignal));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+  });
+
   it("bloque l’envoi d’un site invalide et d’un téléphone trop long", async () => {
     api.mockResolvedValueOnce({ id: place, phone: null, website: null });
     await mount();

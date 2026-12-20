@@ -56,6 +56,7 @@ export async function ownedApi<T>(
   method = "GET",
   body?: unknown,
   signal?: AbortSignal,
+  successStatus?: number,
 ): Promise<T> {
   const response = await fetch("/api/v1/browser/" + path, {
     method,
@@ -73,12 +74,13 @@ export async function ownedApi<T>(
           ? undefined
           : JSON.stringify(body),
   });
-  return parseOwnedResponse<T>(response);
+  return parseOwnedResponse<T>(response, successStatus);
 }
 
 export async function withOwnedRequestDeadline<T>(
   signal: AbortSignal | undefined,
   perform: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 8_000,
 ): Promise<T> {
   if (signal?.aborted) throw signal.reason;
   // Expiry cancels the bounded work without canceling its caller's operation.
@@ -88,7 +90,7 @@ export async function withOwnedRequestDeadline<T>(
   const interrupted = new Promise<never>((_, reject) => {
     request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
   });
-  const timeout = setTimeout(() => request.abort(new QmapsRequestError(408, "Délai de réponse dépassé.")), 8_000);
+  const timeout = setTimeout(() => request.abort(new QmapsRequestError(408, "Délai de réponse dépassé.")), timeoutMs);
   try {
     return await Promise.race([perform(request.signal), interrupted]);
   } finally {
@@ -97,11 +99,11 @@ export async function withOwnedRequestDeadline<T>(
   }
 }
 
-export function ownedApiWithDeadline<T>(path: string, signal: AbortSignal, method = "GET", body?: unknown) {
-  return withOwnedRequestDeadline(signal, bounded => ownedApi<T>(path, method, body, bounded));
+export function ownedApiWithDeadline<T>(path: string, signal: AbortSignal, method = "GET", body?: unknown, successStatus?: number) {
+  return withOwnedRequestDeadline(signal, bounded => ownedApi<T>(path, method, body, bounded, successStatus));
 }
 
-async function parseOwnedResponse<T>(response: Response): Promise<T> {
+async function parseOwnedResponse<T>(response: Response, successStatus?: number): Promise<T> {
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
     throw new QmapsRequestError(
@@ -109,6 +111,8 @@ async function parseOwnedResponse<T>(response: Response): Promise<T> {
       detail?.error || "Le service QMAPS est indisponible.",
     );
   }
+  if (successStatus !== undefined && response.status !== successStatus)
+    throw new QmapsRequestError(502, "Réponse QMAPS non confirmée.");
   return response.status === 204 ? (undefined as T) : await response.json();
 }
 function readPublicPlace(path: string, credentials: BrowserReadCredentials, signal: AbortSignal) {
@@ -120,11 +124,13 @@ export async function loadPublicPlace(id: string, signal: AbortSignal): Promise<
   credentials: BrowserReadCredentials;
 }> {
   const path = encodeURIComponent(id);
-  const first = await readPublicPlace(path, "same-origin", signal);
-  if (await isRejectedBrowserSession(first) && !signal.aborted) {
-    return { place: await parseOwnedResponse(await readPublicPlace(path, "omit", signal)), credentials: "omit" };
-  }
-  return { place: await parseOwnedResponse(first), credentials: "same-origin" };
+  return withOwnedRequestDeadline(signal, async bounded => {
+    const first = await readPublicPlace(path, "same-origin", bounded);
+    if (await isRejectedBrowserSession(first) && !bounded.aborted) {
+      return { place: await parseOwnedResponse(await readPublicPlace(path, "omit", bounded)), credentials: "omit" };
+    }
+    return { place: await parseOwnedResponse(first), credentials: "same-origin" };
+  });
 }
 
 export async function loadPublicPlaceSection<T>(
@@ -136,5 +142,7 @@ export async function loadPublicPlaceSection<T>(
 ): Promise<T> {
   // Keep every page in the same viewer scope as the successfully loaded detail.
   const path = encodeURIComponent(id) + "/" + section + (section === "photos" && offset !== undefined ? "?offset=" + offset : "");
-  return parseOwnedResponse<T>(await readPublicPlace(path, credentials, signal));
+  return withOwnedRequestDeadline(signal, async bounded =>
+    parseOwnedResponse<T>(await readPublicPlace(path, credentials, bounded)),
+  );
 }
