@@ -1,4 +1,6 @@
-2026-12-20 | Codex | codex/qmaps-live-diagnostic-exact-web → PR #500 | branche synchronisée avec main et observations horodatées | contrôler le SHA Web demandé, les refus des préférences et l’heure de chaque lecture publique | confirmer la CI et le diagnostic en production
+2026-12-20 | Codex | codex/qmaps-claim-decision-history-deadline | deux blocages reproduits et 209 tests ciblés verts | relancer la lecture des décisions et de leur reçu exact après une réponse suspendue | confirmer la recette Chromium et la CI avant fusion
+
+2026-12-20 | Codex | codex/qmaps-live-diagnostic-exact-web → PR #500 | observations horodatées et diagnostic de production encore en échec | contrôler le SHA Web demandé, les refus des préférences et l’heure de chaque lecture publique | attendre les versions Web et API attendues avant fusion
 
 2026-12-20 | Codex | codex/qmaps-creation-post-deadline → PR #502 | 213 tests ciblés et recette Chromium-PostgreSQL réussis | relire la fiche créée après une réponse POST suspendue en conservant la clé de création | confirmer la CI avant fusion puis vérifier le Web servi
 
