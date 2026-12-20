@@ -367,6 +367,67 @@ describe("QMAPS public and account gallery recovery", () => {
     ]);
   });
 
+  it("recovers from a suspended cover PUT and first read without sending another PUT", async () => {
+    const pending = new Promise<Response>(() => {});
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage())
+      .mockReturnValueOnce(pending).mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(coverPage(publishedPhoto));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => button("Choisir comme couverture")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+      expect(request.mock.calls[1][1].signal?.aborted).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+      expect(request.mock.calls[2][1].signal?.aborted).toBe(true);
+      expect(button("Vérifier la couverture")).toBeEnabled();
+      expect(button("Choisir comme couverture")).toBeDisabled();
+      await act(async () => button("Vérifier la couverture")!.click());
+      expect(host).toHaveTextContent("La photo choisie est actuellement en couverture.");
+      expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+        [firstPage, "GET"], [coverPath, "PUT"], [firstPage, "GET"], [firstPage, "GET"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows retrying a suspended session check before reading the cover", async () => {
+    const pending = new Promise<Response>(() => {});
+    const me = "/api/v1/browser/me";
+    const request = vi.fn<(path: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(coverPage())
+      .mockResolvedValueOnce(Response.json({ error: "Connexion requise" }, { status: 401 }))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(Response.json({ id: "qa-gallery" }))
+      .mockResolvedValueOnce(coverPage(publishedPhoto));
+    vi.stubGlobal("fetch", request);
+    await mount(false);
+    await until(() => expect(button("Choisir comme couverture")).toBeEnabled());
+    await act(async () => button("Choisir comme couverture")!.click());
+    await until(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => button("Vérifier ma connexion")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+      expect(request.mock.calls[2][1].signal?.aborted).toBe(true);
+      expect(button("Vérifier ma connexion")).toBeEnabled();
+      expect(urls()).toEqual([]);
+      await act(async () => button("Vérifier ma connexion")!.click());
+      expect(host).toHaveTextContent("La photo choisie est actuellement en couverture.");
+      expect(request.mock.calls.map(([path, options]) => [path, options.method])).toEqual([
+        [firstPage, "GET"], [coverPath, "PUT"], [me, "GET"], [me, "GET"], [firstPage, "GET"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cancels an old listing's ongoing cover read and does not apply it to the next account or place", async () => {
     let finish!: (value: Response) => void;
     const pending = new Promise<Response>(resolve => { finish = resolve; });

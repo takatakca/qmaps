@@ -232,7 +232,15 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
     ...unicodeLimit, body: unicodeLimit.body + "a", expected: unicodeLimit,
   }, owner, { status: 400 }), { error: "Champ invalide: body" });
   assert.deepEqual(await exact(target.requestId), receipt(unicodeLimit));
-  assert.deepEqual(await update(target.requestId, { ...next, expected: unicodeLimit }), receipt(next));
+  const escapedLimit = { title: "𠮷".repeat(100), body: "🧪".repeat(2000) };
+  const escapedEdit = JSON.stringify({ ...escapedLimit, expected: unicodeLimit }).replace(/[\uD800-\uDFFF]/g,
+    unit => "\\u" + unit.charCodeAt(0).toString(16));
+  assert.ok(Buffer.byteLength(escapedEdit) > 32_768);
+  assert.deepEqual(await update(target.requestId, undefined, owner, { browser: false, wireBody: escapedEdit }), receipt(escapedLimit));
+  await update(target.requestId, undefined, owner, { browser: false, wireBody: escapedEdit, status: 409 });
+  assert.deepEqual(await exact(target.requestId), receipt(escapedLimit));
+  assert.deepEqual(await update(target.requestId, { ...next, expected: escapedLimit }), receipt(next));
+  console.log(`Owner bulletin edit: two exact Unicode states round-trip in ${Buffer.byteLength(escapedEdit)} escaped JSON bytes; stale edit is refused.`);
   console.log("Owner bulletin edit: 100 title and 2000 body Unicode code points round-trip; the next code point is refused.");
 
   sql(`UPDATE public.business_content SET title=' '||repeat('é',100)||' ',body='' WHERE id=:'first';`);
