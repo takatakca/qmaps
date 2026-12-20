@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import { ownedListingManageUrl } from "@/lib/ownedRoutes";
@@ -483,6 +483,28 @@ describe("publishing from the native merchant workspace", () => {
     expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
   });
 
+  it("allows a retry when refreshing published news stalls", async () => {
+    const read = vi.fn(async (_id: string) => Response.json([storedPost]))
+      .mockImplementationOnce(async () => Response.json([]))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const editor = await open(accepted, owner, place, read);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune actualité publiée."));
+    vi.useFakeTimers();
+    try {
+      await act(async () => { void cache.invalidateQueries({ queryKey: ["qmaps-owned-posts", place.id], exact: true }); });
+      expect(read.mock.calls).toEqual([[place.id], [place.id]]);
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(button("Réessayer de charger les actualités")).toBeEnabled();
+      await click("Réessayer de charger les actualités");
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(host).toHaveTextContent(draft.title);
+      expect(read.mock.calls).toEqual([[place.id], [place.id], [place.id]]);
+      expect(editor.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("restores an explicitly saved draft only to that account and listing, without any publication", async () => {
     const original = await open(accepted);
     original.title.value = draft.title;
@@ -662,6 +684,43 @@ describe("publishing from the native merchant workspace", () => {
       expect(next.send).not.toHaveBeenCalled();
     },
   );
+
+  it("retries a stalled publication check without sending the draft again", async () => {
+    let committed: (typeof draft & { id: string }) | null = null;
+    const read = vi.fn(async (_id: string) => Response.json(committed ? [committed] : []))
+      .mockImplementationOnce(async () => Response.json([]))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}));
+    const editor = await open(({ requestId, title, body }) => {
+      committed = { id: requestId, title, body };
+      return Response.json({ error: "Réponse temporairement indisponible" }, { status: 503 });
+    }, owner, place, read);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith(place.id));
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await click("Enregistrer le brouillon");
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => { editor.submit(); });
+      expect(button("Vérifier les actualités")).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(host).toHaveTextContent("Impossible de vérifier les actualités. Votre saisie est conservée.");
+      expect(editor.title.value).toBe(draft.title);
+      expect(editor.body.value).toBe(draft.body);
+      expect(button("Vérifier les actualités")).toBeEnabled();
+
+      act(() => onlineManager.setOnline(false));
+      await click("Vérifier les actualités");
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(host).toHaveTextContent("Actualité publiée");
+      expect(editor.body.value).toBe("");
+      expect(read.mock.calls).toEqual([[place.id], [place.id], [place.id]]);
+      expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+    } finally {
+      act(() => onlineManager.setOnline(true));
+      vi.useRealTimers();
+    }
+  });
 
   it("ne déduit pas un reçu d’un texte identique enregistré sous un identifiant classique différent", async () => {
     let seenByPublic = false;
