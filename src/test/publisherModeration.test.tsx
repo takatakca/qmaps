@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PublicationTerms, PublisherModeration } from "@/components/account/PublisherModeration";
 
@@ -13,18 +13,21 @@ const hide = `${base}/${listing.id}/hide${accountHint}`;
 let host: HTMLDivElement;
 let root: Root;
 let cache: QueryClient;
+let wasOnline: boolean;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  wasOnline = onlineManager.isOnline();
   notifyManager.setNotifyFunction(callback => { act(callback); });
 });
 afterEach(() => {
   act(() => root.unmount());
   cache.clear();
   host.remove();
+  onlineManager.setOnline(wasOnline);
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -133,6 +136,170 @@ describe("publisher terms after an administrator action", () => {
     await click("J’accepte les conditions de publication");
     await vi.waitFor(() => expect(host).toBeEmptyDOMElement());
     expect(requests()).toEqual([["GET", scopedRoute], ["PUT", scopedRoute], ["GET", scopedRoute]]);
+  });
+
+  it("confirms accepted terms with a bound GET when the PUT response is unavailable", async () => {
+    let accepted = false;
+    const requests = await mount(async (url, options) => {
+      expect(url).toBe(scopedRoute);
+      if (options.method === "PUT") {
+        expect(JSON.parse(String(options.body))).toEqual({ version });
+        accepted = true;
+        return Response.json({ error: "Service temporairement indisponible" }, { status: 503 });
+      }
+      expect(options.method).toBe("GET");
+      return Response.json({ version, accepted });
+    }, <PublicationTerms userId={account} />);
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
+    await click("J’accepte les conditions de publication");
+    expect(accepted).toBe(true);
+    await vi.waitFor(() => expect(requests()).toEqual([["GET", scopedRoute], ["PUT", scopedRoute], ["GET", scopedRoute]]));
+    expect(host).toBeEmptyDOMElement();
+  });
+
+  it("starts the bounded initial read when the browser reports it is offline", async () => {
+    vi.useFakeTimers();
+    onlineManager.setOnline(false);
+    let held: AbortSignal | null | undefined;
+    const requests = await mount(async (url, options) => {
+      expect([options.method, url]).toEqual(["GET", scopedRoute]);
+      held = options.signal;
+      return new Promise(() => {});
+    }, <PublicationTerms userId={account} />);
+
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(held?.aborted).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Délai de réponse dépassé.");
+    expect(host.querySelector("button")).toHaveTextContent("Réessayer les conditions");
+    expect(requests()).toEqual([["GET", scopedRoute]]);
+  });
+
+  it("checks the bound account even when the browser goes offline during the PUT", async () => {
+    let accepted = false;
+    const requests = await mount(async (url, options) => {
+      expect(url).toBe(scopedRoute);
+      if (options.method === "PUT") {
+        accepted = true;
+        onlineManager.setOnline(false);
+        throw new TypeError("Connexion interrompue");
+      }
+      expect(options.method).toBe("GET");
+      return Response.json({ version, accepted });
+    }, <PublicationTerms userId={account} />);
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
+    await click("J’accepte les conditions de publication");
+    await vi.waitFor(() => expect(requests()).toEqual([["GET", scopedRoute], ["PUT", scopedRoute], ["GET", scopedRoute]]));
+    expect(host).toBeEmptyDOMElement();
+  });
+
+  it("reports the ambiguous write error if a fresh read still requires consent", async () => {
+    const writeError = "Réponse à l’acceptation indisponible";
+    const requests = await mount(async (url, options) => {
+      expect(url).toBe(scopedRoute);
+      if (options.method === "PUT") return Response.json({ error: writeError }, { status: 503 });
+      return Response.json({ version, accepted: false });
+    }, <PublicationTerms userId={account} />);
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
+    await click("J’accepte les conditions de publication");
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(writeError));
+    expect(host.querySelector("button")).toBeEnabled();
+    expect(requests()).toEqual([["GET", scopedRoute], ["PUT", scopedRoute], ["GET", scopedRoute]]);
+  });
+
+  it("offers only a GET retry while the acceptance status is unverified", async () => {
+    const writeError = "Réponse à l’acceptation indisponible";
+    let reads = 0;
+    const requests = await mount(async (url, options) => {
+      expect(url).toBe(scopedRoute);
+      if (options.method === "PUT") return Response.json({ error: writeError }, { status: 503 });
+      ++reads;
+      return Response.json({ version, accepted: reads === 2 ? "true" : reads === 3 });
+    }, <PublicationTerms userId={account} />);
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
+    await click("J’accepte les conditions de publication");
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Le statut des conditions de publication n’est pas confirmé."));
+    expect(host).not.toHaveTextContent(writeError);
+    expect(host).not.toHaveTextContent("J’accepte les conditions de publication");
+    await click("Réessayer les conditions");
+    await vi.waitFor(() => expect(host).toBeEmptyDOMElement());
+    expect(requests()).toEqual([["GET", scopedRoute], ["PUT", scopedRoute], ["GET", scopedRoute], ["GET", scopedRoute]]);
+  });
+
+  it("keeps the verification on the original account if the session changes during an ambiguous write", async () => {
+    const otherAccount = "qa-other-publisher";
+    const acceptance = new Map([[account, false], [otherAccount, false]]);
+    let cookieAccount = account;
+    const requests = await mount(async (url, options) => {
+      const requestUrl = new URL(url, "https://qmaps.ca");
+      expect(requestUrl.pathname).toBe(route);
+      if (requestUrl.searchParams.get("account") !== cookieAccount)
+        return Response.json({ error: "Session modifiée" }, { status: 409 });
+      if (options.method === "PUT") {
+        acceptance.set(cookieAccount, true);
+        cookieAccount = otherAccount;
+        return Response.json({ error: "Service temporairement indisponible" }, { status: 503 });
+      }
+      return Response.json({ version, accepted: acceptance.get(cookieAccount) });
+    }, <PublicationTerms userId={account} />);
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
+    await click("J’accepte les conditions de publication");
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Session modifiée"));
+    expect(host.querySelector("button")).toBeNull();
+    expect([...acceptance.values()]).toEqual([true, false]);
+    expect(requests()).toEqual([["GET", scopedRoute], ["PUT", scopedRoute], ["GET", scopedRoute]]);
+  });
+
+  it.each([
+    [400, "Version des conditions incorrecte"],
+    [401, "Connexion requise"],
+    [403, "Publication suspendue"],
+  ])("preserves a definitive PUT refusal of %s", async (status, message) => {
+    const requests = await mount(async (url, options) => {
+      expect(url).toBe(scopedRoute);
+      return options.method === "PUT" ? Response.json({ error: message }, { status })
+        : Response.json({ version, accepted: false });
+    }, <PublicationTerms userId={account} />);
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
+    await click("J’accepte les conditions de publication");
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(message));
+    expect(requests()).toEqual([["GET", scopedRoute], ["PUT", scopedRoute]]);
+  });
+
+  it("sends one acceptance and verifies it without using an earlier in-flight read", async () => {
+    let reads = 0;
+    let staleSignal: AbortSignal | null | undefined;
+    let finishStale!: (response: Response) => void;
+    const staleRead = new Promise<Response>(resolve => { finishStale = resolve; });
+    const requests = await mount(async (url, options) => {
+      expect(url).toBe(scopedRoute);
+      if (options.method === "PUT") throw new TypeError("Connexion interrompue");
+      ++reads;
+      if (reads === 2) {
+        staleSignal = options.signal;
+        return staleRead;
+      }
+      return Response.json({ version, accepted: reads === 3 });
+    }, <PublicationTerms userId={account} />);
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("J’accepte les conditions de publication"));
+    await act(async () => { void cache.invalidateQueries({ queryKey: key, exact: true }); });
+    await vi.waitFor(() => expect(staleSignal).toBeDefined());
+    const accept = host.querySelector("button")!;
+    await act(async () => {
+      accept.click();
+      accept.click();
+    });
+    await vi.waitFor(() => expect(host).toBeEmptyDOMElement());
+    expect(staleSignal?.aborted).toBe(true);
+    await act(async () => { finishStale(Response.json({ version, accepted: false })); });
+    expect(host).toBeEmptyDOMElement();
+    expect(requests()).toEqual([["GET", scopedRoute], ["GET", scopedRoute], ["PUT", scopedRoute], ["GET", scopedRoute]]);
   });
 });
 

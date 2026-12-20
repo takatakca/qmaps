@@ -5,42 +5,62 @@ import { ownedApi, ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedAp
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 
+function canVerifyPublicationTerms(error: Error) {
+  return !(error instanceof QmapsRequestError) ||
+    error.status === 408 || error.status === 429 || error.status >= 500;
+}
+
 export function PublicationTerms({ userId }: { userId: string }) {
   const path = "me/publication-terms?account=" + encodeURIComponent(userId);
   const query = useQuery({
     queryKey: ["publication-terms", userId],
-    queryFn: () =>
-      ownedApi<{ version: string; accepted: boolean }>(path),
+    queryFn: async ({ signal }) => {
+      const status = await ownedApiWithDeadline<{ version: string; accepted: boolean }>(path, signal);
+      if (!status || typeof status.version !== "string" || !status.version ||
+          typeof status.accepted !== "boolean") {
+        throw new Error("Le statut des conditions de publication n’est pas confirmé.");
+      }
+      return status;
+    },
+    networkMode: "always",
     retry: false,
   });
   const [error, setError] = useState<Error | null>(null);
   const sessionChanged = error instanceof QmapsRequestError && error.status === 409;
   const [busy, setBusy] = useState(false);
+  const submission = useRef<AbortController | null>(null);
+  useEffect(() => () => submission.current?.abort(), []);
+
   async function accept() {
-    if (!query.isSuccess || query.data.accepted || sessionChanged) return;
+    if (submission.current || !query.isSuccess || query.data.accepted || sessionChanged) return;
+    const operation = new AbortController();
+    submission.current = operation;
     setBusy(true);
     setError(null);
     try {
-      await ownedApi(path, "PUT", {
-        version: query.data.version,
-      });
-      await query.refetch();
-    } catch (e) {
-      setError(e instanceof Error ? e : new Error("Action impossible"));
+      let failure: Error | null = null;
+      try {
+        await ownedApiWithDeadline(path, operation.signal, "PUT", { version: query.data.version });
+      } catch (e) {
+        failure = e instanceof Error ? e : new Error("Action impossible");
+      }
+      if (operation.signal.aborted) return;
+      // A lost response can follow a committed acceptance. Check the bound account without replaying the PUT.
+      if (!failure || canVerifyPublicationTerms(failure)) await query.refetch();
+      if (!operation.signal.aborted) setError(failure);
     } finally {
-      setBusy(false);
+      submission.current = null;
+      if (!operation.signal.aborted) setBusy(false);
     }
   }
   // A failed refetch can keep previously accepted data in the cache.
   if (query.isPending || (query.isSuccess && query.data.accepted)) return null;
-  const readStatus = query.error instanceof QmapsRequestError ? query.error.status : null;
-  const retryableRead = readStatus === null || readStatus === 408 || readStatus === 429 || readStatus >= 500;
   return (
     <section className="space-y-2 rounded-lg border p-4">
       {query.error ? (
         <>
           <p role="alert">{query.error.message}</p>
-          {retryableRead && <Button type="button" variant="outline" disabled={query.isFetching || busy}
+          {canVerifyPublicationTerms(query.error) && <Button type="button" variant="outline" disabled={query.isFetching || busy}
             onClick={() => void query.refetch()}>
             Réessayer les conditions
           </Button>}
@@ -68,7 +88,7 @@ export function PublicationTerms({ userId }: { userId: string }) {
           )}
         </>
       )}
-      {error && <p role="alert">{error.message}</p>}
+      {!query.error && error && <p role="alert">{error.message}</p>}
     </section>
   );
 }
