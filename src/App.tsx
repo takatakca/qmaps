@@ -148,7 +148,7 @@ const App = () => (
               <Route path="/projects/new" element={<Projects />} />
               <Route path="/projects/:id" element={<ProjectDetail />} />
               <Route path="/more" element={<More />} />
-              <Route path="/historique" element={<RecentDirectory />} />
+              <Route path="/historique" element={<RecentDirectory footer={<BottomNav />} />} />
               <Route path="/notifications" element={<Notifications />} />
               <Route path="/add-business" element={<AddBusiness />} />
               <Route path="/add-review" element={<AddReview />} />

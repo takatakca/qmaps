@@ -2,10 +2,11 @@ import { lazy } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { AppFrame, AppRouteBoundary } from "@/components/AppFrame";
 import { ownedWorkspaceRoutes } from "@/components/account/workspaceRoutes";
-import { isClassicReviewsBookmark, merchantReviewsUrl, ownedAccountUrl, wantsOwnedListing } from "@/lib/ownedRoutes";
+import { isClassicReviewsBookmark, merchantReviewsUrl, ownedAccountUrl, ownedRecentDirectoryUrl, wantsOwnedListing } from "@/lib/ownedRoutes";
 import Search, { SearchMapRoute } from "@/pages/Search";
 
 const PublicOwnedListing = lazy(() => import("@/components/business/PublicOwnedListing"));
+const RecentDirectory = lazy(() => import("@/pages/RecentDirectory"));
 
 function IndependentUnavailable() {
   const { pathname, search } = useLocation();
@@ -33,11 +34,13 @@ export default function IndependentApp() {
         {ownedWorkspaceRoutes}
         <Route path="/business/:id" element={<IndependentListingRoute />} />
         <Route path="/search" element={<>
-          <nav aria-label="QMAPS" className="mx-auto max-w-5xl px-4 pt-4 text-right">
+          <nav aria-label="QMAPS" className="mx-auto flex max-w-5xl flex-wrap justify-end gap-x-4 gap-y-1 px-4 pt-4">
+            <Link className="underline" to={ownedRecentDirectoryUrl}>Récemment consultés</Link>
             <Link className="underline" to={ownedAccountUrl}>Mon espace QMAPS</Link>
           </nav>
           <Search showProjectLink={false} />
         </>} />
+        <Route path={ownedRecentDirectoryUrl} element={<RecentDirectory standalone />} />
         <Route path="/map" element={<SearchMapRoute />} />
         <Route path="/" element={<Navigate to="/search" replace />} />
         <Route path="*" element={<IndependentUnavailable />} />
