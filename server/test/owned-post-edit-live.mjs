@@ -181,6 +181,21 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
   await publish(target, 409);
   assert.deepEqual(await exact(target.requestId), receipt(next), "The old publication request does not overwrite the edit");
 
+  const unicodeLimit = { title: "🚧".repeat(100), body: "🔧".repeat(2000) };
+  assert.deepEqual(await update(target.requestId, {
+    title: ` ${unicodeLimit.title} `, body: ` ${unicodeLimit.body} `, expected: next,
+  }), receipt(unicodeLimit));
+  assert.deepEqual(await exact(target.requestId), receipt(unicodeLimit));
+  assert.deepEqual(await update(target.requestId, {
+    ...unicodeLimit, title: unicodeLimit.title + "a", expected: unicodeLimit,
+  }, owner, { status: 400 }), { error: "Champ invalide: title" });
+  assert.deepEqual(await update(target.requestId, {
+    ...unicodeLimit, body: unicodeLimit.body + "a", expected: unicodeLimit,
+  }, owner, { status: 400 }), { error: "Champ invalide: body" });
+  assert.deepEqual(await exact(target.requestId), receipt(unicodeLimit));
+  assert.deepEqual(await update(target.requestId, { ...next, expected: unicodeLimit }), receipt(next));
+  console.log("Owner bulletin edit: 100 title and 2000 body Unicode code points round-trip; the next code point is refused.");
+
   sql(`UPDATE public.business_content SET title=' '||repeat('é',100)||' ',body='' WHERE id=:'first';`);
   const inherited = { title: " " + "é".repeat(100) + " ", body: "" };
   const correctedTitle = { title: "Titre hérité corrigé", body: "" };

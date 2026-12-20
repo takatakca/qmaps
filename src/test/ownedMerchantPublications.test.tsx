@@ -113,20 +113,48 @@ describe("editing a published bulletin exactly", () => {
   const exact = (fields: typeof original) => Response.json({ id: legacyId, placeId: place.id, ...fields });
   const controls = () => host.querySelector<HTMLFormElement>('form[aria-label="Modifier l’actualité"]')!;
 
-  async function editFields() {
+  async function editFields(fields = revised) {
     await click("Modifier l’actualité");
     await vi.waitFor(() => expect(controls()?.querySelector('input[name="title"]')).toHaveValue(original.title));
     const title = controls().querySelector<HTMLInputElement>('input[name="title"]')!;
     const body = controls().querySelector<HTMLTextAreaElement>('textarea[name="body"]')!;
     expect(body).toHaveValue(original.body);
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, revised.title);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(title, fields.title);
       title.dispatchEvent(new Event("input", { bubbles: true }));
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(body, revised.body);
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(body, fields.body);
       body.dispatchEvent(new Event("input", { bubbles: true }));
     });
     return controls();
   }
+
+  const unicodeLimit = { title: "🌱".repeat(100), body: "🌱".repeat(2000) };
+
+  it("accepts the exact Unicode length limits in both fields of a published bulletin", async () => {
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) =>
+      exact(method === "GET" ? original : unicodeLimit));
+    await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }]), undefined,
+      undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    const form = await editFields(unicodeLimit);
+    await click("Enregistrer l’actualité");
+    expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined],
+      [legacyId, "PUT", { ...unicodeLimit, expected: original }]]);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité mise à jour"));
+    expect(form.querySelector('input[name="title"]')).not.toHaveAttribute("maxlength");
+    expect(form.querySelector('textarea[name="body"]')).not.toHaveAttribute("maxlength");
+  });
+
+  it.each(["title", "body"] as const)("rejects one code point beyond the %s limit before sending", async field => {
+    const respond = vi.fn((_post: string, _method: string, _payload: unknown) => exact(original));
+    await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }]), undefined,
+      undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    await editFields({ ...unicodeLimit, [field]: unicodeLimit[field] + "🌱" });
+    await click("Enregistrer l’actualité");
+    expect(host).toHaveTextContent("Vérifiez le titre et le texte de l’actualité.");
+    expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined]]);
+  });
 
   it.each(["direct", "lost after commit"])("keeps the same public bulletin after confirmation (%s)", async mode => {
     let stored = original;

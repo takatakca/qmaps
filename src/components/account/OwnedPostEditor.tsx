@@ -8,13 +8,14 @@ import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 export type PublishedPostFields = { title: string; body: string };
 type Phase = "editing" | "saving" | "verifying" | "uncertain" | "compare" | "refused";
 const same = (one: PublishedPostFields, two: PublishedPostFields) => one.title === two.title && one.body === two.body;
+const codePointLength = (value: string) => Array.from(value).length;
 const sessionRefused = (error: unknown) => error instanceof QmapsRequestError &&
   (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
 
 function validStoredTitle(value: unknown): value is string {
   if (typeof value !== "string") return false;
   // The Classic column constraint trims ordinary spaces and counts code points.
-  const length = Array.from(value.replace(/^ +| +$/g, "")).length;
+  const length = codePointLength(value.replace(/^ +| +$/g, ""));
   return length >= 1 && length <= 100;
 }
 
@@ -22,7 +23,7 @@ function exactFields(value: unknown, place: string, id: string): PublishedPostFi
   if (!value || typeof value !== "object" || !("id" in value) || value.id !== id ||
       !("placeId" in value) || value.placeId !== place || !("title" in value) || !("body" in value) ||
       !validStoredTitle(value.title) ||
-      typeof value.body !== "string" || Array.from(value.body).length > 2000)
+      typeof value.body !== "string" || codePointLength(value.body) > 2000)
     throw new Error("Le reçu de l’actualité ne correspond pas à cette fiche.");
   return { title: value.title, body: value.body };
 }
@@ -105,8 +106,8 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
       title: titleChanged ? fields.title.trim() : expected.title,
       body: bodyChanged ? fields.body.trim() : expected.body,
     };
-    if ((titleChanged && (!next.title || next.title.length > 100)) ||
-        (bodyChanged && (!next.body || next.body.length > 2000))) {
+    if ((titleChanged && (!next.title || codePointLength(next.title) > 100)) ||
+        (bodyChanged && (!next.body || codePointLength(next.body) > 2000))) {
       setConfirmed(false);
       setNote("Vérifiez le titre et le texte de l’actualité.");
       return;
@@ -162,11 +163,11 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
       <h4 className="font-semibold">Modifier l’actualité</h4>
       <label className="block">Titre de l’actualité
         <Input name="title" value={fields.title} onChange={event => setDraft({ ...fields, title: event.target.value })}
-          disabled={locked} maxLength={100} required={fields.title !== expected?.title} />
+          disabled={locked} required={fields.title !== expected?.title} />
       </label>
       <label className="block">Texte de l’actualité
         <Textarea name="body" value={fields.body} onChange={event => setDraft({ ...fields, body: event.target.value })}
-          disabled={locked} maxLength={2000} required={fields.body !== expected?.body} />
+          disabled={locked} required={fields.body !== expected?.body} />
       </label>
       <Button type="submit" disabled={locked}>Enregistrer l’actualité</Button>
     </form>}

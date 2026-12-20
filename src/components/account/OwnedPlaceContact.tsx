@@ -19,6 +19,7 @@ const revision = ({ phone, website }: OwnedContact): ContactRevision => ({ phone
 const fields = (contact: ContactRevision): ContactFields => ({ phone: contact.phone ?? "", website: contact.website ?? "" });
 const sameValues = (a: ContactRevision, b: ContactRevision) => a.phone === b.phone && a.website === b.website;
 const countCharacters = (text: string) => Array.from(text).length;
+const websiteLimit = 2048;
 const uncertainReceipt = "Les modifications n’ont pas été confirmées. Votre brouillon est conservé.";
 const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
   && error.message === "La fiche a changé depuis sa lecture";
@@ -73,7 +74,8 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
     (countCharacters(normalizedPhone) > 40 || /\p{Cc}/u.test(normalizedPhone));
   const websiteChanged = website !== current.website;
   const normalizedWebsite = businessWebsite(website);
-  const invalidWebsite = websiteChanged && website.trim() !== "" && normalizedWebsite === null;
+  const websiteTooLong = websiteChanged && (normalizedWebsite?.length ?? 0) > websiteLimit;
+  const invalidWebsite = websiteTooLong || (websiteChanged && website.trim() !== "" && normalizedWebsite === null);
   const intended: ContactRevision = {
     phone: phoneChanged ? (normalizedPhone || null) : shown.phone,
     website: websiteChanged ? (website.trim() === "" ? null : normalizedWebsite) : shown.website,
@@ -194,10 +196,12 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
       </div>
       <div className="space-y-1">
         <Label htmlFor="owned-contact-website">Site web</Label>
-        <Input id="owned-contact-website" value={website} maxLength={2048} disabled={busy || Boolean(awaitingRead)}
+        <Input id="owned-contact-website" value={website} maxLength={websiteLimit} disabled={busy || Boolean(awaitingRead)}
           aria-invalid={invalidWebsite} aria-describedby={invalidWebsite ? "owned-contact-website-error" : undefined}
           onChange={e => edit({ phone, website: e.target.value })} />
-        {invalidWebsite && <p id="owned-contact-website-error" role="alert">Entrez le domaine du commerce ou son adresse HTTP ou HTTPS.</p>}
+        {invalidWebsite && <p id="owned-contact-website-error" role="alert">{websiteTooLong
+          ? "L’adresse du site doit compter au plus 2 048 caractères après encodage."
+          : "Entrez le domaine du commerce ou son adresse HTTP ou HTTPS."}</p>}
       </div>
       {awaitingRead && busy ? <p role="status">Vérification de l’enregistrement…</p> : failedRefresh || awaitingRead ? <div className="space-y-2">
         <p role="alert">Impossible de revérifier les coordonnées.{draft && " Votre brouillon est conservé."}</p>

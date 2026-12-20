@@ -286,8 +286,8 @@ function ownedPostContentFields(data) {
       ![data.title, data.body, expected.title, expected.body].every(expectedText))
     throw new ApiError(400, "Contenu de publication invalide");
   // Preserve unchanged historical content while validating each new value.
-  const title = data.title === expected.title ? expected.title : field(data, "title", 100);
-  const text = data.body === expected.body ? expected.body : field(data, "body", 2000);
+  const title = data.title === expected.title ? expected.title : field(data, "title", 100, codePointLength);
+  const text = data.body === expected.body ? expected.body : field(data, "body", 2000, codePointLength);
   return [title, text, expected.title, expected.body];
 }
 function ownedOperatingStatusFields(data) {
