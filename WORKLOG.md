@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-merchant-validation | deux défauts reproduits, 161 tests et recette API PostgreSQL verts | aligner la longueur Unicode des modifications d’actualité et la longueur encodée des sites web du commerçant | confirmer la CI avant fusion et vérifier les SHA en production
+
 2026-12-20 | Codex | codex/qmaps-claim-management-recovery | huit régressions reproduites et 401 tests ciblés verts | relire les reçus de retrait et d’édition d’actualité après une réponse suspendue et recalculer l’année de fondation autorisée | confirmer les recettes isolées et la CI avant fusion
 
 2026-12-20 | Codex | codex/qmaps-management-request-deadlines | cinq blocages reproduits et 145 tests ciblés verts | relancer la file et les reçus de transfert, puis relire les réponses aux avis après un envoi suspendu | confirmer Chromium et la CI puis vérifier le Web servi
