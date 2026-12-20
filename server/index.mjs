@@ -28,7 +28,7 @@ import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours, weeklyHoursBodyLimit } from "./hours.mjs";
 import {
   editableLegacyAmenities, parseAmenityRevision, parseAttributes, rawAmenityProjection,
-  sanitizeAttributes, toLegacyAmenities,
+  retainUneditableAmenityValues, sanitizeAttributes, toLegacyAmenities,
 } from "./attributes.mjs";
 import { ATTRIBUTE_LISTS, sanitizeAttributeList } from "./place-attributes.mjs";
 import { canonicalSpecialHours, specialHoursBodyLimit } from "./special-hours.mjs";
@@ -1870,7 +1870,7 @@ async function route(req, res) {
     const sanitized = sanitizeAttributes(data.attributes);
     const expected = parseAmenityRevision(data.expected);
     if (!sanitized || !expected) invalidAmenities();
-    const amenityJson = JSON.stringify(sanitized);
+    const amenityJson = JSON.stringify(retainUneditableAmenityValues(sanitized, expected.structured));
     const legacy = toLegacyAmenities(sanitized);
     try {
       const result = await scoped(viewer, (db) => db.query(
