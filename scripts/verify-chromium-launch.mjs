@@ -66,7 +66,7 @@ const site = createServer(async (req, res) => {
       return json(res, 401, { error: "Connexion requise" });
     }
     if (path.startsWith("/api/")) return json(res, 404, { error: "Introuvable" });
-    const spa = ["/", "/search", `/business/${place.id}`, "/qr-code", "/profile", "/merchant", "/merchant/reviews",
+    const spa = ["/", "/search", "/map", `/business/${place.id}`, "/qr-code", "/profile", "/merchant", "/merchant/reviews",
       "/compte", "/compte/fermeture", "/console"].includes(path);
     const candidate = spa ? join(dist, "index.html") : resolve(dist, "." + decodeURIComponent(path));
     if (!candidate.startsWith(dist + sep)) return json(res, 404, { error: "Introuvable" });
@@ -82,6 +82,19 @@ const site = createServer(async (req, res) => {
 
 await access(join(dist, "index.html"));
 await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
+  const browserValue = value => JSON.stringify(value);
+  const input = label => `document.querySelector(${browserValue(`input[aria-label="${label}"]`)})`;
+  const click = label => evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')].find(node => node.textContent.trim() === ${browserValue(label)});
+    if (!button || button.disabled) return false;
+    button.click(); return true;
+  })()`);
+  async function type(label, value) {
+    assert.equal(await evaluate(`(() => { const field = ${input(label)}; if (!field) return false;
+      field.focus(); field.select(); return true; })()`), true, `Input missing: ${label}`);
+    await cdp.call("Input.insertText", { text: value });
+  }
+  const textField = "Recherche intelligente QMAPS", cityField = "Ville au Québec";
   if (independent) {
     await cdp.call("Page.enable");
     await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: `
@@ -107,7 +120,6 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
       if (!account) assert.equal(independentAccountReads, readsBefore);
     }
     await checkRoute("/compte", "/compte", "Mon espace QMAPS");
-    await checkRoute("/", "/compte", "Mon espace QMAPS");
     await checkRoute("/console", "/console", "Console QMAPS");
     await checkRoute("/compte/fermeture", "/compte/fermeture", "Supprimer mon compte QMAPS");
     await checkRoute("/merchant/reviews", "/merchant/reviews", "Avis de mon commerce");
@@ -116,44 +128,65 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     const readsBefore = listingReads;
     await checkRoute(`/business/${place.id}`, `/business/${place.id}`, "Page indisponible", false);
     assert.equal(listingReads, readsBefore, "Unmarked listing must not trigger the QMAPS directory read");
-    await cdp.call("Page.navigate", { url: origin + listing });
+
+    await cdp.call("Page.navigate", { url: origin + "/map?city=Montr%C3%A9al" });
+    await waitFor("independent map bookmark retains city and view", () => evaluate(`
+      location.pathname === '/search' && new URLSearchParams(location.search).get('city') === 'Montréal' &&
+      new URLSearchParams(location.search).get('vue') === 'carte' && document.body.innerText.includes('1 résultat chargé')`));
+    await cdp.call("Page.navigate", { url: origin + "/" });
+    await waitFor("independent home opens public directory before login", () => evaluate(`
+      location.pathname === '/search' && !!${input(textField)} && !document.querySelector('#q-handle') &&
+      !window.qmapsStartupError && !performance.getEntriesByType('resource').some(asset => /\\/vendor-supabase-/.test(asset.name))`));
+    await type(textField, "café");
+    await type(cityField, "Montreal");
+    assert.equal(await click("Rechercher"), true);
+    const searchParams = "?" + new URLSearchParams({ q: "café", city: "Montréal" });
+    const searchPath = "/search" + searchParams;
+    await waitFor("independent public search uses exact terms", () => evaluate(`
+      location.pathname + location.search === ${browserValue(searchPath)} &&
+      document.body.innerText.includes('1 résultat affiché pour "café" à Montréal')`));
+    assert.ok(searchReads.some(params => params.get("q") === "café" && params.get("city") === "Montréal"));
+    const openListing = () => evaluate(`(() => {
+      const link = [...document.querySelectorAll('a')].find(node => node.getAttribute('href') === ${browserValue(listing)});
+      if (!link) return false;
+      link.click(); return true;
+    })()`);
+    assert.equal(await openListing(), true);
     await waitFor("public QMAPS listing in independent app", async () => {
       const heading = await evaluate("document.querySelector('h1')?.textContent");
       if (heading === "Page indisponible") throw new Error("The independent app routed the public QMAPS listing to Classic.");
       return heading === place.name && listingReads === readsBefore + 1;
     });
+    assert.equal(await evaluate(`(() => {
+      const back = [...document.querySelectorAll('a')].find(link => link.textContent.trim() === 'Retour à la recherche');
+      if (back?.getAttribute('href') !== ${browserValue(searchPath)}) return false;
+      back.click(); return true;
+    })()`), true, "Returning from the standalone listing must preserve the exact search");
+    await waitFor("original search restored", () => evaluate(`
+      location.pathname + location.search === ${browserValue(searchPath)} &&
+      [...document.querySelectorAll('a')].some(node => node.getAttribute('href') === ${browserValue(listing)})`));
+    assert.equal(await openListing(), true);
     const claimPath = "/compte?" + new URLSearchParams({ fiche: place.id, mode: "revendication" });
+    await waitFor("public listing restored from original search", () => evaluate(`
+      document.querySelector('h1')?.textContent === ${browserValue(place.name)} &&
+      [...document.querySelectorAll('a')].some(node => node.getAttribute('href') === ${browserValue(claimPath)})`));
     assert.equal(await evaluate(`(() => {
       const links = [...document.querySelectorAll('a')];
       const claim = links.find(link => link.textContent.trim() === 'Demander la gestion de cette fiche');
-      const back = links.find(link => link.textContent.trim() === 'Voir l’annuaire dans Mon espace QMAPS');
-      if (claim?.getAttribute('href') !== ${JSON.stringify(claimPath)} || back?.getAttribute('href') !== '/compte') return false;
+      if (claim?.getAttribute('href') !== ${browserValue(claimPath)}) return false;
       claim.click();
       return true;
-    })()`), true, "The claim must keep the exact listing and the return must target the standalone directory");
+    })()`), true, "The claim must keep the exact listing");
     await waitFor("QMAPS claim login retains the exact listing", () => evaluate(`
       location.pathname + location.search === ${JSON.stringify(claimPath)} &&
       Boolean(document.querySelector('#q-handle')) &&
       document.body.innerText.includes('pour demander la gestion de cette fiche') &&
       !performance.getEntriesByType('resource').some(asset => /\\/vendor-supabase-/.test(asset.name))`));
     assert.equal(cdp.writes(), 0, "A guest browser must not attempt a write");
-    console.log("Chromium independent startup passed: account, closure, console, merchant reviews and public listing open without Classic; claim login retains the exact listing.");
+    console.log("Chromium independent startup passed: guest directory and map, exact public listing and search return, and claim login retain their routes without Classic.");
     return;
   }
-  const browserValue = value => JSON.stringify(value);
-  const input = label => `document.querySelector(${browserValue(`input[aria-label="${label}"]`)})`;
-  const click = label => evaluate(`(() => {
-    const button = [...document.querySelectorAll('button')].find(node => node.textContent.trim() === ${browserValue(label)});
-    if (!button || button.disabled) return false;
-    button.click(); return true;
-  })()`);
-  async function type(label, value) {
-    assert.equal(await evaluate(`(() => { const field = ${input(label)}; if (!field) return false;
-      field.focus(); field.select(); return true; })()`), true, `Input missing: ${label}`);
-    await cdp.call("Input.insertText", { text: value });
-  }
   const query = new URLSearchParams({ q: "x".repeat(151), city: "x".repeat(121), sort: "reviews", price: "2", vue: "carte" });
-  const textField = "Recherche intelligente QMAPS", cityField = "Ville au Québec";
   await cdp.call("Page.navigate", { url: `${origin}/search?${query}` });
   await waitFor("both length errors in rendered search", () => evaluate(`
     ${input(textField)}?.getAttribute('aria-invalid') === 'true' &&

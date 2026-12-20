@@ -2,6 +2,7 @@ import { lazy, type ReactNode } from "react";
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AppFrame, AppRouteBoundary } from "@/components/AppFrame";
 import { ownedWorkspaceRoutes } from "@/components/account/workspaceRoutes";
+import BottomNav from "@/components/BottomNav";
 import { AuthProvider } from "@/hooks/useAuth";
 import ProtectedMerchantRoute from "@/components/ProtectedMerchantRoute";
 import ProtectedAdminRoute from "@/components/ProtectedAdminRoute";
@@ -128,7 +129,7 @@ const App = () => (
               <Route path="/" element={<Index />} />
               <Route path="/auth" element={<Auth />} />
               <Route path="/reset-password" element={<ResetPassword />} />
-              <Route path="/search" element={<Search />} />
+              <Route path="/search" element={<Search footer={<BottomNav />} />} />
               <Route path="/map" element={<SearchMapRoute />} />
               <Route path="/business/:id" element={<BusinessDetail />} />
               <Route path="/c/:categorySlug" element={<CategoryPage />} />

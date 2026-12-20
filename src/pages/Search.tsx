@@ -1,7 +1,6 @@
-import { lazy, Suspense, useState, useEffect, useMemo } from "react";
+import { lazy, Suspense, useState, useEffect, useMemo, type ReactNode } from "react";
 import { useSearchParams, Link, Navigate, useLocation } from "react-router-dom";
-import BusinessCard from "@/components/BusinessCard";
-import BottomNav from "@/components/BottomNav";
+import DirectoryBusinessCard from "@/components/DirectoryBusinessCard";
 import SearchBar from "@/components/SearchBar";
 import SearchFiltersSheet from "@/components/search/SearchFiltersSheet";
 import CategoryPickerDialog from "@/components/search/CategoryPickerDialog";
@@ -34,7 +33,7 @@ export function SearchMapRoute() {
   return <Navigate replace to={{ pathname: "/search", search: "?" + params.toString(), hash }} />;
 }
 
-const Search = () => {
+const Search = ({ footer, showProjectLink = true }: { footer?: ReactNode; showProjectLink?: boolean }) => {
   const [searchParams, setSearchParams] = useSearchParams();
   const onMap = searchParams.get("vue") === "carte";
   const query = searchParams.get("q") || "";
@@ -308,7 +307,7 @@ const Search = () => {
               });
               // Results filtered for open now already use Québec business time,
               // not the timezone of the device displaying this card.
-              return <BusinessCard key={b.id} ownedDirectory business={openNow ? { ...card, isOpen: true } : card} />;
+              return <DirectoryBusinessCard key={b.id} business={openNow ? { ...card, isOpen: true } : card} />;
             })}
 
             {searchError && <div role="alert" className="col-span-full rounded-xl border p-4">
@@ -366,7 +365,7 @@ const Search = () => {
                 )}
 
                 <div className="grid sm:grid-cols-2 gap-2 pt-1">
-                  <Link
+                  {showProjectLink && <Link
                     to="/projects/new"
                     className="rounded-xl border border-border p-3 hover:border-primary/40 hover:bg-accent transition-colors flex items-start gap-2"
                   >
@@ -375,7 +374,7 @@ const Search = () => {
                       <p className="text-sm font-semibold text-foreground">Démarrer un projet</p>
                       <p className="text-xs text-muted-foreground">Décrivez votre besoin, recevez des devis.</p>
                     </div>
-                  </Link>
+                  </Link>}
                   <Link
                     to={ownedMerchantUrl}
                     className="rounded-xl border border-border p-3 hover:border-primary/40 hover:bg-accent transition-colors flex items-start gap-2"
@@ -412,7 +411,7 @@ const Search = () => {
         </div>
       </div>
 
-      <BottomNav />
+      {footer}
     </div>
   );
 };
