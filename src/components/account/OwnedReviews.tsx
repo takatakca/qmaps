@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import PublicReviewList from "@/components/business/PublicReviewList";
-import { loadPublicPlaceSection, ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { loadPublicPlaceSection, ownedApi, ownedApiWithDeadline, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 import type { BrowserReadCredentials } from "@/lib/browserSession";
 
 type Review = {
@@ -110,18 +110,18 @@ function ScopedReviews({
   const reviewQueryKey = ["qmaps-owned-reviews", place, viewer,
     ...(portalOwner ? ["merchant-portal"] : []),
     ...(paging ? ["owner-pages-v1", cursor] : [scopedEdit ? (owner ? "merchant" : "customer") : preview ?? "default"])];
-  async function readOwnerPage(selector: { after?: string; review?: string }, signal?: AbortSignal) {
+  async function readOwnerPage(selector: { after?: string; review?: string }, signal: AbortSignal) {
     const params = new URLSearchParams({ account: viewer });
     if (selector.after) params.set("after", selector.after);
     if (selector.review) params.set("review", selector.review);
-    return readOwnerReviewPage(await ownedApi<unknown>(`places/${encodeURIComponent(place)}/owner-reviews?${params}`, "GET", undefined, signal));
+    return readOwnerReviewPage(await ownedApiWithDeadline<unknown>(`places/${encodeURIComponent(place)}/owner-reviews?${params}`, signal));
   }
   const reviews = useQuery({
     queryKey: reviewQueryKey,
     queryFn: async ({ signal }): Promise<ReviewPage> => paging ? readOwnerPage({ after: cursor }, signal) : {
       items: readReviewList(preview
         ? await loadPublicPlaceSection<unknown>(place, "reviews", preview, signal)
-        : await ownedApi<unknown>(scopedEdit ? scopedPath : path, "GET", undefined, signal)),
+        : await ownedApiWithDeadline<unknown>(scopedEdit ? scopedPath : path, signal)),
       nextAfter: null,
     },
     ...(portalOwner ? { refetchOnMount: "always" as const, gcTime: 0 } : {}),
@@ -340,8 +340,9 @@ function ScopedReviews({
                     const draft = values(e).get("reply");
                     if (typeof draft !== "string") return;
                     const reply = { id: review.id, body: draft.trim() };
+                    const replyPath = `${path}/${encodeURIComponent(review.id)}/reply?${account}`;
                     void save(
-                      () => ownedApi(`${path}/${encodeURIComponent(review.id)}/reply?${account}`, "PUT", { body: reply.body }),
+                      () => withOwnedRequestDeadline(undefined, signal => ownedApi(replyPath, "PUT", { body: reply.body }, signal)),
                       noContentReceipt, "Réponse publiée", reply,
                     );
                   }}

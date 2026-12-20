@@ -138,6 +138,56 @@ describe("owner review pages in the native account", () => {
     expect(host).not.toHaveTextContent(oldest.body);
   });
 
+  it.each(["PUT", "GET"] as const)("recovers from a stalled %s response without publishing the merchant reply twice", async stalled => {
+    const initial = scoped("owner-reviews");
+    const save = scoped(`reviews/${oldest.id}/reply`);
+    const exact = scoped("owner-reviews", { review: oldest.id });
+    let committed: string | null = null;
+    let holdNextRead = stalled === "GET";
+    let heldSignal: AbortSignal | null | undefined;
+    const hold = (signal: RequestInit["signal"]) => {
+      heldSignal = signal;
+      return new Promise<Response>(() => {});
+    };
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === initial && options.method === "GET") return page([oldest]);
+      if (url === save && options.method === "PUT") {
+        committed = JSON.parse(String(options.body)).body;
+        return stalled === "PUT" ? hold(options.signal) : new Response(null, { status: 503 });
+      }
+      if (url === exact && options.method === "GET") {
+        if (holdNextRead) {
+          holdNextRead = false;
+          return hold(options.signal);
+        }
+        return page([{ ...oldest, owner_reply: committed }]);
+      }
+      throw new Error("Unexpected owner-review request: " + url);
+    });
+    vi.stubGlobal("fetch", request);
+
+    await mount(true, true);
+    await shown(oldest.body);
+    vi.useFakeTimers();
+    try {
+      await draftReply()();
+      await act(async () => vi.advanceTimersByTimeAsync(8_050));
+      if (stalled === "GET") {
+        expect(button("Réessayer la lecture des avis")).toBeEnabled();
+        expect(host).not.toHaveTextContent("Réponse publiée");
+        await act(async () => button("Réessayer la lecture des avis")!.click());
+      }
+      expect(host).toHaveTextContent("Réponse publiée");
+      expect(host).toHaveTextContent(`Réponse du commerce · ${reply}`);
+      expect(heldSignal?.aborted).toBe(true);
+      expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+        [initial, "GET"], [save, "PUT"], [exact, "GET"], ...(stalled === "GET" ? [[exact, "GET"]] : []),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("blocks an older page after a changed-session receipt and scopes a fresh editor to the new viewer", async () => {
     const initial = scoped("owner-reviews");
     const olderPage = scoped("owner-reviews", { after: cursor });

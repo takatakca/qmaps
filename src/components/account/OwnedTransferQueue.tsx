@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import OwnedTransferInitiation, { type TransferInitiationAttempt } from "@/components/account/OwnedTransferInitiation";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 
 const route = "console/owner-transfers";
@@ -63,22 +63,6 @@ function check(value: unknown, attempt: Attempt): Check {
     (decision === "reject" || value.attributionConfirmed) ? "confirmed" : "other";
 }
 
-async function withTimeout<T>(signal: AbortSignal, fetchResult: (signal: AbortSignal) => Promise<T>) {
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  signal.addEventListener("abort", abort, { once: true });
-  if (signal.aborted) abort();
-  const timer = setTimeout(abort, 8_000);
-  try {
-    const value = await fetchResult(controller.signal);
-    if (controller.signal.aborted) throw new Error("Le délai de réponse est dépassé.");
-    return value;
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener("abort", abort);
-  }
-}
-
 export default function OwnedTransferQueue({ userId, onVerifySession, creationAvailable = false, pagingAvailable = false }: {
   userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; creationAvailable?: boolean; pagingAvailable?: boolean;
 }) {
@@ -120,10 +104,10 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const access = useModerationQueue<TransferPage>({
     userId, name: "owner-transfers", cursor, readFailureMessage: publicFailure, onVerifySession,
     onRefused: () => { closeReview(); setStatus(""); setError(""); },
-    read: signal => withTimeout(signal, async bounded => {
-      const value = await ownedApi<unknown>(listRoute, "GET", undefined, bounded);
+    read: async signal => {
+      const value = await ownedApiWithDeadline<unknown>(listRoute, signal);
       return pagingAvailable ? transferPage(value) : { items: queue(value), nextCursor: null };
-    }),
+    },
   });
   const { query } = access;
   const locked = busy || access.refusal !== null || query.isFetching || query.isError;
@@ -169,8 +153,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
 
   async function verify(attempt: Attempt, signal: AbortSignal) {
     try {
-      const receipt = await withTimeout(signal, bounded =>
-        ownedApi<unknown>(`${route}/${attempt.transfer.id}${scope}`, "GET", undefined, bounded));
+      const receipt = await ownedApiWithDeadline<unknown>(`${route}/${attempt.transfer.id}${scope}`, signal);
       if (!signal.aborted) await finish(check(receipt, attempt), attempt, signal);
     } catch (failure) {
       if (!signal.aborted && isModerationAccessRefusal(failure)) access.refuse(failure);
@@ -188,11 +171,12 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
       closeReview();
       setPending(attempt);
       try {
-        const receipt = await withTimeout(signal, bounded => ownedApi<unknown>(
-          `${route}/${attempt.transfer.id}/${attempt.decision}${scope}`, "POST", {
+        const receipt = await ownedApiWithDeadline<unknown>(
+          `${route}/${attempt.transfer.id}/${attempt.decision}${scope}`, signal, "POST", {
             confirmed: true, note: attempt.note,
             expected: { placeId, currentOwnerId, requestedOwnerId },
-          }, bounded));
+          },
+        );
         if (signal.aborted) return;
         const result = check(receipt, attempt);
         if (result !== "unconfirmed") { await finish(result, attempt, signal); return; }
