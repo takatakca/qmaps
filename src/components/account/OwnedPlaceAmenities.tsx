@@ -7,7 +7,7 @@ import {
   type StructuredAttributes,
 } from "@/lib/businessAttributes";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 // Section « commodités » de la fiche du propriétaire. Édite boolean/single/multi
 // avec les mêmes mécanismes que les autres sections (brouillon, version attendue,
@@ -134,7 +134,7 @@ function AmenitiesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRej
     void run(async () => {
       setSessionNotice(null);
       try {
-        const account = await currentDirectoryAccount(controller.signal);
+        const account = await withOwnedRequestDeadline(controller.signal, currentDirectoryAccount);
         if (controller.signal.aborted) return;
         if (account === null) { setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion."); return; }
         if (typeof account !== "string" || !account) throw new Error("Session non confirmée");
@@ -218,7 +218,9 @@ export default function OwnedPlaceAmenities({ place, viewer, onSave }: {
     queryFn: async ({ signal }) => {
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const loaded = verifiedAmenities(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+        const loaded = verifiedAmenities(await withOwnedRequestDeadline(signal,
+          bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
+        ), place);
         if (!loaded) throw new Error("Commodités non confirmées.");
         return loaded;
       } catch (error) {
@@ -228,6 +230,7 @@ export default function OwnedPlaceAmenities({ place, viewer, onSave }: {
         throw error;
       }
     },
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
@@ -247,7 +250,9 @@ export default function OwnedPlaceAmenities({ place, viewer, onSave }: {
     }} save={async (attributes, expected) => {
       let reply: unknown;
       try {
-        reply = await ownedApi<unknown>(endpoint, "PUT", { attributes, expected });
+        reply = await withOwnedRequestDeadline(undefined,
+          signal => ownedApi<unknown>(endpoint, "PUT", { attributes, expected }, signal),
+        );
       } catch (error) {
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;

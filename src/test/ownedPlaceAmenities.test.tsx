@@ -35,6 +35,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   host.remove();
   client.clear();
   notifyManager.setNotifyFunction(cb => { cb(); });
@@ -49,6 +50,44 @@ function saveBtn() { return [...host.querySelectorAll("button")].find(b => b.tex
 function save() { return act(async () => saveBtn().dispatchEvent(new MouseEvent("click", { bubbles: true }))); }
 
 describe("commodités dans Mon commerce", () => {
+  it("relit les commodités après une lecture initiale suspendue", async () => {
+    vi.useFakeTimers();
+    api.mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce(loaded());
+    await act(async () => root.render(<QueryClientProvider client={client}>
+      <OwnedPlaceAmenities place={place} viewer={viewer} />
+    </QueryClientProvider>));
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Impossible de charger les commodités.");
+    expect(api.mock.calls[0][3]?.aborted).toBe(true);
+    await act(async () => host.querySelector("button")!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    expect(host.querySelector("[aria-label='Modifier mes commodités']")).not.toBeNull();
+    expect(api.mock.calls.map(([url, method]) => [url, method])).toEqual([[endpoint, "GET"], [endpoint, "GET"]]);
+  });
+
+  it("conserve les cases cochées après une écriture et une relecture suspendues", async () => {
+    const edited = loaded({ boolean: { "Wheelchair Accessible": true }, single: {}, multi: {} });
+    api.mockResolvedValueOnce(loaded()).mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce(edited);
+    await mount();
+    await act(async () => toggle("Wheelchair Accessible"));
+    vi.useFakeTimers();
+    await save();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Vérification de l’enregistrement…");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Votre saisie est conservée.");
+    expect(host.querySelector('[aria-label="Wheelchair Accessible"]')).toHaveAttribute("aria-checked", "true");
+    const retry = [...host.querySelectorAll("button")].find(element => element.textContent === "Réessayer");
+    expect(retry).toBeEnabled();
+    await act(async () => retry!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(host).toHaveTextContent("Commodités enregistrées.");
+    expect(api.mock.calls.slice(1, 3).map(call => call[3]?.aborted)).toEqual([true, true]);
+    expect(api.mock.calls.map(([url, method]) => [url, method]))
+      .toEqual([[endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"]]);
+  });
+
   it("envoie les commodités cochées avec la projection attendue", async () => {
     const saved = loaded({ boolean: { "Wheelchair Accessible": true }, single: {}, multi: {} });
     api.mockResolvedValueOnce(loaded()).mockResolvedValueOnce(saved);
