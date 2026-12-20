@@ -46,7 +46,7 @@ const BusinessDetail = () => {
   const [params] = useSearchParams();
   // Catalogue links keep their source across reloads and new tabs. A missing
   // or withdrawn QMAPS listing must not be replaced by a legacy copy.
-  if (id && wantsOwnedListing(params)) return <PublicOwnedListing key={id} id={id} />;
+  if (id && wantsOwnedListing(params)) return <PublicOwnedListing key={id} id={id} footer={<BottomNav />} />;
   return <LegacyBusinessDetail />;
 };
 
@@ -155,7 +155,7 @@ const Listing = () => {
   }
 
   if (!business && id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
-    return <PublicOwnedListing id={id} legacyUnavailable={loadError} retryLegacy={fetchData} />;
+    return <PublicOwnedListing id={id} legacyUnavailable={loadError} retryLegacy={fetchData} footer={<BottomNav />} />;
   }
 
   if (loadError || !business) {

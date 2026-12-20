@@ -2192,10 +2192,12 @@ async function route(req, res) {
   }
   if (action === "reviews" && method === "PUT") {
     requireUser(id);
-    const data = await body(req);
+    // A 4,000-code-point review can require up to 48,000 bytes in JSON escapes.
+    const data = await body(req, 64 * 1024, { strictUtf8: true });
     if (!Number.isInteger(data.rating) || data.rating < 1 || data.rating > 5)
       throw new ApiError(400, "Note de 1 à 5 requise");
-    const message = field(data, "body", 4000);
+    const message = field(data, "body", 4000, codePointLength);
+    if (!message.isWellFormed() || message.includes("\0")) throw new ApiError(400, "Avis invalide");
     const review = await scoped(id, async (db) => {
       const place = first(
         await db.query(

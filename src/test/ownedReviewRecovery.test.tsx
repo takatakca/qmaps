@@ -66,6 +66,43 @@ const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit",
 const privateReview = { id: saved.id, user_id: viewer, rating: 5, body: "Avis de recette non public.", status: "hidden" };
 
 describe("private exact authored review", () => {
+  it("preserves an overlength draft and submits all 4,000 Unicode code points at the limit", async () => {
+    const limit = "🌳".repeat(4_000);
+    let stored: string | null = null;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === ownReviewFor(viewer) && options.method === "GET") return Response.json({
+        placeId: listing,
+        review: stored === null ? null : { ...privateReview, body: stored, status: "visible" },
+      });
+      if (url === reviewFor(viewer) && options.method === "GET") return Response.json([]);
+      if (url === reviewFor(viewer) && options.method === "PUT") {
+        stored = JSON.parse(String(options.body)).body;
+        return Response.json({ id: saved.id });
+      }
+      throw new Error("Unexpected authored review route");
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false, false, false, viewer, true);
+    await shown("Écrire un avis");
+    const form = host.querySelector("form")!;
+    const input = form.querySelector("textarea")!;
+    const save = button("Enregistrer mon avis");
+    expect(save).toBeEnabled();
+    form.querySelector("select")!.value = "5";
+    input.value = `${limit}a`;
+    await act(async () => submit(form));
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("L’avis doit contenir de 1 à 4 000 caractères.");
+    expect(input.value).toBe(`${limit}a`);
+    expect(input).not.toHaveAttribute("maxlength");
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(0);
+
+    input.value = limit;
+    await act(async () => submit(form));
+    await shown("Avis enregistré");
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1);
+    expect(stored).toBe(limit);
+  });
+
   it.each([
     ["hidden", "Cet avis est masqué et n’est pas affiché publiquement."],
     ["needs_review", "Cet avis est en cours d’examen et n’est pas affiché publiquement."],

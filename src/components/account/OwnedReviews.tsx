@@ -396,7 +396,14 @@ function ScopedReviews({
           className="space-y-2"
           onSubmit={(e) => {
             const data = values(e);
-            const review = { rating: Number(data.get("rating")), body: data.get("review") };
+            const draft = data.get("review");
+            if (typeof draft !== "string") return;
+            const body = draft.trim();
+            if (!body || Array.from(body).length > 4_000) {
+              setMessage("L’avis doit contenir de 1 à 4 000 caractères.");
+              return;
+            }
+            const review = { rating: Number(data.get("rating")), body };
             void save(
               () => withOwnedRequestDeadline(undefined, signal => ownedApi(scopedPath, "PUT", review, signal)),
               receipt => reviewReceipt(receipt, mine?.id), "Avis enregistré",
@@ -430,7 +437,6 @@ function ScopedReviews({
               defaultValue={mine?.body ?? ""}
               required
               disabled={scopeBlocked}
-              maxLength={4000}
               className="block w-full rounded border p-2"
             />
           </label>

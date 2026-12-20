@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { verifyDirectoryPreferenceReconnect } from "./directory-preferences-reconnect-live.mjs";
 import { verifyPlaceCreationReceipt } from "./place-creation-receipt-live.mjs";
+import { verifyOwnReviewUnicode } from "./own-review-live.mjs";
 const api = (process.env.QMAPS_TEST_ORIGIN || "http://127.0.0.1:3102").replace(
   /\/$/,
   "",
@@ -351,6 +352,7 @@ const scopedReview = (await request(browserReviews(customer), "GET", customer.to
 assert.deepEqual({ id: scopedReview.id, rating: scopedReview.rating, body: scopedReview.body, mine: scopedReview.mine },
   { id: review.id, rating: 4, body: "Essai client", mine: true });
 console.log("Client review GET, PUT and DELETE reject a mismatched browser account without changing the saved review");
+await verifyOwnReviewUnicode({ localApi: api, place, reviewer: customer, reviewId: review.id });
 assert.equal(
   (
     await request(reviewsPath, "PUT", customer.token, {
