@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 type ActiveStatus = "pending" | "accepted";
 type NextStatus = "accepted" | "declined" | "completed" | "cancelled";
@@ -67,8 +67,8 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     retry: false,
     gcTime: 0,
     networkMode: "always",
-    queryFn: async ({ signal }) => confirmedPage(await ownedApi<QueuePage>(
-      path + "?" + params, "GET", undefined, signal,
+    queryFn: async ({ signal }) => confirmedPage(await withOwnedRequestDeadline(signal,
+      bounded => ownedApi<QueuePage>(path + "?" + params, "GET", undefined, bounded),
     )),
   });
   const unavailable = query.error instanceof QmapsRequestError && query.error.status === 404;
@@ -98,9 +98,9 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     setWorking(true);
     setFeedback(null);
     try {
-      const receipt = await ownedApi<{ id: string; status: NextStatus }>(
-        path + "/" + encodeURIComponent(row.id) + "?" + account, "PATCH", { from: row.status, to },
-      );
+      const receipt = await withOwnedRequestDeadline(undefined, signal => ownedApi<{ id: string; status: NextStatus }>(
+        path + "/" + encodeURIComponent(row.id) + "?" + account, "PATCH", { from: row.status, to }, signal,
+      ));
       if (receipt?.id !== row.id || receipt.status !== to) throw new Error("Unconfirmed transition");
       rememberVerified(row.id, to);
       setFeedback({ text: "La demande a été mise à jour." });
@@ -124,9 +124,9 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     changing.current = true;
     setWorking(true);
     try {
-      const state = await ownedApi<{ id?: unknown; status?: unknown }>(
-        path + "/" + encodeURIComponent(id) + "?" + account, "GET",
-      );
+      const state = await withOwnedRequestDeadline(undefined, signal => ownedApi<{ id?: unknown; status?: unknown }>(
+        path + "/" + encodeURIComponent(id) + "?" + account, "GET", undefined, signal,
+      ));
       if (state?.id !== id || !isStatus(state.status))
         throw new Error("Unconfirmed waitlist status");
       const verified = state.status;

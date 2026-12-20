@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-waitlist-queue-recovery | défauts reproduits, 215 tests ciblés verts | rétablir les lectures de la file marchande et de l’annuaire, puis préserver les champs d’adresse hérités | confirmer la CI puis vérifier le Web et l’API en production
+
 2026-12-20 | Codex | codex/qmaps-console-read-recovery | défauts reproduits, 177 tests ciblés et recettes Chromium et PostgreSQL réussis | reprendre les lectures de fermeture du compte et de la file administrative, puis aligner la création d’actualités sur les bornes Unicode de l’édition | confirmer la CI puis vérifier Web et API séparément
 
 2026-12-20 | Codex | codex/qmaps-photo-removal-and-history | défauts reproduits, 230 tests ciblés et recette PostgreSQL réussis | vérifier le retrait d’une photo personnelle après une réponse perdue et enregistrer l’histoire du commerce sans écrêter la saisie Unicode | confirmer la CI puis vérifier séparément le Web et l’API en production

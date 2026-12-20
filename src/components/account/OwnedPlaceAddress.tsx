@@ -90,11 +90,13 @@ function AddressEditor({ address: current, viewer, refreshing, failedRefresh, se
   const postal = form.postal_code === base.postal_code ? shown.postal_code : (form.postal_code.trim() || null);
   const intended: Revision = { address: combinedAddress, city, region, postal_code: postal };
 
-  const missingRequired = (combinedAddress === null || collapse(form.address) === "") || (city === null);
-  const invalidLengths = (combinedAddress !== null && countCharacters(combinedAddress) > 300)
-    || (city !== null && countCharacters(city) > 120)
-    || (region !== null && countCharacters(region) > 80)
-    || (postal !== null && countCharacters(postal) > 20);
+  const addressChanged = combinedAddress !== shown.address;
+  const cityChanged = city !== shown.city;
+  const missingRequired = (addressChanged && !street) || (cityChanged && city === null);
+  const invalidLengths = (addressChanged && combinedAddress !== null && countCharacters(combinedAddress) > 300)
+    || (cityChanged && city !== null && countCharacters(city) > 120)
+    || (region !== shown.region && region !== null && countCharacters(region) > 80)
+    || (postal !== shown.postal_code && postal !== null && countCharacters(postal) > 20);
   const conflict = draft !== null && !sameValues(draft.baseline, revision(shown));
   const willMove = addressMoved(intended, revision(shown));
   const clearsPin = willMove && (shown.latitude !== null || shown.longitude !== null);

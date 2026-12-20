@@ -280,6 +280,49 @@ describe("adresse dans Mon commerce", () => {
     }, expect.any(AbortSignal));
   });
 
+  it.each([
+    {
+      label: "une province héritée de plus de 80 caractères",
+      inherited: { region: "Province héritée dont le nom dépasse de beaucoup la limite actuelle fixée par le contrat serveur" },
+      selector: "#owned-address-city", value: "Laval", changes: { city: "Laval", latitude: null, longitude: null },
+    },
+    {
+      label: "une adresse héritée vide",
+      inherited: { address: "" },
+      selector: "#owned-address-postal", value: "h1h1h1", changes: { postal_code: "h1h1h1" },
+    },
+    {
+      label: "une ville héritée de plus de 120 caractères",
+      inherited: { city: "Ville héritée et ancien arrondissement de la fiche ".repeat(3) },
+      selector: "#owned-address-postal", value: "h1h1h1", changes: { postal_code: "h1h1h1" },
+    },
+  ])("enregistre la correction d’un autre champ quand la fiche contient $label", async ({ inherited, selector, value, changes }) => {
+    const initial = { ...base, ...inherited };
+    const saved = { ...initial, ...changes };
+    const expected = { address: initial.address, city: initial.city, region: initial.region, postal_code: initial.postal_code };
+    api.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved);
+    const onSave = vi.fn();
+    await mount(onSave);
+    await act(async () => type(selector, value));
+    await clickButton("Enregistrer l’adresse");
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
+      address: saved.address, city: saved.city, region: saved.region, postal_code: saved.postal_code, expected,
+    }, expect.any(AbortSignal));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Adresse enregistrée."));
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
+  it("garde une nouvelle adresse trop longue dans le brouillon sans envoyer de PUT", async () => {
+    api.mockResolvedValueOnce(base);
+    await mount();
+    const long = "r".repeat(301);
+    await act(async () => type("#owned-address-line1", long));
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    expect(host.querySelector("#owned-address-line1")).toHaveValue(long);
+    await submit();
+    expect(api).toHaveBeenCalledTimes(1);
+  });
+
   it("traite un complément non reconnu comme un changement d’adresse", async () => {
     const initial = { ...base, address: "1 rue A, entrée nord" };
     api.mockResolvedValueOnce(initial);
