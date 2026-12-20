@@ -197,6 +197,7 @@ const photoRoute = new RegExp(
   "^/v1/photos/(" + uuid + ")(?:/(cover|report))?$",
   "i",
 );
+const ownPhotoRoute = new RegExp("^/v1/me/places/(" + uuid + ")/photos/(" + uuid + ")$", "i");
 // Collections (Classic parity): public reads are anon-or-owner (RLS keeps them
 // to public-or-owned rows); owner routes create collections and add/remove items.
 const publicCollectionRoute = new RegExp("^/v1/collections/(" + uuid + ")$", "i");
@@ -415,6 +416,7 @@ async function route(req, res) {
   const ownerMenuDraftEdit = ownerMenuDraftEditRoute.exec(path);
   const ownerTransfer = ownerTransferRoute.exec(path);
   const ownReview = method === "GET" && ownReviewRoute.exec(path);
+  const ownPhoto = method === "GET" && ownPhotoRoute.exec(path);
   const ownReviewHistory = path === "/v1/me/reviews";
   const ownConversations = path === "/v1/me/conversations";
   const ownMessageRecipients = path === "/v1/me/message-recipients";
@@ -434,7 +436,7 @@ async function route(req, res) {
   const listingReportReceipt = listingReportReceiptRoute.exec(path);
   const place = placeRoute.exec(path);
   if (photoPreview || photoReportsPage || ownerPost || ownerPostContent || ownerMenuDraft || ownerMenuDraftEdit || ownerMenu || ownerOperatingStatus || ownerStorefrontAction ||
-      ownerTransfer || ownReview || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
+      ownerTransfer || ownReview || ownPhoto || ownReviewHistory || ownConversations || ownMessageRecipients || ownNotifications ||
       ownNotificationsReadAll || ownUnreadCounts || ownConversationThread || ownConversationMessages ||
       ownConversationMessageReceipt || ownConversationRead || ownNotificationRead ||
       placeClaim || claimSubmission || placeClaimWithdrawal || consoleClaim || claimDecisionHistory || listingReportReceipt ||
@@ -2059,6 +2061,16 @@ async function route(req, res) {
     );
     if (!answer.rows[0].updated) throw new ApiError(404, "Avis introuvable");
     return reply(res, 204);
+  }
+  if (ownPhoto) {
+    const viewer = requireUser(id);
+    requireBoundAccount(url.searchParams, viewer);
+    const [, placeId, photoId] = ownPhoto;
+    const { rows: [result] } = await pool.query(
+      "SELECT EXISTS (SELECT 1 FROM qmaps_private.media WHERE id=$1 AND business_id=$2 AND user_id=$3) AS present",
+      [photoId, placeId, viewer],
+    );
+    return reply(res, 200, { id: photoId, placeId, present: result.present });
   }
   const photo = photoRoute.exec(path);
   if (

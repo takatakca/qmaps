@@ -9,6 +9,7 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 type OwnedHistory = { id: string; founding_year: number | null; business_history: string | null };
 type HistoryFields = Pick<OwnedHistory, "founding_year" | "business_history">;
 type Draft = { year: string; story: string; baseline: HistoryFields };
+const storyLimit = 2000;
 const same = (a: HistoryFields, b: HistoryFields) =>
   a.founding_year === b.founding_year && a.business_history === b.business_history;
 const countCharacters = (value: string) => Array.from(value).length;
@@ -71,7 +72,7 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
   const currentYear = new Date().getFullYear();
   const yearValid = year === savedYear || year === "" || (/^\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
     Number(year) >= 1000 && Number(year) <= currentYear);
-  const storyValid = storyUnchanged || (countCharacters(story) <= 2000 && !hasForbiddenControls(story));
+  const storyValid = storyUnchanged || (countCharacters(story) <= storyLimit && !hasForbiddenControls(story));
   const stale = conflict || (draft !== null && !same(baseline, current));
   const locked = busy || awaiting !== null;
   const canSave = Boolean(draft) && changed && yearValid && storyValid && !stale && !locked && !result.isFetching;
@@ -164,11 +165,11 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     </label>
     {!yearValid && <p role="alert">L’année doit être comprise entre 1000 et {currentYear}.</p>}
     <label className="block text-sm">Histoire
-      <Textarea maxLength={2000} value={story} disabled={locked}
+      <Textarea value={story} disabled={locked}
         onChange={event => edit({ story: event.target.value })} />
     </label>
-    <p className="text-xs text-muted-foreground">{countCharacters(story)} / 2000 caractères</p>
-    {!storyValid && <p role="alert">Le texte doit contenir au maximum 2000 caractères et aucun caractère de contrôle interdit.</p>}
+    <p className="text-xs text-muted-foreground">{countCharacters(story)} / {storyLimit} caractères</p>
+    {!storyValid && <p role="alert">Le texte doit contenir au maximum {storyLimit} caractères et aucun caractère de contrôle interdit.</p>}
     {awaiting ? <div className="space-y-2">
       <p role={busy ? "status" : "alert"}>{busy ? "Vérification de l’enregistrement…" : "Votre brouillon est conservé dans l’attente de la vérification."}</p>
       {!busy && <Button type="button" variant="outline" onClick={() => void run(async signal => {

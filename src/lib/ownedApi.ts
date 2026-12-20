@@ -56,6 +56,7 @@ export async function ownedApi<T>(
   method = "GET",
   body?: unknown,
   signal?: AbortSignal,
+  successStatus?: number,
 ): Promise<T> {
   const response = await fetch("/api/v1/browser/" + path, {
     method,
@@ -73,7 +74,7 @@ export async function ownedApi<T>(
           ? undefined
           : JSON.stringify(body),
   });
-  return parseOwnedResponse<T>(response);
+  return parseOwnedResponse<T>(response, successStatus);
 }
 
 export async function withOwnedRequestDeadline<T>(
@@ -98,11 +99,11 @@ export async function withOwnedRequestDeadline<T>(
   }
 }
 
-export function ownedApiWithDeadline<T>(path: string, signal: AbortSignal, method = "GET", body?: unknown) {
-  return withOwnedRequestDeadline(signal, bounded => ownedApi<T>(path, method, body, bounded));
+export function ownedApiWithDeadline<T>(path: string, signal: AbortSignal, method = "GET", body?: unknown, successStatus?: number) {
+  return withOwnedRequestDeadline(signal, bounded => ownedApi<T>(path, method, body, bounded, successStatus));
 }
 
-async function parseOwnedResponse<T>(response: Response): Promise<T> {
+async function parseOwnedResponse<T>(response: Response, successStatus?: number): Promise<T> {
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
     throw new QmapsRequestError(
@@ -110,6 +111,8 @@ async function parseOwnedResponse<T>(response: Response): Promise<T> {
       detail?.error || "Le service QMAPS est indisponible.",
     );
   }
+  if (successStatus !== undefined && response.status !== successStatus)
+    throw new QmapsRequestError(502, "Réponse QMAPS non confirmée.");
   return response.status === 204 ? (undefined as T) : await response.json();
 }
 function readPublicPlace(path: string, credentials: BrowserReadCredentials, signal: AbortSignal) {
