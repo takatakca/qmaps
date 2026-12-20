@@ -153,7 +153,7 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
     if (writeDisabled || sending.current) return;
     setCoverAttempt({ photo, sessionRefused: false });
     void runPhotoOperation(async signal => {
-      try { await ownedApi(photoAction(photo, "/cover"), "PUT", undefined, signal); }
+      try { await ownedApiWithDeadline(photoAction(photo, "/cover"), signal, "PUT"); }
       catch (error) {
         if (signal.aborted) return;
         if (refusedSession(error)) {
@@ -174,7 +174,7 @@ function ScopedGallery({ place, viewer, readOnly = false, publicCredentials }: G
     void runPhotoOperation(async signal => {
       if (verifyCoverSession) {
         try {
-          const actual = await currentDirectoryAccount(signal);
+          const actual = await withOwnedRequestDeadline(signal, currentDirectoryAccount);
           if (signal.aborted) return;
           if (actual !== viewer) {
             setMessage("Reconnectez-vous au compte qui gérait cette fiche avant de vérifier la couverture.");

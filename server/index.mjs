@@ -279,6 +279,8 @@ async function requirePublishingTerms(id) {
     );
 }
 const postContentBodyLimit = 32_768;
+// An edit carries both the proposed and previously read content, which may use JSON escapes.
+const postEditBodyLimit = 65_536;
 const storablePostText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\u0000");
 const postField = (data, name) => field(data, name, name === "title" ? 100 : 2000, codePointLength);
 
@@ -851,7 +853,7 @@ async function route(req, res) {
       if (error instanceof ApiError && error.status === 403) first(await readContent());
       throw error;
     }
-    const fields = ownedPostContentFields(await body(req, postContentBodyLimit));
+    const fields = ownedPostContentFields(await body(req, postEditBodyLimit));
     try {
       const result = await scoped(viewer, db => db.query(
         "SELECT * FROM public.qmaps_edit_owned_post_content_guarded($1,$2,$3,$4,$5,$6)", [...targets, ...fields],

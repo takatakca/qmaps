@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-cover-confirmation-and-posts | trois défauts reproduits, 178 tests Web ciblés et recette PostgreSQL réussis | relire la couverture après une réponse suspendue et accepter l’édition des actualités Unicode avec leur version attendue | confirmer Chromium et la CI puis relever les versions Web et API servies
+
 2026-12-20 | Codex | codex/qmaps-merchant-categories-history-recovery | défauts reproduits, 233 tests ciblés et recettes Chromium et PostgreSQL réussis | relancer les relectures de catégories, d’histoire, d’avis et de prise en charge, puis aligner la limite Unicode des réponses marchandes | confirmer la CI puis relever les SHA Web et API en production
 
 2026-12-20 | Codex | codex/qmaps-merchant-listing-verification | défauts reproduits, 239 tests ciblés verts et recettes isolées | reprendre la visibilité publique, les commodités, les attributs et la disponibilité côté client, puis accepter les deux récits Unicode échappés | confirmer les contrôles puis relever les SHA Web et API en ligne
