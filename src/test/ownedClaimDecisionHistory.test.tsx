@@ -91,6 +91,56 @@ describe("recent claim decisions from the administrator's account", () => {
     expect(result()).toHaveTextContent("Coordonnées non confirmées");
     expect(reads()).toEqual([history, rx(approval.id), rx(rejection.id)]);
   });
+  it("recovers the decision list after a stalled history read", async () => {
+    let finishLate: ((response: Response) => void) | undefined;
+    const readList = vi.fn(async () => Response.json(list())).mockImplementationOnce(() =>
+      new Promise<Response>(resolve => { finishLate = resolve; }));
+    const reads = await open(url => url === history ? readList() : undefined);
+    vi.useFakeTimers();
+    try {
+      await act(async () => byName("Décisions récentes")!.click());
+      expect(byName("Actualiser les décisions")).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(byName("Actualiser les décisions")).toBeEnabled();
+      expect(panel()).toHaveTextContent("Impossible de vérifier les décisions récentes.");
+      expect(reads()).toEqual([history]);
+
+      await act(async () => byName("Actualiser les décisions")!.click());
+      expect(panel()).toHaveTextContent(approval.placeName);
+      await act(async () => finishLate?.(Response.json({ account: admin.id, items: [] })));
+      expect(panel()).toHaveTextContent(approval.placeName);
+      expect(panel()).not.toHaveTextContent("Aucune décision récente de ce compte.");
+      expect(reads()).toEqual([history, history]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("recovers the exact decision receipt after a stalled history read", async () => {
+    const exact = rx(approval.id);
+    let finishLate: ((response: Response) => void) | undefined;
+    const readReceipt = vi.fn(async () => Response.json(receipt)).mockImplementationOnce(() =>
+      new Promise<Response>(resolve => { finishLate = resolve; }));
+    const reads = await open(url => url === history ? Response.json(list()) : url === exact ? readReceipt() : undefined);
+    await click("Décisions récentes");
+    vi.useFakeTimers();
+    try {
+      await act(async () => byName("Relire le reçu")!.click());
+      expect(byName("Relire le reçu")).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(byName("Relire le reçu")).toBeEnabled();
+      expect(panel()).toHaveTextContent("Impossible de vérifier le reçu de cette décision.");
+      expect(panel()).toHaveTextContent(approval.placeName);
+      expect(reads()).toEqual([history, exact]);
+
+      await act(async () => byName("Relire le reçu")!.click());
+      expect(result()).toHaveTextContent("L’attribution actuelle n’est pas confirmée par ce reçu.");
+      await act(async () => finishLate?.(Response.json({ ...receipt, attributionConfirmed: true })));
+      expect(result()).toHaveTextContent("L’attribution actuelle n’est pas confirmée par ce reçu.");
+      expect(reads()).toEqual([history, exact, exact]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it.each(["foreign account", "duplicate", "pending", "unbounded"])("never renders a malformed list (%s)", async mode => {
     const invalid = mode === "foreign account" ? { ...list(), account: other }
       : mode === "duplicate" ? { ...list(), items: [approval, approval] }

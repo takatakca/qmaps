@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { isModerationAccessRefusal } from "@/hooks/useModerationQueue";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 type DecisionStatus = "approved" | "rejected";
 type HistoryRow = { id: string; placeId: string | null; placeName: string | null; status: DecisionStatus; reviewedAt: string };
@@ -70,21 +70,17 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     const controller = new AbortController();
     active.current = controller;
     setBusy(kind);
-    let expired = false;
-    const timeout = setTimeout(() => { expired = true; controller.abort(); }, 8000);
     try {
-      const value = await ownedApi<unknown>(path + scope, "GET", undefined, controller.signal);
-      if (active.current !== controller) return;
-      if (controller.signal.aborted) throw new Error("Délai de réponse dépassé.");
+      const value = await ownedApiWithDeadline<unknown>(path + scope, controller.signal);
+      if (active.current !== controller || controller.signal.aborted) return;
       accept(value);
     } catch (error) {
-      if (active.current !== controller || (controller.signal.aborted && !expired)) return;
+      if (active.current !== controller || controller.signal.aborted) return;
       if (isModerationAccessRefusal(error)) onRefused(error);
       else if (kind === "receipt") setReceiptError(receiptFailure);
       else setListError(error instanceof QmapsRequestError && error.status === 404
         ? "L’historique des décisions n’est pas disponible sur ce serveur." : listFailure);
     } finally {
-      clearTimeout(timeout);
       if (active.current === controller) { active.current = null; setBusy(null); }
     }
   }

@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-claim-decision-history-deadline | deux blocages reproduits et 209 tests ciblés verts | relancer la lecture des décisions et de leur reçu exact après une réponse suspendue | confirmer la recette Chromium et la CI avant fusion
+
 2026-12-20 | Codex | codex/qmaps-creation-post-deadline → PR #502 | 213 tests ciblés et recette Chromium-PostgreSQL réussis | relire la fiche créée après une réponse POST suspendue en conservant la clé de création | confirmer la CI avant fusion puis vérifier le Web servi
 
 2026-12-20 | Codex | codex/qmaps-directory-identity-deadline | défaut reproduit et 81 tests ciblés verts | reprendre les recommandations et favoris après une lecture du compte suspendue | confirmer la recette et la CI avant fusion
