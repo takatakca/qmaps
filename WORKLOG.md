@@ -1,4 +1,8 @@
-2026-12-19 | Codex | codex/qmaps-live-diagnostic-exact-web | deux défauts reproduits, 86 tests ciblés et cinq réponses simulées vérifiés | contrôler le SHA Web demandé et le 401 JSON des préférences sur les deux domaines | confirmer la CI et le diagnostic en production
+2026-12-20 | Codex | codex/qmaps-live-diagnostic-exact-web → PR #500 | branche synchronisée avec main et observations horodatées | contrôler le SHA Web demandé, les refus des préférences et l’heure de chaque lecture publique | confirmer la CI et le diagnostic en production
+
+2026-12-20 | Codex | codex/qmaps-creation-post-deadline → PR #502 | 213 tests ciblés et recette Chromium-PostgreSQL réussis | relire la fiche créée après une réponse POST suspendue en conservant la clé de création | confirmer la CI avant fusion puis vérifier le Web servi
+
+2026-12-20 | Codex | codex/qmaps-directory-identity-deadline | défaut reproduit et 81 tests ciblés verts | reprendre les recommandations et favoris après une lecture du compte suspendue | confirmer la recette et la CI avant fusion
 
 2026-12-15 | Codex | codex/qmaps-recommendation-dismiss-deadline | deux blocages reproduits, 70 tests ciblés et recette Chromium-PostgreSQL verts | confirmer un retrait #35 après une réponse suspendue sans réécrire | confirmer la CI et le module Web servi
 

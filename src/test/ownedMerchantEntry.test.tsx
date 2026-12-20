@@ -414,6 +414,60 @@ describe("entry to the owned merchant catalogue", () => {
     expect(reads).toEqual([`/api/v1/browser/me/place-creations/${writes[0].requestId}?account=qa-owner`]);
   });
 
+  it("recovers the exact receipt after a stalled creation response without replaying the POST", async () => {
+    signedIn = true;
+    const normal = apiMock();
+    const storageKey = "qmaps:place-creation:qa-owner";
+    const creationPath = "/api/v1/browser/me/place-creations";
+    const accountQuery = "?account=qa-owner";
+    let lateCreation: ((response: Response) => void) | undefined;
+    let receipt: (typeof ownedPlace & { requestId: string }) | undefined;
+    const create = vi.fn((options: RequestInit) => {
+      receipt = { ...ownedPlace, requestId: JSON.parse(String(options.body)).requestId };
+      return new Promise<Response>(resolve => { lateCreation = resolve; });
+    });
+    const readReceipt = vi.fn(() => Response.json(receipt));
+    const fetchOwned = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: "qa-owner", handle: "qa-owner", roles: ["user"],
+        place_creation_request_available: true });
+      if (url === creationPath + accountQuery && options?.method === "POST") return create(options);
+      if (receipt && url === `${creationPath}/${receipt.requestId}${accountQuery}` && options?.method === "GET") {
+        return readReceipt();
+      }
+      return normal(url, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    fillCreation();
+    const verify = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Vérifier la création");
+    const manage = () => host.querySelector(`a[href="${ownedListingManageUrl(placeId)}"]`);
+    vi.useFakeTimers();
+    try {
+      await act(async () => submitCreation());
+      expect(verify()).toBeDisabled();
+      const [request] = create.mock.calls[0];
+      const requestId = receipt?.requestId;
+      expect(JSON.parse(String(request.body))).toEqual({ ...listingDraft, requestId: expect.stringMatching(/^[a-f0-9-]{36}$/) });
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(verify()).toBeEnabled();
+      expect(request.signal?.aborted).toBe(true);
+      expect(host).toHaveTextContent("La création n’a pas été confirmée.");
+      expect(host.querySelector("#place-name")).toHaveValue(listingDraft.name);
+      expect(sessionStorage.getItem(storageKey)).toBe(JSON.stringify({ key: requestId, draft: listingDraft, keyed: true }));
+      await act(async () => lateCreation?.(Response.json(receipt, { status: 201 })));
+      expect(manage()).toBeNull();
+      expect(readReceipt).not.toHaveBeenCalled();
+      await act(async () => verify()!.click());
+      expect(manage()).toHaveTextContent("Gérer la fiche créée");
+      expect(sessionStorage.getItem(storageKey)).toBeNull();
+      expect(readReceipt).toHaveBeenCalledTimes(1);
+      expect(fetchOwned.mock.calls.filter(([, options]) => options?.method === "POST")).toEqual([[creationPath + accountQuery, request]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("returns the form and preserves the draft when the creation account check stalls", async () => {
     signedIn = true;
     const normal = apiMock();

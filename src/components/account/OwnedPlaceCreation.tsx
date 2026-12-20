@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ownedApi, ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 const fields = [["name", "Nom du commerce", 100], ["city", "Ville", 100], ["address", "Adresse", 250]] as const;
 type Draft = Record<(typeof fields)[number][0], string>;
@@ -104,8 +104,8 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
       setReviewed(false);
       let result: unknown;
       try {
-        result = await ownedApi(next.keyed ? creation + query : "places", "POST",
-          next.keyed ? { ...draft, requestId: next.key } : draft, signal);
+        result = await ownedApiWithDeadline(next.keyed ? creation + query : "places", signal, "POST",
+          next.keyed ? { ...draft, requestId: next.key } : draft);
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) {

@@ -79,6 +79,7 @@ jobs:
             } catch (error) {
               row.note = error?.name === "TimeoutError" ? "request timeout" : "request/network failure";
             }
+            row.observedAt = new Date().toISOString();
             results.push(row);
           }
 
@@ -124,18 +125,24 @@ jobs:
           const lines = [
             "## QMAPS collections LIVE diagnostic (anonymous GET only)",
             "",
-            "Timestamp: " + new Date().toISOString(),
+            "Finished: " + new Date().toISOString(),
             "No credentials, secrets, database commands, or write methods were used.",
             "",
-            "| Probe | HTTP | Expected | Result | Detail |",
-            "|---|---:|---:|---|---|",
-            ...results.map(x => "| " + x.label.replaceAll("|", "/") + " | " + (x.status || "network") + " | " + x.expected + " | " + (x.ok ? "PASS" : "FAIL") + " | " + (x.note || "") + " |"),
+            "| Probe | HTTP | Expected | Result | Observed (UTC) | Detail |",
+            "|---|---:|---:|---|---|---|",
+            ...results.map(row => [
+              "", row.label.replaceAll("|", "/"), row.status || "network", row.expected,
+              row.ok ? "PASS" : "FAIL", row.observedAt ?? "—", row.note || "", "",
+            ].join(" | ").trim()),
             "",
             "Overall: " + (failed.length ? "NO-GO (" + failed.length + "/" + results.length + " probes failed)" : "PASS"),
           ];
           const summary = lines.join("\n") + "\n";
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-          for (const row of results) console.log((row.ok ? "PASS " : "FAIL ") + row.label + " HTTP=" + (row.status || "network") + " — " + row.note);
+          for (const row of results) {
+            const observed = row.observedAt ? ` (observed ${row.observedAt})` : "";
+            console.log((row.ok ? "PASS " : "FAIL ") + row.label + " HTTP=" + (row.status || "network") + " — " + row.note + observed);
+          }
           if (failed.length) process.exitCode = 1;
           NODE
 
