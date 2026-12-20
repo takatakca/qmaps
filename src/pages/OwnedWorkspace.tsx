@@ -334,7 +334,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     requestId: string; mode: "checked" | "matching" | "resumed"; restoredSession?: true;
   } | null>(null);
   const [bookmarkPending, setBookmarkPending] = useState(false);
-  const bookmarkSubmission = useRef(false);
+  const [unconfirmedBookmarks, setUnconfirmedBookmarks] = useState(new Map<string, boolean>());
+  const bookmarkSubmission = useRef<AbortController | null>(null);
   const selectionRevision = useRef(0);
   const addressSelectionRevision = selectionRevision.current;
   const updateSelectedAddress = useCallback((verified: OwnedAddress) => {
@@ -351,6 +352,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   useEffect(() => () => {
     stopCatalogueVisit();
     postSessionCheck.current?.abort();
+    bookmarkSubmission.current?.abort();
   }, [stopCatalogueVisit, routeKey, user.id]);
   function visitCataloguePlace(place: QmapsPlace) {
     if (tab !== "catalogue" || reviewEntry || exampleListingTitle(place)) return;
@@ -363,10 +365,14 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     // another tab replaces the browser session before the PUT reaches QMAPS.
     void recordDirectoryVisit(cache, id, user.id, request.signal);
   }
+  const bookmarkAccount = new URLSearchParams({ account: user.id });
+  const bookmarksPath = "me/bookmarks?" + bookmarkAccount;
+  const bookmarksKey = ["qmaps-owned-places", user.id, "saved"] as const;
+  const publicBookmarksKey = ["qmaps-public-bookmarks", user.id] as const;
   const list = useQuery<QmapsPlace[]>(tab === "merchant" ? merchantPlaceQuery(user.id) : {
     queryKey: ["qmaps-owned-places", user.id, tab, search] as const,
     queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace[]>(
-      tab === "saved" ? "me/bookmarks?" + new URLSearchParams({ account: user.id }) : "places?" + new URLSearchParams(search),
+      tab === "saved" ? bookmarksPath : "places?" + new URLSearchParams(search),
       signal,
     ),
     networkMode: "always",
@@ -417,34 +423,76 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   }
   async function changeBookmark(place: QmapsPlace) {
     if (bookmarkSubmission.current) return;
-    bookmarkSubmission.current = true;
+    const operation = new AbortController();
+    const { signal } = operation;
+    bookmarkSubmission.current = operation;
     setBookmarkPending(true);
     setNote("");
     const revision = selectionRevision.current;
-    const remove = tab === "saved";
+    const previous = unconfirmedBookmarks.get(place.id);
+    const remove = previous ?? (tab === "saved");
     const unconfirmed = "La modification du favori n’a pas été confirmée.";
-    try {
-      // Recheck the viewer and bind the expected account to the write.
-      if (await currentDirectoryAccount() !== user.id)
-        throw new QmapsRequestError(409, "Session modifiée. Rechargez la page avant de réessayer.");
-      const receipt = await ownedApi<unknown>(
-        "places/" + place.id + "/bookmark?" + new URLSearchParams({ account: user.id }),
-        remove ? "DELETE" : "PUT",
-      );
-      // Only the API's committed 204 confirms the change.
-      if (receipt !== undefined) throw new QmapsRequestError(502, unconfirmed);
-      if (selectionRevision.current === revision) {
-        if (remove) setSelected(null);
-        setNote(remove ? "Favori retiré" : "Fiche enregistrée");
+    function showBookmarkResult(message: string, removed = false) {
+      if (signal.aborted || selectionRevision.current !== revision) return;
+      if (removed && tab === "saved") setSelected(null);
+      setNote(message);
+    }
+    async function readBookmark() {
+      try {
+        const rows = await ownedApiWithDeadline<QmapsPlace[]>(bookmarksPath, signal, "GET", undefined, 200);
+        if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" || nativePlaceId(row.id) !== row.id ||
+            typeof row.name !== "string" || typeof row.city !== "string")) throw new Error(unconfirmed);
+        await Promise.all([
+          cache.cancelQueries({ queryKey: bookmarksKey }),
+          cache.cancelQueries({ queryKey: publicBookmarksKey, exact: true }),
+        ]);
+        if (signal.aborted) return;
+        cache.setQueriesData({ queryKey: bookmarksKey }, rows);
+        cache.setQueriesData({ queryKey: publicBookmarksKey, exact: true }, rows);
+        setUnconfirmedBookmarks(current => {
+          const next = new Map(current);
+          next.delete(place.id);
+          return next;
+        });
+        // This verifies the currently visible favorite, independently of the write's receipt.
+        const present = rows.some(row => row.id === place.id);
+        if (present === remove) showBookmarkResult(unconfirmed);
+        else showBookmarkResult(present ? "Cette fiche figure dans vos favoris."
+          : "Cette fiche ne figure plus dans vos favoris.", !present);
+      } catch {
+        showBookmarkResult(unconfirmed);
       }
-      void cache.invalidateQueries({ queryKey: ["qmaps-public-bookmarks", user.id], exact: true });
-      void cache.invalidateQueries({ queryKey: ["qmaps-owned-places", user.id, "saved"] });
+    }
+    try {
+      if (previous !== undefined) {
+        await readBookmark();
+        return;
+      }
+      // Recheck the viewer and bind the expected account to the write.
+      if (await withOwnedRequestDeadline(signal, currentDirectoryAccount) !== user.id)
+        throw new QmapsRequestError(409, "Session modifiée. Rechargez la page avant de réessayer.");
+      try {
+        await ownedApiWithDeadline("places/" + place.id + "/bookmark?" + bookmarkAccount, signal,
+          remove ? "DELETE" : "PUT", undefined, 204);
+      } catch (error) {
+        if (!(error instanceof QmapsRequestError) || error.status !== 408 || signal.aborted) throw error;
+        setUnconfirmedBookmarks(current => new Map(current).set(place.id, remove));
+        await readBookmark();
+        return;
+      }
+      if (signal.aborted) return;
+      showBookmarkResult(remove ? "Favori retiré" : "Fiche enregistrée", remove);
+      void cache.invalidateQueries({ queryKey: publicBookmarksKey, exact: true });
+      void cache.invalidateQueries({ queryKey: bookmarksKey });
     } catch (error) {
-      if (selectionRevision.current === revision)
-        setNote(error instanceof QmapsRequestError ? error.message : unconfirmed);
+      const message = error instanceof QmapsRequestError && error.message !== "Réponse QMAPS non confirmée."
+        ? error.message : unconfirmed;
+      showBookmarkResult(message);
     } finally {
-      bookmarkSubmission.current = false;
-      setBookmarkPending(false);
+      if (bookmarkSubmission.current === operation) {
+        bookmarkSubmission.current = null;
+        setBookmarkPending(false);
+      }
     }
   }
   const form = (event: FormEvent<HTMLFormElement>) => {
@@ -770,7 +818,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               onClick={() => void changeBookmark(selected)}
             >
               <Bookmark size={16} />
-              {tab === "saved" ? "Retirer des favoris" : "Enregistrer la fiche"}
+              {unconfirmedBookmarks.has(selected.id) ? "Vérifier le favori"
+                : tab === "saved" ? "Retirer des favoris" : "Enregistrer la fiche"}
             </Button>
           )}
           {tab !== "merchant" && !selectedExampleTitle &&

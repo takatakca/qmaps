@@ -62,6 +62,7 @@ async function open(path = "/collections") {
       <Routes>
         <Route path="/collections" element={<Collections />} />
         <Route path="/compte" element={<OwnedWorkspace />} />
+        <Route path="/compte/fermeture" element={<p>Fermeture de recette</p>} />
         <Route path="/auth" element={<p>Connexion historique</p>} />
       </Routes>
     </MemoryRouter>
@@ -82,12 +83,14 @@ function requestFixture(bookmarkStatus = 200) {
   });
 }
 
-function bookmarkRequest(write: () => Promise<Response>, read = () => Response.json([nativePlace])) {
+function bookmarkRequest(write: () => Promise<Response>,
+  read: () => Response | Promise<Response> = () => Response.json([nativePlace]),
+  identity: () => Response | Promise<Response> = () => Response.json(viewer)) {
   const detail = api + "places/" + nativePlace.id;
   return vi.fn(async (url: string, options: RequestInit) => {
     if (url === detail + "/bookmark?account=" + viewer.id && options.method === "DELETE") return write();
     expect(options.method).toBe("GET");
-    if (url === api + "me") return Response.json(viewer);
+    if (url === api + "me") return identity();
     if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
     if (url === favorites) return read();
     if (url.startsWith(detail + "/photos?")) return Response.json({ photos: [], next: null });
@@ -135,6 +138,92 @@ describe("Favorites entry from Collections", () => {
     expect(scoped).toHaveLength(2);
     expect(scoped[0][1].signal?.aborted).toBe(true);
     expect(request.mock.calls.filter(([url]) => url.startsWith(api + "me/bookmarks") || url.startsWith(api + "places?"))).toEqual(scoped);
+  });
+
+  it("rend le retrait disponible après un GET de session suspendu, sans envoyer de retrait tardif", async () => {
+    vi.useFakeTimers();
+    let identities = 0;
+    let finish!: (receipt: Response) => void;
+    const identity = new Promise<Response>(resolve => { finish = resolve; });
+    const write = vi.fn(async () => new Response(null, { status: 204 }));
+    const request = bookmarkRequest(write, undefined, () => ++identities === 1 ? Response.json(viewer) : identity);
+    vi.stubGlobal("fetch", request);
+    await openSavedDetail();
+    await act(async () => buttonNamed("Retirer des favoris")!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Délai de réponse dépassé.");
+    expect(buttonNamed("Retirer des favoris")).toBeEnabled();
+    expect(request.mock.calls.filter(([url]) => url === api + "me")[1][1].signal?.aborted).toBe(true);
+    await act(async () => finish(Response.json(viewer)));
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("relit les favoris du même compte après un retrait dont la réponse ne revient pas", async () => {
+    vi.useFakeTimers();
+    let committed = false;
+    let finish!: (receipt: Response) => void;
+    const receipt = new Promise<Response>(resolve => { finish = resolve; });
+    const write = vi.fn(() => { committed = true; return receipt; });
+    const request = bookmarkRequest(write, () => Response.json(committed ? [] : [nativePlace]));
+    vi.stubGlobal("fetch", request);
+    await openSavedDetail();
+    await act(async () => buttonNamed("Retirer des favoris")!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Cette fiche ne figure plus dans vos favoris.");
+    expect(host).toHaveTextContent("Aucune fiche dans cette liste.");
+    expect(request.mock.calls.filter(([url]) => url === favorites)).toHaveLength(2);
+    expect(request.mock.calls.find(([, options]) => options.method === "DELETE")?.[1].signal?.aborted).toBe(true);
+    await act(async () => finish(new Response(null, { status: 204 })));
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([503, 200])("propose seulement une nouvelle lecture si la vérification du retrait a échoué (%i)", async status => {
+    vi.useFakeTimers();
+    const write = vi.fn(() => new Promise<Response>(() => {}));
+    let reads = 0;
+    const request = bookmarkRequest(write, () => {
+      if (++reads === 1) return Response.json([nativePlace]);
+      if (reads === 2) return status === 503
+        ? Response.json({ error: "Favoris temporairement indisponibles" }, { status })
+        : Response.json([{ ...nativePlace, id: null }]);
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", request);
+    await openSavedDetail();
+    await act(async () => buttonNamed("Retirer des favoris")!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("La modification du favori n’a pas été confirmée.");
+    expect(buttonNamed("Retirer des favoris")).toBeUndefined();
+    expect(buttonNamed("Vérifier le favori")).toBeEnabled();
+    await act(async () => buttonNamed("Vérifier le favori")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne figure plus dans vos favoris."));
+    expect(request.mock.calls.filter(([url]) => url === favorites)).toHaveLength(3);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignore la réponse de vérification tardive après avoir quitté le compte", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    let finish!: (receipt: Response) => void;
+    const verification = new Promise<Response>(resolve => { finish = resolve; });
+    const write = vi.fn(() => new Promise<Response>(() => {}));
+    const request = bookmarkRequest(write, () => ++reads === 1 ? Response.json([nativePlace]) : verification);
+    vi.stubGlobal("fetch", request);
+    const publicKey = ["qmaps-public-bookmarks", viewer.id];
+    cache.setQueryData(publicKey, [nativePlace]);
+    await openSavedDetail();
+    await act(async () => buttonNamed("Retirer des favoris")!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(reads).toBe(2);
+    const readSignal = request.mock.calls.filter(([url]) => url === favorites)[1][1].signal;
+    const closeAccount = host.querySelector<HTMLAnchorElement>('a[href="/compte/fermeture"]');
+    await act(async () => closeAccount!.click());
+    expect(host).toHaveTextContent("Fermeture de recette");
+    expect(readSignal?.aborted).toBe(true);
+    await act(async () => finish(Response.json([])));
+    expect(cache.getQueryData(publicKey)).toEqual([nativePlace]);
+    expect(reads).toBe(2);
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it("does not issue two removals from consecutive clicks before re-render", async () => {
