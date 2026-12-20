@@ -1,8 +1,8 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, ownedApiWithDeadline, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
 
 type Mode = "login" | "register" | "recover";
 type RecoveryReceipt = { code: string } | "unconfirmed";
@@ -19,11 +19,16 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
   const [receipt, setReceipt] = useState<RecoveryReceipt | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [handleToVerify, setHandleToVerify] = useState<string | null>(null);
   const pending = useRef(false);
+  const loginRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => loginRequest.current?.abort(), []);
+
   const change = (next: Mode) => {
     if (pending.current) return;
     setMode(next);
     setError("");
+    setHandleToVerify(null);
     setCode("");
     setPassword("");
   };
@@ -33,28 +38,32 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
     pending.current = true;
     setBusy(true);
     setError("");
+    setHandleToVerify(null);
     const recoveryFlow = mode !== "login";
+    const request = recoveryFlow ? null : new AbortController();
+    loginRequest.current = request;
     let recoveryScreenOpened = false;
     if (recoveryFlow) onRecoveryFlowChange?.(true);
     try {
-      const response = await ownedApi<{ recovery_code?: unknown } | undefined>(
-        "accounts/" + mode,
-        "POST",
-        {
-          handle,
-          password,
-          ...(mode === "recover" ? { recovery_code: code } : {}),
-        },
-      );
+      const credentials = { handle, password, ...(mode === "recover" ? { recovery_code: code } : {}) };
+      let recoveryCode: unknown;
+      if (request) {
+        await ownedApiWithDeadline("accounts/login", request.signal, "POST", credentials);
+      } else {
+        // The registration and recovery responses deliver the new code only once.
+        const response = await ownedApi<{ recovery_code?: unknown } | undefined>("accounts/" + mode, "POST", credentials);
+        recoveryCode = response?.recovery_code;
+      }
+      if (request?.signal.aborted) return;
       setPassword("");
       setCode("");
       if (recoveryFlow) {
-        const recoveryCode = response?.recovery_code;
         setReceipt(typeof recoveryCode === "string" && recoveryCodePattern.test(recoveryCode)
           ? { code: recoveryCode } : "unconfirmed");
         recoveryScreenOpened = true;
       } else onReady();
     } catch (e) {
+      if (request?.signal.aborted) return;
       // A lost or invalid reply can arrive after the password change was committed.
       // Have the user verify their login before offering another recovery write.
       const refused = e instanceof QmapsRequestError && e.status >= 400 && e.status < 500 && e.status !== 408;
@@ -63,11 +72,44 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
         setCode("");
         setReceipt("unconfirmed");
         recoveryScreenOpened = true;
-      } else setError(e instanceof QmapsRequestError ? e.message : "Connexion impossible");
+      } else {
+        if (!recoveryFlow && !refused) setHandleToVerify(handle.toLowerCase().trim());
+        setError(e instanceof QmapsRequestError ? e.message : "Connexion impossible");
+      }
     } finally {
+      loginRequest.current = null;
       if (recoveryFlow && !recoveryScreenOpened) onRecoveryFlowChange?.(false);
       pending.current = false;
-      setBusy(false);
+      if (!request?.signal.aborted) setBusy(false);
+    }
+  }
+
+  async function verifyLogin() {
+    if (pending.current || handleToVerify === null) return;
+    const request = new AbortController();
+    loginRequest.current = request;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    const unconfirmed = "La connexion à cet identifiant n’a pas été confirmée.";
+    try {
+      const session = await ownedApiWithDeadline<QmapsUser>("me", request.signal);
+      if (request.signal.aborted) return;
+      if (typeof session?.id !== "string" || !session.id || session.handle !== handleToVerify) {
+        setError(unconfirmed);
+        return;
+      }
+      setPassword("");
+      setHandleToVerify(null);
+      onReady();
+    } catch (e) {
+      if (!request.signal.aborted) {
+        setError(e instanceof QmapsRequestError && e.status === 408 ? e.message : unconfirmed);
+      }
+    } finally {
+      loginRequest.current = null;
+      pending.current = false;
+      if (!request.signal.aborted) setBusy(false);
     }
   }
   if (receipt === "unconfirmed") return (
@@ -129,7 +171,10 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
           autoComplete="username"
           disabled={busy}
           value={handle}
-          onChange={(e) => setHandle(e.target.value)}
+          onChange={(e) => {
+            setHandle(e.target.value);
+            setHandleToVerify(null);
+          }}
         />
       </div>
       {mode === "recover" && (
@@ -170,15 +215,22 @@ export default function OwnedLogin({ onReady, onRecoveryFlowChange, initialMode 
           {error}
         </p>
       )}
-      <Button disabled={busy} type="submit">
-        {busy
-          ? "Patientez…"
-          : mode === "register"
-            ? "Créer mon compte"
-            : mode === "recover"
-              ? "Remplacer le mot de passe"
-              : "Se connecter"}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} type="submit">
+          {busy
+            ? "Patientez…"
+            : mode === "register"
+              ? "Créer mon compte"
+              : mode === "recover"
+                ? "Remplacer le mot de passe"
+                : "Se connecter"}
+        </Button>
+        {handleToVerify !== null && (
+          <Button type="button" variant="outline" disabled={busy} onClick={verifyLogin}>
+            Vérifier ma connexion
+          </Button>
+        )}
+      </div>
       <div className="flex flex-wrap gap-3 text-sm">
         {mode !== "login" && (
           <button

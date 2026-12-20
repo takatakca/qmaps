@@ -95,6 +95,86 @@ describe("entry to the owned account", () => {
     expect(password()).toHaveAttribute("autocomplete", "current-password");
   });
 
+  it("unlocks a suspended login and confirms the matching session before opening the original favourites", async () => {
+    const login = Response.json(account);
+    vi.spyOn(login, "json").mockReturnValue(new Promise(() => {}));
+    const stalledSession = pendingResponse();
+    let session: typeof account | "pending" | null = null;
+    const request = await open(ownedFavoritesUrl, async url => {
+      if (url === api + "me") {
+        if (session === "pending") return stalledSession.response;
+        return session ? Response.json(session) : Response.json({}, { status: 401 });
+      }
+      if (url === api + "accounts/login") return login;
+      if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
+      if (url === `${api}me/bookmarks?account=${account.id}`) return Response.json([]);
+      throw new Error("Unexpected account request");
+    });
+    await act(async () => {
+      type("q-handle", account.handle.toUpperCase());
+      type("q-pass", "synthetic-login-password");
+    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => { submit(); });
+      expect(button("Patientez…")).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(host.querySelector("form")).toHaveAttribute("aria-busy", "false");
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Délai de réponse dépassé");
+    expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", api + "accounts/login"]);
+
+    session = "pending";
+    vi.useFakeTimers();
+    try {
+      await act(async () => button("Vérifier ma connexion")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(request.mock.calls[2][1]?.signal?.aborted).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Délai de réponse dépassé");
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+
+    session = { ...account, id: "another-account", handle: "another-handle" };
+    await act(async () => button("Vérifier ma connexion")!.click());
+    expect(heading()).toHaveTextContent("Connexion par identifiant");
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("La connexion à cet identifiant n’a pas été confirmée");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", api + "accounts/login", api + "me", api + "me"]);
+    expect(button("Se connecter")).toBeEnabled();
+
+    session = account;
+    await act(async () => button("Vérifier ma connexion")!.click());
+    await vi.waitFor(() => expect(host.querySelector('nav[aria-label="Espace QMAPS"] [aria-pressed="true"]')).toHaveTextContent("Favoris"));
+    await vi.waitFor(() => expect(request.mock.calls.map(([url]) => url)).toContain(`${api}me/bookmarks?account=${account.id}`));
+    expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+  });
+
+  it("keeps the login form on an explicit rejection of the password", async () => {
+    const request = await open(ownedFavoritesUrl, async url => {
+      if (url === api + "me") return Response.json({}, { status: 401 });
+      if (url === api + "accounts/login") {
+        return Response.json({ error: "Identifiant ou mot de passe invalide" }, { status: 401 });
+      }
+      throw new Error("Unexpected account request");
+    });
+    await act(async () => {
+      type("q-handle", account.handle);
+      type("q-pass", "synthetic-wrong-password");
+    });
+    await act(async () => { submit(); });
+
+    expect(heading()).toHaveTextContent("Connexion par identifiant");
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Identifiant ou mot de passe invalide");
+    expect(button("Vérifier ma connexion")).toBeUndefined();
+    expect(button("Se connecter")).toBeEnabled();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", api + "accounts/login"]);
+  });
+
   it("keeps the first recovery code from being lost through account navigation before acknowledgment", async () => {
     const result = pendingResponse();
     const issuedCode = "N".repeat(43);
@@ -194,10 +274,16 @@ describe("entry to the owned account", () => {
       type("q-recovery", recoveryCode);
       type("q-pass", newPassword);
     });
-    await act(async () => {
-      submit();
-      submit();
-    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        submit();
+        submit();
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_001); });
+    } finally {
+      vi.useRealTimers();
+    }
     await act(async () => button("Se connecter")!.click());
     expect(heading()).toHaveTextContent("Récupérer mon compte");
     expect(button("Créer un compte")).toBeDisabled();
