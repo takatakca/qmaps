@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-claim-listing-availability | défaut d’admissibilité reproduit, recettes HTTP et PostgreSQL réussies avec la migration 066 | bloquer les nouvelles demandes et approbations sur les fiches hors annuaire tout en gardant les reçus exacts | confirmer la CI du candidat et vérifier séparément la révision de l’API publique
+
 2026-12-20 | Codex | codex/qmaps-management-confirmed-state | 224 tests ciblés et recette HTTP PostgreSQL réussis | préserver les décisions confirmées et les noms Unicode dans la liste d’attente, permettre de reprendre le brouillon du bouton d’action | confirmer Chromium et la CI avant fusion puis vérifier le Web servi
 
 2026-12-20 | Codex | codex/qmaps-merchant-validation | deux défauts reproduits, 161 tests et recette API PostgreSQL verts | aligner la longueur Unicode des modifications d’actualité et la longueur encodée des sites web du commerçant | confirmer la CI avant fusion et vérifier les SHA en production
