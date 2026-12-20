@@ -888,6 +888,27 @@ describe("owned console moderation navigation", () => {
     await vi.waitFor(() => expect(version("Version web")).toHaveTextContent("Non vérifiée"));
   });
 
+  it("lets the administrator refresh a stalled release without losing the other proof", async () => {
+    let apiReads = 0;
+    let firstSignal: AbortSignal | null | undefined;
+    vi.useFakeTimers();
+    await openConsole(owner.roles, 200, [], { read: (url, options) => {
+      if (url === apiRelease && ++apiReads === 1) {
+        firstSignal = options?.signal;
+        return new Response(new ReadableStream(), { headers: { "Content-Type": "application/json" } });
+      }
+    } });
+    await vi.waitFor(() => expect(version("Version web")).toHaveTextContent(webSha));
+    expect(version("Version API")).toHaveTextContent("Vérification…");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(version("Version API")).toHaveTextContent("Non vérifiée");
+    expect(firstSignal?.aborted).toBe(true);
+    expect(version("Version web")).toHaveTextContent(webSha);
+    await clickButton(() => byLabel("Actualiser"));
+    await vi.waitFor(() => expect(version("Version API")).toHaveTextContent(apiSha));
+    expect(apiReads).toBe(2);
+  });
+
   it("refreshes every active administration queue as well as the counts, without refreshing unrelated data", async () => {
     let newReport = false;
     const otherOwner = vi.fn(async () => "other account");

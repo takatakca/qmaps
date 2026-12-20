@@ -65,9 +65,9 @@ import {
 function DashboardVersion({ userId, component }: { userId: string; component: "web" | "api" }) {
   const version = useQuery({
     queryKey: [...ownedAdminQueryKey(userId), "release", component],
-    queryFn: async () => {
+    queryFn: ({ signal }) => withOwnedRequestDeadline(signal, async bounded => {
       const path = component === "web" ? "/qmaps-release.json" : "/api/v1/release";
-      const response = await fetch(path, { cache: "no-store", credentials: "omit", redirect: "error" });
+      const response = await fetch(path, { cache: "no-store", credentials: "omit", redirect: "error", signal: bounded });
       if (!response.ok || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
         throw new Error("Version non vérifiée");
       }
@@ -77,7 +77,8 @@ function DashboardVersion({ userId, component }: { userId: string; component: "w
         throw new Error("Version non vérifiée");
       }
       return data.sha;
-    },
+    }),
+    networkMode: "always",
     retry: false,
   });
   return <div>
@@ -567,7 +568,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     try {
       try {
         const resource = "places/" + encodeURIComponent(place) + "/posts?" + new URLSearchParams({ account: user.id });
-        const published = await ownedApi<{ id?: unknown; title?: unknown }>(resource, "POST", { title, body, requestId });
+        const published = await withOwnedRequestDeadline(undefined, signal =>
+          ownedApi<{ id?: unknown; title?: unknown }>(resource, "POST", { title, body, requestId }, signal));
         // Older releases still return a direct receipt with the actual
         // identifier and exact title, but do not reuse our request ID.
         if (!nativePlaceId(published?.id) || published.title !== title) throw new Error("Publication non confirmée");

@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-merchant-publication-and-session-recovery | défauts reproduits, 225 tests ciblés verts | reprendre la connexion, la confirmation des actualités et la lecture des versions après une réponse incomplète | confirmer les contrôles puis relever les SHA publics
+
 2026-12-20 | Codex | codex/qmaps-standalone-recent-directory | blocage reproduit, 39 tests ciblés et recettes Chromium/PostgreSQL vertes | ouvrir les consultations récentes depuis la recherche autonome | confirmer la CI puis relever les versions servies
 
 2026-12-20 | Codex | codex/qmaps-independent-directory-and-closure | défauts reproduits, 175 tests ciblés et recettes Chromium/PostgreSQL réussis | ouvrir l’annuaire autonome et relire la fermeture client après une réponse suspendue | confirmer la CI puis relever les versions servies

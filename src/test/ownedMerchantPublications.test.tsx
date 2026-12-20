@@ -1000,4 +1000,41 @@ describe("publishing from the native merchant workspace", () => {
     expect(title.value).toBe("");
     expect(body.value).toBe("");
   });
+
+  it("lets the merchant finish verification when the publication response and first read stall", async () => {
+    let saved: Submission | undefined;
+    let verificationReads = 0;
+    const stalledResponse = () => new Response(new ReadableStream(), { headers: { "Content-Type": "application/json" } });
+    const { send, title, body, submit, request } = await open(submission => {
+      saved = submission;
+      return stalledResponse();
+    }, owner, place, () => {
+      if (!saved) return Response.json([]);
+      if (++verificationReads === 1) return stalledResponse();
+      return Response.json([{ id: saved.requestId, title: saved.title, body: saved.body }]);
+    });
+    vi.useFakeTimers();
+    try {
+      title.value = draft.title;
+      body.value = draft.body;
+      await act(async () => { submit(); });
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      const post = request.mock.calls.find(([, options]) => options.method === "POST");
+      expect(post?.[1].signal?.aborted).toBe(true);
+      expect(verificationReads).toBe(1);
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(title).toHaveValue(draft.title);
+      expect(body).toHaveValue(draft.body);
+      expect(host).toHaveTextContent("Impossible de vérifier les actualités");
+      await click("Vérifier les actualités");
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(host).toHaveTextContent("Actualité publiée");
+      expect(title).toHaveValue("");
+      expect(body).toHaveValue("");
+      expect(verificationReads).toBe(2);
+      expect(send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
