@@ -7,6 +7,7 @@ import { waitFor, withLoopbackChromium } from "./chromium-loopback.mjs";
 // Built-app smoke for GitHub's bundled Chrome or a local Chromium. Only the
 // loopback server below is reachable from the page; all records are synthetic.
 const dist = await realpath(resolve(process.argv[2] ?? "dist"));
+const independent = process.argv[3] === "--independent";
 const place = {
   id: "8ae6a105-84c1-4923-a547-afbb01c00150", name: "Café de recette Chromium",
   city: "Montréal", address: "123 rue de recette", description: "Fiche publique de recette.",
@@ -22,6 +23,7 @@ const tradePlace = { ...place, id: "87996960-4f78-4557-ab56-b00caca47030", city:
 const listing = `/business/${place.id}?annuaire=qmaps`;
 const searchReads = [];
 let listingReads = 0;
+let independentAccountReads = 0;
 const storefront = `/api/v1/browser/places/${place.id}`;
 // The merchant smoke replaces only GET responses on this loopback server.
 // No account, session cookie, login, logout or review submission is needed.
@@ -59,9 +61,13 @@ const site = createServer(async (req, res) => {
     }
     if (path === storefront + "/photos") return json(res, 200, { photos: [], next: null });
     if (path === storefront + "/posts" || path === storefront + "/reviews") return json(res, 200, []);
-    if (path === "/api/v1/browser/me") return json(res, 401, { error: "Connexion requise" });
+    if (path === "/api/v1/browser/me") {
+      if (independent) independentAccountReads++;
+      return json(res, 401, { error: "Connexion requise" });
+    }
     if (path.startsWith("/api/")) return json(res, 404, { error: "Introuvable" });
-    const spa = ["/", "/search", `/business/${place.id}`, "/qr-code", "/profile", "/merchant", "/merchant/reviews"].includes(path);
+    const spa = ["/", "/search", `/business/${place.id}`, "/qr-code", "/profile", "/merchant", "/merchant/reviews",
+      "/compte", "/compte/fermeture", "/console"].includes(path);
     const candidate = spa ? join(dist, "index.html") : resolve(dist, "." + decodeURIComponent(path));
     if (!candidate.startsWith(dist + sep)) return json(res, 404, { error: "Introuvable" });
     const file = await realpath(candidate);
@@ -76,6 +82,41 @@ const site = createServer(async (req, res) => {
 
 await access(join(dist, "index.html"));
 await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
+  if (independent) {
+    await cdp.call("Page.enable");
+    await cdp.call("Page.addScriptToEvaluateOnNewDocument", { source: `
+      window.addEventListener('error', event => {
+        if (event.message) window.qmapsStartupError = event.message;
+      });
+    ` });
+    async function checkRoute(entry, path, heading, account = true) {
+      const readsBefore = independentAccountReads;
+      await cdp.call("Page.navigate", { url: origin + entry });
+      await waitFor("independent QMAPS route " + entry, async () => {
+        const state = await evaluate(`({ path: location.pathname, heading: document.querySelector('h1')?.textContent,
+          login: Boolean(document.querySelector('#q-handle')),
+          error: window.qmapsStartupError, loadedClassic: performance.getEntriesByType('resource')
+            .some(asset => /\\/vendor-supabase-/.test(asset.name)) })`);
+        if (state?.error) throw new Error(state.error.includes("supabaseUrl is required")
+          ? "Independent entry did not render: supabaseUrl is required" : "Independent entry raised a browser error");
+        if (state?.path !== path || state.heading !== heading ||
+          (account && (!state.login || independentAccountReads <= readsBefore))) return false;
+        assert.ok(!state.loadedClassic, "Independent entry must not load the Classic client");
+        return true;
+      });
+      if (!account) assert.equal(independentAccountReads, readsBefore);
+    }
+    await checkRoute("/compte", "/compte", "Mon espace QMAPS");
+    await checkRoute("/", "/compte", "Mon espace QMAPS");
+    await checkRoute("/console", "/console", "Console QMAPS");
+    await checkRoute("/compte/fermeture", "/compte/fermeture", "Supprimer mon compte QMAPS");
+    await checkRoute("/merchant/reviews", "/merchant/reviews", "Avis de mon commerce");
+    await checkRoute("/merchant?tab=reviews", "/merchant/reviews", "Avis de mon commerce");
+    await checkRoute("/profile", "/profile", "Page indisponible", false);
+    assert.equal(cdp.writes(), 0, "A guest browser must not attempt a write");
+    console.log("Chromium independent startup passed: QMAPS account, closure, console and merchant reviews use the browser API without Classic configuration.");
+    return;
+  }
   const browserValue = value => JSON.stringify(value);
   const input = label => `document.querySelector(${browserValue(`input[aria-label="${label}"]`)})`;
   const click = label => evaluate(`(() => {

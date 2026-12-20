@@ -1,16 +1,11 @@
-import { lazy, Suspense, type ReactNode } from "react";
-import { Toaster } from "@/components/ui/toaster";
-import { Toaster as Sonner } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { lazy, type ReactNode } from "react";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { AppFrame, AppRouteBoundary } from "@/components/AppFrame";
+import { ownedWorkspaceRoutes } from "@/components/account/workspaceRoutes";
 import { AuthProvider } from "@/hooks/useAuth";
 import ProtectedMerchantRoute from "@/components/ProtectedMerchantRoute";
 import ProtectedAdminRoute from "@/components/ProtectedAdminRoute";
-import OfflineBanner from "@/components/OfflineBanner";
-import ErrorBoundary from "@/components/ErrorBoundary";
-import PrivacyConsentBanner from "@/components/PrivacyConsentBanner";
-import { isMerchantReviewsPath, merchantReviewsUrl } from "@/lib/ownedRoutes";
+import { isClassicReviewsBookmark, isMerchantReviewsPath, merchantReviewsUrl } from "@/lib/ownedRoutes";
 
 // Eager: critical public pages
 import Index from "./pages/Index";
@@ -20,7 +15,6 @@ import Auth from "./pages/Auth";
 import NotFound from "./pages/NotFound";
 
 // Lazy: admin
-const OwnedWorkspace = lazy(() => import("./pages/OwnedWorkspace"));
 const PlatformConsole = lazy(() => import("./pages/admin/PlatformConsole"));
 const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
 const AdminReports = lazy(() => import("./pages/admin/AdminReports"));
@@ -111,21 +105,6 @@ const SupportPolicy = lazy(() => import("./pages/legal/SupportPolicy"));
 const Cookies = lazy(() => import("./pages/legal/Cookies"));
 const ReleaseNotes = lazy(() => import("./pages/ReleaseNotes"));
 
-const queryClient = new QueryClient();
-
-const RouteFallback = () => (
-  <div className="min-h-screen bg-background pb-safe pt-safe max-w-lg mx-auto px-4 py-6 space-y-3" role="status" aria-label="Chargement de la page">
-    <div className="h-8 w-2/3 rounded-md bg-muted animate-pulse" />
-    <div className="h-44 w-full rounded-xl bg-muted animate-pulse" />
-    <div className="h-24 w-full rounded-xl bg-muted animate-pulse" />
-    <div className="h-24 w-full rounded-xl bg-muted animate-pulse" />
-  </div>
-);
-
-function isClassicReviewsBookmark(pathname: string, search: string) {
-  return pathname.replace(/\/+$/, "").toLowerCase() === "/merchant" && new URLSearchParams(search).get("tab") === "reviews";
-}
-
 function MerchantPortalEntry() {
   const { pathname, search } = useLocation();
   // The old bookmark must work with a QMAPS session alone, before the Classic gate.
@@ -141,17 +120,10 @@ function ClassicAuthScope({ children }: { children: ReactNode }) {
 }
 
 const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <OfflineBanner />
-      <BrowserRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }}>
-        <PrivacyConsentBanner />
-        <ClassicAuthScope>
-          <Suspense fallback={<RouteFallback />}>
-            <ErrorBoundary>
-            <Routes>
+  <AppFrame>
+    <ClassicAuthScope>
+      <AppRouteBoundary>
+        <Routes>
               {/* Public routes */}
               <Route path="/" element={<Index />} />
               <Route path="/auth" element={<Auth />} />
@@ -211,7 +183,6 @@ const App = () => (
 
               {/* Protected merchant routes */}
               <Route path="/merchant" element={<MerchantPortalEntry />} />
-              <Route path={merchantReviewsUrl} element={<OwnedWorkspace />} />
               <Route path="/merchant/home" element={<ProtectedMerchantRoute><MerchantHome /></ProtectedMerchantRoute>} />
               <Route path="/merchant/optimization" element={<ProtectedMerchantRoute><MerchantOptimization /></ProtectedMerchantRoute>} />
               <Route path="/merchant/marketplace" element={<ProtectedMerchantRoute><MerchantMarketplace /></ProtectedMerchantRoute>} />
@@ -237,9 +208,6 @@ const App = () => (
               <Route path="/merchant/sponsored" element={<ProtectedMerchantRoute><MerchantSponsored /></ProtectedMerchantRoute>} />
 
               {/* Admin routes */}
-              <Route path="/console" element={<OwnedWorkspace />} />
-              <Route path="/compte" element={<OwnedWorkspace />} />
-              <Route path="/compte/fermeture" element={<OwnedWorkspace />} />
               <Route path="/admin/plateforme" element={<ProtectedAdminRoute><PlatformConsole /></ProtectedAdminRoute>} />
               <Route path="/admin" element={<ProtectedAdminRoute><AdminDashboard /></ProtectedAdminRoute>} />
               <Route path="/admin/reports" element={<ProtectedAdminRoute><AdminReports /></ProtectedAdminRoute>} />
@@ -257,14 +225,12 @@ const App = () => (
               <Route path="/admin/audit-logs" element={<ProtectedAdminRoute><AdminAuditLogs /></ProtectedAdminRoute>} />
               <Route path="/admin/categories" element={<ProtectedAdminRoute><AdminCategories /></ProtectedAdminRoute>} />
 
+              {ownedWorkspaceRoutes}
               <Route path="*" element={<NotFound />} />
-            </Routes>
-            </ErrorBoundary>
-          </Suspense>
-        </ClassicAuthScope>
-      </BrowserRouter>
-    </TooltipProvider>
-  </QueryClientProvider>
+        </Routes>
+      </AppRouteBoundary>
+    </ClassicAuthScope>
+  </AppFrame>
 );
 
 export default App;
