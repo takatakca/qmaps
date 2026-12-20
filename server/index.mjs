@@ -2128,7 +2128,8 @@ async function route(req, res) {
           CASE WHEN ${publicContact} THEN b.website END AS website,
           CASE WHEN ${publicContact} THEN b.status END AS operating_status,
           owner_user_id IS NOT NULL AND owner_user_id IS DISTINCT FROM auth.uid() AS can_block,
-          owner_user_id IS NULL AND NOT is_claimed AND NOT public.qmaps_is_demo_place(id,name) AS claimable,
+          (${directoryListedStatus} AND owner_user_id IS NULL AND NOT is_claimed
+            AND NOT public.qmaps_is_demo_place(b.id,b.name)) IS TRUE AS claimable,
           attributes->'qmaps_directory_import' AS directory_import,
           (SELECT json_build_object('title', c.title, 'body', c.body, 'link_url', c.link_url)
             FROM public.business_content c

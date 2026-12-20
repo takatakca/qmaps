@@ -337,6 +337,18 @@ assert.equal((await queue()).some(({ id }) => id === inactiveClaimId), false);
 assert.equal((await data(place("0006"))).claimable, false);
 await post(claim("0006"), first, primary, { status: 409 });
 
+for (const suffix of ["0030", "0034"]) {
+  for (const browser of [false, true]) {
+    assert.equal((await data(place(suffix), { browser })).claimable, false);
+    await request("/v1/directory/" + fixture(suffix), { browser, status: 404 });
+    await post(claim(suffix), first, primary, { browser, status: 404 });
+    const closedAttempt = randomUUID();
+    await post(claim(suffix), first, { ...primary, requestId: closedAttempt }, { browser, status: 404 });
+    await request(submissionReceipt(suffix, first, closedAttempt), { member: first, browser, status: 404 });
+  }
+  assert.equal((await queue()).some(({ placeId }) => placeId === fixture(suffix)), false);
+}
+
 for (const suffix of ["1", "2", "3"]) {
   const example = `/v1/places/a9bf0001-0000-4000-8000-00000000000${suffix}`;
   assert.equal((await data(example)).claimable, false);
@@ -465,3 +477,15 @@ assert.deepEqual(await data(submissionReceipt("0003", first, requestId), { membe
 console.log("QMAPS private exact submission receipts: no replay, native/browser, terminal states and scoped lookup verified");
 
 console.log("QMAPS native and browser claim authenticity, private decision receipts, concurrent approval and keyed rejection replay verified");
+
+for (const browser of [false, true]) {
+  assert.equal((await data(place("0031"), { browser })).claimable, true);
+}
+const temporaryAttempt = randomUUID();
+assert.deepEqual((await post(claim("0031"), first, { ...primary, requestId: temporaryAttempt }, { browser: true })).data,
+  { status: "pending", requestId: temporaryAttempt });
+const temporaryClaim = (await queue()).find(({ placeId }) => placeId === fixture("0031"));
+assert.equal(temporaryClaim.approvalAvailable, true);
+assert.deepEqual((await review(temporaryClaim.id, "approve")).data, { status: "approved" });
+assert.deepEqual(await data(submissionReceipt("0031", first, temporaryAttempt), { member: first }),
+  { status: "approved", requestId: temporaryAttempt });
