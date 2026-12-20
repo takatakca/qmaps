@@ -110,6 +110,43 @@ describe("independent Web management of blocked publishers", () => {
     expect(request.mock.calls.filter(([url]) => url.includes("publisher-blocks")).map(([, init]) => init.method)).toEqual(["GET", "DELETE", "GET", "GET"]);
   });
 
+  it("bounds stalled response bodies and confirms absence through a manual reread without sending another DELETE", async () => {
+    const openBodies: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const stalledBody = () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        openBodies.push(controller);
+        controller.enqueue(new TextEncoder().encode('{"account":'));
+      },
+    }), { headers: { "Content-Type": "application/json" } });
+    let reads = 0;
+    const request = await open({ reads: () => {
+      reads += 1;
+      return reads === 1 ? rows() : reads === 2 ? stalledBody() : rows([]);
+    }, remove: stalledBody });
+    const calls = () => request.mock.calls.filter(([url]) => url.includes("publisher-blocks"));
+    await click(unblock);
+    vi.useFakeTimers();
+    try {
+      await act(async () => confirm()!.click());
+      expect(calls().map(([, init]) => init.method)).toEqual(["GET", "DELETE"]);
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+      expect(calls().map(([, init]) => init.method)).toEqual(["GET", "DELETE", "GET"]);
+      expect(calls()[1][1].signal?.aborted).toBe(true);
+      expect(calls()[2][1].signal?.aborted).toBe(false);
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+      expect(calls()[2][1].signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      openBodies.forEach(controller => controller.close());
+    }
+    expect(host).toHaveTextContent("Impossible de vérifier les éditeurs bloqués.");
+    await click(retry);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cet éditeur n’est plus bloqué pour ce compte."));
+    expect(host).not.toHaveTextContent("Éditeur débloqué.");
+    expect(calls().map(([url, init]) => [init.method, url]))
+      .toEqual([["GET", listPath()], ["DELETE", deletePath], ["GET", listPath()], ["GET", listPath()]]);
+  });
+
   it("rejects a malformed or other-account list before showing any private detail", async () => {
     let finish!: (response: Response) => void;
     const first = new Promise<Response>(resolve => { finish = resolve; });
