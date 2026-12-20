@@ -489,3 +489,25 @@ assert.equal(temporaryClaim.approvalAvailable, true);
 assert.deepEqual((await review(temporaryClaim.id, "approve")).data, { status: "approved" });
 assert.deepEqual(await data(submissionReceipt("0031", first, temporaryAttempt), { member: first }),
   { status: "approved", requestId: temporaryAttempt });
+
+const approvedProfilePath = inAccount(profile("0031"), first);
+const readApprovedProfile = () => data(approvedProfilePath, { member: first, browser: true });
+const saveApprovedProfile = (profile, status = 200) =>
+  data(approvedProfilePath, { member: first, browser: true, method: "PUT", data: profile, status });
+const initialApprovedProfile = await readApprovedProfile();
+const initialRevision = { name: initialApprovedProfile.name, description: initialApprovedProfile.description };
+const utf8Profile = { name: "🌲".repeat(512), description: "🌲".repeat(2000) };
+assert.deepEqual(await saveApprovedProfile({ ...utf8Profile, expected: initialRevision }), { id: fixture("0031"), ...utf8Profile });
+
+const nextProfile = { name: "🍁".repeat(512), description: "🍁".repeat(2000) };
+const profileChange = { ...nextProfile, expected: utf8Profile };
+const asciiJson = value => Buffer.from(JSON.stringify(value).replace(/[\u0080-\uFFFF]/g,
+  unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")));
+const escapedProfile = asciiJson(profileChange);
+assert.deepEqual(JSON.parse(escapedProfile.toString("utf8")), profileChange);
+assert.ok(escapedProfile.byteLength > 32 * 1024);
+assert.deepEqual(await saveApprovedProfile(escapedProfile), { id: fixture("0031"), ...nextProfile });
+await saveApprovedProfile(escapedProfile, 409);
+await saveApprovedProfile(asciiJson({ description: nextProfile.description + "x", expected: nextProfile }), 400);
+assert.deepEqual(await readApprovedProfile(), { id: fixture("0031"), ...nextProfile });
+console.log("QMAPS approved owner profile accepts direct and escaped JSON at its character limits and preserves version checks.");

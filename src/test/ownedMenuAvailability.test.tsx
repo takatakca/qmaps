@@ -125,6 +125,32 @@ describe("availability of existing menu items for the verified merchant", () => 
     expect(panel()).toHaveTextContent("La disponibilité actuelle correspond à votre choix.");
     expect(reads()).toEqual([["GET", firstPage], ["PUT", exactItem], ["GET", exactItem], ["GET", exactItem]]);
   });
+  it("reopens review after an exact reread confirms the previous availability and revision", async () => {
+    let rereadAvailable = false;
+    let writes = 0;
+    const reads = await mount((req, url) => {
+      if (url === firstPage) return Response.json(list());
+      expect(url).toBe(exactItem);
+      if (req.method === "GET") return rereadAvailable ? Response.json(receipt(viewer.id, true, rev))
+        : failed(503, "Lecture indisponible");
+      expect(JSON.parse(String(req.body))).toEqual({ expected: { isAvailable: true, revision: rev }, isAvailable: false, confirmed: true });
+      return ++writes === 1 ? failed(503, "Réponse indisponible") : Response.json(receipt());
+    });
+    await review();
+    await click("Confirmer la disponibilité");
+    expect(button("Marquer indisponible")).toBeDisabled();
+    expect(reads()).toEqual([["GET", firstPage], ["PUT", exactItem], ["GET", exactItem]]);
+    rereadAvailable = true;
+    await click("Relire la disponibilité");
+    expect(button("Marquer indisponible")).toBeEnabled();
+    expect(panel()).toHaveTextContent(another.name);
+    expect(writes).toBe(1);
+    await click("Marquer indisponible");
+    expect(writes).toBe(1);
+    await click("Confirmer la disponibilité");
+    expect(panel()).toHaveTextContent("Disponibilité enregistrée.");
+    expect(reads()).toEqual([["GET", firstPage], ["PUT", exactItem], ["GET", exactItem], ["GET", exactItem], ["PUT", exactItem]]);
+  });
   it("does not reuse a newer revision with stale displayed article content", async () => {
     const fresh = { ...item, name: "Soupe du soir", revision: newer };
     let wrote = false;
