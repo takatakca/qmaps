@@ -9,6 +9,7 @@ const waitlistIntent = "attente";
 const claimIntent = "revendication";
 const claimHistoryTab = "revendications";
 const publisherBlocksTab = "editeurs-bloques";
+const conversationsTab = "conversations";
 const managementIntent = "gestion";
 const reviewManagementIntent = "gestion-avis";
 
@@ -19,6 +20,8 @@ export const ownedFavoritesUrl = ownedAccountUrl + "?onglet=" + favoritesTab;
 export const ownedRecentDirectoryUrl = "/historique";
 export const ownedClaimHistoryUrl = ownedAccountUrl + "?onglet=" + claimHistoryTab;
 export const ownedPublisherBlocksUrl = ownedAccountUrl + "?onglet=" + publisherBlocksTab;
+export const ownedConversationsUrl = ownedAccountUrl + "?onglet=" + conversationsTab;
+export const ownedConversationUrl = (id: string) => ownedConversationsUrl + "&" + new URLSearchParams({ fil: id });
 export const merchantReviewsUrl = "/merchant/reviews";
 
 export function isMerchantReviewsPath(pathname: string) {
@@ -92,6 +95,11 @@ export function wantsOwnedReviewHistory(params: URLSearchParams) {
 
 export function wantsOwnedPublisherBlocks(params: URLSearchParams) {
   return params.getAll("onglet").length === 1 && params.get("onglet") === publisherBlocksTab &&
+    !params.has("fiche") && !params.has("mode");
+}
+
+export function wantsOwnedConversations(params: URLSearchParams) {
+  return params.getAll("onglet").length === 1 && params.get("onglet") === conversationsTab &&
     !params.has("fiche") && !params.has("mode");
 }
 

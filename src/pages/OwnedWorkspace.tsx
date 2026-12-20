@@ -29,6 +29,7 @@ import OwnedWaitlistQueue from "@/components/account/OwnedWaitlistQueue";
 import OwnedWaitlistSettings from "@/components/account/OwnedWaitlistSettings";
 import OwnClaimHistory from "@/components/account/OwnClaimHistory";
 import OwnedReviewHistory from "@/components/account/OwnedReviewHistory";
+import OwnedConversations from "@/components/account/OwnedConversations";
 import OwnedPublisherBlocks from "@/components/account/OwnedPublisherBlocks";
 import OwnedReviews from "@/components/account/OwnedReviews";
 import MerchantReviews from "@/components/merchant/MerchantReviews";
@@ -48,8 +49,8 @@ import { exampleListingTitle } from "@/lib/exampleListing";
 import { exampleListings } from "@/lib/ownedListingIdentity.mjs";
 import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import {
-  isMerchantReviewsPath, ownedAccountUrl, ownedClaimHistoryUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, ownedPublisherBlocksUrl, ownedReviewHistoryUrl, wantsOwnedReviewHistory, wantsOwnedClaim, wantsOwnedFavoritesTab,
-  wantsOwnedClaimHistory, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedPublisherBlocks, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
+  isMerchantReviewsPath, ownedAccountUrl, ownedClaimHistoryUrl, ownedConversationsUrl, ownedFavoritesUrl, ownedListingManageUrl, ownedListingReviewManagementUrl, ownedListingUrl, ownedMerchantUrl, ownedPublisherBlocksUrl, ownedReviewHistoryUrl, wantsOwnedReviewHistory, wantsOwnedClaim, wantsOwnedFavoritesTab,
+  wantsOwnedClaimHistory, wantsOwnedConversations, wantsOwnedListingManagement, wantsOwnedListingReviewManagement, wantsOwnedMerchantTab, wantsOwnedPhoto, wantsOwnedPublisherBlocks, wantsOwnedReview, wantsOwnedSignup, wantsOwnedWaitlist,
 } from "@/lib/ownedRoutes";
 import {
   ownedApi,
@@ -1117,6 +1118,9 @@ export default function OwnedWorkspace() {
   const favoritesEntry = pathname === ownedAccountUrl && !placeId && wantsOwnedFavoritesTab(params);
   const claimHistoryEntry = pathname === ownedAccountUrl && wantsOwnedClaimHistory(params);
   const reviewHistoryEntry = pathname === ownedAccountUrl && wantsOwnedReviewHistory(params);
+  const conversationsEntry = pathname === ownedAccountUrl && wantsOwnedConversations(params);
+  const threadParams = params.getAll("fil");
+  const threadId = threadParams.length > 1 ? "" : threadParams[0]?.toLowerCase() ?? null;
   const publisherBlocksEntry = pathname === ownedAccountUrl && wantsOwnedPublisherBlocks(params);
   const reviewManagementEntry = pathname === ownedAccountUrl && Boolean(placeId) && wantsOwnedListingReviewManagement(params);
   const managementEntry = reviewManagementEntry || (pathname === ownedAccountUrl && Boolean(placeId) &&
@@ -1323,6 +1327,7 @@ export default function OwnedWorkspace() {
             {waitlistEntry && <p>Connectez-vous à votre compte QMAPS pour rejoindre la liste d’attente de cette fiche.</p>}
             {claimHistoryEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos demandes de gestion.</p>}
             {reviewHistoryEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos avis.</p>}
+            {conversationsEntry && <p>Connectez-vous à votre compte QMAPS pour retrouver vos conversations.</p>}
             {publisherBlocksEntry && <p>Connectez-vous à votre compte QMAPS pour gérer vos éditeurs bloqués.</p>}
             {claimEntry && <p>Connectez-vous ou créez un compte QMAPS pour demander la gestion de cette fiche.</p>}
             <OwnedLogin
@@ -1350,6 +1355,9 @@ export default function OwnedWorkspace() {
                 onVerifySession={() => void refresh()} />
             ) : reviewHistoryEntry ? (
               <OwnedReviewHistory key={user.id} viewer={user.id} available={user.own_review_history_available === true} />
+            ) : conversationsEntry ? (
+              <OwnedConversations key={user.id + ":" + (threadId ?? "list")} viewer={user.id} threadId={threadId}
+                available={user.messaging_available === true} />
             ) : publisherBlocksEntry ? (
               <OwnedPublisherBlocks key={user.id} viewer={user.id} available={user.publisher_block_management_available === true}
                 onVerifySession={() => void refresh()} />
@@ -1360,6 +1368,8 @@ export default function OwnedWorkspace() {
                 </Link>}
                 {!placeId && user.own_review_history_available === true &&
                   <Link className="block underline" to={ownedReviewHistoryUrl}>Mes avis</Link>}
+                {!placeId && user.messaging_available === true &&
+                  <Link className="block underline" to={ownedConversationsUrl}>Mes conversations</Link>}
                 {!placeId && user.publisher_block_management_available === true &&
                   <Link className="block underline" to={ownedPublisherBlocksUrl}>Éditeurs bloqués</Link>}
                 {!claimEntry && !waitlistEntry && !reviewManagementEntry && <PublicationTerms key={user.id} userId={user.id} />}
