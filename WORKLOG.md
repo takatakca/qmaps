@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-directory-identity-deadline | défaut reproduit et 81 tests ciblés verts | reprendre les recommandations et favoris après une lecture du compte suspendue | confirmer la recette et la CI avant fusion
+
 2026-12-15 | Codex | codex/qmaps-recommendation-dismiss-deadline | deux blocages reproduits, 70 tests ciblés et recette Chromium-PostgreSQL verts | confirmer un retrait #35 après une réponse suspendue sans réécrire | confirmer la CI et le module Web servi
 
 2026-12-17 | Codex | PR #479 | Pause Stripe et contrôles de récupération de main réunis | Vérifier CI et statut LIVE avant fusion.
