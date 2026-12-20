@@ -59,6 +59,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   cache.clear();
   focusManager.setFocused(undefined);
   host.remove();
@@ -152,6 +153,56 @@ describe("reçus des favoris sur une carte publique", () => {
     expect(writes()[0].url.searchParams.get("account")).toBe(first);
     expect(reads).toBe(2);
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("reprend la lecture explicite après un reçu et une première vérification suspendus", async () => {
+    const stalledReceipt = () => new Response(new ReadableStream(), { headers: { "Content-Type": "application/json" } });
+    write = () => {
+      saved = true;
+      return stalledReceipt();
+    };
+    await open();
+    vi.useFakeTimers();
+    await act(async () => { button().click(); });
+    expect(writes()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-label", "Vérifier les favoris"));
+    expect(button()).toBeEnabled();
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+    expect(reads).toBe(1);
+
+    heldBookmarks = Promise.resolve(stalledReceipt());
+    await act(async () => { button().click(); });
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    expect(button()).toHaveAttribute("aria-label", "Vérifier les favoris");
+    expect(reads).toBe(2);
+    expect(writes()).toHaveLength(1);
+
+    heldBookmarks = undefined;
+    await act(async () => { button().click(); });
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-label", "Retirer des favoris"));
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    expect(reads).toBe(3);
+    expect(writes()).toHaveLength(1);
+    expect(requests.filter(({ url }) => url.pathname.endsWith("/me/bookmarks")).map(({ url }) => url.searchParams.get("account")))
+      .toEqual([first, first, first]);
+  });
+
+  it("rend le contrôle disponible sans écrire si le compte tarde à répondre", async () => {
+    await open();
+    vi.useFakeTimers();
+    heldAccount = new Promise(() => {});
+    await act(async () => { button().click(); });
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-label", "Vérifier les favoris"));
+    expect(button()).toBeEnabled();
+    expect(writes()).toEqual([]);
+
+    heldAccount = undefined;
+    await act(async () => { button().click(); });
+    await vi.waitFor(() => expect(button()).toHaveAttribute("aria-label", "Enregistrer"));
+    expect(writes()).toEqual([]);
   });
 
   it("ne transmet aucune écriture si la session change avant la confirmation du compte", async () => {
