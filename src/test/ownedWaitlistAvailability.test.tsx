@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Link, MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
@@ -50,10 +50,10 @@ function stubSettings(answer: (url: string, options: RequestInit) => Response | 
   return request;
 }
 
-async function open(id = place) {
+async function open(id = place, url = `/compte?fiche=${id}`) {
   await act(async () => root.render(
     <QueryClientProvider client={cache}>
-      <MemoryRouter initialEntries={[`/compte?fiche=${id}`]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter initialEntries={[url]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Link to={`/compte?fiche=${second}`}>Autre fiche</Link><OwnedWorkspace />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -74,6 +74,43 @@ describe("availability of the QMAPS customer waitlist", () => {
     expect(host).not.toHaveTextContent("Impossible de vérifier la liste d’attente.");
     expect(request.mock.calls.filter(([url]) => url === settings()).map(([, options]) => options.method)).toEqual(["GET", "GET"]);
     expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("checks the exact linked waitlist while the browser reports offline", async () => {
+    const request = stubSettings(() => Response.json({ waitlist: true, reservations: false }));
+    act(() => onlineManager.setOnline(false));
+    try {
+      await open(place, `/compte?onglet=attente&fiche=${place}`);
+      await vi.waitFor(() => expect(button("Joindre la liste d’attente")).toBeEnabled());
+      expect(host).toHaveTextContent("La fiche A");
+      expect(onlineManager.isOnline()).toBe(false);
+      expect(request.mock.calls.filter(([url]) => url.endsWith("/guest-settings")).map(([url, options]) => [url, options.method]))
+        .toEqual([[settings(), "GET"]]);
+      expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+  });
+
+  it("lets a client retry the same availability read while the browser still reports offline", async () => {
+    let available = false;
+    const request = stubSettings(() => available ? Response.json({ waitlist: true }) :
+      Response.json({ error: "Indisponible" }, { status: 503 }));
+    await open();
+    await vi.waitFor(() => expect(button("Vérifier la liste d’attente")).toBeEnabled());
+    expect(button("Joindre la liste d’attente")).toBeUndefined();
+    act(() => onlineManager.setOnline(false));
+    try {
+      available = true;
+      await act(async () => button("Vérifier la liste d’attente")!.click());
+      await vi.waitFor(() => expect(button("Joindre la liste d’attente")).toBeEnabled());
+      expect(onlineManager.isOnline()).toBe(false);
+      expect(request.mock.calls.filter(([url]) => url.endsWith("/guest-settings")).map(([url, options]) => [url, options.method]))
+        .toEqual([[settings(), "GET"], [settings(), "GET"]]);
+      expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
   });
 
   it("distinguishes an invalid receipt from a confirmed disabled option", async () => {
