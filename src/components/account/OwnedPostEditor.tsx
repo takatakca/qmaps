@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 export type PublishedPostFields = { title: string; body: string };
 type Phase = "editing" | "saving" | "verifying" | "uncertain" | "compare" | "refused";
@@ -38,21 +38,7 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
   const path = `places/${encodeURIComponent(place)}/posts/${encodeURIComponent(id)}/content?${new URLSearchParams({ account: viewer })}`;
   const query = useQuery({
     queryKey: ["qmaps-owned-post-edit", viewer, place, id],
-    queryFn: async ({ signal }) => {
-      const request = new AbortController();
-      const abort = () => request.abort();
-      signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted) abort();
-      const timer = setTimeout(abort, 8_000);
-      try {
-        const response = await ownedApi<unknown>(path, "GET", undefined, request.signal);
-        if (request.signal.aborted) throw new Error("Délai de lecture dépassé.");
-        return exactFields(response, place, id);
-      } finally {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", abort);
-      }
-    },
+    queryFn: async ({ signal }) => exactFields(await ownedApiWithDeadline<unknown>(path, signal), place, id),
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -128,7 +114,6 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
     if (same(expected, next)) return;
     const controller = new AbortController();
     write.current = controller;
-    const timer = setTimeout(() => controller.abort(), 8_000);
     operation.current = true;
     setConfirmed(false);
     setNote("");
@@ -137,13 +122,13 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
     setDraft(next);
     setPhase("saving");
     try {
-      const response = await ownedApi<unknown>(path, "PUT", { ...next, expected }, controller.signal);
-      if (!mounted.current) return;
+      const response = await ownedApiWithDeadline<unknown>(path, controller.signal, "PUT", { ...next, expected });
+      if (!mounted.current || controller.signal.aborted) return;
       const receipt = exactFields(response, place, id);
-      if (!controller.signal.aborted && same(receipt, next)) confirm(receipt);
+      if (same(receipt, next)) confirm(receipt);
       else await reconcile(next);
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || controller.signal.aborted) return;
       if (sessionRefused(error)) {
         setPhase("refused");
         setNote("Vérifiez votre session pour retrouver l’actualité. Votre saisie est conservée.");
@@ -154,7 +139,6 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
         setNote(error.message);
       }
     } finally {
-      clearTimeout(timer);
       write.current = null;
       operation.current = false;
     }

@@ -79,6 +79,7 @@ export async function ownedApi<T>(
 export async function withOwnedRequestDeadline<T>(
   signal: AbortSignal | undefined,
   perform: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 8_000,
 ): Promise<T> {
   if (signal?.aborted) throw signal.reason;
   // Expiry cancels the bounded work without canceling its caller's operation.
@@ -88,7 +89,7 @@ export async function withOwnedRequestDeadline<T>(
   const interrupted = new Promise<never>((_, reject) => {
     request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
   });
-  const timeout = setTimeout(() => request.abort(new QmapsRequestError(408, "Délai de réponse dépassé.")), 8_000);
+  const timeout = setTimeout(() => request.abort(new QmapsRequestError(408, "Délai de réponse dépassé.")), timeoutMs);
   try {
     return await Promise.race([perform(request.signal), interrupted]);
   } finally {

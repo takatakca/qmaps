@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-claim-management-recovery | huit régressions reproduites et 401 tests ciblés verts | relire les reçus de retrait et d’édition d’actualité après une réponse suspendue et recalculer l’année de fondation autorisée | confirmer les recettes isolées et la CI avant fusion
+
 2026-12-20 | Codex | codex/qmaps-management-request-deadlines | cinq blocages reproduits et 145 tests ciblés verts | relancer la file et les reçus de transfert, puis relire les réponses aux avis après un envoi suspendu | confirmer Chromium et la CI puis vérifier le Web servi
 
 2026-12-20 | Codex | codex/qmaps-claim-decision-history-deadline | deux blocages reproduits et 209 tests ciblés verts | relancer la lecture des décisions et de leur reçu exact après une réponse suspendue | confirmer la recette Chromium et la CI avant fusion

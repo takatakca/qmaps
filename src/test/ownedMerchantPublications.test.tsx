@@ -154,6 +154,103 @@ describe("editing a published bulletin exactly", () => {
     expect(workspace.send).not.toHaveBeenCalled();
   });
 
+  it("retries the exact revision after a stalled bulletin request", async () => {
+    let finishLate: ((response: Response) => void) | undefined;
+    const read = vi.fn(async () => exact(original)).mockImplementationOnce(() =>
+      new Promise<Response>(resolve => { finishLate = resolve; }));
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) => {
+      expect(method).toBe("GET");
+      return read();
+    });
+    const workspace = await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }, otherPost]),
+      undefined, undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    vi.useFakeTimers();
+    try {
+      await click("Modifier l’actualité");
+      expect(host).toHaveTextContent("Lecture de l’actualité…");
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(button("Réessayer la lecture de l’actualité")).toBeEnabled();
+      expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined]]);
+      await click("Réessayer la lecture de l’actualité");
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(original.title);
+      await act(async () => {
+        finishLate?.(exact(competing));
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(original.title);
+      expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined], [legacyId, "GET", undefined]]);
+      expect(workspace.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("confirms a recorded edit by readback after a stalled bulletin request", async () => {
+    let stored = original;
+    let finishLate: ((response: Response) => void) | undefined;
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) => {
+      if (method === "GET") return exact(stored);
+      stored = revised;
+      return new Promise<Response>(resolve => { finishLate = resolve; });
+    });
+    const workspace = await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...stored }, otherPost]),
+      undefined, undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    await editFields();
+    vi.useFakeTimers();
+    try {
+      await click("Enregistrer l’actualité");
+      expect(host).toHaveTextContent("Enregistrement…");
+      expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined], [legacyId, "PUT", { ...revised, expected: original }]]);
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(host).toHaveTextContent("Actualité mise à jour");
+      await act(async () => finishLate?.(exact(competing)));
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(revised.title);
+      expect(respond.mock.calls).toEqual([
+        [legacyId, "GET", undefined], [legacyId, "PUT", { ...revised, expected: original }], [legacyId, "GET", undefined],
+      ]);
+      expect(workspace.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows manual readback of the edit after a stalled bulletin request", async () => {
+    let finishLate: ((response: Response) => void) | undefined;
+    const read = vi.fn<() => Response | Promise<Response>>(() => exact(revised))
+      .mockReturnValueOnce(exact(original))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finishLate = resolve; }));
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) => method === "GET" ? read()
+      : Response.json({ error: "Réponse perdue" }, { status: 503 }));
+    const workspace = await open(accepted, owner, place, () => Response.json([{ id: legacyId, ...original }, otherPost]),
+      undefined, undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    await editFields();
+    vi.useFakeTimers();
+    try {
+      await click("Enregistrer l’actualité");
+      expect(host).toHaveTextContent("Vérification de l’actualité…");
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(button("Vérifier l’actualité")).toBeEnabled();
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(revised.title);
+      const firstAttempt = [
+        [legacyId, "GET", undefined], [legacyId, "PUT", { ...revised, expected: original }], [legacyId, "GET", undefined],
+      ];
+      expect(respond.mock.calls).toEqual(firstAttempt);
+      await click("Vérifier l’actualité");
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(host).toHaveTextContent("Actualité mise à jour");
+      await act(async () => finishLate?.(exact(competing)));
+      expect(controls()?.querySelector('input[name="title"]')).toHaveValue(revised.title);
+      expect(respond.mock.calls).toEqual([...firstAttempt, [legacyId, "GET", undefined]]);
+      expect(workspace.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["\n  Texte hérité\r\navec marges  ", ""])("conserve le corps hérité lors d’une correction de titre (%j)", async body => {
     const baseline = { ...original, body };
     let stored = baseline;
