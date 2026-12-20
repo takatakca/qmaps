@@ -1504,9 +1504,9 @@ async function route(req, res) {
       ));
       return reply(res, 200, first(result));
     }
-    // The two exact snapshots may contain up to four UTF-8 bytes per character
-    // or escaped characters. Leave room for both while bounding this route.
-    const data = await body(req, 32768, { strictUtf8: true });
+    // Allow both the new values and the expected revision at their limits.
+    // A JSON-escaped supplementary code point can take 12 bytes.
+    const data = await body(req, 64 * 1024, { strictUtf8: true });
     const profileText = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
     if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key))) {
       throw new ApiError(400, "Profil du commerce invalide");

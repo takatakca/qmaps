@@ -5,8 +5,6 @@ import type { ConversationSummary, MessageRecord, ProfileSummary } from "@/lib/s
 
 const unique = <T,>(items: T[]) => Array.from(new Set(items));
 
-type ConversationIdRow = { conversation_id: string };
-type ConversationParticipantRow = { conversation_id: string; user_id: string };
 type ConversationListState = {
   accountId: string;
   status: "loading" | "failed" | "ready";
@@ -105,21 +103,27 @@ export const useConversations = () => {
   const createConversation = useCallback(async (participantId: string) => {
     if (!user) throw new Error("not-authenticated");
 
-    const { data: ownParticipation } = await supabase
+    const { data: ownParticipation, error: participationError } = await supabase
       .from("conversation_participants")
       .select("conversation_id")
       .eq("user_id", user.id);
+    if (participationError || !Array.isArray(ownParticipation) || ownParticipation.some(row =>
+      typeof row?.conversation_id !== "string" || !row.conversation_id.trim())) {
+      throw new Error("Conversations non confirmées");
+    }
 
-    const existingConversationIds = (((ownParticipation || []) as unknown) as ConversationIdRow[]).map((row) => row.conversation_id);
+    const existingConversationIds = unique(ownParticipation.map(row => row.conversation_id));
     if (existingConversationIds.length) {
-      const { data: existingOther } = await supabase
+      const { data: existingOther, error: recipientError } = await supabase
         .from("conversation_participants")
         .select("conversation_id, user_id")
         .in("conversation_id", existingConversationIds)
         .eq("user_id", participantId);
-
-      const existingRows = ((existingOther || []) as unknown) as ConversationParticipantRow[];
-      if (existingRows[0]?.conversation_id) return existingRows[0].conversation_id;
+      if (recipientError || !Array.isArray(existingOther) || existingOther.some(row =>
+        row?.user_id !== participantId || !existingConversationIds.includes(row.conversation_id))) {
+        throw new Error("Conversations non confirmées");
+      }
+      if (existingOther.length) return existingOther[0].conversation_id;
     }
 
     const { data: conversation, error: conversationError } = await supabase

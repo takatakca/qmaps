@@ -158,11 +158,11 @@ export default function OwnedMenuAvailability({ viewer, place, disabled, canEdit
       const state = itemState(privateScope(value, viewer, place));
       if (state.itemId !== intent.item.itemId) throw new Error(unavailable);
       if (finish(state, intent, true)) return;
-      if (intent.conflict || state.revision !== intent.item.revision) {
-        setAwaiting(null);
+      setAwaiting(null);
+      if (intent.conflict || state.revision !== intent.item.revision || state.isAvailable !== intent.item.isAvailable) {
         setRefreshNeeded(true);
         setNotice({ ok: false, message: "L’article a changé. Relisez la liste avant de modifier sa disponibilité." });
-      } else setNotice({ ok: false, message: unavailable });
+      } else setNotice({ ok: false, message: "La disponibilité est inchangée. Vous pouvez revoir votre choix." });
     } catch (error) {
       if (signal.aborted) return;
       if (isRefused(error)) refuse();
