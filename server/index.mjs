@@ -1667,21 +1667,29 @@ async function route(req, res) {
   // de l'ensemble des associations ; l'overlay vérifié (009) n'est pas touché.
   const categoriesRoute = new RegExp("^/v1/places/(" + uuid + ")/categories$", "i").exec(path);
   if (categoriesRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, async (db) => {
-        const owned = await db.query(
-          "SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=$2", [categoriesRoute[1], viewer]);
-        if (!owned.rowCount) return null;
-        const assigned = await db.query(
-          "SELECT category_id FROM public.business_categories WHERE business_id=$1 ORDER BY category_id", [categoriesRoute[1]]);
-        const catalogue = await db.query(
-          "SELECT id,slug,name,icon FROM public.categories WHERE is_active ORDER BY sort_order NULLS LAST, name");
-        return { id: categoriesRoute[1], category_ids: assigned.rows.map((r) => r.category_id), catalogue: catalogue.rows };
-      }, { readOnly: true });
-      if (!result) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, result);
+      const result = await scoped(viewer, (db) => db.query(`
+        SELECT ARRAY(
+          SELECT bc.category_id FROM public.business_categories bc
+          WHERE bc.business_id=b.id ORDER BY bc.category_id
+        ) AS category_ids,
+        coalesce((
+          SELECT jsonb_agg(jsonb_build_object('id',c.id,'slug',c.slug,'name',c.name,'icon',c.icon)
+            ORDER BY c.sort_order NULLS LAST,c.name)
+          FROM public.categories c WHERE c.is_active
+        ),'[]'::jsonb) AS catalogue,
+        coalesce((
+          SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name) ORDER BY c.name,c.id)
+          FROM public.business_categories bc JOIN public.categories c ON c.id=bc.category_id
+          WHERE bc.business_id=b.id AND c.is_active IS NOT TRUE
+        ),'[]'::jsonb) AS inactive_assigned
+        FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2
+      `, [categoriesRoute[1], viewer]), { readOnly: true });
+      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+      return reply(res, 200, { id: categoriesRoute[1], ...first(result) });
     }
     const data = await body(req, 16384);
     const invalidCategories = () => { throw new ApiError(400, "Catégories invalides"); };

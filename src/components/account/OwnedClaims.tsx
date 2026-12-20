@@ -197,6 +197,7 @@ export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; plac
         throw error;
       }
     },
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
@@ -395,6 +396,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       }
       return { ...claim, eligibility: "unknown" };
     },
+    networkMode: "always",
     retry: false,
     gcTime: 0,
     refetchOnMount: !withdrawal?.sessionRequired,

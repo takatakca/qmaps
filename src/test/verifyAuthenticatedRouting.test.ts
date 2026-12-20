@@ -697,12 +697,23 @@ describe("QMAPS authenticated release verification", () => {
     expect(opened.size).toBe(0);
   });
 
+  it("confirms the exact owner section when it includes an assigned inactive category", async () => {
+    const { request, closed } = ownerEditorRequests((_origin, section, row) => Response.json(section === "categories"
+      ? { ...row, catalogue: [], inactive_assigned: [{ id: ownerId, name: "Ancienne catégorie" }] }
+      : row));
+    await verifyAuthenticatedRouting(ownerQaFixture(), request, vi.fn(), "owner-editor");
+    expect(closed).toEqual(clientOrigins);
+  });
+
   it.each([
     ["wrong subject", "history", (row: object) => Response.json({ ...row, id: ownerId }), /section history/],
     ["wrong shape", "attributes", (row: object) => Response.json({ ...row, languages: privateMarker }), /section attributes/],
     ["null array", "attributes", (row: object) => Response.json({ ...row, languages: null }), /section attributes/],
     ["wrong array member", "attributes", (row: object) => Response.json({ ...row, languages: [true, null] }), /section attributes/],
     ["extra field", "contact", (row: object) => Response.json({ ...row, marker: privateMarker }), /section contact/],
+    ["unassigned inactive category", "categories", (row: object) => Response.json({
+      ...row, inactive_assigned: [{ id: ownerPlace, name: privateMarker }],
+    }), /section categories/],
     ["missing hours data", "special-hours", () => Response.json({ id: ownerPlace }), /section special-hours/],
     ["legacy API", "hours", () => Response.json({ error: privateMarker }, { status: 404 }), /places\/\{id\}\/hours — HTTP 404/],
   ] as const)("rejects %s, redacts diagnostics and logs out after failure on the last proxy", async (_name, section, reply, failure) => {

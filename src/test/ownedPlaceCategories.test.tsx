@@ -86,6 +86,48 @@ describe("catégories dans Mon commerce", () => {
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", { category_ids: [], expected: [A] });
   });
 
+  it("conserve une catégorie inactive pendant un ajout, puis permet son retrait explicite", async () => {
+    const inherited = "c0000000-0000-4000-8000-00000000000c";
+    const name = "Torréfacteurs d’origine";
+    api.mockResolvedValueOnce({ ...loaded([A, inherited]), inactive_assigned: [{ id: inherited, name }] })
+      .mockResolvedValueOnce({ id: place, category_ids: [A, B, inherited] })
+      .mockResolvedValueOnce({ id: place, category_ids: [A, B] });
+    await mount();
+    await act(async () => clickCategory("Cafés"));
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Catégories enregistrées."));
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT",
+      { category_ids: [A, B, inherited], expected: [A, inherited] });
+
+    expect(host).toHaveTextContent(name);
+    function inactiveAction(action: string) {
+      const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${action} la catégorie inactive ${name}"]`);
+      expect(button).toBeEnabled();
+      return act(async () => button!.click());
+    }
+    await inactiveAction("Retirer");
+    await inactiveAction("Rétablir");
+    expect(api).toHaveBeenCalledTimes(2);
+    await inactiveAction("Retirer");
+    await save();
+    expect(api).toHaveBeenNthCalledWith(3, endpoint, "PUT",
+      { category_ids: [A, B], expected: [A, B, inherited] });
+    expect(host).not.toHaveTextContent("Catégorie inactive");
+    expect(host).not.toHaveTextContent(name);
+  });
+
+  it("conserve les liens non détaillés lorsqu’un ancien serveur fournit seulement les identifiants", async () => {
+    const inherited = "c0000000-0000-4000-8000-00000000000c";
+    api.mockResolvedValueOnce(loaded([inherited]))
+      .mockResolvedValueOnce({ id: place, category_ids: [B, inherited] });
+    await mount();
+    await act(async () => clickCategory("Cafés"));
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Catégories enregistrées."));
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT",
+      { category_ids: [B, inherited], expected: [inherited] });
+  });
+
   it("recharge après un conflit de version en conservant les choix", async () => {
     api.mockResolvedValueOnce(loaded([]))
       .mockRejectedValueOnce(new QmapsRequestError(409, "La fiche a changé depuis sa lecture"))

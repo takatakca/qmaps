@@ -10,7 +10,13 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 // attendue (comparée comme un ensemble), conflit 409, reçu exact, relecture
 // après réponse ambiguë et garde de session.
 type Category = { id: string; slug: string; name: string; icon: string | null };
-type OwnedCategories = { id: string; category_ids: string[]; catalogue: Category[] };
+type InactiveCategory = Pick<Category, "id" | "name">;
+type OwnedCategories = {
+  id: string;
+  category_ids: string[];
+  catalogue: Category[];
+  inactive_assigned: InactiveCategory[];
+};
 const sameSet = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(id => b.has(id));
 const sortedIds = (set: Set<string>) => [...set].sort();
 const uncertainReceipt = "La sélection n’a pas été entièrement enregistrée. Vos choix sont conservés.";
@@ -28,6 +34,7 @@ function verifiedResult(value: unknown, place: string, withCatalogue: boolean): 
   const ids = stringArray((value as { category_ids?: unknown }).category_ids);
   if (!ids) return null;
   let catalogue: Category[] = [];
+  const inactiveAssigned: InactiveCategory[] = [];
   if (withCatalogue) {
     const raw = (value as { catalogue?: unknown }).catalogue;
     if (!Array.isArray(raw)) return null;
@@ -36,8 +43,20 @@ function verifiedResult(value: unknown, place: string, withCatalogue: boolean): 
         || typeof (c as Category).name !== "string" || typeof (c as Category).slug !== "string") return null;
     }
     catalogue = raw as Category[];
+    const inactive = (value as { inactive_assigned?: unknown }).inactive_assigned;
+    if (inactive !== undefined) {
+      if (!Array.isArray(inactive)) return null;
+      const activeIds = new Set(catalogue.map(category => category.id));
+      const seen = new Set<string>();
+      for (const entry of inactive) {
+        if (!entry || typeof entry.id !== "string" || typeof entry.name !== "string" ||
+            !ids.includes(entry.id) || seen.has(entry.id)) return null;
+        seen.add(entry.id);
+        if (!activeIds.has(entry.id)) inactiveAssigned.push({ id: entry.id, name: entry.name });
+      }
+    }
   }
-  return { id: place, category_ids: ids, catalogue };
+  return { id: place, category_ids: ids, catalogue, inactive_assigned: inactiveAssigned };
 }
 
 function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejected, reload, save, confirm }: {
@@ -72,6 +91,7 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
   const canSave = dirty && !conflict && !busy && !refreshing && !failedRefresh && !awaitingRead
     && !sessionRejected && !accountChanged;
   const catalogue = loaded.catalogue;
+  const inactive = loaded.inactive_assigned.filter(category => stored.has(category.id));
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
     return q ? catalogue.filter(c => c.name.toLowerCase().includes(q)) : catalogue;
@@ -160,6 +180,20 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
             </button>;
           })}
       </div>
+      {inactive.length > 0 && <div className="space-y-2">
+        <h4 className="text-sm font-medium">Catégories inactives</h4>
+        <ul className="space-y-2">
+          {inactive.map(category => {
+            const action = selected.has(category.id) ? "Retirer" : "Rétablir";
+            return <li key={category.id} className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm">{category.name}</span>
+              <Button type="button" size="sm" variant="outline" disabled={busy || Boolean(awaitingRead)}
+                aria-label={`${action} la catégorie inactive ${category.name}`}
+                onClick={() => toggle(category.id)}>{action}</Button>
+            </li>;
+          })}
+        </ul>
+      </div>}
       <p className="text-xs text-muted-foreground">{selected.size} catégorie(s) sélectionnée(s)</p>
       {awaitingRead && busy ? <p role="status">Vérification de l’enregistrement…</p> : failedRefresh || awaitingRead ? <div className="space-y-2">
         <p role="alert">Impossible de revérifier les catégories.{draft && " Vos choix sont conservés."}</p>
@@ -226,7 +260,11 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
       return verified ? verified.category_ids : null;
     }} confirm={async (ids) => {
       await cache.cancelQueries({ queryKey, exact: true });
-      cache.setQueryData(queryKey, (prev?: OwnedCategories) => prev ? { ...prev, category_ids: ids } : prev);
+      cache.setQueryData(queryKey, (prev?: OwnedCategories) => prev ? {
+        ...prev,
+        category_ids: ids,
+        inactive_assigned: prev.inactive_assigned.filter(category => ids.includes(category.id)),
+      } : prev);
       onSave?.(ids);
     }} />;
 }

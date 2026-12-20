@@ -1,4 +1,4 @@
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ const opened = "La liste d’attente est ouverte.";
 const closed = "La liste d’attente est fermée.";
 type Settings = { reservations: boolean; waitlist: boolean };
 type WaitlistUpdate = Settings & { waitlist_only: true };
+type Reply = () => Response | Promise<Response>;
 
 let host: HTMLDivElement;
 let root: Root;
@@ -35,6 +36,8 @@ afterEach(() => {
   cache.clear();
   host.remove();
   notifyManager.setNotifyFunction(callback => callback());
+  onlineManager.setOnline(true);
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -52,12 +55,13 @@ function simulate(initial: Settings) {
   let settings = initial;
   let currentViewer = viewer;
   let reads = 0;
-  let answer = () => Response.json(settings);
-  let writeResult = () => new Response(null, { status: 204 });
+  let answer: Reply = () => Response.json(settings);
+  let accountAnswer: Reply = () => Response.json({ id: currentViewer });
+  let writeResult: Reply = () => new Response(null, { status: 204 });
   let applyWrite = true;
   const writes: WaitlistUpdate[] = [];
   const requests = vi.fn(async (url: string, options: RequestInit) => {
-    if (url === api + "me" && options.method === "GET") return Response.json({ id: currentViewer });
+    if (url === api + "me" && options.method === "GET") return accountAnswer();
     if (url === readSettings && options.method === "GET") {
       reads++;
       return answer();
@@ -78,8 +82,9 @@ function simulate(initial: Settings) {
     methods: () => requests.mock.calls.map(([url, options]) => [options.method, url]),
     useSession: (account: string) => { currentViewer = account; },
     updateElsewhere: (other: Settings) => { settings = other; },
-    returnSettings: (reader: () => Response) => { answer = reader; },
-    returnWrite: (writer: () => Response, commits = true) => { writeResult = writer; applyWrite = commits; },
+    returnSettings: (reader: Reply) => { answer = reader; },
+    returnAccount: (reader: Reply) => { accountAnswer = reader; },
+    returnWrite: (writer: Reply, commits = true) => { writeResult = writer; applyWrite = commits; },
   };
 }
 
@@ -139,6 +144,73 @@ describe("réglages de la liste d’attente du commerce", () => {
     expect(fake.writes).toEqual([{ reservations: true, waitlist: true, waitlist_only: true }]);
     expect(fake.methods().slice(-2)).toEqual([["PUT", writeSettings], ["GET", readSettings]]);
     expect(button(deactivate)).toBeEnabled();
+  });
+
+  it("confirme par GET un réglage enregistré dont le PUT reste suspendu", async () => {
+    vi.useFakeTimers();
+    const fake = simulate({ reservations: true, waitlist: false });
+    fake.returnWrite(() => {
+      onlineManager.setOnline(false);
+      return new Promise(() => {});
+    });
+    await mount();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    await click(activate);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(host).toHaveTextContent(opened);
+    expect(button(deactivate)).toBeEnabled();
+    expect(fake.writes).toEqual([{ reservations: true, waitlist: true, waitlist_only: true }]);
+    expect(fake.methods().slice(-2)).toEqual([["PUT", writeSettings], ["GET", readSettings]]);
+  });
+
+  it("propose une relecture seule si le GET de confirmation reste suspendu", async () => {
+    vi.useFakeTimers();
+    const fake = simulate({ reservations: true, waitlist: false });
+    await mount();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    fake.returnSettings(() => fake.writes.length ? new Promise(() => {}) : Response.json(fake.currentSettings()));
+    await click(activate);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(button(retry)).toBeEnabled();
+    expect(button(activate)).toBeUndefined();
+    expect(button(deactivate)).toBeUndefined();
+    fake.returnSettings(() => Response.json(fake.currentSettings()));
+    await click(retry);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(host).toHaveTextContent(opened);
+    expect(fake.writes).toHaveLength(1);
+  });
+
+  it("sort de la vérification de session suspendue sans demander de changement", async () => {
+    vi.useFakeTimers();
+    const fake = simulate({ reservations: true, waitlist: false });
+    fake.returnAccount(() => new Promise(() => {}));
+    await mount();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    await click(activate);
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Aucun changement n’a été demandé.");
+    expect(button(activate)).toBeEnabled();
+    expect(fake.writes).toHaveLength(0);
+  });
+
+  it.each([401, 403])("affiche le refus %s même si l’état public a changé", async status => {
+    const fake = simulate({ reservations: true, waitlist: false });
+    fake.returnWrite(() => {
+      fake.updateElsewhere({ reservations: false, waitlist: true });
+      return Response.json({ error: "Refus d’accès" }, { status });
+    }, false);
+    await mount();
+    await vi.waitFor(() => expect(button(activate)).toBeEnabled());
+    await click(activate);
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(
+      "Ce compte n’est pas autorisé à modifier la liste d’attente de cette fiche.",
+    ));
+    expect(fake.currentSettings()).toEqual({ reservations: false, waitlist: true });
+    expect(fake.writes).toHaveLength(1);
   });
 
   it("ne confirme pas un PUT refusé pour changement de session même si un autre onglet ouvre la liste", async () => {

@@ -294,6 +294,7 @@ const merchantPlaceQuery = (account: string) => ({
     return places;
   },
   staleTime: 0,
+  networkMode: "always" as const,
   retry: false as const,
 });
 
@@ -964,6 +965,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
     queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
+    networkMode: "always",
     retry: false,
   });
   if (place.isPending) return <p>Chargement de la fiche…</p>;
