@@ -83,7 +83,7 @@ describe("attributs dans Mon commerce", () => {
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
       payment_methods: ["Espèces", "Interac"], languages: [], accessibility: [],
       expected: { payment_methods: initial.payment_methods, languages: [], accessibility: [] },
-    });
+    }, expect.any(AbortSignal));
   });
 
   it.each(["Mode historique", null])("exige un reçu qui conserve la valeur héritée %s", async legacy => {
@@ -108,7 +108,7 @@ describe("attributs dans Mon commerce", () => {
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", {
       payment_methods: ["Espèces"], languages: ["Français"], accessibility: [],
       expected: { payment_methods: initial.payment_methods, languages: [], accessibility: [] },
-    });
+    }, expect.any(AbortSignal));
     expect(api).toHaveBeenCalledTimes(2);
   });
 
@@ -132,6 +132,34 @@ describe("attributs dans Mon commerce", () => {
     const pressed = [...host.querySelectorAll("button[aria-pressed='true']")].map(b => b.textContent);
     expect(pressed).toContain("Espèces");
     expect(api.mock.calls.map(([, m]) => m)).toEqual(["GET", "PUT", "GET"]);
+  });
+
+  it("borne le PUT et sa relecture, puis vérifie les attributs sans répéter l’écriture", async () => {
+    const edited = base({ languages: ["Français"] });
+    const stalled = () => new Promise<never>(() => {});
+    api.mockResolvedValueOnce(base())
+      .mockImplementationOnce(stalled)
+      .mockImplementationOnce(stalled)
+      .mockResolvedValueOnce(edited);
+    await mount();
+    await act(async () => { chip("Français"); });
+    vi.useFakeTimers();
+    try {
+      await save();
+      expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT"]);
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+      expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET"]);
+      expect(api.mock.calls[1][3]?.aborted).toBe(true);
+      await act(async () => vi.advanceTimersByTimeAsync(8_000));
+      expect(api.mock.calls[2][3]?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+    expect(retry).toBeEnabled();
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Attributs enregistrés."));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET", "GET"]);
   });
 
   it("relit après une réponse perdue et ne confirme que ce qui est réellement enregistré", async () => {

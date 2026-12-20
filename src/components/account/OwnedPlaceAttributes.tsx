@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 // Section « attributs » de la fiche du propriétaire : modes de paiement,
 // langues parlées, accessibilité. Mêmes mécanismes que les autres sections
@@ -186,7 +186,8 @@ export default function OwnedPlaceAttributes({ place, viewer, onSave }: {
     queryFn: async ({ signal }) => {
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const loaded = verifiedAttributes(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+        const value = await withOwnedRequestDeadline(signal, bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded));
+        const loaded = verifiedAttributes(value, place);
         if (!loaded) throw new Error("Attributs non confirmés.");
         return loaded;
       } catch (error) {
@@ -217,12 +218,12 @@ export default function OwnedPlaceAttributes({ place, viewer, onSave }: {
       try {
         // Only the offered options are editable. The exact baseline also
         // carries older values for the version check and receipt comparison.
-        reply = await ownedApi<unknown>(endpoint, "PUT", {
+        reply = await withOwnedRequestDeadline(undefined, signal => ownedApi<unknown>(endpoint, "PUT", {
           payment_methods: selectedOptions(next.payment_methods, PAYMENT_METHODS),
           languages: selectedOptions(next.languages, LANGUAGES),
           accessibility: selectedOptions(next.accessibility, ACCESSIBILITY),
           expected: { payment_methods: expected.payment_methods, languages: expected.languages, accessibility: expected.accessibility },
-        });
+        }, signal));
       } catch (error) {
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;

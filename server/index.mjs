@@ -1809,7 +1809,9 @@ async function route(req, res) {
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 32768);
+    // A guarded write includes the new story and the stored story. Each can
+    // contain 2,000 code points that take 12 JSON bytes when escaped.
+    const data = await body(req, 64 * 1024);
     const invalidHistory = () => { throw new ApiError(400, "Historique invalide"); };
     if (Object.keys(data).some((key) => !["founding_year", "business_history", "expected"].includes(key)) ||
         !Object.hasOwn(data, "founding_year") || !Object.hasOwn(data, "business_history") ||
