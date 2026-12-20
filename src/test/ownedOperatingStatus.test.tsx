@@ -90,6 +90,26 @@ describe("operating status in the verified independent merchant workspace", () =
     expect(panel()).toHaveTextContent(mode === "direct" ? "Statut d’activité enregistré." : "Le statut actuel correspond à votre choix.");
     expect(reads()).toEqual(mode === "direct" ? ["GET", "PUT"] : ["GET", "PUT", "GET"]);
   });
+  it("allows a new explicit choice after the exact status read remains unchanged", async () => {
+    let attempts = 0;
+    const reads = await mount(req => {
+      if (req.method === "GET") return Response.json(envelope());
+      expect(JSON.parse(String(req.body))).toEqual({ expected: current, status: "temporarily_closed", confirmed: true });
+      attempts += 1;
+      return attempts === 1 ? failed(503, "Service momentanément indisponible") : Response.json(envelope(next));
+    });
+    await choose("temporarily_closed");
+    await click("Confirmer le statut");
+    expect(reads()).toEqual(["GET", "PUT", "GET"]);
+    expect(panel()).toHaveTextContent("Le statut actuel est inchangé.");
+    expect(panel()?.querySelector("select")).toHaveValue("temporarily_closed");
+    expect(button("Confirmer le statut")).toBeUndefined();
+    await click("Vérifier le statut");
+    expect(reads()).toEqual(["GET", "PUT", "GET"]);
+    await click("Confirmer le statut");
+    expect(panel()).toHaveTextContent("Statut d’activité enregistré.");
+    expect(reads()).toEqual(["GET", "PUT", "GET", "PUT"]);
+  });
   it("does not load the editor without capability for this exact managed listing", async () => {
     const reads = await mount(() => Response.json(envelope()), { capable: false });
     await vi.waitFor(() => expect(host).toHaveTextContent(shop.name));

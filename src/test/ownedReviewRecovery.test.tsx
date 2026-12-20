@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,6 +85,70 @@ describe("private exact authored review", () => {
     expect(host.querySelector("form")).toBeNull();
     expect(button("Retirer mon avis")).toBeUndefined();
     expect(request.mock.calls.every(([,o]) => o.method === "GET")).toBe(true);
+  });
+
+  it("restores a private review after a stalled read without offering a blank edit", async () => {
+    let stalledSignal: AbortSignal | null | undefined;
+    const own = vi.fn(async (_options: RequestInit) => Response.json({ placeId: listing, review: privateReview }))
+      .mockImplementationOnce(options => {
+        stalledSignal = options.signal;
+        return new Promise<Response>(() => {});
+      });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === ownReviewFor(viewer) && options.method === "GET") return own(options);
+      if (url === reviewFor(viewer) && options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected private review route");
+    });
+    vi.stubGlobal("fetch", request);
+    vi.useFakeTimers();
+    try {
+      await mount(false, false, false, viewer, true);
+      expect(host).toHaveTextContent("Vérification de votre avis…");
+      expect(own).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(host).toHaveTextContent("Impossible de vérifier votre avis.");
+      expect(stalledSignal?.aborted).toBe(true);
+      expect(host.querySelector("form")).toBeNull();
+      const retry = button("Réessayer la lecture de mon avis");
+      expect(retry).toBeEnabled();
+      await act(async () => retry!.click());
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(host.querySelector('section[aria-label="Mon avis"]')).toHaveTextContent(privateReview.body);
+      expect(host.querySelector("form")).toBeNull();
+      expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+        [reviewFor(viewer), "GET"], [ownReviewFor(viewer), "GET"], [ownReviewFor(viewer), "GET"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows a private review read and explicit retry while the browser still reports offline", async () => {
+    let attempts = 0;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === reviewFor(viewer) && options.method === "GET") return Response.json([]);
+      if (url === ownReviewFor(viewer) && options.method === "GET") {
+        if (++attempts === 1) throw new TypeError("Connexion interrompue");
+        return Response.json({ placeId: listing, review: privateReview });
+      }
+      throw new Error("Unexpected private review route");
+    });
+    vi.stubGlobal("fetch", request);
+    act(() => onlineManager.setOnline(false));
+    try {
+      await mount(false, false, false, viewer, true);
+      await shown("Impossible de vérifier votre avis.");
+      expect(host.querySelector("form")).toBeNull();
+      await act(async () => button("Réessayer la lecture de mon avis")!.click());
+      await shown(privateReview.body);
+      expect(onlineManager.isOnline()).toBe(false);
+      expect(request.mock.calls.filter(([url]) => url === ownReviewFor(viewer)).map(([url, options]) => [url, options.method])).toEqual([
+        [ownReviewFor(viewer), "GET"], [ownReviewFor(viewer), "GET"],
+      ]);
+      expect(request.mock.calls.every(([,options]) => options.method === "GET")).toBe(true);
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
   });
 
   it.each(["wrong listing", "wrong account", "unavailable", "session"])(

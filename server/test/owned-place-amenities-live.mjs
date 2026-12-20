@@ -122,5 +122,43 @@ export async function verifyOwnedPlaceAmenities({ localApi, place, owner, observ
   // labels they cannot edit even without a legacy snapshot in the request.
   await seedLegacyAmenities(["Has TV", uneditable]);
   assert.deepEqual(await save(empty, empty), removedLegacy);
+
+  // A structured amenity can also outlive the editor's catalogue, even
+  // without its own entry in the legacy text array.
+  const inherited = {
+    boolean: { [uneditable]: true },
+    single: { wifi: "Code invité historique", ancien_service: "Ancienne option" },
+    multi: { parking: ["Street", "Cour intérieure", "Private Lot"], ancien_acces: ["Accès historique"] },
+  };
+  await seedAttributes({ ...privateAttributes, ...inherited });
+  await seedLegacyAmenities([]);
+  const before = await read();
+  assert.deepEqual(before.expected, { ...inherited, legacyAmenities: [] });
+  const updated = await save({
+    boolean: { "Has TV": true, "Nouvelle clé hors catalogue": true },
+    single: {},
+    multi: { parking: ["Street", "Private Lot", "Nouveau choix hors catalogue"] },
+  }, before.expected);
+  const retained = { ...inherited, boolean: { ...inherited.boolean, "Has TV": true } };
+  assert.deepEqual(await readAttributes(), { ...privateAttributes, ...retained });
+  assert.deepEqual(updated.attributes, retained);
+  assert.deepEqual(await read(), updated);
+
+  // Editable choices can still be removed or replaced explicitly.
+  const replaced = await save({ boolean: {}, single: { wifi: "Free" }, multi: { parking: ["Street"] } }, updated.expected);
+  const revised = {
+    boolean: inherited.boolean,
+    single: { ...inherited.single, wifi: "Free" },
+    multi: { ...inherited.multi, parking: ["Street", "Cour intérieure"] },
+  };
+  assert.deepEqual(replaced.attributes, revised);
+  assert.deepEqual(await readAttributes(), { ...privateAttributes, ...revised });
+  await save(empty, before.expected, 409);
+  assert.deepEqual(await read(), replaced);
+  const publicDetail = await request(`/v1/browser/directory/${place.id}`);
+  assert.deepEqual(publicDetail.attributes.multi, revised.multi);
+  assert.equal(publicDetail.attributes.internal, undefined);
+  assert.ok(!publicDetail.amenities.includes("parking::Cour intérieure"));
+  console.log("Owner amenities retain structured choices outside the current catalogue and never add unknown input choices.");
   console.log("Owner amenities section: guarded structured and legacy edits, exact receipts, provenance and public projection verified.");
 }

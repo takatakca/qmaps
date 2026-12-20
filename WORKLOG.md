@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-account-read-recovery | défauts reproduits, 242 tests ciblés et recettes Chromium et PostgreSQL réussis | rétablir les listes, la déconnexion, la lecture d’avis et le statut marchand, puis préserver les commodités héritées | confirmer la CI puis relever les versions Web et API en production
+
 2026-12-20 | Codex | codex/qmaps-public-listing-read-recovery | défauts reproduits, 239 tests ciblés et recettes Chromium et PostgreSQL réussis | rétablir les lectures de fiche, de publication et de déblocage, puis préserver les notes d’horaire héritées | confirmer la CI et vérifier les SHA Web et API en production
 
 2026-12-20 | Codex | codex/qmaps-waitlist-queue-recovery | défauts reproduits, 215 tests ciblés verts | rétablir les lectures de la file marchande et de l’annuaire, puis préserver les champs d’adresse hérités | confirmer la CI puis vérifier le Web et l’API en production
