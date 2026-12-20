@@ -30,6 +30,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
+      # A long-lived PR event can carry an older base SHA than the merge checkout.
+      # Freeze the current base branch before any public probes start.
+      - name: Pin the current PR base for the Web release comparison
+        if: github.event_name == 'pull_request'
+        id: web_base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}
+          path: .web-base
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+          fetch-depth: 1
+
       - name: Probe public API manifests and collections routes (GET only)
         id: api
         continue-on-error: true
@@ -158,7 +172,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
-          EXPECTED_WEB_SHA: ${{ github.event_name == 'workflow_dispatch' && (inputs.web_sha || github.sha) || github.event.pull_request.base.sha || 'e5a6de61b902f118fb7b9e4d872bde749661d7c5' }}
+          EXPECTED_WEB_SHA: ${{ github.event_name == 'workflow_dispatch' && (inputs.web_sha || github.sha) || steps.web_base.outputs.commit || github.event.pull_request.base.sha || 'e5a6de61b902f118fb7b9e4d872bde749661d7c5' }}
         run: node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA"
 
       - name: Enforce API and Web diagnostic outcomes
