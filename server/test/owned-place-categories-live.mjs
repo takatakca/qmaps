@@ -84,16 +84,23 @@ export async function verifyOwnedPlaceCategories({ localApi, place, owner, obser
     const inherited = await read();
     assert.deepEqual(inherited.category_ids, [b.id]);
     assert.equal(inherited.catalogue.some(category => category.id === b.id), false);
+    assert.deepEqual(inherited.inactive_assigned, [{ id: b.id, name: b.name }]);
+    await request(path, { token: observer.token, status: 404 });
+    await request(`${path}?account=${observer.user_id}`, { ...usingOwner, status: 409 });
+    await request(path, { status: 401 });
 
     const retained = [a.id, b.id].sort();
     assert.deepEqual((await save(retained, inherited.category_ids)).category_ids, retained);
-    assert.deepEqual((await read()).category_ids, retained);
+    const retainedCategories = await read();
+    assert.deepEqual(retainedCategories.category_ids, retained);
+    assert.deepEqual(retainedCategories.inactive_assigned, inherited.inactive_assigned);
     const published = await request(`/v1/browser/directory/${place.id}`);
     assert.deepEqual(published.business_categories.map(entry => entry.categories.id), [a.id]);
 
     await save([], inherited.category_ids, 409);
     assert.deepEqual((await read()).category_ids, retained);
     assert.deepEqual((await save([a.id], retained)).category_ids, [a.id]);
+    assert.deepEqual((await read()).inactive_assigned, []);
     await save(retained, [a.id], 400);
     assert.deepEqual((await read()).category_ids, [a.id]);
     assert.deepEqual((await save([], [a.id])).category_ids, []);

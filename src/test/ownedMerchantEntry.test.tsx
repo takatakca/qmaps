@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import {
@@ -210,6 +210,38 @@ describe("verified address in the merchant heading", () => {
 });
 
 describe("entry to the owned merchant catalogue", () => {
+  it.each([ownedListingManageUrl(placeId), ownedListingReviewManagementUrl(placeId)])(
+    "offers a private catalogue retry when the browser reports an offline network (%s)", async path => {
+      signedIn = true;
+      const normal = apiMock([], [ownedPlace]);
+      let attempts = 0;
+      const fetchOwned = vi.fn(async (url: string, options?: RequestInit) => {
+        if (url === ownedPlacesUrl && ++attempts === 1) throw new TypeError("Lecture interrompue");
+        return normal(url, options);
+      });
+      vi.stubGlobal("fetch", fetchOwned);
+      const wasOnline = onlineManager.isOnline();
+      try {
+        await act(async () => onlineManager.setOnline(false));
+        await open(path);
+        const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+        await vi.waitFor(() => expect(retry()).toBeEnabled());
+        expect(host).not.toHaveTextContent(ownedPlace.name);
+        expect(host.querySelector("[data-review]")).toBeNull();
+        expect(attempts).toBe(1);
+
+        await act(async () => retry()!.click());
+        await vi.waitFor(() => expect(host).toHaveTextContent(ownedPlace.name));
+        const catalogueReads = fetchOwned.mock.calls.filter(([url]) => url.startsWith("/api/v1/browser/me/places"));
+        expect(catalogueReads.length).toBeGreaterThanOrEqual(2);
+        expect(catalogueReads.every(([url, options]) => url === ownedPlacesUrl && options?.method === "GET")).toBe(true);
+        expect(fetchOwned.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+      } finally {
+        await act(async () => onlineManager.setOnline(wasOnline));
+      }
+    },
+  );
+
   it("keeps the merchant destination through login and opens the owned creation form", async () => {
     const fetchOwned = apiMock();
     vi.stubGlobal("fetch", fetchOwned);

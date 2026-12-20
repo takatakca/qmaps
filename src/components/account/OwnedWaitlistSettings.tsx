@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 const open = "La liste d’attente est ouverte.";
 const closed = "La liste d’attente est fermée.";
@@ -14,7 +14,7 @@ export default function OwnedWaitlistSettings({ place, viewer }: { place: string
   const settings = useQuery({
     queryKey: ["qmaps-owned-waitlist-settings", viewer, place],
     queryFn: async ({ signal }) => {
-      const data = await ownedApi<unknown>(path, "GET", undefined, signal);
+      const data = await ownedApiWithDeadline<unknown>(path, signal);
       if (!data || typeof data !== "object" || !("reservations" in data) || !("waitlist" in data) ||
           typeof data.reservations !== "boolean" || typeof data.waitlist !== "boolean") {
         throw new Error("Réglages non vérifiés");
@@ -22,6 +22,7 @@ export default function OwnedWaitlistSettings({ place, viewer }: { place: string
       return { reservations: data.reservations, waitlist: data.waitlist };
     },
     retry: false,
+    networkMode: "always",
   });
   const pending = useRef(false);
   const lifecycle = useRef<AbortController | null>(null);
@@ -43,7 +44,7 @@ export default function OwnedWaitlistSettings({ place, viewer }: { place: string
       const fresh = await settings.refetch();
       if (!fresh.isSuccess || signal.aborted) return;
       if (fresh.data.waitlist === waitlist) return;
-      if (await currentDirectoryAccount(signal) !== viewer) {
+      if (await withOwnedRequestDeadline(signal, currentDirectoryAccount) !== viewer) {
         if (!signal.aborted) setError(changedSession);
         return;
       }
@@ -51,7 +52,7 @@ export default function OwnedWaitlistSettings({ place, viewer }: { place: string
       // The endpoint accepts both fields. Selecting the one-field write keeps any concurrent reservation change.
       let refused = false;
       try {
-        await ownedApi<unknown>(`${path}?${new URLSearchParams({ account: viewer })}`, "PUT", {
+        await ownedApiWithDeadline(`${path}?${new URLSearchParams({ account: viewer })}`, signal, "PUT", {
           reservations: fresh.data.reservations, waitlist, waitlist_only: true,
         });
       } catch (cause) {
