@@ -266,6 +266,39 @@ describe("recommendations account verification on browser focus", () => {
     expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
   });
 
+  it("offers a retry when the focus identity read stalls and ignores its late response", async () => {
+    const fixture = focusFixture();
+    await mount();
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    const before = fixture.requests.length;
+    const finishIdentity = fixture.holdIdentity();
+
+    vi.useFakeTimers();
+    try {
+      await browserRefocus();
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_050); });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await until(() => expect(retryButton()).toBeEnabled());
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(host).not.toHaveTextContent(fixture.guestListing.name);
+    expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]);
+
+    fixture.setViewer("qa-two");
+    await act(async () => retryButton()!.click());
+    await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
+    await act(async () => finishIdentity(Response.json({ id: "qa-one" })));
+    expect(host).toHaveTextContent(fixture.nextListing.name);
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(fixture.requests.slice(before + 1, before + 2)).toEqual([{ path: "/me", account: null, method: "GET" }]);
+    expect(fixture.requests.slice(before + 2).map(item => item.path).sort()).toEqual([
+      "/directory", "/me/bookmarks", "/me/directory-preferences",
+    ]);
+    expect(fixture.requests.slice(before + 2).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+  });
+
   it("offers identity recovery even when preferences of the unconfirmed account are still pending", async () => {
     const fixture = focusFixture();
     const finishObsoletePreferences = fixture.holdPreferences();
