@@ -25,7 +25,7 @@ import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
 import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
-import { canonicalWeeklyHours, summarizeWeeklyHours } from "./hours.mjs";
+import { canonicalWeeklyHours, summarizeWeeklyHours, weeklyHoursBodyLimit } from "./hours.mjs";
 import {
   editableLegacyAmenities, parseAmenityRevision, parseAttributes, rawAmenityProjection,
   sanitizeAttributes, toLegacyAmenities,
@@ -1740,12 +1740,12 @@ async function route(req, res) {
       ), { readOnly: true });
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 16384);
+    const data = await body(req, weeklyHoursBodyLimit);
     const invalidHours = () => { throw new ApiError(400, "Heures invalides"); };
     if (Object.keys(data).some((key) => !["hours_json", "expected"].includes(key)) ||
         !Object.hasOwn(data, "hours_json") || !Object.hasOwn(data, "expected")) invalidHours();
     // The canonical week also validates every active block and the ≤2-blocks rule.
-    const week = canonicalWeeklyHours(data.hours_json);
+    const week = canonicalWeeklyHours(data.hours_json, data.expected);
     if (!week) invalidHours();
     const summary = summarizeWeeklyHours(week);
     try {
