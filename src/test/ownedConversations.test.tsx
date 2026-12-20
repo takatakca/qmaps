@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QmapsUser } from "@/lib/ownedApi";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
@@ -52,9 +52,11 @@ afterEach(() => {
 
 async function open(path: string, {
   identity = () => viewer,
+  list = () => Response.json([summary]),
   thread = () => Response.json(exactThread),
 }: {
   identity?: () => QmapsUser | null;
+  list?: () => Response;
   thread?: () => Response;
 } = {}) {
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
@@ -65,7 +67,7 @@ async function open(path: string, {
     }
     if (url.startsWith(api + "me/publication-terms?")) return Response.json({ version: "recette", accepted: true });
     if (url.startsWith(api + "places?") || url.startsWith(api + "me/places?")) return Response.json([]);
-    if (url === listPath()) return Response.json([summary]);
+    if (url === listPath()) return list();
     if (url === listPath(other.id)) return Response.json([]);
     if (url === threadPath()) return thread();
     return response(404, "Route de recette inconnue");
@@ -136,6 +138,34 @@ describe("consultation des conversations du compte QMAPS", () => {
     expect(host).not.toHaveTextContent(message.body);
     expect(requests.privateTraffic().filter(([url]) => url.startsWith(api + "me/conversations/"))).toEqual([[threadPath(), browserGet]]);
     onlyReads(requests.all());
+  });
+
+  it("affiche l’échec hors ligne et permet de relire la liste par une action explicite", async () => {
+    const previousOnlineState = onlineManager.isOnline();
+    const list = vi.fn(() => Response.json([summary])).mockImplementationOnce(() => {
+      throw new TypeError("Échec réseau simulé");
+    });
+    const requests = await open("/compte", { list });
+    const retry = () => [...host.querySelectorAll("button")]
+      .find(button => button.textContent?.trim() === "Relire les conversations");
+    try {
+      await vi.waitFor(() => expect(link(route)).toBeInTheDocument());
+      await act(async () => onlineManager.setOnline(false));
+      await follow(route);
+      await vi.waitFor(() => expect(retry()).toBeEnabled());
+      expect(host.querySelector('[role="alert"]')).toHaveTextContent("Impossible de vérifier cette lecture");
+      expect(host).not.toHaveTextContent(summary.last_message);
+      expect(requests.privateTraffic()).toEqual([[listPath(), browserGet]]);
+
+      await act(async () => onlineManager.setOnline(true));
+      expect(requests.privateTraffic()).toHaveLength(1);
+      await act(async () => retry()!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent(summary.last_message));
+      expect(requests.privateTraffic()).toEqual([[listPath(), browserGet], [listPath(), browserGet]]);
+      onlyReads(requests.all());
+    } finally {
+      await act(async () => onlineManager.setOnline(previousOnlineState));
+    }
   });
 
   it.each([

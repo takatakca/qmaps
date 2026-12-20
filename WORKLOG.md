@@ -1,4 +1,4 @@
-2026-12-20 | Codex | codex/qmaps-owned-conversation-reading | défaut reproduit, 77 tests ciblés et recette Chromium-PostgreSQL réussis sur deux comptes isolés | consulter les conversations QMAPS depuis Mon espace sans les marquer comme lues | confirmer la CI et contrôler le module Web servi
+2026-12-20 | Codex | PR #510 | défauts reproduits, 78 tests ciblés et recette Chromium-PostgreSQL réussis sur deux comptes isolés | consulter les conversations QMAPS depuis Mon espace sans les marquer comme lues et reprendre la lecture après une panne réseau | confirmer la CI et contrôler le module Web servi
 
 2026-12-20 | Codex | codex/qmaps-verified-read-recovery | trois défauts reproduits, 160 tests ciblés et recette PostgreSQL réussis | préserver le fil de messagerie, reprendre la disponibilité du menu après relecture et accepter le JSON échappé du profil d’un propriétaire approuvé | confirmer la CI et vérifier séparément Web et API en ligne
 

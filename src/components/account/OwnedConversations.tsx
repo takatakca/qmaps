@@ -84,7 +84,7 @@ export default function OwnedConversations({ viewer, available, threadId }: {
   const query = useQuery<ConversationRead>({
     enabled: available && !invalidThread,
     queryKey: ["qmaps-owned-conversations", viewer, threadId],
-    retry: false, gcTime: 0, refetchOnReconnect: false,
+    networkMode: "always", retry: false, gcTime: 0, refetchOnReconnect: false,
     refetchOnWindowFocus: current => !sessionRefused(current.state.error),
     queryFn: async ({ signal }) => {
       const resource = "me/conversations" + (threadId ? "/" + encodeURIComponent(threadId) : "");
