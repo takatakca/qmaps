@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { directoryPages, topPlaces } from "@/lib/ownedDirectory";
+import { directoryPages, directoryResults, topPlaces } from "@/lib/ownedDirectory";
 
 const expired = () => Response.json({ error: "Session expirée" }, { status: 401 });
 const list = (items: { id: string }[], next: string | null = null) => Response.json({ items, next });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("public directory with an expired browser session", () => {
   it.each(["Session invalide", "Session expirée"])("retries a public ranking as a guest once after %s", async message => {
@@ -16,8 +19,12 @@ describe("public directory with an expired browser session", () => {
 
     expect(await topPlaces(new URLSearchParams({ account: "" }), 10, signal)).toEqual([{ id: "public-place" }]);
     const url = "/api/v1/browser/directory?account=&limit=10&order=rating";
-    expect(fetchPage).toHaveBeenNthCalledWith(1, url, { credentials: "same-origin", cache: "no-store", signal });
-    expect(fetchPage).toHaveBeenNthCalledWith(2, url, { credentials: "omit", cache: "no-store", signal });
+    expect(fetchPage).toHaveBeenNthCalledWith(1, url, {
+      credentials: "same-origin", cache: "no-store", signal: expect.any(AbortSignal),
+    });
+    expect(fetchPage).toHaveBeenNthCalledWith(2, url, {
+      credentials: "omit", cache: "no-store", signal: expect.any(AbortSignal),
+    });
     expect(fetchPage).toHaveBeenCalledTimes(2);
   });
 
@@ -61,6 +68,51 @@ describe("public directory with an expired browser session", () => {
 
     await expect(topPlaces(new URLSearchParams(), 10, controller.signal)).rejects.toThrow();
     expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases a stalled category read without a caller signal or guest fallback", async () => {
+    vi.useFakeTimers();
+    const fetchPage = vi.fn((_url: string, _options: RequestInit) => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchPage);
+
+    const categories = directoryPages("/categories", new URLSearchParams());
+    void categories.catch(() => {});
+    await vi.advanceTimersByTimeAsync(8_100);
+
+    expect(fetchPage.mock.calls[0][1].signal?.aborted).toBe(true);
+    await expect(categories).rejects.toMatchObject({ status: 408 });
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("bounds a stalled continuation body and retries the same cursor with the browser session", async () => {
+    vi.useFakeTimers();
+    const stalledBody = { ok: true, json: () => new Promise(() => {}) };
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce(list([{ id: "first" }], "cursor"))
+      .mockResolvedValueOnce(stalledBody)
+      .mockResolvedValueOnce(list([{ id: "second" }]));
+    vi.stubGlobal("fetch", fetchPage);
+    const controller = new AbortController();
+    const filters = "q=restaurant";
+    const first = await directoryResults(filters, controller.signal);
+    expect(first.next).toEqual({ after: "cursor", credentials: "same-origin" });
+
+    const continuation = directoryResults(filters, controller.signal, first.next ?? undefined);
+    void continuation.catch(() => {});
+    await vi.advanceTimersByTimeAsync(8_100);
+
+    expect(fetchPage.mock.calls[1][1].signal.aborted).toBe(true);
+    await expect(continuation).rejects.toMatchObject({ status: 408 });
+    expect(controller.signal.aborted).toBe(false);
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+
+    await expect(directoryResults(filters, controller.signal, first.next ?? undefined))
+      .resolves.toEqual({ items: [{ id: "second" }], next: null });
+    expect(fetchPage.mock.calls.map(([url, options]) => [url, options.credentials])).toEqual([
+      ["/api/v1/browser/directory/results?q=restaurant&limit=24", "same-origin"],
+      ["/api/v1/browser/directory/results?q=restaurant&limit=24&after=cursor", "same-origin"],
+      ["/api/v1/browser/directory/results?q=restaurant&limit=24&after=cursor", "same-origin"],
+    ]);
   });
 
   it("does not loop when the guest retry also fails", async () => {

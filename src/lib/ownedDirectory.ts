@@ -1,6 +1,7 @@
 import type { BusinessCardSource } from "@/lib/business";
 import { isRejectedBrowserSession, type BrowserReadCredentials } from "@/lib/browserSession";
 import type { Coordinates } from "@/lib/geo";
+import { withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 type CategoryLink = { categories: { id: string; name: string; slug: string } };
 export type DirectoryPlace = BusinessCardSource & {
@@ -34,23 +35,25 @@ async function page<T>(
   credentials: BrowserReadCredentials,
   signal?: AbortSignal,
 ): Promise<Page<T>> {
-  const response = await fetch("/api/v1/browser/directory" + path + "?" + filters, {
-    credentials,
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) {
-    const message = "L’annuaire QMAPS est indisponible.";
-    if (credentials === "same-origin" && filters.getAll("account").every(account => account === "") &&
-        await isRejectedBrowserSession(response)) {
-      throw new DirectorySessionRejected(response.status, message);
+  return withOwnedRequestDeadline(signal, async requestSignal => {
+    const response = await fetch("/api/v1/browser/directory" + path + "?" + filters, {
+      credentials,
+      cache: "no-store",
+      signal: requestSignal,
+    });
+    if (!response.ok) {
+      const message = "L’annuaire QMAPS est indisponible.";
+      if (credentials === "same-origin" && filters.getAll("account").every(account => account === "") &&
+          await isRejectedBrowserSession(response)) {
+        throw new DirectorySessionRejected(response.status, message);
+      }
+      throw new DirectoryReadError(response.status, message);
     }
-    throw new DirectoryReadError(response.status, message);
-  }
-  const value: Page<T> = await response.json();
-  if (!Array.isArray(value.items) || !(value.next === null || typeof value.next === "string"))
-    throw new Error("Réponse de l’annuaire invalide.");
-  return value;
+    const value: Page<T> = await response.json();
+    if (!Array.isArray(value.items) || !(value.next === null || typeof value.next === "string"))
+      throw new Error("Réponse de l’annuaire invalide.");
+    return value;
+  });
 }
 
 export async function directoryPages<T>(path: "" | "/categories", params: URLSearchParams, signal?: AbortSignal): Promise<T[]> {
