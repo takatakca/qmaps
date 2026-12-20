@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 type OwnedHistory = { id: string; founding_year: number | null; business_history: string | null };
 type HistoryFields = Pick<OwnedHistory, "founding_year" | "business_history">;
@@ -35,13 +35,17 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
   const endpoint = `places/${encodeURIComponent(place)}/history?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-history", viewer, place] as const;
   async function read(signal: AbortSignal) {
-    const row = verified(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place);
+    const value = await withOwnedRequestDeadline(signal,
+      bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
+    );
+    const row = verified(value, place);
     if (!row) throw new Error("Historique non confirmé.");
     return row;
   }
   const result = useQuery({
     queryKey,
     queryFn: ({ signal }) => read(signal),
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
@@ -100,7 +104,7 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     operation.current = controller;
     setBusy(true); setNotice(null);
     try {
-      if (await currentDirectoryAccount(signal) !== viewer)
+      if (await withOwnedRequestDeadline(signal, currentDirectoryAccount) !== viewer)
         throw new QmapsRequestError(409, "Session modifiée. Rechargez la page avant de réessayer.");
       if (!signal.aborted) await task(signal);
     } catch (error) {
@@ -131,11 +135,11 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     if (!canSave || !draft) return;
     void run(async signal => {
       try {
-        const receipt = verified(await ownedApi<unknown>(endpoint, "PUT", {
+        const receipt = verified(await withOwnedRequestDeadline(signal, bounded => ownedApi<unknown>(endpoint, "PUT", {
           founding_year: intended.founding_year,
           business_history: intended.business_history,
           expected: baseline,
-        }, signal), place);
+        }, bounded)), place);
         if (receipt && same(receipt, intended)) {
           await confirm(receipt, intended, signal);
           return;

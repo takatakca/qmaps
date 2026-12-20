@@ -157,6 +157,36 @@ describe("admin account closure review", () => {
     expect(request).toHaveBeenCalledExactlyOnceWith(scoped(queue), expect.objectContaining({ method: "GET" }));
   });
 
+  it("releases the queue after a stalled start response and reads the same scope without repeating the POST", async () => {
+    const action = scoped(`${queue}/${pending.id}/start`);
+    let started = false;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === scoped(queue) && options.method === "GET") return Response.json([first, second,
+        { ...pending, status: started ? "processing" : "pending" }]);
+      if (url === action && options.method === "POST") {
+        started = true;
+        return new Promise<Response>(() => {});
+      }
+      throw new Error("Unexpected start fixture request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    vi.useFakeTimers();
+    try {
+      await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "Prendre en charge")!.click());
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(request.mock.calls.map(([url, options]) => [options.method, url])).toEqual([
+        ["GET", scoped(queue)], ["POST", action], ["GET", scoped(queue)],
+      ]);
+      expect(request.mock.calls[1][1].signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(host.querySelectorAll("details")).toHaveLength(3);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Délai de réponse dépassé.");
+    expect(host.querySelector('[role="status"]')).toBeNull();
+  });
+
   it("keeps the exact 204 start receipt and rereads the same admin queue", async () => {
     const action = scoped(`${queue}/${pending.id}/start`);
     let started = false;

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 // Section « catégories » de la fiche du propriétaire. Remplacement d'ensemble
 // avec les mêmes mécanismes qu'OwnedPlaceContact/Address : brouillon, version
@@ -146,7 +146,7 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
     void run(async () => {
       setSessionNotice(null);
       try {
-        const account = await currentDirectoryAccount(controller.signal);
+        const account = await withOwnedRequestDeadline(controller.signal, currentDirectoryAccount);
         if (controller.signal.aborted) return;
         if (account === null) { setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion."); return; }
         if (typeof account !== "string" || !account) throw new Error("Session non confirmée");
@@ -222,7 +222,10 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
     queryFn: async ({ signal }) => {
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const loaded = verifiedResult(await ownedApi<unknown>(endpoint, "GET", undefined, signal), place, true);
+        const value = await withOwnedRequestDeadline(signal,
+          bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
+        );
+        const loaded = verifiedResult(value, place, true);
         if (!loaded) throw new Error("Catégories non confirmées.");
         return loaded;
       } catch (error) {
@@ -232,6 +235,7 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
         throw error;
       }
     },
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
@@ -251,7 +255,9 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
     }} save={async (ids, expected) => {
       let reply: unknown;
       try {
-        reply = await ownedApi<unknown>(endpoint, "PUT", { category_ids: ids, expected });
+        reply = await withOwnedRequestDeadline(undefined,
+          signal => ownedApi<unknown>(endpoint, "PUT", { category_ids: ids, expected }, signal),
+        );
       } catch (error) {
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;

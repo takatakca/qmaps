@@ -62,6 +62,45 @@ function draftReply() {
 }
 
 describe("owner review pages in the native account", () => {
+  it("keeps a long reply editable and publishes exactly 2,000 Unicode code points", async () => {
+    const full = "🍁".repeat(2000);
+    const tooLong = full + "🍁";
+    const initial = scoped("owner-reviews");
+    const save = scoped(`reviews/${oldest.id}/reply`);
+    let stored: string | null = null;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === initial && options.method === "GET") return page([{ ...oldest, owner_reply: stored }]);
+      if (url === save && options.method === "PUT") {
+        stored = JSON.parse(String(options.body)).body;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("Unexpected owner-review request: " + url);
+    });
+    vi.stubGlobal("fetch", request);
+
+    await mount(true, true);
+    await shown(oldest.body);
+    const form = host.querySelector<HTMLFormElement>("form")!;
+    const textarea = form.querySelector("textarea")!;
+    const enter = (text: string) => act(async () => {
+      textarea.value = text;
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const submit = () => act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await enter(tooLong);
+    await submit();
+    await shown("La réponse doit contenir de 1 à 2 000 caractères.");
+    expect(textarea.value).toBe(tooLong);
+    expect(request.mock.calls.map(([, { method }]) => method)).toEqual(["GET"]);
+
+    await enter(full);
+    await submit();
+    await shown("Réponse publiée");
+    expect(textarea).not.toHaveAttribute("maxlength");
+    expect(stored).toBe(full);
+    expect(request.mock.calls.filter(([, { method }]) => method === "PUT")).toHaveLength(1);
+  });
+
   it.each([
     { owner: true, capability: false, editor: "Publier la réponse" },
     { owner: false, capability: true, editor: "Écrire un avis" },

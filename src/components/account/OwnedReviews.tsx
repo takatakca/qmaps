@@ -340,7 +340,12 @@ function ScopedReviews({
                   onSubmit={(e) => {
                     const draft = values(e).get("reply");
                     if (typeof draft !== "string") return;
-                    const reply = { id: review.id, body: draft.trim() };
+                    const body = draft.trim();
+                    if (!body || Array.from(body).length > 2000) {
+                      setMessage("La réponse doit contenir de 1 à 2 000 caractères.");
+                      return;
+                    }
+                    const reply = { id: review.id, body };
                     const replyPath = `${path}/${encodeURIComponent(review.id)}/reply?${account}`;
                     void save(
                       () => withOwnedRequestDeadline(undefined, signal => ownedApi(replyPath, "PUT", { body: reply.body }, signal)),
@@ -360,7 +365,6 @@ function ScopedReviews({
                         else drafts.current.set(review.id, { original: review.owner_reply, text });
                       }}
                       required
-                      maxLength={2000}
                       className="block w-full rounded border p-2"
                     />
                   </label>
@@ -392,11 +396,9 @@ function ScopedReviews({
           className="space-y-2"
           onSubmit={(e) => {
             const data = values(e);
+            const review = { rating: Number(data.get("rating")), body: data.get("review") };
             void save(
-              () => ownedApi(scopedPath, "PUT", {
-                rating: Number(data.get("rating")),
-                body: data.get("review"),
-              }),
+              () => withOwnedRequestDeadline(undefined, signal => ownedApi(scopedPath, "PUT", review, signal)),
               receipt => reviewReceipt(receipt, mine?.id), "Avis enregistré",
             );
           }}
@@ -438,9 +440,10 @@ function ScopedReviews({
               disabled={actionsDisabled}
               type="button"
               variant="outline"
-              onClick={() =>
-                void save(() => ownedApi(scopedPath, "DELETE"), noContentReceipt, "Avis retiré")
-              }
+              onClick={() => void save(
+                () => withOwnedRequestDeadline(undefined, signal => ownedApi(scopedPath, "DELETE", undefined, signal)),
+                noContentReceipt, "Avis retiré",
+              )}
             >
               Retirer mon avis
             </Button>

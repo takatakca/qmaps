@@ -56,6 +56,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   host.remove();
   client.clear();
   notifyManager.setNotifyFunction(callback => { callback(); });
@@ -63,6 +64,31 @@ afterEach(() => {
 });
 
 describe("histoire du commerce dans Mon commerce", () => {
+  it("relit une histoire enregistrée après un PUT et un GET de confirmation suspendus", async () => {
+    const story = "🌿".repeat(2000);
+    const previous = loaded(1985, "Récit précédent");
+    api.mockResolvedValueOnce(previous).mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce(loaded(1985, story));
+    await mount();
+    await act(async () => setValue("textarea", story));
+    vi.useFakeTimers();
+    await act(async () => clickSave());
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Vérification de l’enregistrement…");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Votre brouillon est conservé dans l’attente de la vérification.");
+    expect(host.querySelector("textarea")).toHaveValue(story);
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Vérifier l’enregistrement");
+    expect(retry).toBeEnabled();
+    await act(async () => retry!.click());
+    expect(host).toHaveTextContent("Historique enregistré.");
+    expect(api.mock.calls.map(([path, method]) => [path, method]))
+      .toEqual([[endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"]]);
+    expect(api.mock.calls.slice(1, 3).map(call => call[3]?.aborted)).toEqual([true, true]);
+    expect(api.mock.calls[1][2]).toEqual({ founding_year: 1985, business_history: story,
+      expected: { founding_year: 1985, business_history: previous.business_history } });
+  });
+
   it("enregistre année et histoire avec le reçu exact", async () => {
     api.mockResolvedValueOnce(loaded(null, null)).mockImplementationOnce(async (_path, method, body) => {
       if (method === "PUT") {

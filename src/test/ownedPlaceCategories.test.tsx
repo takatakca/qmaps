@@ -40,6 +40,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   host.remove();
   client.clear();
   notifyManager.setNotifyFunction(cb => { cb(); });
@@ -56,6 +57,31 @@ function save() {
 }
 
 describe("catégories dans Mon commerce", () => {
+  it("relit les catégories exactes après une réponse de sauvegarde suspendue", async () => {
+    const inherited = "c0000000-0000-4000-8000-00000000000c";
+    const initial = { ...loaded([A, inherited]), inactive_assigned: [{ id: inherited, name: "Catégorie héritée" }] };
+    api.mockResolvedValueOnce(initial).mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce({ ...initial, category_ids: [A, B, inherited] });
+    await mount();
+    await act(async () => clickCategory("Cafés"));
+    vi.useFakeTimers();
+    await save();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Vérification de l’enregistrement…");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host).toHaveTextContent("Vos choix sont conservés.");
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+    expect(retry).toBeEnabled();
+    await act(async () => retry!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(host).toHaveTextContent("Catégories enregistrées.");
+    expect(host).toHaveTextContent("Catégorie héritée");
+    expect(api.mock.calls.map(([path, method]) => [path, method]))
+      .toEqual([[endpoint, "GET"], [endpoint, "PUT"], [endpoint, "GET"], [endpoint, "GET"]]);
+    expect(api.mock.calls.slice(1, 3).map(call => call[3]?.aborted)).toEqual([true, true]);
+    expect(api.mock.calls[1][2]).toEqual({ category_ids: [A, B, inherited], expected: [A, inherited] });
+  });
+
   it("envoie l’ensemble sélectionné avec la version attendue", async () => {
     api.mockResolvedValueOnce(loaded([A])).mockResolvedValueOnce({ id: place, category_ids: [A, B] });
     const onSave = vi.fn();
@@ -66,7 +92,7 @@ describe("catégories dans Mon commerce", () => {
     await act(async () => clickCategory("Cafés"));
     await save();
     await vi.waitFor(() => expect(host).toHaveTextContent("Catégories enregistrées."));
-    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", { category_ids: [A, B].sort(), expected: [A] });
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", { category_ids: [A, B].sort(), expected: [A] }, expect.any(AbortSignal));
     expect(onSave).toHaveBeenCalledExactlyOnceWith([A, B]);
   });
 
@@ -83,7 +109,7 @@ describe("catégories dans Mon commerce", () => {
     await act(async () => clickCategory("Restaurants"));
     await save();
     await vi.waitFor(() => expect(host).toHaveTextContent("Catégories enregistrées."));
-    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", { category_ids: [], expected: [A] });
+    expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT", { category_ids: [], expected: [A] }, expect.any(AbortSignal));
   });
 
   it("conserve une catégorie inactive pendant un ajout, puis permet son retrait explicite", async () => {
@@ -97,7 +123,7 @@ describe("catégories dans Mon commerce", () => {
     await save();
     await vi.waitFor(() => expect(host).toHaveTextContent("Catégories enregistrées."));
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT",
-      { category_ids: [A, B, inherited], expected: [A, inherited] });
+      { category_ids: [A, B, inherited], expected: [A, inherited] }, expect.any(AbortSignal));
 
     expect(host).toHaveTextContent(name);
     function inactiveAction(action: string) {
@@ -111,7 +137,7 @@ describe("catégories dans Mon commerce", () => {
     await inactiveAction("Retirer");
     await save();
     expect(api).toHaveBeenNthCalledWith(3, endpoint, "PUT",
-      { category_ids: [A, B], expected: [A, B, inherited] });
+      { category_ids: [A, B], expected: [A, B, inherited] }, expect.any(AbortSignal));
     expect(host).not.toHaveTextContent("Catégorie inactive");
     expect(host).not.toHaveTextContent(name);
   });
@@ -125,7 +151,7 @@ describe("catégories dans Mon commerce", () => {
     await save();
     await vi.waitFor(() => expect(host).toHaveTextContent("Catégories enregistrées."));
     expect(api).toHaveBeenNthCalledWith(2, endpoint, "PUT",
-      { category_ids: [B, inherited], expected: [inherited] });
+      { category_ids: [B, inherited], expected: [inherited] }, expect.any(AbortSignal));
   });
 
   it("recharge après un conflit de version en conservant les choix", async () => {
