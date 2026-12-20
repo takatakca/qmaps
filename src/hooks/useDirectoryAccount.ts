@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ownedApi, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline, type QmapsUser } from "@/lib/ownedApi";
 
 export const directoryAccountKey = ["qmaps-bookmark-account"] as const;
 
@@ -12,6 +12,9 @@ export async function currentDirectoryAccount(signal?: AbortSignal) {
 }
 
 export const useDirectoryAccount = ({ revalidateOnFocus = false }: { revalidateOnFocus?: boolean } = {}) => useQuery({
-  queryKey: directoryAccountKey, queryFn: ({ signal }) => currentDirectoryAccount(signal), retry: false, staleTime: 15000,
+  queryKey: directoryAccountKey,
+  queryFn: ({ signal }) => withOwnedRequestDeadline(signal, currentDirectoryAccount),
+  retry: false,
+  staleTime: 15000,
   ...(revalidateOnFocus ? { refetchOnWindowFocus: "always" as const } : {}),
 });
