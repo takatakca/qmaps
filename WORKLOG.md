@@ -1,4 +1,4 @@
-2026-12-20 | Codex | codex/qmaps-merchant-listing-verification | active | reproduire les lectures de visibilité et de commodités suspendues en gestion marchande | vérifier la reprise dans une recette isolée
+2026-12-20 | Codex | codex/qmaps-merchant-listing-verification | défauts reproduits, 239 tests ciblés verts et recettes isolées | reprendre la visibilité publique, les commodités, les attributs et la disponibilité côté client, puis accepter les deux récits Unicode échappés | confirmer les contrôles puis relever les SHA Web et API en ligne
 
 2026-12-20 | Codex | codex/qmaps-account-read-recovery | défauts reproduits, 242 tests ciblés et recettes Chromium et PostgreSQL réussis | rétablir les listes, la déconnexion, la lecture d’avis et le statut marchand, puis préserver les commodités héritées | confirmer la CI puis relever les versions Web et API en production
 
