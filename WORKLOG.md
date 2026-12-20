@@ -1,4 +1,4 @@
-2026-12-20 | Codex | codex/qmaps-managed-listing-recovery | défauts reproduits, 166 tests ciblés et recettes Chromium et PostgreSQL réussis | reprendre l’accès au suivi et à la gestion, relire la liste d’attente après une réponse suspendue et permettre le retrait des catégories désactivées déjà assignées | confirmer la CI et vérifier séparément Web et API en production
+2026-12-20 | Codex | PR #512 | défauts reproduits, 265 tests ciblés et recettes Chromium et PostgreSQL réussis | reprendre l’accès au suivi et à la gestion, confirmer le réglage de liste d’attente et retirer une catégorie désactivée déjà assignée | confirmer la CI du vérificateur compatible et vérifier Web et API en production
 
 2026-12-20 | Codex | codex/qmaps-verify-publication-consent | défauts reproduits, 73 tests ciblés et recette Chromium-PostgreSQL réussis | confirmer le consentement marchand du même compte après une réponse perdue, avec relance de la lecture | confirmer la CI puis le module Web servi
 

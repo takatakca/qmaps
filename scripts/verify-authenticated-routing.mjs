@@ -62,6 +62,20 @@ const hasAmenityRevision = value => hasAmenityGroups(value) || (
   hasAmenityGroups(value, [...amenityGroups, "legacyAmenities"]) &&
   (value.legacyAmenities === null || (Array.isArray(value.legacyAmenities) && value.legacyAmenities.every(isNullableText)))
 );
+function isInactiveCategoryAssignmentList(row) {
+  if (!Object.hasOwn(row, "inactive_assigned")) return true; // Older API revisions omit this list.
+  if (!Array.isArray(row.inactive_assigned)) return false;
+  const assigned = new Set(row.category_ids);
+  const active = new Set(row.catalogue.map(category => category.id));
+  const seen = new Set();
+  return row.inactive_assigned.every(category => {
+    if (!exactFields(category, ["id", "name"]) || !isUuid(category.id) ||
+        typeof category.name !== "string" || !assigned.has(category.id) || active.has(category.id) || seen.has(category.id))
+      return false;
+    seen.add(category.id);
+    return true;
+  });
+}
 const ownerSections = [
   ["profile", ["name", "description"], (row, placeId) => isProfile(row, placeId)],
   ["contact", ["phone", "website"], row => isNullableText(row.phone) && isNullableText(row.website)],
@@ -71,7 +85,8 @@ const ownerSections = [
   ["categories", ["category_ids", "catalogue"], row =>
     Array.isArray(row.category_ids) && row.category_ids.every(isUuid) && Array.isArray(row.catalogue) &&
     row.catalogue.every(category => exactFields(category, ["id", "slug", "name", "icon"]) && isUuid(category.id) &&
-      typeof category.slug === "string" && typeof category.name === "string" && isNullableText(category.icon))],
+      typeof category.slug === "string" && typeof category.name === "string" && isNullableText(category.icon)) &&
+    isInactiveCategoryAssignmentList(row)],
   ["hours", ["hours_json", "hours"], row => isNullableRecord(row.hours_json) && isNullableText(row.hours)],
   ["special-hours", ["special_hours"], row => isNullableRecord(row.special_hours)],
   ["history", ["founding_year", "business_history"], row =>
@@ -325,7 +340,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         if (scope === "owner-editor") {
           for (const [section, fields, matches] of ownerSections) {
             const row = await get(merchant, `/places/${placeId}/${section}?` + query);
-            must(exactFields(row, ["id", ...fields]) && row.id === placeId && matches(row, placeId),
+            const expectedFields = section === "categories" && isRecord(row) && Object.hasOwn(row, "inactive_assigned")
+              ? [...fields, "inactive_assigned"] : fields;
+            must(exactFields(row, ["id", ...expectedFields]) && row.id === placeId && matches(row, placeId),
               `${origin} — lecture exacte non confirmée pour la section ${section}.`);
           }
         } else {
