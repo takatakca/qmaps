@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -165,7 +165,8 @@ function ScopedClosureQueue({ userId, onVerifySession }: ClosureQueueProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState<{ userId: string; id: string; operation: "start" | "finish" } | null>(null);
-  const processing = useRef(false);
+  const processing = useRef<AbortController | null>(null);
+  useEffect(() => () => processing.current?.abort(), []);
   const readFailureMessage = "Impossible de vérifier la file des demandes de fermeture.";
   const access = useModerationQueue({
     userId, name: "closures", onVerifySession, readFailureMessage,
@@ -184,29 +185,34 @@ function ScopedClosureQueue({ userId, onVerifySession }: ClosureQueueProps) {
     if (processing.current || locked || !list.isSuccess || !list.data.some(row => row.id === id &&
         row.status === (operation === "start" ? "pending" : "processing")) ||
         (operation === "finish" && confirmation !== id)) return;
-    processing.current = true;
+    const request = new AbortController();
+    const { signal } = request;
+    processing.current = request;
     setBusy(true);
     setError("");
     setReceipt(null);
     let refresh = true;
     try {
-      const response = await ownedApi<unknown>(
+      const response = await ownedApiWithDeadline<unknown>(
         `console/closures/${encodeURIComponent(id)}/${operation}${account}`,
+        signal,
         "POST",
         operation === "finish" ? { confirmation } : undefined,
       );
+      if (signal.aborted) return;
       // The closure API confirms a completed action with HTTP 204, distinct from the queue read.
       if (response !== undefined) throw new Error("Le serveur n’a pas confirmé la demande.");
       setReceipt({ userId, id, operation });
     } catch (e) {
+      if (signal.aborted) return;
       if (isModerationAccessRefusal(e)) {
         access.refuse(e);
         refresh = false;
       } else setError(e instanceof Error ? e.message : "Mise à jour impossible");
     } finally {
-      if (refresh) await list.refetch();
-      processing.current = false;
-      setBusy(false);
+      if (refresh && !signal.aborted) await list.refetch();
+      processing.current = null;
+      if (!signal.aborted) setBusy(false);
     }
   }
   return (
