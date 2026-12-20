@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bookmark } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { ownedApi, type QmapsPlace } from "@/lib/ownedApi";
+import { ownedApi, ownedApiWithDeadline, withOwnedRequestDeadline, type QmapsPlace } from "@/lib/ownedApi";
 import { currentDirectoryAccount, directoryAccountKey, useDirectoryAccount } from "@/hooks/useDirectoryAccount";
 
 export default function DirectoryBookmark({ id, className }: { id: string; className: string }) {
@@ -16,37 +16,20 @@ export default function DirectoryBookmark({ id, className }: { id: string; class
   const checkingAccount = account.isPending || account.fetchStatus !== "idle";
   const confirmedAccount = account.isSuccess && !checkingAccount;
   const key = ["qmaps-public-bookmarks", account.data] as const;
-  const saved = useQuery({
-    queryKey: key,
-    queryFn: async ({ signal }) => {
-      const places = await ownedApi<QmapsPlace[]>("me/bookmarks?" + new URLSearchParams({ account: account.data ?? "" }), "GET", undefined, signal);
-      if (!Array.isArray(places) || places.some(place => !place || typeof place.id !== "string")) {
-        throw new Error("Favoris non vérifiés");
-      }
-      return places;
-    },
-    enabled: confirmedAccount && !!account.data,
-    // The identity observer must finish before a focus refresh can read favourites.
-    refetchOnWindowFocus: false,
-    retry: false,
-    // Keep the shared list warm across cards, but not across a newer identity
-    // receipt. A manual post-identity verification can satisfy either path.
-    staleTime: query => query.state.dataUpdatedAt >= account.dataUpdatedAt ? 15000 : 0,
-  });
-  const checking = checkingAccount || (confirmedAccount && !!account.data && (saved.isPending || saved.fetchStatus !== "idle"));
-  const selected = confirmedAccount && !checking && saved.isSuccess && saved.data.some(place => place.id === id);
   const write = useMutation({
+    networkMode: "always",
+    retry: false,
     mutationFn: async ({ expectedAccount, remove }: { expectedAccount: string; remove: boolean }) => {
-      const current = await currentDirectoryAccount();
+      const current = await withOwnedRequestDeadline(undefined, currentDirectoryAccount);
       if (current !== expectedAccount || !current) {
         cache.setQueryData(directoryAccountKey, current);
         if (!current) navigate("/compte?fiche=" + id);
         return;
       }
-      const receipt = await ownedApi<unknown>(
+      const receipt = await withOwnedRequestDeadline(undefined, signal => ownedApi<unknown>(
         "places/" + encodeURIComponent(id) + "/bookmark?" + new URLSearchParams({ account: expectedAccount }),
-        remove ? "DELETE" : "PUT",
-      );
+        remove ? "DELETE" : "PUT", undefined, signal,
+      ));
       // Only an HTTP 204 is decoded as undefined by ownedApi.
       if (receipt !== undefined) throw new Error("Favori non confirmé");
       await Promise.all([
@@ -64,6 +47,29 @@ export default function DirectoryBookmark({ id, className }: { id: string; class
     onSettled: () => { lock.current = false; },
   });
   const needsVerification = write.isError && write.variables?.expectedAccount === account.data;
+  // A manual receipt check owns the list read until the same account is verified.
+  const readAutomatically = confirmedAccount && !!account.data && !needsVerification && !verifying;
+  const saved = useQuery({
+    queryKey: key,
+    queryFn: async ({ signal }) => {
+      const places = await ownedApiWithDeadline<QmapsPlace[]>(
+        "me/bookmarks?" + new URLSearchParams({ account: account.data ?? "" }), signal,
+      );
+      if (!Array.isArray(places) || places.some(place => !place || typeof place.id !== "string")) {
+        throw new Error("Favoris non vérifiés");
+      }
+      return places;
+    },
+    enabled: readAutomatically,
+    networkMode: "always",
+    // The identity observer must finish before a focus refresh can read favourites.
+    refetchOnWindowFocus: false,
+    retry: false,
+    // Keep the shared list warm across cards, but not across a newer identity receipt.
+    staleTime: query => query.state.dataUpdatedAt >= account.dataUpdatedAt ? 15000 : 0,
+  });
+  const checking = checkingAccount || (readAutomatically && (saved.isPending || saved.fetchStatus !== "idle"));
+  const selected = confirmedAccount && !checking && saved.isSuccess && saved.data.some(place => place.id === id);
   const failed = account.isError || (confirmedAccount && saved.isError);
   async function verifyModification(expectedAccount: string) {
     if (lock.current) return;
