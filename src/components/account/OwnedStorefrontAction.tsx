@@ -132,11 +132,11 @@ export default function OwnedStorefrontAction({ viewer, place, disabled }: { vie
       const actual = await read(signal);
       if (signal.aborted) return;
       if (exactResult(actual, attempt)) { finish(actual, true); return; }
+      setWaiting(null);
       if (attempt.conflict || !sameRevision(actual, attempt.expected)) {
         setBaseline(actual);
-        setWaiting(null);
         setChanged(true);
-      } else setNotice({ ok: false, message: uncertain });
+      } else setNotice({ ok: false, message: "La relecture retrouve la version précédente. Vérifiez votre brouillon avant de confirmer à nouveau." });
     } catch (error) {
       if (signal.aborted) return;
       if (isRefused(error)) reportRead(error);

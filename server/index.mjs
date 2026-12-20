@@ -2316,7 +2316,7 @@ async function route(req, res) {
       obj.party_size > 30
     )
       throw new ApiError(400, "Nombre de personnes invalide");
-    const name = field(obj, "name", 80);
+    const name = field(obj, "name", 80, codePointLength);
     try {
       const result = await scoped(id, db => db.query(
         "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",

@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-management-confirmed-state | 224 tests ciblés et recette HTTP PostgreSQL réussis | préserver les décisions confirmées et les noms Unicode dans la liste d’attente, permettre de reprendre le brouillon du bouton d’action | confirmer Chromium et la CI avant fusion puis vérifier le Web servi
+
 2026-12-20 | Codex | codex/qmaps-merchant-validation | deux défauts reproduits, 161 tests et recette API PostgreSQL verts | aligner la longueur Unicode des modifications d’actualité et la longueur encodée des sites web du commerçant | confirmer la CI avant fusion et vérifier les SHA en production
 
 2026-12-20 | Codex | codex/qmaps-claim-management-recovery | huit régressions reproduites et 401 tests ciblés verts | relire les reçus de retrait et d’édition d’actualité après une réponse suspendue et recalculer l’année de fondation autorisée | confirmer les recettes isolées et la CI avant fusion
