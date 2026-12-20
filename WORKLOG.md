@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-live-diagnostic-exact-web → PR #500 | active | Actualiser la base et vérifier les critères de convergence | Valider les réponses avant comparaison.
+
 2026-12-20 | Codex | codex/qmaps-claim-decision-history-deadline | deux blocages reproduits et 209 tests ciblés verts | relancer la lecture des décisions et de leur reçu exact après une réponse suspendue | confirmer la recette Chromium et la CI avant fusion
 
 2026-12-20 | ChatGPT | codex/qmaps-live-diagnostic-exact-web → PR #500 | contrôle relancé après #524 | Vérifier la version Web contre la base actuelle et les routes Collections sans modifier les critères | Conserver le brouillon tant que les preuves Web et API divergent.
