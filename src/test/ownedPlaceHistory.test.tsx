@@ -138,9 +138,13 @@ describe("histoire du commerce dans Mon commerce", () => {
     expect((host.querySelector('input[type="number"]') as HTMLInputElement).value).toBe("1985");
   });
 
-  it.each([1980, legacyYear])("corrige l’année enregistrée (%i) en conservant le récit historique exact", async previousYear => {
-    api.mockResolvedValueOnce(loaded(previousYear, legacyStory))
-      .mockResolvedValueOnce(loaded(1985, legacyStory));
+  it.each([
+    { previousYear: 1980, previousStory: legacyStory, description: "récit de provenance Classic" },
+    { previousYear: legacyYear, previousStory: legacyStory, description: "ancienne année future" },
+    { previousYear: 1980, previousStory: "🍁".repeat(2000), description: "ancien récit de 2 000 points de code" },
+  ])("corrige l’année en conservant le récit historique exact ($description)", async ({ previousYear, previousStory }) => {
+    api.mockResolvedValueOnce(loaded(previousYear, previousStory))
+      .mockResolvedValueOnce(loaded(1985, previousStory));
     await mount();
     expect(host.querySelector('input[type="number"]')).toHaveValue(previousYear);
     expect(saveButton()).toBeDisabled();
@@ -151,8 +155,8 @@ describe("histoire du commerce dans Mon commerce", () => {
 
     expect(api).toHaveBeenLastCalledWith(endpoint, "PUT", {
       founding_year: 1985,
-      business_history: legacyStory,
-      expected: { founding_year: previousYear, business_history: legacyStory },
+      business_history: previousStory,
+      expected: { founding_year: previousYear, business_history: previousStory },
     }, expect.any(AbortSignal));
     expect(host.textContent).toContain("Historique enregistré.");
   });
@@ -180,6 +184,28 @@ describe("histoire du commerce dans Mon commerce", () => {
     expect(saveButton()).toBeDisabled();
     expect(host.textContent).toContain("comprise entre 1000");
     expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it("permet la saisie et l’envoi de 2 000 points de code avec des caractères supplémentaires", async () => {
+    const story = "é".repeat(1500) + "🍁".repeat(500);
+    api.mockResolvedValueOnce(loaded(1985, null)).mockResolvedValueOnce(loaded(1985, story));
+    await mount();
+    const input = host.querySelector("textarea")!;
+    expect(input).not.toHaveAttribute("maxlength");
+    const oversized = "🍁".repeat(2001);
+    await act(async () => setValue("textarea", oversized));
+    expect(input).toHaveValue(oversized);
+    expect(saveButton()).toBeDisabled();
+    expect(host.textContent).toContain("2001 / 2000 caractères");
+    await act(async () => setValue("textarea", story));
+    expect(saveButton()).toBeEnabled();
+    await act(async () => clickSave());
+    expect(api).toHaveBeenLastCalledWith(endpoint, "PUT", {
+      founding_year: 1985,
+      business_history: story,
+      expected: { founding_year: 1985, business_history: null },
+    }, expect.any(AbortSignal));
+    expect(host.textContent).toContain("Historique enregistré.");
   });
 
   it.each([
