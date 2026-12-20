@@ -95,3 +95,42 @@ export async function verifyOwnReviewRead({
   assert.equal((await readOwn()).review.status, "visible");
   console.log("QMAPS own review: native and browser isolation, exact listing/account, private moderation state, public feed unchanged.");
 }
+
+export async function verifyOwnReviewUnicode({ localApi, place, reviewer, reviewId }) {
+  const origin = new URL(localApi);
+  assert.ok(origin.protocol === "http:" && ["127.0.0.1", "localhost"].includes(origin.hostname));
+  const reviews = `/places/${place.id}/reviews`;
+  const account = new URLSearchParams({ account: reviewer.user_id });
+  async function request(path, { browser = true, body, status = 200 } = {}) {
+    const method = body === undefined ? "GET" : "PUT";
+    const response = await fetch(new URL(`/v1${browser ? "/browser" : ""}${path}?${account}`, origin), {
+      method, body, redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: {
+        ...(browser ? { Cookie: `__Host-qmaps_session=${reviewer.token}` } : { Authorization: `Bearer ${reviewer.token}` }),
+        ...(body !== undefined && { "Content-Type": "application/json", ...(browser && { Origin: "https://qmaps.ca" }) }),
+      },
+    });
+    const value = await response.json();
+    assert.equal(response.status, status, `${method} ${path}${value?.error ? ` (${value.error})` : ""}`);
+    return value;
+  }
+
+  const rawText = "🍁".repeat(4000);
+  const escapedText = "🧪".repeat(4000);
+  const payload = body => JSON.stringify({ rating: 5, body });
+  const escaped = payload(escapedText).replace(/[\uD800-\uDFFF]/g, unit => `\\u${unit.charCodeAt(0).toString(16)}`);
+  const read = () => request(`${reviews}/mine`);
+  assert.deepEqual(await request(reviews, { body: payload(rawText) }), { id: reviewId });
+  assert.equal((await read()).review.body, rawText);
+  assert.deepEqual(await request(reviews, { body: escaped, browser: false }), { id: reviewId });
+  const updated = await read();
+  assert.deepEqual({ placeId: updated.placeId, id: updated.review.id, author: updated.review.user_id,
+    rating: updated.review.rating, body: updated.review.body },
+    { placeId: place.id, id: reviewId, author: reviewer.user_id, rating: 5, body: escapedText });
+  for (const invalid of [payload(escapedText + "x"), payload(""), payload("mal\0formé"), payload("surrogate \uD800"),
+    Buffer.concat([Buffer.from('{"rating":5,"body":"'), Buffer.from([0x80]), Buffer.from('"}')])]) {
+    await request(reviews, { body: invalid, status: 400 });
+  }
+  assert.deepEqual(await read(), updated);
+  console.log(`QMAPS client review: 4000 Unicode code points preserved in UTF-8 and ${Buffer.byteLength(escaped)} escaped JSON bytes; exact receipt unchanged by invalid text.`);
+}

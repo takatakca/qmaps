@@ -1,3 +1,5 @@
+2026-12-20 | Codex | codex/qmaps-independent-claim-and-client-reviews | défauts reproduits, 363 tests ciblés et recettes Chromium/PostgreSQL réussis | ouvrir la fiche de revendication autonome et respecter la limite Unicode des avis client | confirmer la CI puis relever les versions Web et API servies
+
 2026-12-20 | Codex | codex/qmaps-independent-browser-start | blocage reproduit, 99 tests et recettes Chromium/PostgreSQL vertes | démarrer le compte, la console, la fermeture et les avis marchands sans configuration Classic | confirmer les deux builds en CI et vérifier le Web servi
 2026-12-20 | Codex | codex/qmaps-cover-confirmation-and-posts | trois défauts reproduits, 178 tests Web ciblés et recette PostgreSQL réussis | relire la couverture après une réponse suspendue et accepter l’édition des actualités Unicode avec leur version attendue | confirmer Chromium et la CI puis relever les versions Web et API servies
 

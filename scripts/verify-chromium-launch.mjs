@@ -57,7 +57,7 @@ const site = createServer(async (req, res) => {
     }
     if (path === storefront) {
       if (req.method === "GET") listingReads++;
-      return json(res, 200, place);
+      return json(res, 200, independent ? { ...place, claimable: true } : place);
     }
     if (path === storefront + "/photos") return json(res, 200, { photos: [], next: null });
     if (path === storefront + "/posts" || path === storefront + "/reviews") return json(res, 200, []);
@@ -113,8 +113,31 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     await checkRoute("/merchant/reviews", "/merchant/reviews", "Avis de mon commerce");
     await checkRoute("/merchant?tab=reviews", "/merchant/reviews", "Avis de mon commerce");
     await checkRoute("/profile", "/profile", "Page indisponible", false);
+    const readsBefore = listingReads;
+    await checkRoute(`/business/${place.id}`, `/business/${place.id}`, "Page indisponible", false);
+    assert.equal(listingReads, readsBefore, "Unmarked listing must not trigger the QMAPS directory read");
+    await cdp.call("Page.navigate", { url: origin + listing });
+    await waitFor("public QMAPS listing in independent app", async () => {
+      const heading = await evaluate("document.querySelector('h1')?.textContent");
+      if (heading === "Page indisponible") throw new Error("The independent app routed the public QMAPS listing to Classic.");
+      return heading === place.name && listingReads === readsBefore + 1;
+    });
+    const claimPath = "/compte?" + new URLSearchParams({ fiche: place.id, mode: "revendication" });
+    assert.equal(await evaluate(`(() => {
+      const links = [...document.querySelectorAll('a')];
+      const claim = links.find(link => link.textContent.trim() === 'Demander la gestion de cette fiche');
+      const back = links.find(link => link.textContent.trim() === 'Voir l’annuaire dans Mon espace QMAPS');
+      if (claim?.getAttribute('href') !== ${JSON.stringify(claimPath)} || back?.getAttribute('href') !== '/compte') return false;
+      claim.click();
+      return true;
+    })()`), true, "The claim must keep the exact listing and the return must target the standalone directory");
+    await waitFor("QMAPS claim login retains the exact listing", () => evaluate(`
+      location.pathname + location.search === ${JSON.stringify(claimPath)} &&
+      Boolean(document.querySelector('#q-handle')) &&
+      document.body.innerText.includes('pour demander la gestion de cette fiche') &&
+      !performance.getEntriesByType('resource').some(asset => /\\/vendor-supabase-/.test(asset.name))`));
     assert.equal(cdp.writes(), 0, "A guest browser must not attempt a write");
-    console.log("Chromium independent startup passed: QMAPS account, closure, console and merchant reviews use the browser API without Classic configuration.");
+    console.log("Chromium independent startup passed: account, closure, console, merchant reviews and public listing open without Classic; claim login retains the exact listing.");
     return;
   }
   const browserValue = value => JSON.stringify(value);
