@@ -1,9 +1,8 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, History } from "lucide-react";
 import { Link } from "react-router-dom";
 import OwnedLogin from "@/components/account/OwnedLogin";
-import BottomNav from "@/components/BottomNav";
 import Seo from "@/components/Seo";
 import { Button } from "@/components/ui/button";
 import { directoryAccountKey } from "@/hooks/useDirectoryAccount";
@@ -11,7 +10,7 @@ import { ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
 import { recentDirectory, recentPlaceLimit } from "@/lib/recentDirectory";
 import { withOwnedRequestDeadline } from "@/lib/ownedApi";
 
-export default function RecentDirectory() {
+export default function RecentDirectory({ standalone = false, footer }: { standalone?: boolean; footer?: ReactNode }) {
   const cache = useQueryClient();
   const [holdingRecovery, setHoldingRecovery] = useState(false);
   const history = useQuery({
@@ -31,8 +30,8 @@ export default function RecentDirectory() {
       <Seo title="Récemment consultés | QMAPS" description="Votre historique privé sur QMAPS."
         canonicalPath="/historique" noindex />
       <header className="border-b border-border bg-card px-4 py-3">
-        <Link to="/more" className="inline-flex min-h-10 items-center gap-2 text-sm underline">
-          <ArrowLeft aria-hidden size={16} /> Retour au menu
+        <Link to={standalone ? "/search" : "/more"} className="inline-flex min-h-10 items-center gap-2 text-sm underline">
+          <ArrowLeft aria-hidden size={16} /> {standalone ? "Retour à l’annuaire" : "Retour au menu"}
         </Link>
         <h1 className="font-heading text-xl font-bold">Récemment consultés</h1>
       </header>
@@ -80,7 +79,7 @@ export default function RecentDirectory() {
             </>
           )}
       </section>
-      <BottomNav />
+      {footer}
     </main>
   );
 }

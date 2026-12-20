@@ -67,7 +67,7 @@ const site = createServer(async (req, res) => {
     }
     if (path.startsWith("/api/")) return json(res, 404, { error: "Introuvable" });
     const spa = ["/", "/search", "/map", `/business/${place.id}`, "/qr-code", "/profile", "/merchant", "/merchant/reviews",
-      "/compte", "/compte/fermeture", "/console"].includes(path);
+      "/compte", "/compte/fermeture", "/console", "/historique"].includes(path);
     const candidate = spa ? join(dist, "index.html") : resolve(dist, "." + decodeURIComponent(path));
     if (!candidate.startsWith(dist + sep)) return json(res, 404, { error: "Introuvable" });
     const file = await realpath(candidate);
@@ -137,6 +137,22 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
     await waitFor("independent home opens public directory before login", () => evaluate(`
       location.pathname === '/search' && !!${input(textField)} && !document.querySelector('#q-handle') &&
       !window.qmapsStartupError && !performance.getEntriesByType('resource').some(asset => /\\/vendor-supabase-/.test(asset.name))`));
+    const historyLink = "document.querySelector('nav[aria-label=\"QMAPS\"] a[href=\"/historique\"]')";
+    assert.equal(await evaluate(`${historyLink}?.textContent`), "Récemment consultés");
+    const historyAccountReads = independentAccountReads;
+    await evaluate(`${historyLink}.click()`);
+    await waitFor("independent recent directory gates private history", async () => {
+      const ready = await evaluate(`location.pathname === '/historique' &&
+        document.querySelector('h1')?.textContent === 'Récemment consultés' && Boolean(document.querySelector('#q-handle')) &&
+        document.querySelector('meta[name="robots"]')?.content === 'noindex,follow' &&
+        !window.qmapsStartupError && !performance.getEntriesByType('resource').some(asset => /\\/vendor-supabase-/.test(asset.name))`);
+      return ready && independentAccountReads > historyAccountReads;
+    });
+    const historyBack = "document.querySelector('header a[href=\"/search\"]')";
+    assert.equal(await evaluate(`${historyBack}?.textContent.trim()`), "Retour à l’annuaire");
+    await evaluate(`${historyBack}.click()`);
+    await waitFor("independent history returns to public search", () => evaluate(`
+      location.pathname === '/search' && Boolean(${input(textField)})`));
     await type(textField, "café");
     await type(cityField, "Montreal");
     assert.equal(await click("Rechercher"), true);
@@ -183,7 +199,7 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
       document.body.innerText.includes('pour demander la gestion de cette fiche') &&
       !performance.getEntriesByType('resource').some(asset => /\\/vendor-supabase-/.test(asset.name))`));
     assert.equal(cdp.writes(), 0, "A guest browser must not attempt a write");
-    console.log("Chromium independent startup passed: guest directory and map, exact public listing and search return, and claim login retain their routes without Classic.");
+    console.log("Chromium independent startup passed: guest directory and map, private history, exact public listing and search return, and claim login retain their routes without Classic.");
     return;
   }
   const query = new URLSearchParams({ q: "x".repeat(151), city: "x".repeat(121), sort: "reviews", price: "2", vue: "carte" });
@@ -301,6 +317,12 @@ await withLoopbackChromium(site, async ({ origin, cdp, evaluate }) => {
   await waitFor("private profile stays gated for a guest", () => evaluate(`
     location.pathname === '/profile' && location.search === '' && location.hash === '' &&
     document.querySelector('h1')?.textContent.trim() === 'Connectez-vous'`));
+
+  await cdp.call("Page.navigate", { url: origin + "/historique" });
+  await waitFor("Classic recent directory retains its menu and footer", () => evaluate(`
+    location.pathname === '/historique' && document.querySelector('h1')?.textContent === 'Récemment consultés' &&
+    document.querySelector('header a[href="/more"]')?.textContent.trim() === 'Retour au menu' &&
+    Boolean(document.querySelector('nav button[aria-label="Plus"]'))`));
 
   // Use the real Chromium pointer, not HTMLElement.click(), so a paint layer
   // covering the dropdown cannot give a false positive.
