@@ -18,18 +18,12 @@ import { businessWebsite } from "@/lib/businessWebsite";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
-import { ownedAccountUrl, ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
+import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
 import { publicListingDirections } from "@/lib/publicListingDirections";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
 
-function DirectoryReturnLink({ state, city, className, standalone }: {
-  state: unknown;
-  city?: string;
-  className: string;
-  standalone: boolean;
-}) {
-  if (standalone) return <Link className={className} to={ownedAccountUrl}>Voir l’annuaire dans Mon espace QMAPS</Link>;
+function DirectoryReturnLink({ state, city, className }: { state: unknown; city?: string; className: string }) {
   const to = ownedListingReturnToSearch(state, city);
   const [, section, , category] = to.pathname.split("/");
   const label = to.pathname === ownedRecentDirectoryUrl ? "Retour à l’historique"
@@ -71,11 +65,10 @@ function publicBusinessHistory(year: unknown, story: unknown) {
   return foundingYear === null && text === null ? null : { foundingYear, text };
 }
 
-export default function PublicOwnedListing({ id: requestedId, legacyUnavailable = false, retryLegacy, standalone = false, footer }: {
+export default function PublicOwnedListing({ id: requestedId, legacyUnavailable = false, retryLegacy, footer }: {
   id: string;
   legacyUnavailable?: boolean;
   retryLegacy?: () => Promise<void>;
-  standalone?: boolean;
   footer?: ReactNode;
 }) {
   // The API accepts either spelling of a UUID and PostgreSQL returns lowercase.
@@ -121,7 +114,7 @@ export default function PublicOwnedListing({ id: requestedId, legacyUnavailable 
         setAttempt(value => value + 1);
         if (legacyUnavailable) void retryLegacy?.();
       }}>Réessayer</Button>}
-      <DirectoryReturnLink className="block underline" state={state} standalone={standalone} />
+      <DirectoryReturnLink className="block underline" state={state} />
       {footer}
     </main>;
   }
@@ -142,7 +135,7 @@ export default function PublicOwnedListing({ id: requestedId, legacyUnavailable 
   const history = isMatchingRealPlace ? publicBusinessHistory(place.founding_year, place.business_history) : null;
   return <main className="mx-auto max-w-2xl space-y-6 px-5 py-6 pb-24">
     <Seo title={name + " · " + place.city + " | QMAPS"} description={place.description || name + " à " + place.city} canonicalPath={ownedListingUrl(id)} noindex={Boolean(exampleTitle)} />
-    <DirectoryReturnLink className="text-sm underline" state={state} city={place.city} standalone={standalone} />
+    <DirectoryReturnLink className="text-sm underline" state={state} city={place.city} />
     <header className="space-y-2">
       <h1 className="font-heading text-3xl font-bold">{name}</h1>
       {exampleTitle && <p className="text-sm text-muted-foreground">Fiche d’exemple</p>}

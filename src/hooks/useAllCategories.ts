@@ -1,4 +1,3 @@
-import { supabase } from "@/integrations/supabase/client";
 import { useEffect, useState } from "react";
 import { tradeCategorySlug } from "../../server/directory-trades.mjs";
 import { directoryPages } from "@/lib/ownedDirectory";
@@ -17,25 +16,11 @@ export interface CategoryWithParent extends CategoryLite {
 }
 
 type CategorySource = "directory" | "transition";
+type ReadCategories = () => Promise<CategoryLite[]>;
 const cache = new Map<CategorySource, CategoryLite[]>();
 const inflight = new Map<CategorySource, Promise<CategoryLite[]>>();
 
-async function readCategories(source: CategorySource): Promise<CategoryLite[]> {
-  if (source === "transition") {
-    const rows: CategoryLite[] = [];
-    const pageSize = 500;
-    for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await supabase.from("categories")
-        .select("id, name, slug, icon, parent_id, category_type")
-        .eq("is_active", true)
-        .order("sort_order").order("name").order("id")
-        .range(offset, offset + pageSize - 1);
-      if (error) throw error;
-      rows.push(...(data ?? []));
-      if (!data || data.length < pageSize) break;
-    }
-    return rows;
-  }
+async function readDirectoryCategories(): Promise<CategoryLite[]> {
   const rows = await directoryPages<CategoryLite & { sort_order: number | null }>("/categories", new URLSearchParams());
   return rows.sort((a, b) =>
     (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity) ||
@@ -43,12 +28,12 @@ async function readCategories(source: CategorySource): Promise<CategoryLite[]> {
   );
 }
 
-function fetchAll(source: CategorySource): Promise<CategoryLite[]> {
+function fetchAll(source: CategorySource, readCategories: ReadCategories): Promise<CategoryLite[]> {
   const available = cache.get(source);
   if (available) return Promise.resolve(available);
   const running = inflight.get(source);
   if (running) return running;
-  const request = readCategories(source)
+  const request = readCategories()
     .then(rows => { cache.set(source, rows); return rows; })
     .finally(() => inflight.delete(source));
   inflight.set(source, request);
@@ -56,7 +41,8 @@ function fetchAll(source: CategorySource): Promise<CategoryLite[]> {
 }
 
 /** Merchant writes still require the category IDs from the database receiving the listing. */
-export const useAllCategories = (source: CategorySource = "directory") => {
+export const useAllCategories = (...options: [source?: "directory"] | [source: "transition", read: ReadCategories]) => {
+  const [source = "directory", read = readDirectoryCategories] = options;
   const [categories, setCategories] = useState<CategoryLite[]>(cache.get(source) ?? []);
   const [loading, setLoading] = useState(!cache.has(source));
 
@@ -67,7 +53,7 @@ export const useAllCategories = (source: CategorySource = "directory") => {
     setError(false);
     setLoading(!cache.has(source));
     setCategories(cache.get(source) ?? []);
-    fetchAll(source)
+    fetchAll(source, read)
       .then((rows) => {
         if (!cancelled) {
           setCategories(rows);
@@ -80,7 +66,7 @@ export const useAllCategories = (source: CategorySource = "directory") => {
     return () => {
       cancelled = true;
     };
-  }, [attempt, source]);
+  }, [attempt, read, source]);
 
   return { categories, loading, error, retry: () => setAttempt(value => value + 1) };
 };

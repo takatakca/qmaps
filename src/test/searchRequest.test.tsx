@@ -24,7 +24,7 @@ vi.mock("@/hooks/useAllCategories", () => ({ useAllCategories: categoryLookup, s
 vi.mock("@/hooks/useRecommendedBusinesses", () => ({ useRecommendedBusinesses: () => ({ recommended: [], loading: false }) }));
 vi.mock("@/components/sponsored/SponsoredListings", () => ({ default: () => null }));
 vi.mock("@/components/recommendations/DirectoryRecommendations", () => ({ default: () => null }));
-vi.mock("@/components/BusinessCard", () => ({
+vi.mock("@/components/DirectoryBusinessCard", () => ({
   default: ({ business }: { business: { name: string; isOpen: boolean } }) => <p data-open={business.isOpen}>{business.name}</p>,
 }));
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));

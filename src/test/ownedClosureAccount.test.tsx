@@ -129,6 +129,41 @@ describe("client closure bound to its current account", () => {
     else expect(control(label)).toBeEnabled();
   });
 
+  it.each(["POST", "DELETE"] as const)("recovers the scoped state after suspended %s and a suspended first read", async method => {
+    const initial = method === "POST" ? null : pending;
+    const recorded = method === "POST" ? pending : { ...pending, status: "canceled" };
+    const label = method === "POST" ? requestLabel : cancelLabel;
+    const stalled = new Promise<Response>(() => {});
+    const request = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ request: initial }))
+      .mockReturnValueOnce(stalled).mockReturnValueOnce(stalled)
+      .mockResolvedValueOnce(Response.json({ request: recorded }));
+    vi.stubGlobal("fetch", request);
+    await mount();
+    if (method === "POST") await typeToken();
+    await vi.waitFor(() => expect(control(label)).toBeEnabled());
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => control(label)!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_100); });
+      expect(request.mock.calls[1][1].signal?.aborted).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_100); });
+      expect(request.mock.calls[2][1].signal?.aborted).toBe(true);
+      expect(control(label)).toBeUndefined();
+      expect(control("Réessayer")).toBeEnabled();
+      await act(async () => control("Réessayer")!.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(25); });
+      if (method === "POST") expect(control(cancelLabel)).toBeEnabled();
+      else expect(control(requestLabel)).toBeDisabled();
+      expect(request.mock.calls.map(([url, options]) => [options.method, url])).toEqual([
+        ["GET", route(a)], [method, route(a)], ["GET", route(a)], ["GET", route(a)],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not show B’s pending request or offer a retry when the initial read expects A", async () => {
     const f = fixture(new Map([[b, pending]]));
     f.switchTo(b);

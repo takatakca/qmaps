@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ownedApi, ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import {
   DELETE_CONFIRMATION_TOKEN,
@@ -28,7 +28,8 @@ function ScopedOwnedClosure({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(false);
   const [sessionChanged, setSessionChanged] = useState(false);
   const [error, setError] = useState("");
-  const changing = useRef(false);
+  const changing = useRef<AbortController | null>(null);
+  useEffect(() => () => changing.current?.abort(), []);
   const query = useQuery({
     queryKey: ["qmaps-closure", userId],
     queryFn: ({ signal }) => ownedApiWithDeadline<{ request: Closure | null }>(route, signal),
@@ -38,23 +39,35 @@ function ScopedOwnedClosure({ userId }: { userId: string }) {
   const locked = busy || sessionChanged || query.fetchStatus !== "idle";
   async function change(method: "POST" | "DELETE") {
     if (changing.current || locked || !query.isSuccess) return;
-    changing.current = true;
+    const request = new AbortController();
+    changing.current = request;
     setBusy(true);
     setError("");
     try {
-      await ownedApi(
+      await ownedApiWithDeadline(
         route,
+        request.signal,
         method,
         method === "POST" ? { confirmation: confirmation.trim() } : undefined,
+        200,
       );
+      if (request.signal.aborted) return;
       setConfirmation("");
-      await query.refetch();
+      await query.refetch({ throwOnError: false });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Demande impossible");
-      if (changedClosureSession(e)) setSessionChanged(true);
+      if (request.signal.aborted) return;
+      if (e instanceof QmapsRequestError && e.status !== 408 && e.status < 500) {
+        setError(e.message);
+        if (changedClosureSession(e)) setSessionChanged(true);
+        return;
+      }
+      // The write may have committed before the response was interrupted.
+      await query.refetch({ throwOnError: false });
     } finally {
-      changing.current = false;
-      setBusy(false);
+      if (changing.current === request) {
+        changing.current = null;
+        if (!request.signal.aborted) setBusy(false);
+      }
     }
   }
   const submit = (e: FormEvent) => {

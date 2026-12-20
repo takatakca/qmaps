@@ -12,7 +12,7 @@ import {
   ShieldCheck, Tag, Clock, Camera, Sparkles, X, Loader2, Mail,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { useAllCategories } from "@/hooks/useAllCategories";
+import { useAllCategories, type CategoryLite } from "@/hooks/useAllCategories";
 import BusinessMediaUploader from "@/components/media/BusinessMediaUploader";
 import PhoneOtpVerification from "@/components/auth/PhoneOtpVerification";
 import AddressAutocomplete, { type ResolvedAddress } from "@/components/business/AddressAutocomplete";
@@ -35,6 +35,22 @@ const steps = [
   { key: "review", title: "Révision & publication", icon: Sparkles, hint: "Un dernier coup d'œil avant la mise en ligne." },
 ] as const;
 
+async function readClassicCategories(): Promise<CategoryLite[]> {
+  const rows: CategoryLite[] = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase.from("categories")
+      .select("id, name, slug, icon, parent_id, category_type")
+      .eq("is_active", true)
+      .order("sort_order").order("name").order("id")
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < pageSize) break;
+  }
+  return rows;
+}
+
 const MerchantOnboarding = () => {
   const { user } = useAuth();
   return <MerchantOnboardingForm key={user?.id ?? "guest"} />;
@@ -45,7 +61,7 @@ const MerchantOnboardingForm = () => {
   const ownerId = user?.id;
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { categories: allCats, loading: catsLoading } = useAllCategories("transition");
+  const { categories: allCats, loading: catsLoading } = useAllCategories("transition", readClassicCategories);
 
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
