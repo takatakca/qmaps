@@ -109,8 +109,13 @@ export default function OwnedOperatingStatus({ place, viewer, disabled }: { plac
     try {
       const actual = await fetchStatus(signal);
       if (signal.aborted || confirmResult(actual, intent, true)) return;
+      if (!intent.conflict && equal(actual, intent.expected)) {
+        setAwaiting(null);
+        setNotice({ ok: false, message: "Le statut actuel est inchangé. Vous pouvez vérifier votre choix de nouveau." });
+        return;
+      }
       setNotice({ ok: false, message: uncertain });
-      if (intent.conflict || (actual.status !== intent.status && !equal(actual, intent.expected))) {
+      if (intent.conflict || actual.status !== intent.status) {
         setBaseline(actual);
         setAwaiting(null);
         setChanged(true);
