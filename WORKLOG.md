@@ -1,4 +1,4 @@
-2026-12-20 | Codex | codex/qmaps-waitlist-queue-recovery | défauts reproduits, 120 tests ciblés verts | borner le chargement et la relecture des décisions de la file d’attente marchande, sans renvoyer une décision incertaine | confirmer Chromium et la CI, puis vérifier le Web et l’API en production
+2026-12-20 | Codex | codex/qmaps-waitlist-queue-recovery | défauts reproduits, 215 tests ciblés verts | rétablir les lectures de la file marchande et de l’annuaire, puis préserver les champs d’adresse hérités | confirmer la CI puis vérifier le Web et l’API en production
 
 2026-12-20 | Codex | codex/qmaps-console-read-recovery | défauts reproduits, 177 tests ciblés et recettes Chromium et PostgreSQL réussis | reprendre les lectures de fermeture du compte et de la file administrative, puis aligner la création d’actualités sur les bornes Unicode de l’édition | confirmer la CI puis vérifier Web et API séparément
 
