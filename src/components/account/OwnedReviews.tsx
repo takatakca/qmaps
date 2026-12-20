@@ -340,7 +340,12 @@ function ScopedReviews({
                   onSubmit={(e) => {
                     const draft = values(e).get("reply");
                     if (typeof draft !== "string") return;
-                    const reply = { id: review.id, body: draft.trim() };
+                    const body = draft.trim();
+                    if (!body || Array.from(body).length > 2000) {
+                      setMessage("La réponse doit contenir de 1 à 2 000 caractères.");
+                      return;
+                    }
+                    const reply = { id: review.id, body };
                     const replyPath = `${path}/${encodeURIComponent(review.id)}/reply?${account}`;
                     void save(
                       () => withOwnedRequestDeadline(undefined, signal => ownedApi(replyPath, "PUT", { body: reply.body }, signal)),
@@ -360,7 +365,6 @@ function ScopedReviews({
                         else drafts.current.set(review.id, { original: review.owner_reply, text });
                       }}
                       required
-                      maxLength={2000}
                       className="block w-full rounded border p-2"
                     />
                   </label>

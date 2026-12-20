@@ -2056,7 +2056,9 @@ async function route(req, res) {
   }
   if (ownerReply && method === "PUT") {
     requireUser(id);
-    const message = field(await body(req), "body", 2000);
+    // Up to 2,000 code points, including 12-byte JSON-escaped characters.
+    const message = field(await body(req, 32 * 1024, { strictUtf8: true }), "body", 2000, codePointLength);
+    if (!message.isWellFormed() || message.includes("\0")) throw new ApiError(400, "Réponse invalide");
     const answer = await scoped(id, (db) =>
       db.query("SELECT public.qmaps_publish_owner_reply($1,$2,$3) AS updated", [
         ownerReply[1],
