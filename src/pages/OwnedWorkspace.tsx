@@ -261,8 +261,8 @@ function readPostAttempt(draftKey: string): PostAttempt | null {
   return null;
 }
 
-async function readPublishedPosts(place: string, signal?: AbortSignal) {
-  const rows = await ownedApi<PublishedPost[]>("places/" + encodeURIComponent(place) + "/posts", "GET", undefined, signal);
+async function readPublishedPosts(place: string, signal: AbortSignal) {
+  const rows = await ownedApiWithDeadline<PublishedPost[]>("places/" + encodeURIComponent(place) + "/posts", signal);
   if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
       typeof row.title !== "string" || typeof row.body !== "string")) {
     throw new Error("Impossible de vérifier les actualités publiées.");
@@ -384,6 +384,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const posts = useQuery({
     queryKey: postListKey(postsPlace),
     enabled: !!postsPlace,
+    networkMode: "always",
     retry: false,
     queryFn: ({ signal }) => readPublishedPosts(postsPlace!, signal),
   });
@@ -494,7 +495,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     try {
       await cache.cancelQueries({ queryKey, exact: true });
       const published = await cache.fetchQuery({
-        queryKey, queryFn: ({ signal }) => readPublishedPosts(place, signal), staleTime: 0, retry: false,
+        queryKey, queryFn: ({ signal }) => readPublishedPosts(place, signal), networkMode: "always", staleTime: 0, retry: false,
       });
       const matches = (row: PublishedPost) => row.title === attempt.title && row.body === attempt.body;
       if (published.some(row => row.id === attempt.requestId && matches(row))) return confirmPost(key, attempt, form);

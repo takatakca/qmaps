@@ -2,6 +2,8 @@
 // (validation, canonisation, résumé texte). Le client envoie la semaine éditée ;
 // le serveur la valide, la canonise et calcule le résumé affiché publiquement.
 export const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+// A guarded save carries two weekly snapshots, including JSON-escaped notes.
+export const weeklyHoursBodyLimit = 32_768;
 const DAY_LABELS_FR = {
   monday: "Lundi", tuesday: "Mardi", wednesday: "Mercredi", thursday: "Jeudi",
   friday: "Vendredi", saturday: "Samedi", sunday: "Dimanche",
@@ -16,7 +18,7 @@ const isRecord = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 // Canonise une semaine fournie par le client. Renvoie null si la forme est
 // invalide (jour inconnu excepté), si une plage active est invalide, ou si un
 // jour ouvert compte plus de deux plages — mêmes règles que l'éditeur Classic.
-export function canonicalWeeklyHours(raw) {
+export function canonicalWeeklyHours(raw, expected) {
   if (!isRecord(raw)) return null;
   if (Object.keys(raw).some((key) => !DAYS.includes(key))) return null;
   if (!DAYS.some((day) => day in raw)) return null;
@@ -28,7 +30,11 @@ export function canonicalWeeklyHours(raw) {
     if (Object.keys(value).some((key) => !["closed", "blocks", "note"].includes(key))) return null;
     if (value.note !== undefined && value.note !== null && typeof value.note !== "string") return null;
     const note = typeof value.note === "string" ? value.note : null;
-    if (note !== null && (note.length > 300 || /\p{Cc}/u.test(note))) return null;
+    const previousDay = isRecord(expected) ? expected[day] : null;
+    // SQL verifies the entire expected week under lock before retaining an inherited note.
+    const inheritedNote = isRecord(previousDay) && previousDay.note === note;
+    if (note !== null && (!note.isWellFormed() || note.includes("\u0000") ||
+        (!inheritedNote && (note.length > 300 || /\p{Cc}/u.test(note))))) return null;
     const { closed = false, blocks: rawBlocks = [] } = value;
     if (typeof closed !== "boolean" || !Array.isArray(rawBlocks) || rawBlocks.length > 2) return null;
     const blocks = [];

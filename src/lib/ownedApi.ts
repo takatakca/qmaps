@@ -124,11 +124,13 @@ export async function loadPublicPlace(id: string, signal: AbortSignal): Promise<
   credentials: BrowserReadCredentials;
 }> {
   const path = encodeURIComponent(id);
-  const first = await readPublicPlace(path, "same-origin", signal);
-  if (await isRejectedBrowserSession(first) && !signal.aborted) {
-    return { place: await parseOwnedResponse(await readPublicPlace(path, "omit", signal)), credentials: "omit" };
-  }
-  return { place: await parseOwnedResponse(first), credentials: "same-origin" };
+  return withOwnedRequestDeadline(signal, async bounded => {
+    const first = await readPublicPlace(path, "same-origin", bounded);
+    if (await isRejectedBrowserSession(first) && !bounded.aborted) {
+      return { place: await parseOwnedResponse(await readPublicPlace(path, "omit", bounded)), credentials: "omit" };
+    }
+    return { place: await parseOwnedResponse(first), credentials: "same-origin" };
+  });
 }
 
 export async function loadPublicPlaceSection<T>(
@@ -140,5 +142,7 @@ export async function loadPublicPlaceSection<T>(
 ): Promise<T> {
   // Keep every page in the same viewer scope as the successfully loaded detail.
   const path = encodeURIComponent(id) + "/" + section + (section === "photos" && offset !== undefined ? "?offset=" + offset : "");
-  return parseOwnedResponse<T>(await readPublicPlace(path, credentials, signal));
+  return withOwnedRequestDeadline(signal, async bounded =>
+    parseOwnedResponse<T>(await readPublicPlace(path, credentials, bounded)),
+  );
 }

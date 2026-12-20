@@ -60,6 +60,26 @@ async function showPlace(id: string) {
 }
 
 describe("public QMAPS detail", () => {
+  it("offers a retry for the exact listing after the detail stops responding", async () => {
+    vi.useFakeTimers();
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const request = vi.fn(async (url: string, _options: RequestInit) => url === placePath(id)
+      ? Response.json({ id, name: "Commerce de recette", city: "Montréal" }) : Response.json([]))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    vi.stubGlobal("fetch", request);
+    await showPlace(id);
+    expect(host).toHaveTextContent("Chargement de la fiche…");
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+    expect(host.querySelector("h1")).toHaveTextContent("Impossible de charger la fiche");
+    expect(request.mock.calls[0][1].signal?.aborted).toBe(true);
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+    expect(retry).toBeEnabled();
+    await act(async () => retry!.click());
+    expect(host.querySelector("h1")).toHaveTextContent("Commerce de recette");
+    expect(request.mock.calls.filter(([url]) => url === placePath(id)).map(([, options]) => options.credentials))
+      .toEqual(["same-origin", "same-origin"]);
+  });
+
   it.each([["temporarily_closed", "Temporairement fermé"], ["seasonal", "Saisonnier / En pause"],
     ["open", null], ["hidden", null], [undefined, null]] as const)("shows only a verified public operating status (%s)", async (status, copy) => {
     const id = "e01de00e-6de9-5663-b09b-18284e356a83";
