@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import {
   DELETE_CONFIRMATION_TOKEN,
@@ -31,7 +31,8 @@ function ScopedOwnedClosure({ userId }: { userId: string }) {
   const changing = useRef(false);
   const query = useQuery({
     queryKey: ["qmaps-closure", userId],
-    queryFn: ({ signal }) => ownedApi<{ request: Closure | null }>(route, "GET", undefined, signal),
+    queryFn: ({ signal }) => ownedApiWithDeadline<{ request: Closure | null }>(route, signal),
+    networkMode: "always",
     retry: false,
   });
   const locked = busy || sessionChanged || query.fetchStatus !== "idle";
