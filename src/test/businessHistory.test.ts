@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canonicalBusinessHistory } from "../../server/history.mjs";
 
 describe("canonicalBusinessHistory", () => {
@@ -30,5 +30,24 @@ describe("canonicalBusinessHistory", () => {
     expect(canonicalBusinessHistory(9998, "Récit corrigé", legacy)).toBeUndefined();
     expect(canonicalBusinessHistory(1985, legacy.business_history + " modifié", legacy)).toBeUndefined();
     expect(canonicalBusinessHistory(1985, "Récit corrigé", { ...legacy, business_history: "récit\0" })).toBeUndefined();
+  });
+
+  it("accepts the new founding year without reloading the API module", async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 59));
+    vi.resetModules();
+    try {
+      const { canonicalBusinessHistory: validate } = await import("../../server/history.mjs");
+      expect(validate(2027, null)).toBeUndefined();
+      expect(validate(2026, null)).toEqual({ founding_year: 2026, business_history: null });
+
+      vi.setSystemTime(new Date(2027, 0, 1));
+      expect(validate(2027, null)).toEqual({ founding_year: 2027, business_history: null });
+      expect(validate(2028, null)).toBeUndefined();
+      expect(validate(1985, null)).toEqual({ founding_year: 1985, business_history: null });
+      const legacy = { founding_year: 9999, business_history: "Récit Classic\u0001" };
+      expect(validate(9999, "Récit corrigé", legacy)).toEqual({ ...legacy, business_history: "Récit corrigé" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

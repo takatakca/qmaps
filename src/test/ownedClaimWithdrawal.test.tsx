@@ -223,6 +223,77 @@ describe("independent claim withdrawal", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent(positive));
     expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST", "GET"]);
   });
+  it.each(["POST", "GET"] as const)("recovers when a withdrawal %s response is still suspended after abort", async stalled => {
+    let withdrawn = false;
+    let receiptReads = 0;
+    let heldSignal: AbortSignal | null | undefined;
+    const hold = (signal: RequestInit["signal"]) => {
+      heldSignal = signal;
+      return new Promise<Response>(() => {});
+    };
+    const request = requestWith((path, method, options) => {
+      if (path === claim) return Response.json(withdrawn ? optedOut : pending);
+      if (path === exact && method === "POST") {
+        withdrawn = true;
+        return stalled === "POST" ? hold(options.signal) : failed(503, "Indisponible");
+      }
+      if (path === exact && method === "GET") {
+        if (++receiptReads === 1 && stalled === "GET") return hold(options.signal);
+        expect(options.signal?.aborted).toBe(false);
+        return Response.json(receipt);
+      }
+      throw new Error("Unexpected withdrawal request");
+    });
+    await mount();
+    await click(begin);
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => button(confirm)!.click());
+      await act(async () => vi.advanceTimersByTimeAsync(8_900));
+      expect(button(recovery)).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      if (stalled === "GET") {
+        expect(button(recovery)).toBeEnabled();
+        expect(host).not.toHaveTextContent(positive);
+        await act(async () => button(recovery)!.click());
+      }
+      expect(host).toHaveTextContent(positive);
+      expect(heldSignal?.aborted).toBe(true);
+      expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(
+        stalled === "POST" ? ["POST", "GET"] : ["POST", "GET", "GET"],
+      );
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("permits another session check after its response stalls, before reading the pending receipt", async () => {
+    const verify = "Vérifier ma connexion";
+    let identityReads = 0;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(pending);
+      if (path === exact && method === "POST") return failed(401, "Connexion requise");
+      if (path === api + "me") return ++identityReads === 1 ? new Promise<Response>(() => {}) : Response.json({ id: viewer });
+      if (path === exact && method === "GET") return Response.json({ ...receipt, status: "pending" });
+      throw new Error("Unexpected withdrawal request");
+    });
+    await mount(); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(button(verify)).toBeEnabled());
+    const flow = () => request.mock.calls.map(([path, options]) => [path, options.method]);
+    vi.useFakeTimers();
+    try {
+      await act(async () => button(verify)!.click());
+      await act(async () => vi.advanceTimersByTimeAsync(9_100));
+      expect(button(verify)).toBeEnabled();
+      expect(host).toHaveTextContent("Impossible de vérifier la connexion.");
+      expect(flow()).toEqual([[claim, "GET"], [exact, "POST"], [api + "me", "GET"]]);
+    } finally { vi.useRealTimers(); }
+    await click(verify);
+    await vi.waitFor(() => expect(button(begin)).toBeEnabled());
+    expect(host).not.toHaveTextContent(positive);
+    expect(flow().slice(0, 5)).toEqual([[claim, "GET"], [exact, "POST"], [api + "me", "GET"], [api + "me", "GET"], [exact, "GET"]]);
+    expect(flow().filter(([, method]) => method === "POST")).toEqual([[exact, "POST"]]);
+  });
+
   it("withdraws a pending request from the private fallback without loading or exposing its hidden listing", async () => {
     let withdrawn = false;
     const request = requestWith((path, method) => {

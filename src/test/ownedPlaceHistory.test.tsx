@@ -26,9 +26,9 @@ const loaded = (founding_year: number | null, business_history: string | null) =
 let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient;
-async function mount() {
+async function mount(Editor = OwnedPlaceHistory) {
   await act(async () => root.render(<QueryClientProvider client={client}>
-    <OwnedPlaceHistory place={place} viewer={viewer} />
+    <Editor place={place} viewer={viewer} />
   </QueryClientProvider>));
   await vi.waitFor(() => expect(host.querySelector('[aria-label="Modifier l’histoire du commerce"]')).not.toBeNull());
 }
@@ -192,5 +192,39 @@ describe("histoire du commerce dans Mon commerce", () => {
     expect(saveButton()).toBeDisabled();
     expect(host.textContent).toContain("au maximum 2000 caractères");
     expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepte la nouvelle année dans le même éditeur après le 1er janvier", async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 59));
+    vi.resetModules();
+    try {
+      const { default: Editor } = await import("@/components/account/OwnedPlaceHistory");
+      api.mockResolvedValueOnce(loaded(1985, legacyStory)).mockResolvedValueOnce(loaded(2027, "Récit corrigé."));
+      await mount(Editor);
+      const year = 'input[type="number"]';
+      expect(host.querySelector(year)).toHaveAttribute("max", "2026");
+      await act(async () => setValue(year, "2027"));
+      expect(saveButton()).toBeDisabled();
+
+      vi.setSystemTime(new Date(2027, 0, 1));
+      await act(async () => setValue("textarea", "Récit corrigé."));
+      expect(host.querySelector(year)).toHaveAttribute("max", "2027");
+      expect(saveButton()).toBeEnabled();
+      await act(async () => setValue(year, "2028"));
+      expect(saveButton()).toBeDisabled();
+      expect(host.textContent).toContain("L’année doit être comprise entre 1000 et 2027.");
+      await act(async () => setValue(year, "2027"));
+      await act(async () => clickSave());
+
+      expect(api).toHaveBeenCalledTimes(2);
+      expect(api).toHaveBeenLastCalledWith(endpoint, "PUT", {
+        founding_year: 2027,
+        business_history: "Récit corrigé.",
+        expected: { founding_year: 1985, business_history: legacyStory },
+      }, expect.any(AbortSignal));
+      expect(host.textContent).toContain("Historique enregistré.");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

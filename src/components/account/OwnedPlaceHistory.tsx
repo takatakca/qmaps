@@ -9,7 +9,6 @@ import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 type OwnedHistory = { id: string; founding_year: number | null; business_history: string | null };
 type HistoryFields = Pick<OwnedHistory, "founding_year" | "business_history">;
 type Draft = { year: string; story: string; baseline: HistoryFields };
-const currentYear = new Date().getFullYear();
 const same = (a: HistoryFields, b: HistoryFields) =>
   a.founding_year === b.founding_year && a.business_history === b.business_history;
 const countCharacters = (value: string) => Array.from(value).length;
@@ -69,6 +68,7 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
   };
   const baseline = draft?.baseline ?? current;
   const changed = !same(intended, current);
+  const currentYear = new Date().getFullYear();
   const yearValid = year === savedYear || year === "" || (/^\d{4}$/.test(year) && Number.isInteger(Number(year)) &&
     Number(year) >= 1000 && Number(year) <= currentYear);
   const storyValid = storyUnchanged || (countCharacters(story) <= 2000 && !hasForbiddenControls(story));
