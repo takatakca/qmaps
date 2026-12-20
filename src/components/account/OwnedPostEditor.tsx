@@ -4,26 +4,26 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
+import { postBodyLimit, postTextLength, postTitleLimit } from "@/lib/ownedPostText";
 
 export type PublishedPostFields = { title: string; body: string };
 type Phase = "editing" | "saving" | "verifying" | "uncertain" | "compare" | "refused";
 const same = (one: PublishedPostFields, two: PublishedPostFields) => one.title === two.title && one.body === two.body;
-const codePointLength = (value: string) => Array.from(value).length;
 const sessionRefused = (error: unknown) => error instanceof QmapsRequestError &&
   (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
 
 function validStoredTitle(value: unknown): value is string {
   if (typeof value !== "string") return false;
   // The Classic column constraint trims ordinary spaces and counts code points.
-  const length = codePointLength(value.replace(/^ +| +$/g, ""));
-  return length >= 1 && length <= 100;
+  const length = postTextLength(value.replace(/^ +| +$/g, ""));
+  return length >= 1 && length <= postTitleLimit;
 }
 
 function exactFields(value: unknown, place: string, id: string): PublishedPostFields {
   if (!value || typeof value !== "object" || !("id" in value) || value.id !== id ||
       !("placeId" in value) || value.placeId !== place || !("title" in value) || !("body" in value) ||
       !validStoredTitle(value.title) ||
-      typeof value.body !== "string" || codePointLength(value.body) > 2000)
+      typeof value.body !== "string" || postTextLength(value.body) > postBodyLimit)
     throw new Error("Le reçu de l’actualité ne correspond pas à cette fiche.");
   return { title: value.title, body: value.body };
 }
@@ -106,8 +106,8 @@ export default function OwnedPostEditor({ viewer, place, id, refreshing, onSaved
       title: titleChanged ? fields.title.trim() : expected.title,
       body: bodyChanged ? fields.body.trim() : expected.body,
     };
-    if ((titleChanged && (!next.title || codePointLength(next.title) > 100)) ||
-        (bodyChanged && (!next.body || codePointLength(next.body) > 2000))) {
+    if ((titleChanged && (!next.title || postTextLength(next.title) > postTitleLimit)) ||
+        (bodyChanged && (!next.body || postTextLength(next.body) > postBodyLimit))) {
       setConfirmed(false);
       setNote("Vérifiez le titre et le texte de l’actualité.");
       return;

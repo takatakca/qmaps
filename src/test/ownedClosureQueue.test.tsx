@@ -28,11 +28,12 @@ afterEach(() => {
   cache.clear();
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 function fixture({ readAfterFinish, finishReply }: {
-  readAfterFinish?: (attempt: number) => Response | undefined;
+  readAfterFinish?: (attempt: number) => Response | Promise<Response> | undefined;
   finishReply?: () => Response;
 } = {}) {
   let completed = false;
@@ -83,6 +84,33 @@ async function setOpen(details: HTMLDetailsElement, open: boolean) {
 }
 
 describe("admin account closure review", () => {
+  it("bounds a stalled queue read and retries with the same administrator account", async () => {
+    vi.useFakeTimers();
+    let stalled: AbortSignal | null | undefined;
+    const request = vi.fn(async (path: string, options: RequestInit) => {
+      expect([options.method, path]).toEqual(["GET", scoped(queue)]);
+      if (request.mock.calls.length === 1) {
+        stalled = options.signal;
+        return new Promise<Response>(() => {});
+      }
+      return Response.json([first, second, pending]);
+    });
+    vi.stubGlobal("fetch", request);
+    await mount();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(stalled?.aborted).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Délai de réponse dépassé.");
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer de charger les demandes");
+    expect(retry).toBeEnabled();
+    expect(host.querySelector("details")).toBeNull();
+    await act(async () => retry!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(host.querySelectorAll("details")).toHaveLength(2);
+    expect(host).toHaveTextContent(pending.user_id);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["start", "finish"] as const)("blocks %s on a changed session, without reading or replaying the decision", async operation => {
     const path = `${queue}/${operation === "start" ? pending.id : second.id}/${operation}`;
     const request = vi.fn(async (url: string, options: RequestInit) => {
@@ -218,6 +246,30 @@ describe("admin account closure review", () => {
     expect(host).not.toHaveTextContent(second.user_id);
     expect(host.querySelector('[role="status"]')).toHaveTextContent(`Fermeture confirmée pour la demande ${second.id}`);
     expect(requests()).toEqual([["GET", scoped(queue)], ["POST", scoped(`${queue}/${second.id}/finish`)], ["GET", scoped(queue)], ["GET", scoped(queue)]]);
+  });
+
+  it("keeps a confirmed closure when its queue refresh stalls and retries only the read", async () => {
+    vi.useFakeTimers();
+    const requests = fixture({ readAfterFinish: attempt => attempt === 1 ? new Promise<Response>(() => {}) : undefined });
+    await mount();
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    const b = controls(1);
+    await setOpen(b.details, true);
+    await type(b.input, second.id);
+    await act(async () => b.button.click());
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("Délai de réponse dépassé.");
+    expect(host.querySelector('[role="status"]')).toHaveTextContent(`Fermeture confirmée pour la demande ${second.id}`);
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer de charger les demandes");
+    expect(retry).toBeEnabled();
+    await act(async () => retry!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(host).toHaveTextContent(first.user_id);
+    expect(host).not.toHaveTextContent(second.user_id);
+    expect(requests()).toEqual([
+      ["GET", scoped(queue)], ["POST", scoped(`${queue}/${second.id}/finish`)], ["GET", scoped(queue)], ["GET", scoped(queue)],
+    ]);
   });
 
   it.each([

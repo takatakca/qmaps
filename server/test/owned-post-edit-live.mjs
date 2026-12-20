@@ -4,19 +4,19 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
-export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observer, noTermsOwner, otherListing, fixtureSql }) {
+function postFixtureRequest(localApi) {
   const origin = new URL(localApi);
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use a disposable loopback API");
-  async function request(path, { member, method = "GET", data, status = 200, privateReceipt = false,
+  return async function request(path, { member, method = "GET", data, wireBody, status = 200, privateReceipt = false,
     browser = true, browserOrigin = "https://qmaps.ca", token = member?.token, signal = AbortSignal.timeout(10_000) } = {}) {
     const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${path}`, origin), {
       method, redirect: "error", signal,
       headers: {
         ...(browser && { Origin: browserOrigin }),
         ...(token && (browser ? { Cookie: `__Host-qmaps_session=${token}` } : { Authorization: `Bearer ${token}` })),
-        ...(data !== undefined && { "Content-Type": "application/json" }),
+        ...((data !== undefined || wireBody !== undefined) && { "Content-Type": "application/json" }),
       },
-      body: data === undefined ? undefined : JSON.stringify(data),
+      body: wireBody ?? (data === undefined ? undefined : JSON.stringify(data)),
     });
     assert.equal(response.status, status, `${method} ${path}`);
     if (privateReceipt) {
@@ -25,7 +25,46 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
     const result = await response.json();
     if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     return result;
-  }
+  };
+}
+
+export async function verifyOwnedPostPublication({ localApi, owner }) {
+  const request = postFixtureRequest(localApi);
+  const place = await request("places", { member: owner, method: "POST", status: 201,
+    data: { name: "Création d’actualités en recette", city: "Québec", address: "Adresse de recette" } });
+  const feed = `places/${place.id}/posts`;
+  const scoped = `${feed}?${new URLSearchParams({ account: owner.user_id })}`;
+  const publish = (data, options) => request(scoped, { member: owner, method: "POST", status: 201, data, ...options });
+  const title = "𠮷".repeat(100), body = "🧪".repeat(2000);
+  const requestId = randomUUID();
+  const exact = { title, body, requestId };
+  const expected = { id: requestId, title };
+  assert.deepEqual(await publish(exact), expected);
+  const escaped = JSON.stringify(exact).replace(/[\uD800-\uDFFF]/g,
+    unit => "\\u" + unit.charCodeAt(0).toString(16));
+  assert.ok(escaped.length > 16_384);
+  assert.deepEqual(await publish(undefined, { browser: false, wireBody: escaped }), expected);
+
+  const old = await publish({ title: "  Nouvelle ancienne  ", body: "  Texte historique.  " }, { browser: false });
+  assert.deepEqual(old, { id: old.id, title: "Nouvelle ancienne" });
+  for (const payload of [
+    { title: title + "字", body },
+    { title, body: body + "字" },
+    { title: "Texte", body: "Valeur\u0000 interdite" },
+    { title: "Titre\ud800", body: "Corps valide" },
+  ]) await publish({ ...payload, requestId: randomUUID() }, { status: 400 });
+
+  const posts = await request(feed);
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts.find(post => post.id === requestId), { id: requestId, title, body, link_url: null });
+  assert.deepEqual(posts.find(post => post.id === old.id),
+    { id: old.id, title: old.title, body: "Texte historique.", link_url: null });
+  console.log("QMAPS post creation: exact Unicode limits, size of valid escaped JSON, compatible receipt and rejected invalid fields.");
+}
+
+export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observer, noTermsOwner, otherListing, fixtureSql }) {
+  await verifyOwnedPostPublication({ localApi, owner });
+  const request = postFixtureRequest(localApi);
   const place = await request("places", { member: owner, method: "POST", status: 201,
     data: { name: "Publications à modifier en recette", city: "Québec", address: "Adresse de recette" } });
   const feed = `places/${place.id}/posts`;

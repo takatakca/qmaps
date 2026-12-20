@@ -509,6 +509,62 @@ describe("publishing from the native merchant workspace", () => {
     expect(restored.send).not.toHaveBeenCalled();
   });
 
+  it("restores and publishes a draft at the Unicode character limits without truncation", async () => {
+    const unicode = { title: "𠮷".repeat(100), body: "🧪".repeat(2000) };
+    const original = await open(accepted);
+    original.title.value = unicode.title;
+    original.body.value = unicode.body;
+    await click("Enregistrer le brouillon");
+    expect(host).toHaveTextContent("Brouillon enregistré dans cet onglet.");
+    expect(original.send).not.toHaveBeenCalled();
+
+    restart();
+    const restored = await open(({ requestId, title }) => Response.json({ id: requestId, title }, { status: 201 }));
+    expect(restored.title.value).toBe(unicode.title);
+    expect(restored.body.value).toBe(unicode.body);
+    await act(async () => restored.submit());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
+    expect(restored.send).toHaveBeenCalledExactlyOnceWith({ ...unicode, requestId: expect.stringMatching(uuid) });
+  });
+
+  it.each([
+    { title: "𠮷".repeat(101), body: draft.body },
+    { title: draft.title, body: "🧪".repeat(2001) },
+    { title: "Titre\ud800", body: draft.body },
+    { title: draft.title, body: "Texte\u0000interdit" },
+  ])("rejects invalid new post content without POST", async ({ title, body }) => {
+    const editor = await open(accepted);
+    editor.title.value = title;
+    editor.body.value = body;
+    await act(async () => editor.submit());
+    expect(host).toHaveTextContent("Le titre est limité à 100 caractères et le texte à 2 000.");
+    expect(editor.send).not.toHaveBeenCalled();
+    expect(editor.title.value).toBe(title);
+    expect(editor.body.value).toBe(body);
+  });
+
+  it("recovers the exact Unicode publication reference across a reload after a lost response", async () => {
+    const unicode = { title: "𠮷".repeat(100), body: "🧪".repeat(2000) };
+    let published: { id: string; title: string; body: string };
+    const original = await open(({ requestId, title, body }) => {
+      published = { id: requestId, title, body };
+      return Response.json({ error: "Réponse temporairement indisponible" }, { status: 503 });
+    });
+    original.title.value = unicode.title;
+    original.body.value = unicode.body;
+    await click("Enregistrer le brouillon");
+    await act(async () => original.submit());
+    await vi.waitFor(() => expect(button("Reprendre le brouillon")).toBeEnabled());
+    expect(original.send).toHaveBeenCalledExactlyOnceWith({ ...unicode, requestId: expect.stringMatching(uuid) });
+
+    restart();
+    const restored = await open(accepted, owner, place, () => Response.json([published]));
+    expect(restored.form).toHaveTextContent("L’envoi n’est pas confirmé. Consultez les actualités");
+    await click("Vérifier les actualités");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Actualité publiée"));
+    expect(restored.send).not.toHaveBeenCalled();
+  });
+
   it("keeps the saved draft after a failed publication and removes it only when publication is confirmed", async () => {
     let denied = true;
     const editor = await open(() => denied

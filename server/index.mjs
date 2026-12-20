@@ -278,17 +278,20 @@ async function requirePublishingTerms(id) {
       "Acceptez les conditions de publication dans votre compte QMAPS.",
     );
 }
+const postContentBodyLimit = 32_768;
+const storablePostText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\u0000");
+const postField = (data, name) => field(data, name, name === "title" ? 100 : 2000, codePointLength);
+
 function ownedPostContentFields(data) {
   const { expected } = data;
-  const expectedText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\u0000");
   if (Object.keys(data).length !== 3 || !Object.hasOwn(data, "title") || !Object.hasOwn(data, "body") ||
       !Object.hasOwn(data, "expected") || !expected || typeof expected !== "object" || Array.isArray(expected) ||
       Object.keys(expected).length !== 2 || !Object.hasOwn(expected, "title") || !Object.hasOwn(expected, "body") ||
-      ![data.title, data.body, expected.title, expected.body].every(expectedText))
+      ![data.title, data.body, expected.title, expected.body].every(storablePostText))
     throw new ApiError(400, "Contenu de publication invalide");
   // Preserve unchanged historical content while validating each new value.
-  const title = data.title === expected.title ? expected.title : field(data, "title", 100, codePointLength);
-  const text = data.body === expected.body ? expected.body : field(data, "body", 2000, codePointLength);
+  const title = data.title === expected.title ? expected.title : postField(data, "title");
+  const text = data.body === expected.body ? expected.body : postField(data, "body");
   return [title, text, expected.title, expected.body];
 }
 function ownedOperatingStatusFields(data) {
@@ -848,7 +851,7 @@ async function route(req, res) {
       if (error instanceof ApiError && error.status === 403) first(await readContent());
       throw error;
     }
-    const fields = ownedPostContentFields(await body(req, 32768));
+    const fields = ownedPostContentFields(await body(req, postContentBodyLimit));
     try {
       const result = await scoped(viewer, db => db.query(
         "SELECT * FROM public.qmaps_edit_owned_post_content_guarded($1,$2,$3,$4,$5,$6)", [...targets, ...fields],
@@ -2270,8 +2273,10 @@ async function route(req, res) {
   }
   if (action === "posts" && method === "POST") {
     checkExpectedAccount(url.searchParams, id);
-    const obj = await body(req);
-    const values = [business, field(obj, "title", 100), field(obj, "body", 2000)];
+    const obj = await body(req, postContentBodyLimit, { strictUtf8: true });
+    if (![obj.title, obj.body].every(storablePostText))
+      throw new ApiError(400, "Contenu de publication invalide");
+    const values = [business, postField(obj, "title"), postField(obj, "body")];
     const { requestId } = obj;
     if (requestId !== undefined && (typeof requestId !== "string" || requestId.length !== 36 ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))) {

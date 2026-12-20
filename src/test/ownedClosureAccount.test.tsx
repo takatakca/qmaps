@@ -74,6 +74,34 @@ async function typeToken() {
 }
 
 describe("client closure bound to its current account", () => {
+  it("bounds a suspended request read and lets the same account retry the GET", async () => {
+    const signals: AbortSignal[] = [];
+    const request = vi.fn(async (_url: string, options: RequestInit) => {
+      if (!options.signal) throw new Error("Expected a cancellable account read");
+      signals.push(options.signal);
+      return signals.length === 1
+        ? new Promise<Response>(() => {})
+        : Response.json({ request: pending });
+    });
+    vi.stubGlobal("fetch", request);
+    vi.useFakeTimers();
+    try {
+      await mount();
+      await vi.waitFor(() => expect(signals).toHaveLength(1));
+      expect(host.querySelector("form")).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(signals[0].aborted).toBe(true);
+      await vi.waitFor(() => expect(control("Réessayer")).toBeEnabled());
+      await act(async () => control("Réessayer")!.click());
+      await vi.waitFor(() => expect(control(cancelLabel)).toBeEnabled());
+      expect(request.mock.calls.map(([url, options]) => [options.method, url])).toEqual([
+        ["GET", route(a)], ["GET", route(a)],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["POST", "DELETE"] as const)("does not change account B from account A's open form (%s)", async method => {
     const f = fixture(method === "DELETE" ? new Map([[a, pending], [b, pending]]) : undefined);
     const label = method === "POST" ? requestLabel : cancelLabel;
