@@ -27,6 +27,11 @@ export const merchantReviewsUrl = "/merchant/reviews";
 export function isMerchantReviewsPath(pathname: string) {
   return pathname.replace(/\/+$/, "").toLowerCase() === merchantReviewsUrl;
 }
+
+export function isClassicReviewsBookmark(pathname: string, search: string) {
+  return pathname.replace(/\/+$/, "").toLowerCase() === "/merchant" && new URLSearchParams(search).get("tab") === "reviews";
+}
+
 export const ownedReviewUrl = ownedAccountUrl + "?onglet=" + reviewIntent;
 export const ownedReviewHistoryUrl = ownedAccountUrl + "?onglet=" + reviewHistoryTab;
 

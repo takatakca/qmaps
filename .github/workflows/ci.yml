@@ -68,6 +68,13 @@ jobs:
         timeout-minutes: 3
         run: node scripts/verify-chromium-launch.mjs dist
 
+      - name: Exercise the independent app without Classic configuration
+        timeout-minutes: 3
+        run: |
+          env -u VITE_SUPABASE_URL -u VITE_SUPABASE_PUBLISHABLE_KEY -u VITE_SUPABASE_PROJECT_ID \
+            bun run vite build --outDir "$RUNNER_TEMP/qmaps-independent"
+          node scripts/verify-chromium-launch.mjs "$RUNNER_TEMP/qmaps-independent" --independent
+
       - name: Go / No-Go (JSON)
         run: bun run go:no-go:json
         env:
