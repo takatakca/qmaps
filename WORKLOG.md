@@ -1,6 +1,16 @@
+2026-12-20 | Codex | PR #500 | diagnostic réaligné sur #526 | préserver le journal des favoris et les critères de comparaison des SHA et du 401 JSON | vérifier la publication par la voie Coolify existante avant fusion
+
 2026-12-20 | Codex | codex/qmaps-recover-stalled-bookmark-requests | défauts reproduits, 333 tests ciblés et Chromium autonome et Classic verts | reprendre les favoris après un contrôle, une écriture ou une relecture suspendus | confirmer la CI puis les versions Web et API servies
 
+2026-12-20 | Codex | PR #500 | conflit WORKLOG résolu, 10 tests et 7 scénarios locaux réussis | intégrer #525 au diagnostic de production | maintenir le brouillon jusqu’aux preuves Web et API
+
 2026-12-20 | Codex | codex/qmaps-merchant-publication-and-session-recovery | défauts reproduits, 225 tests ciblés verts | reprendre la connexion, la confirmation des actualités et la lecture des versions après une réponse incomplète | confirmer les contrôles puis relever les SHA publics
+
+2026-12-20 | Codex | codex/qmaps-live-diagnostic-exact-web → PR #500 | base 448752e8 intégrée, diagnostic public à confirmer | Seules les réponses release validées comptent pour la convergence API. Sept scénarios locaux réussis. | Maintenir le brouillon jusqu’à confirmation du Web et des API.
+
+2026-12-20 | ChatGPT | codex/qmaps-live-diagnostic-exact-web → PR #500 | contrôle relancé après #524 | Vérifier la version Web contre la base actuelle et les routes Collections sans modifier les critères | Conserver le brouillon tant que les preuves Web et API divergent.
+
+2026-12-20 | Codex | codex/qmaps-live-diagnostic-exact-web → PR #500 | observations horodatées et diagnostic de production encore en échec | contrôler le SHA Web demandé, les refus des préférences et l’heure de chaque lecture publique | attendre les versions Web et API attendues avant fusion
 
 2026-12-20 | Codex | codex/qmaps-standalone-recent-directory | blocage reproduit, 39 tests ciblés et recettes Chromium/PostgreSQL vertes | ouvrir les consultations récentes depuis la recherche autonome | confirmer la CI puis relever les versions servies
 

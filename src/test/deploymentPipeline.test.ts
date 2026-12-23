@@ -36,6 +36,39 @@ describe("QMAPS deployment pipeline contract", () => {
   });
 });
 
+describe("QMAPS collections read-only diagnostic", () => {
+  const workflow = readFileSync(
+    resolve(process.cwd(), ".github/workflows/qmaps-collections-live-readonly.yml"),
+    "utf8",
+  );
+
+  it("checks the selected Web SHA for manual runs and the base SHA for pull requests", () => {
+    expect(workflow).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}web_sha:/m);
+    expect(workflow).toContain("github.event_name == 'workflow_dispatch' && (inputs.web_sha || github.sha)");
+    expect(workflow).toContain("ref: ${{ github.base_ref }}");
+    expect(workflow).toContain("|| steps.web_base.outputs.commit || github.event.pull_request.base.sha ||");
+    expect(workflow.indexOf("id: web_base")).toBeGreaterThan(-1);
+    expect(workflow.indexOf("id: web_base")).toBeLessThan(workflow.indexOf("id: api"));
+    expect(workflow).toContain('node scripts/verify-live-routing.mjs --web-sha "$EXPECTED_WEB_SHA"');
+  });
+
+  it("counts only fully validated release responses toward API convergence", () => {
+    expect(workflow.match(/releaseShas\.push\(/g)).toHaveLength(1);
+    expect(workflow).toContain('if (row.ok && label.endsWith("release")) releaseShas.push(data.sha);');
+    expect(workflow).toContain('row.ok = response.status === expected && row.contentType === "application/json" && check.ok;');
+    expect(workflow).toContain("releaseShas.length !== targets.length");
+  });
+
+  it("requires a private JSON 401 from the directory preferences on both Web domains", () => {
+    const publicTargets = [...workflow.matchAll(/\{ name: "([^"]+)",.*checkDirectoryPreferences: true \}/g)];
+    expect(publicTargets.map(target => target[1])).toEqual(["qmaps.ca proxy", "www.qmaps.ca proxy"]);
+    expect(workflow).toContain('target.base + "/me/directory-preferences", 401');
+    expect(workflow).toContain("refusesGuest(data) && preventsCaching(headers)");
+    expect(workflow).toContain('method: "GET"');
+    expect(workflow).toContain('credentials: "omit"');
+  });
+});
+
 describe("QMAPS read-only production verification", () => {
   const publicWorkflow = readFileSync(
     resolve(process.cwd(), ".github/workflows/qmaps-production-readonly.yml"),
