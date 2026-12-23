@@ -114,9 +114,9 @@ jobs:
               note: Array.isArray(data) ? "public collections JSON list" : "collections route not live or invalid response",
             }));
             for (const path of ["/me/collections", "/me/collection-names"]) {
-              await getJson(target.name + " GET " + path + " (anonymous refusal)", target.base + path, 401, data => ({
-                ok: refusesGuest(data),
-                note: data?.error === "Connexion requise" ? "protected route refuses anonymous access" : "expected QMAPS 401 refusal absent",
+              await getJson(target.name + " GET " + path + " (anonymous refusal)", target.base + path, 401, (data, headers) => ({
+                ok: refusesGuest(data) && preventsCaching(headers),
+                note: !refusesGuest(data) ? "expected QMAPS 401 refusal absent" : preventsCaching(headers) ? "protected route refuses anonymous access; no-store" : "protected route missing no-store",
               }));
             }
             if (target.checkDirectoryPreferences) {
