@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { isModerationAccessRefusal } from "@/hooks/useModerationQueue";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 const route = "console/owner-transfers";
 const creationConflict = "Le transfert ne peut pas être enregistré dans cet état.";
@@ -28,22 +28,6 @@ function confirmReceipt(value: unknown, attempt: TransferInitiationAttempt) {
     "requestedOwnerId" in value && value.requestedOwnerId === attempt.requestedOwnerId &&
     "reason" in value && value.reason === attempt.reason && "createdAt" in value &&
     typeof value.createdAt === "string" && Number.isFinite(Date.parse(value.createdAt));
-}
-
-async function request(path: string, signal: AbortSignal, method: "GET" | "POST", fields?: unknown) {
-  const bounded = new AbortController();
-  const abort = () => bounded.abort();
-  signal.addEventListener("abort", abort, { once: true });
-  if (signal.aborted) abort();
-  const timeout = setTimeout(abort, 8_000);
-  try {
-    const value = await ownedApi<unknown>(path, method, fields, bounded.signal);
-    if (bounded.signal.aborted) throw new Error("Le délai de réponse est dépassé.");
-    return value;
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener("abort", abort);
-  }
 }
 
 export default function OwnedTransferInitiation({ userId, visible, disabled, attempt, setAttempt, onRefused, onCreated }: {
@@ -96,7 +80,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
 
   async function verify(expected: TransferInitiationAttempt, signal: AbortSignal) {
     try {
-      finish(await request(`${route}/requests/${expected.requestId}${scope}`, signal, "GET"), expected, signal);
+      finish(await ownedApiWithDeadline<unknown>(`${route}/requests/${expected.requestId}${scope}`, signal), expected, signal);
     } catch (failure) {
       if (!signal.aborted && isModerationAccessRefusal(failure)) onRefused(failure);
     }
@@ -111,7 +95,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
       setReview(null);
       setNotice(null);
       try {
-        const value = await request(route + scope, signal, "POST", { ...expected, confirmed: true });
+        const value = await ownedApiWithDeadline<unknown>(route + scope, signal, "POST", { ...expected, confirmed: true });
         if (signal.aborted || finish(value, expected, signal)) return;
       } catch (failure) {
         if (signal.aborted) return;

@@ -324,6 +324,67 @@ describe("independent owner billing journey", () => {
     expect(redirect).not.toHaveBeenCalled();
   });
 
+  it.each(["checkout", "portal"])("unlocks %s when the session response stalls without replaying it", async operation => {
+    const response = deferred<Response>();
+    post.mockReturnValueOnce(response.promise);
+    const checkoutOperation = operation === "checkout";
+    if (!checkoutOperation) read.mockImplementation(async (id: string) =>
+      Response.json({ placeId: id, subscription, canOpenStripePortal: true, billingJourney }));
+    const label = checkoutOperation ? "Continuer vers Stripe" : "Gérer l’abonnement dans Stripe";
+    await mount();
+    await vi.waitFor(() => expect(button(label)).toBeEnabled());
+    if (checkoutOperation) {
+      await act(async () => {
+        const select = host.querySelector("select")!;
+        select.value = "pro";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+    vi.useFakeTimers();
+
+    await click(label);
+    expect(post).toHaveBeenCalledTimes(1);
+    const signal = post.mock.calls[0][1].signal as AbortSignal;
+    expect(button(label)).toBeDisabled();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(signal.aborted).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
+    expect(button(label)).toBeEnabled();
+    expect(button("Actualiser le statut")).toBeEnabled();
+    if (checkoutOperation) expect(host.querySelector("select")).toHaveValue("pro");
+    await act(async () => response.resolve(Response.json(checkoutOperation ? checkoutReceipt : { url: portal, billingJourney })));
+    expect(account).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("discards the billing URL if the account reread after the receipt stalls", async () => {
+    const after = deferred<Response>();
+    account.mockResolvedValueOnce(Response.json({ id: ownerA })).mockReturnValueOnce(after.promise);
+    await mount();
+    await ready();
+    vi.useFakeTimers();
+
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(account).toHaveBeenCalledTimes(2);
+    const signal = account.mock.calls[1][0].signal as AbortSignal;
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(signal.aborted).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
+    expect(button("Continuer vers Stripe")).toBeEnabled();
+    expect(button("Actualiser le statut")).toBeEnabled();
+    await act(async () => after.resolve(Response.json({ id: ownerA })));
+    expect(redirect).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+    await click("Actualiser le statut");
+    await ready();
+    expect(read.mock.calls.map(([id]) => id)).toEqual([placeA, placeA]);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it("does not POST after an old account preflight resolves late", async () => {
     const before = deferred<Response>(); account.mockReturnValueOnce(before.promise);
     await mount(); await ready(); await click("Continuer vers Stripe");

@@ -2,8 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import OwnedSubscriptionStatus, { type OwnedSubscription } from "@/components/account/OwnedSubscriptionStatus";
-import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, ownedApiWithDeadline, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
+import { ownedApiWithDeadline, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
 import { ownedListingManageUrl } from "@/lib/ownedRoutes";
 import { OWNED_BILLING_JOURNEY, billingSessionRejected, openStripeBilling, ownedBillingEndpoint, ownedBillingError,
   ownedBillingReturn, readOwnedCheckoutPlan, saveOwnedCheckoutPlan, verifiedStripeSessionUrl,
@@ -48,13 +47,15 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
       const { id: before } = await ownedApiWithDeadline<QmapsUser>("me", request.signal);
       if (!isCurrent()) return;
       if (before !== viewer) throw new QmapsRequestError(409, "session_changed");
-      const receipt = await ownedApi<unknown>(ownedBillingEndpoint(place, viewer, operation), "POST",
-        { ...(operation === "checkout" ? { plan } : {}), billingJourney: OWNED_BILLING_JOURNEY }, request.signal);
+      // The session could already exist if its response is interrupted. Let the
+      // merchant check the recorded status and decide whether to retry.
+      const receipt = await ownedApiWithDeadline<unknown>(ownedBillingEndpoint(place, viewer, operation), request.signal, "POST",
+        { ...(operation === "checkout" ? { plan } : {}), billingJourney: OWNED_BILLING_JOURNEY });
       if (!isCurrent()) return;
       const url = verifiedStripeSessionUrl(receipt, operation);
       // A same-origin cookie may have changed while Stripe was responding.
       // Never hand the previous account's private session URL to the next one.
-      const after = await currentDirectoryAccount(request.signal);
+      const { id: after } = await ownedApiWithDeadline<QmapsUser>("me", request.signal);
       if (!isCurrent()) return;
       if (after !== viewer) throw new QmapsRequestError(409, "session_changed");
       if (operation === "checkout") saveOwnedCheckoutPlan(place, viewer, plan);
