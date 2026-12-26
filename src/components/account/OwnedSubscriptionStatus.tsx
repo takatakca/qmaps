@@ -62,9 +62,10 @@ function errorMessage(error: unknown) {
 }
 
 /** Read-only state. Optional controls mount only after a successful, current owner-scoped read. */
-export default function OwnedSubscriptionStatus({ place, viewer, children }: {
+export default function OwnedSubscriptionStatus({ place, viewer, canRefreshOnFocus, children }: {
   place: string;
   viewer: string;
+  canRefreshOnFocus?: () => boolean;
   children?: (subscription: OwnedSubscription | null, refresh: () => void, canOpenStripePortal: boolean) => ReactNode;
 }) {
   const result = useQuery({
@@ -84,6 +85,8 @@ export default function OwnedSubscriptionStatus({ place, viewer, children }: {
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
+    // A focus refresh would unmount the controls during their explicit request.
+    refetchOnWindowFocus: canRefreshOnFocus,
   });
   const error = result.error;
   const subscription = result.data?.subscription;

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import { useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import OwnedSubscriptionStatus, { type OwnedSubscription } from "@/components/account/OwnedSubscriptionStatus";
@@ -8,12 +8,12 @@ import { OWNED_BILLING_JOURNEY, billingSessionRejected, openStripeBilling, owned
   ownedBillingReturn, readOwnedCheckoutPlan, saveOwnedCheckoutPlan, verifiedStripeSessionUrl,
   type OwnedBillingOperation, type OwnedBillingPlan } from "@/lib/ownedBilling";
 
-function BillingControls({ place, viewer, subscription, canOpenStripePortal, refresh, plan, setPlan }: {
+function BillingControls({ place, viewer, subscription, canOpenStripePortal, refresh, plan, setPlan, pending }: {
   place: string; viewer: string; subscription: OwnedSubscription | null; canOpenStripePortal: boolean; refresh: () => void;
   plan: OwnedBillingPlan; setPlan: (plan: OwnedBillingPlan) => void;
+  pending: MutableRefObject<AbortController | null>;
 }) {
   const [state, setState] = useState<{ place: string; viewer: string; busy: boolean; error?: string; blocked?: boolean } | null>(null);
-  const pending = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     function restoreBillingControls(event: PageTransitionEvent) {
       if (!event.persisted || !pending.current) return;
@@ -29,7 +29,7 @@ function BillingControls({ place, viewer, subscription, canOpenStripePortal, ref
       pending.current?.abort();
       pending.current = null;
     };
-  }, [place, viewer]);
+  }, [pending, place, viewer]);
   const currentState = state?.place === place && state.viewer === viewer ? state : null;
   const busy = currentState?.busy === true;
   const blocked = currentState?.blocked === true;
@@ -101,15 +101,17 @@ export default function OwnedBilling({ place, viewer }: { place: string; viewer:
   const checkoutCanceled = returned === "cancel";
   // The controls remount while the private subscription is rechecked on return.
   const [plan, setPlan] = useState<OwnedBillingPlan>("starter");
+  const pending = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     setPlan((checkoutCanceled ? readOwnedCheckoutPlan(place, viewer) : null) ?? "starter");
   }, [place, viewer, checkoutCanceled]);
   return <div className="space-y-3">
     {returned && <p role="status">Vous êtes de retour à la facturation de ce commerce.
       {" "}Ce retour ne confirme ni paiement ni modification. Consultez le statut enregistré et actualisez-le au besoin.</p>}
-    <OwnedSubscriptionStatus place={place} viewer={viewer}>
+    <OwnedSubscriptionStatus place={place} viewer={viewer} canRefreshOnFocus={() => pending.current === null}>
       {(subscription, refresh, canOpenStripePortal) => <BillingControls key={`${viewer}:${place}`} place={place} viewer={viewer}
-        subscription={subscription} canOpenStripePortal={canOpenStripePortal} refresh={refresh} plan={plan} setPlan={setPlan} />}
+        subscription={subscription} canOpenStripePortal={canOpenStripePortal} refresh={refresh}
+        plan={plan} setPlan={setPlan} pending={pending} />}
     </OwnedSubscriptionStatus>
   </div>;
 }

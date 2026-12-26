@@ -1,4 +1,4 @@
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -81,6 +81,55 @@ afterEach(() => {
 });
 
 describe("independent owner billing journey", () => {
+  it("keeps the exact Checkout handoff during a passive tab refocus", async () => {
+    const providerResponse = deferred<Response>();
+    const backgroundRead = deferred<Response>();
+    post.mockReturnValueOnce(providerResponse.promise);
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "pro";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ plan: "pro", billingJourney });
+    expect(account).toHaveBeenCalledTimes(1);
+    read.mockReturnValueOnce(backgroundRead.promise);
+
+    try {
+      await act(async () => { focusManager.setFocused(false); });
+      await act(async () => { focusManager.setFocused(true); });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      expect(post.mock.calls[0][1].signal.aborted, "a passive read aborted the explicit Checkout").toBe(false);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(host.querySelector("select")?.value).toBe("pro");
+      await act(async () => providerResponse.resolve(Response.json(checkoutReceipt)));
+      expect(account).toHaveBeenCalledTimes(2);
+      expect(redirect).toHaveBeenCalledExactlyOnceWith(checkout);
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("still checks the current owner projection on focus when no handoff is in progress", async () => {
+    await mount(); await ready();
+    read.mockResolvedValueOnce(Response.json({ error: "Introuvable" }, { status: 404 }));
+
+    try {
+      await act(async () => { focusManager.setFocused(false); });
+      await act(async () => { focusManager.setFocused(true); });
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("indisponible"));
+      expect(button("Continuer vers Stripe")).toBeUndefined();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(post).not.toHaveBeenCalled();
+      expect(redirect).not.toHaveBeenCalled();
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
   it("treats success in the URL as navigation only, then uses the QMAPS cookie and exact account/listing on a manual Checkout", async () => {
     await mount(ownerA, placeA, ownedListingManageUrl(placeA) + "&facturation=success");
     await ready();
