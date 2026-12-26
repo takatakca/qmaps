@@ -12,6 +12,11 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const exactKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const unconfirmed = "La création n’a pas été confirmée. Votre saisie est conservée.";
 const legacy = "Cette version ne peut pas confirmer ce reçu. Relisez vos commerces avant de préparer une autre fiche.";
+const confirmedCreationConflicts = new Set([
+  "Référence déjà utilisée pour une autre création",
+  "Cette création n’est plus disponible",
+  "Session modifiée",
+]);
 
 function savedAttempt(storageKey: string): Attempt | null {
   try {
@@ -108,7 +113,10 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
           next.keyed ? { ...draft, requestId: next.key } : draft);
       } catch (error) {
         if (signal.aborted) return;
-        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) {
+        // A generic conflict can replace a response after creation committed.
+        // Preserve the reference unless the API identifies a definitive refusal.
+        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408 &&
+            (error.status !== 409 || confirmedCreationConflicts.has(error.message))) {
           // In the mixed fleet, an old endpoint can refuse the dedicated path,
           // but an earlier ambiguous attempt must not fall back to legacy writes.
           if (!attempt && (!next.keyed || error.status !== 404)) remember(null);

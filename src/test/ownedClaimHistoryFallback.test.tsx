@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
@@ -218,6 +218,60 @@ describe("private history of a listing absent from the public directory", () => 
     expect(request.mock.calls.map(([url, options]) => [url, options.method])).toEqual(
       [api + "me", ...(isNext ? [list] : []), stalled, stalled].map(url => [url, "GET"]),
     );
+  });
+
+  it.each([false, true])("retries the same claim history read despite an offline signal (next: %s)", async isNext => {
+    const list = api + "me/claims?account=" + client.id;
+    const row = (index: number) => ({
+      placeId: "00000000-0000-4000-8000-" + String(index).padStart(12, "0"),
+      name: "Dossier de suivi " + index, status: "pending", createdAt: "2026-12-01T20:00:00.000Z",
+    });
+    const items = Array.from({ length: 20 }, (_, index) => row(index + 1));
+    const cursor = items[19].placeId;
+    const next = list + "&after=" + cursor;
+    const target = isNext ? next : list;
+    const wasOnline = onlineManager.isOnline();
+    let attempts = 0;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...client, claim_history_available: true });
+      if (url === list && isNext) return Response.json({ items, nextAfter: cursor });
+      if (url === target) {
+        if (++attempts === 1) throw new TypeError("Lecture interrompue");
+        return Response.json({ items: [row(21)], nextAfter: null });
+      }
+      throw new Error("Lecture inattendue du suivi");
+    });
+    vi.stubGlobal("fetch", request);
+    try {
+      if (!isNext) await act(async () => onlineManager.setOnline(false));
+      await open("/compte?onglet=revendications");
+      if (isNext) {
+        await vi.waitFor(() => expect(button("Voir les demandes suivantes")).toBeEnabled());
+        await act(async () => {
+          onlineManager.setOnline(false);
+          button("Voir les demandes suivantes")!.click();
+        });
+      }
+
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith(target, expect.objectContaining({ method: "GET" })));
+      await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+      expect(host).toHaveTextContent(isNext ? "Impossible de charger la suite de vos demandes." : "Impossible de vérifier vos demandes.");
+      expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(isNext ? 20 : 0);
+      await act(async () => button("Réessayer")!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Dossier de suivi 21"));
+      expect(onlineManager.isOnline()).toBe(false);
+      expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(isNext ? 21 : 1);
+      const expected = [api + "me", ...(isNext ? [list] : []), target, target];
+      const requests = () => request.mock.calls.map(([url, options]) => [url, options.method]);
+      expect(requests()).toEqual(expected.map(url => [url, "GET"]));
+
+      await act(async () => onlineManager.setOnline(true));
+      await vi.waitFor(() => expect(requests()).toEqual(
+        [...expected, ...(isNext ? [list] : []), target].map(url => [url, "GET"]),
+      ));
+    } finally {
+      await act(async () => onlineManager.setOnline(wasOnline));
+    }
   });
 
   it("cancels the claim history read when leaving and ignores the previous response on return", async () => {

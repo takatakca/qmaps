@@ -1,3 +1,4 @@
+import { readClaim } from "../../server/claims.mjs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -77,6 +78,119 @@ describe("claiming a QMAPS listing", () => {
     if (shown) expect(host).toHaveTextContent(help); else expect(host).not.toHaveTextContent(help);
     expect(host).not.toHaveTextContent("Note réservée à la console");
     expect(host).not.toHaveTextContent("Détail interne à ne pas afficher");
+  });
+
+  it("does not deny current management when the new transferee still has a pending historic claim", async () => {
+    const place = { id: placeId, name: "Commerce transféré de recette", city: "Montréal", claimable: false };
+    const managedPath = `/compte?onglet=commerces&fiche=${placeId}&mode=gestion`;
+    const manageReads: string[] = [];
+    let manages = true;
+    let holdClaim = false;
+    let completeClaim!: () => void;
+    const delayedClaim = new Promise<void>(resolve => { completeClaim = resolve; });
+    const receiptQuery = vi.fn(async (statement: string, args: string[]) => {
+      expect(statement).toContain("AS management_available");
+      expect(args).toEqual([placeId]);
+      return { rows: [{ status: "pending", management_available: manages, claim_id: claimId, withdrawn: false }] };
+    });
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json(place);
+      if (url === claimPath) {
+        if (holdClaim) await delayedClaim;
+        return Response.json(await readClaim({ query: receiptQuery }, placeId, { includeWithdrawal: true, canWithdraw: true }));
+      }
+      if (url === api + "me/places" + account) return Response.json(manages ? [place] : []);
+      if (url === placePath + "/profile" + account) {
+        manageReads.push(url);
+        return Response.json({ id: placeId, name: place.name, description: null });
+      }
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
+    expect(receiptQuery).toHaveBeenCalledTimes(1);
+    const managementLink = () => host.querySelector<HTMLAnchorElement>(`a[href="${managedPath}"]`);
+    expect(button("Retirer ma demande")).toBeEnabled();
+    expect(host).not.toHaveTextContent("Vous ne pouvez pas encore gérer cette fiche.");
+    expect(managementLink()).toHaveTextContent("Gérer cette fiche");
+    await act(async () => managementLink()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Modifier ma fiche"));
+    expect(manageReads).toHaveLength(1);
+
+    await act(async () => root.render(null));
+    await open();
+    await vi.waitFor(() => expect(managementLink()).toHaveTextContent("Gérer cette fiche"));
+    holdClaim = true;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(managementLink()).toBeNull());
+
+    manages = false;
+    await act(async () => completeClaim());
+    await vi.waitFor(() => expect(button("Retirer ma demande")).toBeEnabled());
+    expect(host).toHaveTextContent("Votre demande est en cours de vérification.");
+    expect(managementLink()).toBeNull();
+    expect(receiptQuery).toHaveBeenCalledTimes(3);
+  });
+
+  it("preserves current management after withdrawing the transferee’s historic claim", async () => {
+    const place = { id: placeId, name: "Commerce transféré de recette", city: "Montréal", claimable: false };
+    const manageSelector = `a[href="/compte?onglet=commerces&fiche=${placeId}&mode=gestion"]`;
+    const withdrawalPath = `${placePath}/claim/withdrawals/${claimId}${account}`;
+    let withdrawn = false;
+    let manages = true;
+    const query = vi.fn(async () => ({ rows: [{
+      status: withdrawn ? "rejected" : "pending", management_available: manages, claim_id: claimId, withdrawn,
+    }] }));
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json(place);
+      if (url === claimPath) return Response.json(await readClaim({ query }, placeId, {
+        includeWithdrawal: true, canWithdraw: true,
+      }));
+      if (url === withdrawalPath) {
+        expect(options.method).toBe("POST");
+        expect(JSON.parse(String(options.body))).toEqual({ confirmed: true });
+        withdrawn = true;
+        return Response.json({ account: viewer.id, placeId, claimId, status: "withdrawn" });
+      }
+      throw new Error("Unexpected claim request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host.querySelector(manageSelector)).toBeInTheDocument());
+    await act(async () => button("Retirer ma demande")!.click());
+    await act(async () => button("Confirmer le retrait")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande de gestion a été retirée."));
+    await vi.waitFor(() => expect(host.querySelector(manageSelector)).toHaveTextContent("Gérer cette fiche"));
+    expect(host).not.toHaveTextContent("Cette fiche n’accepte pas de nouvelle demande de gestion.");
+    expect(button("Retirer ma demande")).toBeUndefined();
+    expect(request.mock.calls.filter(([url]) => url === withdrawalPath)).toHaveLength(1);
+
+    manages = false;
+    await act(async () => { await cache.invalidateQueries({ queryKey: ["qmaps-own-claim", viewer.id, placeId] }); });
+    await vi.waitFor(() => expect(host.querySelector(manageSelector)).toBeNull());
+    expect(host).toHaveTextContent("Votre demande de gestion a été retirée.");
+  });
+
+  it("links an existing manager without a claim directly to the managed listing", async () => {
+    const place = { id: placeId, name: "Commerce de recette créé par son titulaire", city: "Montréal", claimable: false };
+    const manageSelector = `a[href="/compte?onglet=commerces&fiche=${placeId}&mode=gestion"]`;
+    const query = vi.fn(async () => ({ rows: [{ status: "none", management_available: true }] }));
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json(place);
+      if (url === claimPath) return Response.json(await readClaim({ query }, placeId));
+      throw new Error("Unexpected claim request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host.querySelector(manageSelector)).toHaveTextContent("Gérer cette fiche"));
+    expect(request.mock.calls.filter(([url]) => url === placePath)).toHaveLength(1);
+    expect(host).not.toHaveTextContent("Cette fiche ne peut pas faire l’objet d’une demande de gestion.");
   });
 
   it("keeps the intent on the QMAPS login page, with no private request before login", async () => {

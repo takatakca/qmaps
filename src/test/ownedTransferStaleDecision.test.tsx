@@ -543,6 +543,80 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     expect(writes()).toEqual([approve]);
   });
 
+  it.each(["POST", "GET"])("recovers the exact creation receipt after a stalled %s without resending", async stalled => {
+    let requestId = "";
+    let receiptPath = "";
+    let receiptReads = 0;
+    let stalledSignal: AbortSignal | undefined;
+    let finishLate!: (response: Response) => void;
+    const lateResponse = new Promise<Response>(resolve => { finishLate = resolve; });
+    const receipt = () => Response.json({ ...parties, id, requestId, reason: null, createdAt: row.createdAt });
+    const { reads, writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
+      if (url === `/api/v1/browser/console?account=${admin}`) return Response.json({
+        places: 2, accounts: 3, media: 0, database: "PostgreSQL",
+        owner_transfers_available: true, owner_transfer_create_available: true,
+      });
+      if (url === queue && options.method === "GET") return Response.json(requestId ? [row] : []);
+      if (url === queue && options.method === "POST") {
+        const body = JSON.parse(String(options.body));
+        expect(body).toEqual({ ...parties, requestId: expect.stringMatching(/^[a-f0-9-]{36}$/), reason: null, confirmed: true });
+        requestId = body.requestId;
+        receiptPath = `${base}/requests/${requestId}?account=${admin}`;
+        if (stalled === "POST") {
+          stalledSignal = options.signal!;
+          return lateResponse;
+        }
+        return responseError(503, "Réponse de création perdue");
+      }
+      if (url === receiptPath && options.method === "GET") {
+        if (++receiptReads > 1) return receipt();
+        if (stalled === "GET") {
+          stalledSignal = options.signal!;
+          return lateResponse;
+        }
+        return responseError(503, "Reçu temporairement indisponible");
+      }
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mountWorkspace();
+    await clickQueueButton("Préparer un transfert");
+    await act(async () => {
+      for (const [name, value] of Object.entries(parties)) {
+        const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await clickQueueButton("Examiner la nouvelle demande");
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Préparer une demande de transfert"] input[type="checkbox"]')!.click());
+
+    const retry = () => button("Relire le reçu de création");
+    const created = "La demande de transfert a été créée.";
+    const receiptPaths = () => reads().filter(url => url.includes("/requests/"));
+    vi.useFakeTimers();
+    try {
+      await act(async () => button("Créer la demande en attente")!.click());
+      expect(stalledSignal?.aborted).toBe(false);
+      expect(retry()).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(8_100));
+      expect(stalledSignal?.aborted).toBe(true);
+      expect(retry()).toBeEnabled();
+      expect(receiptPaths()).toEqual([receiptPath]);
+      expect(host).not.toHaveTextContent(created);
+
+      await act(async () => retry()!.click());
+      expect(host).toHaveTextContent(created);
+      await act(async () => finishLate(responseError(403, "Ancienne réponse refusée")));
+      expect(host).toHaveTextContent(created);
+      expect(receiptPaths()).toEqual([receiptPath, receiptPath]);
+      expect(writes()).toEqual([queue]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["same administrator", "different administrator"])("keeps a creation receipt scoped across navigation for the %s", async account => {
     let viewer = admin;
     let receiptPath = "";

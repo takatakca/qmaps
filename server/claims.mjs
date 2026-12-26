@@ -64,9 +64,14 @@ export async function readClaim(db, placeId, {
     [placeId],
   );
   const claim = await claimStatus(result, ["none", "pending", "approved", "rejected", "superseded"]);
-  if (claim.status === "pending" && canWithdraw && typeof result.rows[0].claim_id === "string")
-    return { ...claim, claimId: result.rows[0].claim_id };
-  return claim.status === "approved" ? { ...claim, managementAvailable: result.rows[0].management_available === true } : claim;
+  const { claim_id: claimId, management_available: available } = result.rows[0];
+  const managementAvailable = available === true;
+  if (claim.status === "pending") return {
+    ...claim,
+    ...(canWithdraw && typeof claimId === "string" ? { claimId } : {}),
+    ...(managementAvailable ? { managementAvailable } : {}),
+  };
+  return claim.status === "approved" || managementAvailable ? { ...claim, managementAvailable } : claim;
 }
 
 export async function submitClaim(db, placeId, input, requestId, { rejectedReplayCapabilities } = {}) {

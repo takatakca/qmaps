@@ -1,3 +1,5 @@
+import { ApiError } from "../../server/accounts.mjs";
+import { createPlaceWithReceipt, readPlaceCreation } from "../../server/place-creation.mjs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
@@ -444,6 +446,131 @@ describe("entry to the owned merchant catalogue", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent("Gérer la fiche créée"));
     expect(writes).toEqual([{ ...listingDraft, requestId: expect.stringMatching(/^[a-f0-9-]{36}$/) }]);
     expect(reads).toEqual([`/api/v1/browser/me/place-creations/${writes[0].requestId}?account=qa-owner`]);
+  });
+
+  it.each([false, true])("retains one creation reference after a generic HTTP conflict (already committed: %s)", async committed => {
+    signedIn = true;
+    const account = "qa-owner";
+    const path = "/api/v1/browser/me/place-creations";
+    const accountQuery = "?account=" + account;
+    const rows: Array<{ id: string; name: string; city: string }> = [];
+    const receipts = new Map<string, { id: string; name: string; city: string; payload_hash: string }>();
+    const pool = {
+      async connect() {
+        return {
+          async query(sql: string, params: string[] = []) {
+            if (sql.startsWith("SELECT place_id AS id")) {
+              expect(params[0]).toBe(account);
+              const receipt = receipts.get(params[1]);
+              return { rows: receipt ? [receipt] : [] };
+            }
+            if (sql === "SELECT 1 FROM public.businesses WHERE owner_user_id=$1 LIMIT 10") {
+              expect(params).toEqual([account]);
+              return { rowCount: rows.length };
+            }
+            if (sql.startsWith("INSERT INTO public.businesses")) {
+              expect(params).toEqual([listingDraft.name, listingDraft.city, listingDraft.address, account]);
+              const row = { id: "b5000000-0000-4000-8000-" + String(rows.length + 1).padStart(12, "0"),
+                name: params[0], city: params[1] };
+              rows.push(row);
+              return { rows: [row] };
+            }
+            if (sql.startsWith("INSERT INTO qmaps_private.place_creation_requests")) {
+              expect(params[0]).toBe(account);
+              receipts.set(params[1], { id: params[2], payload_hash: params[3], name: params[4], city: params[5] });
+              return { rowCount: 1 };
+            }
+            if (sql === "SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=$2") {
+              expect(params[1]).toBe(account);
+              return { rowCount: rows.some(row => row.id === params[0]) ? 1 : 0 };
+            }
+            if (sql.startsWith("BEGIN") || sql.startsWith("SET") || sql.startsWith("RESET") ||
+                sql === "COMMIT" || sql === "ROLLBACK" || sql.startsWith("SELECT set_config") ||
+                sql.startsWith("SELECT pg_advisory")) return {};
+            throw new Error("Unexpected disposable database read");
+          },
+          release() {},
+        };
+      },
+    };
+    const postKeys: string[] = [];
+    const receiptReads: string[] = [];
+    const normal = apiMock();
+    const requests = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: account, handle: account, roles: ["user"],
+        place_creation_request_available: true });
+      if (url === ownedPlacesUrl) return Response.json(rows);
+      if (url === path + accountQuery && options?.method === "POST") {
+        const { requestId, name, city, address } = JSON.parse(String(options.body));
+        postKeys.push(requestId);
+        if (postKeys.length === 1 && !committed) return Response.json({ error: "Conflit HTTP en amont" }, { status: 409 });
+        const receipt = await createPlaceWithReceipt(pool, account, requestId, [name, city, address]);
+        if (postKeys.length === 1) return Response.json({ error: "Conflit HTTP en amont" }, { status: 409 });
+        return Response.json(receipt, { status: 201 });
+      }
+      if (url === `${path}/${postKeys[0]}${accountQuery}` && options?.method === "GET") {
+        receiptReads.push(url);
+        try { return Response.json(await readPlaceCreation(pool, account, postKeys[0])); }
+        catch (error) {
+          if (!(error instanceof ApiError)) throw error;
+          return Response.json({ error: error.message }, { status: error.status });
+        }
+      }
+      return normal(url, options);
+    });
+    vi.stubGlobal("fetch", requests);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    fillCreation();
+    await act(async () => submitCreation());
+    expect(postKeys).toHaveLength(1);
+    expect(rows).toHaveLength(committed ? 1 : 0);
+    const exactPath = `${path}/${postKeys[0]}${accountQuery}`;
+    const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent === label);
+    const verify = button("Vérifier la création");
+    expect(verify).toBeEnabled();
+    await act(async () => verify!.click());
+    if (!committed) {
+      await vi.waitFor(() => expect(button("Préparer une autre fiche")).toBeEnabled());
+      expect(rows).toHaveLength(0);
+      expect(postKeys).toHaveLength(1);
+      expect(host).not.toHaveTextContent("Gérer la fiche créée");
+      const retry = button("Réessayer la même création");
+      expect(retry).toBeEnabled();
+      await act(async () => retry!.click());
+    }
+    await vi.waitFor(() => expect(host).toHaveTextContent("Gérer la fiche créée"));
+    expect({
+      postCount: postKeys.length,
+      distinctRequestIds: new Set(postKeys).size,
+      listingCount: rows.length,
+      receiptReads,
+    }).toEqual({ postCount: committed ? 1 : 2, distinctRequestIds: 1, listingCount: 1, receiptReads: [exactPath] });
+  });
+
+  it.each([
+    "Référence déjà utilisée pour une autre création",
+    "Cette création n’est plus disponible",
+    "Session modifiée",
+  ])("keeps the draft editable after the API definitively refuses the first creation (%s)", async message => {
+    signedIn = true;
+    const normal = apiMock();
+    const create = vi.fn(() => Response.json({ error: message }, { status: 409 }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, request?: RequestInit) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: "qa-owner", handle: "qa-owner", roles: ["user"],
+        place_creation_request_available: true });
+      if (url === "/api/v1/browser/me/place-creations?account=qa-owner" && request?.method === "POST") return create();
+      return normal(url, request);
+    }));
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    fillCreation();
+    await act(async () => submitCreation());
+    await vi.waitFor(() => expect(host).toHaveTextContent(message));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("#place-name")).toHaveValue(listingDraft.name);
+    expect(host.querySelector("#place-name")).not.toHaveAttribute("readonly");
+    expect(host).not.toHaveTextContent("Vérifier la création");
   });
 
   it("recovers the exact receipt after a stalled creation response without replaying the POST", async () => {

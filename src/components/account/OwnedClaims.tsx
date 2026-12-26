@@ -363,7 +363,11 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
       }) | undefined>(path, signal) ?? {};
       if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");
-      if (status === "pending") return { status, ...(validWithdrawalClaim(claimId) ? { claimId } : {}) };
+      if (status === "pending") return {
+        status,
+        ...(validWithdrawalClaim(claimId) ? { claimId } : {}),
+        ...(managementAvailable === true ? { management: "available" } : {}),
+      };
       if (status === "approved") {
         if (typeof managementAvailable === "boolean") return { status, management: managementAvailable ? "available" : "unavailable" };
         if (managementAvailable === undefined) {
@@ -384,6 +388,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         if (reason === "superseded" || reason === "withdrawn") claim.reason = reason;
         else claim.rejectionCode = rejectionCode(receivedCode);
       }
+      if (managementAvailable === true) return { ...claim, management: "available" };
       // A previous decision does not determine current eligibility. Only a
       // fresh listing read can enable a new request.
       try {
@@ -409,6 +414,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     update(draftKey, previous => ({ ...previous, ...changes }));
   const status = query.data?.status;
   const eligibility = query.data?.eligibility;
+  const management = query.data?.management;
+  const canManage = !sessionRequired && !withdrawal?.sessionRequired && query.isSuccess &&
+    query.isFetchedAfterMount && !query.isFetching && management === "available";
   const missingAfterReceipt = deliveryConfirmed && status === "none";
   const showForm = !withdrawal && !sessionRequired && !query.isError && !missingAfterReceipt &&
     eligibility === "eligible" && (status === "none" || status === "rejected");
@@ -569,9 +577,8 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       </div>
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
-        {query.isFetching ? <p>Vérification de l’accès à la gestion…</p> : query.data?.management === "available" ? (
-          <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>
-        ) : query.data?.management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : <>
+        {query.isFetching ? <p>Vérification de l’accès à la gestion…</p> :
+          management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : management !== "available" && <>
           <p role="alert">Impossible de vérifier l’accès à la gestion.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Vérifier l’accès</Button>
         </>}
@@ -581,7 +588,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         </>}
       </div>
       : status === "pending" ? <div className="space-y-2">
-        <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>
+        <p role="status">Votre demande est en cours de vérification.</p>
         {submissionNotice && <p role="alert">{submissionNotice} Votre saisie est conservée.</p>}
         {!withdrawal && <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>}
       </div>
@@ -591,13 +598,15 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
       </div>
       : <>
-        {status === "rejected" && <p role="status">{rejectedMessage(query.data?.reason, query.data?.rejectionCode)}</p>}
-        {eligibility === "unknown" ? <div className="space-y-2">
+        {status === "rejected" && <p role="status">{canManage && query.data?.reason === "superseded"
+          ? "Votre demande a été close lors d’une attribution précédente."
+          : rejectedMessage(query.data?.reason, query.data?.rejectionCode)}</p>}
+        {management !== "available" && (eligibility === "unknown" ? <div className="space-y-2">
           <p role="alert">Impossible de vérifier si cette fiche accepte une nouvelle demande.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>
         </div> : !showForm && <p>{status === "rejected"
           ? "Cette fiche n’accepte pas de nouvelle demande de gestion."
-          : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>}
+          : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>)}
         {!showForm && submissionNotice && <p role={outcome === "unconfirmed" ? "alert" : "status"}>
           {submissionNotice} Votre saisie est conservée.
         </p>}
@@ -623,6 +632,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
             : status === "rejected" ? "Soumettre une nouvelle demande" : "Envoyer la demande"}</Button>
         </form>}
       </>}
+    {canManage && <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>}
     {(withdrawalId || withdrawal) && <OwnedClaimWithdrawal key={draftKey} viewer={userId} place={place.id}
       claimId={withdrawalId} attempt={withdrawal} disabled={locked}
       remember={value => {
