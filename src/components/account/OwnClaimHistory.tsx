@@ -46,6 +46,8 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
       return page(await ownedApiWithDeadline<Page>("me/claims?" + params, signal), pageParam);
     },
     enabled: available,
+    networkMode: "always",
+    refetchOnReconnect: true,
     retry: false,
     gcTime: 0,
   });

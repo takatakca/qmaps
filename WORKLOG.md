@@ -1,3 +1,5 @@
+2026-12-26 | Codex | PR #528 | deux régressions reproduites, 135 tests ciblés et Chromium isolé verts | retrouver la première page et la page suivante des demandes malgré un signal hors ligne | confirmer la CI exacte et reprendre la voie Coolify dès qu’elle est vérifiable
+
 2026-12-25 | Codex | codex/qmaps-billing-handoff-deadlines | cinq régressions reproduites, 225 tests ciblés et Chromium local verts | reprendre les commandes de facturation et la relecture du reçu de transfert après une réponse interrompue | vérifier la CI exacte puis le Web servi par Coolify
 
 2026-12-20 | Codex | PR #500 | diagnostic réaligné sur #526 | préserver le journal des favoris et les critères de comparaison des SHA et du 401 JSON | vérifier la publication par la voie Coolify existante avant fusion
