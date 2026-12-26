@@ -363,7 +363,11 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
       }) | undefined>(path, signal) ?? {};
       if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");
-      if (status === "pending") return { status, ...(validWithdrawalClaim(claimId) ? { claimId } : {}) };
+      if (status === "pending") return {
+        status,
+        ...(validWithdrawalClaim(claimId) ? { claimId } : {}),
+        ...(managementAvailable === true ? { management: "available" } : {}),
+      };
       if (status === "approved") {
         if (typeof managementAvailable === "boolean") return { status, management: managementAvailable ? "available" : "unavailable" };
         if (managementAvailable === undefined) {
@@ -581,7 +585,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         </>}
       </div>
       : status === "pending" ? <div className="space-y-2">
-        <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>
+        <p role="status">Votre demande est en cours de vérification.</p>
+        {query.isFetchedAfterMount && !query.isFetching && query.data?.management === "available" &&
+          <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>}
         {submissionNotice && <p role="alert">{submissionNotice} Votre saisie est conservée.</p>}
         {!withdrawal && <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>}
       </div>
