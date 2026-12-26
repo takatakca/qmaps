@@ -1,3 +1,5 @@
+2026-12-26 | Codex | PR #528 | deux défauts reproduits sur 898469e3, 143 tests Web et Chromium local réussis | préserver le droit de gestion après le retrait d’une demande historique et pour le titulaire sans demande | confirmer la recette PostgreSQL en CI puis suivre la publication Coolify
+
 2026-12-26 | Codex | PR #528 | défaut reproduit, 225 tests ciblés et Chromium isolé verts | rétablir le lien de gestion du titulaire confirmé après un transfert avec demande encore en attente | confirmer la recette PostgreSQL et la CI exacte avant publication autorisée
 
 2026-12-26 | Codex | PR #528 | deux défauts reproduits, 187 tests ciblés et Chromium isolé verts | conserver le reçu de création après un 409 ambigu et la demande de facturation au retour au premier plan | vérifier la CI exacte puis reprendre la voie Coolify confirmée

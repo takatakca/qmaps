@@ -90,6 +90,7 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   await profile(successor);
   const claimPath = `places/${place.id}/claim`;
   const successorClaim = () => send(bound(claimPath, successor), { member: successor });
+  assert.deepEqual(await send(bound(claimPath, owner), { member: owner }), { status: "none", managementAvailable: true });
   assert.deepEqual(await successorClaim(), { status: "pending", claimId: claim });
   const stored = () => JSON.parse(sql(`SELECT jsonb_build_object('listing',to_jsonb(b)-'updated_at','transfer',to_jsonb(t))
     FROM public.businesses b JOIN public.business_owner_transfer_requests t ON t.business_id=b.id
@@ -134,9 +135,13 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   await send(bound(`places/${place.id}/profile`, owner), { member: owner, status: 404 });
   assert.deepEqual(await successorClaim(), { status: "pending", claimId: claim, managementAvailable: true });
   assert.deepEqual(await send(bound(claimPath, owner), { member: owner }), { status: "none" });
-  assert.deepEqual(await send(bound(`${claimPath}/withdrawals/${claim}`, successor), { member: successor }), {
-    account: successor.user_id, placeId: place.id, claimId: claim, status: "pending",
-  });
+  const withdrawalPath = bound(`${claimPath}/withdrawals/${claim}`, successor);
+  const withdrawal = { account: successor.user_id, placeId: place.id, claimId: claim, status: "withdrawn" };
+  assert.deepEqual(await send(withdrawalPath, { member: successor }), { ...withdrawal, status: "pending" });
+  assert.deepEqual(await send(withdrawalPath, { member: successor, method: "POST", data: { confirmed: true } }), withdrawal);
+  assert.deepEqual(await send(withdrawalPath, { member: successor }), withdrawal);
+  assert.deepEqual(await successorClaim(), { status: "rejected", reason: "withdrawn", managementAvailable: true });
+  assert.equal((await send(bound(`places/${place.id}/profile`, successor), { member: successor })).id, place.id);
   await post(stale, "approve", { ...valid, expected: otherIds }, admin, { status: 409 });
   assert.deepEqual(stored().listing, { ...original.listing, owner_user_id: successor.user_id, is_claimed: true });
   const audit = JSON.parse(sql("SELECT to_jsonb(d) FROM qmaps_private.owner_transfer_decisions d WHERE transfer_id=:'transfer';").trim());
@@ -145,7 +150,8 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   assert.equal(audit.note, valid.note);
   assert.equal(new Date(audit.decided_at).toISOString(), approved.decidedAt);
   sql("UPDATE public.businesses SET owner_user_id=:'other' WHERE id=:'place';");
-  assert.deepEqual(await successorClaim(), { status: "pending", claimId: claim });
+  assert.deepEqual(await successorClaim(), { status: "rejected", reason: "withdrawn" });
+  assert.deepEqual(await send(bound(claimPath, otherAdmin), { member: otherAdmin }), { status: "none", managementAvailable: true });
   assert.deepEqual(await get(transfer, actors[winner]), approved, "A later ownership change must not change the historical receipt");
   sql(`DO $grants$
        DECLARE signature text;

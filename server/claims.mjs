@@ -71,7 +71,7 @@ export async function readClaim(db, placeId, {
     ...(canWithdraw && typeof claimId === "string" ? { claimId } : {}),
     ...(managementAvailable ? { managementAvailable } : {}),
   };
-  return claim.status === "approved" ? { ...claim, managementAvailable } : claim;
+  return claim.status === "approved" || managementAvailable ? { ...claim, managementAvailable } : claim;
 }
 
 export async function submitClaim(db, placeId, input, requestId, { rejectedReplayCapabilities } = {}) {
