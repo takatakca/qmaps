@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnClaimHistory from "@/components/account/OwnClaimHistory";
 import { OwnedClaim, OwnedClaimDraftScope } from "@/components/account/OwnedClaims";
 
 const base = "/api/v1/browser/places/";
@@ -44,9 +45,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function fixture(status: () => Response | Promise<Response>, posted?: (requestId: string) => Response | Promise<Response>) {
+function fixture(status: () => Response | Promise<Response>, posted?: (requestId: string) => Response | Promise<Response>,
+  history?: () => Response | Promise<Response>) {
   let acceptedPost = false;
   const request = vi.fn(async (url: string, options: RequestInit) => {
+    if (history && url === "/api/v1/browser/me/claims?account=" + viewer) return history();
     if (url === base + listing.id) return Response.json({ ...listing, claimable: true });
     if (url === base + otherListing.id) return Response.json({ ...otherListing, claimable: true });
     if (url === route && options.method === "POST") {
@@ -69,10 +72,12 @@ function fixture(status: () => Response | Promise<Response>, posted?: (requestId
   };
 }
 
-async function mount(account = viewer, place = listing) {
+async function mount(account = viewer, place = listing, history = false) {
   await act(async () => root.render(<QueryClientProvider client={queryClient}><MemoryRouter
     future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-    <OwnedClaimDraftScope><OwnedClaim userId={account} place={place} onVerifySession={vi.fn()} /></OwnedClaimDraftScope>
+    <OwnedClaimDraftScope>{history
+      ? <OwnClaimHistory viewer={account} available onVerifySession={vi.fn()} />
+      : <OwnedClaim userId={account} place={place} onVerifySession={vi.fn()} />}</OwnedClaimDraftScope>
   </MemoryRouter></QueryClientProvider>));
 }
 async function click(text: string) {
@@ -171,6 +176,105 @@ describe("relecture de la revendication après un reçu d’envoi exact", () => 
     expect(readOptions?.signal?.aborted).toBe(true);
     await act(async () => reading.finish(Response.json(pending)));
     expect(button(withdraw)).toBeUndefined();
+    expect(writes()).toEqual([[route, "POST"]]);
+  });
+});
+
+describe("envoi terminé pendant la navigation", () => {
+  const empty = () => Response.json({ items: [], nextAfter: null });
+  const historyItem = { placeId: listing.id, name: listing.name, createdAt: "2026-12-01T15:00:00Z" };
+  it.each(["vide", "en cours"])("relit uniquement l’historique du demandeur après le reçu (GET %s)", async stage => {
+    const posting = abortable();
+    const reading = abortable();
+    let key = "";
+    const history = vi.fn()
+      .mockImplementationOnce(() => stage === "vide" ? empty() : reading.promise)
+      .mockImplementation(() => Response.json({ items: [{ ...historyItem, status: "pending" }], nextAfter: null }));
+    const { request, writes } = fixture(() => Response.json(pending), id => { key = id; return posting.promise; }, history);
+    await mount();
+    await send();
+    await mount(viewer, listing, true);
+    if (stage === "vide") await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande"));
+    await vi.waitFor(() => expect(history).toHaveBeenCalledTimes(1));
+    const signal = request.mock.calls.at(-1)?.[1].signal;
+    await act(async () => posting.finish(Response.json({ status: "pending", requestId: key })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("En cours de vérification"));
+    if (stage !== "vide") {
+      expect(signal?.aborted).toBe(true);
+      await act(async () => reading.finish(empty()));
+    }
+    expect(host).toHaveTextContent(listing.name);
+    expect(host).not.toHaveTextContent("Aucune demande");
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(writes()).toEqual([[route, "POST"]]);
+  });
+
+  it("actualise un détail rouvert avant la fin de l’envoi sans rejouer le POST", async () => {
+    const posting = abortable();
+    let key = "";
+    let current = false;
+    const { claimCalls, writes } = fixture(() => Response.json(current ? pending : { status: "rejected" }),
+      id => { key = id; return posting.promise; }, empty);
+    await mount();
+    await send();
+    await mount(viewer, listing, true);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande"));
+    await mount();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande n’a pas été approuvée."));
+    current = true;
+    await act(async () => posting.finish(Response.json({ status: "pending", requestId: key })));
+    await vi.waitFor(() => expect(button(withdraw)).toBeEnabled());
+    expect(host.querySelector("form")).toBeNull();
+    expect(writes()).toEqual([[route, "POST"]]);
+    expect(claimCalls().map(([, method]) => method)).toEqual(["GET", "POST", "GET", "GET"]);
+  });
+});
+
+describe("limites de la relecture après navigation", () => {
+  it.each(["approved", "rejected"])("attend la relecture pour afficher le statut %s", async status => {
+    const posting = abortable();
+    let key = "";
+    const history = vi.fn()
+      .mockImplementationOnce(() => Response.json({ items: [], nextAfter: null }))
+      .mockImplementationOnce(() => Response.json({
+        items: [{ placeId: listing.id, name: listing.name, status, createdAt: "2026-12-01T15:00:00Z" }], nextAfter: null,
+      }));
+    const { writes } = fixture(() => Response.json(pending), id => { key = id; return posting.promise; }, history);
+    await mount(); await send();
+    await mount(viewer, listing, true);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande"));
+    await act(async () => posting.finish(Response.json({ status, requestId: key })));
+    await vi.waitFor(() => expect(host).toHaveTextContent(status === "approved" ? "Approuvée" : "Non approuvée"));
+    expect(host).not.toHaveTextContent("Gérer cette fiche");
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(writes()).toEqual([[route, "POST"]]);
+  });
+
+  it.each([401, 403, 409])("ne relance pas la lecture après un refus de l’historique (%s)", async code => {
+    const posting = abortable();
+    let key = "";
+    const history = vi.fn(() => Response.json({ error: code === 409 ? "Session modifiée" : "Refus" }, { status: code }));
+    const { writes } = fixture(() => Response.json(pending), id => { key = id; return posting.promise; }, history);
+    await mount(); await send();
+    await mount(viewer, listing, true);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Reconnectez-vous au compte"));
+    await act(async () => posting.finish(Response.json({ status: "pending", requestId: key })));
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(host).toHaveTextContent("Reconnectez-vous au compte");
+    expect(writes()).toEqual([[route, "POST"]]);
+  });
+
+  it("ignore le reçu d’un espace fermé même si le même compte est rouvert", async () => {
+    const posting = abortable();
+    let key = "";
+    const history = vi.fn(() => Response.json({ items: [], nextAfter: null }));
+    const { writes } = fixture(() => Response.json(pending), id => { key = id; return posting.promise; }, history);
+    await mount(); await send();
+    await act(async () => root.render(null));
+    await mount(viewer, listing, true);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande"));
+    await act(async () => posting.finish(Response.json({ status: "pending", requestId: key })));
+    expect(history).toHaveBeenCalledTimes(1);
     expect(writes()).toEqual([[route, "POST"]]);
   });
 });

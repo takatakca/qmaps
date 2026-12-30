@@ -162,6 +162,34 @@ describe("independent claim withdrawal", () => {
       expect(host).not.toHaveTextContent(another);
       expect(button(begin)).toBeUndefined();
     });
+    it.each(["conflict", "approved", "rejected", "superseded"])(
+      "keeps an already decided claim closed after a stale read (%s)", async outcome => {
+        let stale = true;
+        const request = requestWith((path, method) => {
+          if (path === claim) return Response.json(stale ? pending : { ...pending, claimId: other });
+          if (path === exact && method === "POST") {
+            if (outcome === "conflict") return failed(409, "La demande n’est plus en attente");
+            throw new TypeError("Réponse perdue");
+          }
+          if (path === exact) return Response.json({ ...receipt, status: outcome });
+          throw new Error("Unexpected request");
+        });
+        await mount(surface); await click(begin); await click(confirm);
+        await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de confirmer le statut actuel."));
+        expect(button(begin)).toBeUndefined();
+        expect(button(confirm)).toBeUndefined();
+        expect(host).not.toHaveTextContent(confirmed);
+        expect(host).not.toHaveTextContent("Gérer cette fiche");
+        stale = false;
+        await click(surface === "detail" ? "Actualiser le statut" : "Réessayer le suivi");
+        await vi.waitFor(() => expect(button(begin)).toBeEnabled());
+        expect(host).not.toHaveTextContent(confirmed);
+        expect(button(confirm)).toBeUndefined();
+        expect(request.mock.calls.filter(([path]) => path === exact).map(([, opts]) => opts.method))
+          .toEqual(outcome === "conflict" ? ["POST"] : ["POST", "GET"]);
+        expect(request.mock.calls.filter(([, opts]) => opts.method === "POST")).toHaveLength(1);
+      },
+    );
     it("never offers to withdraw the confirmed ID again from a stale read", async () => {
       let stale = true;
       await recover(() => Response.json(stale ? pending : optedOut));

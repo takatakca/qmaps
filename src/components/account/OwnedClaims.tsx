@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import OwnedClaimDecisionHistory from "@/components/account/OwnedClaimDecisionHistory";
-import OwnedClaimWithdrawal, { type ClaimWithdrawalAttempt } from "@/components/account/OwnedClaimWithdrawal";
+import OwnedClaimWithdrawal, { type ClaimWithdrawalAttempt, type WithdrawalResolution } from "@/components/account/OwnedClaimWithdrawal";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
@@ -115,6 +115,10 @@ export function OwnedClaimDraftScope({ children }: { children: ReactNode }) {
   // mounted workspace. Moving between detail/history never reopens its POST.
   const [withdrawals, setWithdrawals] = useState<Record<string, ClaimWithdrawalAttempt>>({});
   const sending = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    const inFlight = sending.current;
+    return () => inFlight.clear();
+  }, []);
   const update = useCallback<ClaimDrafts["update"]>((key, patch) => {
     setRecords(previous => ({ ...previous, [key]: patch(previous[key] ?? emptyClaimDraft) }));
   }, []);
@@ -148,6 +152,26 @@ const missingRoute = (error: unknown) => error instanceof QmapsRequestError && e
 const ambiguousResponse = (error: unknown) => !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
 const needsSessionVerification = (error: unknown) => error instanceof QmapsRequestError &&
   (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
+
+// A completed POST can outlive its detail screen. A GET started before the
+// receipt (including the initial history page) cannot confirm the new state.
+async function refreshMountedClaimViews(cache: QueryClient, userId: string, placeId: string) {
+  const keys = [
+    ["qmaps-own-claim-history", userId],
+    ["qmaps-own-claim", userId, placeId],
+    ["qmaps-own-unavailable-claim-history", userId, placeId],
+    ["qmaps-own-claim-entry", userId, placeId],
+  ];
+  await Promise.all(keys.map(async queryKey => {
+    const filter = { queryKey, exact: true, type: "active" as const };
+    const current = cache.getQueryCache().find(filter);
+    if (!current) return;
+    const error = current.state.error;
+    if (needsSessionVerification(error) || (error instanceof QmapsRequestError && error.status === 403)) return;
+    await cache.cancelQueries(filter);
+    if (cache.getQueryCache().find(filter) === current) await cache.refetchQueries(filter);
+  }));
+}
 
 async function readClaimSubmission(placePath: string, account: string, requestId: string, controller: AbortController) {
   const params = new URLSearchParams({ account, requestId });
@@ -268,17 +292,21 @@ export function OwnedUnavailableClaimHistory(props: UnavailableClaimProps) {
 // An exact receipt proves only the outcome of the selected request. A later
 // read can describe a different request, or still report the old one as pending.
 function useWithdrawalReceipt(scope: string, hidden: boolean, pendingId?: string) {
-  const [receipt, setReceipt] = useState<{ scope: string; id: string } | null>(null);
+  const [receipt, setReceipt] = useState<{ scope: string; id: string; withdrawn: boolean } | null>(null);
   useEffect(() => {
     if (receipt && (hidden || receipt.scope !== scope)) setReceipt(null);
   }, [hidden, receipt, scope]);
   const id = !hidden && receipt?.scope === scope ? receipt.id : undefined;
   const stale = !!id && id === pendingId;
-  const notice = id && <p role="status">
+  const notice = id && receipt?.withdrawn && <p role="status">
     Le reçu confirme le retrait de votre demande.
     {pendingId && !stale && " La demande en attente est une autre demande."}
   </p>;
-  return { notice, stale, confirm: (id: string) => setReceipt({ scope, id }) };
+  function resolve(id: string, outcome: WithdrawalResolution) {
+    // Only a pending receipt after a refused write can reopen this exact ID.
+    setReceipt(outcome === "pending" ? null : { scope, id, withdrawn: outcome === "withdrawn" });
+  }
+  return { notice, stale, resolve };
 }
 
 function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession }: UnavailableClaimProps) {
@@ -340,8 +368,8 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
       remember={value => {
         if (value?.sessionRequired) void cache.cancelQueries({ queryKey, exact: true });
         rememberWithdrawal(key, value);
-      }} onResolved={(id, withdrawn) => {
-        if (withdrawn) receipt.confirm(id);
+      }} onResolved={(id, outcome) => {
+        receipt.resolve(id, outcome);
         void cache.invalidateQueries({ queryKey: ["qmaps-own-claim-history", userId], exact: true });
         void history.refetch();
       }} />
@@ -516,28 +544,26 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (result?.status === "pending" && (exact || result.requestId === undefined)) {
         // A legacy server accepts the extra field but only returns pending.
         patch({ submission: null, draft: emptyClaimContact, error: "", deliveryConfirmed: exact });
-        if (activeClaimScope.current !== draftKey) return;
-        await cache.cancelQueries({ queryKey, exact: true });
-        if (activeClaimScope.current !== draftKey) return;
-        cache.setQueryData<ClaimState>(queryKey, { status: "pending" });
-        // Modern APIs can expose a distinct claim ID for withdrawal. Keep the
-        // accepted submission if its follow-up read fails, and never resend it.
-        if (exact) await query.refetch({ throwOnError: false });
-        return;
+        if (activeClaimScope.current === draftKey) await cache.cancelQueries({ queryKey, exact: true });
       } else if (exact && result.status === "rejected") {
-        // The exact attempt is closed even if the ordinary status read fails.
         // Its receipt neither confirms the current state nor enables a new claim.
         patch(rejectedAttempt(result.reason, result.rejectionCode));
-        if (activeClaimScope.current === draftKey) await query.refetch();
-        return;
       } else if (exact && result.status === "approved") {
-        // This proves delivery of the exact attempt. Only the current status
-        // read can establish whether this account still manages the listing.
+        // Only a fresh read can establish whether this account still manages the listing.
         patch({ submission: null, draft: emptyClaimContact, error: "", deliveryConfirmed: true });
-        if (activeClaimScope.current === draftKey) await query.refetch({ throwOnError: false });
+      } else {
+        throw new Error("La demande n’a pas pu être confirmée.");
+      }
+      if (activeClaimScope.current !== draftKey) {
+        if (sending.has(draftKey)) await refreshMountedClaimViews(cache, userId, place.id);
         return;
       }
-      throw new Error("La demande n’a pas pu être confirmée.");
+      if (result.status === "pending") {
+        cache.setQueryData<ClaimState>(queryKey, { status: "pending" });
+        // A modern status GET can expose a distinct claim ID for withdrawal.
+        if (!exact) return;
+      }
+      await query.refetch({ throwOnError: false });
     } catch (failure) {
       const ambiguous = ambiguousResponse(failure);
       const refusal = failure instanceof QmapsRequestError ? failure : null;
@@ -571,8 +597,8 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     : outcome === "withdrawn" ? "Le reçu confirme que ce nouvel envoi a été retiré." : null;
   const withdrawalId = query.isSuccess && !sessionRequired && status === "pending" ? query.data.claimId : undefined;
   const receipt = useWithdrawalReceipt(draftKey, !!withdrawal || sessionRequired || verifySession, withdrawalId);
-  function resolveWithdrawal(id: string, withdrawn: boolean) {
-    if (withdrawn) receipt.confirm(id);
+  function resolveWithdrawal(id: string, outcome: WithdrawalResolution) {
+    receipt.resolve(id, outcome);
     void cache.invalidateQueries({ queryKey: ["qmaps-own-claim-history", userId], exact: true });
     void query.refetch();
   }

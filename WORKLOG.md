@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser la demande après navigation et bloquer un nouveau retrait après décision concurrente | vérifier la CI et maintenir le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | protéger la sélection de catégories après changement de compte et conserver les autres choix en cas de désactivation | vérifier la CI et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | brouillon | retrait nº 35 depuis l’historique autonome, confirmation par relecture sans réécriture et annulation au changement de compte | vérifier la CI puis les deux domaines après levée du gel VPS2

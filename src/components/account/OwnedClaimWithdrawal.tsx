@@ -9,6 +9,7 @@ const deniedSession = (error: unknown) => error instanceof QmapsRequestError &&
   (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
 const states = ["pending", "withdrawn", "approved", "rejected", "superseded"] as const;
 type ReceiptStatus = (typeof states)[number];
+export type WithdrawalResolution = ReceiptStatus | "conflict";
 const withdrawalDeadlineMs = 9_000;
 
 function readReceipt(value: unknown, account: string, placeId: string, claimId: string): ReceiptStatus | null {
@@ -25,7 +26,7 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
   attempt?: ClaimWithdrawalAttempt;
   disabled: boolean;
   remember: (attempt: ClaimWithdrawalAttempt | null) => void;
-  onResolved: (claimId: string, withdrawn: boolean) => void;
+  onResolved: (claimId: string, outcome: WithdrawalResolution) => void;
 }) {
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,10 +40,10 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
     setNotice("");
   }
 
-  function resolved(id: string, withdrawn: boolean) {
+  function resolved(id: string, outcome: WithdrawalResolution) {
     remember(null);
     setNotice("");
-    onResolved(id, withdrawn);
+    onResolved(id, outcome);
   }
   async function reread(pending: ClaimWithdrawalAttempt, signal: AbortSignal) {
     const id = pending.claimId;
@@ -55,7 +56,7 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
       // A matching pending receipt reopens confirmation only after the POST
       // was refused before the withdrawal could run.
       if (!state || (state === "pending" && !pending.writeRefused)) setNotice(unconfirmed);
-      else resolved(id, state === "withdrawn");
+      else resolved(id, state);
     } catch (error) {
       if (signal.aborted) return;
       if (deniedSession(error)) rememberSession(pending);
@@ -87,12 +88,12 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
           signal, scoped => ownedApi<unknown>(path(claimId), "POST", { confirmed: true }, scoped), withdrawalDeadlineMs,
         );
         if (signal.aborted) return;
-        if (readReceipt(receipt, viewer, place, claimId) === "withdrawn") return resolved(claimId, true);
+        if (readReceipt(receipt, viewer, place, claimId) === "withdrawn") return resolved(claimId, "withdrawn");
       } catch (error) {
         if (signal.aborted) return;
         if (deniedSession(error)) return rememberSession({ ...submitted, writeRefused: true });
         if (error instanceof QmapsRequestError && error.status === 409 && error.message === "La demande n’est plus en attente") {
-          return resolved(claimId, false);
+          return resolved(claimId, "conflict");
         }
       }
       // Transport failure, a missing route or an unexpected receipt does not
