@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 
 const [phase, filename, ...extra] = process.argv.slice(2);
@@ -47,11 +48,106 @@ function transport(origin) {
 }
 
 function validFixture(record) {
-  return record?.version === 2 && exact(record.seed, /^[a-f0-9]{16}$/, 16) &&
+  return record?.version === 3 && [record.approval, record.original, record.replacement].every(id) &&
+    new Set([record.approval, record.original, record.replacement]).size === 3 && exact(record.seed, /^[a-f0-9]{16}$/, 16) &&
     Array.isArray(record.listings) && record.listings.length === 3 && record.listings.every(id) &&
     new Set(record.listings).size === 3 && names.every(role => id(record.actors?.[role]?.id) &&
       exact(record.actors[role].password, /^[A-Za-z0-9_-]{32}$/, 32)) &&
     new Set(names.map(role => record.actors[role].id)).size === names.length;
+}
+
+const retryPlace = process.env.QMAPS_UPGRADE_RETRY_PLACE;
+function checkSeparateHistory(history) {
+  const rows = history?.items;
+  requireCheck(Array.isArray(rows) && history.nextAfter === null, "Invalid separate claim history");
+  if (!baselineHasClaims || phase === "baseline") {
+    requireCheck(rows.length === 0, "Another account's claim leaked into empty history");
+  } else {
+    const status = phase === "candidate" ? "pending" : "rejected";
+    requireCheck(rows.length === 1 && rows[0]?.placeId === retryPlace && rows[0].status === status,
+      "Expected only this account's separate claim");
+  }
+}
+
+async function checkSubmission(request, actor, place, requestId, expected, label) {
+  const path = `/places/${place}/claim/receipt?account=${actor.id}&requestId=${requestId}`;
+  const { data } = await request(path, 200, label, actor);
+  requireCheck(isDeepStrictEqual(data, { ...expected, requestId }), label + ": wrong submission receipt");
+}
+
+// One listing, two submissions by the same applicant. Never replay the first
+// submission to discover its outcome, even after switching API images.
+async function checkWithdrawal(request, fixture, { client, observer, reviewer }) {
+  requireCheck(id(retryPlace), "Missing isolated retry listing");
+  const base = `/places/${retryPlace}/claim`;
+  const own = `${base}?account=${client.id}`;
+  const submit = async requestId => {
+    const { data } = await request(own, 200, "Submit on previous API", {
+      ...client, method: "POST", body: {
+        requestId, contactName: "Demandeur de recette", email: "retrait@example.invalid",
+        message: "Demande sur la fiche réservée à la recette de retrait.",
+      },
+    });
+    requireCheck(isDeepStrictEqual(data, { status: "pending", requestId }), "Wrong previous API submission");
+  };
+  if (phase === "baseline") return submit(fixture.original);
+
+  const claimId = process.env.QMAPS_UPGRADE_ORIGINAL_CLAIM;
+  requireCheck(id(claimId), "Missing original claim on the retained volume");
+  const withdrawal = `${base}/withdrawals/${claimId}?account=${client.id}`;
+  const confirm = { method: "POST", body: { confirmed: true } };
+  const current = async expected => {
+    const { data } = await request(own, 200, "Current claim", client);
+    requireCheck(isDeepStrictEqual(data, expected), "Wrong current claim on the retry listing");
+  };
+  const queue = async () => {
+    const { data } = await request(`/console/claims?account=${reviewer.id}`, 200, "Separate claim queue", reviewer);
+    requireCheck(Array.isArray(data), "Expected a claim queue");
+    return data.filter(row => row.placeId === retryPlace);
+  };
+  await request(`/places/${retryPlace}/profile?account=${client.id}`, 404, "No ownership through withdrawal", client);
+  if (phase === "candidate") {
+    await checkSubmission(request, client, retryPlace, fixture.original, { status: "pending" }, "Pre-migration submission");
+    await current({ status: "pending", claimId });
+    // Ignore the response body to exercise recovery from a lost confirmation.
+    await request(withdrawal, 200, "Withdraw once", { ...client, ...confirm });
+    return;
+  }
+  if (phase === "rollback") {
+    await current({ status: "rejected" });
+    await request(withdrawal, 404, "No withdrawal route on previous API", client);
+    await request(`${base}/receipt?account=${client.id}&requestId=${fixture.original}`, 404,
+      "No submission receipt route on previous API", client);
+    requireCheck((await queue()).length === 0, "Withdrawn claim reappeared in the queue");
+    for (const action of ["approve", "reject"]) {
+      await request(`/console/claims/${claimId}/${action}?account=${reviewer.id}`, 409,
+        "Late decision on withdrawn claim", { ...reviewer, ...confirm });
+    }
+    const { data: decision } = await request(`/console/claims/${claimId}?account=${reviewer.id}`, 200,
+      "Previous API withdrawal attribution", reviewer);
+    requireCheck(isDeepStrictEqual(decision, {
+      id: claimId, status: "rejected", decidedByViewer: false, attributionConfirmed: false,
+    }), "The previous API attributed a withdrawal to the reviewer");
+    return submit(fixture.replacement);
+  }
+
+  await checkSubmission(request, client, retryPlace, fixture.original,
+    { status: "rejected", reason: "withdrawn" }, "Withdrawn submission after recovery");
+  const { data } = await request(withdrawal, 200, "Recovered withdrawal", client);
+  requireCheck(isDeepStrictEqual(data, { account: client.id, placeId: retryPlace, claimId, status: "withdrawn" }),
+    "Lost withdrawal receipt after recovery");
+  await request(`${base}/withdrawals/${claimId}?account=${observer.id}`, 404, "Unrelated withdrawal reader", observer);
+  await request(`${base}/receipt?account=${observer.id}&requestId=${fixture.original}`, 404,
+    "Another account cannot read the withdrawn submission", observer);
+  const pending = await queue();
+  requireCheck(pending.length === 1 && id(pending[0].id) && pending[0].id !== claimId,
+    "Expected only the new claim in the queue");
+  await request(withdrawal, 409, "Stale withdrawal cannot consume replacement", { ...client, ...confirm });
+  await checkSubmission(request, client, retryPlace, fixture.replacement, { status: "pending" }, "Replacement after recovery");
+  const rows = await queue();
+  requireCheck(rows.length === 1 && rows[0].id === pending[0].id, "Stale withdrawal changed the pending claim");
+  await current({ status: "pending", claimId: rows[0].id });
+  console.log("QMAPS recovered withdrawn and replacement receipts across rollback without replaying either submission.");
 }
 
 async function run(request, file, origin) {
@@ -61,7 +157,10 @@ async function run(request, file, origin) {
     requireCheck(health?.service === "QMAPS" && health.database === "PostgreSQL", "Expected a local QMAPS PostgreSQL stack");
     const seed = phase === "baseline" ? randomBytes(8).toString("hex") : null;
     let fixture;
-    if (seed) fixture = { version: 2, seed, actors: {}, listings: [] };
+    if (seed) fixture = {
+      version: 3, seed, actors: {}, listings: [],
+      approval: randomUUID(), original: randomUUID(), replacement: randomUUID(),
+    };
     else {
       try { fixture = JSON.parse(await file.readFile("utf8")); }
       catch { throw new FixtureError("Invalid private fixture file"); }
@@ -183,15 +282,28 @@ async function run(request, file, origin) {
         rows[0]?.name === handoffName && rows[0]?.city === city,
         "Transferred owner listing identities: wrong selection or missing listing");
     }
+    const afterApproval = phase === "rollback" || phase === "resume";
     for (const [index, listing] of fixture.listings.entries()) {
-      const name = phase === "rollback" && index === 0 ? editedName :
+      const name = afterApproval && index === 0 ? editedName :
         !seed && index === 2 ? handoffName : listingName(index, fixture.seed);
-      await readPublicListing(listing, name, phase === "rollback" && index === 2 ? handoffDescription : null);
+      await readPublicListing(listing, name, afterApproval && index === 2 ? handoffDescription : null);
     }
     await read("client", [{ id: second, dismissed: false }, { id: first, dismissed: true }]);
     await read("observer", [{ id: first, dismissed: false }]);
     const wrongScope = (await request(`${preferences}?account=${client.id}`, 409, "Changed preference account", observer)).data;
     message(wrongScope, "Changed preference account", "Session modifiée");
+
+    if (phase === "resume") {
+      await checkSubmission(request, observer, handoff, fixture.approval, { status: "approved" }, "Approved submission after recovery");
+      const { data: profile } = await request(`/places/${handoff}/profile?account=${observer.id}`, 200,
+        "Attributed profile after recovery", observer);
+      requireCheck(profile?.id === handoff && profile.name === handoffName && profile.description === handoffDescription,
+        "Recovery did not retain the newly attributed profile");
+      await readEditedOwnerList();
+      await readHandoffOwner();
+      if (baselineHasClaims) await checkWithdrawal(request, fixture, sessions);
+      return;
+    }
 
     const claim = `/places/${first}/claim`;
     const claimsAvailable = phase === "candidate" || baselineHasClaims;
@@ -245,8 +357,7 @@ async function run(request, file, origin) {
         Object.keys(previous).sort().join(",") === "createdAt,name,placeId,status",
         "Own legacy claim history after upgrade: unexpected state or projection");
       const { data: otherHistory } = await request(historyPath(client), 200, "Separate claim history after upgrade", client);
-      requireCheck(Array.isArray(otherHistory?.items) && otherHistory.items.length === 0 && otherHistory.nextAfter === null,
-        "Separate claim history after upgrade: unexpected request");
+      checkSeparateHistory(otherHistory);
       message((await request(historyPath(observer), 409, "Changed claim history account after upgrade", client)).data,
         "Changed claim history account after upgrade", "Session modifiée");
 
@@ -254,7 +365,7 @@ async function run(request, file, origin) {
       const candidateHandoff = (await request(`/places/${handoff}`, 200, "Preexisting claimable guest listing")).data;
       requireCheck(candidateHandoff?.id === handoff && candidateHandoff.claimable === true,
         "Preexisting synthetic listing is not claimable after upgrade");
-      const requestId = randomUUID();
+      const requestId = fixture.approval;
       const submission = (await request(claimPath(observer), 200, "Persisted claim submission after upgrade", {
         ...observer, method: "POST", body: {
           requestId, contactName: "Demandeur de recette", email: "demandeur@example.invalid",
@@ -341,8 +452,7 @@ async function run(request, file, origin) {
 
       const { data: ownHistory } = await request(historyPath(observer), 200, "Previous API own claim history", observer);
       const { data: otherHistory } = await request(historyPath(client), 200, "Previous API separate claim history", client);
-      requireCheck(Array.isArray(otherHistory?.items) && otherHistory.items.length === 0 && otherHistory.nextAfter === null,
-        "Previous API exposed another account's claim history");
+      checkSeparateHistory(otherHistory);
       if (seed) {
         requireCheck(Array.isArray(ownHistory?.items) && ownHistory.items.length === 0 && ownHistory.nextAfter === null,
           "Previous API unexpectedly found a claim before seeding");
@@ -374,6 +484,7 @@ async function run(request, file, origin) {
         await readHandoffOwner();
       }
     }
+    if (baselineHasClaims) await checkWithdrawal(request, fixture, sessions);
     if (seed) await file.writeFile(JSON.stringify(fixture) + "\n", "utf8");
   } finally {
     const closed = await Promise.allSettled([...openSessions].map(cookie =>
@@ -383,8 +494,8 @@ async function run(request, file, origin) {
 }
 
 try {
-  requireCheck(["baseline", "candidate", "rollback", "owner-columns"].includes(phase) && !extra.length && filename &&
-    isAbsolute(filename) && resolve(filename) === filename, "Usage: release-upgrade-fixture.mjs <baseline|candidate|rollback|owner-columns> <privateFile>");
+  requireCheck(["baseline", "candidate", "rollback", "resume", "owner-columns"].includes(phase) && !extra.length && filename &&
+    isAbsolute(filename) && resolve(filename) === filename, "Usage: release-upgrade-fixture.mjs <baseline|candidate|rollback|resume|owner-columns> <privateFile>");
   const origin = process.env.QMAPS_TEST_ORIGIN ?? "";
   const port = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(origin)?.[1];
   requireCheck(port && Number(port) >= 1024 && Number(port) <= 65535 && origin.endsWith(`:${port}`), "Expected an explicit disposable loopback origin");
@@ -410,6 +521,7 @@ try {
   if (phase === "rollback") console.log("QMAPS guarded profile edit persists in the old API public listing and owner list after rollback.");
   if (phase === "rollback") console.log("QMAPS approved claim ownership persists in the old API after image rollback.");
   if (phase === "rollback") console.log("QMAPS imported name and isolated description edit persist in the old API.");
+  if (phase === "resume") console.log("QMAPS candidate recovered the approved submission and owner profile after rollback.");
 } catch (error) {
   console.error("QMAPS isolated release fixture failed: " + (error instanceof FixtureError ? error.message : "unexpected local error"));
   process.exitCode = 1;

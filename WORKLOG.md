@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | retrouver les reçus exacts après retour arrière et reprise, distinguer retrait et nouvelle demande | surveiller la CI et conserver le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le nom et la description des fiches gérées après restauration, même à décomptes constants | confirmer la CI et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness | recette PostgreSQL 17 isolée réussie | vérifier les revendications Unicode, les droits de gestion et la restauration des préférences #35 | attendre la CI et la levée du gel VPS2 avant toute fusion, puis vérifier les deux domaines

@@ -151,7 +151,20 @@ before=$(ledger)
 check_ledger "$baseline" "$before"
 printf 'QMAPS baseline migration receipts: %s\n' "$(printf '%s\n' "$before" | wc -l)"
 [[ $(schema_marker) == f ]] || fail "Baseline already has the candidate schema marker"
+if [[ $QMAPS_UPGRADE_BASELINE_HAS_CLAIMS == 1 ]]; then
+  # Keep the withdrawal independent of the listing used for the approval.
+  QMAPS_UPGRADE_RETRY_PLACE=$(execute_sql "insert into public.businesses(name,address,city,is_active,is_claimed)
+    values ('Fiche de recette du retrait','Adresse de recette','Laval',true,false) returning id")
+  [[ $QMAPS_UPGRADE_RETRY_PLACE =~ ^[0-9a-f-]{36}$ ]] || fail "Missing disposable retry listing"
+  export QMAPS_UPGRADE_RETRY_PLACE
+fi
 check_api baseline "$old_image_id"
+if [[ $QMAPS_UPGRADE_BASELINE_HAS_CLAIMS == 1 ]]; then
+  QMAPS_UPGRADE_ORIGINAL_CLAIM=$(execute_sql "select id from public.business_claim_requests
+    where business_id='$QMAPS_UPGRADE_RETRY_PLACE' and status='pending' and submission_id is not null")
+  [[ $QMAPS_UPGRADE_ORIGINAL_CLAIM =~ ^[0-9a-f-]{36}$ ]] || fail "Expected one pre-migration submission"
+  export QMAPS_UPGRADE_ORIGINAL_CLAIM
+fi
 # Prove the guard is installed on the original volume, not inherited from a fresh image.
 [[ $(execute_sql "select to_regnamespace('qmaps_closure_private') is null") == t ]] || fail "Baseline unexpectedly contains closure attestation schema"
 execute_sql "insert into public.account_deletion_requests(id,user_id,status) values ('e2222222-2222-4222-8222-222222222229','e1111111-1111-4111-8111-111111111119','completed')" >/dev/null
@@ -504,4 +517,15 @@ check_database
 [[ $(ledger) == "$after" && $(schema_marker) == t ]] || fail "API rollback must not downgrade PostgreSQL"
 [[ $(rating_receipt) == "$corrected_ratings" ]] || fail "API rollback changed corrected public ratings"
 check_api rollback "$old_image_id"
+
+# Return to the very same candidate image and recover the exact receipts.
+compose_manifest="$candidate/compose.qmaps.yaml"
+export QMAPS_UPGRADE_API_CONTEXT="$candidate" QMAPS_UPGRADE_API_IMAGE="$new_image"
+export SOURCE_COMMIT="$candidate_sha"
+run "Resume the retained candidate API" compose up --no-deps --force-recreate --no-build --pull never --wait --wait-timeout 90 qmaps-api
+check_database
+check_api resume "$new_image_id"
+[[ $(ledger) == "$after" && $(schema_marker) == t ]] || fail "API recovery changed the migration ledger"
+[[ $(rating_receipt) == "$corrected_ratings" ]] || fail "API recovery changed corrected public ratings"
+
 printf '\n%s\n' 'QMAPS API upgrade, idempotent migration and image-only rollback passed on the same disposable PostgreSQL volume.'
