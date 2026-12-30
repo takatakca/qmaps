@@ -46,15 +46,18 @@ afterEach(async () => {
 });
 
 function fixture(status: () => Response | Promise<Response>, posted?: (requestId: string) => Response | Promise<Response>,
-  history?: () => Response | Promise<Response>) {
+  history?: () => Response | Promise<Response>, receipt?: () => Response | Promise<Response>) {
+  let receiptPath = "";
   let acceptedPost = false;
   const request = vi.fn(async (url: string, options: RequestInit) => {
+    if (receipt && url === receiptPath && options.method === "GET") return receipt();
     if (history && url === "/api/v1/browser/me/claims?account=" + viewer) return history();
     if (url === base + listing.id) return Response.json({ ...listing, claimable: true });
     if (url === base + otherListing.id) return Response.json({ ...otherListing, claimable: true });
     if (url === route && options.method === "POST") {
       const fields = JSON.parse(String(options.body));
       expect(fields).toEqual({ ...contact, requestId: expect.any(String) });
+      receiptPath = base + listing.id + "/claim/receipt?account=" + viewer + "&requestId=" + fields.requestId;
       acceptedPost = true;
       return posted?.(fields.requestId) ?? Response.json({ status: "pending", requestId: fields.requestId });
     }
@@ -206,6 +209,74 @@ describe("envoi terminé pendant la navigation", () => {
     expect(host).toHaveTextContent(listing.name);
     expect(host).not.toHaveTextContent("Aucune demande");
     expect(history).toHaveBeenCalledTimes(2);
+    expect(writes()).toEqual([[route, "POST"]]);
+  });
+
+  it.each(["automatique", "manuelle"])("actualise l’historique après récupération %s du reçu exact", async mode => {
+    const posting = abortable();
+    const reading = abortable();
+    let key = "";
+    const history = vi.fn()
+      .mockImplementationOnce(empty)
+      .mockImplementation(() => Response.json({ items: [{ ...historyItem, status: "pending" }], nextAfter: null }));
+    const receipt = vi.fn(() => reading.promise);
+    if (mode === "manuelle") receipt.mockResolvedValueOnce(Response.json({}, { status: 404 }));
+    const { claimCalls, writes } = fixture(() => Response.json(pending), id => { key = id; return posting.promise; }, history, receipt);
+    await mount(); await send();
+    const loseResponse = () => act(async () => posting.finish(Response.json({}, { status: 503 })));
+    if (mode === "manuelle") {
+      await loseResponse();
+      await click("Actualiser le statut");
+      expect(receipt).toHaveBeenCalledTimes(2);
+    }
+    await mount(viewer, listing, true);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande"));
+    if (mode === "automatique") await loseResponse();
+    expect(receipt).toHaveBeenCalledTimes(mode === "automatique" ? 1 : 2);
+    await act(async () => reading.finish(Response.json({ status: "pending", requestId: key })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("En cours de vérification"));
+    expect(host).toHaveTextContent(listing.name);
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(writes()).toEqual([[route, "POST"]]);
+    expect(claimCalls()).toHaveLength(mode === "automatique" ? 2 : 3);
+  });
+
+  it.each(["autre reçu", "session modifiée"])("ne confirme rien sur un historique ouvert sans reçu exact (%s)", async stage => {
+    const posting = abortable();
+    const history = vi.fn(empty);
+    const receipt = vi.fn(() => stage === "autre reçu"
+      ? Response.json({ status: "pending", requestId: crypto.randomUUID() })
+      : Response.json({ error: "Session modifiée" }, { status: 409 }));
+    const { claimCalls, writes } = fixture(() => Response.json(pending), () => posting.promise, history, receipt);
+    await mount(); await send();
+    await mount(viewer, listing, true);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande"));
+    await act(async () => posting.finish(Response.json({}, { status: 503 })));
+    expect(receipt).toHaveBeenCalledTimes(1);
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(claimCalls()).toEqual([[route, "GET"], [route, "POST"]]);
+    expect(writes()).toEqual([[route, "POST"]]);
+    expect(host).not.toHaveTextContent("En cours de vérification");
+  });
+
+  it.each(["envoi", "reçu"])("ne poursuit pas les lectures si l’espace a été fermé pendant la réponse (%s)", async stage => {
+    const posting = abortable();
+    const reading = abortable();
+    let key = "";
+    const history = vi.fn(empty);
+    const receipt = vi.fn(() => reading.promise);
+    const { claimCalls, writes } = fixture(() => Response.json(pending), id => { key = id; return posting.promise; }, history, receipt);
+    await mount(); await send();
+    const loseResponse = () => act(async () => posting.finish(Response.json({}, { status: 503 })));
+    if (stage === "reçu") await loseResponse();
+    await act(async () => root.render(null));
+    await mount(viewer, listing, true);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande"));
+    if (stage === "envoi") await loseResponse();
+    await act(async () => reading.finish(Response.json({ status: "pending", requestId: key })));
+    expect(receipt).toHaveBeenCalledTimes(stage === "envoi" ? 0 : 1);
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(claimCalls()).toEqual([[route, "GET"], [route, "POST"]]);
     expect(writes()).toEqual([[route, "POST"]]);
   });
 

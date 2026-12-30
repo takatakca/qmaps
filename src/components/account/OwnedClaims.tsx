@@ -486,19 +486,30 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     if (!sending.has(draftKey)) update(draftKey, previous => ({ ...previous, draft: { ...previous.draft, [field]: value } }));
   }
 
-  async function findSubmission(requestId: string) {
+  async function recoverSubmission(requestId: string) {
+    // The workspace owns this attempt. Closing it clears the in-flight set,
+    // even if a new workspace opens for the same account before the reply.
+    if (!sending.has(draftKey)) return;
+    let receipt: Partial<ClaimDraft> | null = null;
     try {
-      const receipt = await readClaimSubmission(placePath, userId, requestId, new AbortController());
-      if (receipt) patch(receipt);
+      receipt = await readClaimSubmission(placePath, userId, requestId, new AbortController());
     } catch (error) {
       // A missing or unavailable receipt (including an old API) is not proof
       // of failure. A different browser account must be verified before retry.
       if (needsSessionVerification(error)) {
         patch({ sessionRequired: true, error: "" });
-        return true;
+        return;
       }
     }
-    return false;
+    if (!sending.has(draftKey)) return;
+    if (receipt) patch(receipt);
+    if (activeClaimScope.current === draftKey) {
+      await query.refetch();
+    } else if (receipt) {
+      // Like a direct acknowledgement, an exact receipt can supersede an
+      // earlier history read. Never refetch a detached detail observer.
+      await refreshMountedClaimViews(cache, userId, place.id);
+    }
   }
 
   async function refreshStatus() {
@@ -510,7 +521,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     sending.add(draftKey);
     patch({ busy: true });
     try {
-      if (!await findSubmission(submission.requestId)) await query.refetch();
+      await recoverSubmission(submission.requestId);
     } finally {
       sending.delete(draftKey);
       patch({ busy: false });
@@ -581,7 +592,8 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         // request. Only the explicit claim refusal says this body was not saved.
         const refused = refusal?.status === 409 && refusal.message === claimSubmissionConflict;
         patch({ outcome: refused ? "refused" : "unconfirmed", ...(refused ? { submission: null } : {}) });
-        if (refused || !await findSubmission(requestId)) await query.refetch();
+        if (!refused) await recoverSubmission(requestId);
+        else if (activeClaimScope.current === draftKey) await query.refetch();
       } else {
         patch({ submission: null });
       }
