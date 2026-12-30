@@ -368,6 +368,56 @@ execute_sql 'revoke select (token_hash,user_id,expires_at) on qmaps_private.sess
   grant select on public.user_roles to authenticated' >/dev/null
 printf '%s\n' 'Both health aliases require the login, session, role lookup and admin console grants.'
 
+# Public place reads and scoped decisions both resolve auth.uid() and check
+# roles. The gateway itself needs schema access to resolve those functions.
+for db_role in anon authenticated qmaps_gateway; do
+  check_schema_grant "$db_role access to the auth schema" \
+    "revoke usage on schema auth from $db_role" \
+    "grant usage on schema auth to $db_role"
+done
+for signature in 'auth.uid()' 'public.has_role(uuid,public.app_role)'; do
+  # The fixture grants EXECUTE via PUBLIC. Split it to test each role alone.
+  [[ $(execute_sql "select proacl is null from pg_proc where oid=to_regprocedure('$signature')") == t ]] \
+    || fail "Expected default grants on $signature in the disposable database"
+  execute_sql "grant execute on function $signature to anon, authenticated;
+    revoke execute on function $signature from public" >/dev/null
+  for db_role in anon authenticated; do
+    check_schema_grant "$db_role execution of $signature" \
+      "revoke execute on function $signature from $db_role" \
+      "grant execute on function $signature to $db_role"
+  done
+  execute_sql "grant execute on function $signature to public;
+    revoke execute on function $signature from anon, authenticated" >/dev/null
+done
+
+# Settings are read anonymously and also by the policy for joining a queue.
+for db_role in anon authenticated; do
+  check_schema_grant "$db_role service settings read" \
+    "revoke select on public.guest_services from $db_role" \
+    "grant select on public.guest_services to $db_role"
+done
+for privilege in insert update; do
+  check_schema_grant "the owner waitlist $privilege grant" \
+    "revoke $privilege (waitlist) on public.guest_services from authenticated" \
+    "grant $privilege (waitlist) on public.guest_services to authenticated"
+done
+check_schema_grant 'the guest name write' \
+  'revoke insert (guest_name) on public.guest_requests from authenticated' \
+  'grant insert (guest_name) on public.guest_requests to authenticated'
+check_schema_grant 'the waitlist transition' \
+  'revoke update (status) on public.guest_requests from authenticated' \
+  'grant update (status) on public.guest_requests to authenticated'
+# Only the reservation flow uses requested_time.
+execute_sql 'revoke select on public.guest_requests from authenticated;
+  grant select (id,business_id,user_id,kind,guest_name,party_size,status,created_at) on public.guest_requests to authenticated' >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+check_schema_grant 'the queue timestamp read' \
+  'revoke select (created_at) on public.guest_requests from authenticated' \
+  'grant select (created_at) on public.guest_requests to authenticated'
+execute_sql 'revoke select (id,business_id,user_id,kind,guest_name,party_size,status,created_at) on public.guest_requests from authenticated;
+  grant select on public.guest_requests to authenticated' >/dev/null
+printf '%s\n' 'Both health aliases require the public listing, claim decision and waitlist grants.'
+
 check_schema_grant 'the receipt INSERT grant' \
   'revoke insert on qmaps_private.place_creation_requests from qmaps_gateway' \
   'grant insert on qmaps_private.place_creation_requests to qmaps_gateway'

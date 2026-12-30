@@ -517,6 +517,14 @@ async function route(req, res) {
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',
           to_regprocedure('public.qmaps_show_verified_restaurant_category(uuid,text,text)'),'EXECUTE') IS TRUE
+        -- A public listing and a scoped claim decision resolve these
+        -- functions under different roles, independently of the gateway.
+        AND NOT EXISTS (
+          SELECT 1 FROM (VALUES ('anon'::name), ('authenticated'::name)) AS scoped(role_name)
+          WHERE has_schema_privilege(role_name,to_regnamespace('auth'),'USAGE') IS DISTINCT FROM true
+             OR has_function_privilege(role_name,to_regprocedure('auth.uid()'),'EXECUTE') IS DISTINCT FROM true
+             OR has_function_privilege(role_name,to_regprocedure('public.has_role(uuid,public.app_role)'),'EXECUTE') IS DISTINCT FROM true
+        )
         AND NOT EXISTS (
           -- Session and console queries use the gateway. Scoped queries
           -- switch to authenticated, which has separate column grants.
@@ -528,6 +536,14 @@ async function route(req, res) {
             (current_user, 'qmaps_private.attempts', 'UPDATE', ARRAY['attempts']),
             (current_user, 'public.businesses', 'SELECT', ARRAY['is_active']),
             ('authenticated', 'public.user_roles', 'SELECT', ARRAY['user_id','role']),
+            -- GET settings uses anon. The join policy also reads settings as the requester.
+            ('anon', 'public.guest_services', 'SELECT', ARRAY['business_id','reservations','waitlist']),
+            ('authenticated', 'public.guest_services', 'SELECT', ARRAY['business_id','reservations','waitlist']),
+            ('authenticated', 'public.guest_services', 'INSERT', ARRAY['business_id','reservations','waitlist']),
+            ('authenticated', 'public.guest_services', 'UPDATE', ARRAY['reservations','waitlist']),
+            ('authenticated', 'public.guest_requests', 'SELECT', ARRAY['id','business_id','user_id','kind','guest_name','party_size','status','created_at']),
+            ('authenticated', 'public.guest_requests', 'INSERT', ARRAY['business_id','kind','guest_name','party_size']),
+            ('authenticated', 'public.guest_requests', 'UPDATE', ARRAY['status']),
             ('authenticated', 'public.categories', 'SELECT', ARRAY['id','slug','name','icon','sort_order','is_active']),
             ('authenticated', 'public.business_categories', 'SELECT', ARRAY['business_id','category_id']),
             ('authenticated', 'public.qmaps_effective_directory_categories', 'SELECT', ARRAY['business_id','category_id']),
@@ -589,7 +605,11 @@ async function route(req, res) {
           WHERE has_function_privilege(to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
         ), false) AS ready
       FROM dependencies
-    `);
+    `).catch(error => {
+      // Schema lookup itself can fail if the gateway loses USAGE.
+      if (error.code === "42501") return { rows: [] };
+      throw error;
+    });
     if (schema?.ready !== true) throw new ApiError(503, "Service temporairement indisponible");
     return reply(res, 200, {
       service: "QMAPS",

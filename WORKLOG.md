@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | détecter les droits manquants pour ouvrir une fiche, décider une revendication et gérer la file | vérifier les deux parcours de mise à niveau en CI et maintenir le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler les réglages d’accueil et le statut des demandes après restauration | vérifier la CI et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le verrouillage du reçu pendant le rechargement de la file administrative après navigation | confirmer la CI et maintenir le brouillon sous gel VPS2
