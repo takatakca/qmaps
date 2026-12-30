@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | masquer les demandes après un refus de lecture de la file et typer chaque réglage de la fiche | vérifier la CI et maintenir le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser la demande après navigation et bloquer un nouveau retrait après décision concurrente | vérifier la CI et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | protéger la sélection de catégories après changement de compte et conserver les autres choix en cas de désactivation | vérifier la CI et maintenir le brouillon sous gel VPS2

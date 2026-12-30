@@ -25,6 +25,8 @@ let cache: QueryClient;
 let rows: GuestRequest[];
 let readRequests: URL[];
 let patches: URL[];
+let services: { reservations: boolean; waitlist: boolean } | null;
+let settingsWrites: { method: string; filter: string | null; body: unknown }[];
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -39,11 +41,20 @@ beforeEach(() => {
   }));
   readRequests = [];
   patches = [];
+  services = { reservations: false, waitlist: true };
+  settingsWrites = [];
   backend.fetch.mockReset().mockImplementation(async (input: string, request: RequestInit) => {
     const url = new URL(input);
     if (url.pathname === "/rest/v1/businesses") return Response.json([{ id: businessId, name: "Commerce de recette", is_active: true }]);
-    expect(url.searchParams.get("business_id")).toBe("eq." + businessId);
-    if (url.pathname === "/rest/v1/guest_services") return Response.json([{ business_id: businessId, reservations: false, waitlist: true }]);
+    const filter = url.searchParams.get("business_id");
+    if (url.pathname === "/rest/v1/guest_services" && (request.method === "PATCH" || request.method === "POST")) {
+      const body = JSON.parse(String(request.body));
+      settingsWrites.push({ method: request.method, filter, body });
+      services = { reservations: false, waitlist: false, ...services, ...body };
+      return Response.json({ business_id: businessId });
+    }
+    expect(filter).toBe("eq." + businessId);
+    if (url.pathname === "/rest/v1/guest_services") return Response.json(services ? [{ business_id: businessId, ...services }] : []);
     expect(url.pathname).toBe("/rest/v1/guest_requests");
     if (request.method === "PATCH") {
       patches.push(url);
@@ -88,6 +99,32 @@ async function open() {
   ));
   await vi.waitFor(() => expect(headings()).toHaveLength(20));
 }
+
+it.each([
+  { field: "reservations", index: 0, before: true },
+  { field: "waitlist", index: 1, before: false },
+] as const)("modifie uniquement $field sur la fiche sélectionnée", async ({ field, index, before }) => {
+  services = { reservations: true, waitlist: false };
+  await open();
+  const boxes = host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  await vi.waitFor(() => expect(boxes[index]).toBeEnabled());
+  expect(boxes[index].checked).toBe(before);
+  const otherValue = boxes[1 - index].checked;
+  await act(async () => boxes[index].click());
+  await vi.waitFor(() => expect(boxes[index].checked).toBe(!before));
+  expect(boxes[1 - index].checked).toBe(otherValue);
+  expect(settingsWrites).toEqual([{ method: "PATCH", filter: "eq." + businessId, body: { [field]: !before } }]);
+});
+
+it("crée uniquement le réglage demandé si la fiche n’en a pas encore", async () => {
+  services = null;
+  await open();
+  const waitlist = host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1];
+  await vi.waitFor(() => expect(waitlist).toBeEnabled());
+  await act(async () => waitlist.click());
+  await vi.waitFor(() => expect(waitlist).toBeChecked());
+  expect(settingsWrites).toEqual([{ method: "POST", filter: null, body: { business_id: businessId, waitlist: true } }]);
+});
 
 it("keeps the next pending request after a customer cancels an earlier one", async () => {
   await open();
