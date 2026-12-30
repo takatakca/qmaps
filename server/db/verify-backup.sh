@@ -63,7 +63,11 @@ claim_workflow_snapshot() {
 WITH workflow_state AS (
   SELECT 'claim' AS kind, r.id::text AS identity, jsonb_build_array(
       to_jsonb(r) - ARRAY['contact_name', 'business_email', 'business_phone', 'message', 'evidence_url', 'admin_note'],
-      b.owner_user_id, b.is_claimed, b.is_active, b.status
+      b.owner_user_id, b.is_claimed, b.is_active, b.status, b.name,
+      -- History (018) can hide a name even without a directory visit.
+      -- The backup role has no viewer, so use the applicant explicitly.
+      EXISTS (SELECT 1 FROM qmaps_private.publisher_blocks blocked
+        WHERE blocked.viewer = r.user_id AND blocked.publisher = b.owner_user_id)
     ) AS state
     FROM public.business_claim_requests r
     JOIN public.businesses b ON b.id = r.business_id
@@ -89,8 +93,13 @@ WITH workflow_state AS (
   SELECT 'role', r.user_id::text || '/' || r.role::text, jsonb_build_array(r.user_id, r.role)
     FROM public.user_roles r
   UNION ALL
-  SELECT 'publication_terms', a.user_id::text, jsonb_build_array(a.user_id, a.publication_terms)
+  -- A decision can survive while a different sign-in name or a disabled
+  -- applicant changes access, approval (066) or current attribution (055).
+  SELECT 'account', a.user_id::text, jsonb_build_array(
+      a.user_id, a.handle, a.publication_terms, u.id IS NOT NULL AND u.deleted_at IS NULL
+    )
     FROM qmaps_private.accounts a
+    LEFT JOIN auth.users u ON u.id = a.user_id
   UNION ALL
   SELECT 'post_visibility', p.id::text, jsonb_build_array(p.id, p.business_id, p.is_published)
     FROM public.business_content p

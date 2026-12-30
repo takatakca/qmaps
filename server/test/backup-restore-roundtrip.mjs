@@ -168,14 +168,27 @@ try {
       RETURNING b.id`],
     ["decision", `UPDATE public.business_claim_requests SET reviewed_at = reviewed_at + interval '1 microsecond'
       WHERE id = (SELECT id FROM fixture_claim) RETURNING id`],
+    ["owner_disabled", `UPDATE auth.users SET deleted_at = now()
+      WHERE id = (SELECT user_id FROM fixture_claim) AND deleted_at IS NULL RETURNING id`],
+    ["owner_handle", `UPDATE qmaps_private.accounts SET handle = 'qa-renamed-' || right(handle, 12)
+      WHERE user_id = (SELECT user_id FROM fixture_claim) RETURNING user_id`],
+    // The occupied listing from claims.sql has a claim by a different user.
+    // A new block hides its name for that applicant, without changing a visit.
+    ["claim_block", `INSERT INTO qmaps_private.publisher_blocks (viewer, publisher, label)
+      SELECT c.user_id, b.owner_user_id, b.name FROM public.business_claim_requests c
+      JOIN public.businesses b ON b.id = c.business_id
+      WHERE c.id = 'f3000000-0000-4000-8000-000000000011' AND b.is_active AND b.owner_user_id <> c.user_id
+      RETURNING id`],
     ["ownership", `UPDATE public.businesses SET owner_user_id = (SELECT reviewed_by FROM fixture_claim)
       WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
     // The withdrawal fixture leaves this listing unassigned and available.
-    ["unowned_status", `UPDATE public.businesses b SET status = 'hidden'
-      WHERE b.id = 'f3570000-0000-4000-8000-000000000001' AND b.owner_user_id IS NULL
-        AND NOT b.is_claimed AND b.is_active AND b.status <> 'hidden'
-        AND EXISTS (SELECT 1 FROM public.business_claim_requests c WHERE c.business_id = b.id)
-      RETURNING b.id`],
+    ...[["status", "'hidden'"], ["name", "'Autre nom sans titulaire'"]].map(([field, value]) => [
+      "unowned_" + field, `UPDATE public.businesses b SET ${field} = ${value}
+        WHERE b.id = 'f3570000-0000-4000-8000-000000000001' AND b.owner_user_id IS NULL
+          AND NOT b.is_claimed AND b.is_active AND b.${field} IS DISTINCT FROM ${value}
+          AND EXISTS (SELECT 1 FROM public.business_claim_requests c WHERE c.business_id = b.id)
+        RETURNING b.id`,
+    ]),
     ["operating_status", `UPDATE public.businesses SET status = 'hidden'
       WHERE id = (SELECT business_id FROM fixture_claim) AND status <> 'hidden' RETURNING id`],
     ["operating_open", `UPDATE public.businesses SET is_open = (is_open IS NOT TRUE)
@@ -221,7 +234,7 @@ try {
         WITH fixture_claim AS (${fixtureClaim}), changed AS (${change})
         SELECT count(*) FROM changed;
       `).trim();
-      assert.equal(changed, "1", "Le témoin doit modifier exactement une ligne de recette.");
+      assert.equal(changed, "1", `Le témoin doit modifier exactement une ligne de recette (${state}).`);
       execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
     });
     const digest = execute("sha256sum", [stale]).split(/\s+/)[0];
