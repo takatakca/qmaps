@@ -327,6 +327,47 @@ check_schema_grant() {
   [[ $grant_check == 0 ]] || fail "The candidate advertised readiness without $label"
   node "$candidate/server/test/schema-readiness-live.mjs" ready
 }
+# Session lookup and the admin totals use the gateway directly. The role
+# lookup in /me and /console runs under the scoped authenticated role.
+for relation in sessions attempts; do
+  for privilege in select insert delete; do
+    check_schema_grant "the gateway $relation $privilege grant" \
+      "revoke $privilege on qmaps_private.$relation from qmaps_gateway" \
+      "grant $privilege on qmaps_private.$relation to qmaps_gateway"
+  done
+done
+for relation in accounts attempts; do
+  check_schema_grant "the gateway $relation UPDATE grant" \
+    "revoke update on qmaps_private.$relation from qmaps_gateway" \
+    "grant update on qmaps_private.$relation to qmaps_gateway"
+done
+check_schema_grant 'the gateway active listing count' \
+  'revoke select (is_active) on public.businesses from qmaps_gateway' \
+  'grant select (is_active) on public.businesses to qmaps_gateway'
+check_schema_grant 'the gateway media count' \
+  'revoke select on qmaps_private.media from qmaps_gateway' \
+  'grant select on qmaps_private.media to qmaps_gateway'
+check_schema_grant 'the authenticated role lookup' \
+  'revoke select on public.user_roles from authenticated' \
+  'grant select on public.user_roles to authenticated'
+# A partial SELECT cannot validate a session or identify an administrator.
+# Check both directions without changing the default grants in migrations.
+execute_sql 'revoke select on qmaps_private.sessions from qmaps_gateway;
+  grant select (token_hash,user_id,expires_at) on qmaps_private.sessions to qmaps_gateway;
+  revoke select on public.user_roles from authenticated;
+  grant select (user_id,role) on public.user_roles to authenticated' >/dev/null
+check_schema_grant 'the session expiry column' \
+  'revoke select (expires_at) on qmaps_private.sessions from qmaps_gateway' \
+  'grant select (expires_at) on qmaps_private.sessions to qmaps_gateway'
+check_schema_grant 'the scoped role column' \
+  'revoke select (role) on public.user_roles from authenticated' \
+  'grant select (role) on public.user_roles to authenticated'
+execute_sql 'revoke select (token_hash,user_id,expires_at) on qmaps_private.sessions from qmaps_gateway;
+  grant select on qmaps_private.sessions to qmaps_gateway;
+  revoke select (user_id,role) on public.user_roles from authenticated;
+  grant select on public.user_roles to authenticated' >/dev/null
+printf '%s\n' 'Both health aliases require the login, session, role lookup and admin console grants.'
+
 check_schema_grant 'the receipt INSERT grant' \
   'revoke insert on qmaps_private.place_creation_requests from qmaps_gateway' \
   'grant insert on qmaps_private.place_creation_requests to qmaps_gateway'

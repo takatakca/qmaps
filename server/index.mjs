@@ -487,6 +487,12 @@ async function route(req, res) {
       )
       SELECT coalesce(has_schema_privilege(to_regnamespace('qmaps_private'), 'USAGE')
         AND has_table_privilege(accounts, 'SELECT')
+        -- Login locks the account FOR SHARE. The console counts media rows.
+        -- Both operations accept a grant on any one column.
+        AND has_any_column_privilege(accounts, 'UPDATE')
+        AND has_any_column_privilege(to_regclass('qmaps_private.media'), 'SELECT')
+        AND has_table_privilege(to_regclass('qmaps_private.sessions'), 'DELETE')
+        AND has_table_privilege(to_regclass('qmaps_private.attempts'), 'DELETE')
         AND has_table_privilege(receipt, 'SELECT')
         AND has_table_privilege(receipt, 'INSERT')
         AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
@@ -512,20 +518,28 @@ async function route(req, res) {
         AND has_function_privilege('authenticated',
           to_regprocedure('public.qmaps_show_verified_restaurant_category(uuid,text,text)'),'EXECUTE') IS TRUE
         AND NOT EXISTS (
-          -- The editor and preferences read through a security-invoker view and direct queries.
+          -- Session and console queries use the gateway. Scoped queries
+          -- switch to authenticated, which has separate column grants.
           SELECT 1 FROM (VALUES
-            ('public.categories', 'SELECT', ARRAY['id','slug','name','icon','sort_order','is_active']),
-            ('public.business_categories', 'SELECT', ARRAY['business_id','category_id']),
-            ('public.qmaps_effective_directory_categories', 'SELECT', ARRAY['business_id','category_id']),
-            ('public.qmaps_verified_restaurant_categories', 'SELECT', ARRAY['business_id','category_id']),
-            ('public.qmaps_directory_preferences', 'SELECT', ARRAY['user_id','business_id','viewed_at','dismissed']),
-            ('public.qmaps_directory_preferences', 'INSERT', ARRAY['user_id','business_id','viewed_at','dismissed']),
-            ('public.qmaps_directory_preferences', 'UPDATE', ARRAY['viewed_at','dismissed'])
-          ) AS required(relation_name,privilege_name,columns_needed)
+            (current_user, 'qmaps_private.sessions', 'SELECT', ARRAY['token_hash','user_id','expires_at']),
+            (current_user, 'qmaps_private.sessions', 'INSERT', ARRAY['token_hash','user_id','expires_at']),
+            (current_user, 'qmaps_private.attempts', 'SELECT', ARRAY['key','expires_at','attempts']),
+            (current_user, 'qmaps_private.attempts', 'INSERT', ARRAY['key','expires_at','attempts']),
+            (current_user, 'qmaps_private.attempts', 'UPDATE', ARRAY['attempts']),
+            (current_user, 'public.businesses', 'SELECT', ARRAY['is_active']),
+            ('authenticated', 'public.user_roles', 'SELECT', ARRAY['user_id','role']),
+            ('authenticated', 'public.categories', 'SELECT', ARRAY['id','slug','name','icon','sort_order','is_active']),
+            ('authenticated', 'public.business_categories', 'SELECT', ARRAY['business_id','category_id']),
+            ('authenticated', 'public.qmaps_effective_directory_categories', 'SELECT', ARRAY['business_id','category_id']),
+            ('authenticated', 'public.qmaps_verified_restaurant_categories', 'SELECT', ARRAY['business_id','category_id']),
+            ('authenticated', 'public.qmaps_directory_preferences', 'SELECT', ARRAY['user_id','business_id','viewed_at','dismissed']),
+            ('authenticated', 'public.qmaps_directory_preferences', 'INSERT', ARRAY['user_id','business_id','viewed_at','dismissed']),
+            ('authenticated', 'public.qmaps_directory_preferences', 'UPDATE', ARRAY['viewed_at','dismissed'])
+          ) AS required(role_name,relation_name,privilege_name,columns_needed)
           CROSS JOIN LATERAL unnest(required.columns_needed) AS needed(column_name)
           LEFT JOIN pg_catalog.pg_attribute AS a ON a.attrelid=to_regclass(required.relation_name)
             AND a.attname=needed.column_name AND a.attnum>0 AND NOT a.attisdropped
-          WHERE has_column_privilege('authenticated',a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
+          WHERE has_column_privilege(required.role_name,a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
         )
         AND NOT EXISTS (
           -- The scoped owner catalogue and direct editor reads use column grants.
