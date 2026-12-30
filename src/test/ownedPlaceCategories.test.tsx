@@ -214,3 +214,136 @@ describe("catégories dans Mon commerce", () => {
     expect(api.mock.calls.map(([, m]) => m)).toEqual(["GET", "PUT", "GET"]);
   });
 });
+
+describe("reprise de la gestion des catégories", () => {
+  const button = (label: string) => [...host.querySelectorAll("button")].find(b => b.textContent === label);
+  const methods = () => api.mock.calls.map(([path, method]) => path === "me" ? "me" : method);
+  const verify = async () => {
+    const control = button("Vérifier ma connexion");
+    expect(control).toBeEnabled();
+    await act(async () => control!.click());
+  };
+  const refused = new QmapsRequestError(409, "Session modifiée");
+  const other = "b4000000-0000-4000-8000-000000000003";
+  async function editAndSave() {
+    await mount();
+    await act(async () => clickCategory("Cafés"));
+    await save();
+  }
+
+  it.each([new QmapsRequestError(401, "Connexion requise"), refused])(
+    "masque le brouillon après un PUT $status et relit le même compte sans réécriture", async error => {
+      api.mockResolvedValueOnce(loaded([A])).mockRejectedValueOnce(error)
+        .mockResolvedValueOnce({ id: viewer }).mockResolvedValueOnce(loaded([A]));
+      await editAndSave();
+      expect(host).not.toHaveTextContent("Cafés");
+      expect(button("Enregistrer les catégories")).toBeUndefined();
+      await act(async () => { await client.refetchQueries(); });
+      expect(methods()).toEqual(["GET", "PUT"]);
+      await verify();
+      await vi.waitFor(() => expect(button("Enregistrer les catégories")).toBeEnabled());
+      expect(host.querySelectorAll("[aria-pressed=true]")).toHaveLength(2);
+      expect(host).not.toHaveTextContent("Session modifiée");
+      expect(host).not.toHaveTextContent("Catégories enregistrées.");
+      expect(methods()).toEqual(["GET", "PUT", "me", "GET"]);
+    },
+  );
+
+  it("ne restitue pas le brouillon au second compte après un refus de session", async () => {
+    api.mockResolvedValueOnce(loaded([A])).mockRejectedValueOnce(refused)
+      .mockResolvedValueOnce({ id: other });
+    await editAndSave();
+    await verify();
+    expect(host).toHaveTextContent("Le compte a changé");
+    await act(async () => { await client.refetchQueries(); });
+    expect(host).not.toHaveTextContent("Cafés");
+    expect(methods()).toEqual(["GET", "PUT", "me"]);
+  });
+
+  it.each([403, 404])("retire les commandes après perte de la gestion (%s)", async status => {
+    api.mockResolvedValueOnce(loaded([A])).mockRejectedValueOnce(new QmapsRequestError(status, "Fiche indisponible"));
+    await editAndSave();
+    expect(host).not.toHaveTextContent("Cafés");
+    expect(host.querySelector("button")).toBeNull();
+    await act(async () => { await client.refetchQueries(); });
+    expect(methods()).toEqual(["GET", "PUT"]);
+  });
+
+  it("garde les choix masqués si la relecture autorisée échoue et peut la reprendre", async () => {
+    api.mockResolvedValueOnce(loaded([A])).mockRejectedValueOnce(refused)
+      .mockResolvedValueOnce({ id: viewer }).mockRejectedValueOnce(new Error("hors ligne"))
+      .mockResolvedValueOnce({ id: viewer }).mockResolvedValueOnce(loaded([A]));
+    await editAndSave();
+    await verify();
+    expect(host).not.toHaveTextContent("Cafés");
+    await verify();
+    await vi.waitFor(() => expect(button("Enregistrer les catégories")).toBeEnabled());
+    expect(methods()).toEqual(["GET", "PUT", "me", "GET", "me", "GET"]);
+  });
+
+  it("permet de retirer uniquement le choix désactivé avant la sauvegarde", async () => {
+    const C = "c0000000-0000-4000-8000-00000000000c";
+    const third = { id: C, name: "Pâtisseries", slug: "patisseries", icon: null };
+    api.mockResolvedValueOnce({ ...loaded([A]), catalogue: [...catalogue, third] })
+      .mockRejectedValueOnce(new QmapsRequestError(400, "Catégories invalides"))
+      .mockResolvedValueOnce({ ...loaded([A]), catalogue: [catalogue[0], third] })
+      .mockResolvedValueOnce({ id: place, category_ids: [A, C] });
+    await mount();
+    await act(async () => clickCategory("Cafés"));
+    await act(async () => clickCategory("Pâtisseries"));
+    await save();
+    expect(methods()).toEqual(["GET", "PUT", "GET"]);
+    const remove = () => host.querySelector<HTMLButtonElement>('[aria-label="Retirer le choix indisponible Cafés"]');
+    await vi.waitFor(() => expect(remove()).toBeEnabled());
+    expect(button("Enregistrer les catégories")).toBeDisabled();
+    await act(async () => remove()!.click());
+    expect(host.querySelectorAll("[aria-pressed=true]")).toHaveLength(2);
+    expect(methods()).toEqual(["GET", "PUT", "GET"]);
+    await save();
+    expect(api.mock.calls.at(-1)?.[2]).toEqual({ category_ids: [A, C], expected: [A] });
+    expect(host).toHaveTextContent("Catégories enregistrées.");
+  });
+
+  it("retrouve le choix réactivé sans cocher de nouveau ni réécrire pendant les relectures", async () => {
+    api.mockResolvedValueOnce(loaded([A]))
+      .mockResolvedValueOnce({ ...loaded([A]), catalogue: [catalogue[0]] })
+      .mockResolvedValueOnce(loaded([A]));
+    await mount();
+    await act(async () => clickCategory("Cafés"));
+    await act(async () => { await client.refetchQueries(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("n’est plus disponible"));
+    expect(button("Enregistrer les catégories")).toBeDisabled();
+    await act(async () => { await client.refetchQueries(); });
+    await vi.waitFor(() => expect(button("Enregistrer les catégories")).toBeEnabled());
+    expect(host.querySelectorAll("[aria-pressed=true]")).toHaveLength(2);
+    expect(methods()).toEqual(["GET", "GET", "GET"]);
+  });
+
+  it("confirme une réponse perdue uniquement après rétablissement de la session et relecture exacte", async () => {
+    api.mockResolvedValueOnce(loaded([A])).mockRejectedValueOnce(new Error("réponse perdue"))
+      .mockRejectedValueOnce(refused).mockResolvedValueOnce({ id: viewer }).mockResolvedValueOnce(loaded([A, B]));
+    await editAndSave();
+    await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(host).not.toHaveTextContent("Cafés");
+    await verify();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Catégories enregistrées."));
+    expect(methods()).toEqual(["GET", "PUT", "GET", "me", "GET"]);
+  });
+
+  it.each(["PUT", "relecture"])("annule la requête %s si le propriétaire quitte l’éditeur", async stage => {
+    let release: ((value: unknown) => void) | undefined;
+    const held = new Promise(resolve => { release = resolve; });
+    api.mockResolvedValueOnce(loaded([A]));
+    if (stage === "relecture") api.mockRejectedValueOnce(refused).mockResolvedValueOnce({ id: viewer });
+    api.mockReturnValueOnce(held);
+    await editAndSave();
+    if (stage === "relecture") await verify();
+    const signal = api.mock.calls.at(-1)?.[3];
+    expect(signal?.aborted).toBe(false);
+    await act(async () => root.render(null));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => release?.(loaded([A, B])));
+    expect(methods()).toEqual(stage === "PUT" ? ["GET", "PUT"] : ["GET", "PUT", "me", "GET"]);
+    await vi.waitFor(() => expect(client.getQueryData(["qmaps-owned-place-categories", viewer, place])).toBeUndefined());
+  });
+});

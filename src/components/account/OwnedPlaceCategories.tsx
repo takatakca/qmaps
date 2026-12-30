@@ -67,11 +67,11 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
   refreshing: boolean;
   failedRefresh: boolean;
   sessionRejected: boolean;
-  reload: (sessionVerified?: boolean) => Promise<OwnedCategories | null>;
-  save: (ids: string[], expected: string[]) => Promise<string[] | null>;
-  confirm: (ids: string[]) => Promise<void>;
+  reload: (verifiedSession?: AbortSignal) => Promise<OwnedCategories | null>;
+  save: (ids: string[], expected: string[], signal: AbortSignal) => Promise<string[] | null>;
+  confirm: (ids: string[], signal: AbortSignal) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState<{ selected: Set<string>; baseline: Set<string> } | null>(null);
+  const [draft, setDraft] = useState<{ selected: Set<string>; baseline: Set<string>; additions: Map<string, string> } | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
@@ -79,9 +79,8 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
   const [savedReceipt, setSavedReceipt] = useState<{ prior: OwnedCategories; verified: string[] } | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [accountChanged, setAccountChanged] = useState(false);
-  const sessionRead = useRef<AbortController | null>(null);
-  useEffect(() => () => sessionRead.current?.abort(), []);
-  const saving = useRef(false);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
   const shownIds = savedReceipt?.prior === loaded ? savedReceipt.verified : loaded.category_ids;
   useEffect(() => {
     if (savedReceipt && savedReceipt.prior !== loaded) setSavedReceipt(c => c === savedReceipt ? null : c);
@@ -90,7 +89,14 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
   const selected = draft?.selected ?? stored;
   const conflict = draft !== null && !sameSet(draft.baseline, stored);
   const dirty = draft !== null && !sameSet(selected, stored);
-  const canSave = dirty && !conflict && !busy && !refreshing && !failedRefresh && !awaitingRead
+  // An inherited inactive assignment can be kept. A new choice that has
+  // disappeared from the catalogue must remain removable from the draft.
+  const unavailable = useMemo(() => {
+    if (!draft || conflict) return [];
+    const activeIds = new Set(loaded.catalogue.map(c => c.id));
+    return [...draft.additions].filter(([id]) => !activeIds.has(id));
+  }, [draft, conflict, loaded.catalogue]);
+  const canSave = unavailable.length === 0 && dirty && !conflict && !busy && !refreshing && !failedRefresh && !awaitingRead
     && !sessionRejected && !accountChanged;
   const catalogue = loaded.catalogue;
   const inactive = loaded.inactive_assigned.filter(category => stored.has(category.id));
@@ -99,64 +105,76 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
     return q ? catalogue.filter(c => c.name.toLowerCase().includes(q)) : catalogue;
   }, [catalogue, filter]);
 
-  function toggle(catId: string) {
+  function toggle({ id, name }: InactiveCategory) {
     const nextSelected = new Set(selected);
-    if (nextSelected.has(catId)) nextSelected.delete(catId); else nextSelected.add(catId);
-    setDraft(sameSet(nextSelected, stored) ? null : { selected: nextSelected, baseline: draft?.baseline ?? stored });
+    const baseline = draft?.baseline ?? stored;
+    const additions = new Map(draft?.additions);
+    if (nextSelected.has(id)) {
+      nextSelected.delete(id);
+      additions.delete(id);
+    } else {
+      nextSelected.add(id);
+      if (!baseline.has(id)) additions.set(id, name);
+    }
+    setDraft(sameSet(nextSelected, stored) ? null : { selected: nextSelected, baseline, additions });
     setStatus(null);
   }
-  async function run(work: () => Promise<void>) {
-    if (saving.current) return;
-    saving.current = true; setBusy(true);
-    try { await work(); } finally { saving.current = false; setBusy(false); }
+  async function run(work: (signal: AbortSignal) => Promise<void>) {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    try { await work(controller.signal); } finally { active.current = null; setBusy(false); }
   }
-  async function saved(verified: string[]) {
-    await confirm(verified);
+  async function saved(verified: string[], signal: AbortSignal) {
+    await confirm(verified, signal);
+    if (signal.aborted) return;
     setSavedReceipt({ prior: loaded, verified });
     setDraft(null);
     setStatus({ ok: true, text: "Catégories enregistrées." });
   }
-  async function reconcile(submitted: Set<string>, verifiedSession?: AbortSignal) {
-    const actual = await reload(Boolean(verifiedSession));
-    if (!actual || verifiedSession?.aborted) return;
+  async function reconcile(submitted: Set<string>, signal: AbortSignal, verified = false) {
+    const actual = await reload(verified ? signal : undefined);
+    if (!actual || signal.aborted) return;
     setAwaitingRead(null);
-    if (sameSet(new Set(actual.category_ids), submitted)) await saved(actual.category_ids);
+    if (sameSet(new Set(actual.category_ids), submitted)) await saved(actual.category_ids, signal);
     else setStatus({ ok: false, text: uncertainReceipt });
   }
   async function submit() {
     if (!draft || !canSave) return;
     const submitted = new Set(selected);
-    await run(async () => {
+    await run(async signal => {
       setStatus(null);
       try {
-        const receipt = await save(sortedIds(submitted), sortedIds(draft.baseline));
-        if (receipt && sameSet(new Set(receipt), submitted)) await saved(receipt);
-        else { setAwaitingRead(submitted); await reconcile(submitted); }
+        const receipt = await save(sortedIds(submitted), sortedIds(draft.baseline), signal);
+        if (signal.aborted) return;
+        if (receipt && sameSet(new Set(receipt), submitted)) await saved(receipt, signal);
+        else { setAwaitingRead(submitted); await reconcile(submitted, signal); }
       } catch (error) {
-        if (revisionConflict(error)) await reload();
+        if (signal.aborted || sessionRejectedError(error)) return;
+        if (revisionConflict(error) || (error instanceof QmapsRequestError && error.status === 400 &&
+            error.message === "Catégories invalides")) await reload();
         setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
     });
   }
   function retry() {
-    void run(async () => { if (awaitingRead) await reconcile(awaitingRead); else await reload(); });
+    void run(async signal => { if (awaitingRead) await reconcile(awaitingRead, signal); else await reload(); });
   }
   function verifySession() {
-    if (saving.current || !sessionRejected || accountChanged) return;
-    const controller = new AbortController();
-    sessionRead.current = controller;
-    void run(async () => {
+    if (!sessionRejected || accountChanged) return;
+    void run(async signal => {
       setSessionNotice(null);
       try {
-        const account = await withOwnedRequestDeadline(controller.signal, currentDirectoryAccount);
-        if (controller.signal.aborted) return;
+        const account = await withOwnedRequestDeadline(signal, currentDirectoryAccount);
+        if (signal.aborted) return;
         if (account === null) { setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion."); return; }
         if (typeof account !== "string" || !account) throw new Error("Session non confirmée");
         if (account !== viewer) { setDraft(null); setAwaitingRead(null); setSavedReceipt(null); setStatus(null); setAccountChanged(true); return; }
-        if (awaitingRead) await reconcile(awaitingRead, controller.signal); else await reload(true);
+        if (awaitingRead) await reconcile(awaitingRead, signal, true); else await reload(signal);
       } catch {
-        if (!controller.signal.aborted) setSessionNotice("Impossible de vérifier la session.");
-      } finally { sessionRead.current = null; }
+        if (!signal.aborted) setSessionNotice("Impossible de vérifier la session.");
+      }
     });
   }
 
@@ -176,12 +194,24 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
           : visible.map(cat => {
             const isSel = selected.has(cat.id);
             return <button key={cat.id} type="button" aria-pressed={isSel} disabled={busy || Boolean(awaitingRead)}
-              onClick={() => toggle(cat.id)} className="flex w-full items-center justify-between p-3 text-left hover:bg-accent/30">
+              onClick={() => toggle(cat)} className="flex w-full items-center justify-between p-3 text-left hover:bg-accent/30">
               <span className="flex items-center gap-2 text-sm">{cat.icon && <span>{cat.icon}</span>}<span>{cat.name}</span></span>
               <span className={`flex h-5 w-5 items-center justify-center rounded border ${isSel ? "bg-primary text-primary-foreground" : ""}`}>{isSel && "✓"}</span>
             </button>;
           })}
       </div>
+      {unavailable.length > 0 && <div className="space-y-2">
+        <p role="alert">{unavailable.length === 1
+          ? "Une catégorie choisie n’est plus disponible. Retirez-la pour enregistrer les autres choix."
+          : "Des catégories choisies ne sont plus disponibles. Retirez-les pour enregistrer les autres choix."}</p>
+        <ul className="space-y-2">
+          {unavailable.map(([id, name]) => <li key={id} className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm">{name}</span>
+            <Button type="button" size="sm" variant="outline" disabled={busy || Boolean(awaitingRead)}
+              aria-label={`Retirer le choix indisponible ${name}`} onClick={() => toggle({ id, name })}>Retirer</Button>
+          </li>)}
+        </ul>
+      </div>}
       {inactive.length > 0 && <div className="space-y-2">
         <h4 className="text-sm font-medium">Catégories inactives</h4>
         <ul className="space-y-2">
@@ -191,7 +221,7 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
               <span className="text-sm">{category.name}</span>
               <Button type="button" size="sm" variant="outline" disabled={busy || Boolean(awaitingRead)}
                 aria-label={`${action} la catégorie inactive ${category.name}`}
-                onClick={() => toggle(category.id)}>{action}</Button>
+                onClick={() => toggle(category)}>{action}</Button>
             </li>;
           })}
         </ul>
@@ -205,7 +235,7 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
         <Button type="button" variant="outline" disabled={busy || refreshing} onClick={() => { setDraft(null); setStatus(null); }}>Charger la version actuelle</Button>
       </div>}
       <Button type="button" disabled={!canSave} onClick={submit}>Enregistrer les catégories</Button>
-      {status && !conflict && !failedRefresh && !awaitingRead && <p role={status.ok ? "status" : "alert"}>{status.text}</p>}
+      {status && !unavailable.length && !conflict && !failedRefresh && !awaitingRead && <p role={status.ok ? "status" : "alert"}>{status.text}</p>}
     </section>
   );
 }
@@ -219,17 +249,21 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
   const endpoint = `places/${encodeURIComponent(place)}/categories?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-categories", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
+  const [refusal, setRefusal] = useState<typeof blockedRead.current>(null);
+  async function readCategories(signal: AbortSignal) {
+    const value = await withOwnedRequestDeadline(signal,
+      bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
+    );
+    const loaded = verifiedResult(value, place, true);
+    if (!loaded) throw new Error("Catégories non confirmées.");
+    return loaded;
+  }
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
-        const value = await withOwnedRequestDeadline(signal,
-          bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
-        );
-        const loaded = verifiedResult(value, place, true);
-        if (!loaded) throw new Error("Catégories non confirmées.");
-        return loaded;
+        return await readCategories(signal);
       } catch (error) {
         if (!signal.aborted && sessionRejectedError(error) && cache.getQueryData(queryKey)) {
           blockedRead.current = { endpoint, error };
@@ -241,33 +275,60 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
     retry: false,
     gcTime: 0,
   });
-  const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
-  const sessionRejected = sessionRejectedError(result.error);
-  if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
+  const error = refusal?.endpoint === endpoint ? refusal.error : result.error;
+  const denied = error instanceof QmapsRequestError && [401, 403, 409].includes(error.status);
+  const sessionRejected = sessionRejectedError(error);
+  if (error instanceof QmapsRequestError && error.status === 404) return null;
   if (result.isPending) return <p>Chargement des catégories à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
     <p role="alert">Impossible de charger les catégories.</p>
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <CategoriesEditor key={`${viewer}:${place}`} loaded={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
-      if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
+    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async verifiedSession => {
+      const blocked = blockedRead.current;
+      if (verifiedSession && blocked?.endpoint === endpoint) {
+        // Keep focus and reconnect reads blocked until this exact read succeeds.
+        try {
+          const fresh = await readCategories(verifiedSession);
+          if (verifiedSession.aborted) return null;
+          await cache.cancelQueries({ queryKey, exact: true });
+          if (verifiedSession.aborted || blockedRead.current !== blocked) return null;
+          cache.setQueryData(queryKey, fresh);
+          blockedRead.current = null;
+          setRefusal(null);
+          return fresh;
+        } catch (error) {
+          if (!verifiedSession.aborted && error instanceof QmapsRequestError && [403, 404].includes(error.status)) {
+            setRefusal({ endpoint, error });
+          }
+          throw error;
+        }
+      }
       const fresh = await result.refetch();
       return fresh.isSuccess ? fresh.data : null;
-    }} save={async (ids, expected) => {
+    }} save={async (ids, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await withOwnedRequestDeadline(undefined,
-          signal => ownedApi<unknown>(endpoint, "PUT", { category_ids: ids, expected }, signal),
+        reply = await withOwnedRequestDeadline(signal,
+          bounded => ownedApi<unknown>(endpoint, "PUT", { category_ids: ids, expected }, bounded),
         );
       } catch (error) {
+        if (!signal.aborted && error instanceof QmapsRequestError &&
+            (error.status === 403 || error.status === 404 || sessionRejectedError(error))) {
+          const blocked = { endpoint, error };
+          blockedRead.current = blocked;
+          setRefusal(blocked);
+          void cache.cancelQueries({ queryKey, exact: true });
+        }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }
       const verified = verifiedResult(reply, place, false);
       return verified ? verified.category_ids : null;
-    }} confirm={async (ids) => {
+    }} confirm={async (ids, signal) => {
       await cache.cancelQueries({ queryKey, exact: true });
+      if (signal.aborted) return;
       cache.setQueryData(queryKey, (prev?: OwnedCategories) => prev ? {
         ...prev,
         category_ids: ids,
