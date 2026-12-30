@@ -57,7 +57,7 @@ count_snapshot() {
 }
 
 # Compare exact decisions and ownership, not just row counts. Hash inside
-# PostgreSQL and keep contact, evidence and note fields out of the projection.
+# PostgreSQL and keep claimant contact, evidence and note fields out of the projection.
 claim_workflow_snapshot() {
   psql -XqAt -v ON_ERROR_STOP=1 -d "$1" -c "SET TIME ZONE 'UTC'" -f - <<'SQL'
 WITH workflow_state AS (
@@ -70,7 +70,8 @@ WITH workflow_state AS (
   UNION ALL
   -- A merchant can create a listing without ever submitting a claim.
   SELECT 'managed_listing', b.id::text, jsonb_build_array(
-      b.id, b.owner_user_id, b.is_claimed, b.is_active, b.name, b.description
+      b.id, b.owner_user_id, b.is_claimed, b.is_active, b.name, b.description,
+      b.address, b.city, b.region, b.postal_code, b.latitude, b.longitude
     )
     FROM public.businesses b
     WHERE b.owner_user_id IS NOT NULL OR b.is_claimed

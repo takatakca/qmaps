@@ -162,6 +162,15 @@ try {
     ["profile_description", `UPDATE public.businesses
       SET description = CASE WHEN description IS NULL THEN 'Profil de recette' ELSE NULL END
       WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
+    // A stale street or a lost pin can leave every row count and the owner unchanged.
+    ...["address", "city", "region", "postal_code"].map(field => [
+      "location_" + field, `UPDATE public.businesses SET ${field} = coalesce(${field}, '') || 'X'
+        WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`,
+    ]),
+    ["map_pin", `UPDATE public.businesses
+      SET latitude = CASE WHEN latitude IS NULL THEN 45.476 ELSE NULL END,
+          longitude = CASE WHEN latitude IS NULL THEN -75.701 ELSE NULL END
+      WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
     ["terms", `UPDATE qmaps_private.accounts SET publication_terms = 'suspended'
       WHERE user_id = (SELECT user_id FROM fixture_claim)
         AND publication_terms IS NOT NULL AND publication_terms <> 'suspended'

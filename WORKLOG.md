@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser une restauration qui altère l’adresse ou le repère de la fiche gérée à décomptes constants | confirmer la CI et maintenir le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | accepter les adresses complètes en JSON échappé et protéger le repère si le texte est invalide après approbation | vérifier la CI et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | retrouver les reçus exacts après retour arrière et reprise, distinguer retrait et nouvelle demande | surveiller la CI et conserver le brouillon sous gel VPS2
