@@ -23,13 +23,18 @@ type TransferPage = { items: Transfer[]; nextCursor: string | null };
 type Decision = "approve" | "reject";
 type Attempt = { transfer: Identity; decision: Decision; note: string | null };
 type Check = "confirmed" | "other" | "unconfirmed";
-type ReceiptState<T> = [T | null, Dispatch<SetStateAction<T | null>>];
-const ReceiptContext = createContext<{ decision: ReceiptState<Attempt>; creation: ReceiptState<TransferInitiationAttempt> } | null>(null);
+type ReceiptState<T> = [T, Dispatch<SetStateAction<T>>];
+const ReceiptContext = createContext<{
+  decision: ReceiptState<Attempt | null>;
+  creation: ReceiptState<TransferInitiationAttempt | null>;
+  decided: ReceiptState<ReadonlySet<string>>;
+} | null>(null);
 
 export function OwnedTransferReceiptScope({ children }: { children: ReactNode }) {
   const decision = useState<Attempt | null>(null);
   const creation = useState<TransferInitiationAttempt | null>(null);
-  return <ReceiptContext.Provider value={{ decision, creation }}>{children}</ReceiptContext.Provider>;
+  const decided = useState<ReadonlySet<string>>(() => new Set());
+  return <ReceiptContext.Provider value={{ decision, creation, decided }}>{children}</ReceiptContext.Provider>;
 }
 
 const sameParties = (a: Identity, b: Identity) => a.id === b.id && a.placeId === b.placeId &&
@@ -57,10 +62,11 @@ function check(value: unknown, attempt: Attempt): Check {
   if (!isRecord(value) || value.id !== transfer.id || value.placeId !== transfer.placeId ||
       value.currentOwnerId !== transfer.currentOwnerId || value.requestedOwnerId !== transfer.requestedOwnerId ||
       !validTime(value.decidedAt) || typeof value.decidedByViewer !== "boolean" ||
-      typeof value.attributionConfirmed !== "boolean" || (value.note !== null && typeof value.note !== "string") ||
-      (value.status !== "approved" && value.status !== "rejected")) return "unconfirmed";
-  return value.status === (decision === "approve" ? "approved" : "rejected") && value.decidedByViewer && value.note === note &&
-    (decision === "reject" || value.attributionConfirmed) ? "confirmed" : "other";
+      (value.note !== null && typeof value.note !== "string") ||
+      (value.status !== "approved" && value.status !== "rejected") ||
+      value.attributionConfirmed !== (value.status === "approved")) return "unconfirmed";
+  return value.status === (decision === "approve" ? "approved" : "rejected") && value.decidedByViewer && value.note === note
+    ? "confirmed" : "other";
 }
 
 export default function OwnedTransferQueue({ userId, onVerifySession, creationAvailable = false, pagingAvailable = false }: {
@@ -86,7 +92,9 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const [note, setNote] = useState("");
   const localDecision = useState<Attempt | null>(null);
   const localCreation = useState<TransferInitiationAttempt | null>(null);
+  const localDecided = useState<ReadonlySet<string>>(() => new Set());
   const receipts = useContext(ReceiptContext);
+  const [decided, setDecided] = receipts?.decided ?? localDecided;
   const [pending, setPending] = receipts?.decision ?? localDecision;
   const [creationAttempt, setCreationAttempt] = receipts?.creation ?? localCreation;
   const openListingSeparately = !!(pending || creationAttempt);
@@ -111,7 +119,12 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   });
   const { query } = access;
   const locked = busy || access.refusal !== null || query.isFetching || query.isError;
-  const selected = review && query.data?.items.find(row => sameParties(row, review));
+  // A stale page must not reopen a decided transfer. A later request for
+  // the same listing and parties has a different transfer ID.
+  const rows = query.data?.items ?? [];
+  const items = rows.filter(row => !decided.has(row.id.toLowerCase()));
+  const stalePage = items.length !== rows.length;
+  const selected = review && items.find(row => sameParties(row, review));
   const previous = pagingAvailable && history.length > 1;
   const nextCursor = query.isSuccess ? query.data.nextCursor : null;
   const next = nextCursor !== null && !history.includes(nextCursor) ? nextCursor : null;
@@ -143,6 +156,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
 
   async function finish(result: Check, attempt: Attempt, signal: AbortSignal) {
     if (signal.aborted || result === "unconfirmed") return;
+    setDecided(previous => new Set(previous).add(attempt.transfer.id.toLowerCase()));
     setPending(null);
     closeReview();
     if (result === "confirmed") {
@@ -218,13 +232,21 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
         <Button type="button" variant="outline" disabled={busy || query.isFetching}
           onClick={() => void run(signal => verify(pending, signal))}>Relire le reçu du transfert</Button>
       </div>}
+      {stalePage && query.isSuccess && !query.isFetching && <div className="space-y-2">
+        <p role="alert">Un transfert déjà traité figure encore dans la file.</p>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void query.refetch()}>
+          Actualiser les transferts
+        </Button>
+      </div>}
       {query.isPending ? <p role="status">Chargement des transferts…</p> : query.isError ? <div className="space-y-2">
         <p role="alert">{publicFailure}</p>
         <Button type="button" variant="outline" disabled={busy || query.isFetching} onClick={() => void query.refetch()}>
           Réessayer de charger les transferts
         </Button>
-      </div> : !query.data?.items.length ? <p>{previous ? "Aucun transfert en attente sur cette page." : "Aucun transfert en attente."}</p> : <ul className="space-y-2">
-        {query.data.items.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
+      </div> : !items.length ? (
+        !stalePage && <p>{previous ? "Aucun transfert en attente sur cette page." : "Aucun transfert en attente."}</p>
+      ) : <ul className="space-y-2">
+        {items.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
           <Link className="font-semibold underline" to={ownedListingUrl(row.placeId)}
             target={openListingSeparately ? "_blank" : undefined} rel={openListingSeparately ? "noopener" : undefined}
             aria-label={openListingSeparately ? `${row.placeName} (nouvel onglet)` : undefined}>{row.placeName}</Link>
