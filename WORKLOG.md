@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le nom et la description des fiches gérées après restauration, même à décomptes constants | confirmer la CI et maintenir le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness | recette PostgreSQL 17 isolée réussie | vérifier les revendications Unicode, les droits de gestion et la restauration des préférences #35 | attendre la CI et la levée du gel VPS2 avant toute fusion, puis vérifier les deux domaines
 
 2026-12-20 | Codex | PR #500 | diagnostic réaligné sur #526 | préserver le journal des favoris et les critères de comparaison des SHA et du 401 JSON | vérifier la publication par la voie Coolify existante avant fusion

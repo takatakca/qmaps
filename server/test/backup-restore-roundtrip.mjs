@@ -157,6 +157,11 @@ try {
       WHERE id = (SELECT id FROM fixture_claim) RETURNING id`],
     ["ownership", `UPDATE public.businesses SET owner_user_id = (SELECT reviewed_by FROM fixture_claim)
       WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
+    ["profile_name", `UPDATE public.businesses SET name = 'Autre nom de recette'
+      WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
+    ["profile_description", `UPDATE public.businesses
+      SET description = CASE WHEN description IS NULL THEN 'Profil de recette' ELSE NULL END
+      WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
     ["terms", `UPDATE qmaps_private.accounts SET publication_terms = 'suspended'
       WHERE user_id = (SELECT user_id FROM fixture_claim)
         AND publication_terms IS NOT NULL AND publication_terms <> 'suspended'

@@ -69,7 +69,9 @@ WITH workflow_state AS (
     JOIN public.businesses b ON b.id = r.business_id
   UNION ALL
   -- A merchant can create a listing without ever submitting a claim.
-  SELECT 'managed_listing', b.id::text, jsonb_build_array(b.id, b.owner_user_id, b.is_claimed, b.is_active)
+  SELECT 'managed_listing', b.id::text, jsonb_build_array(
+      b.id, b.owner_user_id, b.is_claimed, b.is_active, b.name, b.description
+    )
     FROM public.businesses b
     WHERE b.owner_user_id IS NOT NULL OR b.is_claimed
   UNION ALL
