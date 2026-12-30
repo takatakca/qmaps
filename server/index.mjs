@@ -230,13 +230,14 @@ async function read(req, limit) {
   }
   return Buffer.concat(chunks);
 }
-async function body(req, limit = 16384, { strictUtf8 = false } = {}) {
+async function body(req, limit = 16384) {
   if (req.headers["content-type"]?.split(";")[0] !== "application/json")
     throw new ApiError(415, "JSON requis");
   let obj;
   try {
     const payload = await read(req, limit);
-    if (strictUtf8 && !isUtf8(payload)) throw new ApiError(400, "JSON invalide");
+    // Reject invalid bytes before decoding can silently change a value or its expected revision.
+    if (!isUtf8(payload)) throw new ApiError(400, "JSON invalide");
     obj = JSON.parse(payload.toString("utf8"));
   } catch (e) {
     if (e instanceof ApiError) throw e;
@@ -279,12 +280,19 @@ async function requirePublishingTerms(id) {
     );
 }
 // Keep the values compared by PostgreSQL identical to the decoded text.
-const nullablePlaceText = (value) => value === null ||
-  (typeof value === "string" && value.isWellFormed() && !value.includes("\0"));
+// JSON escapes can still encode an unpaired surrogate or a NUL in valid UTF-8.
+const storableText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+const nullablePlaceText = (value) => value === null || storableText(value);
+
+function placeCreationFields(data) {
+  const fields = [field(data, "name", 100), field(data, "city", 100), field(data, "address", 250)];
+  if (!fields.every(storableText)) throw new ApiError(400, "Texte de la fiche invalide");
+  return fields;
+}
+
 const postContentBodyLimit = 32_768;
 // An edit carries both the proposed and previously read content, which may use JSON escapes.
 const postEditBodyLimit = 65_536;
-const storablePostText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\u0000");
 const postField = (data, name) => field(data, name, name === "title" ? 100 : 2000, codePointLength);
 
 function ownedPostContentFields(data) {
@@ -292,7 +300,7 @@ function ownedPostContentFields(data) {
   if (Object.keys(data).length !== 3 || !Object.hasOwn(data, "title") || !Object.hasOwn(data, "body") ||
       !Object.hasOwn(data, "expected") || !expected || typeof expected !== "object" || Array.isArray(expected) ||
       Object.keys(expected).length !== 2 || !Object.hasOwn(expected, "title") || !Object.hasOwn(expected, "body") ||
-      ![data.title, data.body, expected.title, expected.body].every(storablePostText))
+      ![data.title, data.body, expected.title, expected.body].every(storableText))
     throw new ApiError(400, "Contenu de publication invalide");
   // Preserve unchanged historical content while validating each new value.
   const title = data.title === expected.title ? expected.title : postField(data, "title");
@@ -1022,7 +1030,7 @@ async function route(req, res) {
     }
     // Each of the 120 + 254 + 1,000 code points may need 12 bytes in
     // escaped JSON. Leave room for the field names and optional request ID.
-    const input = await body(req, 18 * 1024, { strictUtf8: true });
+    const input = await body(req, 18 * 1024);
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {
@@ -1468,7 +1476,7 @@ async function route(req, res) {
     const viewer = id;
     const data = await body(req);
     const key = creationRequestId(data.requestId);
-    const fields = [field(data, "name", 100), field(data, "city", 100), field(data, "address", 250)];
+    const fields = placeCreationFields(data);
     return reply(res, 201, await createPlaceWithReceipt(pool, viewer, key, fields));
   }
   const placeCreationReceipt = new RegExp("^/v1/me/place-creations/(" + uuid + ")$", "i").exec(path);
@@ -1480,10 +1488,7 @@ async function route(req, res) {
   }
   if (path === "/v1/places" && method === "POST") {
     requireUser(id);
-    const obj = await body(req),
-      name = field(obj, "name", 100),
-      city = field(obj, "city", 100),
-      address = field(obj, "address", 250);
+    const [name, city, address] = placeCreationFields(await body(req));
     const result = await scoped(id, async (db) => {
       await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [id]);
       const owned = await db.query(
@@ -1570,22 +1575,21 @@ async function route(req, res) {
     }
     // Allow both the new values and the expected revision at their limits.
     // A JSON-escaped supplementary code point can take 12 bytes.
-    const data = await body(req, 64 * 1024, { strictUtf8: true });
-    const profileText = value => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
+    const data = await body(req, 64 * 1024);
     if (Object.keys(data).some((key) => !["name", "description", "expected"].includes(key))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const { expected } = data;
     if (expected !== undefined && (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         Object.keys(expected).some((key) => !["name", "description"].includes(key)) ||
-        !profileText(expected.name) || (expected.description !== null && !profileText(expected.description)))) {
+        !storableText(expected.name) || (expected.description !== null && !storableText(expected.description)))) {
       throw new ApiError(400, "Version de la fiche invalide");
     }
     // Clients that submit the complete snapshot may echo the unedited name.
     // Compare it before trimming and leave the stored value intact under lock.
     const descriptionOnly = expected !== undefined && (!Object.hasOwn(data, "name") || data.name === expected.name);
     const name = descriptionOnly ? null : field(data, "name", 512, codePointLength);
-    if (name !== null && (!profileText(name) || /\p{Cc}/u.test(name))) {
+    if (name !== null && (!storableText(name) || /\p{Cc}/u.test(name))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
@@ -1599,7 +1603,7 @@ async function route(req, res) {
     const keepDescription = expected !== undefined && data.description === expected.description;
     const description = keepDescription ? data.description :
       typeof data.description === "string" ? data.description.trim() : null;
-    if (!keepDescription && (!profileText(description) || codePointLength(description) > 2000)) {
+    if (!keepDescription && (!storableText(description) || codePointLength(description) > 2000)) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
     const values = descriptionOnly ? [profileRoute[1], description] : [profileRoute[1], name, description];
@@ -1629,7 +1633,7 @@ async function route(req, res) {
     // Classic could percent-encode a 2,048-unit website after validating its
     // input length. Each UTF-16 unit can expand to nine bytes. Allow both
     // copies of that legacy URL in the revision envelope, plus the phone fields.
-    const data = await body(req, 48 * 1024, { strictUtf8: true });
+    const data = await body(req, 48 * 1024);
     const invalidContact = () => { throw new ApiError(400, "Coordonnées du commerce invalides"); };
     if (Object.keys(data).some((key) => !["phone", "website", "expected"].includes(key)) ||
         !Object.hasOwn(data, "phone") || !Object.hasOwn(data, "website")) invalidContact();
@@ -1683,7 +1687,7 @@ async function route(req, res) {
     }
     // The edit and its expected snapshot each carry up to 520 code points.
     // An escaped supplementary character occupies 12 bytes in JSON.
-    const data = await body(req, 16 * 1024, { strictUtf8: true });
+    const data = await body(req, 16 * 1024);
     const invalidAddress = () => { throw new ApiError(400, "Adresse du commerce invalide"); };
     const addressFields = ["address", "city", "region", "postal_code"];
     if (Object.keys(data).some((key) => ![...addressFields, "expected"].includes(key)) ||
@@ -2114,7 +2118,7 @@ async function route(req, res) {
   if (ownerReply && method === "PUT") {
     requireUser(id);
     // Up to 2,000 code points, including 12-byte JSON-escaped characters.
-    const message = field(await body(req, 32 * 1024, { strictUtf8: true }), "body", 2000, codePointLength);
+    const message = field(await body(req, 32 * 1024), "body", 2000, codePointLength);
     if (!message.isWellFormed() || message.includes("\0")) throw new ApiError(400, "Réponse invalide");
     const answer = await scoped(id, (db) =>
       db.query("SELECT public.qmaps_publish_owner_reply($1,$2,$3) AS updated", [
@@ -2248,7 +2252,7 @@ async function route(req, res) {
   if (action === "reviews" && method === "PUT") {
     requireUser(id);
     // A 4,000-code-point review can require up to 48,000 bytes in JSON escapes.
-    const data = await body(req, 64 * 1024, { strictUtf8: true });
+    const data = await body(req, 64 * 1024);
     if (!Number.isInteger(data.rating) || data.rating < 1 || data.rating > 5)
       throw new ApiError(400, "Note de 1 à 5 requise");
     const message = field(data, "body", 4000, codePointLength);
@@ -2336,8 +2340,8 @@ async function route(req, res) {
   }
   if (action === "posts" && method === "POST") {
     checkExpectedAccount(url.searchParams, id);
-    const obj = await body(req, postContentBodyLimit, { strictUtf8: true });
-    if (![obj.title, obj.body].every(storablePostText))
+    const obj = await body(req, postContentBodyLimit);
+    if (![obj.title, obj.body].every(storableText))
       throw new ApiError(400, "Contenu de publication invalide");
     const values = [business, postField(obj, "title"), postField(obj, "body")];
     const { requestId } = obj;
@@ -2406,6 +2410,7 @@ async function route(req, res) {
     )
       throw new ApiError(400, "Nombre de personnes invalide");
     const name = field(obj, "name", 80, codePointLength);
+    if (!storableText(name)) throw new ApiError(400, "Nom invalide");
     try {
       const result = await scoped(id, db => db.query(
         "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",

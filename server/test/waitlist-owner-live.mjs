@@ -19,7 +19,7 @@ async function request(path, { method = "GET", member, body, status = 200, brows
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(new URL(path, origin), {
     method, headers, redirect: "error", signal: AbortSignal.timeout(12_000),
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: Buffer.isBuffer(body) ? body : JSON.stringify(body),
   });
   const allowed = Array.isArray(status) ? status : [status];
   assert.ok(allowed.includes(response.status), `${method} ${path}: expected ${allowed.join(" / ")}, got ${response.status}`);
@@ -104,6 +104,15 @@ await request(`${place(listing)}/waitlist${accountQuery(other)}`, { method: "POS
 const guestName = "𠮷".repeat(80);
 await request(`${place(listing)}/waitlist${accountQuery(guest)}`, { method: "POST", member: guest, browser: true,
   body: { name: guestName + "𠮷", party_size: 2 }, status: 400 });
+const invalidName = Buffer.from(JSON.stringify({ name: "Client !", party_size: 2 }));
+invalidName[invalidName.indexOf("!")] = 0xff;
+for (const body of [invalidName, { name: "Client\uD800", party_size: 2 }, { name: "Client\0", party_size: 2 }]) {
+  await request(place(listing) + "/waitlist" + accountQuery(guest), {
+    method: "POST", member: guest, browser: true, body, status: 400,
+  });
+}
+assert.deepEqual(await payload(place(listing) + "/waitlist/current" + accountQuery(guest),
+  { member: guest, browser: true }), { request: null });
 const waiting = await sendGuest(guest, ` ${guestName} `, 2);
 const rival = await sendGuest(other, "Client de recette B", 4);
 assert.deepEqual(Object.keys(waiting).sort(), ["id", "status"]);

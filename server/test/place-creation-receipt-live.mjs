@@ -15,6 +15,18 @@ export async function verifyPlaceCreationReceipt(request) {
   const create = (data, status = 201, path = createPath) => request(path, "POST", owner.token, data, status);
   await create(attempt, 403);
   await request("/v1/me/publication-terms", "PUT", owner.token, { version: "2026-11-21" });
+  // A lossy decode would consume the request ID and make a corrected retry conflict.
+  const receiptPath = "/v1/browser/me/place-creations/" + attempt.requestId + "?account=" + owner.user_id;
+  for (const path of [createPath, browserCreatePath, legacyPath]) {
+    const valid = path === legacyPath ? original : attempt;
+    const bytes = Buffer.from(JSON.stringify({ ...valid, name: "Commerce !" }));
+    bytes[bytes.indexOf("!")] = 0xff;
+    for (const invalid of [bytes, { ...valid, city: "Ville\uD800" }, { ...valid, address: "Rue\0fictive" }]) {
+      await create(invalid, 400, path);
+    }
+  }
+  await request(receiptPath, "GET", owner.token, undefined, 404);
+  assert.deepEqual(await request(listPath, "GET", owner.token), []);
   // Treat the first acknowledgement as lost. Real PostgreSQL must still
   // return one identical receipt upon a concurrent native/browser replay.
   const discardedResponse = await create(attempt);
@@ -24,7 +36,6 @@ export async function verifyPlaceCreationReceipt(request) {
   ]);
   assert.match(discardedResponse.id, /^[0-9a-f-]{36}$/);
   const receipt = { id: discardedResponse.id, name: original.name, city: original.city, requestId: attempt.requestId };
-  const receiptPath = "/v1/browser/me/place-creations/" + attempt.requestId + "?account=" + owner.user_id;
   assert.deepEqual(await request(receiptPath, "GET", owner.token), receipt);
   assert.deepEqual(replayed, [receipt, receipt]);
   assert.equal((await request(listPath, "GET", owner.token)).length, 1);
