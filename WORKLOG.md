@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le verrouillage du reçu pendant le rechargement de la file administrative après navigation | confirmer la CI et maintenir le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les rubriques commerçant, la visibilité des décisions et les reçus de transfert après restauration | confirmer la CI et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger les comptes, les reçus et la visibilité des demandes après restauration | contrôler la CI et maintenir le brouillon sous gel VPS2

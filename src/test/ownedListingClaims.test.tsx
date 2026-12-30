@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
 const api = "/api/v1/browser/";
@@ -1686,11 +1687,17 @@ describe("deciding a claim in the QMAPS console", () => {
     let current = admin;
     let submitted = false;
     let reads = 0;
+    let returning = false;
+    let finishRefresh!: (response: Response) => void;
     const refuseChangedAccount = () => Response.json({ error: "Session modifiée" }, { status: 409 });
     const request = vi.fn(async (url: string, options?: RequestInit) => {
       if (url === api + "me") return Response.json(current);
       if (url === overviewPath || url === otherConsole) {
         return Response.json({ places: 1, accounts: 2, media: 0, database: "PostgreSQL" });
+      }
+      if (url === queuePath && returning) {
+        returning = false;
+        return new Promise<Response>(resolve => { finishRefresh = resolve; });
       }
       if (url === queuePath) return current === admin ? Response.json(submitted ? [] : [pendingRow]) : refuseChangedAccount();
       if (url === otherQueue) return current === otherAdmin ? Response.json([]) : refuseChangedAccount();
@@ -1719,9 +1726,19 @@ describe("deciding a claim in the QMAPS console", () => {
     await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
     await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
     expect(button(retryDecision)).toBeUndefined();
+    // A fast return can display a cached empty queue during the refetch.
+    // Its text alone does not mean the receipt can be reopened yet.
+    cache.setQueryData([...ownedAdminQueryKey(admin.id), "claims"], []);
+    returning = true;
     await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
-    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
-    expect(button(retryDecision)).toBeEnabled();
+    await vi.waitFor(() => expect(finishRefresh).toBeTypeOf("function"));
+    expect(button(retryDecision)).toBeDisabled();
+    expect(reads).toBe(1);
+    await act(async () => finishRefresh(Response.json([])));
+    await vi.waitFor(() => {
+      expect(host).toHaveTextContent("Aucune demande en attente.");
+      expect(button(retryDecision)).toBeEnabled();
+    });
     expect(reads).toBe(1);
 
     if (scenario === "same administrator") {
