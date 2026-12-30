@@ -60,10 +60,12 @@ count_snapshot() {
 # PostgreSQL and keep claimant contact, evidence and note fields out of the projection.
 claim_workflow_snapshot() {
   psql -XqAt -v ON_ERROR_STOP=1 -d "$1" -c "SET TIME ZONE 'UTC'" -f - <<'SQL'
--- Older backups predate the two independent transfer ledgers. Skip an
+-- Older backups predate listing creation or transfer receipts. Skip an
 -- absent table only if its migration is also absent. With a receipt, a
 -- missing table must fail verification even when the ledger was empty.
-SELECT to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL OR
+SELECT to_regclass('qmaps_private.place_creation_requests') IS NOT NULL OR
+    EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '017-place-creation-receipts.sql') AS has_creations,
+  to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL OR
     EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '035-owner-transfer-review.sql') AS has_decisions,
   to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL OR
     EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '038-owner-transfer-initiation.sql') AS has_initiations
@@ -97,6 +99,14 @@ WITH workflow_state AS (
     )
     FROM public.businesses b
     WHERE b.owner_user_id IS NOT NULL OR b.is_claimed
+\if :has_creations
+  UNION ALL
+  -- A replay uses the original receipt even after a rename. Keep unlinked
+  -- receipts too: their keys must still prevent a duplicate creation.
+  SELECT 'place_creation', r.user_id::text || '/' || r.request_id::text,
+      jsonb_build_array(r.user_id, r.request_id, r.place_id, r.payload_hash, r.name, r.city)
+    FROM qmaps_private.place_creation_requests r
+\endif
   UNION ALL
   -- Preferences retain the listing ID, but the displayed categories come
   -- from its current assignments. Include inactive links kept by the owner.

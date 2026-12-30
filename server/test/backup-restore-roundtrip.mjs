@@ -160,6 +160,20 @@ try {
       AND c.status = 'approved' AND c.reviewed_at IS NOT NULL
       AND b.name ~ '^Commerce QMAPS de recette [0-9a-f]{12} — vérifiée$'
       AND a.handle ~ '^qa-applicant-[0-9a-f]{12}$'`;
+  // live.mjs creates a keyed listing. Neither ownership nor row counts
+  // can establish that the same request still returns its original receipt.
+  const creation = "qmaps_private.place_creation_requests";
+  const creationKey = `(user_id, request_id) = (SELECT user_id, request_id FROM ${creation}
+    WHERE place_id IS NOT NULL AND name = 'Commerce natif de recette'
+      AND user_id <> (SELECT user_id FROM fixture_claim) ORDER BY user_id, request_id LIMIT 1)`;
+  const creationChanges = {
+    user_id: "(SELECT user_id FROM fixture_claim)",
+    request_id: "gen_random_uuid()",
+    place_id: "NULL",
+    payload_hash: "translate(payload_hash, '0123456789abcdef', '123456789abcdef0')",
+    name: "name || ' modifié'",
+    city: "city || ' modifiée'",
+  };
   const editorChanges = {
     phone: "phone = '+1 514 555 0142'",
     website: "website = 'https://exemple.invalid/recette'",
@@ -180,6 +194,10 @@ try {
     ...Object.entries(editorChanges).map(([field, assignment]) => [
       "editor_" + field, `UPDATE public.businesses SET ${assignment}
         WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`,
+    ]),
+    ["creation_missing", `DELETE FROM ${creation} WHERE ${creationKey} RETURNING request_id`],
+    ...Object.entries(creationChanges).map(([field, value]) => [
+      "creation_" + field, `UPDATE ${creation} SET ${field} = ${value} WHERE ${creationKey} RETURNING request_id`,
     ]),
     ["reviewer_block", `INSERT INTO qmaps_private.publisher_blocks (viewer, publisher, label)
       SELECT reviewed_by, user_id, 'Lecture de recette' FROM fixture_claim RETURNING id`],
