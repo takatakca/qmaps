@@ -60,6 +60,14 @@ count_snapshot() {
 # PostgreSQL and keep claimant contact, evidence and note fields out of the projection.
 claim_workflow_snapshot() {
   psql -XqAt -v ON_ERROR_STOP=1 -d "$1" -c "SET TIME ZONE 'UTC'" -f - <<'SQL'
+-- Older backups predate the two independent transfer ledgers. Skip an
+-- absent table only if its migration is also absent. With a receipt, a
+-- missing table must fail verification even when the ledger was empty.
+SELECT to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL OR
+    EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '035-owner-transfer-review.sql') AS has_decisions,
+  to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL OR
+    EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '038-owner-transfer-initiation.sql') AS has_initiations
+\gset
 WITH workflow_state AS (
   SELECT 'claim' AS kind, r.id::text AS identity, jsonb_build_array(
       to_jsonb(r) - ARRAY['contact_name', 'business_email', 'business_phone', 'message', 'evidence_url', 'admin_note'],
@@ -67,7 +75,10 @@ WITH workflow_state AS (
       -- History (018) can hide a name even without a directory visit.
       -- The backup role has no viewer, so use the applicant explicitly.
       EXISTS (SELECT 1 FROM qmaps_private.publisher_blocks blocked
-        WHERE blocked.viewer = r.user_id AND blocked.publisher = b.owner_user_id)
+        WHERE blocked.viewer = r.user_id AND blocked.publisher = b.owner_user_id),
+      -- The reviewer's history (039) has its own visibility rule.
+      EXISTS (SELECT 1 FROM qmaps_private.publisher_blocks blocked
+        WHERE blocked.viewer = r.reviewed_by AND blocked.publisher = b.owner_user_id)
     ) AS state
     FROM public.business_claim_requests r
     JOIN public.businesses b ON b.id = r.business_id
@@ -76,7 +87,13 @@ WITH workflow_state AS (
   SELECT 'managed_listing', b.id::text, jsonb_build_array(
       b.id, b.owner_user_id, b.is_claimed, b.is_active, b.status, b.is_open,
       b.name, b.description,
-      b.address, b.city, b.region, b.postal_code, b.latitude, b.longitude
+      b.address, b.city, b.region, b.postal_code, b.latitude, b.longitude,
+      b.phone, b.website, b.founding_year, b.business_history,
+      -- The owner can see legacy values alongside structured data (054, 056).
+      b.hours, b.hours_json, b.special_hours, b.amenities,
+      -- Exclude unrelated import metadata from the amenities editor.
+      b.attributes->'boolean', b.attributes->'single', b.attributes->'multi',
+      b.payment_methods, b.languages, b.accessibility
     )
     FROM public.businesses b
     WHERE b.owner_user_id IS NOT NULL OR b.is_claimed
@@ -89,6 +106,30 @@ WITH workflow_state AS (
     JOIN public.businesses b ON b.id = bc.business_id
     JOIN public.categories c ON c.id = bc.category_id
     WHERE b.owner_user_id IS NOT NULL OR b.is_claimed
+  UNION ALL
+  -- The current listing owner cannot reconstruct a pending transfer or
+  -- either historical receipt. Compare them separately, without free text.
+  SELECT 'transfer', t.id::text, jsonb_build_array(
+      t.id, t.business_id, t.claim_request_id, t.current_owner_user_id,
+      t.requested_owner_user_id, t.status, t.created_at, t.reviewed_by, t.reviewed_at
+    )
+    FROM public.business_owner_transfer_requests t
+\if :has_decisions
+  UNION ALL
+  SELECT 'transfer_decision', d.transfer_id::text, jsonb_build_array(
+      d.transfer_id, d.business_id, d.previous_owner_user_id, d.requested_owner_user_id,
+      d.actor_user_id, d.status, d.decided_at
+    )
+    FROM qmaps_private.owner_transfer_decisions d
+\endif
+\if :has_initiations
+  UNION ALL
+  SELECT 'transfer_initiation', i.request_id::text, jsonb_build_array(
+      i.request_id, i.transfer_id, i.business_id, i.current_owner_user_id,
+      i.requested_owner_user_id, i.actor_user_id, i.created_at
+    )
+    FROM qmaps_private.owner_transfer_initiations i
+\endif
   UNION ALL
   SELECT 'role', r.user_id::text || '/' || r.role::text, jsonb_build_array(r.user_id, r.role)
     FROM public.user_roles r

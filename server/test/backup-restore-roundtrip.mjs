@@ -151,8 +151,8 @@ try {
       `Le vérificateur doit détecter un changement de l’historique à décompte constant (${field}).`);
   }
 
-  // Check the approved claim, an unowned listing with claim history and a
-  // directly created listing independently, keeping all row counts unchanged.
+  // Change one value per archive so a correctly compared field cannot
+  // mask an omitted one. The transfer fixtures come from authenticated routing.
   const fixtureClaim = `SELECT c.id, c.business_id, c.user_id, c.reviewed_by
     FROM public.business_claim_requests c JOIN public.businesses b ON b.id = c.business_id
     JOIN qmaps_private.accounts a ON a.user_id = c.user_id
@@ -160,7 +160,41 @@ try {
       AND c.status = 'approved' AND c.reviewed_at IS NOT NULL
       AND b.name ~ '^Commerce QMAPS de recette [0-9a-f]{12} — vérifiée$'
       AND a.handle ~ '^qa-applicant-[0-9a-f]{12}$'`;
+  const editorChanges = {
+    phone: "phone = '+1 514 555 0142'",
+    website: "website = 'https://exemple.invalid/recette'",
+    hours: "hours = 'Lundi 09:00–17:00'",
+    hours_json: `hours_json = '{"monday":{"closed":false,"blocks":[{"open":"09:00","close":"17:00"}]}}'`,
+    special_hours: `special_hours = '{"2027-01-01":{"closed":true,"blocks":[]}}'`,
+    founding_year: "founding_year = 1994",
+    business_history: "business_history = 'Historique synthétique de recette'",
+    amenities: "amenities = ARRAY['Wheelchair Accessible']",
+    boolean: `attributes = attributes || '{"boolean":{"Offers Takeout":true}}'::jsonb`,
+    single: `attributes = attributes || '{"single":{"wifi":"Free"}}'::jsonb`,
+    multi: `attributes = attributes || '{"multi":{"accepted_cards":["Credit"]}}'::jsonb`,
+    payment_methods: "payment_methods = ARRAY['Débit']",
+    languages: "languages = ARRAY['Français']",
+    accessibility: "accessibility = ARRAY['Toilettes accessibles']",
+  };
   for (const [state, change] of [
+    ...Object.entries(editorChanges).map(([field, assignment]) => [
+      "editor_" + field, `UPDATE public.businesses SET ${assignment}
+        WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`,
+    ]),
+    ["reviewer_block", `INSERT INTO qmaps_private.publisher_blocks (viewer, publisher, label)
+      SELECT reviewed_by, user_id, 'Lecture de recette' FROM fixture_claim RETURNING id`],
+    ["transfer_queue", `UPDATE public.business_owner_transfer_requests SET created_at = created_at + interval '1 microsecond'
+      WHERE id = (SELECT id FROM public.business_owner_transfer_requests
+        WHERE status = 'pending' ORDER BY id LIMIT 1) RETURNING id`],
+    ["transfer_request", `UPDATE qmaps_private.owner_transfer_initiations SET request_id = gen_random_uuid()
+      WHERE transfer_id = (SELECT transfer_id FROM qmaps_private.owner_transfer_initiations
+        ORDER BY transfer_id LIMIT 1) RETURNING transfer_id`],
+    ["transfer_decision", `UPDATE qmaps_private.owner_transfer_decisions SET decided_at = decided_at + interval '1 microsecond'
+      WHERE transfer_id = (SELECT transfer_id FROM qmaps_private.owner_transfer_decisions
+        ORDER BY transfer_id LIMIT 1) RETURNING transfer_id`],
+    ["transfer_missing", `DELETE FROM qmaps_private.owner_transfer_decisions
+      WHERE transfer_id = (SELECT transfer_id FROM qmaps_private.owner_transfer_decisions
+        ORDER BY transfer_id LIMIT 1) RETURNING transfer_id`],
     ["direct_owner", `UPDATE public.businesses b SET owner_user_id = (SELECT reviewed_by FROM fixture_claim)
       WHERE b.name = 'Fiche QMAPS de recette' AND b.is_active AND NOT b.is_claimed
         AND b.owner_user_id <> (SELECT reviewed_by FROM fixture_claim)
