@@ -107,6 +107,18 @@ WITH workflow_state AS (
     JOIN public.categories c ON c.id = bc.category_id
     WHERE b.owner_user_id IS NOT NULL OR b.is_claimed
   UNION ALL
+  -- The owner can change intake even when the queue is empty. Closing
+  -- intake leaves existing decisions in place, so compare both independently.
+  SELECT 'guest_service', s.business_id::text,
+      jsonb_build_array(s.business_id, s.reservations, s.waitlist)
+    FROM public.guest_services s
+  UNION ALL
+  SELECT 'guest_request', r.id::text, jsonb_build_array(
+      r.id, r.business_id, r.user_id, r.kind, r.status,
+      r.party_size, r.requested_time, r.created_at
+    )
+    FROM public.guest_requests r
+  UNION ALL
   -- The current listing owner cannot reconstruct a pending transfer or
   -- either historical receipt. Compare them separately, without free text.
   SELECT 'transfer', t.id::text, jsonb_build_array(

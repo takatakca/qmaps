@@ -195,6 +195,17 @@ try {
     ["transfer_missing", `DELETE FROM qmaps_private.owner_transfer_decisions
       WHERE transfer_id = (SELECT transfer_id FROM qmaps_private.owner_transfer_decisions
         ORDER BY transfer_id LIMIT 1) RETURNING transfer_id`],
+    // Use the active waitlist left by the routing test. Each archive
+    // changes one option or advances one request without changing counts.
+    ...["reservations", "waitlist"].map(field => ["service_" + field,
+      `UPDATE public.guest_services SET ${field} = NOT ${field}
+       WHERE business_id = (SELECT business_id FROM public.guest_requests
+         WHERE kind = 'waitlist' AND status = 'pending' ORDER BY id LIMIT 1)
+       RETURNING business_id`]),
+    ["guest_status", `UPDATE public.guest_requests SET status = 'accepted'
+      WHERE id = (SELECT id FROM public.guest_requests
+        WHERE kind = 'waitlist' AND status = 'pending' ORDER BY id LIMIT 1)
+      RETURNING id`],
     ["direct_owner", `UPDATE public.businesses b SET owner_user_id = (SELECT reviewed_by FROM fixture_claim)
       WHERE b.name = 'Fiche QMAPS de recette' AND b.is_active AND NOT b.is_claimed
         AND b.owner_user_id <> (SELECT reviewed_by FROM fixture_claim)
