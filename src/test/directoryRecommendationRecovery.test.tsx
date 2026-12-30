@@ -365,7 +365,7 @@ const preferencePath = api + "/me/directory-preferences";
 const dismissalPath = preferencePath + "/" + recommendation.id;
 const recordedDismissal = (id: string) => ({ id, city: null, dismissed: true, category_ids: [] });
 
-function dismissalFixture() {
+function dismissalFixture(firstReceipt?: unknown[]) {
   let account = "qa-one";
   let nextAccountOnWrite: string | undefined;
   let failAfterCommit = false;
@@ -398,6 +398,11 @@ function dismissalFixture() {
         heldRequest = undefined;
         receiptSignal = init.signal;
         return await new Promise<Response>(() => {});
+      }
+      if (firstReceipt && hiddenBy.get(account)?.has(recommendation.id)) {
+        const response = firstReceipt;
+        firstReceipt = undefined;
+        return Response.json(response);
       }
       return Response.json([...hiddenBy.get(account) ?? []].map(recordedDismissal));
     }
@@ -523,6 +528,30 @@ describe("native directory recommendation withdrawal receipts", () => {
     expect(fixture.calls.slice(fixture.calls.indexOf(write) + 1)).toContainEqual(expect.objectContaining({
       path: preferencePath, method: "GET", account: "qa-one",
     }));
+  });
+
+  const dismissed = recordedDismissal(recommendation.id);
+  it.each([
+    ["duplicate", [dismissed, dismissed]],
+    ["conflicting UUID case", [dismissed, { ...dismissed, id: recommendation.id.toUpperCase(), dismissed: false }]],
+    ["conflicting", [dismissed, { ...dismissed, dismissed: false, city: "Laval" }]],
+    ["unredacted city", [{ ...dismissed, city: "Laval" }]],
+    ["unredacted categories", [{ ...dismissed, category_ids: [nextAccountRecommendation.id] }]],
+    ["unexpected field", [{ ...dismissed, viewed_at: "2026-12-10T12:00:00Z" }]],
+  ] as const)("rejects an ambiguous dismissal receipt (%s) and recovers by reading only", async (_, rows) => {
+    const fixture = dismissalFixture([...rows]);
+    fixture.loseReceipt();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(retryButton()).toBeEnabled());
+    expect(cache.getQueryData(["qmaps-directory-preferences", "qa-one"])).toEqual([]);
+    expect(host).not.toHaveTextContent(recommendation.name);
+    await act(async () => retryButton()!.click());
+    await until(() => expect(cache.getQueryData(["qmaps-directory-preferences", "qa-one"])).toEqual([dismissed]));
+    expect(retryButton()).toBeUndefined();
+    expect(appearances()).toHaveLength(0);
+    expect(fixture.writes()).toHaveLength(1);
   });
 
   it("uses one in-flight write for the same listing across both recommendation rails", async () => {

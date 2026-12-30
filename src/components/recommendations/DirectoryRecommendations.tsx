@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import BusinessCard from "@/components/BusinessCard";
 import { Button } from "@/components/ui/button";
 import { mapBusinessToCard, type BusinessCardSource } from "@/lib/business";
+import { hasConfirmedDismissal } from "@/lib/directoryPreferences";
 import { formatRecommendationReasons, type RecommendationReasonCode } from "@/lib/recommendations";
 import { currentDirectoryAccount, directoryAccountKey, useDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { directoryPreferenceKey, readDirectoryPreferences } from "@/hooks/useRecommendedBusinesses";
@@ -63,7 +64,7 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
         const preferences = await cache.fetchQuery({
           queryKey: key, queryFn: ({ signal }) => readDirectoryPreferences(accountId, signal), staleTime: 0, retry: false,
         });
-        if (!preferences.some(item => item.id === id && item.dismissed)) throw new Error("Retrait non confirmé");
+        if (!hasConfirmedDismissal(preferences, id)) throw new Error("Retrait non confirmé");
       } catch (error) {
         if (error instanceof QmapsRequestError && (error.status === 401 || error.status === 409)
             && !await verifyAccount(accountId)) return;

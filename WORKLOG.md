@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver les retraits après navigation et refuser les reçus de consultation ambigus | 504 tests ciblés réussis, confirmer Chromium et la CI sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser le suivi après récupération du reçu de revendication pendant la navigation | 281 tests ciblés et Chromium réussis en recette, confirmer la CI sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | masquer les demandes après un refus de lecture de la file et typer chaque réglage de la fiche | vérifier la CI et maintenir le brouillon sous gel VPS2

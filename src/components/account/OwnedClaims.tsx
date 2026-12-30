@@ -97,7 +97,10 @@ function rejectedAttempt(reason: unknown, receivedCode?: unknown): Pick<ClaimDra
       " Votre saisie est conservée." + (code ? ` ${rejectionReasons[code][1]}` : "") };
 }
 const claimSubmissionConflict = "La demande n’est plus disponible";
+type ClosedClaims = Record<string, "withdrawn" | "decided">;
 type ClaimDrafts = {
+  closedClaims: ClosedClaims;
+  setClosedClaims: Dispatch<SetStateAction<ClosedClaims>>;
   records: Record<string, ClaimDraft>;
   withdrawals: Record<string, ClaimWithdrawalAttempt>;
   sending: Set<string>;
@@ -111,9 +114,10 @@ export function OwnedClaimDraftScope({ children }: { children: ReactNode }) {
   // The verified account keys this workspace above its history/detail routes.
   // Never store the claimant’s contact fields outside its live React mount.
   const [records, setRecords] = useState<Record<string, ClaimDraft>>({});
-  // Only the attempted request identifier is retained, in this account's
-  // mounted workspace. Moving between detail/history never reopens its POST.
+  // Keep attempts and terminal outcomes in this account's mounted
+  // workspace so moving between detail/history never reopens a closed POST.
   const [withdrawals, setWithdrawals] = useState<Record<string, ClaimWithdrawalAttempt>>({});
+  const [closedClaims, setClosedClaims] = useState<ClosedClaims>({});
   const sending = useRef(new Set<string>());
   useLayoutEffect(() => {
     const inFlight = sending.current;
@@ -136,7 +140,9 @@ export function OwnedClaimDraftScope({ children }: { children: ReactNode }) {
       return next;
     });
   }, []);
-  return <ClaimDraftContext.Provider value={{ records, withdrawals, sending: sending.current, update, forget, rememberWithdrawal }}>
+  return <ClaimDraftContext.Provider value={{
+    records, withdrawals, closedClaims, setClosedClaims, sending: sending.current, update, forget, rememberWithdrawal,
+  }}>
     {children}
   </ClaimDraftContext.Provider>;
 }
@@ -292,19 +298,27 @@ export function OwnedUnavailableClaimHistory(props: UnavailableClaimProps) {
 // An exact receipt proves only the outcome of the selected request. A later
 // read can describe a different request, or still report the old one as pending.
 function useWithdrawalReceipt(scope: string, hidden: boolean, pendingId?: string) {
-  const [receipt, setReceipt] = useState<{ scope: string; id: string; withdrawn: boolean } | null>(null);
+  const { closedClaims, setClosedClaims } = useClaimDrafts();
+  // Keep terminal IDs across routes. Only carry a success notice to a new
+  // screen if its read contradicts that exact withdrawal.
+  const [confirmedScope, setConfirmedScope] = useState<string | null>(null);
   useEffect(() => {
-    if (receipt && (hidden || receipt.scope !== scope)) setReceipt(null);
-  }, [hidden, receipt, scope]);
-  const id = !hidden && receipt?.scope === scope ? receipt.id : undefined;
-  const stale = !!id && id === pendingId;
-  const notice = id && receipt?.withdrawn && <p role="status">
+    if (hidden || confirmedScope !== scope) setConfirmedScope(null);
+  }, [hidden, confirmedScope, scope]);
+  const closed = !hidden && pendingId ? closedClaims[scope + ":" + pendingId] : undefined;
+  const stale = !!closed;
+  const confirmed = stale ? closed === "withdrawn" : !hidden && confirmedScope === scope;
+  const notice = confirmed && <p role="status">
     Le reçu confirme le retrait de votre demande.
     {pendingId && !stale && " La demande en attente est une autre demande."}
   </p>;
   function resolve(id: string, outcome: WithdrawalResolution) {
-    // Only a pending receipt after a refused write can reopen this exact ID.
-    setReceipt(outcome === "pending" ? null : { scope, id, withdrawn: outcome === "withdrawn" });
+    setConfirmedScope(outcome === "withdrawn" ? scope : null);
+    // A pending receipt after a refused write still allows this request.
+    if (outcome === "pending") return;
+    setClosedClaims(previous => ({
+      ...previous, [scope + ":" + id]: outcome === "withdrawn" ? "withdrawn" : "decided",
+    }));
   }
   return { notice, stale, resolve };
 }
@@ -351,7 +365,7 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
     refetchOnReconnect: !withdrawal,
   });
   const claimId = history.isSuccess && !history.isFetching ? history.data?.claimId : undefined;
-  const receipt = useWithdrawalReceipt(key, !!withdrawal || needsSessionVerification(history.error), claimId);
+  const receipt = useWithdrawalReceipt(key, !!withdrawal || isModerationAccessRefusal(history.error), claimId);
   if (receipt.stale) return <div className="space-y-3">
     {unavailable}
     {receipt.notice}
@@ -373,7 +387,7 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
         void cache.invalidateQueries({ queryKey: ["qmaps-own-claim-history", userId], exact: true });
         void history.refetch();
       }} />
-    <Link className="underline" to="/compte">Retour au catalogue</Link>
+    <Link className="block w-fit underline" to="/compte">Retour au catalogue</Link>
   </section>;
   if (history.isPending || history.isFetching) return <>
     {receipt.notice}
@@ -395,7 +409,7 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
     {!history.data.withdrawn && receipt.notice}
     <p role="status">{history.data.message}</p>
     <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
-    <Link className="underline" to="/compte">Retour au catalogue</Link>
+    <Link className="block w-fit underline" to="/compte">Retour au catalogue</Link>
   </section>;
 }
 
@@ -608,13 +622,13 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     : outcome === "rejected" ? "Le reçu confirme que ce nouvel envoi n’a pas été approuvé."
     : outcome === "withdrawn" ? "Le reçu confirme que ce nouvel envoi a été retiré." : null;
   const withdrawalId = query.isSuccess && !sessionRequired && status === "pending" ? query.data.claimId : undefined;
-  const receipt = useWithdrawalReceipt(draftKey, !!withdrawal || sessionRequired || verifySession, withdrawalId);
+  const receipt = useWithdrawalReceipt(draftKey, !!withdrawal || sessionRequired || isModerationAccessRefusal(query.error), withdrawalId);
   function resolveWithdrawal(id: string, outcome: WithdrawalResolution) {
     receipt.resolve(id, outcome);
     void cache.invalidateQueries({ queryKey: ["qmaps-own-claim-history", userId], exact: true });
     void query.refetch();
   }
-  return <section aria-labelledby="qmaps-claim-title" className="space-y-3 rounded-lg border p-4">
+  return <section aria-labelledby="qmaps-claim-title" className="flex flex-col gap-3 rounded-lg border p-4 [&>a]:self-start [&>button]:self-start">
     <h2 id="qmaps-claim-title" className="text-2xl font-bold">Gestion de la fiche · {place.name}</h2>
     {(!query.isSuccess || query.data.reason !== "withdrawn") && receipt.notice}
     {withdrawal?.sessionRequired ? null : sessionRequired ? <div className="space-y-2">

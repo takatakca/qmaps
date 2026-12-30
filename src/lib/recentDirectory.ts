@@ -1,11 +1,11 @@
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
+import { hasConfirmedDismissal, type DirectoryPreferenceRow } from "@/lib/directoryPreferences";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
 
 type HistoryPlace = Pick<QmapsPlace, "id" | "name" | "city" | "address">;
 export type HistoryTarget = { account: string; id: string };
 type History = { account: string; places: HistoryPlace[]; confirmedDismissal?: string } | null;
-type Preference = { id?: unknown; dismissed?: unknown; city?: unknown; category_ids?: unknown };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const recentPlaceLimit = 10;
 
@@ -35,7 +35,7 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   if (signal.aborted) throw signal.reason;
   if (!account) return null;
   const params = new URLSearchParams({ account });
-  let preferences: Preference[];
+  let preferences: DirectoryPreferenceRow[];
   try {
     preferences = await ownedApi("me/directory-preferences?" + params, "GET", undefined, signal);
   } catch (error) {
@@ -45,8 +45,13 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   }
   if (signal.aborted) throw signal.reason;
   if (!Array.isArray(preferences)) throw new Error("Réponse de l’historique invalide.");
+  // A contradictory visit must not trigger a detail read for a dismissed listing.
+  const dismissed = new Set<string>();
+  for (const row of preferences) {
+    if (row?.dismissed === true && typeof row.id === "string") dismissed.add(row.id.toLowerCase());
+  }
   const ids = [...new Set(preferences.flatMap(row =>
-    row?.dismissed === false && typeof row.id === "string" && uuid.test(row.id) ? [row.id] : [],
+    row?.dismissed === false && typeof row.id === "string" && uuid.test(row.id) && !dismissed.has(row.id.toLowerCase()) ? [row.id] : [],
   ))].slice(0, recentPlaceLimit);
   const details = await Promise.all(ids.map(id => readPublicDetail(id, signal)));
   // The preferences read or public detail reads can finish after a session change.
@@ -57,13 +62,8 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
 
   // Absence from the limited history is not a receipt. Only a unique, redacted
   // preference can confirm a dismissal, even after a lost write response.
-  if (target?.account === account) {
-    const matches = preferences.filter(row => row?.id === target.id);
-    const [receipt] = matches;
-    if (matches.length === 1 && receipt.dismissed === true && receipt.city === null &&
-        Array.isArray(receipt.category_ids) && receipt.category_ids.length === 0) {
-      return { account, places, confirmedDismissal: target.id };
-    }
+  if (target?.account === account && hasConfirmedDismissal(preferences, target.id)) {
+    return { account, places, confirmedDismissal: target.id };
   }
   return { account, places };
 }

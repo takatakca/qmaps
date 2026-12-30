@@ -548,6 +548,8 @@ describe("retrait depuis l’historique autonome", () => {
   it.each([
     ["absent", []], ["autre fiche", [{ ...dismissed, id: place(2) }]],
     ["contradictoire", [dismissed, row(1)]], ["incomplet", [{ id: place(1), dismissed: true }]],
+    ["dupliqué", [dismissed, dismissed]], ["avec horodatage", [{ ...dismissed, viewed_at: "2026-12-10T12:00:00Z" }]],
+    ["contradictoire malgré la casse", [dismissed, { ...row(1), id: place(1).toUpperCase() }]],
     ["ville présente", [{ ...dismissed, city: "Montréal" }]], ["catégories présentes", [{ ...dismissed, category_ids: [place(2)] }]],
   ] as const)("ne déduit rien d’un reçu %s et relit sans réécrire", async (_, response) => {
     let reads = 0;
@@ -555,7 +557,7 @@ describe("retrait depuis l’historique autonome", () => {
       if (path === prefix + "me") return userResponse(accountA);
       if (path === preferencePath + "?account=" + accountA)
         return Response.json([[row(1)], response, [dismissed]][reads++]);
-      if (path === placePath + place(1)) return detail(place(1), "Café du parc");
+      if (path.toLowerCase() === placePath + place(1)) return detail(path.slice(placePath.length), "Café du parc");
       if (path === write && options?.method === "PUT") return new Response(null, { status: 204 });
       throw new Error("Unexpected request");
     });
@@ -563,6 +565,8 @@ describe("retrait depuis l’historique autonome", () => {
     await click("Confirmer le retrait");
     await waitForText("Retrait non confirmé");
     expect(host).not.toHaveTextContent(success);
+    expect(host).not.toHaveTextContent("Café du parc");
+    expect(request.mock.calls.filter(([path]) => path.toLowerCase() === placePath + place(1))).toHaveLength(1);
     await click("Vérifier le retrait");
     await waitForText(success);
     expect(request.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(1);

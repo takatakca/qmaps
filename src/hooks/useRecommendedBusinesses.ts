@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useDirectoryAccount } from "@/hooks/useDirectoryAccount";
+import { isRedactedDismissal } from "@/lib/directoryPreferences";
 import { topPlaces } from "@/lib/ownedDirectory";
 import { ownedApi, withOwnedRequestDeadline, type QmapsPlace } from "@/lib/ownedApi";
 import { normalizeCity, rankRecommendations } from "@/lib/recommendations";
@@ -14,10 +15,15 @@ export async function readDirectoryPreferences(accountId: string, signal?: Abort
   const data = await withOwnedRequestDeadline(signal, bounded => ownedApi<Preference[]>(
     "me/directory-preferences?" + params, "GET", undefined, bounded,
   ));
-  if (!Array.isArray(data) || data.some(row => typeof row?.id !== "string"
-      || typeof row.dismissed !== "boolean" || !(row.city === null || typeof row.city === "string")
-      || !Array.isArray(row.category_ids) || row.category_ids.some(id => typeof id !== "string"))) {
-    throw new Error("Réponse des préférences invalide.");
+  const invalid = "Réponse des préférences invalide.";
+  if (!Array.isArray(data)) throw new Error(invalid);
+  const seen = new Set<string>();
+  for (const row of data) {
+    if (typeof row?.id !== "string" || seen.has(row.id.toLowerCase()) || typeof row.dismissed !== "boolean"
+        || !(row.city === null || typeof row.city === "string")
+        || !Array.isArray(row.category_ids) || row.category_ids.some(id => typeof id !== "string")
+        || (row.dismissed && !isRedactedDismissal(row))) throw new Error(invalid);
+    seen.add(row.id.toLowerCase());
   }
   return data;
 }
