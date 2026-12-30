@@ -76,6 +76,15 @@ WITH workflow_state AS (
     FROM public.businesses b
     WHERE b.owner_user_id IS NOT NULL OR b.is_claimed
   UNION ALL
+  -- Preferences retain the listing ID, but the displayed categories come
+  -- from its current assignments. Include inactive links kept by the owner.
+  SELECT 'managed_category', bc.business_id::text || '/' || bc.category_id::text,
+      jsonb_build_array(bc.business_id, bc.category_id, c.is_active, c.slug, c.name, c.icon)
+    FROM public.business_categories bc
+    JOIN public.businesses b ON b.id = bc.business_id
+    JOIN public.categories c ON c.id = bc.category_id
+    WHERE b.owner_user_id IS NOT NULL OR b.is_claimed
+  UNION ALL
   SELECT 'role', r.user_id::text || '/' || r.role::text, jsonb_build_array(r.user_id, r.role)
     FROM public.user_roles r
   UNION ALL

@@ -56,6 +56,9 @@ try {
   ], `
     INSERT INTO public.businesses (id, name, address, city, is_active, is_claimed, owner_user_id)
     VALUES (:'fixture_id'::uuid, :'fixture_name', '1 rue Fictive', 'Montréal', true, false, null);
+    -- Preserve an existing category through approval and the backup drill.
+    INSERT INTO public.business_categories (business_id, category_id)
+    SELECT :'fixture_id'::uuid, id FROM public.categories WHERE is_active ORDER BY id LIMIT 1;
     INSERT INTO public.guest_services (business_id, reservations, waitlist)
     SELECT :'fixture_id'::uuid, true, false WHERE :'seed_guest_services'::boolean;
   `);

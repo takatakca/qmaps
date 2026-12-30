@@ -171,6 +171,13 @@ try {
       SET latitude = CASE WHEN latitude IS NULL THEN 45.476 ELSE NULL END,
           longitude = CASE WHEN latitude IS NULL THEN -75.701 ELSE NULL END
       WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
+    ["category_link", `UPDATE public.business_categories bc
+      SET category_id = (SELECT c.id FROM public.categories c
+        WHERE c.is_active AND c.id <> bc.category_id ORDER BY c.id LIMIT 1)
+      WHERE bc.business_id = (SELECT business_id FROM fixture_claim) RETURNING bc.business_id`],
+    ["category_active", `UPDATE public.categories SET is_active = false
+      WHERE is_active AND id = (SELECT category_id FROM public.business_categories
+        WHERE business_id = (SELECT business_id FROM fixture_claim)) RETURNING id`],
     ["terms", `UPDATE qmaps_private.accounts SET publication_terms = 'suspended'
       WHERE user_id = (SELECT user_id FROM fixture_claim)
         AND publication_terms IS NOT NULL AND publication_terms <> 'suspended'
