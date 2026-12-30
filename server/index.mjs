@@ -278,6 +278,9 @@ async function requirePublishingTerms(id) {
       "Acceptez les conditions de publication dans votre compte QMAPS.",
     );
 }
+// Keep the values compared by PostgreSQL identical to the decoded text.
+const nullablePlaceText = (value) => value === null ||
+  (typeof value === "string" && value.isWellFormed() && !value.includes("\0"));
 const postContentBodyLimit = 32_768;
 // An edit carries both the proposed and previously read content, which may use JSON escapes.
 const postEditBodyLimit = 65_536;
@@ -1594,19 +1597,16 @@ async function route(req, res) {
     // copies of that legacy URL in the revision envelope, plus the phone fields.
     const data = await body(req, 48 * 1024, { strictUtf8: true });
     const invalidContact = () => { throw new ApiError(400, "Coordonnées du commerce invalides"); };
-    // Keep the values compared by PostgreSQL identical to the decoded text.
-    const contactText = (value) => value === null ||
-      (typeof value === "string" && value.isWellFormed() && !value.includes("\0"));
     if (Object.keys(data).some((key) => !["phone", "website", "expected"].includes(key)) ||
         !Object.hasOwn(data, "phone") || !Object.hasOwn(data, "website")) invalidContact();
     const { expected } = data;
     if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         !Object.hasOwn(expected, "phone") || !Object.hasOwn(expected, "website") ||
         Object.keys(expected).some((key) => !["phone", "website"].includes(key)) ||
-        ![expected.phone, expected.website].every(contactText)) {
+        ![expected.phone, expected.website].every(nullablePlaceText)) {
       throw new ApiError(400, "Version de la fiche invalide");
     }
-    if (!contactText(data.phone) || !contactText(data.website)) invalidContact();
+    if (!nullablePlaceText(data.phone) || !nullablePlaceText(data.website)) invalidContact();
     // The guarded function preserves a verbatim legacy value the client
     // resubmits unchanged (including NULL or text outside current limits).
     const keepPhone = data.phone === expected.phone;
@@ -1647,7 +1647,9 @@ async function route(req, res) {
       ));
       return reply(res, 200, first(result));
     }
-    const data = await body(req, 8192);
+    // The edit and its expected snapshot each carry up to 520 code points.
+    // An escaped supplementary character occupies 12 bytes in JSON.
+    const data = await body(req, 16 * 1024, { strictUtf8: true });
     const invalidAddress = () => { throw new ApiError(400, "Adresse du commerce invalide"); };
     const addressFields = ["address", "city", "region", "postal_code"];
     if (Object.keys(data).some((key) => ![...addressFields, "expected"].includes(key)) ||
@@ -1656,8 +1658,7 @@ async function route(req, res) {
     if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
         !addressFields.every((key) => Object.hasOwn(expected, key)) ||
         Object.keys(expected).some((key) => !addressFields.includes(key)) ||
-        !addressFields.every((key) =>
-          expected[key] === null || (typeof expected[key] === "string" && !expected[key].includes("\0")))) {
+        !addressFields.every((key) => nullablePlaceText(expected[key]))) {
       throw new ApiError(400, "Version de la fiche invalide");
     }
     // A field left exactly as read resubmits the stored value verbatim (no
@@ -1667,7 +1668,7 @@ async function route(req, res) {
     const resolve = (key, { required, max }) => {
       if (data[key] === expected[key]) return expected[key];
       let value = data[key];
-      if (value !== null && typeof value !== "string") invalidAddress();
+      if (!nullablePlaceText(value)) invalidAddress();
       value = typeof value === "string" ? value.trim() : null;
       if (value === "") value = required ? invalidAddress() : null;
       if (value !== null && codePointLength(value) > max) invalidAddress();

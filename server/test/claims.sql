@@ -34,6 +34,9 @@ insert into public.businesses (id,name,address,city,is_active,is_open,status) va
   ('f3000000-0000-4000-8000-000000000032','QA suivi de fermeture','32 rue Fictive','Gatineau',true,true,'open'),
   ('f3000000-0000-4000-8000-000000000033','QA retrait après fermeture','33 rue Fictive','Gatineau',true,true,'open'),
   ('f3000000-0000-4000-8000-000000000034','QA statut masqué','34 rue Fictive','Gatineau',true,false,'hidden');
+-- A rejected address edit must leave the map pin intact after approval.
+update public.businesses set latitude=45.476, longitude=-75.701
+  where id='f3000000-0000-4000-8000-000000000031';
 -- A storefront may have both public news and a separate shop action.
 insert into public.business_content (id,business_id,kind,title,body,link_url,is_published) values
   ('f3000000-0000-4000-8000-000000000020','f3000000-0000-4000-8000-000000000004','post',

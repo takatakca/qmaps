@@ -538,3 +538,46 @@ await saveApprovedProfile(escapedProfile, 409);
 await saveApprovedProfile(asciiJson({ description: nextProfile.description + "x", expected: nextProfile }), 400);
 assert.deepEqual(await readApprovedProfile(), { id: fixture("0031"), ...nextProfile });
 console.log("QMAPS approved owner profile accepts direct and escaped JSON at its character limits and preserves version checks.");
+
+const addressPath = inAccount(place("0031") + "/address", first);
+const readAddress = (browser = true) => data(addressPath, { member: first, browser });
+const saveAddress = (input, status = 200, browser = true) =>
+  data(addressPath, { member: first, browser, method: "PUT", data: input, status });
+const initialAddress = await readAddress();
+const addressFields = ({ address, city, region, postal_code }) => ({ address, city, region, postal_code });
+const beforeAddress = addressFields(initialAddress);
+const maxAddress = symbol => ({
+  address: symbol.repeat(300), city: symbol.repeat(120), region: symbol.repeat(80), postal_code: symbol.repeat(20),
+});
+const directAddress = maxAddress("🌲");
+const nextAddress = maxAddress("🍁");
+const addressChange = { ...nextAddress, expected: directAddress };
+const escapedAddress = asciiJson(addressChange);
+assert.deepEqual(JSON.parse(escapedAddress.toString()), addressChange);
+assert.ok(escapedAddress.length > 8192 && escapedAddress.length < 16384);
+
+// Invalid bytes and unpaired surrogates must not be stored as U+FFFD.
+// A rejected edit must not look like a move and clear the original map pin.
+assert.equal(initialAddress.latitude, 45.476);
+assert.equal(initialAddress.longitude, -75.701);
+const firstEdit = { ...directAddress, expected: beforeAddress };
+const invalidBytes = Buffer.from(JSON.stringify(firstEdit));
+const offset = invalidBytes.indexOf("🌲");
+assert.ok(offset > 0);
+invalidBytes[offset] = 0xff;
+await saveAddress(invalidBytes, 400);
+await saveAddress({ ...firstEdit, address: "31 rue \ud800" }, 400, false);
+await saveAddress({ ...firstEdit, city: "Gatineau\0" }, 400);
+await saveAddress({ ...firstEdit, expected: { ...beforeAddress, address: "\udc00" } }, 400);
+await saveAddress({ ...firstEdit, city: directAddress.city + "x" }, 400);
+assert.deepEqual(await readAddress(false), initialAddress);
+
+assert.deepEqual(await saveAddress(firstEdit), { id: fixture("0031"), ...directAddress, latitude: null, longitude: null });
+const paddedAddress = Buffer.from(escapedAddress.toString().padEnd(16 * 1024));
+await saveAddress(Buffer.concat([paddedAddress, Buffer.from(" ")]), 413);
+assert.deepEqual(addressFields(await readAddress()), directAddress);
+const savedAddress = await saveAddress(paddedAddress, 200, false);
+assert.deepEqual(savedAddress, { id: fixture("0031"), ...nextAddress, latitude: null, longitude: null });
+await saveAddress(escapedAddress, 409);
+assert.deepEqual(await readAddress(), savedAddress);
+console.log("QMAPS approved owner address preserves the pin on invalid input and accepts full direct and escaped revisions.");
