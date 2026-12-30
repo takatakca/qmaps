@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier la disponibilité des fiches et le contenu visible des consultations après restauration | contrôler la CI et maintenir le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser la disponibilité sans les droits de connexion, de session, de lecture des rôles et de la console | vérifier la CI et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les restaurations qui changent les catégories des fiches gérées malgré des décomptes identiques | vérifier la CI et maintenir le brouillon sous gel VPS2

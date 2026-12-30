@@ -10,6 +10,7 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
   const base = "/v1/browser";
   const preferences = "/me/directory-preferences";
   const prefix = "a" + randomBytes(4).toString("hex").slice(1) + "-0000-4000-8000-";
+  const sourceRef = Number.parseInt(prefix.slice(0, 8), 16).toString();
   const place = number => prefix + String(number).padStart(12, "0");
   const opened = new Set();
 
@@ -70,6 +71,17 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
       INSERT INTO public.business_categories (business_id,category_id)
       SELECT (:'prefix' || '000000000026')::uuid, c.id FROM public.categories c
       WHERE c.slug='restaurants' AND c.is_active;
+      -- A verified restaurant without a merchant assignment also appears in history.
+      UPDATE public.businesses SET city='Montréal', country='CA',
+        attributes = '{"qmaps_directory_import":{"source":"mtl_food","external_id":"${sourceRef}","licence":"CC-BY-4.0"}}'::jsonb
+      WHERE id=(:'prefix' || '000000000027')::uuid;
+      INSERT INTO qmaps_ops.verified_restaurant_category_batches (batch_id,input_sha,input_count,applied_count)
+      VALUES ('qa-history-' || :'prefix', repeat('0',64), 1, 1);
+      INSERT INTO public.qmaps_verified_restaurant_categories
+        (business_id,category_id,source_ref,reviewed_name_sha256,batch_id)
+      SELECT b.id,c.id,'${sourceRef}',encode(sha256(convert_to(b.name,'UTF8')),'hex'),'qa-history-' || :'prefix'
+      FROM public.businesses b CROSS JOIN public.categories c
+      WHERE b.id=(:'prefix' || '000000000027')::uuid AND c.slug='restaurants' AND c.is_active;
       INSERT INTO public.qmaps_directory_preferences (user_id,business_id,viewed_at,dismissed)
       SELECT :'viewer'::uuid, (:'prefix' || lpad(n::text,12,'0'))::uuid,
              CASE WHEN n = 26 THEN now() + INTERVAL '1 hour'
@@ -94,6 +106,8 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
       "Only visible visits consume the quota, ordered newest first with stable ID ties.");
     assert.deepEqual(Object.keys(rows[0]).sort(), ["category_ids", "city", "dismissed", "id"]);
     assert.ok(rows[0].category_ids.length > 0, "Category projection is unchanged.");
+    assert.deepEqual(rows[1].category_ids, rows[0].category_ids,
+      "The verified restaurant and the directly assigned one share the same category.");
     assert.deepEqual(rows.slice(25), [{ id: place(55), city: null, dismissed: true, category_ids: [] }],
       "Dismissal output is unchanged and separate from the visit quota.");
     const observerBefore = await read(observer);

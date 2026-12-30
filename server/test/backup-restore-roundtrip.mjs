@@ -111,35 +111,48 @@ try {
       `Le vérificateur doit refuser une archive sans les données de ${table}.`);
   }
 
-  // Preserve row counts and the dump digest check while changing only one choice.
+  // Keep row counts unchanged. A visit can change even when every stored
+  // preference is identical (listing metadata, eligibility or viewer block).
+  const changePreference = assignment => `UPDATE public.qmaps_directory_preferences SET ${assignment}
+    WHERE (user_id, business_id) IN (
+      SELECT user_id, business_id FROM public.qmaps_directory_preferences
+      WHERE dismissed AND viewed_at IS NOT NULL
+      ORDER BY user_id, business_id LIMIT 1
+    ) RETURNING 1`;
   for (const [field, change] of [
-    ["dismissal", "dismissed = false"],
-    ["visit", "viewed_at = viewed_at + interval '1 microsecond'"],
+    ["dismissal", changePreference("dismissed = false")],
+    ["visit", changePreference("viewed_at = viewed_at + interval '1 microsecond'")],
+    ["city", `UPDATE public.businesses SET city = 'Laval'
+      WHERE name = 'Historique fictif 26'
+        AND city = 'QMAPS QA History Visibility' RETURNING id`],
+    ["category", `UPDATE public.business_categories bc
+      SET category_id = (SELECT id FROM public.categories WHERE is_active AND id <> bc.category_id ORDER BY id LIMIT 1)
+      WHERE business_id = (SELECT id FROM public.businesses WHERE name = 'Historique fictif 26'
+        AND city = 'QMAPS QA History Visibility')
+      RETURNING business_id`],
+    ["verified", `UPDATE public.businesses SET name = 'Nom modifié de la fiche importée'
+      WHERE name = 'Historique fictif 27' AND id IN (SELECT business_id FROM public.qmaps_verified_restaurant_categories)
+      RETURNING id`],
+    ["block", `UPDATE qmaps_private.publisher_blocks SET viewer = publisher, publisher = viewer
+      WHERE publisher = (SELECT owner_user_id FROM public.businesses WHERE name = 'Historique fictif 14'
+        AND city = 'QMAPS QA History Visibility')
+      RETURNING id`],
   ]) {
     restore(archive, "qmaps_ci_pref_" + field + "_" + suffix, database => {
       const changed = execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], `
-        WITH chosen AS (
-          SELECT user_id, business_id FROM public.qmaps_directory_preferences
-          WHERE dismissed AND viewed_at IS NOT NULL
-          ORDER BY user_id, business_id LIMIT 1
-        ), changed AS (
-          UPDATE public.qmaps_directory_preferences SET ${change}
-          WHERE (user_id, business_id) IN (SELECT user_id, business_id FROM chosen)
-          RETURNING 1
-        )
-        SELECT count(*) FROM changed;
+        WITH changed AS (${change}) SELECT count(*) FROM changed;
       `).trim();
-      assert.equal(changed, "1", "Une seule préférence de recette doit changer.");
+      assert.equal(changed, "1", `Une seule ligne de recette doit changer (${field}).`);
       execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
     });
     const digest = execute("sha256sum", [stale]).split(/\s+/)[0];
     assert.throws(() => docker(["exec", dbContainer, "sh", checker, stale, digest]),
       error => error.status === 1 && /^Restored directory preferences differ from the source snapshot$/m.test(error.stderr ?? ""),
-      `Le vérificateur doit détecter une préférence modifiée à décompte constant (${field}).`);
+      `Le vérificateur doit détecter un changement de l’historique à décompte constant (${field}).`);
   }
 
-  // These copies keep the same row counts. Change one part of the approved
-  // synthetic claim's workflow in each copy, then verify the resulting archive.
+  // Check the approved claim, an unowned listing with claim history and a
+  // directly created listing independently, keeping all row counts unchanged.
   const fixtureClaim = `SELECT c.id, c.business_id, c.user_id, c.reviewed_by
     FROM public.business_claim_requests c JOIN public.businesses b ON b.id = c.business_id
     JOIN qmaps_private.accounts a ON a.user_id = c.user_id
@@ -156,6 +169,16 @@ try {
     ["decision", `UPDATE public.business_claim_requests SET reviewed_at = reviewed_at + interval '1 microsecond'
       WHERE id = (SELECT id FROM fixture_claim) RETURNING id`],
     ["ownership", `UPDATE public.businesses SET owner_user_id = (SELECT reviewed_by FROM fixture_claim)
+      WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
+    // The withdrawal fixture leaves this listing unassigned and available.
+    ["unowned_status", `UPDATE public.businesses b SET status = 'hidden'
+      WHERE b.id = 'f3570000-0000-4000-8000-000000000001' AND b.owner_user_id IS NULL
+        AND NOT b.is_claimed AND b.is_active AND b.status <> 'hidden'
+        AND EXISTS (SELECT 1 FROM public.business_claim_requests c WHERE c.business_id = b.id)
+      RETURNING b.id`],
+    ["operating_status", `UPDATE public.businesses SET status = 'hidden'
+      WHERE id = (SELECT business_id FROM fixture_claim) AND status <> 'hidden' RETURNING id`],
+    ["operating_open", `UPDATE public.businesses SET is_open = (is_open IS NOT TRUE)
       WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
     ["profile_name", `UPDATE public.businesses SET name = 'Autre nom de recette'
       WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],

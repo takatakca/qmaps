@@ -63,14 +63,15 @@ claim_workflow_snapshot() {
 WITH workflow_state AS (
   SELECT 'claim' AS kind, r.id::text AS identity, jsonb_build_array(
       to_jsonb(r) - ARRAY['contact_name', 'business_email', 'business_phone', 'message', 'evidence_url', 'admin_note'],
-      b.owner_user_id, b.is_claimed, b.is_active
+      b.owner_user_id, b.is_claimed, b.is_active, b.status
     ) AS state
     FROM public.business_claim_requests r
     JOIN public.businesses b ON b.id = r.business_id
   UNION ALL
   -- A merchant can create a listing without ever submitting a claim.
   SELECT 'managed_listing', b.id::text, jsonb_build_array(
-      b.id, b.owner_user_id, b.is_claimed, b.is_active, b.name, b.description,
+      b.id, b.owner_user_id, b.is_claimed, b.is_active, b.status, b.is_open,
+      b.name, b.description,
       b.address, b.city, b.region, b.postal_code, b.latitude, b.longitude
     )
     FROM public.businesses b
@@ -106,12 +107,33 @@ SQL
 preference_snapshot() {
   psql -XqAt -v ON_ERROR_STOP=1 -d "$1" -f - <<'SQL'
 WITH ranked AS (
-  SELECT user_id, business_id, viewed_at, dismissed,
-    (row_number() OVER (ORDER BY user_id, business_id) - 1) / 4096 AS batch
-  FROM public.qmaps_directory_preferences
+  -- The backup role has no viewer session and bypasses row security. Apply
+  -- the viewer's blocks and verified-category eligibility explicitly.
+  SELECT p.user_id, p.business_id, p.viewed_at, p.dismissed,
+    CASE WHEN NOT p.dismissed AND p.viewed_at IS NOT NULL
+        AND b.is_active AND b.status IN ('open', 'temporarily_closed', 'seasonal')
+        AND NOT EXISTS (
+          SELECT 1 FROM qmaps_private.publisher_blocks blocked
+          WHERE blocked.viewer = p.user_id AND blocked.publisher = b.owner_user_id
+        )
+      THEN jsonb_build_array(b.city, ARRAY(
+        SELECT bc.category_id FROM public.business_categories bc
+        JOIN public.categories c ON c.id = bc.category_id AND c.is_active
+        WHERE bc.business_id = b.id
+        UNION ALL
+        SELECT v.category_id FROM public.qmaps_verified_restaurant_categories v
+        JOIN public.categories c ON c.id = v.category_id AND c.is_active AND c.slug = 'restaurants'
+        WHERE v.business_id = b.id AND public.qmaps_show_verified_restaurant_category(
+          v.business_id, v.source_ref, v.reviewed_name_sha256)
+        ORDER BY 1
+      ))
+    END AS visit,
+    (row_number() OVER (ORDER BY p.user_id, p.business_id) - 1) / 4096 AS batch
+  FROM public.qmaps_directory_preferences p
+  LEFT JOIN public.businesses b ON b.id = p.business_id
 )
 SELECT encode(sha256(convert_to(jsonb_agg(
-    jsonb_build_array(user_id, business_id, extract(epoch FROM viewed_at), dismissed)
+    jsonb_build_array(user_id, business_id, extract(epoch FROM viewed_at), dismissed, visit)
     ORDER BY user_id, business_id
   )::text, 'UTF8')), 'hex')
 FROM ranked GROUP BY batch ORDER BY batch;
