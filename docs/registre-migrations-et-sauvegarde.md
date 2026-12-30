@@ -177,19 +177,20 @@ le contrôle public `node scripts/verify-live-routing.mjs …` (attendu 48/48 po
 les options de cette procédure).
 
 
-## Contrôles renforcés du candidat — 13 décembre 2026
+## Contrôles de restauration de l’API
 
-Le vérificateur `server/db/verify-backup.sh` du candidat émet désormais, avant restauration :
+Avant la restauration, `server/db/verify-backup.sh` indique l’empreinte SHA-256 de l’archive (`archive_sha256`), sa taille en octets (`archive_bytes`) et le nombre d’entrées de son catalogue (`archive_toc_entries`).
 
-- `archive_sha256` : empreinte SHA-256 calculée sur l’archive exacte ;
-- `archive_bytes` : taille en octets ;
-- `archive_toc_entries` : nombre d’entrées du catalogue `pg_restore --list` non vide.
+Après la restauration, le vérificateur compare les décomptes de fiches actives, d’avis, de profils, de contenus, de demandes des visiteurs, de préférences d’annuaire, de comptes privés et de reçus de migration. Il compare également les noms des migrations et leurs horodatages à la microseconde près.
 
-Après restauration, il compare les nombres de fiches actives, d’avis, de profils, de contenus des fiches, de demandes des visiteurs, de préférences d’annuaire, de comptes privés et de reçus de migration. Le vérificateur décompte les lignes source avant et après la restauration. Si les décomptes changent pendant la vérification, il refuse l’archive et demande une nouvelle sauvegarde dans une fenêtre stable. Les décomptes restaurés doivent être identiques aux deux lectures source. La comparaison des reçus de migration inclut les horodatages à la microseconde.
+Pour valider ces contrôles, exiger un code de sortie zéro et les deux lignes suivantes.
 
-Le vérificateur compare aussi les empreintes des décisions de revendication, de l’attribution et de la visibilité actuelles des fiches concernées, ainsi que des rôles des comptes. Il calcule les empreintes dans PostgreSQL, garde les coordonnées, messages, preuves et notes privées hors du calcul et ne journalise aucune empreinte de dossier. La ligne `claim_workflow_restored true`, accompagnée d’un code de sortie zéro, confirme cette comparaison.
+- `claim_workflow_restored true` confirme les décisions de revendication, les rôles et les conditions de publication de chaque compte, y compris une suspension ou une valeur absente. Chaque fiche attribuée ou revendiquée conserve son identifiant, son titulaire, son statut de revendication et son état actif. Ce contrôle couvre aussi les fiches créées directement sans demande. Chaque actualité conserve son identifiant, sa fiche et son état de publication.
+- `directory_preferences_restored true` confirme, pour chaque couple compte et fiche, le retrait et la date de consultation à la microseconde près. Le vérificateur traite les préférences par lots de 4 096 lignes dans l’ordre des clés.
 
-Les empreintes métier synthétiques de la CI, la comparaison exacte du registre et les contrôles de droits sur la copie restaurée complètent ces vérifications.
+PostgreSQL calcule les empreintes sans inclure les coordonnées, les messages, les preuves, les notes privées ou le texte des actualités. Le vérificateur ne journalise pas ces empreintes. Il compare la copie à deux lectures de la source, avant et après restauration. Si les décomptes ou les empreintes de la source changent entre ces lectures, créer une nouvelle sauvegarde pendant une période stable et recommencer.
+
+La CI utilise des données synthétiques pour vérifier le rejet des archives altérées, même à décomptes identiques. Elle contrôle aussi les droits sur la copie restaurée.
 
 ## Contrôle de la route privée des avis propriétaires
 

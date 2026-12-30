@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness | recette PostgreSQL 17 isolée réussie | vérifier les revendications Unicode, les droits de gestion et la restauration des préférences #35 | attendre la CI et la levée du gel VPS2 avant toute fusion, puis vérifier les deux domaines
+
 2026-12-20 | Codex | PR #500 | diagnostic réaligné sur #526 | préserver le journal des favoris et les critères de comparaison des SHA et du 401 JSON | vérifier la publication par la voie Coolify existante avant fusion
 
 2026-12-20 | Codex | codex/qmaps-recover-stalled-bookmark-requests | défauts reproduits, 333 tests ciblés et Chromium autonome et Classic verts | reprendre les favoris après un contrôle, une écriture ou une relecture suspendus | confirmer la CI puis les versions Web et API servies

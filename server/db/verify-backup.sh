@@ -68,8 +68,20 @@ WITH workflow_state AS (
     FROM public.business_claim_requests r
     JOIN public.businesses b ON b.id = r.business_id
   UNION ALL
+  -- A merchant can create a listing without ever submitting a claim.
+  SELECT 'managed_listing', b.id::text, jsonb_build_array(b.id, b.owner_user_id, b.is_claimed, b.is_active)
+    FROM public.businesses b
+    WHERE b.owner_user_id IS NOT NULL OR b.is_claimed
+  UNION ALL
   SELECT 'role', r.user_id::text || '/' || r.role::text, jsonb_build_array(r.user_id, r.role)
     FROM public.user_roles r
+  UNION ALL
+  SELECT 'publication_terms', a.user_id::text, jsonb_build_array(a.user_id, a.publication_terms)
+    FROM qmaps_private.accounts a
+  UNION ALL
+  SELECT 'post_visibility', p.id::text, jsonb_build_array(p.id, p.business_id, p.is_published)
+    FROM public.business_content p
+    WHERE p.kind = 'post'
 )
 SELECT kind, encode(sha256(convert_to(string_agg(
     encode(sha256(convert_to(state::text, 'UTF8')), 'hex'), '' ORDER BY identity COLLATE "C"
@@ -78,8 +90,25 @@ SELECT kind, encode(sha256(convert_to(string_agg(
 SQL
 }
 
+# Bound each aggregate and compare in primary-key order. Keep the results private.
+preference_snapshot() {
+  psql -XqAt -v ON_ERROR_STOP=1 -d "$1" -f - <<'SQL'
+WITH ranked AS (
+  SELECT user_id, business_id, viewed_at, dismissed,
+    (row_number() OVER (ORDER BY user_id, business_id) - 1) / 4096 AS batch
+  FROM public.qmaps_directory_preferences
+)
+SELECT encode(sha256(convert_to(jsonb_agg(
+    jsonb_build_array(user_id, business_id, extract(epoch FROM viewed_at), dismissed)
+    ORDER BY user_id, business_id
+  )::text, 'UTF8')), 'hex')
+FROM ranked GROUP BY batch ORDER BY batch;
+SQL
+}
+
 source_counts_before=$(count_snapshot qmaps)
 source_claim_workflow_before=$(claim_workflow_snapshot qmaps)
+source_preferences_before=$(preference_snapshot qmaps)
 
 target=qmaps_restore_check_$$
 createdb --template=template0 "$target"
@@ -132,6 +161,17 @@ if [ "$restored_claim_workflow" != "$source_claim_workflow_before" ]; then
   exit 1
 fi
 
+restored_preferences=$(preference_snapshot "$target")
+source_preferences_after=$(preference_snapshot qmaps)
+if [ "$source_preferences_before" != "$source_preferences_after" ]; then
+  echo 'Source directory preferences changed during verification; retry in a stable window' >&2
+  exit 1
+fi
+if [ "$restored_preferences" != "$source_preferences_before" ]; then
+  echo 'Restored directory preferences differ from the source snapshot' >&2
+  exit 1
+fi
+
 # Compare exact migration receipts, retaining microseconds and timezone independence.
 receipts='SELECT jsonb_build_array(filename, extract(epoch FROM applied_at))
   FROM qmaps_private.schema_migrations ORDER BY filename COLLATE "C"'
@@ -159,6 +199,7 @@ if [ "$final_sha256" != "$archive_sha256" ]; then
   exit 1
 fi
 printf 'claim_workflow_restored true\n'
+printf 'directory_preferences_restored true\n'
 if [ "$#" -eq 2 ]; then
   printf 'recorded_sha256_verified true\n'
 fi

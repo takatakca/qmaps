@@ -481,10 +481,39 @@ console.log("QMAPS native and browser claim authenticity, private decision recei
 for (const browser of [false, true]) {
   assert.equal((await data(place("0031"), { browser })).claimable, true);
 }
+
+const asciiJson = value => Buffer.from(JSON.stringify(value).replace(/[\u0080-\uFFFF]/g,
+  unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")));
+// Use supplementary characters at all three field limits. Escaping the
+// surrogate pairs expands this same form past the default 16 KiB JSON cap.
+const fullContact = {
+  contactName: "🌲".repeat(120),
+  email: "𐐨".repeat(54) + "@" + ("𐐨".repeat(47) + ".").repeat(4) + "invalid",
+  message: "🍁".repeat(1000),
+};
 const temporaryAttempt = randomUUID();
-assert.deepEqual((await post(claim("0031"), first, { ...primary, requestId: temporaryAttempt }, { browser: true })).data,
-  { status: "pending", requestId: temporaryAttempt });
-const temporaryClaim = (await queue()).find(({ placeId }) => placeId === fixture("0031"));
+const fullAttempt = { ...fullContact, requestId: temporaryAttempt };
+const escapedAttempt = asciiJson(fullAttempt);
+assert.deepEqual(JSON.parse(escapedAttempt.toString()), fullAttempt);
+assert.ok(asciiJson(fullContact).length > 16 * 1024);
+const atLimit = Buffer.from(escapedAttempt.toString().padEnd(18 * 1024));
+await post(claim("0031"), first, Buffer.concat([atLimit, Buffer.from(" ")]), { status: 413 });
+await request(submissionReceipt("0031", first, temporaryAttempt), { member: first, status: 404 });
+
+assert.deepEqual((await post(claim("0031"), first, escapedAttempt, { browser: true })).data,
+  receiptFor("pending", temporaryAttempt));
+for (const form of [fullAttempt, atLimit]) {
+  assert.deepEqual((await post(claim("0031"), first, form)).data, receiptFor("pending", temporaryAttempt));
+}
+assert.deepEqual((await post(claim("0031"), first, asciiJson(fullContact))).data, { status: "pending" });
+await post(claim("0031"), first, asciiJson({ ...fullAttempt, message: fullContact.message + "x" }), { status: 400 });
+await post(claim("0031"), first, asciiJson({ ...fullAttempt, message: "🍂".repeat(1000) }), { status: 409 });
+const matches = await pendingAt("0031", fullContact.email);
+assert.equal(matches.length, 1);
+const [temporaryClaim] = matches;
+assert.equal(temporaryClaim.contactName, fullContact.contactName);
+assert.equal(temporaryClaim.message, fullContact.message);
+console.log("QMAPS claim JSON preserves one complete request across escaped and direct submissions.");
 assert.equal(temporaryClaim.approvalAvailable, true);
 assert.deepEqual((await review(temporaryClaim.id, "approve")).data, { status: "approved" });
 assert.deepEqual(await data(submissionReceipt("0031", first, temporaryAttempt), { member: first }),
@@ -501,8 +530,6 @@ assert.deepEqual(await saveApprovedProfile({ ...utf8Profile, expected: initialRe
 
 const nextProfile = { name: "🍁".repeat(512), description: "🍁".repeat(2000) };
 const profileChange = { ...nextProfile, expected: utf8Profile };
-const asciiJson = value => Buffer.from(JSON.stringify(value).replace(/[\u0080-\uFFFF]/g,
-  unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")));
 const escapedProfile = asciiJson(profileChange);
 assert.deepEqual(JSON.parse(escapedProfile.toString("utf8")), profileChange);
 assert.ok(escapedProfile.byteLength > 32 * 1024);

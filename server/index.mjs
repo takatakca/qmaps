@@ -506,6 +506,24 @@ async function route(req, res) {
         AND (${claimWithdrawalReady})
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
+        AND has_function_privilege('authenticated',
+          to_regprocedure('public.qmaps_show_verified_restaurant_category(uuid,text,text)'),'EXECUTE') IS TRUE
+        AND NOT EXISTS (
+          -- The editor and preferences read through a security-invoker view and direct queries.
+          SELECT 1 FROM (VALUES
+            ('public.categories', 'SELECT', ARRAY['id','slug','name','icon','sort_order','is_active']),
+            ('public.business_categories', 'SELECT', ARRAY['business_id','category_id']),
+            ('public.qmaps_effective_directory_categories', 'SELECT', ARRAY['business_id','category_id']),
+            ('public.qmaps_verified_restaurant_categories', 'SELECT', ARRAY['business_id','category_id']),
+            ('public.qmaps_directory_preferences', 'SELECT', ARRAY['user_id','business_id','viewed_at','dismissed']),
+            ('public.qmaps_directory_preferences', 'INSERT', ARRAY['user_id','business_id','viewed_at','dismissed']),
+            ('public.qmaps_directory_preferences', 'UPDATE', ARRAY['viewed_at','dismissed'])
+          ) AS required(relation_name,privilege_name,columns_needed)
+          CROSS JOIN LATERAL unnest(required.columns_needed) AS needed(column_name)
+          LEFT JOIN pg_catalog.pg_attribute AS a ON a.attrelid=to_regclass(required.relation_name)
+            AND a.attname=needed.column_name AND a.attnum>0 AND NOT a.attisdropped
+          WHERE has_column_privilege('authenticated',a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
+        )
         AND NOT EXISTS (
           -- The scoped owner catalogue and direct editor reads use column grants.
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description'),
@@ -965,7 +983,9 @@ async function route(req, res) {
       return reply(res, 200, await scoped(id, async db =>
         readClaim(db, placeId, bound ? await applicantClaimCapabilities(db) : undefined), { readOnly: true }));
     }
-    const input = await body(req, undefined, { strictUtf8: true });
+    // Each of the 120 + 254 + 1,000 code points may need 12 bytes in
+    // escaped JSON. Leave room for the field names and optional request ID.
+    const input = await body(req, 18 * 1024, { strictUtf8: true });
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
     return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {

@@ -320,6 +320,18 @@ check_schema_grant 'the receipt INSERT grant' \
 check_schema_grant 'the authenticated claim-history EXECUTE grant' \
   'revoke execute on function public.qmaps_own_place_claim_history(uuid) from authenticated' \
   'grant execute on function public.qmaps_own_place_claim_history(uuid) to authenticated'
+# Test each claim operation independently of the receipt and history grants.
+for signature in \
+  'public.qmaps_place_claim_state(uuid)' \
+  'public.qmaps_submit_place_claim(uuid,text,text,text)' \
+  'public.qmaps_pending_place_claims_with_availability()' \
+  'public.qmaps_read_place_claim_decision(uuid)' \
+  'public.qmaps_decide_place_claim(uuid,text,boolean)'
+do
+  check_schema_grant "the claim operation $signature EXECUTE grant" \
+    "revoke execute on function $signature from authenticated" \
+    "grant execute on function $signature to authenticated"
+done
 check_schema_grant 'the compatible profile EXECUTE grant' \
   'revoke execute on function public.qmaps_edit_owned_place_profile(uuid,text,text) from authenticated' \
   'grant execute on function public.qmaps_edit_owned_place_profile(uuid,text,text) to authenticated'
@@ -340,13 +352,14 @@ for signature in \
   'public.qmaps_set_owned_place_hours_guarded(uuid,jsonb,text,jsonb)' \
   'public.qmaps_set_owned_place_special_hours_guarded(uuid,jsonb,jsonb)' \
   'public.qmaps_set_owned_place_history_guarded(uuid,integer,text,integer,text)' \
+  'public.qmaps_set_owned_place_amenities_guarded(uuid,jsonb,text[],jsonb,jsonb,text[])' \
   'public.qmaps_set_owned_place_attributes_guarded(uuid,text[],text[],text[],text[],text[],text[])'
 do
   check_schema_grant "the guarded listing section $signature EXECUTE grant" \
     "revoke execute on function $signature from authenticated" \
     "grant execute on function $signature to authenticated"
 done
-printf '%s\n' 'Both health aliases require all seven guarded owner editor section grants.'
+printf '%s\n' 'Both health aliases require all eight guarded owner editor section grants.'
 check_schema_grant 'the claim submission receipt EXECUTE grant' \
   'revoke execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) from authenticated' \
   'grant execute on function public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid) to authenticated'
@@ -439,6 +452,26 @@ check_schema_grant 'the owner subscription read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_owned_place_subscription(uuid) from authenticated' \
   'grant execute on function public.qmaps_read_owned_place_subscription(uuid) to authenticated'
 printf '%s\n' 'Both health aliases require the authenticated owner subscription read.'
+
+# Category editor and directory preferences, including the security-invoker view.
+for relation in business_categories categories qmaps_effective_directory_categories; do
+  check_schema_grant "the authenticated $relation SELECT grant" \
+    "revoke select on public.$relation from authenticated" \
+    "grant select on public.$relation to authenticated"
+done
+for column in business_id category_id; do
+  check_schema_grant "the verified category $column SELECT grant" \
+    "revoke select ($column) on public.qmaps_verified_restaurant_categories from authenticated" \
+    "grant select ($column) on public.qmaps_verified_restaurant_categories to authenticated"
+done
+for privilege in select insert update; do
+  check_schema_grant "the directory preferences $privilege grant" \
+    "revoke $privilege on public.qmaps_directory_preferences from authenticated" \
+    "grant $privilege on public.qmaps_directory_preferences to authenticated"
+done
+check_schema_grant 'the verified restaurant visibility EXECUTE grant' \
+  'revoke execute on function public.qmaps_show_verified_restaurant_category(uuid,text,text) from authenticated' \
+  'grant execute on function public.qmaps_show_verified_restaurant_category(uuid,text,text) to authenticated'
 
 # The scoped catalogue and editor read businesses as authenticated. Verify
 # that grants on their exact columns suffice without a table-wide SELECT.

@@ -67,6 +67,7 @@ for (const badDigest of [different, "", expectedDigest.slice(1)]) {
 const backupReport = execute("sh", [checker, archive, expectedDigest]);
 assert.match(backupReport, /^recorded_sha256_verified true$/m);
 assert.match(backupReport, /^claim_workflow_restored true$/m);
+assert.match(backupReport, /^directory_preferences_restored true$/m);
 assert.equal(backupReport.match(/^archive_sha256 (.+)$/m)?.[1], expectedDigest);
 assert.match(backupReport, /^archive_sha256 [a-f0-9]{64}$/m, "Le vérificateur doit publier le SHA-256 de l'archive.");
 assert.match(backupReport, /^archive_bytes [1-9][0-9]*$/m, "Le vérificateur doit publier la taille de l'archive.");
@@ -110,6 +111,33 @@ try {
       `Le vérificateur doit refuser une archive sans les données de ${table}.`);
   }
 
+  // Preserve row counts and the dump digest check while changing only one choice.
+  for (const [field, change] of [
+    ["dismissal", "dismissed = false"],
+    ["visit", "viewed_at = viewed_at + interval '1 microsecond'"],
+  ]) {
+    restore(archive, "qmaps_ci_pref_" + field + "_" + suffix, database => {
+      const changed = execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], `
+        WITH chosen AS (
+          SELECT user_id, business_id FROM public.qmaps_directory_preferences
+          WHERE dismissed AND viewed_at IS NOT NULL
+          ORDER BY user_id, business_id LIMIT 1
+        ), changed AS (
+          UPDATE public.qmaps_directory_preferences SET ${change}
+          WHERE (user_id, business_id) IN (SELECT user_id, business_id FROM chosen)
+          RETURNING 1
+        )
+        SELECT count(*) FROM changed;
+      `).trim();
+      assert.equal(changed, "1", "Une seule préférence de recette doit changer.");
+      execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
+    });
+    const digest = execute("sha256sum", [stale]).split(/\s+/)[0];
+    assert.throws(() => docker(["exec", dbContainer, "sh", checker, stale, digest]),
+      error => error.status === 1 && /^Restored directory preferences differ from the source snapshot$/m.test(error.stderr ?? ""),
+      `Le vérificateur doit détecter une préférence modifiée à décompte constant (${field}).`);
+  }
+
   // These copies keep the same row counts. Change one part of the approved
   // synthetic claim's workflow in each copy, then verify the resulting archive.
   const fixtureClaim = `SELECT c.id, c.business_id, c.user_id, c.reviewed_by
@@ -120,10 +148,24 @@ try {
       AND b.name ~ '^Commerce QMAPS de recette [0-9a-f]{12} — vérifiée$'
       AND a.handle ~ '^qa-applicant-[0-9a-f]{12}$'`;
   for (const [state, change] of [
+    ["direct_owner", `UPDATE public.businesses b SET owner_user_id = (SELECT reviewed_by FROM fixture_claim)
+      WHERE b.name = 'Fiche QMAPS de recette' AND b.is_active AND NOT b.is_claimed
+        AND b.owner_user_id <> (SELECT reviewed_by FROM fixture_claim)
+        AND NOT EXISTS (SELECT 1 FROM public.business_claim_requests c WHERE c.business_id = b.id)
+      RETURNING b.id`],
     ["decision", `UPDATE public.business_claim_requests SET reviewed_at = reviewed_at + interval '1 microsecond'
       WHERE id = (SELECT id FROM fixture_claim) RETURNING id`],
     ["ownership", `UPDATE public.businesses SET owner_user_id = (SELECT reviewed_by FROM fixture_claim)
       WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
+    ["terms", `UPDATE qmaps_private.accounts SET publication_terms = 'suspended'
+      WHERE user_id = (SELECT user_id FROM fixture_claim)
+        AND publication_terms IS NOT NULL AND publication_terms <> 'suspended'
+      RETURNING user_id`],
+    ["visibility", `UPDATE public.business_content SET is_published = false
+      WHERE business_id = (SELECT business_id FROM fixture_claim) AND kind = 'post' AND is_published
+        AND title = 'Actualité de recette — ' || left(business_id::text, 8)
+        AND body = 'Première actualité publiée par le propriétaire de la fiche de recette.'
+      RETURNING id`],
     ["role", `UPDATE public.user_roles r SET user_id = (SELECT user_id FROM fixture_claim)
       WHERE r.user_id = (SELECT reviewed_by FROM fixture_claim) AND r.role = 'admin'
         AND NOT EXISTS (SELECT 1 FROM public.user_roles existing
