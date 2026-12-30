@@ -265,13 +265,29 @@ export function OwnedUnavailableClaimHistory(props: UnavailableClaimProps) {
   </>;
 }
 
+// An exact receipt proves only the outcome of the selected request. A later
+// read can describe a different request, or still report the old one as pending.
+function useWithdrawalReceipt(scope: string, hidden: boolean, pendingId?: string) {
+  const [receipt, setReceipt] = useState<{ scope: string; id: string } | null>(null);
+  useEffect(() => {
+    if (receipt && (hidden || receipt.scope !== scope)) setReceipt(null);
+  }, [hidden, receipt, scope]);
+  const id = !hidden && receipt?.scope === scope ? receipt.id : undefined;
+  const stale = !!id && id === pendingId;
+  const notice = id && <p role="status">
+    Le reçu confirme le retrait de votre demande.
+    {pendingId && !stale && " La demande en attente est une autre demande."}
+  </p>;
+  return { notice, stale, confirm: (id: string) => setReceipt({ scope, id }) };
+}
+
 function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession }: UnavailableClaimProps) {
   const cache = useQueryClient();
   const { withdrawals, rememberWithdrawal } = useClaimDrafts();
   const key = userId + ":" + placeId;
   const withdrawal = withdrawals[key];
   const queryKey = ["qmaps-own-unavailable-claim-history", userId, placeId] as const;
-  const history = useQuery<{ message: string; claimId?: string } | null>({
+  const history = useQuery<{ message: string; claimId?: string; withdrawn?: boolean } | null>({
     queryKey,
     queryFn: async ({ signal }) => {
       if (signal.aborted) return null;
@@ -290,7 +306,9 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
         if (result?.status === "pending") return { message: "Votre demande est en cours de vérification.",
           ...(validWithdrawalClaim(result.claimId) ? { claimId: result.claimId } : {}) };
         if (result?.status === "approved") return { message: "Votre demande a été approuvée." };
-        if (result?.status === "rejected") return { message: rejectedMessage(result.reason, result.rejectionCode) };
+        if (result?.status === "rejected") return {
+          message: rejectedMessage(result.reason, result.rejectionCode), withdrawn: result.reason === "withdrawn",
+        };
         return null;
       } finally {
         clearTimeout(timeout);
@@ -305,8 +323,16 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
     refetchOnReconnect: !withdrawal,
   });
   const claimId = history.isSuccess && !history.isFetching ? history.data?.claimId : undefined;
+  const receipt = useWithdrawalReceipt(key, !!withdrawal || needsSessionVerification(history.error), claimId);
+  if (receipt.stale) return <div className="space-y-3">
+    {unavailable}
+    {receipt.notice}
+    <p role="alert">Impossible de confirmer le statut actuel.</p>
+    <Button type="button" variant="outline" onClick={() => void history.refetch()}>Réessayer le suivi</Button>
+  </div>;
   if (withdrawal || claimId) return <section className="space-y-2">
     <h2 className="text-xl font-semibold">Historique de votre demande de gestion</h2>
+    {receipt.notice}
     {!withdrawal?.sessionRequired && history.data && <p role="status">{history.data.message}</p>}
     <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
     <OwnedClaimWithdrawal key={key} viewer={userId} place={placeId} claimId={claimId} attempt={withdrawal}
@@ -315,26 +341,30 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
         if (value?.sessionRequired) void cache.cancelQueries({ queryKey, exact: true });
         rememberWithdrawal(key, value);
       }} onResolved={(id, withdrawn) => {
-        if (withdrawn) cache.setQueryData<typeof history.data>(queryKey, current => current?.claimId === id
-          ? { message: withdrawnClaimMessage } : current);
+        if (withdrawn) receipt.confirm(id);
         void cache.invalidateQueries({ queryKey: ["qmaps-own-claim-history", userId], exact: true });
         void history.refetch();
       }} />
     <Link className="underline" to="/compte">Retour au catalogue</Link>
   </section>;
-  if (history.isPending || history.isFetching) return <p role="status">Vérification de votre demande…</p>;
+  if (history.isPending || history.isFetching) return <>
+    {receipt.notice}
+    <p role="status">Vérification de votre demande…</p>
+  </>;
   if (history.isError && needsSessionVerification(history.error)) return <div className="space-y-3">
     {unavailable}
     <Button type="button" variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
   </div>;
   if (history.isError && ambiguousResponse(history.error)) return <div className="space-y-3">
     {unavailable}
+    {receipt.notice}
     <p role="status">Le suivi privé est temporairement indisponible.</p>
     <Button type="button" variant="outline" onClick={() => void history.refetch()}>Réessayer le suivi</Button>
   </div>;
-  if (!history.isSuccess || !history.data) return unavailable;
+  if (!history.isSuccess || !history.data) return <>{unavailable}{receipt.notice}</>;
   return <section className="space-y-2">
     <h2 className="text-xl font-semibold">Historique de votre demande de gestion</h2>
+    {!history.data.withdrawn && receipt.notice}
     <p role="status">{history.data.message}</p>
     <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
     <Link className="underline" to="/compte">Retour au catalogue</Link>
@@ -540,18 +570,15 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     : outcome === "rejected" ? "Le reçu confirme que ce nouvel envoi n’a pas été approuvé."
     : outcome === "withdrawn" ? "Le reçu confirme que ce nouvel envoi a été retiré." : null;
   const withdrawalId = query.isSuccess && !sessionRequired && status === "pending" ? query.data.claimId : undefined;
+  const receipt = useWithdrawalReceipt(draftKey, !!withdrawal || sessionRequired || verifySession, withdrawalId);
   function resolveWithdrawal(id: string, withdrawn: boolean) {
-    if (withdrawn) {
-      // Never rewrite the current state from an exact receipt for a different,
-      // older request. The ordinary scoped read decides current status again.
-      cache.setQueryData<ClaimState>(queryKey, current => current?.status === "pending" && current.claimId === id
-        ? { status: "rejected", reason: "withdrawn", eligibility: "unknown" } : current);
-    }
+    if (withdrawn) receipt.confirm(id);
     void cache.invalidateQueries({ queryKey: ["qmaps-own-claim-history", userId], exact: true });
     void query.refetch();
   }
   return <section aria-labelledby="qmaps-claim-title" className="space-y-3 rounded-lg border p-4">
     <h2 id="qmaps-claim-title" className="text-2xl font-bold">Gestion de la fiche · {place.name}</h2>
+    {(!query.isSuccess || query.data.reason !== "withdrawn") && receipt.notice}
     {withdrawal?.sessionRequired ? null : sessionRequired ? <div className="space-y-2">
         <p role="alert">Votre session doit être vérifiée. Votre brouillon est conservé.</p>
         <Button type="button" variant="outline" disabled={busy} onClick={() => {
@@ -566,6 +593,11 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         {verifySession ? (
           <Button variant="outline" onClick={onVerifySession} disabled={locked}>Vérifier ma connexion</Button>
         ) : !missingRoute(query.error) && <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>}
+      </div>
+      : receipt.stale && query.isFetching ? <p role="status">Vérification de votre demande…</p>
+      : receipt.stale ? <div className="space-y-2">
+        <p role="alert">Impossible de confirmer le statut actuel.</p>
+        <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
       </div>
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
@@ -624,7 +656,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         </form>}
       </>}
     {(withdrawalId || withdrawal) && <OwnedClaimWithdrawal key={draftKey} viewer={userId} place={place.id}
-      claimId={withdrawalId} attempt={withdrawal} disabled={locked}
+      claimId={receipt.stale ? undefined : withdrawalId} attempt={withdrawal} disabled={locked}
       remember={value => {
         if (value?.sessionRequired) void cache.cancelQueries({ queryKey, exact: true });
         rememberWithdrawal(draftKey, value);
