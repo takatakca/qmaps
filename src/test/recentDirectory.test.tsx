@@ -48,13 +48,13 @@ function mockFetch(handler: (path: string, options?: RequestInit) => Response | 
   return request;
 }
 
-async function open(path = "/historique") {
+async function open(path = "/historique", standalone = false) {
   await act(async () => root.render(
     <QueryClientProvider client={cache}>
       <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Routes>
           <Route path="/more" element={<More />} />
-          <Route path="/historique" element={<RecentDirectory />} />
+          <Route path="/historique" element={<RecentDirectory standalone={standalone} />} />
           <Route path="/business/:id" element={<PublicOwnedListing id={place(1)} />} />
           <Route path="/search" element={<p>Résultats de recherche de recette</p>} />
         </Routes>
@@ -471,5 +471,199 @@ describe("historique réel des consultations", () => {
     expect(request.mock.calls.filter(([path]) => path.startsWith(placePath))).toHaveLength(recentPlaceLimit);
     expect(result?.places).toHaveLength(recentPlaceLimit - 1);
     expect(result?.places.some(item => item.id === example)).toBe(false);
+  });
+});
+
+describe("retrait depuis l’historique autonome", () => {
+  const write = preferencePath + "/" + place(1);
+  const dismissed = { id: place(1), city: null, dismissed: true, category_ids: [] };
+  const success = "Fiche masquée de votre historique et de vos recommandations.";
+  const button = (label: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
+  const click = async (label: string) => {
+    const control = button(label);
+    expect(control, label).toBeEnabled();
+    await act(async () => control!.click());
+  };
+  async function show() {
+    await open("/historique", true);
+    await waitForText("Café du parc");
+    expect(host.querySelector("li a")).not.toContainElement(button("Masquer") ?? null);
+    expect(button("Masquer")).toHaveAccessibleName("Masquer Café du parc");
+    await click("Masquer");
+  }
+
+  it("demande confirmation, puis vérifie le reçu exact après une réponse perdue sans rejouer le PUT", async () => {
+    let sent = false;
+    const request = mockFetch((path, options) => {
+      if (path === prefix + "me") return userResponse(accountA);
+      if (path === preferencePath + "?account=" + accountA) return Response.json(sent ? [dismissed] : [row(1)]);
+      if (path === placePath + place(1)) return detail(place(1), "Café du parc");
+      if (path === write && options?.method === "PUT") {
+        sent = true;
+        throw new TypeError("Réponse perdue");
+      }
+      throw new Error("Unexpected request");
+    });
+    await show();
+    expect(host).toHaveTextContent("recommandations");
+    await click("Annuler");
+    expect(sent).toBe(false);
+    await click("Masquer");
+    const confirm = button("Confirmer le retrait")!;
+    await act(async () => { confirm.click(); confirm.click(); });
+    await waitForText(success);
+    expect(host).not.toHaveTextContent("Café du parc");
+    const writes = request.mock.calls.filter(([, options]) => options?.method === "PUT");
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ action: "dismiss", accountId: accountA });
+    expect(request.mock.calls.slice(-5).map(([path]) => path)).toEqual([
+      prefix + "me", write, prefix + "me", preferencePath + "?account=" + accountA, prefix + "me",
+    ]);
+  });
+
+  it.each(["avant", "après"] as const)("isole la même fiche lorsque la session change %s le PUT", async stage => {
+    let account = accountA;
+    const request = mockFetch((path, options) => {
+      if (path === prefix + "me") return userResponse(account);
+      if (path === preferencePath + "?account=" + account) return Response.json([row(1)]);
+      if (path === placePath + place(1)) return detail(place(1), account === accountA ? "Café du parc" : "Café du marché");
+      if (path === write && options?.method === "PUT") {
+        account = accountB;
+        return Response.json({ error: "Session modifiée" }, { status: 409 });
+      }
+      throw new Error("Unexpected request");
+    });
+    await show();
+    if (stage === "avant") account = accountB;
+    await click("Confirmer le retrait");
+    await waitForText("Café du marché");
+    expect(host).not.toHaveTextContent(success);
+    expect(host).not.toHaveTextContent("Retrait non confirmé");
+    expect(button("Confirmer le retrait")).toBeUndefined();
+    const writes = request.mock.calls.filter(([, options]) => options?.method === "PUT");
+    expect(writes).toHaveLength(stage === "avant" ? 0 : 1);
+    if (writes.length) expect(JSON.parse(String(writes[0][1]?.body)).accountId).toBe(accountA);
+  });
+
+  it.each([
+    ["absent", []], ["autre fiche", [{ ...dismissed, id: place(2) }]],
+    ["contradictoire", [dismissed, row(1)]], ["incomplet", [{ id: place(1), dismissed: true }]],
+    ["ville présente", [{ ...dismissed, city: "Montréal" }]], ["catégories présentes", [{ ...dismissed, category_ids: [place(2)] }]],
+  ] as const)("ne déduit rien d’un reçu %s et relit sans réécrire", async (_, response) => {
+    let reads = 0;
+    const request = mockFetch((path, options) => {
+      if (path === prefix + "me") return userResponse(accountA);
+      if (path === preferencePath + "?account=" + accountA)
+        return Response.json([[row(1)], response, [dismissed]][reads++]);
+      if (path === placePath + place(1)) return detail(place(1), "Café du parc");
+      if (path === write && options?.method === "PUT") return new Response(null, { status: 204 });
+      throw new Error("Unexpected request");
+    });
+    await show();
+    await click("Confirmer le retrait");
+    await waitForText("Retrait non confirmé");
+    expect(host).not.toHaveTextContent(success);
+    await click("Vérifier le retrait");
+    await waitForText(success);
+    expect(request.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(1);
+  });
+
+  it.each(["GET 503", "GET suspendu", "PUT suspendu", "compte suspendu"] as const)(
+    "borne les réponses et ne réécrit pas après %s", async stage => {
+      vi.useFakeTimers();
+      notifyManager.setNotifyFunction(callback => { act(callback); });
+      let release: ((response: Response) => void) | undefined;
+      let held: AbortSignal | null | undefined;
+      const hold = (options?: RequestInit) => {
+        held = options?.signal;
+        return new Promise<Response>(resolve => { release = resolve; });
+      };
+      let sent = false;
+      let check = false;
+      const request = mockFetch((path, options) => {
+        if (path === prefix + "me") {
+          if (check && stage === "compte suspendu" && !held) return hold(options);
+          return userResponse(accountA);
+        }
+        if (path === write && options?.method === "PUT") {
+          sent = true;
+          if (stage === "PUT suspendu") return hold(options);
+          throw new TypeError("Réponse perdue");
+        }
+        if (path === preferencePath + "?account=" + accountA) {
+          if (!sent) return Response.json([row(1)]);
+          if (check && stage === "GET 503") return Response.json({ error: "Indisponible" }, { status: 503 });
+          if (check && stage === "GET suspendu") return hold(options);
+          return Response.json([dismissed]);
+        }
+        if (path === placePath + place(1)) return detail(place(1), "Café du parc");
+        throw new Error("Unexpected request");
+      });
+      await open("/historique", true);
+      await vi.waitFor(() => expect(button("Masquer")).toBeEnabled());
+      await click("Masquer");
+      check = true;
+      await click("Confirmer le retrait");
+      expect(host).not.toHaveTextContent(success);
+      if (stage !== "GET 503") {
+        await vi.waitFor(() => expect(held).toBeDefined());
+        await act(async () => vi.advanceTimersByTimeAsync(8_100));
+        expect(held?.aborted).toBe(true);
+      }
+      if (stage.startsWith("GET")) {
+        await vi.waitFor(() => expect(host).toHaveTextContent("Retrait non confirmé"));
+        expect(host).not.toHaveTextContent("Café du parc");
+        check = false;
+        await click("Vérifier le retrait");
+      }
+      const expected = stage === "compte suspendu" ? "Le retrait n’a pas été envoyé" : success;
+      await vi.waitFor(() => expect(host).toHaveTextContent(expected));
+      await act(async () => release?.(userResponse(accountB)));
+      expect(host).toHaveTextContent(expected);
+      expect(request.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(stage === "compte suspendu" ? 0 : 1);
+    },
+  );
+
+  it("annule la vérification tardive de A sans interrompre la confirmation de B au retour sur l’onglet", async () => {
+    let account = accountA;
+    let pending = false;
+    let sent = false;
+    let release: ((response: Response) => void) | undefined;
+    let held: AbortSignal | null | undefined;
+    const request = mockFetch((path, options) => {
+      if (path === prefix + "me") {
+        if (pending && !release) {
+          held = options?.signal;
+          return new Promise<Response>(resolve => { release = resolve; });
+        }
+        return userResponse(account);
+      }
+      if (path === preferencePath + "?account=" + account) return Response.json(sent ? [dismissed] : [row(1)]);
+      if (path === placePath + place(1)) return detail(place(1), account === accountA ? "Café du parc" : "Café du marché");
+      if (path === write && options?.method === "PUT") {
+        sent = true;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("Unexpected request");
+    });
+    await show();
+    pending = true;
+    await click("Confirmer le retrait");
+    expect(held).toBeDefined();
+    await act(async () => {
+      focusManager.setFocused(false);
+      account = accountB;
+      focusManager.setFocused(true);
+    });
+    await waitForText("Café du marché");
+    await click("Masquer");
+    await act(async () => release?.(userResponse(accountA)));
+    expect(sent).toBe(false);
+    expect(held?.aborted).toBe(true);
+    await click("Confirmer le retrait");
+    await waitForText(success);
+    const writes = request.mock.calls.filter(([, options]) => options?.method === "PUT");
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ action: "dismiss", accountId: accountB });
   });
 });

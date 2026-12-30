@@ -1,21 +1,27 @@
-import { useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, History } from "lucide-react";
 import { Link } from "react-router-dom";
 import OwnedLogin from "@/components/account/OwnedLogin";
 import Seo from "@/components/Seo";
 import { Button } from "@/components/ui/button";
-import { directoryAccountKey } from "@/hooks/useDirectoryAccount";
+import { directoryPreferenceKey } from "@/hooks/useRecommendedBusinesses";
+import { currentDirectoryAccount, directoryAccountKey } from "@/hooks/useDirectoryAccount";
 import { ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
-import { recentDirectory, recentPlaceLimit } from "@/lib/recentDirectory";
-import { withOwnedRequestDeadline } from "@/lib/ownedApi";
+import { recentDirectory, recentPlaceLimit, type HistoryTarget } from "@/lib/recentDirectory";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
+
+type Dismissal = HistoryTarget & { phase: "confirm" | "saving" | "verify" | "notSent" };
 
 export default function RecentDirectory({ standalone = false, footer }: { standalone?: boolean; footer?: ReactNode }) {
   const cache = useQueryClient();
   const [holdingRecovery, setHoldingRecovery] = useState(false);
+  const [dismissal, setDismissal] = useState<Dismissal | null>(null);
+  const active = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => { active.current?.abort(); }, []);
   const history = useQuery({
     queryKey: ["qmaps-recent-directory"],
-    queryFn: ({ signal }) => withOwnedRequestDeadline(signal, recentDirectory),
+    queryFn: ({ signal }) => withOwnedRequestDeadline(signal, bounded => recentDirectory(bounded, dismissal)),
     retry: false,
     refetchOnMount: "always",
     // A successful registration/recovery changes the cookie before its one-time
@@ -24,6 +30,52 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
     refetchOnReconnect: !holdingRecovery,
     gcTime: 0,
   });
+  const sessionDenied = history.error instanceof QmapsRequestError && [401, 409].includes(history.error.status);
+  const account = sessionDenied ? undefined : history.data?.account;
+  const action = dismissal?.account === account ? dismissal : null;
+  useLayoutEffect(() => {
+    if (dismissal && dismissal.account !== account) {
+      active.current?.abort();
+      active.current = null;
+      setDismissal(null);
+    }
+  }, [account, dismissal]);
+
+  async function confirmDismissal() {
+    if (!action || action.phase !== "confirm" || active.current || !history.isSuccess || history.isFetching) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    active.current = controller;
+    setDismissal({ ...action, phase: "saving" });
+    let sent = false;
+    try {
+      // Another tab can change the cookie after this page was rendered.
+      const current = await withOwnedRequestDeadline(signal, currentDirectoryAccount);
+      if (signal.aborted || current !== action.account || !onlineManager.isOnline()) return;
+      sent = true;
+      await withOwnedRequestDeadline(signal, bounded => ownedApi(
+        "me/directory-preferences/" + encodeURIComponent(action.id), "PUT",
+        { action: "dismiss", accountId: action.account }, bounded, 204,
+      ));
+    } catch {
+      // Never replay an uncertain write. The scoped GET below is authoritative.
+    } finally {
+      if (sent) void cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, action.account], exact: true });
+      if (!signal.aborted) {
+        await history.refetch();
+        if (!signal.aborted && active.current === controller) setDismissal({ ...action, phase: sent ? "verify" : "notSent" });
+      }
+      if (active.current === controller) active.current = null;
+    }
+  }
+
+  const verified = action?.phase === "verify" && history.data?.confirmedDismissal === action.id;
+  const uncertain = action?.phase === "verify" && !verified;
+  const verifyWithdrawal = <div className="space-y-2">
+    <p role="alert">Retrait non confirmé. Vérifiez le résultat avant de réessayer.</p>
+    <Button variant="outline" onClick={() => void history.refetch()}>Vérifier le retrait</Button>
+    <Button variant="ghost" onClick={() => setDismissal(null)}>Fermer</Button>
+  </div>;
   const showLogin = holdingRecovery || (!history.isError && history.data === null);
   return (
     <main className="mx-auto min-h-screen max-w-lg bg-background pb-24">
@@ -46,7 +98,9 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
             </>
           ) : history.isPaused ? (
             <p role="status">Hors ligne. Votre historique sera vérifié au retour de la connexion.</p>
-          ) : history.isPending || history.isFetching ? <p role="status">Chargement de vos consultations…</p>
+          ) : action?.phase === "saving" ? <p role="status">Vérification du retrait…</p>
+          : history.isPending || history.isFetching ? <p role="status">Chargement de vos consultations…</p>
+          : history.isError && action?.phase === "verify" ? verifyWithdrawal
           : history.isError ? (
             <>
               <p role="alert">Impossible de charger vos consultations.</p>
@@ -54,6 +108,9 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
             </>
           ) : (
             <>
+              {verified && <p role="status">Fiche masquée de votre historique et de vos recommandations.</p>}
+              {action?.phase === "notSent" && <p role="alert">Le retrait n’a pas été envoyé. Vérifiez votre connexion.</p>}
+              {uncertain && verifyWithdrawal}
               {history.data.places.length === 0 ? (
                 <div className="space-y-4">
                   <History aria-hidden className="text-muted-foreground" size={24} />
@@ -63,14 +120,29 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
               ) : (
                 <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
                   {history.data.places.map(place => (
-                    <li key={place.id}>
+                    <li key={place.id} className="flex flex-wrap items-center pr-2">
                       <Link to={ownedListingUrl(place.id)} state={{ directoryPath: ownedRecentDirectoryUrl }}
-                        className="block px-4 py-3 hover:bg-muted focus-visible:underline">
+                        className="min-w-0 flex-1 px-4 py-3 hover:bg-muted focus-visible:underline">
                         <span className="block break-words font-semibold">{place.name}</span>
                         <span className="block text-sm text-muted-foreground">
                           {place.city}{place.address ? " · " + place.address : ""}
                         </span>
                       </Link>
+                      {action?.phase === "confirm" && action.id === place.id ? (
+                        <div className="w-full space-y-2 px-4 pb-3">
+                          <p className="text-sm">Masquer cette fiche de votre historique et de vos recommandations ?
+                            Elle restera accessible dans l’annuaire et ne reviendra pas dans votre historique si vous la consultez à nouveau.</p>
+                          <div className="flex flex-wrap gap-2">
+                            <Button onClick={() => void confirmDismissal()}>Confirmer le retrait</Button>
+                            <Button variant="outline" onClick={() => setDismissal(null)}>Annuler</Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <Button variant="ghost" disabled={uncertain} aria-label={`Masquer ${place.name}`}
+                          onClick={() => setDismissal({ account: history.data.account, id: place.id, phase: "confirm" })}>
+                          Masquer
+                        </Button>
+                      )}
                     </li>
                   ))}
                 </ul>

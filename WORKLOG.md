@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | brouillon | retrait nº 35 depuis l’historique autonome, confirmation par relecture sans réécriture et annulation au changement de compte | vérifier la CI puis les deux domaines après levée du gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks | PR #531 | préserver le reçu de retrait, distinguer la nouvelle demande et bloquer un second retrait sur un statut périmé, 327 tests et Chromium réussis en recette | vérifier la CI puis les deux domaines après la levée du gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks | recette isolée réussie après #524 | masquer l’historique hors ligne, vérifier les catégories et encadrer les lectures par les versions Web et API | contrôler la CI, attendre la levée du gel VPS2 et vérifier les deux domaines
