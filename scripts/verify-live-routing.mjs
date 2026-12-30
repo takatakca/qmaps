@@ -327,6 +327,12 @@ async function verifyWebAssets(origin, request) {
 
 // Read public code, without executing it or assuming an authenticated route.
 export async function verifyWebRelease(expectedSha, request = fetch) {
+  return verifyWebAndRoutes(expectedSha, request, async () => []);
+}
+
+// A slow API response may outlive the last asset fetch. Only sample the final
+// Web revision after both have finished, without adding extra manifest reads.
+async function verifyWebAndRoutes(expectedSha, request, checkRoutes) {
   if (typeof expectedSha !== "string" || !fullGitSha.test(expectedSha))
     throw new TypeError("Un SHA Git Web complet de 40 caractères hexadécimaux minuscules est requis.");
   const releases = phase => Promise.all(publicOrigins.map(async origin => {
@@ -339,8 +345,12 @@ export async function verifyWebRelease(expectedSha, request = fetch) {
         : "Le JSON ne prouve pas la révision Web QMAPS") };
   }));
   const before = await releases("avant les fichiers Web");
-  if (before.some(row => row.error)) return before;
-  const sites = await Promise.all(publicOrigins.map(origin => verifyWebAssets(origin, request)));
+  // Even on a Web mismatch, keep diagnosing the independently deployed API.
+  if (before.some(row => row.error)) return [...before, ...await checkRoutes()];
+  const [sites, routes] = await Promise.all([
+    Promise.all(publicOrigins.map(origin => verifyWebAssets(origin, request))),
+    checkRoutes(),
+  ]);
   const [primary, mirror] = sites.map(rows => rows.filter(row => row.identity));
   const primaryIdentities = new Map(primary.map(asset => [asset.key, asset.identity]));
   for (const asset of mirror) {
@@ -348,7 +358,7 @@ export async function verifyWebRelease(expectedSha, request = fetch) {
       asset.error = "Les fichiers JavaScript servis par les deux domaines sont différents";
   }
   const assets = sites.flat().map(({ url, error }) => ({ url, error }));
-  return [...before, ...assets, ...await releases("après les fichiers Web")];
+  return [...before, ...assets, ...routes, ...await releases("après les fichiers Web")];
 }
 
 export async function verifyApiRelease(expectedSha, request = fetch) {
@@ -430,7 +440,7 @@ export async function runCli(args, request = fetch) {
   // A manifest fetched alongside the route probes can still show the previous
   // replica even if the release changed during the observations.
   const before = sha === undefined ? [] : await readRelease("avant les contrôles");
-  const routes = (await Promise.all([
+  const checkRoutes = async () => (await Promise.all([
     verifyLiveRouting(request),
     // The independent native API can serve its image manifest before PostgreSQL
     // is ready. Its readiness must be inside the same exact-SHA observation.
@@ -445,8 +455,8 @@ export async function runCli(args, request = fetch) {
     ownerReviewsPlace === undefined ? [] : verifyOwnerReviewsRouting(ownerReviewsPlace, request),
     ownershipConsole ? verifyOwnershipConsole(request) : [],
     media ? verifyPublicMedia(mediaPlace, mediaPhoto, request) : [],
-    webSha === undefined ? [] : verifyWebRelease(webSha, request),
   ])).flat();
+  const routes = webSha === undefined ? await checkRoutes() : await verifyWebAndRoutes(webSha, request, checkRoutes);
   const after = sha === undefined ? [] : await readRelease("après les contrôles");
   return [...before, ...routes, ...after];
 }

@@ -32,7 +32,7 @@ function stringArray(value: unknown): string[] | null {
 function verifiedResult(value: unknown, place: string, withCatalogue: boolean): OwnedCategories | null {
   if (!value || typeof value !== "object" || (value as { id?: unknown }).id !== place) return null;
   const ids = stringArray((value as { category_ids?: unknown }).category_ids);
-  if (!ids) return null;
+  if (!ids || new Set(ids).size !== ids.length) return null;
   let catalogue: Category[] = [];
   const inactiveAssigned: InactiveCategory[] = [];
   if (withCatalogue) {
@@ -43,17 +43,19 @@ function verifiedResult(value: unknown, place: string, withCatalogue: boolean): 
         || typeof (c as Category).name !== "string" || typeof (c as Category).slug !== "string") return null;
     }
     catalogue = raw as Category[];
+    const activeIds = new Set(catalogue.map(category => category.id));
+    if (activeIds.size !== catalogue.length) return null;
     const inactive = (value as { inactive_assigned?: unknown }).inactive_assigned;
     if (inactive !== undefined) {
       if (!Array.isArray(inactive)) return null;
-      const activeIds = new Set(catalogue.map(category => category.id));
-      const seen = new Set<string>();
+      // Older responses omit inactive_assigned. When present it must cover every non-catalogue ID exactly once.
+      const missing = new Set(ids.filter(id => !activeIds.has(id)));
       for (const entry of inactive) {
         if (!entry || typeof entry.id !== "string" || typeof entry.name !== "string" ||
-            !ids.includes(entry.id) || seen.has(entry.id)) return null;
-        seen.add(entry.id);
-        if (!activeIds.has(entry.id)) inactiveAssigned.push({ id: entry.id, name: entry.name });
+            !missing.delete(entry.id)) return null;
+        inactiveAssigned.push({ id: entry.id, name: entry.name });
       }
+      if (missing.size) return null;
     }
   }
   return { id: place, category_ids: ids, catalogue, inactive_assigned: inactiveAssigned };

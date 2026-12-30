@@ -44,6 +44,8 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
                 void history.refetch();
               }} />
             </>
+          ) : history.isPaused ? (
+            <p role="status">Hors ligne. Votre historique sera vérifié au retour de la connexion.</p>
           ) : history.isPending || history.isFetching ? <p role="status">Chargement de vos consultations…</p>
           : history.isError ? (
             <>

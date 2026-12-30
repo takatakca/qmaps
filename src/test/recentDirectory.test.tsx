@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import More from "@/pages/More";
@@ -36,6 +36,7 @@ afterEach(() => {
   cache.clear();
   host.remove();
   focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
   notifyManager.setNotifyFunction(callback => callback());
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -296,6 +297,46 @@ describe("historique réel des consultations", () => {
     expect(request.mock.calls.filter(([path]) => path.startsWith(preferencePath + "?")).map(([path]) => path)).toEqual([
       preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountB,
     ]);
+  });
+
+  it("masque les consultations au retour hors ligne puis vérifie le nouveau compte", async () => {
+    let account = accountA;
+    const request = mockFetch(path => {
+      if (path === prefix + "me") return userResponse(account);
+      if (path === preferencePath + "?account=" + accountA) return Response.json([row(1)]);
+      if (path === preferencePath + "?account=" + accountB)
+        return Response.json([{ ...row(1), dismissed: true }, row(2)]);
+      if (path === placePath + place(1)) return detail(place(1), "Fiche du premier compte");
+      if (path === placePath + place(2)) return detail(place(2), "Fiche du second compte");
+      throw new Error("Unexpected request");
+    });
+    await open();
+    await waitForText("Fiche du premier compte");
+    const calls = request.mock.calls.length;
+    await act(async () => {
+      focusManager.setFocused(false);
+      account = accountB;
+      onlineManager.setOnline(false);
+      focusManager.setFocused(true);
+    });
+    await waitForText("Hors ligne");
+    expect(host).not.toHaveTextContent("Fiche du premier compte");
+    expect(host.querySelector("section a")).toBeNull();
+    expect(request.mock.calls.length).toBe(calls);
+    await act(async () => { onlineManager.setOnline(true); });
+    await waitForText("Fiche du second compte");
+    expect(host).not.toHaveTextContent("Fiche du premier compte");
+    expect(request.mock.calls.filter(([path]) => path === placePath + place(1))).toHaveLength(1);
+  });
+
+  it("signale le chargement suspendu hors ligne puis retrouve la connexion invitée", async () => {
+    onlineManager.setOnline(false);
+    const request = mockFetch(() => guestResponse());
+    await open();
+    await waitForText("Hors ligne");
+    expect(request).not.toHaveBeenCalled();
+    await act(async () => { onlineManager.setOnline(true); });
+    await waitForText("Connectez-vous");
   });
 
   it("does not render another account’s history during a focus refresh or after switching", async () => {

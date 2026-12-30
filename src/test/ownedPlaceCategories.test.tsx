@@ -57,6 +57,43 @@ function save() {
 }
 
 describe("catégories dans Mon commerce", () => {
+  it("attend une relecture complète avant de confirmer un ajout avec une catégorie inactive", async () => {
+    const inherited = "c0000000-0000-4000-8000-00000000000c";
+    const inactive = [{ id: inherited, name: "Catégorie héritée" }];
+    const updated = loaded([A, B, inherited]);
+    api.mockResolvedValueOnce({ ...loaded([A, inherited]), inactive_assigned: inactive })
+      .mockRejectedValueOnce(new Error("Réponse perdue"))
+      .mockResolvedValueOnce({ ...updated, inactive_assigned: [] })
+      .mockResolvedValueOnce({ ...updated, inactive_assigned: inactive });
+    await mount();
+    await act(async () => clickCategory("Cafés"));
+    await save();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vos choix sont conservés."));
+    expect(host).not.toHaveTextContent("Catégories enregistrées.");
+    expect(host).toHaveTextContent("Catégorie héritée");
+    const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Catégories enregistrées."));
+    expect(host.querySelector("[aria-label='Retirer la catégorie inactive Catégorie héritée']")).toBeEnabled();
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET", "GET"]);
+  });
+
+  it.each([
+    { cause: "active et inactive", data: { ...loaded([A]), inactive_assigned: [{ id: A, name: "Ambiguë" }] } },
+    { cause: "attribuée deux fois", data: { ...loaded([A, A]), inactive_assigned: [] } },
+    { cause: "en double dans le catalogue", data: { ...loaded([A]), catalogue: [...catalogue, catalogue[0]], inactive_assigned: [] } },
+  ])("refuse une catégorie $cause et relit sans écriture", async ({ data }) => {
+    api.mockResolvedValueOnce(data).mockResolvedValueOnce({ ...loaded([A]), inactive_assigned: [] });
+    await act(async () => root.render(<QueryClientProvider client={client}>
+      <OwnedPlaceCategories place={place} viewer={viewer} />
+    </QueryClientProvider>));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger les catégories."));
+    expect(host.querySelector("[aria-label='Catégories']")).toBeNull();
+    await act(async () => host.querySelector("button")!.click());
+    await vi.waitFor(() => expect(host.querySelector("[aria-pressed=true]")).toHaveTextContent("Restaurants"));
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "GET"]);
+  });
+
   it("relit les catégories exactes après une réponse de sauvegarde suspendue", async () => {
     const inherited = "c0000000-0000-4000-8000-00000000000c";
     const initial = { ...loaded([A, inherited]), inactive_assigned: [{ id: inherited, name: "Catégorie héritée" }] };
