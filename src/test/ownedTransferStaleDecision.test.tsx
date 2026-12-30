@@ -687,6 +687,7 @@ describe("relecture des décisions de transfert", () => {
     let fresh = false;
     const list = paging ? firstPage : queue;
     const another = { ...row, id: "381a0000-0000-4000-8000-000000000030" };
+    const clarification = "Une autre demande pour cette fiche reste à examiner.";
     const { reads, writes } = serve((url, options) => {
       if (url === list) {
         const items = [fresh ? another : row, next];
@@ -700,10 +701,12 @@ describe("relecture des décisions de transfert", () => {
     await vi.waitFor(() => expect(button(examine, item(next.placeName))).toBeEnabled());
     expect(host).toHaveTextContent(confirmed);
     expect(item(row.placeName)).toBeNull();
+    expect(host).not.toHaveTextContent(clarification);
     expect(button(refresh)).toBeEnabled();
     fresh = true;
     await clickQueueButton(refresh);
     await vi.waitFor(() => expect(button(examine, item(another.placeName))).toBeEnabled());
+    expect(host).toHaveTextContent(clarification);
     expect(button(refresh)).toBeUndefined();
     expect(reads()).toEqual([list, list, list]);
     expect(writes()).toEqual([approve]);

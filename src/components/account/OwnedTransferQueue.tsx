@@ -99,7 +99,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const [creationAttempt, setCreationAttempt] = receipts?.creation ?? localCreation;
   const openListingSeparately = !!(pending || creationAttempt);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<{ placeId: string; message: string } | null>(null);
   const [error, setError] = useState("");
   const running = useRef<AbortController | null>(null);
   useEffect(() => () => running.current?.abort(), []);
@@ -111,7 +111,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   }, [closeReview, pagingAvailable]);
   const access = useModerationQueue<TransferPage>({
     userId, name: "owner-transfers", cursor, readFailureMessage: publicFailure, onVerifySession,
-    onRefused: () => { closeReview(); setStatus(""); setError(""); },
+    onRefused: () => { closeReview(); setStatus(null); setError(""); },
     read: async signal => {
       const value = await ownedApiWithDeadline<unknown>(listRoute, signal);
       return pagingAvailable ? transferPage(value) : { items: queue(value), nextCursor: null };
@@ -138,7 +138,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
     else if (direction === "next" && next !== null) setHistory(current => current === history ? [...current, next] : current);
     else return;
     closeReview();
-    setStatus("");
+    setStatus(null);
     setError("");
   }
 
@@ -160,7 +160,10 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
     setPending(null);
     closeReview();
     if (result === "confirmed") {
-      setStatus(attempt.decision === "approve" ? "Transfert approuvé et attribution confirmée." : "Refus du transfert confirmé.");
+      setStatus({
+        placeId: attempt.transfer.placeId,
+        message: attempt.decision === "approve" ? "Transfert approuvé et attribution confirmée." : "Refus du transfert confirmé.",
+      });
     } else setError("Le reçu ne confirme pas cette décision pour votre session. Vérifiez l’attribution actuelle séparément.");
     await query.refetch();
   }
@@ -180,7 +183,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
     const { id, placeId, currentOwnerId, requestedOwnerId } = review;
     const attempt: Attempt = { transfer: { id, placeId, currentOwnerId, requestedOwnerId }, decision, note: decisionNote || null };
     void run(async signal => {
-      setStatus("");
+      setStatus(null);
       setError("");
       closeReview();
       setPending(attempt);
@@ -225,7 +228,11 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
         Vérifier ma connexion
       </Button>
     </div> : <>
-      {status && <p role="status">{status}</p>}
+      {status && <p role="status">
+        {status.message}
+        {query.isSuccess && items.some(row => row.placeId === status.placeId) &&
+          " Une autre demande pour cette fiche reste à examiner."}
+      </p>}
       {error && <p role="alert">{error}</p>}
       {pending && <div className="space-y-2">
         <p role={busy ? "status" : "alert"}>{awaitingReceipt}</p>
@@ -252,7 +259,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
             aria-label={openListingSeparately ? `${row.placeName} (nouvel onglet)` : undefined}>{row.placeName}</Link>
           <p>Demande reçue le <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleDateString("fr-CA", { timeZone: "America/Toronto" })}</time></p>
           {!selected || selected.id !== row.id ? <Button type="button" variant="outline" disabled={locked || !!pending}
-            onClick={() => { closeReview(); setStatus(""); setError(""); setReview(row); }}>Examiner le transfert</Button> : <>
+            onClick={() => { closeReview(); setStatus(null); setError(""); setReview(row); }}>Examiner le transfert</Button> : <>
             <dl className="break-all text-sm">
               <dt>Compte actuellement responsable</dt><dd>{selected.currentOwnerId}</dd>
               <dt>Compte proposé</dt><dd>{selected.requestedOwnerId}</dd>

@@ -1,4 +1,4 @@
-2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier les décisions de transfert et écarter les demandes déjà jugées | 511 tests ciblés réussis, confirmer les deux décisions dans Chromium et la CI sous gel VPS2
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier les reçus de transfert, écarter les demandes déjà jugées et distinguer la suivante sur la même fiche | 511 tests ciblés réussis, confirmer la CI et les parcours intégrés sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver les retraits après navigation et refuser les reçus de consultation ambigus | 504 tests ciblés réussis, confirmer Chromium et la CI sous gel VPS2
 
