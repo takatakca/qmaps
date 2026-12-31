@@ -587,6 +587,27 @@ async function startWithdrawalAndAdvanceDeadline() {
 }
 
 describe("native directory recommendation withdrawal receipts", () => {
+  it.each([false, true])("rechecks a dismissal interrupted by focus without replaying the write (changed viewer: %s)", async changed => {
+    const fixture = dismissalFixture();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    fixture.holdRequest("GET");
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(fixture.receiptAborted()).toBe(false));
+    const before = fixture.calls.length;
+    if (changed) fixture.changeAccount();
+    await browserRefocus();
+    await until(() => expect(fixture.receiptAborted()).toBe(true));
+    await until(() => expect(cache.isMutating()).toBe(0));
+    const reads = fixture.calls.slice(before).filter(call => call.path === preferencePath);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every(call => call.account === (changed ? "qa-two" : "qa-one"))).toBe(true);
+    if (changed) await until(() => expect(host).toHaveTextContent(nextAccountRecommendation.name));
+    await until(() => expect(appearances()).toHaveLength(changed ? 2 : 0));
+    expect(fixture.writes()).toHaveLength(1);
+    expect(cache.getMutationCache().getAll()[0]?.state.status).toBe("success");
+  });
+
   it("releases the controls when identity cannot be confirmed and sends no withdrawal", async () => {
     const fixture = dismissalFixture();
     await mount();

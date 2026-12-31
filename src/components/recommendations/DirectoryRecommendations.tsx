@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { isCancelledError, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import BusinessCard from "@/components/BusinessCard";
 import { Button } from "@/components/ui/button";
@@ -61,9 +61,17 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
       await cache.cancelQueries({ queryKey: key, exact: true });
       try {
         // This read is the confirmation, even if the response to the write was lost.
-        const preferences = await cache.fetchQuery({
+        const readReceipt = () => cache.fetchQuery({
           queryKey: key, queryFn: ({ signal }) => readDirectoryPreferences(accountId, signal), staleTime: 0, retry: false,
         });
+        // Focus verification can detach the last observer and cancel this GET.
+        // Recheck the viewer before joining a fresh read. Never replay the PUT.
+        const preferences = await readReceipt().catch(async error => {
+          if (!isCancelledError(error)) throw error;
+          if (!await verifyAccount(accountId)) return null;
+          return readReceipt();
+        });
+        if (preferences === null) return;
         if (!hasConfirmedDismissal(preferences, id)) throw new Error("Retrait non confirmé");
       } catch (error) {
         if (error instanceof QmapsRequestError && (error.status === 401 || error.status === 409)
