@@ -121,6 +121,32 @@ async function settle() {
 }
 
 describe("profil vérifié dans l’en-tête de gestion", () => {
+  it("conserve une seule commande de liste d’attente quand le profil actualise l’en-tête", async () => {
+    signedIn = true;
+    const normal = apiMock([], [{ ...ownedPlace, waitlist_queue_available: true, waitlist_settings_available: true }]);
+    let profile = { id: placeId, name: "Café du parc", description: "Terrasse" };
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) => {
+      if (path === ownerProfileUrl) return Response.json(profile);
+      if (path.endsWith("/guest-settings")) return Response.json({ waitlist: false, reservations: true });
+      if (path.includes("/waitlist/queue")) return Response.json({ requests: [], nextCursor: null });
+      return normal(path, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    const settings = () => host.querySelectorAll('section[aria-label="Liste d’attente publique"]');
+    await vi.waitFor(() => expect(host.querySelector("h2")).toHaveTextContent(profile.name));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Activer la liste d’attente"));
+    expect(settings()).toHaveLength(1);
+    const panel = settings()[0];
+    profile = { ...profile, description: "Terrasse et jardin" };
+    await act(async () => cache.refetchQueries({ queryKey: ["qmaps-owned-place-profile", "qa-owner", placeId] }));
+    await vi.waitFor(() => expect(host.querySelector("h2 + p + p")).toHaveTextContent(profile.description));
+    expect(settings()).toHaveLength(1);
+    expect(settings()[0]).toBe(panel);
+    expect(fetchOwned.mock.calls.filter(([path]) => path.endsWith("/guest-settings"))
+      .map(([, options]) => options?.method)).toEqual(["GET"]);
+  });
+
   it("suit les relectures du profil sans modifier le brouillon ni recharger la liste", async () => {
     signedIn = true;
     const normal = apiMock([], [ownedPlace]);

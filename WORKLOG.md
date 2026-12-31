@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver un seul réglage de file d’attente pendant les relectures du profil | 143 tests ciblés réussis, confirmer le panneau unique dans Chromium et vérifier la CI sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre la première lecture du profil après un refus de session et actualiser l’en-tête de gestion | 284 tests ciblés réussis, vérifier les parcours intégrés et la CI sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer la gestion actuelle du résultat passé dans l’historique des revendications | recette HTTP et 269 tests ciblés réussis, confirmer la CI et maintenir le gel VPS2
