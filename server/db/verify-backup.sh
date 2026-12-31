@@ -143,6 +143,12 @@ WITH workflow_state AS (
     FROM qmaps_private.place_creation_requests r
 \endif
   UNION ALL
+  -- GET /places/:id/categories also offers unassigned active choices.
+  -- Their display order is determined by sort_order and name.
+  SELECT 'category_catalogue', c.id::text,
+      jsonb_build_array(c.id, c.slug, c.name, c.icon, c.sort_order)
+    FROM public.categories c WHERE c.is_active
+  UNION ALL
   -- Preferences retain the listing ID, but the displayed categories come
   -- from its current assignments. Include inactive links kept by the owner.
   SELECT 'managed_category', bc.business_id::text || '/' || bc.category_id::text,

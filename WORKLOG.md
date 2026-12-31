@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le catalogue complet proposé au titulaire après restauration, y compris les catégories non attribuées et leur ordre | copie intacte acceptée et sept altérations détectées, confirmer la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser une approbation accompagnée d’un motif de refus | 149 requêtes de recette réussies, vérifier la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les droits de consultation et de retrait des préférences après restauration | 20 archives et 2 comptes vérifiés en recette, confirmer la CI et maintenir le brouillon sous gel VPS2

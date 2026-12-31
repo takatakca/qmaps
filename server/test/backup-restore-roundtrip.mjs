@@ -270,6 +270,14 @@ try {
       SET latitude = CASE WHEN latitude IS NULL THEN 45.476 ELSE NULL END,
           longitude = CASE WHEN latitude IS NULL THEN -75.701 ELSE NULL END
       WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
+    // The editor also lists active choices not yet assigned to any listing.
+    ["catalogue_name", `UPDATE public.categories SET name = name || ' (recette)'
+      WHERE id = (SELECT c.id FROM public.categories c WHERE c.is_active
+        AND NOT EXISTS (SELECT 1 FROM public.business_categories bc WHERE bc.category_id = c.id)
+        ORDER BY c.id LIMIT 1) RETURNING id`],
+    ["catalogue_order", `UPDATE public.categories SET sort_order = (SELECT max(sort_order) + 1 FROM public.categories)
+      WHERE id = (SELECT id FROM public.categories WHERE is_active ORDER BY sort_order, name, id LIMIT 1)
+      RETURNING id`],
     ["category_link", `UPDATE public.business_categories bc
       SET category_id = (SELECT c.id FROM public.categories c
         WHERE c.is_active AND c.id <> bc.category_id ORDER BY c.id LIMIT 1)
