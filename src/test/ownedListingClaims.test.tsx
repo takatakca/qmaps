@@ -788,7 +788,8 @@ describe("claiming a QMAPS listing", () => {
       expect(host).not.toHaveTextContent(unconfirmed);
       expect(host).toHaveTextContent(status === "pending"
         ? "Le reçu QMAPS confirme que votre envoi a été enregistré."
-        : "Cette tentative n’a pas été approuvée. Votre saisie est conservée. Vérifiez vos coordonnées de contact");
+        : "Cette tentative n’a pas été approuvée. Votre saisie est conservée. Coordonnées non confirmées.");
+      expect(host).not.toHaveTextContent("avant de soumettre une nouvelle demande");
     }
     denied = true;
     await act(async () => {
@@ -1050,8 +1051,9 @@ describe("claiming a QMAPS listing", () => {
     else expect(host).not.toHaveTextContent(terminalReceipt);
     if (withdrawnReplay) expect(host).not.toHaveTextContent("Cette tentative n’a pas été approuvée.");
     const contactReason = "Vérifiez vos coordonnées de contact avant de soumettre une nouvelle demande.";
-    if (mode === "coded replay") expect(host).toHaveTextContent(contactReason);
-    else expect(host).not.toHaveTextContent(contactReason);
+    expect(host).not.toHaveTextContent(contactReason);
+    if (mode === "coded replay") expect(host).toHaveTextContent("Coordonnées non confirmées.");
+    else expect(host).not.toHaveTextContent("Coordonnées non confirmées.");
     expect(posts).toEqual([keyedClaim, keyedClaim]);
     expect(posts[1].requestId).toBe(posts[0].requestId);
     if (changedSession) {
@@ -1065,6 +1067,7 @@ describe("claiming a QMAPS listing", () => {
     const beforeRetry = request.mock.calls.length;
     await act(async () => button("Réessayer")!.click());
     await vi.waitFor(() => expect(button(exact ? "Soumettre une nouvelle demande" : "Reprendre l’envoi précédent")).toBeEnabled());
+    if (mode === "coded replay") expect(host).toHaveTextContent(contactReason);
     expect(host.querySelector<HTMLInputElement>("#claim-email")?.value).toBe(claimContact.email);
     expect(posts).toHaveLength(2);
     const retry = request.mock.calls.slice(beforeRetry);
@@ -1094,7 +1097,8 @@ describe("claiming a QMAPS listing", () => {
     await act(async () => claimForm()());
     await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
     expect(host).toHaveTextContent("Cette tentative n’a pas été approuvée.");
-    expect(host).toHaveTextContent("Vérifiez vos coordonnées de contact avant de soumettre une nouvelle demande.");
+    expect(host).toHaveTextContent("Coordonnées non confirmées.");
+    expect(host).not.toHaveTextContent("Vérifiez vos coordonnées de contact avant de soumettre une nouvelle demande.");
     expect(host).toHaveTextContent("Statut indisponible");
     expect(host.querySelector("form")).toBeNull();
     expect(request.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);

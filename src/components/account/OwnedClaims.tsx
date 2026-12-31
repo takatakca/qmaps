@@ -90,6 +90,7 @@ type ClaimDraft = {
   draft: ClaimContact;
   submission: SubmissionAttempt | null;
   outcome: "refused" | "unconfirmed" | "rejected" | "withdrawn" | null;
+  attemptCode?: RejectionCode;
   error: string;
   busy: boolean;
   sessionRequired: boolean;
@@ -98,12 +99,21 @@ type ClaimDraft = {
 const emptyClaimDraft: ClaimDraft = {
   draft: emptyClaimContact, submission: null, outcome: null, error: "", busy: false, sessionRequired: false, deliveryConfirmed: false,
 };
-function rejectedAttempt(reason: unknown, receivedCode?: unknown): Pick<ClaimDraft, "submission" | "outcome" | "error"> {
+function rejectedAttempt(reason: unknown, receivedCode?: unknown): Pick<ClaimDraft, "submission" | "outcome" | "error" | "attemptCode"> {
   const withdrawn = reason === "withdrawn";
-  const code = withdrawn || reason === "superseded" ? undefined : rejectionCode(receivedCode);
-  return { submission: null, outcome: withdrawn ? "withdrawn" : "rejected",
-    error: (withdrawn ? "Cette tentative a été retirée." : "Cette tentative n’a pas été approuvée.") +
-      " Votre saisie est conservée." + (code ? ` ${rejectionReasons[code][1]}` : "") };
+  return { submission: null, outcome: withdrawn ? "withdrawn" : "rejected", error: "",
+    attemptCode: withdrawn || reason === "superseded" ? undefined : rejectionCode(receivedCode) };
+}
+
+// A receipt can outlive the form or belong to an older attempt. Use its own
+// reason, but decide whether to offer advice from the current eligibility.
+function attemptMessage({ outcome, attemptCode }: ClaimDraft, canReapply = false) {
+  if (outcome === "withdrawn") return "Cette tentative a été retirée. Votre saisie est conservée.";
+  if (outcome !== "rejected") return "";
+  const message = "Cette tentative n’a pas été approuvée. Votre saisie est conservée.";
+  if (!attemptCode) return message;
+  const [label, advice] = rejectionReasons[attemptCode];
+  return `${message} ${canReapply ? advice : label + "."}`;
 }
 const claimNotFound = "Fiche ou demande introuvable";
 const claimSubmissionConflict = "La demande n’est plus disponible";
@@ -322,7 +332,7 @@ function UnavailableClaimReceipt({ userId, placeId, draft, onVerifySession }: Pi
   </div>;
   if (draft.outcome === "refused") return <p role="status">Ce nouvel envoi n’a pas été enregistré. Votre saisie est conservée.</p>;
   if (draft.deliveryConfirmed) return <p role="status">{confirmedDeliveryMessage}</p>;
-  if (draft.outcome === "rejected" || draft.outcome === "withdrawn") return <p role="status">{draft.error}</p>;
+  if (draft.outcome === "rejected" || draft.outcome === "withdrawn") return <p role="status">{attemptMessage(draft)}</p>;
   if (!draft.submission || draft.outcome !== "unconfirmed") return null;
   return <div className="space-y-2">
     <p role="status">{unconfirmedSubmissionMessage} Votre saisie est conservée.</p>
@@ -545,7 +555,8 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
     refetchOnReconnect: !withdrawal,
     enabled: !withdrawal?.sessionRequired,
   });
-  const { draft, submission, outcome, busy, error, sessionRequired, deliveryConfirmed } = records[draftKey] ?? emptyClaimDraft;
+  const record = records[draftKey] ?? emptyClaimDraft;
+  const { draft, submission, outcome, busy, error, sessionRequired, deliveryConfirmed } = record;
   const patch = (changes: Partial<ClaimDraft>) =>
     update(draftKey, previous => ({ ...previous, ...changes }));
   const status = query.data?.status;
@@ -566,6 +577,7 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
   const showForm = !withdrawal && !sessionRequired && !query.isError && !missingAfterReceipt &&
     eligibility === "eligible" && (status === "none" || status === "rejected");
   const canSubmit = showForm && !query.isFetching;
+  const formMessage = error || attemptMessage(record, canSubmit);
   const locked = busy || query.isFetching;
   const retryManagement = <>
     <p role="alert">Impossible de vérifier l’accès à la gestion.</p>
@@ -644,7 +656,7 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
     // A generic rejected state is not the receipt of this exact submission.
     const requestId = submission && sameClaimContact(submission.contact, contact)
       ? submission.requestId : crypto.randomUUID();
-    patch({ submission: { requestId, contact }, draft: contact, outcome: null, busy: true, error: "", deliveryConfirmed: false });
+    patch({ submission: { requestId, contact }, draft: contact, outcome: null, attemptCode: undefined, busy: true, error: "", deliveryConfirmed: false });
     try {
       // The attempt belongs to the workspace draft and can finish while the applicant views its history.
       const result = await ownedApiWithDeadline<Status & { requestId?: unknown; reason?: unknown; rejectionCode?: unknown }>(
@@ -733,7 +745,8 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
       </div> : query.isPending ? <p>Vérification de votre demande…</p>
       : query.isError ? <div className="space-y-2">
         {!verifySession && deliveryConfirmed && <p role="status">{confirmedDeliveryMessage}</p>}
-        {!verifySession && (outcome === "rejected" || outcome === "withdrawn") && <p role="status">{error}</p>}
+        {!isModerationAccessRefusal(query.error) && (outcome === "rejected" || outcome === "withdrawn") &&
+          <p role="status">{attemptMessage(record)}</p>}
         <p role="alert">{missingRoute(query.error) ? "Les demandes de gestion ne sont pas disponibles pour cette fiche." : query.error.message}</p>
         {verifySession ? (
           <Button variant="outline" onClick={onVerifySession} disabled={locked}>Vérifier ma connexion</Button>
@@ -786,7 +799,7 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
             <Textarea id="claim-message" name="message" value={draft.message} onChange={event => updateContact("message", event.target.value)} required minLength={12} maxLength={2 * 1000} aria-describedby="claim-message-help" disabled={locked} />
             <p id="claim-message-help" className="text-sm text-muted-foreground">N’indiquez aucun mot de passe, code de récupération ou document d’identité.</p>
           </div>
-          {error && <p role="alert">{error}</p>}
+          {formMessage && <p role="alert">{formMessage}</p>}
           {outcome === "unconfirmed" && <Button type="button" variant="outline" disabled={locked}
             onClick={() => void refreshStatus()}>Actualiser le statut</Button>}
           {resumingRejected && <p className="text-sm text-muted-foreground">

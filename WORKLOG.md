@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner le reçu exact et le statut avant toute nouvelle demande | 3 échecs reproduits puis 355 tests ciblés réussis, vérifier les reprises et la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | protéger le reçu de la demande hors annuaire au changement de session | 3 échecs reproduits puis 355 tests ciblés réussis, vérifier la reprise sans deuxième envoi et la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver le retour à l’historique nº 35 après revendication sans transmettre de données de compte et partager le lien avec la nº 528 | trois échecs reproduits puis 424 tests ciblés réussis, confirmer la CI sous gel VPS2
