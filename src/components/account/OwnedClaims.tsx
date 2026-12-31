@@ -41,7 +41,7 @@ type ClaimState = Status & {
   claimId?: string;
   rejectionCode?: RejectionCode;
   eligibility?: "eligible" | "ineligible" | "unknown";
-  management?: "available" | "unavailable" | "unknown";
+  management?: "available" | "unavailable" | "unlisted" | "unknown";
 };
 type Claim = {
   id: string;
@@ -150,9 +150,19 @@ const forAccount = (path: string, userId: string) => path + "?" + new URLSearchP
 async function catalogueManagement(userId: string, placeId: string, signal: AbortSignal): Promise<NonNullable<ClaimState["management"]>> {
   try {
     const owned = await ownedApiWithDeadline<unknown>(forAccount("me/places", userId), signal);
-    if (!signal.aborted && Array.isArray(owned) && owned.every(row => row && typeof row.id === "string" && row.id.trim())) {
-      return owned.some(row => row.id === placeId) ? "available" : "unavailable";
+    if (signal.aborted || !Array.isArray(owned)) return "unknown";
+    const seen = new Set<string>();
+    let access: NonNullable<ClaimState["management"]> = "unavailable";
+    for (const row of owned) {
+      if (typeof row?.id !== "string" || !row.id.trim() || seen.has(row.id)) return "unknown";
+      seen.add(row.id);
+      // The owner can keep a queue for a listing outside the directory.
+      // Older catalogues only report ownership and omit the visibility flag.
+      const visible = row.claim_history_visible;
+      if (visible !== undefined && typeof visible !== "boolean") return "unknown";
+      if (row.id === placeId) access = visible === false ? "unlisted" : "available";
     }
+    return access;
   } catch (error) {
     if (signal.aborted || needsSessionVerification(error)) throw error;
   }
@@ -432,6 +442,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   const status = query.data?.status;
   const eligibility = query.data?.eligibility;
   const management = query.data?.management;
+  const unlisted = management === "unlisted";
   const canManage = !sessionRequired && !withdrawal?.sessionRequired && query.isSuccess &&
     query.isFetchedAfterMount && !query.isFetching && management === "available";
   const missingAfterReceipt = deliveryConfirmed && status === "none";
@@ -579,8 +590,11 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     void cache.invalidateQueries({ queryKey: ["qmaps-own-claim-history", userId], exact: true });
     void query.refetch();
   }
-  return <section aria-labelledby="qmaps-claim-title" className="space-y-3 rounded-lg border p-4">
-    <h2 id="qmaps-claim-title" className="text-2xl font-bold">Gestion de la fiche · {place.name}</h2>
+  return <section aria-labelledby="qmaps-claim-title" className="flex flex-col gap-3 rounded-lg border p-4 [&>a]:self-start [&>button]:self-start">
+    <h2 id="qmaps-claim-title" className="text-2xl font-bold">
+      {unlisted ? "Historique de votre demande de gestion" : `Gestion de la fiche · ${place.name}`}
+    </h2>
+    {unlisted && <p>Cette fiche n’est pas accessible dans l’annuaire.</p>}
     {withdrawal?.sessionRequired ? null : sessionRequired ? <div className="space-y-2">
         <p role="alert">Votre session doit être vérifiée. Votre brouillon est conservé.</p>
         <Button type="button" variant="outline" disabled={busy} onClick={() => {
@@ -599,7 +613,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
         {query.isFetching ? <p>Vérification de l’accès à la gestion…</p> :
-          management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : management !== "available" && retryManagement}
+          management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : management === "unknown" && retryManagement}
         {outcome === "unconfirmed" && <>
           <p role="alert">{submissionNotice} Votre saisie est conservée.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
@@ -617,10 +631,10 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
       </div>
       : <>
-        {status === "rejected" && <p role="status">{(management === "available" || management === "unknown") && query.data?.reason === "superseded"
+        {status === "rejected" && <p role="status">{(management === "available" || management === "unknown" || unlisted) && query.data?.reason === "superseded"
           ? "Votre demande a été close lors d’une attribution précédente."
           : rejectedMessage(query.data?.reason, query.data?.rejectionCode)}</p>}
-        {management === "unknown" ? retryManagement : management !== "available" && (eligibility === "unknown" ? <div className="space-y-2">
+        {management === "unknown" ? retryManagement : !unlisted && management !== "available" && (eligibility === "unknown" ? <div className="space-y-2">
           <p role="alert">Impossible de vérifier si cette fiche accepte une nouvelle demande.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>
         </div> : !showForm && <p>{status === "rejected"
@@ -651,14 +665,16 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
             : status === "rejected" ? "Soumettre une nouvelle demande" : "Envoyer la demande"}</Button>
         </form>}
       </>}
-    {canManage && <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>}
     {(withdrawalId || withdrawal) && <OwnedClaimWithdrawal key={draftKey} viewer={userId} place={place.id}
       claimId={withdrawalId} attempt={withdrawal} disabled={locked}
       remember={value => {
         if (value?.sessionRequired) void cache.cancelQueries({ queryKey, exact: true });
         rememberWithdrawal(draftKey, value);
       }} onResolved={resolveWithdrawal} />}
-    <Link className="inline-block underline" to={ownedListingUrl(place.id)}>Retour à la fiche</Link>
+    {canManage && <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>}
+    {unlisted
+      ? <Link className="inline-block underline" to="/compte">Retour au catalogue</Link>
+      : <Link className="inline-block underline" to={ownedListingUrl(place.id)}>Retour à la fiche</Link>}
   </section>;
 }
 

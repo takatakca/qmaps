@@ -619,6 +619,62 @@ describe("claiming a QMAPS listing", () => {
   const historicalMessage = "Votre demande a été close lors d’une attribution précédente.";
   const assignedElsewhere = "La fiche a été attribuée à une autre personne.";
   const manageLink = () => host.querySelector(`a[href="${managementUrl}"]`);
+  it("masque le raccourci hors annuaire et garde le retrait disponible après transfert", async () => {
+    let listed = true;
+    const request = closedListingClaim({ status: "pending", claimId }, () => Response.json([
+      { ...anotherOwned, claim_history_visible: !listed },
+      { ...thisOwned, claim_history_visible: listed },
+    ]));
+    await open();
+    await vi.waitFor(() => expect(manageLink()).toHaveTextContent("Gérer cette fiche"));
+    listed = false;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’est pas accessible dans l’annuaire."));
+    expect(button("Retirer ma demande")).toBeEnabled();
+    expect(manageLink()).toBeNull();
+    expect(host).not.toHaveTextContent(thisOwned.name);
+    expect(host).not.toHaveTextContent("Retour à la fiche");
+    expect(host).toHaveTextContent("Votre demande est en cours de vérification.");
+    listed = true;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(manageLink()).toHaveTextContent("Gérer cette fiche"));
+    expect(host).toHaveTextContent(thisOwned.name);
+    expect(request.mock.calls.filter(([url]) => url === ownedCatalogue)).toHaveLength(3);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    [oldApproval, "Votre demande a été approuvée."],
+    [historicalClaim, historicalMessage],
+    [{ status: "rejected", reason: "withdrawn" }, "Votre demande de gestion a été retirée."],
+  ] as const)("conserve la décision privée hors annuaire sans déduire une perte de gestion (%s)", async (receipt, message) => {
+    closedListingClaim(receipt, () => Response.json([{ ...thisOwned, claim_history_visible: false }]));
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’est pas accessible dans l’annuaire."));
+    expect(host).toHaveTextContent(message);
+    expect(host).not.toHaveTextContent(thisOwned.name);
+    expect(host).not.toHaveTextContent(lostAccess);
+    expect(host).not.toHaveTextContent(assignedElsewhere);
+    expect(manageLink()).toBeNull();
+    expect(host.querySelector("form")).toBeNull();
+  });
+
+  it.each([
+    [{ ...thisOwned, claim_history_visible: "false" }],
+    [{ ...thisOwned, claim_history_visible: null }],
+    [thisOwned, { ...thisOwned, claim_history_visible: false }],
+  ].map(rows => ({ rows })))("refuse un catalogue ambigu et permet une relecture ($rows)", async ({ rows }) => {
+    let valid = false;
+    closedListingClaim({ status: "pending", claimId }, () => Response.json(valid ? [thisOwned] : rows));
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent(unknownAccess));
+    expect(manageLink()).toBeNull();
+    expect(button("Retirer ma demande")).toBeEnabled();
+    valid = true;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(manageLink()).toHaveTextContent("Gérer cette fiche"));
+  });
+
 
   it.each([true, false])("vérifie le titulaire après transfert sur l’ancienne API (%s)", async found => {
     const request = closedListingClaim(historicalClaim, () => Response.json(found ? [anotherOwned, thisOwned] : [anotherOwned]));
