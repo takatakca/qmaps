@@ -1039,7 +1039,10 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
   const [checkingEligibility, setCheckingEligibility] = useState(false);
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
-    queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
+    queryFn: ({ signal }) => {
+      const account = claimEntry ? "?" + new URLSearchParams({ account: user.id }) : "";
+      return ownedApiWithDeadline<QmapsPlace>("places/" + placeId + account, signal);
+    },
     networkMode: "always",
     refetchOnMount: claimEntry ? "always" : true,
     retry: false,
@@ -1047,9 +1050,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
   // A listing can leave the directory between the catalogue and the claim.
   // Wait on entry only so background refreshes do not unmount an active draft.
   if (place.isPending || (claimEntry && !place.isFetchedAfterMount)) return <p>Chargement de la fiche…</p>;
-  // A temporary listing failure must not discard a confirmed refusal.
-  const keepRefusal = checkingEligibility && place.isRefetchError && temporaryCatalogueFailure(place.error);
-  if (place.isError && !keepRefusal) {
+  if (place.isError) {
     const expiredSession = claimEntry && merchantCatalogueSessionRefused(place.error);
     const unavailable = <div role="alert" className="space-y-2">
       <p>{place.error.message}</p>
@@ -1062,7 +1063,8 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       return <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable}
         onVerifySession={onVerifySession} />;
     }
-    return unavailable;
+    // A temporary listing failure must not discard a confirmed refusal.
+    if (!checkingEligibility || !place.isRefetchError || !temporaryCatalogueFailure(place.error)) return unavailable;
   }
   if (waitlistEntry) {
     const listing = place.data;

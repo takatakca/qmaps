@@ -11,8 +11,9 @@ const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const claimId = "780b1e80-27f4-4922-8629-1ea7dd0324f3";
 const viewer = { id: "1c94d892-3bc2-5237-99a2-71502232c0cc", handle: "qa-viewer", roles: ["user"] };
 const account = "?account=" + viewer.id;
-const placePath = api + "places/" + placeId;
-const claimPath = placePath + "/claim" + account;
+const resource = api + "places/" + placeId;
+const placePath = resource + account;
+const claimPath = resource + "/claim" + account;
 const claimPage = `/compte?fiche=${placeId}&mode=revendication`;
 const claimContact = {
   contactName: "Responsable de recette", email: "revue@example.test",
@@ -289,10 +290,10 @@ describe("claiming a QMAPS listing", () => {
     const expired = () => Response.json({ error: "Connexion requise" }, { status: 401 });
     const request = vi.fn(async (url: string, options: RequestInit) => {
       if (url === api + "me" && options.method === "GET") return connected ? Response.json(activeViewer) : expired();
-      if (url === placePath && options.method === "GET") return Response.json({
+      if (url === resource + "?account=" + activeViewer.id && options.method === "GET") return Response.json({
         id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true,
       });
-      if (url === placePath + "/claim?account=" + activeViewer.id && options.method === "GET")
+      if (url === resource + "/claim?account=" + activeViewer.id && options.method === "GET")
         return Response.json({ status: submissions.length > 1 ? "pending" : "none" });
       if (url === claimPath && options.method === "POST") {
         const payload = JSON.parse(String(options.body));
@@ -343,7 +344,7 @@ describe("claiming a QMAPS listing", () => {
     expect(field("claim-email")).toHaveValue(otherAccount ? "" : claimContact.email);
     expect(field("claim-message")).toHaveValue(otherAccount ? "" : claimContact.message);
     expect(request.mock.calls.filter(([url, options]) => url.includes("/claim?") && options.method === "GET").map(([url]) => url))
-      .toEqual([claimPath, placePath + "/claim?account=" + nextViewer.id]);
+      .toEqual([claimPath, resource + "/claim?account=" + nextViewer.id]);
     if (!otherAccount) {
       await act(async () => button("Envoyer la demande")!.click());
       await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
@@ -369,11 +370,11 @@ describe("claiming a QMAPS listing", () => {
         { id: claimId, name: "Autre commerce déjà détenu", city: "Laval" },
         { id: placeId, name: "Restaurant Pilote", city: "Montréal" },
       ]);
-      if (url === placePath + "/profile" + account) return Response.json({
+      if (url === resource + "/profile" + account) return Response.json({
         id: placeId, name: "Restaurant Pilote", description: "Une fiche récemment attribuée",
       });
-      if (url === placePath + "/guest-settings") return Response.json({ waitlist: false });
-      if (url === placePath + "/posts" || url === placePath + "/photos" || url === placePath + "/reviews") return Response.json([]);
+      if (url === resource + "/guest-settings") return Response.json({ waitlist: false });
+      if (url === resource + "/posts" || url === resource + "/photos" || url === resource + "/reviews") return Response.json([]);
 
       throw new Error("Unexpected claim route");
     });
@@ -399,7 +400,7 @@ describe("claiming a QMAPS listing", () => {
     expect(host.textContent).not.toContain("Autre commerce déjà détenu");
     expect(host.querySelector('nav[aria-label="Espace QMAPS"] [aria-pressed="true"]')?.textContent).toBe("Mon commerce");
     expect(request.mock.calls.filter(([url]) => url.includes("/profile")).map(([url]) => url)).toEqual([
-      placePath + "/profile" + account,
+      resource + "/profile" + account,
     ]);
   });
 
@@ -619,7 +620,7 @@ describe("claiming a QMAPS listing", () => {
         }
         return Response.json({ status: posts.length ? "pending" : "none" });
       }
-      if (url.startsWith(placePath + "/claim/receipt?") && options.method === "GET") {
+      if (url.startsWith(resource + "/claim/receipt?") && options.method === "GET") {
         receipts.push(url);
         return Response.json({ status: "pending", requestId: posts[0] });
       }
@@ -646,7 +647,7 @@ describe("claiming a QMAPS listing", () => {
     expect(stalledSignal?.aborted).toBe(true);
     expect(posts).toEqual([expect.stringMatching(requestUuid)]);
     expect(receipts).toEqual(stalled === "submission"
-      ? [placePath + "/claim/receipt" + account + "&requestId=" + posts[0]] : []);
+      ? [resource + "/claim/receipt" + account + "&requestId=" + posts[0]] : []);
   });
 
   it.each(["exact", "other", "legacy then exact", "exact with status unavailable"])("uses only the exact private receipt after a lost submission (%s)", async mode => {
@@ -664,7 +665,7 @@ describe("claiming a QMAPS listing", () => {
         if (posts.length && mode === "exact with status unavailable") return Response.json({ error: "Statut indisponible" }, { status: 503 });
         return Response.json({ status: posts.length ? "pending" : "none" });
       }
-      if (url.startsWith(placePath + "/claim/receipt?")) {
+      if (url.startsWith(resource + "/claim/receipt?")) {
         expect(options.method).toBe("GET");
         expect(options.body).toBeUndefined();
         reads.push(url);
@@ -685,7 +686,7 @@ describe("claiming a QMAPS listing", () => {
       await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
       expect(host).toHaveTextContent("Votre demande est en cours de vérification.");
     }
-    const receiptUrl = placePath + "/claim/receipt" + account + "&requestId=" + posts[0];
+    const receiptUrl = resource + "/claim/receipt" + account + "&requestId=" + posts[0];
     expect(posts).toHaveLength(1);
     expect(reads).toEqual([receiptUrl]);
     const warning = "Ce nouvel envoi n’a pas pu être confirmé.";
@@ -719,7 +720,7 @@ describe("claiming a QMAPS listing", () => {
         return timeout();
       }
       if (url === claimPath) return Response.json({ status: posts.length ? "pending" : "none" });
-      if (url.startsWith(placePath + "/claim/receipt?")) {
+      if (url.startsWith(resource + "/claim/receipt?")) {
         expect(options.method).toBe("GET");
         receiptReads.push(url);
         if (receiptReads.length < 3) return timeout();
@@ -758,7 +759,7 @@ describe("claiming a QMAPS listing", () => {
     expect(host).not.toHaveTextContent(claimContact.email);
     expect(host.querySelector("form")).toBeNull();
     expect(posts).toHaveLength(1);
-    expect(receiptReads).toEqual(Array(3).fill(placePath + "/claim/receipt" + account + "&requestId=" + posts[0]));
+    expect(receiptReads).toEqual(Array(3).fill(resource + "/claim/receipt" + account + "&requestId=" + posts[0]));
   });
 
   it.each(["rejected", "rejected with code", "wrong account"])("keeps contact data after the scoped receipt reports %s", async result => {
@@ -777,7 +778,7 @@ describe("claiming a QMAPS listing", () => {
         claimReads++;
         return Response.json({ status: submitted ? "rejected" : "none" });
       }
-      if (url === placePath + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET") {
+      if (url === resource + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET") {
         return result !== "wrong account" ? Response.json({ status: "rejected", requestId: submitted,
           ...(result === "rejected with code" ? { rejectionCode: "business_mismatch" } : {}) })
           : Response.json({ error: "Session modifiée" }, { status: 409 });
@@ -976,7 +977,7 @@ describe("claiming a QMAPS listing", () => {
         }
         return Response.json({ status: posts.length ? "rejected" : "none" });
       }
-      if (url === placePath + "/claim/receipt" + account + "&requestId=" + posts[0]?.requestId && options.method === "GET")
+      if (url === resource + "/claim/receipt" + account + "&requestId=" + posts[0]?.requestId && options.method === "GET")
         return Response.json({ error: "Reçu indisponible" }, { status: 503 });
       throw new Error("Unexpected claim route");
     });
@@ -1025,7 +1026,7 @@ describe("claiming a QMAPS listing", () => {
         submitted = JSON.parse(String(options.body)).requestId;
         return Response.json({ error: "Réponse hors délai" }, { status: 408 });
       }
-      if (submitted && url === placePath + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET")
+      if (submitted && url === resource + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET")
         return Response.json({ status: "rejected", rejectionCode: "contact_unverified", requestId: submitted });
       if (url === claimPath && options.method === "GET") return submitted
         ? Response.json({ error: "Statut indisponible" }, { status: 503 })
@@ -1053,7 +1054,7 @@ describe("claiming a QMAPS listing", () => {
         submitted = JSON.parse(String(options.body)).requestId;
         return Response.json({ error: "Réponse hors délai" }, { status: 408 });
       }
-      if (submitted && url === placePath + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET")
+      if (submitted && url === resource + "/claim/receipt" + account + "&requestId=" + submitted && options.method === "GET")
         return Response.json({ status: "rejected", reason: "withdrawn", requestId: submitted });
       if (url === claimPath && options.method === "GET") return submitted
         ? Response.json({ error: "Statut indisponible" }, { status: 503 })
@@ -1083,7 +1084,7 @@ describe("claiming a QMAPS listing", () => {
     const timeout = () => Response.json({ error: "Réponse hors délai" }, { status: 408 });
     const request = vi.fn(async (url: string, options: RequestInit) => {
       if (url === api + "me") return Response.json({ ...viewer, claim_history_available: true });
-      if (url === placePath || url === secondPath) return Response.json({
+      if (url === placePath || url === secondPath + account) return Response.json({
         id: url === placePath ? placeId : secondId,
         name: url === placePath ? "Restaurant Pilote" : "Autre commerce de recette",
         city: "Montréal", claimable: true,
@@ -1148,9 +1149,9 @@ describe("claiming a QMAPS listing", () => {
       if (url === api + "me") return Response.json(current);
       if (url === api + "accounts/logout") return new Response(null, { status: 204 });
       if (url === api + "accounts/login") { current = secondViewer; return Response.json({}); }
-      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === resource + "?account=" + current.id) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
       if (url === claimPath && options.method === "POST") return Response.json({ error: "Réponse hors délai" }, { status: 408 });
-      if (url === claimPath || url === placePath + "/claim?account=" + secondViewer.id) return Response.json({ status: "rejected" });
+      if (url === claimPath || url === resource + "/claim?account=" + secondViewer.id) return Response.json({ status: "rejected" });
       throw new Error("Unexpected claim route for changed viewer");
     });
     vi.stubGlobal("fetch", request);
@@ -1374,13 +1375,13 @@ describe("claiming a QMAPS listing", () => {
     { trigger: "GET", sameAccount: false },
   ])("verifies the session after a claim $trigger conflict without replay (same account: $sameAccount)", async ({ trigger, sameAccount }) => {
     const other = { ...viewer, id: claimId, handle: "autre-compte" };
-    const otherPath = placePath + "/claim?account=" + other.id;
+    const otherPath = resource + "/claim?account=" + other.id;
     let current = viewer;
     const posts: { requestId: string }[] = [];
     const changed = () => Response.json({ error: "Session modifiée" }, { status: 409 });
     const request = vi.fn(async (url: string, options: RequestInit) => {
       if (url === api + "me") return Response.json(current);
-      if (url === placePath && options.method === "GET") return Response.json({
+      if (url === resource + "?account=" + current.id && options.method === "GET") return Response.json({
         id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true,
       });
       if (url === claimPath && options.method === "GET") return current.id === viewer.id
@@ -1573,7 +1574,7 @@ describe("claiming a QMAPS listing", () => {
         sent.push(payload.requestId);
         return Response.json({ error: "Service indisponible" }, { status: 503 });
       }
-      if (url.startsWith(placePath + "/claim/receipt?") && options.method === "GET") {
+      if (url.startsWith(resource + "/claim/receipt?") && options.method === "GET") {
         const params = new URLSearchParams(url.split("?")[1]);
         expect(params.get("account")).toBe(viewer.id);
         references.push(params.get("requestId")!);
@@ -1652,7 +1653,7 @@ describe("claiming a QMAPS listing", () => {
 
   it("blocks direct claim links to demos before accessing the claim route", async () => {
     const demo = "a9bf0001-0000-4000-8000-000000000002";
-    const demoPath = api + "places/" + demo;
+    const demoPath = api + "places/" + demo + account;
     const request = vi.fn(async (url: string) => {
       if (url === api + "me") return Response.json(viewer);
       if (url === demoPath) return Response.json({ id: demo, name: "QMAPS Démo — Café du quartier", city: "Montréal", claimable: true });

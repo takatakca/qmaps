@@ -10,8 +10,8 @@ const place = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const demo = "a9bf0001-0000-4000-8000-000000000001";
 const client = { id: "1c94d892-3bc2-5237-99a2-71502232c0cc", handle: "qa-history-a", roles: ["user"] };
 const observer = { id: "780b1e80-27f4-4922-8629-1ea7dd0324f3", handle: "qa-history-b", roles: ["user"] };
-const detail = (id = place) => `${api}places/${id}`;
-const claim = (viewer = client) => `${detail()}/claim?account=${viewer.id}`;
+const detail = (viewer = client) => `${api}places/${place}?account=${viewer.id}`;
+const claim = (viewer = client) => `${api}places/${place}/claim?account=${viewer.id}`;
 const page = (id = place) => `/compte?fiche=${id}&mode=revendication`;
 const missing = () => Response.json({ error: "Fiche introuvable" }, { status: 404 });
 const label = "Cette fiche n’est pas accessible dans l’annuaire.";
@@ -421,7 +421,7 @@ describe("private history of a listing absent from the public directory", () => 
     const request = vi.fn(async (url: string, options: RequestInit) => {
       expect(options.method).toBe("GET");
       if (url === api + "me") return Response.json(current);
-      if (url === detail()) return missing();
+      if (url === detail(current)) return missing();
       if (url === claim()) return current === client ? Response.json({ status: "approved" })
         : Response.json({ error: "Session modifiée", status: "approved" }, { status: 409 });
       if (url === claim(observer) && current === observer) return Response.json({ status: "pending" });
@@ -445,7 +445,7 @@ describe("private history of a listing absent from the public directory", () => 
     expect(host).not.toHaveTextContent("Votre demande a été approuvée");
     noPrivateManagement();
     expect(request.mock.calls.map(([url]) => url)).toEqual([
-      api + "me", detail(), claim(), claim(), api + "me", detail(), claim(observer),
+      api + "me", detail(), claim(), claim(), api + "me", detail(observer), claim(observer),
     ]);
   });
 
@@ -503,7 +503,7 @@ describe("private history of a listing absent from the public directory", () => 
       if (url === api + "me") return Response.json(current);
       if (url === api + "accounts/logout") return new Response(null, { status: 204 });
       if (url === api + "accounts/login") { current = observer; return Response.json({}); }
-      if (url === detail()) return missing();
+      if (url === detail(current)) return missing();
       if (url === claim()) { signal = options.signal; return held; }
       if (url === claim(observer)) return observerLookup;
       throw new Error("Unexpected private history request");
@@ -529,7 +529,7 @@ describe("private history of a listing absent from the public directory", () => 
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("Fiche introuvable"));
     expect(host).not.toHaveTextContent("Votre demande a été approuvée");
     noPrivateManagement();
-    expect(request.mock.calls.filter(([url]) => url.startsWith(`${detail()}/claim?`)).map(([url, options]) => [url, options.method]))
+    expect(request.mock.calls.filter(([url]) => url.startsWith(`${api}places/${place}/claim?`)).map(([url, options]) => [url, options.method]))
       .toEqual([[claim(), "GET"], [claim(observer), "GET"]]);
   });
 });

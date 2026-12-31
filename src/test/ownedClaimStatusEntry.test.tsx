@@ -49,7 +49,7 @@ async function open(listing = place) {
 
 function commonRead(url: string, listing = place) {
   if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
-  if (url === api + `places/${listing.id}`) return Response.json(listing);
+  if (url === api + `places/${listing.id}` || url === api + `places/${listing.id}?account=${client.id}`) return Response.json(listing);
   if (url === api + `places/${listing.id}/guest-settings`) return Response.json({ waitlist: false, reservations: false });
   if ([client, observer].some(account =>
     url === api + `places/${listing.id}/photos?offset=0&account=${account.id}`)) return Response.json({ photos: [], next: null });
@@ -64,7 +64,7 @@ describe("recovering a private claim link from the exact account listing", () =>
     ["superseded", "masquée"], ["superseded", "renommée"], ["rejected", "introuvable"], ["rejected", "renommée"],
   ] as const)(
     "relit la fiche après une décision en cours de suivi (%s, %s)", async (decision, change) => {
-      const detail = api + "places/" + place.id;
+      const detail = api + "places/" + place.id + "?account=" + client.id;
       const catalogue = api + "me/places?account=" + client.id;
       const renamed = { ...place, name: "Atelier du Canal" };
       const visible = change === "renommée" || change === "ancienne API";
@@ -119,7 +119,7 @@ describe("recovering a private claim link from the exact account listing", () =>
   it.each([409, 503])("attend une fiche vérifiée avant d’ouvrir la gestion après une approbation (%s)", async status => {
     let finish!: (response: Response) => void;
     let approved = false;
-    const detail = api + "places/" + place.id;
+    const detail = api + "places/" + place.id + "?account=" + client.id;
     const listing = vi.fn(() => Promise.resolve(Response.json({ ...place, name: "Atelier du Canal" })))
       .mockResolvedValueOnce(Response.json(place))
       .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
@@ -139,6 +139,7 @@ describe("recovering a private claim link from the exact account listing", () =>
     await act(async () => button("Actualiser le statut")!.click());
     await vi.waitFor(() => expect(listing).toHaveBeenCalledTimes(2));
     expect(management()).toBeNull();
+    expect(request.mock.calls.at(-1)?.[0]).toBe(detail);
     const error = status === 409 ? "Session modifiée" : "Fiche indisponible";
     await act(async () => finish(Response.json({ error }, { status })));
     if (status === 409) {
@@ -158,11 +159,11 @@ describe("recovering a private claim link from the exact account listing", () =>
   });
 
   it("revérifie la fiche au passage du catalogue au suivi après son retrait", async () => {
-    const detail = api + "places/" + place.id;
+    const detail = api + "places/" + place.id + "?account=" + client.id;
     let listed = true;
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);
-      if (url === detail) return Response.json({ ...place, operating_status: listed ? "open" : null });
+      if (url === api + "places/" + place.id || url === detail) return Response.json({ ...place, operating_status: listed ? "open" : null });
       if (url === claim(client)) return Response.json({ status: "approved", managementAvailable: listed });
       return commonRead(url);
     });
@@ -176,13 +177,13 @@ describe("recovering a private claim link from the exact account listing", () =>
     expect(host).not.toHaveTextContent(place.name);
     expect(host).not.toHaveTextContent("Ce compte ne gère plus cette fiche.");
     expect(host.querySelector('a[href*="mode=gestion"]')).toBeNull();
-    expect(request.mock.calls.map(([url]) => url).filter(url => url === detail || url === claim(client)))
-      .toEqual([detail, claim(client), detail, claim(client)]);
+    expect(request.mock.calls.map(([url]) => url).filter(url => url === api + "places/" + place.id || url === detail || url === claim(client)))
+      .toEqual([api + "places/" + place.id, claim(client), detail, claim(client)]);
     expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
   it("attend la relecture de la fiche en cache avant de consulter la demande sur une ancienne API", async () => {
-    const detail = api + "places/" + place.id;
+    const detail = api + "places/" + place.id + "?account=" + client.id;
     const catalogue = api + "me/places?account=" + client.id;
     const renamed = { ...place, name: "Atelier du Canal" };
     cache.setQueryData(["qmaps-linked-place", client.id, place.id], { ...place, operating_status: "open" });
@@ -210,7 +211,7 @@ describe("recovering a private claim link from the exact account listing", () =>
   });
 
   it("garde la saisie en cours lors d’une actualisation de la fiche déjà vérifiée", async () => {
-    const detail = api + "places/" + place.id;
+    const detail = api + "places/" + place.id + "?account=" + client.id;
     let finish!: (value: Response) => void;
     let refresh = false;
     const request = vi.fn(async (url: string, _options: RequestInit) => {
@@ -354,7 +355,7 @@ describe("recovering a private claim link from the exact account listing", () =>
 
   it("reprend la lecture de la fiche à revendiquer quand le navigateur se dit hors ligne", async () => {
     const wasOnline = onlineManager.isOnline();
-    const listingPath = api + "places/" + place.id;
+    const listingPath = api + "places/" + place.id + "?account=" + client.id;
     let placeReads = 0;
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);

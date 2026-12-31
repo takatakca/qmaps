@@ -50,10 +50,9 @@ function fixture(status: () => Response | Promise<Response>, posted?: (requestId
   let receiptPath = "";
   let acceptedPost = false;
   const request = vi.fn(async (url: string, options: RequestInit) => {
-    if (receipt && url === receiptPath && options.method === "GET") return receipt();
-    if (history && url === "/api/v1/browser/me/claims?account=" + viewer) return history();
-    if (url === base + listing.id) return Response.json({ ...listing, claimable: true });
-    if (url === base + otherListing.id) return Response.json({ ...otherListing, claimable: true });
+    if ([viewer, otherViewer].some(id => url === base + listing.id + "?account=" + id))
+      return Response.json({ ...listing, claimable: true });
+    if (url === base + otherListing.id + "?account=" + viewer) return Response.json({ ...otherListing, claimable: true });
     if (url === route && options.method === "POST") {
       const fields = JSON.parse(String(options.body));
       expect(fields).toEqual({ ...contact, requestId: expect.any(String) });
@@ -61,6 +60,8 @@ function fixture(status: () => Response | Promise<Response>, posted?: (requestId
       acceptedPost = true;
       return posted?.(fields.requestId) ?? Response.json({ status: "pending", requestId: fields.requestId });
     }
+    if (receipt && url === receiptPath && options.method === "GET") return receipt();
+    if (history && url === "/api/v1/browser/me/claims?account=" + viewer) return history();
     if (url === route && options.method === "GET") return acceptedPost ? status() : Response.json({ status: "none" });
     if ([claimRoute(otherViewer, listing.id), claimRoute(viewer, otherListing.id)].includes(url) && options.method === "GET") {
       return Response.json({ status: "none" });
