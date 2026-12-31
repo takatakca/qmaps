@@ -566,15 +566,19 @@ async function route(req, res) {
           WHERE has_column_privilege(required.role_name,a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
         )
         AND NOT EXISTS (
-          -- The scoped owner catalogue and direct editor reads use column grants.
+          -- Both roles open listings and search the directory (including
+          -- nearby). These reads also cover the owner's direct editor columns.
           SELECT 1 FROM (VALUES ('id'), ('name'), ('city'), ('owner_user_id'), ('description'),
             ('is_active'), ('status'), ('phone'), ('website'), ('address'), ('region'),
             ('postal_code'), ('latitude'), ('longitude'), ('hours_json'), ('hours'), ('special_hours'),
             ('founding_year'), ('business_history'), ('attributes'), ('amenities'), ('payment_methods'),
-            ('languages'), ('accessibility')) AS needed(column_name)
+            ('languages'), ('accessibility'), ('is_claimed'), ('price_level'), ('avg_rating'),
+            ('reviews_count'), ('is_open'), ('image_url'), ('photos'), ('created_at'), ('location')
+          ) AS needed(column_name)
+          CROSS JOIN (VALUES ('anon'::name), ('authenticated'::name)) AS scoped(role_name)
           LEFT JOIN pg_catalog.pg_attribute AS attribute ON attribute.attrelid=businesses
             AND attribute.attname=needed.column_name AND attribute.attnum>0 AND NOT attribute.attisdropped
-          WHERE has_column_privilege('authenticated',businesses,attribute.attnum,'SELECT') IS DISTINCT FROM true
+          WHERE has_column_privilege(scoped.role_name,businesses,attribute.attnum,'SELECT') IS DISTINCT FROM true
         )
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES

@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les lectures des fiches avant livraison et après restauration | 66 retraits de droits détectés et 12 archives altérées refusées en recette, contrôler la CI et conserver le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les droits nécessaires aux reçus et à la gestion lors de la restauration | neuf archives altérées refusées, versions à 6 et 22 migrations restaurées, confirmer la CI et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les reçus de création après restauration pour éviter les doublons | sept archives altérées refusées en recette, confirmer la CI sous gel VPS2

@@ -587,28 +587,31 @@ check_schema_grant 'the verified restaurant visibility EXECUTE grant' \
   'revoke execute on function public.qmaps_show_verified_restaurant_category(uuid,text,text) from authenticated' \
   'grant execute on function public.qmaps_show_verified_restaurant_category(uuid,text,text) to authenticated'
 
-# The scoped catalogue and editor read businesses as authenticated. Verify
-# that grants on their exact columns suffice without a table-wide SELECT.
-owner_columns='id,name,city,owner_user_id,description,is_active,status,phone,website,address,region,postal_code,latitude,longitude,hours_json,hours,special_hours,founding_year,business_history,attributes,amenities,payment_methods,languages,accessibility'
+# The public listing, directory and owner editor work with column grants.
+# Neither a table-wide grant nor access to unrelated columns is required.
+owner_columns='id,name,city,owner_user_id,description,is_active,status,phone,website,address,region,postal_code,latitude,longitude,hours_json,hours,special_hours,founding_year,business_history,attributes,amenities,payment_methods,languages,accessibility,is_claimed,price_level,avg_rating,reviews_count,is_open,image_url,photos,created_at,location'
 owner_columns_check=0
 missing_column_failures=()
-execute_sql "revoke select on public.businesses from authenticated;
-  grant select ($owner_columns) on public.businesses to authenticated" >/dev/null
+execute_sql "revoke select on public.businesses from anon,authenticated;
+  grant select ($owner_columns) on public.businesses to anon,authenticated" >/dev/null
 {
   node "$candidate/server/test/schema-readiness-live.mjs" ready &&
     node "$candidate/server/test/release-upgrade-fixture.mjs" owner-columns "$qa/fixture.json"
 } || owner_columns_check=$?
-for column in description is_active status phone address hours_json special_hours business_history attributes languages; do
-  execute_sql "revoke select ($column) on public.businesses from authenticated" >/dev/null
-  if ! node "$candidate/server/test/schema-readiness-live.mjs" pending; then missing_column_failures+=("$column"); fi
-  execute_sql "grant select ($column) on public.businesses to authenticated" >/dev/null
+IFS=, read -r -a listing_columns <<< "$owner_columns"
+for role in anon authenticated; do
+  for column in "${listing_columns[@]}"; do
+    execute_sql "revoke select ($column) on public.businesses from $role" >/dev/null
+    if ! node "$candidate/server/test/schema-readiness-live.mjs" pending; then missing_column_failures+=("$role.$column"); fi
+    execute_sql "grant select ($column) on public.businesses to $role" >/dev/null
+  done
 done
-execute_sql "revoke select ($owner_columns) on public.businesses from authenticated;
-  grant select on public.businesses to authenticated" >/dev/null
-[[ $owner_columns_check == 0 ]] || fail 'The candidate did not confirm owner catalogue and editor reads with complete column grants'
-[[ ${#missing_column_failures[@]} == 0 ]] || fail "The candidate advertised readiness without required owner SELECT columns: ${missing_column_failures[*]}"
+execute_sql "revoke select ($owner_columns) on public.businesses from anon,authenticated;
+  grant select on public.businesses to anon,authenticated" >/dev/null
+[[ $owner_columns_check == 0 ]] || fail 'The candidate did not confirm listing, directory and editor reads with complete column grants'
+[[ ${#missing_column_failures[@]} == 0 ]] || fail "The candidate advertised readiness without required listing SELECT columns: ${missing_column_failures[*]}"
 node "$candidate/server/test/schema-readiness-live.mjs" ready
-printf '%s\n' 'Both health aliases require the exact owner catalogue and editor columns verified by authenticated reads.'
+printf '%s\n' 'Both health aliases require the exact listing and editor columns verified by guest and authenticated reads.'
 
 compose_manifest="$baseline/compose.qmaps.yaml"
 export QMAPS_UPGRADE_API_CONTEXT="$baseline" QMAPS_UPGRADE_API_IMAGE="$old_image"

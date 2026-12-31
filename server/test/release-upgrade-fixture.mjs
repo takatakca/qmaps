@@ -193,6 +193,14 @@ async function run(request, file, origin) {
       const [first, second] = fixture.listings;
       const account = new URLSearchParams({ account: client.id });
       const name = editedListingName(fixture.seed);
+      for (const [role, session] of [["Guest", {}], ["Owner", client]]) {
+        const { data: place } = await request(`/places/${first}`, 200, `${role} listing with exact column grants`, session);
+        requireCheck(place?.id === first && place.name === name && place.claimable === false,
+          `${role} did not see the attributed listing`);
+        const { data: entry } = await request(`/directory/${first}`, 200, `${role} directory with exact column grants`, session);
+        requireCheck(entry?.id === first && entry.name === name, `${role} did not see the same directory entry`);
+        await request("/directory/nearby?lat=45&lng=-73", 200, `${role} nearby search with exact column grants`, session);
+      }
       const { data: rows } = await request(`/me/places?${account}`, 200, "Owner catalogue with exact column grants", client);
       requireCheck(Array.isArray(rows) && rows.length === 2 &&
         rows.some(row => row?.id === first && row.name === name && row.city === city && row.owner_operating_status_available === true) &&

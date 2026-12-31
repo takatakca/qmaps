@@ -82,6 +82,17 @@ WITH workflow_state AS (
     ) AS state
     FROM pg_namespace n WHERE n.nspname IN ('auth', 'public', 'qmaps_private')
   UNION ALL
+  -- Direct listing reads depend on effective column access. Equivalent
+  -- table and column grants must compare equal, even across older schemas.
+  SELECT 'listing_read', a.attname::text, jsonb_build_array(
+      a.attname,
+      has_column_privilege('anon', a.attrelid, a.attnum, 'SELECT'),
+      has_column_privilege('authenticated', a.attrelid, a.attnum, 'SELECT'),
+      has_column_privilege('qmaps_gateway', a.attrelid, a.attnum, 'SELECT')
+    )
+    FROM pg_attribute a
+    WHERE a.attrelid = 'public.businesses'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+  UNION ALL
   -- EXECUTE can survive a change to SECURITY INVOKER even when reading
   -- the receipt now fails. Compare the effective execution context too.
   SELECT 'routine_access', p.oid::regprocedure::text, jsonb_build_array(

@@ -325,7 +325,27 @@ try {
 
   // A dump can have every receipt and still prevent its intended reader
   // from opening it. Isolate each change in a fresh copy of the same dump.
+  // Compare effective reads, not ACL spelling. The same table grant
+  // expressed column by column is valid until a single read is lost.
+  const listingColumns = `
+    REVOKE SELECT ON public.businesses FROM authenticated;
+    DO $$
+    DECLARE columns_to_read text;
+    BEGIN
+      SELECT string_agg(quote_ident(attname), ',') INTO columns_to_read
+        FROM pg_attribute WHERE attrelid = 'public.businesses'::regclass AND attnum > 0 AND NOT attisdropped;
+      EXECUTE format('GRANT SELECT (%s) ON public.businesses TO authenticated', columns_to_read);
+    END $$;`;
+  restore(archive, "qmaps_ci_access_equivalent_" + suffix, database => {
+    execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", listingColumns]);
+    execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
+  });
+  assert.match(execute("sh", [checker, stale]), /^claim_workflow_restored true$/m);
+
   const accessChanges = {
+    owner: listingColumns + "REVOKE SELECT (owner_user_id) ON public.businesses FROM authenticated",
+    listing: "REVOKE SELECT (owner_user_id) ON public.businesses FROM qmaps_gateway",
+    exposure: "GRANT SELECT (price_level) ON public.businesses TO qmaps_gateway",
     submission: "REVOKE EXECUTE ON FUNCTION public.qmaps_read_place_claim_submission(uuid,uuid) FROM authenticated",
     withdrawal: "REVOKE EXECUTE ON FUNCTION public.qmaps_read_place_claim_withdrawal(uuid,uuid) FROM authenticated",
     decision: "REVOKE EXECUTE ON FUNCTION public.qmaps_decide_place_claim(uuid,text,boolean) FROM authenticated",
