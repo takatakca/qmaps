@@ -35,10 +35,11 @@ function verifyHistory(payload: unknown, userId: string): HistoryRow[] {
 const titles = { approved: "Demande approuvée", rejected: "Demande refusée" } as const;
 const date = new Intl.DateTimeFormat("fr-CA", { timeZone: "America/Toronto", dateStyle: "medium", timeStyle: "short" });
 
-export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused, verifyReceipt }: {
+export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused, verifyReceipt, onVerified }: {
   userId: string;
   disabled: boolean;
   onRefused: (failure: QmapsRequestError) => void;
+  onVerified: (id: string) => void;
   verifyReceipt: (value: unknown, id: string, status: DecisionStatus) => Outcome | null;
 }) {
   const scope = "?" + new URLSearchParams({ account: userId });
@@ -102,6 +103,7 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     void read("receipt", `console/claims/${encodeURIComponent(row.id)}`, value => {
       const outcome = verifyReceipt(value, row.id, row.status);
       if (!outcome) throw new Error(receiptFailure);
+      onVerified(row.id);
       setReceipt({ row, outcome });
     });
   }

@@ -786,6 +786,12 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     setError("");
   }
 
+  // A terminal receipt closes the request, but cannot by itself confirm a local attempt.
+  function rememberDecision(id: string) {
+    const key = id.toLowerCase();
+    setDecided(previous => previous.has(key) ? previous : new Set(previous).add(key));
+  }
+
   function replaceAttempt(id: string, attempt: DecisionAttempt | null) {
     setUnresolved(previous => {
       const others = previous.filter(item => item.id !== id);
@@ -805,7 +811,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
       if (!verifiedDecisionReceipt(receipt, attempt.id) || receipt.status === "pending") retry = true;
       else {
         // Another administrator's decision also closes this request.
-        setDecided(previous => new Set(previous).add(attempt.id.toLowerCase()));
+        rememberDecision(attempt.id);
         if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
             (attempt.decision === "reject" || receipt.attributionConfirmed) &&
             (attempt.rejectionCode === undefined || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode)) {
@@ -918,7 +924,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
     <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
     {decisionHistoryAvailable && <OwnedClaimDecisionHistory userId={userId} disabled={locked}
-      onRefused={access.refuse} verifyReceipt={historyReceipt} />}
+      onRefused={access.refuse} verifyReceipt={historyReceipt} onVerified={rememberDecision} />}
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {unresolved.filter(attempt => attempt.id !== sendingReview).map(attempt => <div key={attempt.id} className="space-y-2">

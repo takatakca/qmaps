@@ -48,7 +48,8 @@ async function render() {
     </MemoryRouter>
   </QueryClientProvider>));
 }
-async function open(handler: (url: string) => Response | Promise<Response> | undefined, flag = true) {
+async function open(handler: (url: string) => Response | Promise<Response> | undefined, flag = true,
+  readyText = "Aucune demande en attente.") {
   const dispatch = vi.fn(async (url: string, req?: RequestInit) => {
     expect(req?.method ?? "GET").toBe("GET");
     const override = handler(url);
@@ -63,7 +64,7 @@ async function open(handler: (url: string) => Response | Promise<Response> | und
   });
   vi.stubGlobal("fetch", dispatch);
   await render();
-  await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+  await vi.waitFor(() => expect(host).toHaveTextContent(readyText));
   return () => dispatch.mock.calls.map(([u]) => u).filter(u => u === history || u.startsWith(api + "console/claims/"));
 }
 async function click(text: string, position = 0) {
@@ -90,6 +91,37 @@ describe("recent claim decisions from the administrator's account", () => {
     await click("Relire le reçu", 1);
     expect(result()).toHaveTextContent("Coordonnées non confirmées");
     expect(reads()).toEqual([history, rx(approval.id), rx(rejection.id)]);
+  });
+  it.each(["approved", "rejected"])("retires only the stale request after verifying its %s receipt", async status => {
+    const pending = { id: approval.id, placeId: approval.placeId, placeName: approval.placeName,
+      contactName: "Premier demandeur", email: "revue@example.test", message: "Demande en recette", createdAt: "2026-12-10T11:00:00Z" };
+    const next = { ...pending, id: rejection.id, contactName: "Autre demandeur" };
+    const exact = { ...receipt, status };
+    const readReceipt = vi.fn(() => Response.json(exact))
+      .mockImplementationOnce(() => Response.json({ ...exact, decidedByViewer: false }));
+    const reads = await open(url => url === queue ? Response.json([pending, next])
+      : url === history ? Response.json({ account: admin.id, items: [{ ...approval, status }] })
+      : url === rx(approval.id) ? readReceipt() : undefined, true, "Examiner la demande");
+
+    await click("Examiner la demande");
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-labelledby="qmaps-claims-title"] input[type="checkbox"]')!.click());
+    await click("Décisions récentes");
+    expect(byName("Confirmer l’attribution")).toBeEnabled();
+    await click("Relire le reçu");
+    expect(panel()).toHaveTextContent("Impossible de vérifier le reçu de cette décision.");
+    expect(byName("Confirmer l’attribution")).toBeEnabled();
+    expect(host).toHaveTextContent(pending.contactName);
+
+    await click("Relire le reçu");
+    expect(result()).toHaveTextContent(status === "approved" ? "Demande approuvée" : "Demande refusée");
+    expect(byName("Confirmer l’attribution")).toBeUndefined();
+    expect(host).not.toHaveTextContent(pending.contactName);
+    expect(byName("Actualiser les demandes")).toBeEnabled();
+    await click("Fermer les décisions récentes");
+    await click("Examiner la demande");
+    expect(host).toHaveTextContent(next.contactName);
+    expect(byName("Confirmer l’attribution")).toBeDisabled();
+    expect(reads()).toEqual([history, rx(approval.id), rx(approval.id)]);
   });
   it("recovers the decision list after a stalled history read", async () => {
     let finishLate: ((response: Response) => void) | undefined;
