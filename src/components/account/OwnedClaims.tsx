@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -66,10 +66,16 @@ type DecisionReceipt = {
   rejectionCode?: unknown;
 };
 
-const ClaimDecisionContext = createContext<[DecisionAttempt[], Dispatch<SetStateAction<DecisionAttempt[]>>] | null>(null);
+function useClaimDecisions() {
+  const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
+  const [decided, setDecided] = useState<ReadonlySet<string>>(() => new Set());
+  return { unresolved, setUnresolved, decided, setDecided };
+}
+
+const ClaimDecisionContext = createContext<ReturnType<typeof useClaimDecisions> | null>(null);
 
 export function OwnedClaimDecisionScope({ children }: { children: ReactNode }) {
-  const decisions = useState<DecisionAttempt[]>([]);
+  const decisions = useClaimDecisions();
   return <ClaimDecisionContext.Provider value={decisions}>{children}</ClaimDecisionContext.Provider>;
 }
 
@@ -644,8 +650,8 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; rejectionReasonAvailable?: boolean;
   decisionHistoryAvailable?: boolean;
 }) {
-  const localDecisions = useState<DecisionAttempt[]>([]);
-  const [unresolved, setUnresolved] = useContext(ClaimDecisionContext) ?? localDecisions;
+  const localDecisions = useClaimDecisions();
+  const { unresolved, setUnresolved, decided, setDecided } = useContext(ClaimDecisionContext) ?? localDecisions;
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [decision, setDecision] = useState<Decision>("approve");
   const [selectedReason, setSelectedReason] = useState<RejectionCode | undefined>();
@@ -677,6 +683,11 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     },
   });
   const query = access.query;
+  // A stale queue cannot reopen a closed claim. A new request for the
+  // same listing has its own ID and remains available for review.
+  const rows = query.data ?? [];
+  const pending = rows.filter(row => !decided.has(row.id.toLowerCase()));
+  const staleQueue = pending.length !== rows.length;
   const locked = busy || !!access.refusal || query.fetchStatus !== "idle";
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
@@ -691,13 +702,19 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   }, [reviewedClaim, userId, needsReason]);
 
   function examine(id: string) {
-    if (locked || query.isError || isUnresolved(id)) return;
+    if (locked || query.isError || isUnresolved(id) || decided.has(id.toLowerCase())) return;
     setReviewing(id);
     setDecision("approve");
     setSelectedReason(undefined);
     setConfirmed(false);
     setStatus("");
     setError("");
+  }
+
+  // A terminal receipt closes the request, but cannot by itself confirm a local attempt.
+  function rememberDecision(id: string) {
+    const key = id.toLowerCase();
+    setDecided(previous => previous.has(key) ? previous : new Set(previous).add(key));
   }
 
   function replaceAttempt(id: string, attempt: DecisionAttempt | null) {
@@ -714,13 +731,22 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     try {
       const path = `console/claims/${encodeURIComponent(attempt.id)}`;
       const receipt = await ownedApiWithDeadline<unknown>(forAccount(path, userId), signal);
+      if (signal.aborted) return false;
       // A valid pending receipt may have been read before the first write finished.
       if (!verifiedDecisionReceipt(receipt, attempt.id) || receipt.status === "pending") retry = true;
-      else if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
-          (attempt.decision === "reject" || receipt.attributionConfirmed) &&
-          (attempt.rejectionCode === undefined || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode)) {
-        note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." :
-          attempt.rejectionCode ? "Demande refusée. Motif visible par le demandeur." : "Demande refusée.";
+      else {
+        // Another administrator's decision also closes this request.
+        rememberDecision(attempt.id);
+        if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
+            (attempt.decision === "reject" || receipt.attributionConfirmed)) {
+          // A rollback can hide the stored reason. Keep the exact read available
+          // without reopening the request or retrying the decision.
+          if (attempt.rejectionCode && receipt.rejectionCode === undefined) retry = true;
+          else if (!attempt.rejectionCode || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode) {
+            note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." :
+              attempt.rejectionCode ? "Demande refusée. Motif enregistré." : "Demande refusée.";
+          }
+        }
       }
     } catch (failure) {
       // An older API reports only the status. It cannot confirm who made the decision or current ownership.
@@ -766,7 +792,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   }
 
   function decide(claim: Claim) {
-    const current = query.data?.find(row => row.id === claim.id);
+    const current = pending.find(row => row.id === claim.id);
     if (deciding.current || locked || !confirmed || reviewing !== claim.id || query.isError ||
         isUnresolved(claim.id) || !current || (decision === "approve" && !allowsApproval(current)) ||
         (needsReason && !selectedReason)) return;
@@ -841,11 +867,15 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
       <p>Le résultat reste à vérifier pour {attempt.placeName}.</p>
       <Button variant="outline" disabled={locked} onClick={() => void retryDecision(attempt)}>Relire la décision</Button>
     </div>)}
+    {staleQueue && query.isSuccess && !query.isFetching && <div className="space-y-2">
+      <p role="alert">La file contient encore une demande déjà traitée.</p>
+      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Actualiser les demandes</Button>
+    </div>}
     {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
       <p role="alert">{query.error.message}</p>
       <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>
-    </div> : query.data.length === 0 ? <p>Aucune demande en attente.</p> : <ul className="space-y-2">
-      {query.data.map(claim => {
+    </div> : !pending.length ? !staleQueue && <p>Aucune demande en attente.</p> : <ul className="space-y-2">
+      {pending.map(claim => {
         const approvalAvailable = allowsApproval(claim);
         const decisionUnavailable = (decision === "approve" && !approvalAvailable) || (needsReason && !selectedReason);
         return <li key={claim.id} className="space-y-2 rounded border p-3">

@@ -412,6 +412,10 @@ try {
     create: preferenceColumns + "REVOKE INSERT (business_id) ON public.qmaps_directory_preferences FROM authenticated",
     view: preferenceColumns + "REVOKE UPDATE (viewed_at) ON public.qmaps_directory_preferences FROM authenticated",
     dismiss: preferenceColumns + "REVOKE UPDATE (dismissed) ON public.qmaps_directory_preferences FROM authenticated",
+    rowSecurity: "ALTER TABLE public.qmaps_directory_preferences DISABLE ROW LEVEL SECURITY",
+    missingPolicy: "DROP POLICY qmaps_directory_preferences_own ON public.qmaps_directory_preferences",
+    dismissalPolicy: `ALTER POLICY qmaps_directory_preferences_own ON public.qmaps_directory_preferences
+      WITH CHECK (user_id = auth.uid() AND NOT dismissed)`,
     categories: "REVOKE SELECT ON public.categories FROM authenticated",
     links: "REVOKE SELECT ON public.business_categories FROM authenticated",
     effective: "REVOKE SELECT ON public.qmaps_effective_directory_categories FROM authenticated",

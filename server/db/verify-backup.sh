@@ -286,6 +286,17 @@ SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(p)
   )::text, 'UTF8')), 'hex')
   FROM preference_access p;
 
+-- The backup role bypasses row security. Identical grants and rows can
+-- hide a missing viewer policy or a WITH CHECK that rejects dismissals.
+-- pg_policies resolves role names and deparses expressions across restores.
+SET search_path TO pg_catalog;
+SELECT encode(sha256(convert_to(jsonb_build_array(
+    c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner),
+    (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.policyname COLLATE "C")
+     FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname)
+  )::text, 'UTF8')), 'hex')
+  FROM pg_class c WHERE c.oid = 'public.qmaps_directory_preferences'::regclass;
+
 WITH ranked AS (
   -- The backup role has no viewer session and bypasses row security. Apply
   -- the viewer's blocks and verified-category eligibility explicitly.

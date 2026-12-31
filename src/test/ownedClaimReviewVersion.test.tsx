@@ -100,6 +100,52 @@ describe("version examinée de la demande de gestion", () => {
     expect(writes).toEqual([row, changed].map(({ reviewVersion }) => ({ confirmed: { reviewVersion }, ...code })));
   });
 
+  it.each([
+    { post: 200, viewer: true, code: undefined, retry: true },
+    { post: 503, viewer: true, code: undefined, retry: true },
+    { post: 503, viewer: false, code: undefined, retry: false },
+    { post: 503, viewer: true, code: "contact_unverified", retry: false },
+  ])("vérifie le motif du refus sans nouvel envoi (POST $post, auteur $viewer, motif $code)", async ({ post, viewer, code, retry }) => {
+    const path = queue + "/" + row.id + "/reject-with-reason" + account;
+    const requests: string[] = [];
+    let restored = false;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      requests.push(options.method + " " + url);
+      if (url === queue + account) return Response.json(restored ? [] : [row]);
+      if (url === path) return post === 200
+        ? Response.json({ status: "rejected", rejectionCode: "business_mismatch" })
+        : Response.json({ error: "Réponse perdue" }, { status: post });
+      if (url === receipt) return Response.json({ id: row.id, status: "rejected", decidedByViewer: viewer,
+        attributionConfirmed: false, rejectionCode: restored ? "business_mismatch" : code });
+      throw new Error("Opération inattendue");
+    });
+    await mount(true);
+    await click("Examiner la demande");
+    await click("Refuser");
+    await chooseReason();
+    await act(async () => checkbox().click());
+    await click("Confirmer le refus");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le serveur n’a pas confirmé cette décision."));
+    expect(host).not.toHaveTextContent("Demande refusée.");
+    const list = "GET " + queue + account;
+    const read = "GET " + receipt;
+    expect(requests).toEqual([list, "POST " + path, read, list]);
+    expect(button("Examiner la demande")).toBeUndefined();
+    if (!retry) {
+      expect(button("Relire la décision")).toBeUndefined();
+      return;
+    }
+    await mount(false);
+    await vi.waitFor(() => expect(button("Relire la décision")).toBeEnabled());
+    expect(button("Examiner la demande")?.matches(":enabled")).toBeFalsy();
+    expect(button("Confirmer le refus")).toBeUndefined();
+    restored = true;
+    await click("Relire la décision");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Demande refusée. Motif enregistré."));
+    expect(button("Relire la décision")).toBeUndefined();
+    expect(requests).toEqual([list, "POST " + path, read, list, read, list]);
+  });
+
   it("réinitialise l’accord si seule la version change pendant la relecture", async () => {
     let reviewVersion = row.reviewVersion;
     vi.stubGlobal("fetch", async () => Response.json([{ ...row, reviewVersion }]));

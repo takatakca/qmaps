@@ -1803,11 +1803,11 @@ describe("deciding a claim in the QMAPS console", () => {
     await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     await vi.waitFor(() => expect(button(rejectLabel)).toBeEnabled());
     await act(async () => button(rejectLabel)!.click());
-    await vi.waitFor(() => expect(host).toHaveTextContent(matches ? "Demande refusée. Motif visible par le demandeur." :
+    await vi.waitFor(() => expect(host).toHaveTextContent(matches ? "Demande refusée. Motif enregistré." :
       rolledBack ? "Ce serveur ne confirme pas la disponibilité des motifs de refus." : unconfirmed));
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([codedRejectPath]);
     expect(request.mock.calls.filter(([url]) => url === detailPath)).toHaveLength(rolledBack ? 0 : 1);
-    if (!matches) expect(host).not.toHaveTextContent("Demande refusée. Motif visible par le demandeur.");
+    if (!matches) expect(host).not.toHaveTextContent("Demande refusée. Motif enregistré.");
   });
 
   it.each([
