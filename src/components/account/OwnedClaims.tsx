@@ -29,11 +29,14 @@ function rejectionCode(value: unknown): RejectionCode | undefined {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(rejectionReasons, value)
     ? value as RejectionCode : undefined;
 }
-function rejectedMessage(reason: unknown, code: unknown) {
+function rejectedMessage(reason: unknown, code: unknown, canReapply = false) {
   if (reason === "withdrawn") return withdrawnClaimMessage;
   if (reason === "superseded") return "La fiche a été attribuée à une autre personne.";
   const recognized = rejectionCode(code);
-  return "Votre demande n’a pas été approuvée." + (recognized ? ` ${rejectionReasons[recognized][1]}` : "");
+  const status = "Votre demande n’a pas été approuvée.";
+  if (!recognized) return status;
+  const [label, advice] = rejectionReasons[recognized];
+  return `${status} ${canReapply ? advice : label + "."}`;
 }
 type ClaimContact = { contactName: string; email: string; message: string };
 type SubmissionAttempt = { requestId: string; contact: ClaimContact };
@@ -663,7 +666,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       : <>
         {status === "rejected" && <p role="status">{(management === "available" || management === "unknown" || unlisted) && query.data?.reason === "superseded"
           ? "Votre demande a été close lors d’une attribution précédente."
-          : rejectedMessage(query.data?.reason, query.data?.rejectionCode)}</p>}
+          : rejectedMessage(query.data?.reason, query.data?.rejectionCode, canSubmit)}</p>}
         {management === "unknown" ? retryManagement : !unlisted && management !== "available" && (eligibility === "unknown" ? <div className="space-y-2">
           <p role="alert">Impossible de vérifier si cette fiche accepte une nouvelle demande.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>

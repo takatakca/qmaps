@@ -59,6 +59,39 @@ function button(text: string) {
 }
 
 describe("claiming a QMAPS listing", () => {
+  it.each(["admissible", "attribuée", "transférée", "indéterminée", "introuvable"])(
+    "conserve le motif du refus et ne conseille un nouvel envoi que si la fiche le permet (%s)", async state => {
+      const manages = state === "transférée";
+      const eligible = state === "admissible";
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        expect(options.method).toBe("GET");
+        if (url === api + "me") return Response.json(viewer);
+        if (url === placePath) {
+          if (state === "introuvable") return Response.json({ error: "Fiche introuvable" }, { status: 404 });
+          return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal",
+            claimable: state === "indéterminée" ? undefined : eligible });
+        }
+        if (url === claimPath) return Response.json({
+          status: "rejected", rejectionCode: "contact_unverified", managementAvailable: manages,
+        });
+        throw new Error("Unexpected claim request");
+      });
+      vi.stubGlobal("fetch", request);
+      await open();
+      await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande n’a pas été approuvée."));
+      const advice = "Vérifiez vos coordonnées de contact avant de soumettre une nouvelle demande.";
+      if (eligible) {
+        expect(host).toHaveTextContent(advice);
+        expect(button("Soumettre une nouvelle demande")).toBeEnabled();
+      } else {
+        expect(host).not.toHaveTextContent(advice);
+        expect(host).toHaveTextContent("Coordonnées non confirmées");
+        expect(host.querySelector("form")).toBeNull();
+      }
+      expect(!!host.querySelector('a[href*="mode=gestion"]')).toBe(manages);
+    },
+  );
+
   it.each([
     { receipt: { status: "rejected", rejectionCode: "relationship_evidence_missing" }, shown: true },
     { receipt: { status: "rejected", reason: "superseded", rejectionCode: "relationship_evidence_missing" }, shown: false },

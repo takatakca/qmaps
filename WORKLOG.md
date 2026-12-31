@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | distinguer le motif du refus et les démarches possibles après attribution de la fiche | 4 échecs reproduits puis 332 tests ciblés réussis, confirmer la recette et la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | confirmer la version du transfert et relire le reçu de revendication après changement de gestion, aligner npm sur la CI | 400, 32 échecs et pagination reproduits puis 304 tests ciblés réussis, confirmer les droits et la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | transmettre la version examinée à l’API nº 530 et renouveler le consentement en cas de changement | refus 400 et 16 échecs reproduits puis 231 tests ciblés réussis, confirmer CI et attribution sous gel VPS2
