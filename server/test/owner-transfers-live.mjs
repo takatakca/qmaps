@@ -88,8 +88,11 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   ]) await post(transfer, "approve", data, admin, { status: 400 });
 
   // Transferring must not relax the established no-overwrite claim action.
+  const claimRows = await send(bound("console/claims", admin), { member: admin });
+  const claimVersion = claimRows.find(row => row.id === claim)?.reviewVersion;
+  assert.match(claimVersion, /^[0-9a-f]{64}$/);
   await send(bound(`console/claims/${claim}/approve`, admin),
-    { member: admin, method: "POST", data: { confirmed: true }, status: 409 });
+    { member: admin, method: "POST", data: { confirmed: { reviewVersion: claimVersion } }, status: 409 });
   assert.equal(await profile(owner).then(row => row.id), place.id);
   await profile(successor);
   const stored = () => JSON.parse(sql(`SELECT jsonb_build_object('listing',to_jsonb(b)-'updated_at','transfer',to_jsonb(t))

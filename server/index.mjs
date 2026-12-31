@@ -607,6 +607,8 @@ async function route(req, res) {
             ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
             ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
+            ('public.qmaps_reviewable_place_claims(uuid)'),
+            ('public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)'),
             ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
             ('public.qmaps_edit_owned_place_profile(uuid,text,text)'),
@@ -1090,8 +1092,6 @@ async function route(req, res) {
       const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
       if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
       const data = await body(req);
-      if (data.confirmed !== true)
-        throw new ApiError(400, "Confirmation de la vérification requise");
       const decision = consoleClaim[2].toLowerCase();
       // Older APIs must refuse the explicit operation rather than turning a
       // coded rejection into an irreversible legacy rejection without a code.
@@ -1101,12 +1101,12 @@ async function route(req, res) {
         if (!Object.hasOwn(data, "rejectionCode")) throw new ApiError(400, "Motif de refus requis");
         const { rows: [capability] } = await db.query(`SELECT (${claimRejectionReady}) AS available`);
         if (!capability.available) throw new ApiError(404, "Motif de refus indisponible");
-        return decideClaim(db, consoleClaim[1], "reject", data.rejectionCode);
+        return decideClaim(db, consoleClaim[1], "reject", data.confirmed, data.rejectionCode);
       }
       // Only reject-with-reason accepts a code. Never approve a contradictory decision.
       if (Object.hasOwn(data, "rejectionCode"))
         throw new ApiError(400, "Motif de refus inattendu");
-      return decideClaim(db, consoleClaim[1], decision);
+      return decideClaim(db, consoleClaim[1], decision, data.confirmed);
     }));
   }
   if (method === "GET" && path === "/v1/directory") {

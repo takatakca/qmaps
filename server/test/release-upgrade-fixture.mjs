@@ -390,7 +390,7 @@ async function run(request, file, origin) {
         entries[0]?.approvalAvailable === true, "Admin queue did not show the exact eligible claim");
       const [entry] = entries;
       const decision = (await request(`/console/claims/${entry.id}/approve?account=${reviewer.id}`, 200, "Approve upgraded claim", {
-        ...reviewer, method: "POST", body: { confirmed: true },
+        ...reviewer, method: "POST", body: { confirmed: { reviewVersion: entry.reviewVersion } },
       })).data;
       requireCheck(decision?.status === "approved", "Admin approval did not confirm the claim");
       const receipt = (await request(`/console/claims/${entry.id}?account=${reviewer.id}`, 200, "Exact upgraded claim decision", reviewer)).data;

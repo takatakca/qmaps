@@ -50,14 +50,18 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     send(exact(id, requestId, member), { member, privateCache: true, ...options });
   const readDecision = (id, member = admin, options = {}) =>
     send(scoped(adminReceipt(id), member), { member, privateCache: true, ...options });
+  const versions = new Map();
   const decide = (id, direction, data, member = admin, options = {}) =>
     send(scoped(adminReceipt(id) + "/" + direction, member),
-      { member, method: "POST", data, privateCache: true, ...options });
-  const codeBody = { confirmed: true, rejectionCode: code };
+      { member, method: "POST", data: { ...data, confirmed: baseline ? true : { reviewVersion: versions.get(id) } },
+        privateCache: true, ...options });
+  const codeBody = { rejectionCode: code };
   const findClaim = async (id, email = contact.email) => {
     const rows = await send(scoped(queuePath, admin), { member: admin });
     const row = rows.find(row => row.placeId === id && row.email === email);
     assert.ok(row, "Expected exact pending fixture");
+    if (!baseline) assert.match(row.reviewVersion, /^[0-9a-f]{64}$/);
+    versions.set(row.id, row.reviewVersion);
     return row.id;
   };
   sql(`INSERT INTO public.businesses(id,name,city,address)
@@ -112,7 +116,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   assert.deepEqual(await decide(exactId, "reject-with-reason", codeBody), rejected, "The same actor and exact stored code can be acknowledged");
   await decide(exactId, "reject-with-reason", { ...codeBody, rejectionCode: otherCode }, admin, { status: 409 });
   await decide(exactId, "reject-with-reason", codeBody, otherAdmin, { status: 409 });
-  await decide(exactId, "approve", { confirmed: true }, admin, { status: 409 });
+  await decide(exactId, "approve", {}, admin, { status: 409 });
   assert.deepEqual(dossier(), saved, "No replay alters the persisted reason, actor, time or private note");
 
   const followup = await submit(place, applicant);
@@ -122,15 +126,15 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   assert.deepEqual(await send(latest(place), { member: applicant, privateCache: true }), { status: "pending" });
   assert.deepEqual(await readExact(place, initial.requestId), { ...rejected, requestId: initial.requestId });
   await decide(followupId, "reject-with-reason", codeBody, applicant, { status: 403 });
-  await decide(followupId, "reject-with-reason", { confirmed: true }, admin, { status: 400 });
+  await decide(followupId, "reject-with-reason", {}, admin, { status: 400 });
   await decide(followupId, "reject-with-reason", { ...codeBody, rejectionCode: "private free text" }, admin, { status: 400 });
   await decide(followupId, "reject-with-reason", { ...codeBody, rejectionCode: null }, admin, { status: 400 });
   await decide(followupId, "reject-with-reason", codeBody, admin, { browserOrigin: "https://example.invalid", status: 403 });
   await send(adminReceipt(followupId) + "/reject-with-reason",
-    { member: admin, method: "POST", data: codeBody, status: 400, privateCache: true });
+    { member: admin, method: "POST", data: { ...codeBody, confirmed: { reviewVersion: versions.get(followupId) } }, status: 400, privateCache: true });
   const candidates = [{ member: admin, code: otherCode }, { member: otherAdmin, code: "business_mismatch" }];
   const decisions = await Promise.allSettled(candidates.map(({ member, code: rejectionCode }, i) =>
-    decide(followupId, "reject-with-reason", { confirmed: true, rejectionCode }, member, { browser: i === 0 })));
+    decide(followupId, "reject-with-reason", { rejectionCode }, member, { browser: i === 0 })));
   assert.equal(decisions.filter(result => result.status === "fulfilled").length, 1);
   const winner = decisions.findIndex(result => result.status === "fulfilled");
   assert.equal(decisions[1 - winner].reason.actual, 409);
@@ -147,7 +151,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
 
   const legacy = await submit(legacyPlace, unrelated);
   const legacyId = await findClaim(legacyPlace);
-  assert.deepEqual(await decide(legacyId, "reject", { confirmed: true }), { status: "rejected" });
+  assert.deepEqual(await decide(legacyId, "reject", {}), { status: "rejected" });
   await decide(legacyId, "reject-with-reason", codeBody, admin, { status: 409 });
   const legacyReceipt = { status: "rejected", requestId: legacy.requestId };
   assert.deepEqual(await readExact(legacyPlace, legacy.requestId, unrelated), legacyReceipt);
@@ -195,7 +199,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   }
   sql("REVOKE EXECUTE ON FUNCTION public.qmaps_admin_claim_rejection_code(uuid) FROM authenticated");
   try {
-    assert.deepEqual(await decide(pendingId, "reject", { confirmed: true }), { status: "rejected" });
+    assert.deepEqual(await decide(pendingId, "reject", {}), { status: "rejected" });
     assert.deepEqual(await readDecision(pendingId), {
       id: pendingId, status: "rejected", decidedByViewer: true, attributionConfirmed: false,
     });
@@ -212,13 +216,13 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   // A stale rejection field must not approve the listing or close its rival.
   for (const browser of [true, false]) {
     await decide(winningId, "approve", codeBody, admin, { browser, status: 400 });
-    await decide(winningId, "approve", { confirmed: true, rejectionCode: null }, admin, { browser, status: 400 });
+    await decide(winningId, "approve", { rejectionCode: null }, admin, { browser, status: 400 });
   }
   assert.deepEqual(await readState(rivalPlace), { status: "pending", claimId: rivalId });
   assert.deepEqual(await readState(rivalPlace, unrelated), { status: "pending", claimId: winningId });
   assert.equal(sql(`SELECT (owner_user_id IS NULL AND NOT is_claimed)::text
     FROM public.businesses WHERE id=:'rival';`).trim(), "true");
-  assert.deepEqual(await decide(winningId, "approve", { confirmed: true }), { status: "approved" });
+  assert.deepEqual(await decide(winningId, "approve", {}), { status: "approved" });
   await decide(rivalId, "reject-with-reason", codeBody, admin, { status: 409 });
   const superseded = { status: "rejected", reason: "superseded" };
   assert.deepEqual(await readState(rivalPlace), superseded);
@@ -290,10 +294,50 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   assert.deepEqual(await withdraw(pendingWithdrawal.claimId), { ...withdrawalReceipt, claimId: pendingWithdrawal.claimId });
   console.log("QMAPS claim withdrawal receipts stay readable without write access; incomplete withdrawal actions remain unavailable.");
 
+  // A claim keeps its ID while the directory, evidence or applicant changes.
+  // Review each successive snapshot, then try all three actions with that
+  // previous version. Never expose the applicant's user ID in the queue.
+  const reviewPlace = randomUUID();
+  sql("INSERT INTO public.businesses(id,name,city,address) VALUES (:'target','Atelier','Québec','Adresse de recette');",
+    { target: reviewPlace });
+  await submit(reviewPlace, applicant);
+  const reviewId = await findClaim(reviewPlace);
+  const changes = [
+    "UPDATE public.businesses SET name='Autre atelier' WHERE id=:'target'",
+    "UPDATE public.business_claim_requests SET contact_name='Direction' WHERE id=:'claim'",
+    "UPDATE public.business_claim_requests SET business_email='atelier@example.invalid' WHERE id=:'claim'",
+    "UPDATE public.business_claim_requests SET message='Coordonnées mises à jour.' WHERE id=:'claim'",
+    "UPDATE public.business_claim_requests SET created_at=created_at+interval '1 microsecond' WHERE id=:'claim'",
+    "UPDATE public.business_claim_requests SET user_id=:'other' WHERE id=:'claim'",
+    "UPDATE public.businesses SET is_active=false WHERE id=:'target'",
+  ];
+  for (const [i, change] of changes.entries()) {
+    const previous = versions.get(reviewId);
+    sql(change + ";", { target: reviewPlace, claim: reviewId, other: unrelated.user_id });
+    for (const action of ["approve", "reject", "reject-with-reason"]) {
+      const failure = await decide(reviewId, action, action === "reject-with-reason" ? codeBody : {}, admin,
+        { status: 409, browser: i % 2 === 0 });
+      assert.match(failure.error, /dossier a changé/);
+    }
+    assert.equal(sql(`SELECT (r.status='pending' AND r.reviewed_by IS NULL AND r.reviewed_at IS NULL
+      AND r.applicant_rejection_code IS NULL AND b.owner_user_id IS NULL AND NOT b.is_claimed)::text
+      FROM public.business_claim_requests r JOIN public.businesses b ON b.id=r.business_id
+      WHERE r.id=:'claim';`, { claim: reviewId }).trim(), "true");
+    const fresh = (await send(scoped(queuePath, admin), { member: admin })).find(row => row.id === reviewId);
+    assert.match(fresh.reviewVersion, /^[0-9a-f]{64}$/);
+    assert.notEqual(fresh.reviewVersion, previous);
+    assert.ok(!JSON.stringify(fresh).includes(unrelated.user_id));
+    versions.set(reviewId, fresh.reviewVersion);
+  }
+  assert.deepEqual(await decide(reviewId, "reject-with-reason", codeBody), rejected);
+  console.log("Claim review: 21 stale decisions refused, new confirmation accepted after re-reading.");
+
   sql(`DO $grants$
        DECLARE signature text;
        BEGIN
          FOREACH signature IN ARRAY ARRAY[
+           'public.qmaps_reviewable_place_claims(uuid)',
+           'public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)',
            'public.qmaps_reject_place_claim_with_code(uuid,text)',
            'public.qmaps_applicant_claim_rejection_code(uuid,uuid)',
            'public.qmaps_admin_claim_rejection_code(uuid)'

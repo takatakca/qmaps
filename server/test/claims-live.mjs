@@ -66,10 +66,18 @@ const state = async (suffix, member, options = {}) => {
 };
 const owns = async (member, suffix) =>
   (await data("/v1/me/places", { member })).some(({ id }) => id === fixture(suffix));
-const review = (id, decision, options = {}) =>
-  post(action(id, decision), admin, { confirmed: true }, options);
-const queue = (options = {}) => data(inAccount(queuePath, admin), { member: admin, ...options });
-const fieldSet = ["approvalAvailable", "contactName", "createdAt", "email", "id", "message", "placeId", "placeName"];
+const versions = new Map();
+const review = (id, decision, options = {}) => {
+  const reviewVersion = versions.get(id);
+  assert.match(reviewVersion, /^[a-f0-9]{64}$/);
+  return post(action(id, decision), admin, { confirmed: { reviewVersion } }, options);
+};
+const queue = async (options = {}) => {
+  const rows = await data(inAccount(queuePath, admin), { member: admin, ...options });
+  for (const row of rows) versions.set(row.id, row.reviewVersion);
+  return rows;
+};
+const fieldSet = ["approvalAvailable", "contactName", "createdAt", "email", "id", "message", "placeId", "placeName", "reviewVersion"];
 async function receipt(id, expected, { member = admin, browser = false, bindAccount = true } = {}) {
   const path = receiptPath(id);
   const value = await data(bindAccount ? inAccount(path, member) : path, { member, browser });
@@ -185,7 +193,8 @@ await post(action(firstRequest.id, "approve"), second, { confirmed: true }, { st
 await request(inAccount(action(firstRequest.id, "reject"), first), {
   member: admin, method: "POST", data: { confirmed: true }, status: 409,
 });
-for (const confirmation of [false, "true", undefined]) {
+for (const confirmation of [false, true, "true", undefined, {}, { reviewVersion: "a".repeat(63) },
+  { reviewVersion: firstRequest.reviewVersion, extra: true }]) {
   await post(action(firstRequest.id, "approve"), admin, { confirmed: confirmation }, { status: 400 });
   await post(action(firstRequest.id, "reject"), admin, { confirmed: confirmation }, { status: 400 });
 }

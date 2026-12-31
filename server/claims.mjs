@@ -47,6 +47,7 @@ function rejectionDetails(rejectionCode, withdrawn) {
 async function claimStatus(result, expected) {
   const { rows: [{ status, rejection_code: rejectionCode, withdrawn }] } = await result;
   if (status === "not_found") throw new ApiError(404, "Fiche ou demande introuvable");
+  if (status === "stale") throw new ApiError(409, "Le dossier a changé. Relisez la demande et confirmez à nouveau.");
   if (status === "conflict") throw new ApiError(409, "La demande n’est plus disponible");
   if (!expected.includes(status)) throw new Error("Unexpected QMAPS claim status");
   if (status === "superseded") return { status: "rejected", reason: "superseded" };
@@ -124,7 +125,7 @@ export async function claimWithdrawal(db, { account, placeId, claimId }, write =
 }
 
 export async function claimQueue(db) {
-  return (await db.query("SELECT * FROM public.qmaps_pending_place_claims_with_availability()")).rows;
+  return (await db.query("SELECT * FROM public.qmaps_reviewable_place_claims(NULL)")).rows;
 }
 
 export async function recentClaimDecisions(db) {
@@ -144,14 +145,15 @@ export async function readClaimDecision(db, claimId, includeRejectionCode = fals
     ? { ...decision, rejectionCode } : decision;
 }
 
-export function decideClaim(db, claimId, decision, rejectionCode) {
-  if (rejectionCode !== undefined) {
-    if (decision !== "reject" || !rejectionCodes.has(rejectionCode))
-      throw new ApiError(400, "Motif de refus invalide");
-    return claimStatus(db.query(
-      "SELECT * FROM public.qmaps_reject_place_claim_with_code($1,$2)", [claimId, rejectionCode],
-    ), ["rejected"]);
-  }
-  return claimStatus(db.query("SELECT public.qmaps_decide_place_claim($1,$2,true) AS status",
-    [claimId, decision]), ["approved", "rejected"]);
+export function decideClaim(db, claimId, decision, confirmed, rejectionCode) {
+  // A versioned object also fails closed on a previous API expecting literal true.
+  const version = confirmed?.reviewVersion;
+  if (typeof version !== "string" || !/^[0-9a-f]{64}$/.test(version) || Object.keys(confirmed).length !== 1)
+    throw new ApiError(400, "Actualisez la console et confirmez la version examinée de la demande.");
+  if (rejectionCode !== undefined && (decision !== "reject" || !rejectionCodes.has(rejectionCode)))
+    throw new ApiError(400, "Motif de refus invalide");
+  return claimStatus(db.query(
+    "SELECT * FROM public.qmaps_decide_reviewed_place_claim($1,$2,$3,$4)",
+    [claimId, decision, rejectionCode ?? null, version],
+  ), [decision === "approve" ? "approved" : "rejected"]);
 }

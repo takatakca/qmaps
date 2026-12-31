@@ -469,6 +469,8 @@ for signature in \
   'public.qmaps_place_claim_state(uuid)' \
   'public.qmaps_submit_place_claim(uuid,text,text,text)' \
   'public.qmaps_pending_place_claims_with_availability()' \
+  'public.qmaps_reviewable_place_claims(uuid)' \
+  'public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)' \
   'public.qmaps_read_place_claim_decision(uuid)' \
   'public.qmaps_decide_place_claim(uuid,text,boolean)'
 do

@@ -4,6 +4,16 @@ Cette procédure audite le registre réel `qmaps_private.schema_migrations`,
 vérifie une sauvegarde par restauration sur une base temporaire, puis applique
 les migrations manquantes de la révision candidate approuvée.
 
+## Première revendication et migration 072
+
+Publier la console compatible puis appliquer `072-place-claim-review-version.sql` avant de lancer la nouvelle API.
+La file administrative contient une version opaque par demande. La console transmet `confirmed.reviewVersion`
+pour une approbation ou un refus avec ou sans motif. Le serveur compare la version sous verrou avant de décider.
+Un changement renvoie 409 et impose une nouvelle lecture et une confirmation explicite.
+Une ancienne confirmation booléenne reçoit 400. Actualiser la console sans renvoyer la décision.
+Les fonctions antérieures restent disponibles pour le retour à l’ancienne API. Cette API refuse également
+une confirmation versionnée. La console retrouve le format historique après relecture de l’ancienne file.
+
 ## Décision de transfert et migration 071
 
 La console compatible peut être installée avant l’API. Elle accepte la file des anciennes API sans version.

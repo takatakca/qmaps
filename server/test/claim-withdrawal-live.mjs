@@ -47,6 +47,13 @@ if (mode !== "ready") {
   await withdraw(firstReceipt, { status: 404 });
   console.log(`Claim withdrawal ${mode}: exact route absent or disabled, legacy status remains usable.`);
 } else {
+  const review = async id => {
+    const rows = await data(scoped("console/claims", admin), { member: admin });
+    const reviewVersion = rows.find(row => row.id === id)?.reviewVersion;
+    assert.match(reviewVersion, /^[a-f0-9]{64}$/);
+    return { confirmed: { reviewVersion } };
+  };
+  const initialReview = await review(firstId);
   assert.deepEqual(await pending(1), { status: "pending", claimId: firstId });
   assert.deepEqual(await data(claim(1), { member: applicant, native: true }), { status: "pending" });
   assert.deepEqual(await own(firstReceipt), receipt(1, firstId, "pending"));
@@ -74,7 +81,7 @@ if (mode !== "ready") {
   assert.equal(queue.some(row => row.id === firstId), false);
   for (const decision of ["approve", "reject", "reject-with-reason"]) {
     await request(scoped(`console/claims/${firstId}/${decision}`, admin), { member: admin, method: "POST", status: 409,
-      payload: decision === "reject-with-reason" ? { ...body, rejectionCode: "contact_unverified" } : body });
+      payload: decision === "reject-with-reason" ? { ...initialReview, rejectionCode: "contact_unverified" } : initialReview });
   }
   assert.deepEqual(await data(scoped(`console/claims/${firstId}`, admin), { member: admin }),
     { id: firstId, status: "rejected", decidedByViewer: false, attributionConfirmed: false });
@@ -109,14 +116,15 @@ if (mode !== "ready") {
   assert.deepEqual(await own(claim(1), { method: "POST", payload: refusedSubmission }),
     { status: "pending", requestId: refusedSubmission.requestId });
   const refusedId = (await pending(1)).claimId;
+  const refusedReview = await review(refusedId);
   const decision = `console/claims/${refusedId}`;
   await request(scoped(decision, admin) + "&account=" + admin.id, { member: admin, native: true, status: 400 });
   await request(scoped(decision + "/reject", admin) + "&account=" + applicant.id, {
-    member: admin, method: "POST", payload: body, status: 400,
+    member: admin, method: "POST", payload: refusedReview, status: 400,
   });
   assert.deepEqual(await pending(1), { status: "pending", claimId: refusedId });
   assert.deepEqual(await data(scoped(`console/claims/${refusedId}/reject`, admin), {
-    member: admin, method: "POST", payload: body,
+    member: admin, method: "POST", payload: refusedReview,
   }), { status: "rejected" });
   assert.deepEqual(await own(claim(1), { method: "POST", payload: refusedSubmission }),
     { status: "rejected", requestId: refusedSubmission.requestId }, "An actual administrator refusal is not a withdrawal");
@@ -129,9 +137,10 @@ if (mode !== "ready") {
   await own(claim(2), { method: "POST", payload: { ...details, requestId: randomUUID() } });
   const racing = await pending(2);
   const raceReceipt = withdrawal(2, racing.claimId);
+  const racingReview = await review(racing.claimId);
   const [applicantDecision, adminDecision] = await Promise.all([
     withdraw(raceReceipt, { status: [200, 409] }),
-    request(scoped(`console/claims/${racing.claimId}/approve`, admin), { member: admin, method: "POST", payload: body, status: [200, 409] }),
+    request(scoped(`console/claims/${racing.claimId}/approve`, admin), { member: admin, method: "POST", payload: racingReview, status: [200, 409] }),
   ]);
   assert.deepEqual([applicantDecision.status, adminDecision.status].sort(), [200, 409]);
   const winner = applicantDecision.status === 200 ? "withdrawn" : "approved";
