@@ -59,6 +59,10 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
       console.log(`With ${schema} schema, operating-status is unavailable without changing the listing.`);
       return;
     }
+    sql(`INSERT INTO public.business_claim_requests (business_id,user_id,status,contact_name,business_email,message,reviewed_at)
+         VALUES (:'place',:'owner','approved','Contact de recette','gestion@example.invalid','Demande de recette',now());`);
+    const approved = browser => send(bound(`places/${place}/claim`, owner), { member: owner, browser });
+    assert.deepEqual(await approved(true), { status: "approved", managementAvailable: true });
     assert.deepEqual(await read(), envelope(open));
     assert.deepEqual(await read(owner, { browser: false }), envelope(open));
     assert.equal((await catalogue()).owner_operating_status_available, true);
@@ -133,6 +137,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     const withdrawn = await catalogue();
     assert.equal(withdrawn.owner_operating_status_available, false);
     assert.equal(withdrawn.claim_history_visible, false);
+    assert.deepEqual(await approved(false), { status: "approved", managementAvailable: false });
     assert.equal(withdrawn.waitlist_queue_available, true, "An import withdrawal preserves the queue");
     await read(owner, { status: 404 });
     await put(payload(closed, "open"), owner, { status: 404 });
@@ -143,6 +148,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
       const unlisted = await catalogue();
       assert.equal(unlisted.owner_operating_status_available, false);
       assert.equal(unlisted.claim_history_visible, false, status);
+      assert.deepEqual(await approved(true), { status: "approved", managementAvailable: false });
       assert.equal((await catalogue(place, false)).claim_history_visible, false, status);
       assert.equal((await detail()).operating_status, null);
       await read(owner, { status: 404 });
@@ -182,6 +188,6 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
       $grants$;`);
     console.log("QMAPS operating status: exact ownership, same-revision concurrency, retained publication, and guarded withdrawal.");
   } finally {
-    sql("DELETE FROM public.business_content WHERE id=:'action'; DELETE FROM public.businesses WHERE id IN (:'place',:'other');");
+    sql("DELETE FROM public.business_claim_requests WHERE business_id=:'place'; DELETE FROM public.business_content WHERE id=:'action'; DELETE FROM public.businesses WHERE id IN (:'place',:'other');");
   }
 }

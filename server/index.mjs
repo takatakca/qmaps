@@ -19,7 +19,7 @@ import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
-import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, submitClaim } from "./claims.mjs";
+import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, ownedClaimVisible, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
 import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
@@ -1524,8 +1524,7 @@ async function route(req, res) {
         await scoped(id, (db) =>
           db.query(
             `SELECT id,name,city,true AS waitlist_queue_available,
-                (is_active IS TRUE AND ${directoryListedStatus} AND public.qmaps_can_see_publisher(b.owner_user_id)
-                  AND NOT public.qmaps_is_demo_place(b.id,b.name)) IS TRUE AS claim_history_visible,
+                (${ownedClaimVisible}) IS TRUE AS claim_history_visible,
                 is_active IS TRUE AS waitlist_settings_available,
                 CASE WHEN is_active IS FALSE THEN false WHEN is_active AND (${ownerReviewsReady}) THEN true END
                   AS owner_review_paging_available,

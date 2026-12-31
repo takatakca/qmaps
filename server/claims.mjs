@@ -1,4 +1,10 @@
 import { ApiError } from "./accounts.mjs";
+import { directoryListedStatus } from "./directory.mjs";
+
+// Both queries already restrict b to the current owner. Publisher blocks
+// cannot target oneself (004), so no publisher lookup is needed here.
+export const ownedClaimVisible = `b.is_active IS TRUE AND ${directoryListedStatus}
+  AND NOT public.qmaps_is_demo_place(b.id,b.name)`;
 
 const emailPattern = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u;
 const rejectionCodes = new Set(["relationship_evidence_missing", "contact_unverified", "business_mismatch"]);
@@ -57,7 +63,8 @@ export async function readClaim(db, placeId, {
   const result = await db.query(
     `SELECT public.qmaps_place_claim_state($1) AS status,
       ${code} AS rejection_code,
-      EXISTS (SELECT 1 FROM public.businesses WHERE id=$1 AND owner_user_id=auth.uid()) AS management_available` +
+      EXISTS (SELECT 1 FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=auth.uid()
+        AND ${ownedClaimVisible}) AS management_available` +
     (includeWithdrawal ? `, context."claimId" AS claim_id,context.withdrawn
       FROM (VALUES (true)) snapshot(present)
       LEFT JOIN public.qmaps_applicant_claim_withdrawal_context($1,NULL) context ON true` : ""),
