@@ -239,6 +239,22 @@ assert.deepEqual(await state("0003", second), { status: "pending" });
 assert.deepEqual(queueAfterAssignment.find(({ id }) => id === unrelatedClaim.id), unrelatedClaim);
 const approvedPlace = await data(place("0001"), { browser: true });
 assert.deepEqual(approvedPlace, { ...initialPlace, claimable: false, can_block: true });
+// The session can change between reading an approval and refreshing its listing.
+// The public link remains usable without a session when no account is specified.
+for (const browser of [true, false]) {
+  const detail = place("0001");
+  const bound = inAccount(detail, ownerSession);
+  assert.deepEqual(await data(bound, { browser, member: otherSession, status: 409 }), { error: "Session modifiée" });
+  assert.deepEqual(await data(bound, { browser, status: 401 }), { error: "Connexion requise" });
+  for (const ambiguous of [detail + "?account=", detail + "?account=invalid",
+    bound + "&account=" + ownerSession.user_id, bound + "&account=" + otherSession.user_id]) {
+    assert.deepEqual(await data(ambiguous, { browser, member: ownerSession, status: 400 }),
+      { error: "Compte de lecture invalide" });
+  }
+  assert.deepEqual(await data(bound, { browser, member: ownerSession }), { ...approvedPlace, can_block: false });
+  assert.deepEqual(await data(inAccount(detail, otherSession), { browser, member: otherSession }), approvedPlace);
+  assert.deepEqual(await data(detail, { browser }), approvedPlace);
+}
 for (const member of [undefined, first, second]) {
   const publicPlace = await data(place("0001"), { member });
   for (const key of ["owner_user_id", "ownerId", "claim", "claim_status", "approvalAvailable", "contactName", "createdAt", "email", "message"]) {

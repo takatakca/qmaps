@@ -2215,6 +2215,8 @@ async function route(req, res) {
       ),
     );
   if (!action && method === "GET") {
+    // Public links omit account. A claim refresh must still match its original viewer.
+    if (url.searchParams.has("account")) requireBoundAccount(url.searchParams, requireUser(id));
     // The canonical link can resolve a listing that is no longer in the
     // directory. Project contact and the storefront action only for listed places.
     const publicContact = `${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)`;

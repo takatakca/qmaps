@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier la session sur la fiche relue depuis une revendication et conserver le lien public | 18 lectures navigateur et natif, décisions et retrait validés en recette, suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | retirer le bouton de vitrine des fiches masquées ou fermées définitivement sur le lien direct | tests API navigateur et natif, gestion et revendications réussis, suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner la visibilité des demandes sans historique et vérifier les règles après restauration | migration 070, contrats Web et natifs et 8 archives périmées vérifiés, suivre la CI sous gel VPS2
