@@ -62,6 +62,7 @@ describe("recovering a private claim link from the exact account listing", () =>
   it("lets a displaced applicant reach the private result after the public claim link goes away", async () => {
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);
+      if (url === api + "me/places?account=" + client.id) return Response.json([]);
       if (url === claim(client)) return Response.json({ status: "rejected", reason: "superseded" });
       return commonRead(url);
     });

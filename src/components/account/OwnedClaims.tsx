@@ -341,6 +341,20 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
   </section>;
 }
 
+// A legacy decision predates any subsequent transfer. Verify current rights
+// against the exact listing in this account's management catalogue.
+async function catalogueManagement(userId: string, placeId: string, signal: AbortSignal): Promise<NonNullable<ClaimState["management"]>> {
+  try {
+    const owned = await ownedApiWithDeadline<unknown>(forAccount("me/places", userId), signal);
+    if (!signal.aborted && Array.isArray(owned) && owned.every(row => row && typeof row.id === "string" && row.id.trim())) {
+      return owned.some(row => row.id === placeId) ? "available" : "unavailable";
+    }
+  } catch (error) {
+    if (signal.aborted || needsSessionVerification(error)) throw error;
+  }
+  return "unknown";
+}
+
 export function OwnedClaim({ userId, place, onVerifySession }: {
   userId: string; place: QmapsPlace; onVerifySession: () => void;
 }) {
@@ -363,24 +377,21 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
       }) | undefined>(path, signal) ?? {};
       if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");
-      if (status === "pending") return {
-        status,
-        ...(validWithdrawalClaim(claimId) ? { claimId } : {}),
-        ...(managementAvailable === true ? { management: "available" } : {}),
-      };
+      if (status === "pending") {
+        const pending: ClaimState = { status };
+        if (validWithdrawalClaim(claimId)) pending.claimId = claimId;
+        if (managementAvailable === true) pending.management = "available";
+        // Older APIs omit both fields, even after transfer of a listing
+        // with a pending request. Keep the request and its rights separate.
+        else if (managementAvailable === undefined && claimId === undefined && place.claimable === false) {
+          pending.management = await catalogueManagement(userId, place.id, signal);
+        }
+        return pending;
+      }
       if (status === "approved") {
         if (typeof managementAvailable === "boolean") return { status, management: managementAvailable ? "available" : "unavailable" };
-        if (managementAvailable === undefined) {
-          // Existing claim APIs return the historical state only. Confirm the
-          // same listing in the current account's real management collection.
-          try {
-            const owned = await ownedApiWithDeadline<unknown>(forAccount("me/places", userId), signal);
-            if (Array.isArray(owned) && owned.every(row => row && typeof row.id === "string" && row.id)) {
-              return { status, management: owned.some(row => row.id === place.id) ? "available" : "unavailable" };
-            }
-          } catch { /* Keep the history visible without claiming current access. */ }
-        }
-        return { status, management: "unknown" };
+        return { status, management: managementAvailable === undefined
+          ? await catalogueManagement(userId, place.id, signal) : "unknown" };
       }
       if (status !== "none" && status !== "rejected") throw new Error("Impossible de vérifier le statut de votre demande.");
       const claim: ClaimState = { status };
@@ -391,13 +402,17 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (managementAvailable === true) return { ...claim, management: "available" };
       // A previous decision does not determine current eligibility. Only a
       // fresh listing read can enable a new request.
+      let current: QmapsPlace | undefined;
       try {
-        const current = await ownedApiWithDeadline<QmapsPlace>(placePath, signal);
-        if (current?.id === place.id && typeof current.claimable === "boolean") {
-          return { ...claim, eligibility: current.claimable ? "eligible" : "ineligible" };
-        }
+        current = await ownedApiWithDeadline<QmapsPlace>(placePath, signal);
       } catch (error) {
         if (missingRoute(error)) return { ...claim, eligibility: "ineligible" };
+      }
+      if (current?.id === place.id && typeof current.claimable === "boolean") {
+        if (!current.claimable && managementAvailable === undefined && !signal.aborted) {
+          return { ...claim, eligibility: "ineligible", management: await catalogueManagement(userId, place.id, signal) };
+        }
+        return { ...claim, eligibility: current.claimable ? "eligible" : "ineligible" };
       }
       return { ...claim, eligibility: "unknown" };
     },
@@ -422,6 +437,10 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     eligibility === "eligible" && (status === "none" || status === "rejected");
   const canSubmit = showForm && !query.isFetching;
   const locked = busy || query.isFetching;
+  const retryManagement = <>
+    <p role="alert">Impossible de vérifier l’accès à la gestion.</p>
+    <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Vérifier l’accès</Button>
+  </>;
   const verifySession = needsSessionVerification(query.error);
   const resumingRejected = status === "rejected" && submission !== null && sameClaimContact(submission.contact, draft);
 
@@ -578,10 +597,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
         {query.isFetching ? <p>Vérification de l’accès à la gestion…</p> :
-          management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : management !== "available" && <>
-          <p role="alert">Impossible de vérifier l’accès à la gestion.</p>
-          <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Vérifier l’accès</Button>
-        </>}
+          management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : management !== "available" && retryManagement}
         {outcome === "unconfirmed" && <>
           <p role="alert">{submissionNotice} Votre saisie est conservée.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
@@ -589,6 +605,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       </div>
       : status === "pending" ? <div className="space-y-2">
         <p role="status">Votre demande est en cours de vérification.</p>
+        {management === "unknown" && <p role="alert">Impossible de vérifier l’accès à la gestion.</p>}
         {submissionNotice && <p role="alert">{submissionNotice} Votre saisie est conservée.</p>}
         {!withdrawal && <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>}
       </div>
@@ -598,10 +615,10 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
       </div>
       : <>
-        {status === "rejected" && <p role="status">{canManage && query.data?.reason === "superseded"
+        {status === "rejected" && <p role="status">{(management === "available" || management === "unknown") && query.data?.reason === "superseded"
           ? "Votre demande a été close lors d’une attribution précédente."
           : rejectedMessage(query.data?.reason, query.data?.rejectionCode)}</p>}
-        {management !== "available" && (eligibility === "unknown" ? <div className="space-y-2">
+        {management === "unknown" ? retryManagement : management !== "available" && (eligibility === "unknown" ? <div className="space-y-2">
           <p role="alert">Impossible de vérifier si cette fiche accepte une nouvelle demande.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>
         </div> : !showForm && <p>{status === "rejected"
