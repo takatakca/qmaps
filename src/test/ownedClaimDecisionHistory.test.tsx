@@ -49,9 +49,9 @@ async function render() {
   </QueryClientProvider>));
 }
 async function open(handler: (url: string) => Response | Promise<Response> | undefined, flag = true,
-  readyText = "Aucune demande en attente.") {
+  readyText = "Aucune demande en attente.", postUrl?: string) {
   const dispatch = vi.fn(async (url: string, req?: RequestInit) => {
-    expect(req?.method ?? "GET").toBe("GET");
+    expect(req?.method ?? "GET").toBe(url === postUrl ? "POST" : "GET");
     const override = handler(url);
     if (override) return override;
     if (url === api + "me") return Response.json(admin);
@@ -74,6 +74,72 @@ async function click(text: string, position = 0) {
 }
 
 describe("recent claim decisions from the administrator's account", () => {
+  it.each(["same", "hidden", "other", "rejected", "late", "unverified"])("keeps claim attribution current across a transfer (%s)", async scenario => {
+    const transfer = { id: "7d551dea-b636-4a8c-8841-a49c5f0f32a4", placeId: approval.placeId.toUpperCase(),
+      placeName: approval.placeName, currentOwnerId: other, requestedOwnerId: admin.id,
+      reason: null, createdAt: approval.reviewedAt, approvalAvailable: true };
+    const row = scenario === "hidden" ? { ...approval, placeId: null, placeName: null }
+      : scenario === "other" ? { ...approval, placeId: other } : scenario === "rejected" ? rejection : approval;
+    const transfers = api + "console/owner-transfers";
+    const confirm = transfers + "/" + transfer.id + "/approve" + scope;
+    let resolveTransfer!: (value: Response) => void;
+    let resolveClaim!: (value: Response) => void;
+    let writes = 0;
+    let verifications = 0;
+    const transferred = () => Response.json({ ...transfer, status: "approved", decidedByViewer: true,
+      attributionConfirmed: true, note: null, decidedAt: approval.reviewedAt });
+    const current = () => Response.json({ ...receipt, attributionConfirmed: true });
+    const reads = await open(url => {
+      if (url === overview) return Response.json({ places: 2, accounts: 3, media: 0, database: "PostgreSQL",
+        claim_decision_history_available: true, owner_transfers_available: true });
+      if (url === history) return Response.json({ account: admin.id, items: [row] });
+      if (url === rx(rejection.id)) return Response.json({ ...receipt, id: rejection.id, status: "rejected", rejectionCode: "contact_unverified" });
+      if (url === rx(approval.id)) {
+        if (writes) return Response.json(receipt);
+        return scenario === "late" ? new Promise<Response>(resolve => { resolveClaim = resolve; }) : current();
+      }
+      if (url === transfers + "/" + transfer.id + scope) return ++verifications === 1 ? Response.json({}) : transferred();
+      if (url === transfers + scope) return Response.json(writes ? [] : [transfer]);
+      if (url === confirm) {
+        writes++;
+        return new Promise<Response>(resolve => { resolveTransfer = resolve; });
+      }
+    }, true, "Examiner le transfert", confirm);
+
+    await click("Décisions récentes");
+    await click("Relire le reçu");
+    if (scenario !== "late" && scenario !== "rejected") expect(result()).toHaveTextContent("actuelle est confirmée");
+    await click("Examiner le transfert");
+    await click("Approuver le transfert");
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-labelledby="qmaps-owner-transfers-title"] input[type="checkbox"]')!.click());
+    await click("Confirmer le transfert");
+    const affected = scenario !== "other" && scenario !== "rejected";
+    expect(byName("Relire le reçu")?.disabled).toBe(affected);
+    if (affected) expect(panel()).not.toHaveTextContent("actuelle est confirmée");
+    if (scenario === "unverified") {
+      await act(async () => resolveTransfer(Response.json({})));
+      expect(verifications).toBe(1);
+      expect(result()).toHaveTextContent("Vérifiez d’abord le reçu du transfert.");
+      expect(byName("Relire le reçu")).toBeDisabled();
+      await click("Relire le reçu du transfert");
+      expect(verifications).toBe(2);
+    } else await act(async () => resolveTransfer(transferred()));
+    if (scenario === "late") await act(async () => resolveClaim(current()));
+    expect(host).toHaveTextContent("Transfert approuvé et attribution confirmée");
+    expect(reads()).toEqual([history, rx(row.id)]);
+    if (affected) {
+      expect(result()).toHaveTextContent("Demande approuvée");
+      expect(result()).not.toHaveTextContent("actuelle est confirmée");
+      expect(result()).toHaveTextContent("Relisez le reçu pour vérifier l’attribution.");
+      await click("Relire le reçu");
+      expect(result()).toHaveTextContent("L’attribution actuelle n’est pas confirmée par ce reçu.");
+      expect(reads()).toEqual([history, rx(row.id), rx(row.id)]);
+    } else {
+      expect(result()).toHaveTextContent(scenario === "other" ? "actuelle est confirmée" : "Coordonnées non confirmées");
+    }
+    expect(writes).toBe(1);
+  });
+
   it("opens an archived decision after a fresh console load without treating it as current ownership", async () => {
     const reads = await open(url => url === history ? Response.json(list()) : url === rx(approval.id) ? Response.json(receipt)
       : url === rx(rejection.id) ? Response.json({ id: rejection.id, status: "rejected", decidedByViewer: true,

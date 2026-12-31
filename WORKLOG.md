@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer la confirmation d’attribution du reçu ouvert dès la décision de transfert, y compris si la lecture arrive en retard | 65 tests ciblés réussis, contrôler la console et les deux historiques nº 35 en recette isolée avant toute livraison autorisée
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier le compte avant de reprendre le suivi et les modifications des langues et commodités après refus | 613 tests ciblés et recette Chromium réussis, tests adaptés à React DOM après échec de typage Bun, confirmer la CI et les deux domaines après le gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner le verrou npm de Classic sur les versions Bun du client et des onglets, rétablir la navigation des réclamations et les lectures après erreur | 3 558 tests intégrés verts avec les deux verrous, vérifier la CI sous gel VPS2
