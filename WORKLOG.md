@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | masquer la fiche retirée de l’annuaire lorsque le demandeur perd aussi la gestion | 257 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | garder le nom masqué et le retrait disponible après transfert même si le catalogue échoue | 255 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | lier la vérification d’éligibilité au compte et conserver les droits actuels après transfert | tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2

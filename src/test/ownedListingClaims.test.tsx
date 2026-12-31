@@ -735,6 +735,34 @@ describe("claiming a QMAPS listing", () => {
     expect(request.mock.calls.some(([url]) => url === ownedCatalogue)).toBe(false);
   });
 
+  it.each(["masquée", "introuvable"])("retire le nom si la fiche sort de l’annuaire au second transfert (%s)", async variant => {
+    let owner = true;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) {
+        if (!owner && variant === "introuvable") return Response.json({ error: "Fiche introuvable" }, { status: 404 });
+        return Response.json({ ...thisOwned, claimable: false, operating_status: owner ? "open" : null });
+      }
+      if (url === claimPath) return Response.json({ status: "pending", claimId });
+      if (url === ownedCatalogue) return Response.json(owner ? [thisOwned] : []);
+      throw new Error("Lecture inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(manageLink()).toHaveTextContent("Gérer cette fiche"));
+    owner = false;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’est pas accessible dans l’annuaire."));
+    expect(host).not.toHaveTextContent(thisOwned.name);
+    expect(host).not.toHaveTextContent("Retour à la fiche");
+    expect(manageLink()).toBeNull();
+    expect(button("Retirer ma demande")).toBeEnabled();
+    expect(request.mock.calls.filter(([url]) => url === placePath)).toHaveLength(2);
+    expect(request.mock.calls.filter(([url]) => url === ownedCatalogue)).toHaveLength(1);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
   it("distingue la gestion de la référence de retrait lors de deux transferts successifs", async () => {
     let owner = true;
     const request = closedListingClaim({ status: "pending", claimId }, () =>
@@ -749,7 +777,7 @@ describe("claiming a QMAPS listing", () => {
       expect(manageLink()).toBeNull();
     });
     expect(request.mock.calls.map(([url]) => url)).toEqual([
-      api + "me", placePath, claimPath, ownedCatalogue, claimPath, ownedCatalogue,
+      api + "me", placePath, claimPath, ownedCatalogue, claimPath, placePath, ownedCatalogue,
     ]);
     expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });

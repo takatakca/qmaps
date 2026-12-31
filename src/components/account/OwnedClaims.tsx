@@ -392,10 +392,24 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (status === "pending") {
         const pending: ClaimState = { status };
         if (validWithdrawalClaim(claimId)) pending.claimId = claimId;
+        // Losing a listing from the owner's catalogue doesn't establish whether
+        // it is still public. Reuse a fresh detail read when the parent made one.
+        if (current === undefined && place.claimable === false && !withdrawal &&
+            cache.getQueryData<ClaimState>(queryKey)?.status === "pending") {
+          try {
+            current = await ownedApiWithDeadline<QmapsPlace>(forAccount(placePath, userId), signal);
+          } catch (error) {
+            if (signal.aborted || needsSessionVerification(error)) throw error;
+            return { ...pending, management: missingRoute(error) ? "unlisted" : "unknown" };
+          }
+        }
+        if (current !== undefined) {
+          if (current?.id !== place.id) return { ...pending, management: "unknown" };
+          if (current.operating_status === null) return { ...pending, management: "unlisted" };
+        }
         if (managementAvailable === true) pending.management = "available";
         // A withdrawal ID identifies the request, not the current owner.
-        // Some API versions return it without reporting management rights.
-        else if (managementAvailable === undefined && place.claimable === false) {
+        else if (managementAvailable === undefined && (current ?? place).claimable === false) {
           pending.management = await catalogueManagement(userId, place.id, signal);
         }
         return pending;
