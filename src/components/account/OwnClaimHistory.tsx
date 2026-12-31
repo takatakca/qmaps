@@ -16,7 +16,8 @@ const validId = (value: unknown): value is string => typeof value === "string" &
 type Item = { placeId: string; name: string | null; status: keyof typeof copy; reason?: unknown; managementAvailable?: unknown; createdAt: string };
 type Page = { items: Item[]; nextAfter: string | null };
 type Cursor = { after: string; checkEarlier: boolean } | null;
-type HistoryPage = Page & { earlierAccess?: string[] | null };
+type Catalogue = Record<string, { name?: string | null }>;
+type HistoryPage = Page & { earlierAccess?: Catalogue | null };
 const formattedDate = new Intl.DateTimeFormat("fr-CA", { dateStyle: "medium", timeZone: "America/Toronto" });
 
 function page(value: Page, after: string | null): Page {
@@ -41,14 +42,36 @@ function offersManagement(item: Item) {
     !exampleListingTitle({ id: item.placeId, name: item.name });
 }
 
-async function currentListings(viewer: string, signal: AbortSignal): Promise<string[] | null> {
+async function currentListings(viewer: string, signal: AbortSignal): Promise<Catalogue | null> {
   try {
     const owned = await ownedApiWithDeadline<unknown>("me/places?" + new URLSearchParams({ account: viewer }), signal);
-    if (Array.isArray(owned) && owned.every(entry => validId(entry?.id))) return owned.map(entry => entry.id);
+    if (!Array.isArray(owned)) return null;
+    const catalogue: Catalogue = {};
+    for (const entry of owned) {
+      if (!validId(entry?.id) || entry.id in catalogue) return null;
+      const visible = entry.claim_history_visible;
+      if (visible !== undefined && typeof visible !== "boolean") return null;
+      if (visible && entry.name !== undefined && (typeof entry.name !== "string" || !entry.name.trim())) return null;
+      // Older catalogues confirm ownership only. Inactive listings can
+      // still appear in the owner's catalogue to manage existing queues.
+      catalogue[entry.id] = visible === undefined ? {} : { name: visible ? entry.name : null };
+    }
+    return catalogue;
   } catch (error) {
     if (signal.aborted || (error instanceof QmapsRequestError && [401, 403, 409].includes(error.status))) throw error;
   }
   return null;
+}
+
+function earlierItem(item: Item, catalogue: Catalogue | null | undefined): Item {
+  const listing = catalogue?.[item.placeId];
+  const managed = offersManagement(item);
+  const name = listing?.name === undefined ? item.name : listing.name;
+  return {
+    ...item,
+    name: catalogue === null && managed ? null : name,
+    managementAvailable: managed && !!listing,
+  };
 }
 
 export default function OwnClaimHistory({ viewer, available, onVerifySession }: {
@@ -78,12 +101,11 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
   const denied = code === 401 || code === 403 || code === 409;
   const needsSession = code === 401 || (code === 409 && query.error?.message === "Session modifiée");
   const unavailable = !available || code === 404;
-  const items = denied || unavailable ? [] : query.data?.pages.flatMap(part => part.items) ?? [];
-
   // History may be retained during a refresh or an error. Only a fresh
   // account-bound response can offer a shortcut to the merchant workspace.
   const latest = query.data?.pages.at(-1);
-  const earlierAccess = new Set(latest?.earlierAccess);
+  const items = denied || unavailable ? [] : query.data?.pages.flatMap(part =>
+    part === latest ? part.items : part.items.map(item => earlierItem(item, latest?.earlierAccess))) ?? [];
   const confirmed = query.isSuccess && query.isFetchedAfterMount && query.fetchStatus === "idle";
 
   return <section aria-labelledby="qmaps-my-claims" className="space-y-4">
@@ -116,10 +138,9 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
             <p>{item.status === "rejected" && item.reason === "withdrawn" ? "Retirée par vous" : copy[item.status]} · <time dateTime={item.createdAt}>{formattedDate.format(new Date(item.createdAt))}</time></p>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
               <Link className="underline" to={ownedListingClaimUrl(item.placeId)}>Suivre cette demande</Link>
-              {confirmed && offersManagement(item) &&
-                (latest?.items.includes(item) || earlierAccess.has(item.placeId)) && (
-                  <Link className="underline" to={ownedListingManageUrl(item.placeId)}>Gérer cette fiche</Link>
-                )}
+              {confirmed && offersManagement(item) && (
+                <Link className="underline" to={ownedListingManageUrl(item.placeId)}>Gérer cette fiche</Link>
+              )}
             </div>
           </li>)}
         </ul>}

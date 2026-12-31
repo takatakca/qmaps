@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser les noms et masquer le lien de gestion des fiches retirées de l’annuaire pendant la pagination du suivi | 285 tests ciblés réussis, confirmer la CI et maintenir le brouillon sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser le texte, la note et la réponse à la relecture exacte d’un avis modifié pendant l’envoi | 217 tests ciblés réussis, vérifier la CI et conserver le brouillon sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion des avis après un transfert sans renvoyer la réponse | 262 tests ciblés et Chromium validés en recette, suivre la CI sous gel VPS2

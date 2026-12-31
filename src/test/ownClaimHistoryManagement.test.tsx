@@ -83,11 +83,48 @@ describe("gestion depuis l’historique des revendications", () => {
     await act(async () => finish(Response.json([{ id: listing(2).placeId }, { id: listing(3).placeId }])));
     await vi.waitFor(() => expect(link(21)).toBeInTheDocument());
     expect(link(1)).toBeNull();
+    expect(host.querySelector("h3")).toHaveTextContent(/^Commerce 1$/);
     expect(link(2)).toBeInTheDocument();
     expect(link(3)).toBeNull();
     expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(21);
     expect(request.mock.calls.map(([url, init]) => [url, init.method])).toEqual(
       [history, ...(retry ? [next] : []), next, catalogue].map(url => [url, "GET"]));
+  });
+
+  it("masque une fiche retirée de l’annuaire et actualise le nom de sa voisine sans modifier le suivi", async () => {
+    const request = pages(() => Response.json([
+      { id: listing(1).placeId, name: "Nom masqué", claim_history_visible: false },
+      { id: listing(2).placeId, name: "Nouvelle enseigne", claim_history_visible: true },
+      { id: listing(3).placeId, claim_history_visible: true },
+    ]));
+    await open();
+    await vi.waitFor(() => expect(link(1)).toBeInTheDocument());
+    await click("Voir les demandes suivantes");
+    await vi.waitFor(() => expect(link(21)).toBeInTheDocument());
+    const rows = host.querySelectorAll("li");
+    expect(link(1)).toBeNull();
+    expect(rows[0].querySelector("h3")).toHaveTextContent(/^Fiche indisponible dans l’annuaire$/);
+    expect(rows[0]).toHaveTextContent("Attribution précédente à une autre personne");
+    expect(rows[1].querySelector("h3")).toHaveTextContent(/^Nouvelle enseigne$/);
+    expect(link(2)).toBeInTheDocument();
+    expect(link(3)).toBeNull();
+    expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(21);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([history, next, catalogue]);
+  });
+
+  it.each([null, "false", 1])("écarte une visibilité invalide (%j) et permet de la revérifier", async invalid => {
+    let restored = false;
+    pages(() => Response.json([{ id: listing(1).placeId, claim_history_visible: restored ? true : invalid }]));
+    await open();
+    await click("Voir les demandes suivantes");
+    await vi.waitFor(() => expect(link(21)).toBeInTheDocument());
+    expect(link(1)).toBeNull();
+    expect(host.querySelector("h3")).toHaveTextContent(/^Fiche indisponible dans l’annuaire$/);
+    expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(21);
+    restored = true;
+    await click("Vérifier les accès");
+    await vi.waitFor(() => expect(link(1)).toBeInTheDocument());
+    expect(host.querySelector("h3")).toHaveTextContent(/^Commerce 1$/);
   });
 
   it("réévalue les deux premières pages quand la troisième est chargée", async () => {
