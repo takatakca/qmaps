@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { recordDirectoryVisit } from "@/lib/directoryVisit";
 import { publicContentUrl } from "@/lib/businessContent";
-import { STATUS_LABELS } from "@/lib/businessStatus";
+import { isBusinessStatus, isPubliclyVisibleStatus, STATUS_LABELS } from "@/lib/businessStatus";
 import { businessWebsite } from "@/lib/businessWebsite";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
@@ -129,7 +129,9 @@ export default function PublicOwnedListing({ id: requestedId, legacyUnavailable 
   const mayLoadDirectorySections = isMatchingRealPlace && typeof place.name === "string" && place.name.trim() &&
     !exampleListingTitle({ id, name: place.name });
   const directions = isMatchingRealPlace ? publicListingDirections(place.latitude, place.longitude) : null;
-  const storefront = isMatchingRealPlace ? publicStorefrontAction(place.storefront_action) : null;
+  // Older APIs omit the status. A canonical link may still resolve after delisting.
+  const listed = operating === undefined || (isBusinessStatus(operating) && isPubliclyVisibleStatus(operating));
+  const storefront = isMatchingRealPlace && listed ? publicStorefrontAction(place.storefront_action) : null;
   const phone = isMatchingRealPlace ? publicBusinessPhone(place.phone) : null;
   const website = isMatchingRealPlace && typeof place.website === "string" ? businessWebsite(place.website) : null;
   const history = isMatchingRealPlace ? publicBusinessHistory(place.founding_year, place.business_history) : null;

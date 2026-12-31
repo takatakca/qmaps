@@ -92,6 +92,17 @@ describe("recent claim decisions from the administrator's account", () => {
     expect(result()).toHaveTextContent("Coordonnées non confirmées");
     expect(reads()).toEqual([history, rx(approval.id), rx(rejection.id)]);
   });
+  it.each([false, true])("keeps the exact receipt with its row without claiming the old listing name is current (confirmed=%s)", async confirmed => {
+    const row = confirmed ? { ...approval, placeId: null, placeName: null } : approval;
+    const reads = await open(url => url === history ? Response.json({ account: admin.id, items: [rejection, row] })
+      : url === rx(approval.id) ? Response.json({ ...receipt, attributionConfirmed: confirmed }) : undefined);
+    await click("Décisions récentes");
+    await click("Relire le reçu", 1);
+    expect(result()).toHaveTextContent(confirmed ? "est confirmée par ce reçu" : "n’est pas confirmée par ce reçu");
+    expect(result()).not.toHaveTextContent(row.placeName ?? "Fiche non disponible");
+    expect(result()?.closest("li")).toBe(panel()?.querySelectorAll("li")[1]);
+    expect(reads()).toEqual([history, rx(approval.id)]);
+  });
   it.each(["approved", "rejected"])("retires only the stale request after verifying its %s receipt", async status => {
     const pending = { id: approval.id, placeId: approval.placeId, placeName: approval.placeName,
       contactName: "Premier demandeur", email: "revue@example.test", message: "Demande en recette", createdAt: "2026-12-10T11:00:00Z" };

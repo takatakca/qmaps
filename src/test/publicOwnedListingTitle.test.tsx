@@ -525,11 +525,11 @@ describe("public QMAPS detail", () => {
     expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
-  it("shows the merchant’s separate storefront button on the canonical public listing", async () => {
+  it.each([undefined, "open", "temporarily_closed", "seasonal"])("shows the merchant’s separate storefront button on a public listing (%s)", async status => {
     const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
     const action = { title: "Commander à la boutique", body: "Voyez le catalogue du commerce.", link_url: "https://shop.example.invalid/catalogue" };
     const request = vi.fn(async (url: string, _options: RequestInit) => Response.json(url === postsPath(id)
-      ? [] : { id, name: "Mon Commerce", city: "Montréal", storefront_action: action }));
+      ? [] : { id, name: "Mon Commerce", city: "Montréal", operating_status: status, storefront_action: action }));
     vi.stubGlobal("fetch", request);
     await showPlace(id);
 
@@ -539,6 +539,20 @@ describe("public QMAPS detail", () => {
     expect(host).toHaveTextContent(action.body);
     expect(postsHeading()).toBeUndefined();
     expect(request.mock.calls.map(([url]) => url)).toEqual([placePath(id), directoryPath(id), postsPath(id)]);
+  });
+
+  it.each([null, "hidden", "permanently_closed"])("ignores a stale storefront action outside the directory (%s)", async status => {
+    const id = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
+    const action = { title: "Commander", body: "Ancienne offre", link_url: "https://shop.example.invalid/" };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === placePath(id) ? {
+      id, name: "Mon Commerce", city: "Montréal", operating_status: status, storefront_action: action,
+    } : [])));
+    await showPlace(id);
+
+    expect(host.querySelector("h1")).toHaveTextContent("Mon Commerce");
+    expect(host).not.toHaveTextContent(action.title);
+    expect(host).not.toHaveTextContent(action.body);
+    expect(host.querySelector(`a[href="${action.link_url}"]`)).toBeNull();
   });
 
   it.each(["older API", "unsupported link", "example listing"])("does not render a storefront button for %s", async mode => {

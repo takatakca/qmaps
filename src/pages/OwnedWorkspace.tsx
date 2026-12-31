@@ -1036,6 +1036,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
   user: QmapsUser; placeId: string; reviewEntry: boolean; claimEntry: boolean; photoEntry: boolean; waitlistEntry: boolean;
   claimFollowup: boolean; claimHistory: boolean; onVerifySession: () => void;
 }) {
+  const [checkingEligibility, setCheckingEligibility] = useState(false);
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
     queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
@@ -1046,7 +1047,9 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
   // A listing can leave the directory between the catalogue and the claim.
   // Wait on entry only so background refreshes do not unmount an active draft.
   if (place.isPending || (claimEntry && !place.isFetchedAfterMount)) return <p>Chargement de la fiche…</p>;
-  if (place.isError) {
+  // A temporary listing failure must not discard a confirmed refusal.
+  const keepRefusal = checkingEligibility && place.isRefetchError && temporaryCatalogueFailure(place.error);
+  if (place.isError && !keepRefusal) {
     const expiredSession = claimEntry && place.error instanceof QmapsRequestError && place.error.status === 401;
     const unavailable = <div role="alert" className="space-y-2">
       <p>{place.error.message}</p>
@@ -1105,7 +1108,13 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
         ? <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable} onVerifySession={onVerifySession} />
         : unavailable;
     }
-    return <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession} />;
+    return <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession}
+      recheckListing={async status => {
+        setCheckingEligibility(status === "rejected");
+        const latest = await place.refetch();
+        if (!temporaryCatalogueFailure(latest.error)) setCheckingEligibility(false);
+        return latest.isSuccess && latest.data?.id === placeId && latest.data.operating_status !== null ? latest.data : null;
+      }} />;
   }
   if (photoEntry) {
     const listing = place.data;

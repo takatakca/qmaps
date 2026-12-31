@@ -419,8 +419,9 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
   </section>;
 }
 
-export function OwnedClaim({ userId, place, onVerifySession }: {
+export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
   userId: string; place: QmapsPlace; onVerifySession: () => void;
+  recheckListing?: (status: "approved" | "rejected") => Promise<QmapsPlace | null>;
 }) {
   const cache = useQueryClient();
   const placePath = "places/" + encodeURIComponent(place.id);
@@ -442,7 +443,16 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       }) | undefined>(path, signal) ?? {};
       if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");
       if (status === "pending") return { status, ...(validWithdrawalClaim(claimId) ? { claimId } : {}) };
+      // Refresh the displayed listing once when a pending request is decided.
+      // A removal switches the parent to private history. A rejection reuses
+      // this same read to decide whether the applicant can submit again.
+      const previous = cache.getQueryData<ClaimState>(queryKey);
+      const listing = recheckListing && (status === "approved" || status === "rejected") &&
+        (previous?.status === "pending" || previous?.eligibility === "unknown")
+        ? await recheckListing(status) : undefined;
+      if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");
       if (status === "approved") {
+        if (listing === null) return { status, management: "unknown" };
         if (typeof managementAvailable === "boolean") return { status, management: managementAvailable ? "available" : "unavailable" };
         if (managementAvailable === undefined) {
           // Existing claim APIs return the historical state only. Confirm the
@@ -465,7 +475,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       // A previous decision does not determine current eligibility. Only a
       // fresh listing read can enable a new request.
       try {
-        const current = await ownedApiWithDeadline<QmapsPlace>(placePath, signal);
+        const current = listing === undefined ? await ownedApiWithDeadline<QmapsPlace>(placePath, signal) : listing;
         if (current?.id === place.id && typeof current.claimable === "boolean") {
           return { ...claim, eligibility: current.claimable ? "eligible" : "ineligible" };
         }

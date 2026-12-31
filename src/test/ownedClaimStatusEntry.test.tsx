@@ -59,6 +59,96 @@ function commonRead(url: string, listing = place) {
 }
 
 describe("recovering a private claim link from the exact account listing", () => {
+  it.each([
+    ["approved", "masquée"], ["approved", "introuvable"], ["approved", "renommée"], ["approved", "ancienne API"],
+    ["superseded", "masquée"], ["superseded", "renommée"], ["rejected", "introuvable"], ["rejected", "renommée"],
+  ] as const)(
+    "relit la fiche après une décision en cours de suivi (%s, %s)", async (decision, change) => {
+      const detail = api + "places/" + place.id;
+      const catalogue = api + "me/places?account=" + client.id;
+      const renamed = { ...place, name: "Atelier du Canal" };
+      const visible = change === "renommée" || change === "ancienne API";
+      let decided = false;
+      const request = vi.fn(async (url: string, _options: RequestInit) => {
+        if (url === api + "me") return Response.json(client);
+        if (url === detail) {
+          if (!decided) return Response.json({ ...place, operating_status: "open" });
+          if (change === "introuvable") return Response.json({ error: "Fiche introuvable" }, { status: 404 });
+          if (change === "ancienne API") return Response.json(renamed);
+          return Response.json({ ...renamed, claimable: decision === "rejected", operating_status: visible ? "seasonal" : null });
+        }
+        if (url === claim(client)) {
+          if (!decided) return Response.json({ status: "pending" });
+          if (decision === "superseded") return Response.json({ status: "rejected", reason: "superseded" });
+          if (decision === "rejected") return Response.json({ status: "rejected" });
+          return Response.json(change === "ancienne API" ? { status: "approved" }
+            : { status: "approved", managementAvailable: visible });
+        }
+        if (url === catalogue && change === "ancienne API") return Response.json([renamed]);
+        throw new Error("Requête imprévue pendant le suivi");
+      });
+      vi.stubGlobal("fetch", request);
+      await mount(place, destination);
+      const refresh = () => [...host.querySelectorAll("button")].find(node => node.textContent === "Actualiser le statut");
+      await vi.waitFor(() => expect(refresh()).toBeEnabled());
+      expect(host).toHaveTextContent(place.name);
+      decided = true;
+      await act(async () => refresh()!.click());
+      const message = {
+        approved: "Votre demande a été approuvée.",
+        superseded: "La fiche a été attribuée à une autre personne.",
+        rejected: "Votre demande n’a pas été approuvée.",
+      };
+      await vi.waitFor(() => expect(host).toHaveTextContent(message[decision]));
+      expect(host).not.toHaveTextContent(place.name);
+      expect(host).not.toHaveTextContent("Ce compte ne gère plus cette fiche.");
+      const management = host.querySelector('a[href*="mode=gestion"]');
+      if (visible && decision === "approved") expect(management).toHaveTextContent("Gérer cette fiche");
+      else expect(management).toBeNull();
+      if (visible) expect(host).toHaveTextContent(renamed.name);
+      else {
+        expect(host).toHaveTextContent("Cette fiche n’est pas accessible dans l’annuaire.");
+        expect(host).not.toHaveTextContent(renamed.name);
+      }
+      if (visible && decision === "rejected") expect(host).toHaveTextContent("Soumettre une nouvelle demande");
+      else expect(host.querySelector("#claim-contact-name")).toBeNull();
+      expect(request.mock.calls.filter(([url]) => url === detail)).toHaveLength(2);
+      expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    });
+
+  it("attend une fiche vérifiée avant d’ouvrir la gestion après une approbation", async () => {
+    let finish!: (response: Response) => void;
+    let approved = false;
+    const detail = api + "places/" + place.id;
+    const listing = vi.fn(() => Promise.resolve(Response.json({ ...place, name: "Atelier du Canal" })))
+      .mockResolvedValueOnce(Response.json(place))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === detail) return listing();
+      if (url === claim(client)) return Response.json(!approved
+        ? { status: "pending" } : { status: "approved", managementAvailable: true });
+      throw new Error("Requête imprévue pendant le suivi");
+    });
+    vi.stubGlobal("fetch", request);
+    const button = (label: string) => [...host.querySelectorAll("button")].find(node => node.textContent === label);
+    const management = () => host.querySelector('a[href*="mode=gestion"]');
+    await mount(place, destination);
+    await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+    approved = true;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(listing).toHaveBeenCalledTimes(2));
+    expect(management()).toBeNull();
+    await act(async () => finish(Response.json({ error: "Fiche indisponible" }, { status: 503 })));
+    await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+    expect(management()).toBeNull();
+    expect(host).not.toHaveTextContent(place.name);
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(management()).toHaveTextContent("Gérer cette fiche"));
+    expect(host).toHaveTextContent("Atelier du Canal");
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
   it("revérifie la fiche au passage du catalogue au suivi après son retrait", async () => {
     const detail = api + "places/" + place.id;
     let listed = true;
