@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner le verrou npm de Classic sur les versions Bun du client et des onglets, rétablir la navigation des réclamations et les lectures après erreur | 3 558 tests intégrés verts avec les deux verrous, vérifier la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la liste des commerces dès le premier profil 404 après transfert et retrouver l’éditeur après retour de l’API, 237 tests ciblés verts | confirmer les contrôles sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire le reçu nº 35 après deux interruptions sans retenir le cache ni rejouer le retrait, 36 tests de recommandations réussis avec les verrous Bun et npm | suivre la CI sous gel VPS2
