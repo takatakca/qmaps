@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la liste des commerces dès le premier profil 404 après transfert et retrouver l’éditeur après retour de l’API, 237 tests ciblés verts | confirmer les contrôles sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire le reçu nº 35 après deux interruptions sans retenir le cache ni rejouer le retrait, 36 tests de recommandations réussis avec les verrous Bun et npm | suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | masquer la fiche retirée pendant la vérification de revendication et reprendre la lecture des préférences et du reçu nº 35 sans rejouer le retrait, 319 tests de revendication et 32 de recommandations verts | suivre les contrôles et maintenir le gel VPS2

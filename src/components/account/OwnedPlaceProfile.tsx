@@ -228,12 +228,12 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVeri
   const [missingFor, setMissingFor] = useState<string | null>(null);
   const missing = missingFor === endpoint;
 
-  // A transfer can take place while the editor is open. A 404 alone is
-  // inconclusive on older APIs. Verify the account catalogue before closing the editor.
+  // A transfer can precede even the first profile read. Only the catalogue
+  // can distinguish a lost grant from an older API without the editor.
   async function checkMissingProfile(error: unknown, signal: AbortSignal) {
-    if (signal.aborted || !(error instanceof QmapsRequestError) || error.status !== 404
-      || !cache.getQueryData(queryKey)) return;
-    setMissingFor(endpoint);
+    if (signal.aborted || !(error instanceof QmapsRequestError) || error.status !== 404) return;
+    // Only an existing editor has a draft and an explicit retry action.
+    if (cache.getQueryData(queryKey)) setMissingFor(endpoint);
     await onProfileMissing?.();
   }
 

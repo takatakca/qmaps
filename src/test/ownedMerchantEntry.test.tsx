@@ -180,7 +180,48 @@ describe("profil vérifié dans l’en-tête de gestion", () => {
   });
 });
 
-describe("transfert pendant la modification d’une fiche", () => {
+describe("transfert pendant l’ouverture ou la modification d’une fiche", () => {
+  async function openManagement(direct: boolean) {
+    await open(direct ? ownedListingManageUrl(placeId) : ownedMerchantUrl);
+    if (!direct) {
+      const card = () => [...host.querySelectorAll("button")].find(item => item.textContent?.startsWith(ownedPlace.name));
+      await vi.waitFor(() => expect(card()).toBeEnabled());
+      await act(async () => card()!.click());
+    }
+  }
+
+  it.each([
+    [true, false], [false, false], [true, true], [false, true],
+  ])("revérifie les droits dès le premier GET profil 404 (lien direct %s, session modifiée %s)", async (direct, changed) => {
+    signedIn = true;
+    const normal = apiMock([], [ownedPlace], false);
+    // The transfer completes after all initial catalogue reads but before the
+    // very first profile response. No previous profile is available in cache.
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let transferred = false;
+    const fetchOwned = vi.fn(async (path: string, options?: RequestInit) => {
+      if (path === ownerProfileUrl) await pending;
+      if (transferred && path === ownedPlacesUrl) return changed
+        ? Response.json({ error: "Session modifiée" }, { status: 409 }) : Response.json([]);
+      return normal(path, options);
+    });
+    vi.stubGlobal("fetch", fetchOwned);
+    await openManagement(direct);
+    const calls = fetchOwned.mock.calls;
+    await vi.waitFor(() => expect(calls.some(([url]) => url === ownerProfileUrl)).toBe(true));
+    const before = calls.length;
+    transferred = true;
+    await act(async () => release());
+    await vi.waitFor(() => expect(host).toHaveTextContent(changed
+      ? "Vérifier ma connexion" : /ne fait (pas|plus) partie des commerces/));
+    expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+    expect(host).not.toHaveTextContent("Gérer les avis");
+    expect(calls.every(([, options]) => options?.method === "GET")).toBe(true);
+    expect(calls.slice(before).filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
+    expect(calls.filter(([url]) => url === ownerProfileUrl)).toHaveLength(1);
+  });
+
   async function editBeforeTransfer(direct: boolean, lostReceipt: boolean, catalogue: () => Response) {
     signedIn = true;
     const normal = apiMock([], [ownedPlace]);
@@ -203,12 +244,7 @@ describe("transfert pendant la modification d’une fiche", () => {
       }
       return normal(path, options);
     });
-    await open(direct ? ownedListingManageUrl(placeId) : ownedMerchantUrl);
-    if (!direct) {
-      const card = () => [...host.querySelectorAll("button")].find(item => item.textContent?.startsWith(ownedPlace.name));
-      await vi.waitFor(() => expect(card()).toBeEnabled());
-      await act(async () => card()!.click());
-    }
+    await openManagement(direct);
     await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
     const field = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
     const form = field.form!;
@@ -1163,15 +1199,28 @@ describe("entry to the owned merchant catalogue", () => {
     expect(fetchOwned.mock.calls.some(([path]) => path.includes("/waitlist/queue"))).toBe(false);
   });
 
-  it("offers the verified storefront when the older API has no profile editor", async () => {
+  it("keeps the verified storefront on older APIs and finds the editor on reconnect", async () => {
     signedIn = true;
-    const fetchOwned = apiMock([], [ownedPlace], false);
-    vi.stubGlobal("fetch", fetchOwned);
+    const legacy = apiMock([], [ownedPlace], false);
+    const current = apiMock([], [ownedPlace]);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+      const response = legacy(path, options);
+      if (path === ownerProfileUrl) await pending;
+      return response;
+    });
     await open(ownedListingManageUrl(placeId));
-    await vi.waitFor(() => expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`))
-      .toHaveTextContent("Voir la fiche publique"));
-    expect(fetchOwned.mock.calls.map(([url]) => url)).toContain(ownerProfileUrl);
+    await vi.waitFor(() => expect(legacy.mock.calls.map(([url]) => url)).toContain(ownerProfileUrl));
+    await act(async () => release());
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(host.querySelector(`a[href="/business/${placeId}?annuaire=qmaps"]`)).toHaveTextContent("Voir la fiche publique");
     expect(host.querySelector("#owned-profile-name")).toBeNull();
+
+    vi.stubGlobal("fetch", current);
+    await act(async () => cache.getQueryCache().onOnline());
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+    expect(current.mock.calls.filter(([path]) => path === ownerProfileUrl)).toHaveLength(1);
   });
 
   it("refuses a forged management link without leaking the guest or legacy detail", async () => {
