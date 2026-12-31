@@ -124,7 +124,11 @@ WITH workflow_state AS (
                            'qmaps_set_owned_storefront_action',
                            'qmaps_pending_owner_transfers', 'qmaps_pending_owner_transfers_page',
                            'qmaps_owner_transfer_review_version', 'qmaps_decide_reviewed_owner_transfer',
-                           'qmaps_decide_standalone_owner_transfer')
+                           'qmaps_decide_standalone_owner_transfer',
+                           -- An exact receipt must still be readable after its
+                           -- transfer has left the pending queue.
+                           'qmaps_create_owner_transfer_initiation', 'qmaps_read_owner_transfer_initiation',
+                           'qmaps_read_owner_transfer_decision')
         THEN pg_get_functiondef(p.oid) END,
       has_function_privilege('anon', p.oid, 'EXECUTE'),
       has_function_privilege('authenticated', p.oid, 'EXECUTE'),

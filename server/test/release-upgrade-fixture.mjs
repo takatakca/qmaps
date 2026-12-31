@@ -229,6 +229,9 @@ async function run(request, file, origin) {
     }
     requireCheck(new Set(names.map(role => sessions[role].id)).size === names.length,
       "The synthetic accounts must be distinct");
+    const write = (session, place, action) => request(`${preferences}/${place}`, 204, `Synthetic ${action} preference`, {
+      ...session, method: "PUT", body: { action, accountId: session.id },
+    });
     const read = async (role, expected) => {
       const session = sessions[role];
       const label = `${role} saved preferences`;
@@ -257,15 +260,14 @@ async function run(request, file, origin) {
         requireCheck(id(place?.id) && place.name === name, "Incorrect synthetic listing receipt");
         fixture.listings.push(place.id);
       }
-      const write = (session, place, action) => request(`${preferences}/${place}`, 204, `Synthetic ${action} preference`, {
-        ...session, method: "PUT", body: { action, accountId: session.id },
-      });
       const [first, second] = fixture.listings;
-      await write(client, first, "view");
-      await write(client, second, "view");
-      await read("client", [first, second].map(id => ({ id, dismissed: false })));
+      for (const role of ["client", "observer"]) {
+        await write(sessions[role], first, "view");
+        await write(sessions[role], second, "view");
+        await read(role, [first, second].map(id => ({ id, dismissed: false })));
+      }
       await write(client, first, "dismiss");
-      await write(observer, first, "view");
+      await write(observer, second, "dismiss");
     }
     requireCheck(validFixture(fixture), "Invalid synthetic fixture identities");
     const [first, second, handoff] = fixture.listings;
@@ -296,8 +298,18 @@ async function run(request, file, origin) {
         !seed && index === 2 ? handoffName : listingName(index, fixture.seed);
       await readPublicListing(listing, name, afterApproval && index === 2 ? handoffDescription : null);
     }
-    await read("client", [{ id: second, dismissed: false }, { id: first, dismissed: true }]);
-    await read("observer", [{ id: first, dismissed: false }]);
+    async function checkPreferences() {
+      await read("client", [{ id: second, dismissed: false }, { id: first, dismissed: true }]);
+      await read("observer", [{ id: first, dismissed: false }, { id: second, dismissed: true }]);
+    }
+    // Read the retained state before any revisit. Rollback and recovery
+    // must find the same opposite dismissals without rewriting either one.
+    await checkPreferences();
+    if (phase === "candidate") {
+      await write(client, first, "view");
+      await write(observer, second, "view");
+      await checkPreferences();
+    }
     const wrongScope = (await request(`${preferences}?account=${client.id}`, 409, "Changed preference account", observer)).data;
     message(wrongScope, "Changed preference account", "Session modifiée");
 

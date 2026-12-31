@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les reçus de transfert restaurés et la persistance des retraits opposés nº 35 | trois archives altérées désormais refusées, cinq pertes simulées détectées par configuration, confirmer reprise PostgreSQL et CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les notes spéciales tronquées et les versions d’horaires illisibles sans altérer les données héritées | cinq erreurs 500 devenues 400, deux suites API réussies, confirmer la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner npm sur la CI pour la pagination des transferts de gestion | échec de la deuxième page reproduit puis 266 tests ciblés réussis, vérifier les contrôles et la recette sous gel VPS2
