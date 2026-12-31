@@ -84,7 +84,7 @@ describe("recovering a private claim link from the exact account listing", () =>
           return Response.json(change === "ancienne API" ? { status: "approved" }
             : { status: "approved", managementAvailable: visible });
         }
-        if (url === catalogue && change === "ancienne API") return Response.json([renamed]);
+        if (url === catalogue) return Response.json(change === "ancienne API" ? [renamed] : []);
         throw new Error("Requête imprévue pendant le suivi");
       });
       vi.stubGlobal("fetch", request);
@@ -116,7 +116,7 @@ describe("recovering a private claim link from the exact account listing", () =>
       expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
     });
 
-  it("attend une fiche vérifiée avant d’ouvrir la gestion après une approbation", async () => {
+  it.each([409, 503])("attend une fiche vérifiée avant d’ouvrir la gestion après une approbation (%s)", async status => {
     let finish!: (response: Response) => void;
     let approved = false;
     const detail = api + "places/" + place.id;
@@ -139,7 +139,15 @@ describe("recovering a private claim link from the exact account listing", () =>
     await act(async () => button("Actualiser le statut")!.click());
     await vi.waitFor(() => expect(listing).toHaveBeenCalledTimes(2));
     expect(management()).toBeNull();
-    await act(async () => finish(Response.json({ error: "Fiche indisponible" }, { status: 503 })));
+    const error = status === 409 ? "Session modifiée" : "Fiche indisponible";
+    await act(async () => finish(Response.json({ error }, { status })));
+    if (status === 409) {
+      await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+      expect(button("Réessayer")).toBeUndefined();
+      expect(management()).toBeNull();
+      expect(host).not.toHaveTextContent(place.name);
+      return;
+    }
     await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
     expect(management()).toBeNull();
     expect(host).not.toHaveTextContent(place.name);

@@ -1050,7 +1050,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
   // A temporary listing failure must not discard a confirmed refusal.
   const keepRefusal = checkingEligibility && place.isRefetchError && temporaryCatalogueFailure(place.error);
   if (place.isError && !keepRefusal) {
-    const expiredSession = claimEntry && place.error instanceof QmapsRequestError && place.error.status === 401;
+    const expiredSession = claimEntry && merchantCatalogueSessionRefused(place.error);
     const unavailable = <div role="alert" className="space-y-2">
       <p>{place.error.message}</p>
       {expiredSession
