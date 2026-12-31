@@ -210,8 +210,9 @@ function ScopedReviews({
         }
         const exact = receipt.nextAfter === null && receipt.items.length === 1 && receipt.items[0].id === attempt.id
           ? receipt.items : [];
+        // Customers can edit the text and rating without changing the review ID.
         if (exact.length) cache.setQueryData<ReviewPage>(reviewQueryKey, previous => previous && ({
-          ...previous, items: previous.items.map(row => row.id === attempt.id ? { ...row, owner_reply: exact[0].owner_reply } : row),
+          ...previous, items: previous.items.map(row => row.id === attempt.id ? exact[0] : row),
         }));
         finishReplyCheck(attempt, exact);
       } catch (error) {
@@ -361,6 +362,7 @@ function ScopedReviews({
                   <label className="block">
                     Votre réponse
                     <textarea
+                      key={paging ? review.owner_reply ?? "" : undefined}
                       name="reply"
                       defaultValue={initialReply(review)}
                       onInput={event => {
