@@ -60,6 +60,20 @@ export async function verifyOwnedPlaceSpecialHours({ localApi, place, owner, obs
     data: { special_hours: first.special_hours, expected: first.special_hours, extra: true }, status: 400 });
   assert.deepEqual((await read()).special_hours, first.special_hours);
 
+  // A code-unit boundary can cut a supplementary character in half.
+  const withNote = note => ({ "2027-01-01": { ...closed, note } });
+  const intact = withNote("é".repeat(98) + "🚲");
+  const clipped = withNote(("é".repeat(99) + "🚲").slice(0, 100));
+  assert.deepEqual((await save(intact, first.special_hours)).special_hours, intact);
+  const invalid = { error: "Heures spéciales invalides" };
+  assert.deepEqual(await save(clipped, intact, 400), invalid);
+  assert.deepEqual(await save(null, clipped, 400), invalid);
+  assert.deepEqual(await save(null, withNote("\0"), 400), invalid);
+  assert.deepEqual(await save(null, { "\uDC00": closed }, 400), invalid);
+  assert.deepEqual((await read()).special_hours, intact);
+  assert.deepEqual((await request("/v1/browser/directory/" + place.id)).special_hours, intact);
+  assert.deepEqual((await save(first.special_hours, intact)).special_hours, first.special_hours);
+
   const again = await save(first.special_hours, first.special_hours);
   assert.deepEqual(again.special_hours, first.special_hours);
   const cleared = await save(null, first.special_hours);

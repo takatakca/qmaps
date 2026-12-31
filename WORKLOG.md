@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les notes spéciales tronquées et les versions d’horaires illisibles sans altérer les données héritées | cinq erreurs 500 devenues 400, deux suites API réussies, confirmer la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner npm sur la CI pour la pagination des transferts de gestion | échec de la deuxième page reproduit puis 266 tests ciblés réussis, vérifier les contrôles et la recette sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | invalider l’attribution au retour sur la console après un transfert dans un autre onglet, même en cas de réponse tardive | 5 échecs reproduits puis 401 tests ciblés réussis, confirmer la CI et la recette intégrée sous gel VPS2

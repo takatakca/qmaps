@@ -292,6 +292,16 @@ async function requirePublishingTerms(id) {
 const storableText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
 const nullablePlaceText = (value) => value === null || storableText(value);
 
+// Compare the original snapshot, including legacy shapes and longer notes.
+// Reject only text that PostgreSQL cannot represent in jsonb.
+function hoursRevision(expected, invalid) {
+  if (expected === null) return null;
+  return JSON.stringify(expected, (key, value) => {
+    if (!storableText(key) || (typeof value === "string" && !storableText(value))) invalid();
+    return value;
+  });
+}
+
 function placeCreationFields(data) {
   const fields = [field(data, "name", 100), field(data, "city", 100), field(data, "address", 250)];
   if (!fields.every(storableText)) throw new ApiError(400, "Texte de la fiche invalide");
@@ -1832,12 +1842,12 @@ async function route(req, res) {
     // The canonical week also validates every active block and the ≤2-blocks rule.
     const week = canonicalWeeklyHours(data.hours_json, data.expected);
     if (!week) invalidHours();
+    const expected = hoursRevision(data.expected, invalidHours);
     const summary = summarizeWeeklyHours(week);
     try {
       const result = await scoped(viewer, (db) => db.query(
         "SELECT * FROM public.qmaps_set_owned_place_hours_guarded($1,$2,$3,$4)",
-        [hoursRoute[1], JSON.stringify(week), summary,
-          data.expected === null ? null : JSON.stringify(data.expected)],
+        [hoursRoute[1], JSON.stringify(week), summary, expected],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
@@ -1866,11 +1876,11 @@ async function route(req, res) {
         !Object.hasOwn(data, "special_hours") || !Object.hasOwn(data, "expected")) invalidSpecialHours();
     const special = canonicalSpecialHours(data.special_hours);
     if (special === undefined) invalidSpecialHours();
+    const expected = hoursRevision(data.expected, invalidSpecialHours);
     try {
       const result = await scoped(viewer, (db) => db.query(
         "SELECT * FROM public.qmaps_set_owned_place_special_hours_guarded($1,$2,$3)",
-        [specialHoursRoute[1], special === null ? null : JSON.stringify(special),
-          data.expected === null ? null : JSON.stringify(data.expected)],
+        [specialHoursRoute[1], special === null ? null : JSON.stringify(special), expected],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
