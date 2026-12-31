@@ -41,7 +41,8 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
 } = {}) {
   // A different tab can change the cookie while this tab's account is fresh.
   const account = useDirectoryAccount({ revalidateOnFocus: true });
-  const accountConfirmed = account.isSuccess && !account.isFetching;
+  // Paused offline checks retain cached successes, including the previous account.
+  const accountConfirmed = account.isSuccess && account.fetchStatus === "idle";
   const candidates = useQuery({
     queryKey: [...directoryCandidateKey, account.data, city || "", category || ""],
     queryFn: ({ signal }) => {
@@ -71,10 +72,10 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
   });
 
   const requiresPreferences = !!account.data;
-  const checkingPreferences = requiresPreferences && (preferences.isPending || preferences.isFetching);
+  const checkingPreferences = requiresPreferences && (preferences.isPending || preferences.fetchStatus !== "idle");
   const failed = account.isError || candidates.isError || (requiresPreferences && preferences.isError);
   // A stale account's pending reads cannot hide a failed identity check.
-  const loading = account.isPending || account.isFetching || (accountConfirmed &&
+  const loading = account.isPending || account.fetchStatus !== "idle" || (accountConfirmed &&
     (candidates.isPending || checkingPreferences || (failed && candidates.isFetching)));
   const ready = accountConfirmed && candidates.isSuccess && !checkingPreferences
     && (!requiresPreferences || preferences.isSuccess);

@@ -1,4 +1,4 @@
-import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,6 +28,7 @@ afterEach(() => {
   act(() => root.unmount());
   cache.clear();
   focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
   host.remove();
   notifyManager.setNotifyFunction(callback => { callback(); });
   vi.unstubAllGlobals();
@@ -214,6 +215,47 @@ async function browserRefocus() {
 }
 
 describe("recommendations account verification on browser focus", () => {
+  it("hides the previous account’s cards and actions on offline focus until the new account is verified", async () => {
+    const fixture = focusFixture();
+    await mount();
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).toHaveTextContent("Pas intéressé");
+    const before = fixture.requests.length;
+    fixture.setViewer("qa-two");
+    onlineManager.setOnline(false);
+    await browserRefocus();
+    await until(() => expect(host).not.toHaveTextContent(visible.name));
+    expect(host.querySelector("button")).toBeNull();
+    expect(fixture.requests).toHaveLength(before);
+
+    const finish = fixture.holdIdentity();
+    await act(async () => { onlineManager.setOnline(true); });
+    await until(() => expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]));
+    expect(host).not.toHaveTextContent(visible.name);
+    await act(async () => finish(Response.json({ id: "qa-two" })));
+    await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
+    expect(host).not.toHaveTextContent(visible.name);
+    expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+  });
+
+  it("withholds cached cards during an offline preference refresh until dismissals are known", async () => {
+    const fixture = focusFixture({ dismissed: false });
+    await mount();
+    await until(() => expect(host).toHaveTextContent(hidden.name));
+    onlineManager.setOnline(false);
+    await act(async () => { await cache.invalidateQueries({ queryKey: ["qmaps-directory-preferences", "qa-one"] }); });
+    await until(() => expect(host).not.toHaveTextContent(hidden.name));
+    expect(host.querySelector("button")).toBeNull();
+
+    const finish = fixture.holdPreferences();
+    await act(async () => { onlineManager.setOnline(true); });
+    await act(async () => finish(Response.json([
+      { id: hidden.id, city: null, dismissed: true, category_ids: [] },
+    ])));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+  });
+
   it("does not restore cached recommendations until the same account’s current dismissals are read", async () => {
     const fixture = focusFixture({ dismissed: false });
     await mount();

@@ -1924,6 +1924,37 @@ describe("deciding a claim in the QMAPS console", () => {
       url === queuePath || url === detailPath || options?.method === "POST" ? [[options?.method, url]] : []);
   }
 
+  it.each([
+    { decision: "approve", receipt: approvedDetail, message: "Demande approuvée." },
+    { decision: "reject", receipt: { ...approvedDetail, status: "rejected", attributionConfirmed: false }, message: "Demande refusée." },
+    { decision: "approve", receipt: { ...approvedDetail, decidedByViewer: false }, message: unconfirmed },
+  ] as const)("écarte une demande déjà traitée d’une file périmée ($decision, $message)", async ({ decision, receipt, message }) => {
+    const next = { ...pendingRow, id: otherRequestId, contactName: "Autre demandeur" };
+    let reads = 0;
+    const requests = await openApproval({
+      queue: () => Response.json(++reads < 3 ? [pendingRow] : [{ ...pendingRow, id: claimId.toUpperCase() }, next]),
+      post: () => Response.json({ status: receipt.status }),
+      detail: () => Response.json(receipt),
+    }, decision);
+    await act(async () => button(decision === "approve" ? confirmLabel : rejectLabel)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(message));
+    await vi.waitFor(() => expect(reads).toBe(2));
+    expect(host).not.toHaveTextContent(pendingRow.placeName);
+    expect(host).not.toHaveTextContent("Aucune demande en attente.");
+    expect(button("Examiner la demande")).toBeUndefined();
+    await vi.waitFor(() => expect(button("Actualiser les demandes")).toBeEnabled());
+    await act(async () => button("Actualiser les demandes")!.click());
+    await vi.waitFor(() => expect(button("Examiner la demande")).toBeEnabled());
+    await act(async () => button("Examiner la demande")!.click());
+    expect(host).toHaveTextContent(next.contactName);
+    expect(host).not.toHaveTextContent(pendingRow.contactName);
+    expect(button(confirmLabel)).toBeDisabled();
+    expect(requests()).toEqual([
+      ["GET", queuePath], ["POST", decision === "approve" ? approvePath : rejectPath],
+      ["GET", detailPath], ["GET", queuePath], ["GET", queuePath],
+    ]);
+  });
+
   it.each(["POST", "GET"])("bounds a stalled claim decision %s and verifies the exact receipt without resending", async stalled => {
     let submitted = false;
     let exactReads = 0;
