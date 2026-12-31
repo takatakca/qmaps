@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import type { QueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import OwnedClaimDecisionHistory from "@/components/account/OwnedClaimDecisionHistory";
@@ -108,7 +109,7 @@ const claimSubmissionConflict = "La demande n’est plus disponible";
 type ClosedClaims = Record<string, "withdrawn" | "decided">;
 type ClaimDrafts = {
   closedClaims: ClosedClaims;
-  setClosedClaims: Dispatch<SetStateAction<ClosedClaims>>;
+  setClosedClaims: React.Dispatch<React.SetStateAction<ClosedClaims>>;
   records: Record<string, ClaimDraft>;
   withdrawals: Record<string, ClaimWithdrawalAttempt>;
   sending: Set<string>;
@@ -890,10 +891,14 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
         // Another administrator's decision also closes this request.
         rememberDecision(attempt.id);
         if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
-            (attempt.decision === "reject" || receipt.attributionConfirmed) &&
-            (attempt.rejectionCode === undefined || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode)) {
-          note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." :
-            attempt.rejectionCode ? "Demande refusée. Motif visible par le demandeur." : "Demande refusée.";
+            (attempt.decision === "reject" || receipt.attributionConfirmed)) {
+          // A rollback can hide the stored reason. Keep the exact read available
+          // without reopening the request or retrying the decision.
+          if (attempt.rejectionCode && receipt.rejectionCode === undefined) retry = true;
+          else if (!attempt.rejectionCode || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode) {
+            note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." :
+              attempt.rejectionCode ? "Demande refusée. Motif enregistré." : "Demande refusée.";
+          }
         }
       }
     } catch (failure) {

@@ -72,12 +72,14 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
   });
 
   const requiresPreferences = !!account.data;
+  // A cached listing can leave the directory while this account stays signed in.
+  const checkingCandidates = candidates.isPending || candidates.fetchStatus !== "idle";
   const checkingPreferences = requiresPreferences && (preferences.isPending || preferences.fetchStatus !== "idle");
   const failed = account.isError || candidates.isError || (requiresPreferences && preferences.isError);
   // A stale account's pending reads cannot hide a failed identity check.
   const loading = account.isPending || account.fetchStatus !== "idle" || (accountConfirmed &&
-    (candidates.isPending || checkingPreferences || (failed && candidates.isFetching)));
-  const ready = accountConfirmed && candidates.isSuccess && !checkingPreferences
+    (checkingCandidates || checkingPreferences));
+  const ready = accountConfirmed && candidates.isSuccess && !checkingCandidates && !checkingPreferences
     && (!requiresPreferences || preferences.isSuccess);
 
   // A cached list may not include a dismissal made in a different tab.

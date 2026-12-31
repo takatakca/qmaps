@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire le motif après retour à l’ancienne API et suspendre les recommandations périmées, 344 tests ciblés réussis | suivre la CI et maintenir le gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner les confirmations de revendication sur les deux formats de l’API et réinitialiser le motif, 13 échecs reproduits puis 106 tests ciblés réussis | vérifier la CI et maintenir le gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter l’historique et le reçu de retrait de l’ancien compte au retour sur l’onglet ou à la reconnexion, 4 échecs reproduits puis 42 tests ciblés réussis | suivre la CI et maintenir le gel VPS2

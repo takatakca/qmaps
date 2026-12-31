@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DirectoryRecommendations from "@/components/recommendations/DirectoryRecommendations";
-import { useRecommendedBusinesses } from "@/hooks/useRecommendedBusinesses";
+import { directoryCandidateKey, directoryPreferenceKey, useRecommendedBusinesses } from "@/hooks/useRecommendedBusinesses";
 
 vi.mock("@/components/BusinessCard", () => ({
   default: ({ business }: { business: { name: string } }) => <p>{business.name}</p>,
@@ -170,6 +170,7 @@ function focusFixture({ dismissed = true } = {}) {
   let viewer: string | null = "qa-one";
   let nextSession: Promise<Response> | undefined;
   let nextPreferences: Promise<Response> | undefined;
+  let nextCandidates: Promise<Response> | undefined;
   const requests: Array<{ path: string; account: string | null; method: string }> = [];
   vi.stubGlobal("fetch", vi.fn(async (raw: string, init: RequestInit) => {
     const url = new URL(raw, "https://qmaps.ca");
@@ -182,8 +183,11 @@ function focusFixture({ dismissed = true } = {}) {
         nextSession = undefined;
         return held ?? (viewer ? Response.json({ id: viewer }) : Response.json({}, { status: 401 }));
       }
-      case "/directory":
-        return Response.json({ items: account === "qa-one" ? [hidden, visible] : account === "qa-two" ? [nextListing] : [guestListing], next: null });
+      case "/directory": {
+        const held = nextCandidates;
+        nextCandidates = undefined;
+        return held ?? Response.json({ items: account === "qa-one" ? [hidden, visible] : account === "qa-two" ? [nextListing] : [guestListing], next: null });
+      }
       case "/me/directory-preferences": {
         const held = nextPreferences;
         nextPreferences = undefined;
@@ -204,6 +208,11 @@ function focusFixture({ dismissed = true } = {}) {
       nextPreferences = new Promise(resolve => { finish = resolve; });
       return finish;
     },
+    holdCandidates: () => {
+      let finish!: (value: Response) => void;
+      nextCandidates = new Promise(resolve => { finish = resolve; });
+      return finish;
+    },
   };
 }
 
@@ -215,6 +224,49 @@ async function browserRefocus() {
 }
 
 describe("recommendations account verification on browser focus", () => {
+  it("waits for current candidates when the same account’s preferences finish first on focus", async () => {
+    const fixture = focusFixture({ dismissed: false });
+    await mount();
+    await until(() => expect(host).toHaveTextContent(hidden.name));
+    const finishIdentity = fixture.holdIdentity();
+    const finishPreferences = fixture.holdPreferences();
+    const finishCandidates = fixture.holdCandidates();
+    await browserRefocus();
+    await until(() => expect(host).not.toHaveTextContent(hidden.name));
+
+    await act(async () => finishIdentity(Response.json({ id: "qa-one" })));
+    await until(() => expect(fixture.requests.filter(item => item.path === "/me/directory-preferences")).toHaveLength(2));
+    expect(fixture.requests.filter(item => item.path === "/directory" && item.account === "qa-one")).toHaveLength(2);
+    await act(async () => finishPreferences(Response.json([])));
+    await until(() => expect(cache.getQueryState([...directoryPreferenceKey, "qa-one"])?.dataUpdateCount).toBe(2));
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(host).toHaveTextContent("Chargement…");
+    expect(host.querySelector("button")).toBeNull();
+
+    await act(async () => finishCandidates(Response.json({ items: [visible], next: null })));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(host).toHaveTextContent("Pas intéressé");
+    expect(fixture.requests.every(item => item.method === "GET")).toBe(true);
+  });
+
+  it("withholds cached cards and dismissals while only the candidate refresh is paused", async () => {
+    const fixture = focusFixture({ dismissed: false });
+    await mount();
+    await until(() => expect(host).toHaveTextContent(hidden.name));
+    onlineManager.setOnline(false);
+    await act(async () => { await cache.invalidateQueries({ queryKey: [...directoryCandidateKey, "qa-one"] }); });
+    await until(() => expect(host).not.toHaveTextContent(hidden.name));
+    expect(host).toHaveTextContent("Chargement…");
+    expect(host.querySelector("button")).toBeNull();
+
+    const finish = fixture.holdCandidates();
+    await act(async () => { onlineManager.setOnline(true); });
+    await act(async () => finish(Response.json({ items: [visible], next: null })));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+  });
+
   it("hides the previous account’s cards and actions on offline focus until the new account is verified", async () => {
     const fixture = focusFixture();
     await mount();
