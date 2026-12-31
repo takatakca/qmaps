@@ -151,6 +151,53 @@ describe("gestion depuis l’historique des revendications", () => {
     expect(checks).toBe(2);
   });
 
+  it.each(["absent", "ancien"] as const)("conserve le dernier nom ou masque sans reprendre un ancien droit du catalogue %s", async mode => {
+    const catalogues = [
+      [
+        { id: listing(1).placeId, claim_history_visible: false },
+        { id: listing(2).placeId, claim_history_visible: true, name: "Enseigne renommée" },
+      ],
+      mode === "absent" ? [] : [{ id: listing(1).placeId }, { id: listing(2).placeId }],
+      [
+        { id: listing(1).placeId, claim_history_visible: true, name: "Atelier rouvert" },
+        { id: listing(3).placeId, claim_history_visible: true, name: "Autre fiche" },
+      ],
+    ];
+    const request = vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method !== "GET") throw new Error("Lecture uniquement");
+      if (url === history) return Response.json({ items: first, nextAfter: first[19].placeId });
+      if (url === catalogue) return Response.json(catalogues.shift());
+      for (const after of [20, 40]) {
+        if (url === history + "&after=" + listing(after).placeId) return Response.json({
+          items: Array.from({ length: 20 }, (_, i) => listing(after + i + 1)), nextAfter: listing(after + 20).placeId,
+        });
+      }
+      if (url === history + "&after=" + listing(60).placeId) return page(listing(61));
+      throw new Error("Lecture inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    const title = (n: number) => host.querySelectorAll("li")[n - 1].querySelector("h3");
+    await open();
+    await vi.waitFor(() => expect(link(1)).toBeInTheDocument());
+    for (const size of [40, 60]) {
+      await click("Voir les demandes suivantes");
+      await vi.waitFor(() => expect(host.querySelectorAll("li")).toHaveLength(size));
+      expect(title(1)).toHaveTextContent(/^Fiche indisponible dans l’annuaire$/);
+      expect(title(2)).toHaveTextContent(/^Enseigne renommée$/);
+      expect(link(1)).toBeNull();
+      if (size === 40 || mode === "ancien") expect(link(2)).toBeInTheDocument();
+      else expect(link(2)).toBeNull();
+    }
+    await click("Voir les demandes suivantes");
+    await vi.waitFor(() => expect(host.querySelectorAll("li")).toHaveLength(61));
+    expect(title(1)).toHaveTextContent(/^Atelier rouvert$/);
+    expect(link(1)).toBeInTheDocument();
+    expect(title(2)).toHaveTextContent(/^Enseigne renommée$/);
+    expect(link(2)).toBeNull();
+    expect(link(3)).toBeNull();
+    expect(request).toHaveBeenCalledTimes(7);
+  });
+
   it.each([401, 409])("masque toutes les demandes si le catalogue refuse la session (%i)", async status => {
     pages(() => Response.json({ error: status === 401 ? "Connexion requise" : "Session modifiée" }, { status }));
     await open();

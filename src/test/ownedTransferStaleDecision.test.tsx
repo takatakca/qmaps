@@ -99,6 +99,73 @@ async function approveFirst() {
   await confirmDecision("Confirmer le transfert");
 }
 
+describe("confirmation de la version examinée du transfert", () => {
+  const checkbox = () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  const refresh = async () => {
+    await act(async () => {
+      await cache.invalidateQueries();
+      // Let React receive the queue result before checking the review.
+      await new Promise<void>(resolve => notifyManager.schedule(resolve));
+    });
+    expect(button("Annuler l’examen")).toBeEnabled();
+  };
+
+  it.each([
+    ["nom", { placeName: "Nouveau commerce" }, "approve"],
+    ["motif", { reason: "Demande corrigée" }, "reject"],
+    ["date", { createdAt: "2026-12-11T12:00:00Z" }, "approve"],
+    ["masquage", { approvalAvailable: false }, "approve"],
+  ] as const)("demande une nouvelle confirmation après changement de %s", async (_, change, operation) => {
+    const accepting = operation === "approve";
+    const submit = accepting ? "Confirmer le transfert" : "Confirmer le refus du transfert";
+    let current: Omit<typeof row, "reason"> & { reason: string | null } = row;
+    const { writes } = serve(url => {
+      if (url === firstPage) return Response.json({ items: [current], nextCursor: null });
+      throw new Error("Envoi inattendu");
+    });
+    await mount(admin, true);
+    await click(examine);
+    await click(accepting ? "Approuver le transfert" : "Refuser le transfert");
+    await act(async () => checkbox().click());
+    await refresh();
+    expect(checkbox()).toBeChecked();
+    expect(button(submit)).toBeEnabled();
+
+    current = { ...row, ...change };
+    await refresh();
+    expect(checkbox()).not.toBeChecked();
+    expect(button(submit)).toBeDisabled();
+    current = row;
+    await refresh();
+    expect(checkbox()).not.toBeChecked();
+    expect(button(submit)).toBeDisabled();
+    await act(async () => checkbox().click());
+    expect(button(submit)).toBeEnabled();
+    expect(writes()).toEqual([]);
+  });
+
+  it("ferme l’examen si la demande quitte la file, même si elle revient ensuite", async () => {
+    let present = true;
+    const { writes } = serve(url => {
+      if (url === queue) return Response.json(present ? [row] : []);
+      throw new Error("Envoi inattendu");
+    });
+    await mount();
+    await click(examine);
+    await click("Approuver le transfert");
+    await act(async () => checkbox().click());
+    present = false;
+    await act(async () => { await cache.invalidateQueries(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucun transfert en attente."));
+    present = true;
+    await act(async () => { await cache.invalidateQueries(); });
+    await vi.waitFor(() => expect(item(row.placeName)).toBeInTheDocument());
+    expect(button(examine)).toBeEnabled();
+    expect(checkbox()).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+});
+
 describe("pagination des transferts dans la console autonome", () => {
   const previous = "Page précédente";
   const following = "Page suivante";
@@ -700,6 +767,7 @@ describe("relecture des décisions de transfert", () => {
     await approveFirst();
     await vi.waitFor(() => expect(button(examine, item(next.placeName))).toBeEnabled());
     expect(host).toHaveTextContent(confirmed);
+    expect(host).toHaveTextContent("Le titulaire peut avoir changé depuis.");
     expect(item(row.placeName)).toBeNull();
     expect(host).not.toHaveTextContent(clarification);
     expect(button(refresh)).toBeEnabled();

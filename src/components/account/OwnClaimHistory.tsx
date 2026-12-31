@@ -63,15 +63,28 @@ async function currentListings(viewer: string, signal: AbortSignal): Promise<Cat
   return null;
 }
 
-function earlierItem(item: Item, catalogue: Catalogue | null | undefined): Item {
-  const listing = catalogue?.[item.placeId];
-  const managed = offersManagement(item);
-  const name = listing?.name === undefined ? item.name : listing.name;
-  return {
-    ...item,
-    name: catalogue === null && managed ? null : name,
-    managementAvailable: managed && !!listing,
-  };
+function historyItems(pages: HistoryPage[]): Item[] {
+  const latest = pages.at(-1);
+  if (!latest || pages.length === 1) return latest?.items ?? [];
+  // A transfer can remove a listing from the next catalogue. Keep the
+  // last explicit name or removal seen since its history row was read.
+  const names = new Map<string, string | null>();
+  for (const part of pages) {
+    for (const [id, listing] of Object.entries(part.earlierAccess ?? {})) {
+      if (listing.name !== undefined && names.has(id)) names.set(id, listing.name);
+    }
+    for (const item of part.items) names.set(item.placeId, item.name);
+  }
+  // Earlier catalogues never grant access to the merchant workspace.
+  const catalogue = latest.earlierAccess;
+  return pages.flatMap(part => part === latest ? part.items : part.items.map(item => {
+    const managed = offersManagement(item);
+    return {
+      ...item,
+      name: catalogue === null && managed ? null : names.get(item.placeId) ?? null,
+      managementAvailable: managed && !!catalogue?.[item.placeId],
+    };
+  }));
 }
 
 export default function OwnClaimHistory({ viewer, available, onVerifySession }: {
@@ -104,8 +117,7 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
   // History may be retained during a refresh or an error. Only a fresh
   // account-bound response can offer a shortcut to the merchant workspace.
   const latest = query.data?.pages.at(-1);
-  const items = denied || unavailable ? [] : query.data?.pages.flatMap(part =>
-    part === latest ? part.items : part.items.map(item => earlierItem(item, latest?.earlierAccess))) ?? [];
+  const items = denied || unavailable ? [] : historyItems(query.data?.pages ?? []);
   const confirmed = query.isSuccess && query.isFetchedAfterMount && query.fetchStatus === "idle";
 
   return <section aria-labelledby="qmaps-my-claims" className="space-y-4">

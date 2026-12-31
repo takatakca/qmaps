@@ -88,7 +88,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const listRoute = pagingAvailable ? route + "/page?" + params : route + scope;
   const [review, setReview] = useState<Transfer | null>(null);
   const [decision, setDecision] = useState<Decision | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmation, setConfirmation] = useState<Transfer | null>(null);
   const [note, setNote] = useState("");
   const localDecision = useState<Attempt | null>(null);
   const localCreation = useState<TransferInitiationAttempt | null>(null);
@@ -105,7 +105,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const running = useRef<AbortController | null>(null);
   useEffect(() => () => running.current?.abort(), []);
 
-  const closeReview = useCallback(() => { setReview(null); setDecision(null); setConfirmed(false); setNote(""); }, []);
+  const closeReview = useCallback(() => { setReview(null); setDecision(null); setConfirmation(null); setNote(""); }, []);
   useEffect(() => {
     closeReview();
     if (!pagingAvailable) setHistory([null]);
@@ -126,6 +126,14 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const items = rows.filter(row => !decided.has(row.id.toLowerCase()));
   const stalePage = items.length !== rows.length;
   const selected = review && items.find(row => sameParties(row, review));
+  // Consent applies to the details reviewed, even when the four IDs stay the same.
+  const confirmed = !!confirmation && !!selected && sameParties(confirmation, selected) &&
+    confirmation.approvalAvailable === selected.approvalAvailable && confirmation.placeName === selected.placeName &&
+    confirmation.reason === selected.reason && confirmation.createdAt === selected.createdAt;
+  useEffect(() => {
+    if (review && query.isSuccess && !selected) closeReview();
+    else if (confirmation && !confirmed) setConfirmation(null);
+  }, [review, query.isSuccess, selected, closeReview, confirmation, confirmed]);
   const previous = pagingAvailable && history.length > 1;
   const nextCursor = query.isSuccess ? query.data.nextCursor : null;
   const next = nextCursor !== null && !history.includes(nextCursor) ? nextCursor : null;
@@ -163,7 +171,9 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
     if (result === "confirmed") {
       setStatus({
         placeId: attempt.transfer.placeId,
-        message: attempt.decision === "approve" ? "Transfert approuvé et attribution confirmée." : "Refus du transfert confirmé.",
+        message: attempt.decision === "approve"
+          ? "Transfert approuvé et attribution confirmée. Le titulaire peut avoir changé depuis."
+          : "Refus du transfert confirmé.",
       });
     } else setError("Le reçu ne confirme pas cette décision pour votre session. Vérifiez l’attribution actuelle séparément.");
     await query.refetch();
@@ -275,9 +285,9 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
             {!selected.approvalAvailable && <p>Le transfert ne peut pas être approuvé dans l’état actuel.</p>}
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" aria-pressed={decision === "approve"} disabled={locked || !selected.approvalAvailable}
-                onClick={() => { setDecision("approve"); setConfirmed(false); }}>Approuver le transfert</Button>
+                onClick={() => { setDecision("approve"); setConfirmation(null); }}>Approuver le transfert</Button>
               <Button type="button" variant="outline" aria-pressed={decision === "reject"} disabled={locked}
-                onClick={() => { setDecision("reject"); setConfirmed(false); }}>Refuser le transfert</Button>
+                onClick={() => { setDecision("reject"); setConfirmation(null); }}>Refuser le transfert</Button>
             </div>
             {decision && <div className="space-y-2">
               <label className="block text-sm">Note interne facultative
@@ -286,7 +296,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
               {!noteValid && <p role="alert">La note doit être sur une seule ligne et compter au plus 500 caractères.</p>}
               <label className="flex items-start gap-2">
                 <input type="checkbox" checked={confirmed} disabled={locked || (decision === "approve" && !selected.approvalAvailable)}
-                  onChange={event => setConfirmed(event.target.checked)} />
+                  onChange={event => setConfirmation(event.target.checked ? selected : null)} />
                 {decision === "approve" ? "J’ai vérifié que le compte proposé peut reprendre la gestion de cette fiche." : "Je confirme que cette demande doit être refusée."}
               </label>
               <Button type="button" disabled={locked || !!pending || !confirmed || !noteValid || (decision === "approve" && !selected.approvalAvailable)}
