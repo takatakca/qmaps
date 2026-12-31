@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, onlineManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
@@ -224,6 +224,56 @@ describe("recent claim decisions from the administrator's account", () => {
       vi.useRealTimers();
     }
   });
+  it.each(["focus", "reconnect", "late", "hidden", "reassigned", "rejection"])(
+    "keeps a decision but rechecks its attribution after another tab could have changed it (%s)", async scenario => {
+      const rejected = scenario === "rejection";
+      const row = rejected ? rejection : scenario === "hidden" ? { ...approval, placeId: null, placeName: null } : approval;
+      const exact = rx(row.id);
+      const initial = scenario !== "reassigned";
+      let count = 0;
+      let release!: (response: Response) => void;
+      const snapshot = () => Response.json({ ...receipt, attributionConfirmed: initial });
+      const reads = await open(url => {
+        if (url === history) return Response.json({ account: admin.id, items: [row] });
+        if (url !== exact) return;
+        if (rejected) return Response.json({ ...receipt, id: row.id, status: "rejected", rejectionCode: "contact_unverified" });
+        if (++count > 1) return Response.json({ ...receipt, attributionConfirmed: !initial });
+        return scenario === "late" ? new Promise<Response>(resolve => { release = resolve; }) : snapshot();
+      });
+      await click("Décisions récentes");
+      await click("Relire le reçu");
+      if (scenario === "late") expect(panel()).toHaveTextContent("Vérification du reçu exact");
+      else expect(result()).toHaveTextContent(rejected ? "Coordonnées non confirmées"
+        : initial ? "actuelle est confirmée" : "actuelle n’est pas confirmée");
+
+      const online = onlineManager.isOnline();
+      try {
+        if (scenario === "reconnect") {
+          await act(async () => onlineManager.setOnline(false));
+          await act(async () => onlineManager.setOnline(true));
+        } else {
+          await act(async () => focusManager.setFocused(false));
+          await act(async () => focusManager.setFocused(true));
+        }
+        if (scenario === "late") await act(async () => release(snapshot()));
+        expect(reads()).toEqual([history, exact]);
+        if (rejected) {
+          expect(result()).toHaveTextContent("Coordonnées non confirmées");
+          expect(result()).not.toHaveTextContent("La gestion a pu changer");
+          return;
+        }
+        expect(result()).toHaveTextContent("Demande approuvée");
+        expect(result()).not.toHaveTextContent("L’attribution actuelle");
+        expect(result()).toHaveTextContent("Relisez le reçu pour vérifier l’attribution.");
+        await click("Relire le reçu");
+        expect(result()).toHaveTextContent(initial ? "actuelle n’est pas confirmée" : "actuelle est confirmée");
+        expect(reads()).toEqual([history, exact, exact]);
+      } finally {
+        await act(async () => { focusManager.setFocused(undefined); onlineManager.setOnline(online); });
+      }
+    },
+  );
+
   it("recovers the exact decision receipt after a stalled history read", async () => {
     const exact = rx(approval.id);
     let finishLate: ((response: Response) => void) | undefined;
