@@ -41,7 +41,7 @@ function requestWith(handler: (path: string, method: string, options: RequestIni
   const request = vi.fn(async (path: string, options: RequestInit) => {
     const method = options.method ?? "GET";
     if (path === exact && method === "POST") expect(JSON.parse(String(options.body))).toEqual({ confirmed: true });
-    if (path === api + `places/${place.id}`) return Response.json({ ...place, claimable: true });
+    if (path === api + `places/${place.id}?account=${viewer}`) return Response.json({ ...place, claimable: true });
     return handler(path, method, options);
   });
   vi.stubGlobal("fetch", request);

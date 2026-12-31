@@ -144,6 +144,21 @@ function useClaimDrafts() {
 }
 
 const forAccount = (path: string, userId: string) => path + "?" + new URLSearchParams({ account: userId });
+
+// A legacy decision predates any subsequent transfer. Verify current rights
+// against the exact listing in this account's management catalogue.
+async function catalogueManagement(userId: string, placeId: string, signal: AbortSignal): Promise<NonNullable<ClaimState["management"]>> {
+  try {
+    const owned = await ownedApiWithDeadline<unknown>(forAccount("me/places", userId), signal);
+    if (!signal.aborted && Array.isArray(owned) && owned.every(row => row && typeof row.id === "string" && row.id.trim())) {
+      return owned.some(row => row.id === placeId) ? "available" : "unavailable";
+    }
+  } catch (error) {
+    if (signal.aborted || needsSessionVerification(error)) throw error;
+  }
+  return "unknown";
+}
+
 const missingRoute = (error: unknown) => error instanceof QmapsRequestError && error.status === 404;
 const ambiguousResponse = (error: unknown) => !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
 const needsSessionVerification = (error: unknown) => error instanceof QmapsRequestError &&
@@ -341,20 +356,6 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
   </section>;
 }
 
-// A legacy decision predates any subsequent transfer. Verify current rights
-// against the exact listing in this account's management catalogue.
-async function catalogueManagement(userId: string, placeId: string, signal: AbortSignal): Promise<NonNullable<ClaimState["management"]>> {
-  try {
-    const owned = await ownedApiWithDeadline<unknown>(forAccount("me/places", userId), signal);
-    if (!signal.aborted && Array.isArray(owned) && owned.every(row => row && typeof row.id === "string" && row.id.trim())) {
-      return owned.some(row => row.id === placeId) ? "available" : "unavailable";
-    }
-  } catch (error) {
-    if (signal.aborted || needsSessionVerification(error)) throw error;
-  }
-  return "unknown";
-}
-
 export function OwnedClaim({ userId, place, onVerifySession }: {
   userId: string; place: QmapsPlace; onVerifySession: () => void;
 }) {
@@ -373,6 +374,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   const query = useQuery<ClaimState>({
     queryKey,
     queryFn: async ({ signal }) => {
+      let current: QmapsPlace | null | undefined;
       const { status, reason, claimId, managementAvailable, rejectionCode: receivedCode } = await ownedApiWithDeadline<(Partial<Status> & {
         reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
       }) | undefined>(path, signal) ?? {};
@@ -402,18 +404,17 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (managementAvailable === true) return { ...claim, management: "available" };
       // A previous decision does not determine current eligibility. Only a
       // fresh listing read can enable a new request.
-      let current: QmapsPlace | undefined;
       try {
-        current = await ownedApiWithDeadline<QmapsPlace>(placePath, signal);
+        if (current === undefined) current = await ownedApiWithDeadline<QmapsPlace>(forAccount(placePath, userId), signal);
+        if (current?.id === place.id && typeof current.claimable === "boolean") {
+          if (!current.claimable && managementAvailable === undefined && !signal.aborted) {
+            return { ...claim, eligibility: "ineligible", management: await catalogueManagement(userId, place.id, signal) };
+          }
+          return { ...claim, eligibility: current.claimable ? "eligible" : "ineligible" };
+        }
       } catch (error) {
         if (signal.aborted || needsSessionVerification(error)) throw error;
         if (missingRoute(error)) return { ...claim, eligibility: "ineligible" };
-      }
-      if (current?.id === place.id && typeof current.claimable === "boolean") {
-        if (!current.claimable && managementAvailable === undefined && !signal.aborted) {
-          return { ...claim, eligibility: "ineligible", management: await catalogueManagement(userId, place.id, signal) };
-        }
-        return { ...claim, eligibility: current.claimable ? "eligible" : "ineligible" };
       }
       return { ...claim, eligibility: "unknown" };
     },

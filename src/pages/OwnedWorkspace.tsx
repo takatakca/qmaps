@@ -1023,13 +1023,16 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
 }) {
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
-    queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
+    queryFn: ({ signal }) => {
+      const account = claimEntry ? "?" + new URLSearchParams({ account: user.id }) : "";
+      return ownedApiWithDeadline<QmapsPlace>("places/" + placeId + account, signal);
+    },
     networkMode: "always",
     retry: false,
   });
   if (place.isPending) return <p>Chargement de la fiche…</p>;
   if (place.isError) {
-    const expiredSession = claimEntry && place.error instanceof QmapsRequestError && place.error.status === 401;
+    const expiredSession = claimEntry && merchantCatalogueSessionRefused(place.error);
     const unavailable = <div role="alert" className="space-y-2">
       <p>{place.error.message}</p>
       {expiredSession
