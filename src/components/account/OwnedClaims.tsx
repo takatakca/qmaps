@@ -515,7 +515,15 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
   const status = query.data?.status;
   const eligibility = query.data?.eligibility;
   const management = query.data?.management;
-  const unlisted = management === "unlisted";
+  // A failed owner lookup or a second transfer cannot confirm republication.
+  // Keep the last removal scoped to this account and listing while retrying.
+  const [hiddenScope, setHiddenScope] = useState<string | null>(null);
+  const listed = management === "available" || eligibility === "eligible";
+  useLayoutEffect(() => {
+    if (management === "unlisted") setHiddenScope(draftKey);
+    else if (listed) setHiddenScope(null);
+  }, [draftKey, listed, management]);
+  const unlisted = management === "unlisted" || (!listed && hiddenScope === draftKey);
   const canManage = !sessionRequired && !withdrawal?.sessionRequired && query.isSuccess &&
     query.isFetchedAfterMount && !query.isFetching && management === "available";
   const missingAfterReceipt = deliveryConfirmed && status === "none";

@@ -463,8 +463,23 @@ describe("claiming a QMAPS listing", () => {
   const thisOwned = { id: placeId, name: "Restaurant Pilote", city: "Montréal" };
 
   it("masque la gestion après approbation hors annuaire sans nier le reçu ni attribuer la fiche à un tiers", async () => {
-    const request = approvedClaim(oldApproval, () => Response.json([{ ...thisOwned, claim_history_visible: false }]));
+    let ready = false;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ ...thisOwned, claimable: false });
+      if (url === claimPath) return Response.json(oldApproval);
+      if (url === ownedCatalogue) return ready
+        ? Response.json([{ ...thisOwned, claim_history_visible: false }])
+        : Response.json({ error: "Catalogue indisponible" }, { status: 503 });
+      throw new Error("Unexpected request: " + url);
+    });
+    vi.stubGlobal("fetch", request);
     await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent(unknownAccess));
+    ready = true;
+    await act(async () => button("Vérifier l’accès")!.click());
+    await vi.waitFor(() => expect(host).not.toHaveTextContent(unknownAccess));
     await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée."));
     expect(host.querySelector(`a[href="${managementUrl}"]`)).toBeNull();
     expect(host).not.toHaveTextContent(lostAccess);
