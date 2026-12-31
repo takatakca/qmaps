@@ -41,6 +41,12 @@ async function click(label: string) {
   await vi.waitFor(() => expect(button(label)).toBeEnabled());
   await act(async () => button(label)!.click());
 }
+async function chooseReason() {
+  await act(async () => {
+    reason().value = "business_mismatch";
+    reason().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
 async function mount(coded = false) {
   await act(async () => root.render(<QueryClientProvider client={cache}>
     <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
@@ -76,10 +82,7 @@ describe("version examinée de la demande de gestion", () => {
     await click("Examiner la demande");
     if (!approval) await click("Refuser");
     const consent = async () => {
-      if (coded) await act(async () => {
-        reason().value = "business_mismatch";
-        reason().dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      if (coded) await chooseReason();
       await act(async () => checkbox().click());
       await click(submit);
     };
@@ -108,6 +111,90 @@ describe("version examinée de la demande de gestion", () => {
     await act(async () => { await cache.refetchQueries(); });
     await vi.waitFor(() => expect(checkbox()).not.toBeChecked());
     expect(button("Confirmer l’attribution")).toBeDisabled();
+  });
+
+  it.each([true, false])("annule un refus si la disponibilité du motif change (initialement %s)", async coded => {
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+      requests.push(options.method!);
+      return Response.json([row]);
+    });
+    await mount(coded);
+    await click("Examiner la demande");
+    await click("Refuser");
+    if (coded) await chooseReason();
+    await act(async () => checkbox().click());
+    expect(button("Confirmer le refus")).toBeEnabled();
+    await mount(!coded);
+    expect(checkbox()).not.toBeChecked();
+    expect(button("Confirmer le refus")).toBeDisabled();
+    await mount(coded);
+    if (coded) expect(reason()).toHaveValue("");
+    expect(checkbox()).not.toBeChecked();
+    expect(button("Confirmer le refus")).toBeDisabled();
+    expect(requests).toEqual(["GET"]);
+  });
+
+  it("oublie le motif et l’accord si une demande non versionnée change", async () => {
+    let message = row.message;
+    vi.stubGlobal("fetch", async () => Response.json([{ ...row, reviewVersion: undefined, message }]));
+    await mount(true);
+    await click("Examiner la demande");
+    await click("Refuser");
+    await chooseReason();
+    await act(async () => checkbox().click());
+    await act(async () => { await cache.refetchQueries(); });
+    expect(checkbox()).toBeChecked();
+    message = "Le demandeur a fourni de nouvelles précisions.";
+    await act(async () => { await cache.refetchQueries(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent(message));
+    expect(checkbox()).not.toBeChecked();
+    expect(reason()).toHaveValue("");
+    expect(button("Confirmer le refus")).toBeDisabled();
+  });
+
+  it.each([true, false])("relit sans rejouer le refus après un changement de protocole (version initiale %s)", async versioned => {
+    const writes: unknown[] = [];
+    const reads: string[] = [];
+    const code = { rejectionCode: "business_mismatch" };
+    const legacy = { ...row, reviewVersion: undefined };
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (options.method === "GET") {
+        reads.push(url);
+        if (url === queue + account) return Response.json(writes.length === 2 ? [] :
+          [versioned === (writes.length === 0) ? row : legacy]);
+        if (url === receipt) return Response.json({ id: row.id, status: "rejected", decidedByViewer: true,
+          attributionConfirmed: false, ...code });
+      }
+      if (options.method === "POST" && url === queue + "/" + row.id + "/reject-with-reason" + account) {
+        writes.push(JSON.parse(String(options.body)));
+        return writes.length === 1
+          ? Response.json({ error: versioned ? "Confirmation de la vérification requise" :
+            "Actualisez la console et confirmez la version examinée de la demande." }, { status: 400 })
+          : Response.json({ status: "rejected" });
+      }
+      throw new Error("Opération inattendue");
+    });
+    await mount(true);
+    await click("Examiner la demande");
+    await click("Refuser");
+    const reject = async () => {
+      await chooseReason();
+      await act(async () => checkbox().click());
+      await click("Confirmer le refus");
+    };
+    await reject();
+    await vi.waitFor(() => expect(reads).toEqual([queue + account, queue + account]));
+    expect(writes).toHaveLength(1);
+    expect(checkbox()).not.toBeChecked();
+    expect(reason()).toHaveValue("");
+    expect(button("Confirmer le refus")).toBeDisabled();
+    await reject();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+    expect(reads).toEqual([queue + account, queue + account, receipt, queue + account]);
+    const modern = { confirmed: { reviewVersion: row.reviewVersion }, ...code };
+    const old = { confirmed: true, ...code };
+    expect(writes).toEqual(versioned ? [modern, old] : [old, modern]);
   });
 
   it.each([null, 123, "a".repeat(63), "G".repeat(64), "a".repeat(64) + "\n"])(

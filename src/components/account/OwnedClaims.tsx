@@ -682,12 +682,13 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
   const sendingReview = busy && confirmed ? reviewing : null;
   const needsReason = decision === "reject" && rejectionReasonAvailable;
-  // A background read can change the version without changing the displayed fields.
-  const reviewVersion = query.data?.find(row => row.id === reviewing)?.reviewVersion;
+  // A legacy queue has no version. Consent still belongs to the exact row
+  // and to the refusal mode that was shown to the reviewer.
+  const reviewedClaim = query.data?.find(row => row.id === reviewing);
   useLayoutEffect(() => {
     setConfirmed(false);
     setSelectedReason(undefined);
-  }, [reviewVersion, userId]);
+  }, [reviewedClaim, userId, needsReason]);
 
   function examine(id: string) {
     if (locked || query.isError || isUnresolved(id)) return;
@@ -808,7 +809,9 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
           setError(attempt.rejectionCode && missingRoute(failure)
             ? "Ce serveur ne confirme pas la disponibilité des motifs de refus. Actualisez la console avant de réessayer."
             : failure.message);
-          if (failure.status === 409) {
+          // A rollout or rollback can change the required confirmation format
+          // between GET and POST. Refresh once, without replaying the decision.
+          if (failure.status === 400 || failure.status === 409) {
             setSelectedReason(undefined);
             await query.refetch();
           }

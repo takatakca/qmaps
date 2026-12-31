@@ -99,6 +99,116 @@ async function approveFirst() {
   await confirmDecision("Confirmer le transfert");
 }
 
+describe("confirmation de la version examinée du transfert", () => {
+  const checkbox = () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  const refresh = async () => {
+    await act(async () => {
+      await cache.invalidateQueries();
+      // Let React receive the queue result before checking the review.
+      await new Promise<void>(resolve => notifyManager.schedule(resolve));
+    });
+    expect(button("Annuler l’examen")).toBeEnabled();
+  };
+
+  it.each([
+    ["approbation", true, approve, "Approuver le transfert", "Confirmer le transfert"],
+    ["refus", false, reject, "Refuser le transfert", "Confirmer le refus du transfert"],
+  ] as const)("associe la version relue à la décision (%s) et réinitialise l’examen après un conflit", async (_, paged, action, choose, submit) => {
+    const list = paged ? firstPage : queue;
+    let reviewVersion = "a".repeat(64);
+    const { request, reads, writes } = serve((url, options) => {
+      if (url === list) {
+        const items = [{ ...row, reviewVersion }];
+        return Response.json(paged ? { items, nextCursor: null } : items);
+      }
+      if (url === action && options.method === "POST") return responseError(409, stale);
+      throw new Error("Requête inattendue");
+    });
+    await mount(admin, paged);
+    await click(examine);
+    await click(choose);
+    await act(async () => checkbox().click());
+    expect(button(submit)).toBeEnabled();
+    reviewVersion = "b".repeat(64);
+    await refresh();
+    expect(checkbox()).not.toBeChecked();
+    expect(button(submit)).toBeDisabled();
+    await confirmDecision(submit);
+    await vi.waitFor(() => expect(button(examine)).toBeEnabled());
+    expect(host).toHaveTextContent(stale);
+    expect(checkbox()).toBeNull();
+    expect(reads()).toEqual([list, list, list]);
+    expect(writes()).toEqual([action]);
+    const post = request.mock.calls.find(([url]) => url === action)!;
+    expect(JSON.parse(String(post[1].body))).toEqual({ confirmed: true, note: null, expected: { ...parties, reviewVersion } });
+  });
+
+  it.each([null, 42, "A".repeat(64), "g".repeat(64), "a".repeat(63), "a".repeat(64) + "\n"])(
+    "refuse toute la file si une version fournie est invalide (%j)", async reviewVersion => {
+      const { writes } = serve(() => Response.json([row, { ...next, reviewVersion }]));
+      await mount();
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier la file des transferts."));
+      expect(button(examine)).toBeUndefined();
+      expect(writes()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["nom", { placeName: "Nouveau commerce" }, "approve"],
+    ["motif", { reason: "Demande corrigée" }, "reject"],
+    ["date", { createdAt: "2026-12-11T12:00:00Z" }, "approve"],
+    ["masquage", { approvalAvailable: false }, "approve"],
+  ] as const)("demande une nouvelle confirmation après changement de %s", async (_, change, operation) => {
+    const accepting = operation === "approve";
+    const submit = accepting ? "Confirmer le transfert" : "Confirmer le refus du transfert";
+    let current: Omit<typeof row, "reason"> & { reason: string | null } = row;
+    const { writes } = serve(url => {
+      if (url === firstPage) return Response.json({ items: [current], nextCursor: null });
+      throw new Error("Envoi inattendu");
+    });
+    await mount(admin, true);
+    await click(examine);
+    await click(accepting ? "Approuver le transfert" : "Refuser le transfert");
+    await act(async () => checkbox().click());
+    await refresh();
+    expect(checkbox()).toBeChecked();
+    expect(button(submit)).toBeEnabled();
+
+    current = { ...row, ...change };
+    await refresh();
+    expect(checkbox()).not.toBeChecked();
+    expect(button(submit)).toBeDisabled();
+    current = row;
+    await refresh();
+    expect(checkbox()).not.toBeChecked();
+    expect(button(submit)).toBeDisabled();
+    await act(async () => checkbox().click());
+    expect(button(submit)).toBeEnabled();
+    expect(writes()).toEqual([]);
+  });
+
+  it("ferme l’examen si la demande quitte la file, même si elle revient ensuite", async () => {
+    let present = true;
+    const { writes } = serve(url => {
+      if (url === queue) return Response.json(present ? [row] : []);
+      throw new Error("Envoi inattendu");
+    });
+    await mount();
+    await click(examine);
+    await click("Approuver le transfert");
+    await act(async () => checkbox().click());
+    present = false;
+    await act(async () => { await cache.invalidateQueries(); });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucun transfert en attente."));
+    present = true;
+    await act(async () => { await cache.invalidateQueries(); });
+    await vi.waitFor(() => expect(item(row.placeName)).toBeInTheDocument());
+    expect(button(examine)).toBeEnabled();
+    expect(checkbox()).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+});
+
 describe("pagination des transferts dans la console autonome", () => {
   const previous = "Page précédente";
   const following = "Page suivante";
@@ -645,5 +755,131 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     expect(host).not.toHaveTextContent(stale);
     expect(host).not.toHaveTextContent(row.placeName);
     expect(button(examine, item(next.placeName))).toBeEnabled();
+  });
+});
+
+describe("relecture des décisions de transfert", () => {
+  const refresh = "Actualiser les transferts";
+  const rejected = { ...approved, status: "rejected", attributionConfirmed: false };
+  const refusal = "Refus du transfert confirmé.";
+
+  it.each([
+    ["refus avec attribution", reject, rejected, refusal],
+    ["approbation sans attribution", approve, approved, confirmed],
+  ] as const)("attend un reçu cohérent (%s)", async (_, route, receipt, message) => {
+    let readCount = 0;
+    const conflict = { ...receipt, attributionConfirmed: !receipt.attributionConfirmed };
+    const { reads, writes } = serve((url, options) => {
+      if (url === queue) return Response.json(readCount === 2 ? [next] : [row, next]);
+      if (url === route && options.method === "POST") return Response.json(conflict);
+      if (url === exact) return Response.json(++readCount === 1 ? conflict : receipt);
+      throw new Error("Unexpected transfer call");
+    });
+    await mount();
+    if (route === approve) await approveFirst();
+    else {
+      await click(examine);
+      await click("Refuser le transfert");
+      await confirmDecision("Confirmer le refus du transfert");
+    }
+    await vi.waitFor(() => expect(button(reread)).toBeEnabled());
+    expect(host).not.toHaveTextContent(message);
+    expect(button(examine, item(next.placeName))).toBeDisabled();
+    expect(reads()).toEqual([queue, exact]);
+    await clickQueueButton(reread);
+    await vi.waitFor(() => expect(host).toHaveTextContent(message));
+    expect(button(examine, item(next.placeName))).toBeEnabled();
+    expect(reads()).toEqual([queue, exact, exact, queue]);
+    expect(writes()).toEqual([route]);
+  });
+
+  it.each([false, true])("écarte la demande déjà jugée et conserve les autres, pagination %s", async paging => {
+    let fresh = false;
+    const list = paging ? firstPage : queue;
+    const another = { ...row, id: "381a0000-0000-4000-8000-000000000030" };
+    const clarification = "Une autre demande pour cette fiche reste à examiner.";
+    const { reads, writes } = serve((url, options) => {
+      if (url === list) {
+        const items = [fresh ? another : row, next];
+        return Response.json(paging ? { items, nextCursor: null } : items);
+      }
+      if (url === approve && options.method === "POST") return Response.json(approved);
+      throw new Error("Unexpected transfer call");
+    });
+    await mount(admin, paging);
+    await approveFirst();
+    await vi.waitFor(() => expect(button(examine, item(next.placeName))).toBeEnabled());
+    expect(host).toHaveTextContent(confirmed);
+    expect(host).toHaveTextContent("Le titulaire peut avoir changé depuis.");
+    expect(item(row.placeName)).toBeNull();
+    expect(host).not.toHaveTextContent(clarification);
+    expect(button(refresh)).toBeEnabled();
+    fresh = true;
+    await clickQueueButton(refresh);
+    await vi.waitFor(() => expect(button(examine, item(another.placeName))).toBeEnabled());
+    expect(host).toHaveTextContent(clarification);
+    expect(button(refresh)).toBeUndefined();
+    expect(reads()).toEqual([list, list, list]);
+    expect(writes()).toEqual([approve]);
+  });
+
+  it("conserve la clôture après navigation sans attribuer la décision d’un autre administrateur", async () => {
+    let fresh = false;
+    const { writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
+      if (url === `/api/v1/browser/console?account=${admin}`)
+        return Response.json({ places: 2, accounts: 4, media: 0, database: "PostgreSQL", owner_transfers_available: true });
+      if (url === queue) return Response.json(fresh ? [] : [row]);
+      if (url === approve && options.method === "POST") return responseError(503, "Réponse perdue");
+      if (url === exact) return Response.json({ ...rejected, decidedByViewer: false });
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected transfer call");
+    });
+    await mountWorkspace();
+    await approveFirst();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le reçu ne confirme pas cette décision"));
+    expect(host).not.toHaveTextContent(confirmed);
+    expect(host).not.toHaveTextContent(refusal);
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
+    await vi.waitFor(() => expect(button(refresh)).toBeEnabled());
+    expect(item(row.placeName)).toBeNull();
+    expect(host).not.toHaveTextContent("Aucun transfert en attente.");
+    fresh = true;
+    await clickQueueButton(refresh);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucun transfert en attente."));
+    expect(button(refresh)).toBeUndefined();
+    expect(writes()).toEqual([approve]);
+  });
+
+  it("masque la file après une perte de session pendant l’actualisation", async () => {
+    let viewer = admin;
+    const { reads, writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: viewer, handle: "qa-admin", roles: ["admin"] });
+      if (url.startsWith("/api/v1/browser/console?account="))
+        return Response.json({ places: 2, accounts: 4, media: 0, database: "PostgreSQL", owner_transfers_available: true });
+      if (url === queue) return viewer === admin ? Response.json([row, next]) : responseError(409, "Session modifiée");
+      if (url === base + "?account=" + otherAdmin) return Response.json([next]);
+      if (url === approve && options.method === "POST") return Response.json(approved);
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected transfer call");
+    });
+    await mountWorkspace();
+    await approveFirst();
+    await vi.waitFor(() => expect(button(refresh)).toBeEnabled());
+    viewer = otherAdmin;
+    await clickQueueButton(refresh);
+    const verify = () => host.querySelector<HTMLButtonElement>('button[aria-label="Vérifier ma connexion pour les transferts de gestion"]');
+    await vi.waitFor(() => expect(verify()).toBeEnabled());
+    expect(item(next.placeName)).toBeNull();
+    expect(host).not.toHaveTextContent(confirmed);
+    expect(button(refresh)).toBeUndefined();
+    await act(async () => verify()!.click());
+    await vi.waitFor(() => expect(button(examine, item(next.placeName))).toBeEnabled());
+    expect(host).not.toHaveTextContent(confirmed);
+    expect(button(refresh)).toBeUndefined();
+    expect(reads().filter(url => url.startsWith(base))).toEqual([queue, queue, queue, base + "?account=" + otherAdmin]);
+    expect(writes()).toEqual([approve]);
   });
 });

@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | rendre les transferts compatibles avec 071 et relire les premières demandes après un changement de version ou de motif, 24 échecs reproduits puis 268 tests ciblés réussis | livrer la console compatible puis les migrations et l’API après levée du gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | lier approbation et refus à la première revendication examinée, 21 conflits et trois attentes concurrentes vérifiés, neuf tests Web ajoutés | après levée du gel VPS2, publier la console et appliquer 072 avant l’API
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les décisions de transfert périmées sous verrou, 8 conflits, 2 attentes concurrentes et compatibilité du test avec le retrait nº 528 vérifiés | appliquer la migration 071 avant l’API après levée du gel VPS2
