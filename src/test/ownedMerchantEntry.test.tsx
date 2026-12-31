@@ -120,6 +120,40 @@ async function settle() {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
 
+describe("profil vérifié dans l’en-tête de gestion", () => {
+  it("suit les relectures du profil sans modifier le brouillon ni recharger la liste", async () => {
+    signedIn = true;
+    const normal = apiMock([], [ownedPlace]);
+    let profile: { id: string; name: string; description: string | null } = {
+      id: placeId, name: "Café du marché", description: "Cuisine de saison",
+    };
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) =>
+      path === ownerProfileUrl ? Response.json(profile) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedListingManageUrl(placeId));
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(profile.name));
+    expect(host.querySelector("h2")).toHaveTextContent(profile.name);
+    expect(host.querySelector("h2 + p + p")).toHaveTextContent("Cuisine de saison");
+    const reads = () => fetchOwned.mock.calls.filter(([path]) => path === ownedPlacesUrl).length;
+    const before = reads();
+    const field = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Mon brouillon");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    profile = { id: placeId, name: "Nouvelle enseigne", description: null };
+    await act(async () => cache.refetchQueries({ queryKey: ["qmaps-owned-place-profile", "qa-owner", placeId] }));
+    await vi.waitFor(() => expect(host).toHaveTextContent("La fiche a changé pendant votre modification."));
+    expect(host.querySelector("h2")).toHaveTextContent(profile.name);
+    expect(host.querySelector("h2 + p + p")).toBeNull();
+    expect(host.querySelector("#owned-profile-description")).toHaveValue("Cuisine de saison");
+    expect(field).toHaveValue("Mon brouillon");
+    expect(reads()).toBe(before);
+    expect(fetchOwned.mock.calls.filter(([path]) => path === ownerProfileUrl)
+      .map(([, options]) => options?.method)).toEqual(["GET", "GET"]);
+  });
+});
+
 describe("verified address in the merchant heading", () => {
   const other = { id: "a54c1742-3806-4e7c-87f5-e31707c803dc", name: "Autre commerce", city: "Québec" };
   const original = { id: placeId, address: "12 rue de recette", city: ownedPlace.city, region: "Québec",

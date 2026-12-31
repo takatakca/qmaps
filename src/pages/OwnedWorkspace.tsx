@@ -11,7 +11,7 @@ import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/acco
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
 import OwnedPlaceCreation from "@/components/account/OwnedPlaceCreation";
-import OwnedPlaceProfile from "@/components/account/OwnedPlaceProfile";
+import OwnedPlaceProfile, { type OwnedProfile } from "@/components/account/OwnedPlaceProfile";
 import OwnedPlaceHistory from "@/components/account/OwnedPlaceHistory";
 import OwnedPlaceContact from "@/components/account/OwnedPlaceContact";
 import OwnedStorefrontAction from "@/components/account/OwnedStorefrontAction";
@@ -337,13 +337,19 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const [unconfirmedBookmarks, setUnconfirmedBookmarks] = useState(new Map<string, boolean>());
   const bookmarkSubmission = useRef<AbortController | null>(null);
   const selectionRevision = useRef(0);
-  const addressSelectionRevision = selectionRevision.current;
+  const selectedRevision = selectionRevision.current;
+  const updateSelectedProfile = useCallback((verified: OwnedProfile) => {
+    const description = verified.description ?? undefined;
+    setSelected(current => selectedRevision === selectionRevision.current && current?.id === verified.id &&
+      (current.name !== verified.name || current.description !== description)
+      ? { ...current, name: verified.name, description } : current);
+  }, [selectedRevision]);
   const updateSelectedAddress = useCallback((verified: OwnedAddress) => {
     const city = verified.city ?? "";
     const address = verified.address ?? undefined;
-    setSelected(current => addressSelectionRevision === selectionRevision.current && current?.id === verified.id &&
+    setSelected(current => selectedRevision === selectionRevision.current && current?.id === verified.id &&
       (current.city !== city || current.address !== address) ? { ...current, city, address } : current);
-  }, [addressSelectionRevision]);
+  }, [selectedRevision]);
   const catalogueVisit = useRef<{ id: string; request: AbortController } | null>(null);
   const stopCatalogueVisit = useCallback(() => {
     catalogueVisit.current?.request.abort();
@@ -726,10 +732,9 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               place={selected.id}
               viewer={user.id}
               showSubscription={managedPlace?.id === selected.id}
+              onProfileVerified={updateSelectedProfile}
               onSave={profile => {
-                setSelected(current => current?.id === profile.id
-                  ? { ...current, name: profile.name, description: profile.description ?? undefined }
-                  : current);
+                updateSelectedProfile(profile);
                 void list.refetch();
               }}
             />
