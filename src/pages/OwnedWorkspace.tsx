@@ -1047,6 +1047,11 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     refetchOnMount: claimEntry ? "always" : true,
     retry: false,
   });
+  const refreshUnavailable = async () => {
+    const latest = await place.refetch({ cancelRefetch: false });
+    return latest.isSuccess ? latest.data?.operating_status === null :
+      latest.error instanceof QmapsRequestError && latest.error.status === 404;
+  };
   // A listing can leave the directory between the catalogue and the claim.
   // Wait on entry only so background refreshes do not unmount an active draft.
   if (place.isPending || (claimEntry && !place.isFetchedAfterMount)) return <p>Chargement de la fiche…</p>;
@@ -1061,9 +1066,10 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     </div>;
     if (claimHistory && !(placeId in exampleListings) && place.error instanceof QmapsRequestError && place.error.status === 404) {
       return <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable}
+        refreshListing={refreshUnavailable} checkingListing={place.isFetching}
         onVerifySession={onVerifySession} />;
     }
-    // A temporary listing failure must not discard a confirmed refusal.
+    // A temporary listing failure must not discard a refusal or a pending withdrawal option.
     if (!checkingEligibility || !place.isRefetchError || !temporaryCatalogueFailure(place.error)) return unavailable;
   }
   if (waitlistEntry) {
@@ -1107,12 +1113,13 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
         <Link className="underline" to="/compte">Retour au catalogue</Link>
       </div>;
       return claimHistory
-        ? <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable} onVerifySession={onVerifySession} />
+        ? <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable}
+          refreshListing={refreshUnavailable} checkingListing={place.isFetching} onVerifySession={onVerifySession} />
         : unavailable;
     }
     return <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession}
       recheckListing={async status => {
-        setCheckingEligibility(status === "rejected");
+        setCheckingEligibility(status === "rejected" || status === "pending");
         const latest = await place.refetch();
         if (!temporaryCatalogueFailure(latest.error)) setCheckingEligibility(false);
         return latest.isSuccess && latest.data?.id === placeId && latest.data.operating_status !== null ? latest.data : null;

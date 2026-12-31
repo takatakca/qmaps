@@ -59,6 +59,75 @@ function commonRead(url: string, listing = place) {
 }
 
 describe("recovering a private claim link from the exact account listing", () => {
+  it.each(["masquée", "introuvable", "ancienne API"])(
+    "actualise une demande encore en attente lors du retrait et du retour de la fiche (%s)", async variant => {
+      const detail = api + "places/" + place.id + "?account=" + client.id;
+      const claimId = "7990a930-3912-4714-82ab-b5fb460d65f5";
+      const legacy = variant === "ancienne API";
+      let state = "open";
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        expect(options.method).toBe("GET");
+        if (url === api + "me") return Response.json(client);
+        if (url === detail) {
+          if (state === "removed" && variant === "introuvable") return Response.json({ error: "Fiche introuvable" }, { status: 404 });
+          return Response.json({ ...place, name: state === "returned" ? "Maison du Canal" : place.name,
+            claimable: state !== "removed", operating_status: state === "removed" ? null : "open" });
+        }
+        if (url === claim(client)) return Response.json(legacy ? { status: "pending" } : { status: "pending", claimId });
+        if (url === api + "me/places?account=" + client.id) return Response.json([]);
+        throw new Error("Lecture inattendue");
+      });
+      vi.stubGlobal("fetch", request);
+      const button = (label: string) => [...host.querySelectorAll("button")].find(node => node.textContent === label);
+      const refresh = () => button("Actualiser le statut");
+      const withdrawal = () => button("Retirer ma demande");
+      await mount(place, destination);
+      await vi.waitFor(() => expect(refresh()).toBeEnabled());
+      state = "removed";
+      await act(async () => refresh()!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’est pas accessible dans l’annuaire."));
+      expect(host).not.toHaveTextContent(place.name);
+      expect(host).not.toHaveTextContent("Retour à la fiche");
+      expect(host).toHaveTextContent("Votre demande est en cours de vérification.");
+      expect(host.querySelector('a[href*="mode=gestion"]')).toBeNull();
+      if (legacy) expect(withdrawal()).toBeUndefined();
+      else expect(withdrawal()).toBeEnabled();
+      expect(refresh()).toBeEnabled();
+      state = "returned";
+      await act(async () => refresh()!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Maison du Canal"));
+      await vi.waitFor(() => expect(refresh()).toBeEnabled());
+      expect(host).toHaveTextContent("Retour à la fiche");
+      expect(host).not.toHaveTextContent(place.name);
+      expect(host.querySelector("form")).toBeNull();
+      expect(request.mock.calls.filter(([url]) => url === detail)).toHaveLength(3);
+      expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    });
+
+  it.each([401, 409])("suspend le suivi en attente si la session de la fiche change (%s)", async status => {
+    const detail = api + "places/" + place.id + "?account=" + client.id;
+    let changed = false;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(client);
+      if (url === detail) return changed ? Response.json({ error: "Session modifiée" }, { status })
+        : Response.json({ ...place, claimable: true, operating_status: "open" });
+      if (url === claim(client)) return Response.json({ status: "pending", claimId: "7990a930-3912-4714-82ab-b5fb460d65f5" });
+      throw new Error("Lecture inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(place, destination);
+    const button = (label: string) => [...host.querySelectorAll("button")].find(node => node.textContent === label);
+    await vi.waitFor(() => expect(button("Retirer ma demande")).toBeEnabled());
+    changed = true;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(host).not.toHaveTextContent(place.name);
+    expect(button("Retirer ma demande")).toBeUndefined();
+    expect(request.mock.calls.at(-1)?.[0]).toBe(detail);
+  });
+
+
   it.each([
     ["approved", "masquée"], ["approved", "introuvable"], ["approved", "renommée"], ["approved", "ancienne API"],
     ["superseded", "masquée"], ["superseded", "renommée"], ["rejected", "introuvable"], ["rejected", "renommée"],

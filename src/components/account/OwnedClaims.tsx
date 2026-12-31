@@ -270,6 +270,8 @@ export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; plac
 
 type UnavailableClaimProps = {
   userId: string; placeId: string; unavailable: ReactNode; onVerifySession: () => void;
+  refreshListing?: () => Promise<boolean>;
+  checkingListing?: boolean;
 };
 
 function UnavailableClaimReceipt({ userId, placeId, draft, onVerifySession }: Pick<UnavailableClaimProps,
@@ -354,13 +356,15 @@ function useWithdrawalReceipt(scope: string, hidden: boolean, pendingId?: string
   return { notice, stale, resolve };
 }
 
-function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession }: UnavailableClaimProps) {
+function UnavailableClaimStatus({
+  userId, placeId, unavailable, onVerifySession, refreshListing, checkingListing,
+}: UnavailableClaimProps) {
   const cache = useQueryClient();
   const { withdrawals, rememberWithdrawal } = useClaimDrafts();
   const key = userId + ":" + placeId;
   const withdrawal = withdrawals[key];
   const queryKey = ["qmaps-own-unavailable-claim-history", userId, placeId] as const;
-  const history = useQuery<{ message: string; claimId?: string; withdrawn?: boolean } | null>({
+  const history = useQuery<{ message: string; claimId?: string; withdrawn?: boolean; pending?: boolean } | null>({
     queryKey,
     queryFn: async ({ signal }) => {
       if (signal.aborted) return null;
@@ -376,7 +380,7 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
         const route = forAccount(`places/${encodeURIComponent(placeId)}/claim`, userId);
         const result = await Promise.race([ownedApi<Partial<ClaimState> | null>(route, "GET", undefined, controller.signal), aborted]);
         if (expired) throw new QmapsRequestError(408, "Délai de vérification dépassé");
-        if (result?.status === "pending") return { message: "Votre demande est en cours de vérification.",
+        if (result?.status === "pending") return { pending: true, message: "Votre demande est en cours de vérification.",
           ...(validWithdrawalClaim(result.claimId) ? { claimId: result.claimId } : {}) };
         if (result?.status === "approved") return { message: "Votre demande a été approuvée." };
         if (result?.status === "rejected") return {
@@ -403,13 +407,20 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
     <p role="alert">Impossible de confirmer le statut actuel.</p>
     <Button type="button" variant="outline" onClick={() => void history.refetch()}>Réessayer le suivi</Button>
   </div>;
+  // If the listing is public again the detail view reads the current claim.
+  // Only refresh private history here when that view stays mounted.
+  const refresh = !withdrawal && history.isSuccess && history.data?.pending && refreshListing &&
+    <Button variant="outline" disabled={checkingListing || history.isFetching} onClick={async () => {
+      if (await refreshListing()) await history.refetch({ cancelRefetch: false });
+    }}>Actualiser le statut</Button>;
   if (withdrawal || claimId) return <section className="space-y-2">
     <h2 className="text-xl font-semibold">Historique de votre demande de gestion</h2>
     {receipt.notice}
     {!withdrawal?.sessionRequired && history.data && <p role="status">{history.data.message}</p>}
     <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
+    {refresh}
     <OwnedClaimWithdrawal key={key} viewer={userId} place={placeId} claimId={claimId} attempt={withdrawal}
-      disabled={history.isFetching}
+      disabled={history.isFetching || !!checkingListing}
       remember={value => {
         if (value?.sessionRequired) void cache.cancelQueries({ queryKey, exact: true });
         rememberWithdrawal(key, value);
@@ -440,13 +451,14 @@ function UnavailableClaimStatus({ userId, placeId, unavailable, onVerifySession 
     {!history.data.withdrawn && receipt.notice}
     <p role="status">{history.data.message}</p>
     <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
+    {refresh}
     <Link className="block w-fit underline" to="/compte">Retour au catalogue</Link>
   </section>;
 }
 
 export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
   userId: string; place: QmapsPlace; onVerifySession: () => void;
-  recheckListing?: (status: "approved" | "rejected") => Promise<QmapsPlace | null>;
+  recheckListing?: (status: "pending" | "approved" | "rejected") => Promise<QmapsPlace | null>;
 }) {
   const cache = useQueryClient();
   const placePath = "places/" + encodeURIComponent(place.id);
@@ -467,13 +479,15 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
       const { status, reason, claimId, managementAvailable, rejectionCode: receivedCode } = await ownedApiWithDeadline<(Partial<Status> & {
         reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
       }) | undefined>(path, signal) ?? {};
-      // Refresh the displayed listing once when a pending request is decided.
-      // A removal switches the parent to private history. A rejection reuses
-      // this same read to decide whether the applicant can submit again.
+      // A listing may leave the directory while the claim is still pending.
+      // Reuse the parent's initial read and refresh it on subsequent checks.
       const previous = cache.getQueryData<ClaimState>(queryKey);
-      current = !signal.aborted && recheckListing && (status === "approved" || status === "rejected") &&
-        (previous?.status === "pending" || previous?.eligibility === "unknown")
-        ? await recheckListing(status) : undefined;
+      if (!signal.aborted && recheckListing && previous?.status === "pending" && status === "pending" && !withdrawal) {
+        current = await recheckListing(status);
+      } else if (!signal.aborted && recheckListing && (status === "approved" || status === "rejected") &&
+          (previous?.status === "pending" || previous?.eligibility === "unknown")) {
+        current = await recheckListing(status);
+      }
       if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");
       if (status === "pending") return { status, ...(validWithdrawalClaim(claimId) ? { claimId } : {}) };
       if (status === "approved") {
