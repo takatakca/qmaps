@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion après un profil refusé pendant un transfert, 308 tests ciblés et quatre parcours Chromium réussis en recette | confirmer la CI et conserver le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre le test de la nº 530 après deux échecs reproduits sur la relecture du reçu en console, 195 tests ciblés réussis | vérifier les contrôles GitHub et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier les liens de gestion des pages précédentes après transfert, 195 tests ciblés et Chromium isolé réussis | confirmer les contrôles GitHub et attendre la levée du gel VPS2 avant livraison et vérification en ligne

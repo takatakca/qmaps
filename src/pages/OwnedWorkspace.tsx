@@ -302,13 +302,14 @@ const merchantPlaceQuery = (account: string) => ({
 });
 
 function Marketplace({ user, initialPlace = null, initialTab = "catalogue", reviewEntry = false, followClaimFor, managedEntry = false,
-  onVerifySession }: {
+  onProfileMissing, onVerifySession }: {
   user: QmapsUser;
   initialPlace?: QmapsPlace | null;
   initialTab?: MarketplaceTab;
   reviewEntry?: boolean;
   followClaimFor?: string;
   managedEntry?: boolean;
+  onProfileMissing?: () => Promise<boolean>;
   onVerifySession: () => void;
 }) {
   const cache = useQueryClient();
@@ -733,6 +734,10 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               viewer={user.id}
               showSubscription={managedPlace?.id === selected.id}
               onProfileVerified={updateSelectedProfile}
+              onProfileMissing={onProfileMissing ?? (async () => {
+                const latest = await list.refetch();
+                return latest.isSuccess && latest.data.some(item => item.id === selected.id);
+              })}
               onSave={profile => {
                 updateSelectedProfile(profile);
                 void list.refetch();
@@ -1118,6 +1123,9 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     followClaimFor={claimFollowup && place.data?.id === placeId ? placeId : undefined} />;
 }
 
+const temporaryCatalogueFailure = (error: unknown) => error instanceof TypeError ||
+  (error instanceof QmapsRequestError && (error.status === 408 || error.status >= 500));
+
 function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySession }: {
   user: QmapsUser;
   placeId: string;
@@ -1127,9 +1135,13 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
   // A claim result or a URL is not current ownership. Only the private
   // merchant catalogue can select the listing for this account.
   const places = useQuery({ ...merchantPlaceQuery(user.id), refetchOnMount: "always" });
+  // Only an editor already open for this account and place may keep its
+  // draft during a temporary outage. Never open a direct link from cache.
+  const [checkingProfile, setCheckingProfile] = useState(false);
+  const keepDraft = checkingProfile && places.isRefetchError && temporaryCatalogueFailure(places.error);
   if (places.isPending || !places.isFetchedAfterMount)
     return <p>Vérification de la gestion de cette fiche…</p>;
-  if (places.isError) {
+  if (places.isError && !keepDraft) {
     const { error } = places;
     // Repeating the same account-bound read cannot recover a changed session.
     const needsSession = merchantCatalogueSessionRefused(error);
@@ -1158,7 +1170,13 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
         ownerPaging={place.owner_review_paging_available === true} />
     </section>
   );
-  return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry onVerifySession={onVerifySession} />;
+  return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry onVerifySession={onVerifySession}
+    onProfileMissing={async () => {
+      setCheckingProfile(true);
+      const latest = await places.refetch();
+      if (!temporaryCatalogueFailure(latest.error)) setCheckingProfile(false);
+      return latest.isSuccess && latest.data.some(item => item.id === placeId);
+    }} />;
 }
 
 function verifiedBrowserAccount(current: QmapsUser): QmapsUser {

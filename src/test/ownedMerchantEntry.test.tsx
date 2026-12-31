@@ -180,6 +180,89 @@ describe("profil vérifié dans l’en-tête de gestion", () => {
   });
 });
 
+describe("transfert pendant la modification d’une fiche", () => {
+  async function editBeforeTransfer(direct: boolean, lostReceipt: boolean, catalogue: () => Response) {
+    signedIn = true;
+    const normal = apiMock([], [ownedPlace]);
+    const requests: string[] = [];
+    let submitted = false;
+    vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+      if (path === ownerProfileUrl && options?.method === "PUT") {
+        submitted = true;
+        requests.push("PUT profil");
+        if (lostReceipt) throw new TypeError("Réponse interrompue");
+        return Response.json({ error: "Introuvable" }, { status: 404 });
+      }
+      if (submitted && path === ownedPlacesUrl) {
+        requests.push("GET catalogue");
+        return catalogue();
+      }
+      if (submitted && path === ownerProfileUrl) {
+        requests.push("GET profil");
+        if (lostReceipt) return Response.json({ error: "Introuvable" }, { status: 404 });
+      }
+      return normal(path, options);
+    });
+    await open(direct ? ownedListingManageUrl(placeId) : ownedMerchantUrl);
+    if (!direct) {
+      const card = () => [...host.querySelectorAll("button")].find(item => item.textContent?.startsWith(ownedPlace.name));
+      await vi.waitFor(() => expect(card()).toBeEnabled());
+      await act(async () => card()!.click());
+    }
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+    const field = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
+    const form = field.form!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Nouvelle enseigne");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => form.requestSubmit());
+    return { form, field, requests };
+  }
+
+  it.each([true, false])("ferme la gestion après un PUT 404 et un retrait confirmé du catalogue (lien direct %s)", async direct => {
+    const { requests } = await editBeforeTransfer(direct, false, () => Response.json([]));
+    await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+    expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+    expect(requests).toEqual(["PUT profil", "GET catalogue"]);
+  });
+
+  it("revérifie aussi la gestion si la relecture du reçu échoue en 404", async () => {
+    const { requests } = await editBeforeTransfer(false, true, () => Response.json([]));
+    await vi.waitFor(() => expect(host).toHaveTextContent("ne fait plus partie des commerces"));
+    expect(requests).toEqual(["PUT profil", "GET profil", "GET catalogue"]);
+  });
+
+  it.each([true, false])("préserve le brouillon après un catalogue 503 sans renvoyer le PUT (lien direct %s)", async direct => {
+    let outage = true;
+    const { form, field, requests } = await editBeforeTransfer(direct, false, () => outage
+      ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]));
+    const save = form.querySelector("button[type=submit]");
+    await vi.waitFor(() => expect(form).toHaveTextContent("Votre brouillon est conservé"));
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(field).toHaveValue("Nouvelle enseigne");
+    expect(save).toBeDisabled();
+    await act(async () => form.requestSubmit());
+    expect(requests).toEqual(["PUT profil", "GET catalogue"]);
+    expect(form).toBeInTheDocument();
+    outage = false;
+    const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Réessayer");
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(save).toBeEnabled());
+    expect(field).toHaveValue("Nouvelle enseigne");
+    expect(form).not.toHaveTextContent("Introuvable");
+    expect(requests).toEqual(["PUT profil", "GET catalogue", "GET catalogue", "GET profil"]);
+  });
+
+  it.each([true, false])("retire les commandes si la session change pendant le contrôle (lien direct %s)", async direct => {
+    const { requests } = await editBeforeTransfer(direct, false,
+      () => Response.json({ error: "Session modifiée" }, { status: 409 }));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
+    expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+    expect(requests).toEqual(["PUT profil", "GET catalogue"]);
+  });
+});
+
 describe("verified address in the merchant heading", () => {
   const other = { id: "a54c1742-3806-4e7c-87f5-e31707c803dc", name: "Autre commerce", city: "Québec" };
   const original = { id: placeId, address: "12 rue de recette", city: ownedPlace.city, region: "Québec",

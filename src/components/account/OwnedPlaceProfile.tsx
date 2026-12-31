@@ -137,7 +137,8 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
           await reconcile(intended, signal);
         }
       } catch (error) {
-        if (signal.aborted || profileSessionRejected(error)) return;
+        if (signal.aborted || profileSessionRejected(error)
+          || (error instanceof QmapsRequestError && error.status === 404)) return;
         if (revisionConflict(error)) await reload(signal);
         if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
@@ -211,11 +212,12 @@ function ProfileEditor({ profile, viewer, refreshing, failedRefresh, sessionReje
   );
 }
 
-export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVerified, showSubscription = false }: {
+export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVerified, onProfileMissing, showSubscription = false }: {
   place: string;
   viewer: string;
   onSave?: (profile: OwnedProfile) => void;
   onProfileVerified?: (profile: OwnedProfile) => void;
+  onProfileMissing?: () => Promise<boolean>;
   showSubscription?: boolean;
 }) {
   const cache = useQueryClient();
@@ -223,9 +225,26 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVeri
   const queryKey = ["qmaps-owned-place-profile", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
+  const [missingFor, setMissingFor] = useState<string | null>(null);
+  const missing = missingFor === endpoint;
+
+  // A transfer can take place while the editor is open. A 404 alone is
+  // inconclusive on older APIs. Verify the account catalogue before closing the editor.
+  async function checkMissingProfile(error: unknown, signal: AbortSignal) {
+    if (signal.aborted || !(error instanceof QmapsRequestError) || error.status !== 404
+      || !cache.getQueryData(queryKey)) return;
+    setMissingFor(endpoint);
+    await onProfileMissing?.();
+  }
+
   async function readProfile(signal: AbortSignal) {
-    const profile = verifiedProfile(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
+    const reply = await ownedApiWithDeadline<unknown>(endpoint, signal).catch(async error => {
+      await checkMissingProfile(error, signal);
+      throw error;
+    });
+    const profile = verifiedProfile(reply, place);
     if (!profile) throw new Error("Profil non confirmé.");
+    if (!signal.aborted) setMissingFor(current => current === endpoint ? null : current);
     return profile;
   }
   const result = useQuery({
@@ -242,6 +261,9 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVeri
         throw error;
       }
     },
+    // Wait for the explicit catalogue check before reloading a missing profile.
+    refetchOnWindowFocus: !missing,
+    refetchOnReconnect: !missing,
     networkMode: "always",
     retry: false,
     gcTime: 0,
@@ -250,13 +272,13 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVeri
   const rejectedWrite = refusedWrite?.endpoint === endpoint ? refusedWrite : null;
   const sessionRejected = profileSessionRejected(result.error) || rejectedWrite !== null;
   // A cached card or a previous account's read cannot confirm this heading.
-  const verified = !sessionRejected && result.isSuccess && result.isFetchedAfterMount && !result.isFetching
+  const verified = !sessionRejected && !missing && result.isSuccess && result.isFetchedAfterMount && !result.isFetching
     ? result.data : undefined;
   useEffect(() => {
     if (verified) onProfileVerified?.(verified);
   }, [verified, onProfileVerified]);
 
-  if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
+  if (!result.data && result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement de la fiche à modifier…</p>;
   if (!sessionRejected && (!result.data || denied)) return <div className="space-y-2">
     <p role="alert">Impossible de charger le formulaire de modification.</p>
@@ -265,7 +287,11 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVeri
   </div>;
   return <>
     <ProfileEditor key={`${viewer}:${place}`} profile={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+    failedRefresh={result.isError || missing} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+      if (missing && onProfileMissing) {
+        const stillManaged = await onProfileMissing();
+        if (!stillManaged || signal.aborted) return null;
+      }
       if (sessionVerified && rejectedWrite) {
         // Keep passive refetches blocked while the explicitly verified read runs.
         const fresh = await readProfile(signal);
@@ -291,6 +317,11 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVeri
           setRefusedWrite(refusal);
           void cache.cancelQueries({ queryKey, exact: true });
         }
+        if (!signal.aborted && error instanceof QmapsRequestError && error.status === 404) {
+          // A profile read started before the refusal cannot restore access.
+          await cache.cancelQueries({ queryKey, exact: true });
+          await checkMissingProfile(error, signal);
+        }
         if (changes.name === undefined && error instanceof QmapsRequestError &&
             error.status === 400 && error.message === "Champ invalide: name") {
           throw new Error("Cette version ne peut pas conserver le nom actuel. Votre brouillon est conservé.");
@@ -306,7 +337,7 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, onProfileVeri
       cache.setQueryData(queryKey, updated);
       onSave?.(updated);
     }} />
-    {showSubscription && !sessionRejected && result.isSuccess &&
+    {showSubscription && !sessionRejected && !missing && result.isSuccess &&
       <OwnedBilling key={`billing:${viewer}:${place}`} viewer={viewer} place={place} />}
   </>;
 }
