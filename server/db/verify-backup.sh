@@ -82,22 +82,26 @@ WITH workflow_state AS (
     ) AS state
     FROM pg_namespace n WHERE n.nspname IN ('auth', 'public', 'qmaps_private')
   UNION ALL
-  -- Direct listing reads depend on effective column access. Equivalent
+  -- Listing and review reads depend on effective column access. Equivalent
   -- table and column grants must compare equal, even across older schemas.
-  SELECT 'listing_read', a.attname::text, jsonb_build_array(
-      a.attname,
+  SELECT 'listing_read', a.attrelid::regclass::text || '/' || a.attname, jsonb_build_array(
+      a.attrelid::regclass::text, a.attname,
       has_column_privilege('anon', a.attrelid, a.attnum, 'SELECT'),
       has_column_privilege('authenticated', a.attrelid, a.attnum, 'SELECT'),
       has_column_privilege('qmaps_gateway', a.attrelid, a.attnum, 'SELECT')
     )
     FROM pg_attribute a
-    WHERE a.attrelid = 'public.businesses'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+    WHERE a.attrelid IN ('public.businesses'::regclass, 'public.reviews'::regclass, 'public.profiles'::regclass)
+      AND a.attnum > 0 AND NOT a.attisdropped
   UNION ALL
   -- EXECUTE can survive a change to SECURITY INVOKER even when reading
   -- the receipt now fails. Compare the effective execution context too.
   SELECT 'routine_access', p.oid::regprocedure::text, jsonb_build_array(
       p.oid::regprocedure::text, p.prosecdef,
       CASE WHEN p.prosecdef THEN pg_get_userbyid(p.proowner) END,
+      -- Migration 068 changes publication without changing the signature or grants.
+      CASE WHEN p.proname IN ('qmaps_publish_owner_reply', 'qmaps_can_see_publisher')
+        THEN pg_get_functiondef(p.oid) END,
       has_function_privilege('anon', p.oid, 'EXECUTE'),
       has_function_privilege('authenticated', p.oid, 'EXECUTE'),
       has_function_privilege('qmaps_gateway', p.oid, 'EXECUTE')
@@ -213,6 +217,24 @@ SELECT kind, encode(sha256(convert_to(string_agg(
     encode(sha256(convert_to(state::text, 'UTF8')), 'hex'), '' ORDER BY identity COLLATE "C"
   ), 'UTF8')), 'hex')
   FROM workflow_state GROUP BY kind ORDER BY kind;
+
+-- The exact receipt can be on any page. Compare all reviews in bounded
+-- batches, without returning authors, review text or replies to the shell.
+-- This role has no session, so evaluate blocks for the current holder.
+WITH review_state AS (
+  SELECT r.id, (row_number() OVER (ORDER BY r.id) - 1) / 4096 AS batch,
+    encode(sha256(convert_to(jsonb_build_array(
+      r.id, r.business_id, r.user_id, p.display_name, r.rating, r.body,
+      r.moderation_status, r.created_at, r.owner_reply, r.owner_replied_at,
+      EXISTS (SELECT 1 FROM qmaps_private.publisher_blocks blocked
+        WHERE blocked.viewer = b.owner_user_id AND blocked.publisher = r.user_id)
+    )::text, 'UTF8')), 'hex') AS digest
+  FROM public.reviews r
+  LEFT JOIN public.businesses b ON b.id = r.business_id
+  LEFT JOIN public.profiles p ON p.id = r.user_id
+)
+SELECT 'review', encode(sha256(convert_to(string_agg(digest, '' ORDER BY id), 'UTF8')), 'hex')
+  FROM review_state GROUP BY batch ORDER BY batch;
 SQL
 }
 

@@ -190,7 +190,25 @@ try {
     languages: "languages = ARRAY['Français']",
     accessibility: "accessibility = ARRAY['Toilettes accessibles']",
   };
+  // The authenticated owner journey leaves a reply on the second page.
+  // Change just one field per copy, keeping the review count unchanged.
+  const repliedReview = "r.body = 'Avis de recette 101' AND r.owner_reply IS NOT NULL AND r.owner_replied_at IS NOT NULL";
+  const reviewChanges = {
+    text: "body = body || ' modifié'",
+    rating: "rating = 3",
+    time: "created_at = created_at + interval '1 microsecond'",
+    moderation: "moderation_status = 'hidden'",
+    response: "owner_reply = 'Autre réponse'",
+    replied: "owner_replied_at = owner_replied_at + interval '1 microsecond'",
+  };
   for (const [state, change] of [
+    ...Object.entries(reviewChanges).map(([field, assignment]) => [
+      "review_" + field, `UPDATE public.reviews r SET ${assignment} WHERE ${repliedReview} RETURNING id`,
+    ]),
+    ["blocked_author", `INSERT INTO qmaps_private.publisher_blocks (viewer, publisher, label)
+      SELECT b.owner_user_id, r.user_id, 'Auteur de recette'
+      FROM public.reviews r JOIN public.businesses b ON b.id = r.business_id
+      WHERE ${repliedReview} RETURNING id`],
     ...Object.entries(editorChanges).map(([field, assignment]) => [
       "editor_" + field, `UPDATE public.businesses SET ${assignment}
         WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`,
@@ -358,7 +376,7 @@ try {
   assert.match(equivalent, /^claim_workflow_restored true$/m);
   assert.match(equivalent, /^directory_preferences_restored true$/m);
 
-  function checkAccessChanges(changes, expectedError) {
+  function checkWorkflowChanges(changes, expectedError) {
     for (const [scenario, change] of Object.entries(changes)) {
       restore(archive, "qmaps_ci_access_" + scenario + "_" + suffix, database => {
         execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", change]);
@@ -366,11 +384,11 @@ try {
       });
       assert.throws(() => docker(["exec", dbContainer, "sh", checker, stale]),
         error => error.status === 1 && expectedError.test(error.stderr ?? ""),
-        `Le vérificateur doit refuser la modification de droits (${scenario}).`);
+        `Le vérificateur doit refuser la modification du parcours (${scenario}).`);
     }
   }
 
-  checkAccessChanges({
+  checkWorkflowChanges({
     read: preferenceColumns + "REVOKE SELECT (viewed_at) ON public.qmaps_directory_preferences FROM authenticated",
     create: preferenceColumns + "REVOKE INSERT (business_id) ON public.qmaps_directory_preferences FROM authenticated",
     view: preferenceColumns + "REVOKE UPDATE (viewed_at) ON public.qmaps_directory_preferences FROM authenticated",
@@ -383,7 +401,14 @@ try {
     directRead: "GRANT SELECT (viewed_at) ON public.qmaps_directory_preferences TO qmaps_gateway",
   }, /^Restored directory preferences differ from the source snapshot$/m);
 
-  checkAccessChanges({
+  // Keep the 068 receipt, owner and grants but restore the original implementation.
+  const originalReply = readFileSync(new URL("../db/upgrades/001-reviews.sql", import.meta.url), "utf8")
+    .match(/create or replace function public\.qmaps_publish_owner_reply\b[\s\S]*?\n\$\$;/i);
+  assert.ok(originalReply, "Fonction de réponse initiale absente");
+  checkWorkflowChanges({
+    oldReply: originalReply[0],
+    replyConfig: "ALTER FUNCTION public.qmaps_publish_owner_reply(uuid,uuid,text) RESET search_path",
+    reviewRead: "REVOKE SELECT (owner_replied_at) ON public.reviews FROM authenticated",
     owner: listingColumns + "REVOKE SELECT (owner_user_id) ON public.businesses FROM authenticated",
     listing: "REVOKE SELECT (owner_user_id) ON public.businesses FROM qmaps_gateway",
     exposure: "GRANT SELECT (price_level) ON public.businesses TO qmaps_gateway",
