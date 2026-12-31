@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "react-router-dom";
+import { Link } from "react-router-dom";
 import type { QueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedApi, ownedApiWithDeadline, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
-import { ownedClaimReturnState, ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
+import ClaimListingReturn from "@/components/account/ClaimListingReturn";
+import { ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
 const claimUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -467,13 +468,6 @@ function UnavailableClaimStatus({
     {refresh}
     <Link className="block w-fit underline" to="/compte">Retour au catalogue</Link>
   </section>;
-}
-
-export function ClaimListingReturn({ placeId }: { placeId: string }) {
-  const { state } = useLocation();
-  return <Link className="inline-block underline" to={ownedListingUrl(placeId)} state={ownedClaimReturnState(state)}>
-    Retour à la fiche
-  </Link>;
 }
 
 export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {

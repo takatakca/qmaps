@@ -1,4 +1,4 @@
-2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver le retour à l’historique nº 35 après la revendication sans transmettre de données de compte | trois échecs reproduits puis 424 tests ciblés réussis, confirmer les deux comptes et la CI sous gel VPS2
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver le retour à l’historique nº 35 après revendication sans transmettre de données de compte et partager le lien avec la nº 528 | trois échecs reproduits puis 424 tests ciblés réussis, confirmer la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner le reçu de la console sur la nº 530 au retour sur l’onglet et au rétablissement du réseau | 5 échecs reproduits puis 462 tests ciblés réussis, confirmer la CI et la recette intégrée sous gel VPS2
 
