@@ -71,6 +71,12 @@ export async function verifyDirectoryPreferenceReconnect(api, fixture) {
     assert.deepEqual(Object.keys(before[0]).sort(), ["category_ids", "city", "dismissed", "id"]);
     assert.deepEqual(await read(observer), []);
 
+    // An optional URL binding cannot contradict the account in the session or body.
+    const dismissal = { method: "PUT", cookie: viewer.cookie, body: { accountId: viewer.id, action: "dismiss" } };
+    const target = preference + "/" + first + "?account=";
+    await call(target + viewer.id + "&account=" + observer.id, 400, dismissal);
+    await call(target + observer.id, 409, dismissal);
+    await read(viewer, 400, viewer.id + "&account=" + observer.id);
     await read(observer, 409, viewer.id);
     await write(observer, first, "dismiss", 409, viewer.id);
     assert.deepEqual(await read(observer), []);

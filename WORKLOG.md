@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les liaisons de compte ambiguës du profil et des préférences, tester les anciens formulaires après transfert et la reconnexion nº 35 | confirmer les contrôles sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler après restauration les politiques des fiches, avis, profils, actualités et catégories ainsi que la vue effective, neuf copies altérées refusées et deux sauvegardes conformes acceptées | suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver la relecture du refus sans rouvrir la demande et vérifier les règles de sécurité des préférences restaurées, 241 tests ciblés et trois archives altérées refusées | suivre la CI et maintenir le gel VPS2

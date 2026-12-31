@@ -93,7 +93,9 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   assert.match(claimVersion, /^[0-9a-f]{64}$/);
   await send(bound(`console/claims/${claim}/approve`, admin),
     { member: admin, method: "POST", data: { confirmed: { reviewVersion: claimVersion } }, status: 409 });
-  assert.equal(await profile(owner).then(row => row.id), place.id);
+  const initialProfile = await profile(owner);
+  assert.equal(initialProfile.id, place.id);
+  const expected = { name: initialProfile.name, description: initialProfile.description };
   await profile(successor);
   const stored = () => JSON.parse(sql(`SELECT jsonb_build_object('listing',to_jsonb(b)-'updated_at','transfer',to_jsonb(t))
     FROM public.businesses b JOIN public.business_owner_transfer_requests t ON t.business_id=b.id
@@ -167,6 +169,32 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   await send(bound(`places/${place.id}/profile`, owner), { member: owner, status: 404 });
   await post(stale, "approve", { ...valid, expected: otherIds }, admin, { status: 409 });
   assert.deepEqual(stored().listing, { ...original.listing, owner_user_id: successor.user_id, is_claimed: true });
+
+  const profilePath = `places/${place.id}/profile`;
+  const oldForm = bound(profilePath, owner);
+  const currentForm = bound(profilePath, successor);
+  // Both edits were prepared by the previous holder before the decision.
+  for (const data of [{ description: "Ancien brouillon", expected },
+    { name: "Ancien nom", description: "Ancien brouillon", expected }]) {
+    await send(oldForm, { member: owner, method: "PUT", data, status: 404 });
+    await send(oldForm, { member: successor, method: "PUT", data, status: 409 });
+  }
+
+  const edit = { description: "Nouvelle description", expected };
+  // A current account followed by an old binding must not authorize the draft.
+  const mixed = currentForm + "&account=" + owner.user_id;
+  await send(mixed, { member: successor, method: "PUT", data: edit, status: 400 });
+  for (const path of [profilePath, "me/places", "me/directory-preferences"]) {
+    for (const account of [owner, successor]) {
+      await send(bound(path, successor) + "&account=" + account.user_id, { member: successor, status: 400 });
+    }
+  }
+  assert.deepEqual(await send(currentForm, { member: successor }), initialProfile);
+  assert.deepEqual(await send(profilePath, { member: successor, browser: false }), initialProfile);
+  const saved = await send(currentForm, { member: successor, method: "PUT", data: edit });
+  assert.equal(saved.description, edit.description);
+  await send(currentForm, { member: successor, method: "PUT", data: { ...edit, description: "Onglet en retard" }, status: 409 });
+  assert.deepEqual(await send(currentForm, { member: successor }), { ...initialProfile, description: edit.description });
   const audit = JSON.parse(sql("SELECT to_jsonb(d) FROM qmaps_private.owner_transfer_decisions d WHERE transfer_id=:'transfer';").trim());
   assert.equal(audit.actor_user_id, actors[winner].user_id);
   assert.equal(audit.status, "approved");

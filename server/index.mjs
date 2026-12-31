@@ -264,14 +264,12 @@ function requireUser(id) {
   if (!id) throw new ApiError(401, "Connexion requise");
   return id;
 }
-function checkExpectedAccount(params, id) {
-  if (params.has("account") && params.get("account") !== (id ?? ""))
+// Older clients may omit the account. Never pick one of several bindings.
+function checkExpectedAccount(params, id, duplicateError = "Compte de la session invalide") {
+  const accounts = params.getAll("account");
+  if (accounts.length > 1) throw new ApiError(400, duplicateError);
+  if (accounts.length && accounts[0] !== (id ?? ""))
     throw new ApiError(409, "Session modifiée");
-}
-// Only an omitted binding may opt into legacy claim responses.
-function checkClaimAccount(params, id) {
-  if (params.getAll("account").length > 1) throw new ApiError(400, "Compte de revendication invalide");
-  checkExpectedAccount(params, id);
 }
 function hasExactAccount(params, id) {
   return params.getAll("account").length === 1 && params.get("account") === id;
@@ -1046,7 +1044,7 @@ async function route(req, res) {
   }
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
-    checkClaimAccount(url.searchParams, id);
+    checkExpectedAccount(url.searchParams, id, "Compte de revendication invalide");
     const placeId = placeClaim[1];
     const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
@@ -1079,7 +1077,7 @@ async function route(req, res) {
   }
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
     requireUser(id);
-    checkClaimAccount(url.searchParams, id);
+    checkExpectedAccount(url.searchParams, id, "Compte de revendication invalide");
     if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1] ? async db => {
       let includeRejectionCode = false;
       if (hasExactAccount(url.searchParams, id)) {
@@ -1179,6 +1177,7 @@ async function route(req, res) {
   const preferencePlace = new RegExp("^/v1/me/directory-preferences/(" + uuid + ")$", "i").exec(path);
   if (preferencePlace && method === "PUT") {
     requireUser(id);
+    checkExpectedAccount(url.searchParams, id);
     const { action, accountId } = await body(req);
     if (accountId !== id) throw new ApiError(409, "Session modifiée");
     await scoped(id, db => saveDirectoryPreference(db, id, preferencePlace[1], action));
