@@ -108,7 +108,10 @@ WITH workflow_state AS (
       CASE WHEN p.proname ~ '_(place|applicant|admin)_claims?(_|$)'
           OR p.proname IN ('qmaps_publish_owner_reply', 'qmaps_can_see_publisher', 'qmaps_is_demo_place',
                            'qmaps_edit_owned_place_address_guarded', 'qmaps_edit_owned_post_content_guarded',
-                           'qmaps_set_owned_storefront_action')
+                           'qmaps_set_owned_storefront_action',
+                           'qmaps_pending_owner_transfers', 'qmaps_pending_owner_transfers_page',
+                           'qmaps_owner_transfer_review_version', 'qmaps_decide_reviewed_owner_transfer',
+                           'qmaps_decide_standalone_owner_transfer')
         THEN pg_get_functiondef(p.oid) END,
       has_function_privilege('anon', p.oid, 'EXECUTE'),
       has_function_privilege('authenticated', p.oid, 'EXECUTE'),

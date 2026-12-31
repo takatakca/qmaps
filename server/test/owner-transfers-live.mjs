@@ -49,14 +49,16 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   const queue = (member = admin, options = {}) => send(bound(queuePath, member), { member, ...options });
   const post = (id, operation, data, member = admin, options = {}) =>
     send(bound(`${pathFor(id)}/${operation}`, member), { member, method: "POST", data, ...options });
-  const valid = { confirmed: true, note: "Pièces vérifiées.", expected: ids };
   const profile = member => send(bound(`places/${place.id}/profile`, member), { member, status: member === owner ? 200 : 404 });
   const pending = id => ({ id, ...ids, status: "pending", decidedByViewer: false, decidedAt: null, note: null, attributionConfirmed: false });
   // No request creation is needed: begin with the exact queue GET against a
   // pre-existing request shape supported by the ordinary installed schema.
   const rows = await queue();
   const selected = rows.find(row => row.id === transfer);
-  assert.deepEqual(selected, { id: transfer, ...ids, placeName: place.name, createdAt: selected?.createdAt,
+  const reviewVersion = selected?.reviewVersion;
+  assert.match(reviewVersion, /^[a-f0-9]{64}$/);
+  const valid = { confirmed: true, note: "Pièces vérifiées.", expected: { ...ids, reviewVersion } };
+  assert.deepEqual(selected, { id: transfer, ...ids, reviewVersion, placeName: place.name, createdAt: selected?.createdAt,
     reason: "Motif vérifié de recette", approvalAvailable: true });
   assert.ok(Number.isFinite(Date.parse(selected.createdAt)));
   assert.equal(rows.some(row => row.id === legacy), false);
@@ -79,8 +81,10 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   await post(randomUUID(), "approve", valid, admin, { status: 404 });
   for (const data of [
     { ...valid, confirmed: false }, { ...valid, note: "x".repeat(501) }, { ...valid, note: "N\u0000L" },
-    { ...valid, note: undefined }, { ...valid, expected: { ...ids, placeId: "unknown" } },
-    { ...valid, expected: { ...ids, approved: true } }, { ...valid, expected: undefined },
+    { ...valid, note: undefined }, { ...valid, expected: { ...valid.expected, placeId: "unknown" } },
+    { ...valid, expected: { ...valid.expected, approved: true } }, { ...valid, expected: undefined },
+    ...[undefined, null, false, "x".repeat(64), "A".repeat(64), reviewVersion + "\n"].map(value =>
+      ({ ...valid, expected: { ...ids, reviewVersion: value } })),
   ]) await post(transfer, "approve", data, admin, { status: 400 });
 
   // Transferring must not relax the established no-overwrite claim action.
@@ -91,6 +95,30 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   const stored = () => JSON.parse(sql(`SELECT jsonb_build_object('listing',to_jsonb(b)-'updated_at','transfer',to_jsonb(t))
     FROM public.businesses b JOIN public.business_owner_transfer_requests t ON t.business_id=b.id
     WHERE b.id=:'place' AND t.id=:'transfer';`).trim());
+
+  // No intervening queue refresh: the parties alone cannot identify the
+  // material the administrator reviewed. Even a sub-millisecond edit counts.
+  for (const [change, undo] of [
+    ["UPDATE public.businesses SET name=name||' modifié' WHERE id=:'place'",
+      "UPDATE public.businesses SET name='Commerce du transfert de recette' WHERE id=:'place'"],
+    ["UPDATE public.business_owner_transfer_requests SET reason=NULL WHERE id=:'transfer'",
+      "UPDATE public.business_owner_transfer_requests SET reason='Motif vérifié de recette' WHERE id=:'transfer'"],
+    ["UPDATE public.business_owner_transfer_requests SET created_at=created_at+interval '1 microsecond' WHERE id=:'transfer'",
+      "UPDATE public.business_owner_transfer_requests SET created_at=created_at-interval '1 microsecond' WHERE id=:'transfer'"],
+  ]) {
+    sql(change);
+    const beforeAttempt = stored();
+    const changed = (await queue()).find(row => row.id === transfer);
+    assert.notEqual(changed.reviewVersion, reviewVersion);
+    for (const operation of ["approve", "reject"]) {
+      assert.deepEqual(await post(transfer, operation, valid, admin, { status: 409 }),
+        { error: "La demande ou le propriétaire a changé." });
+      assert.deepEqual(await get(transfer), pending(transfer));
+    }
+    assert.deepEqual(stored(), beforeAttempt);
+    sql(undo);
+    assert.equal((await queue()).find(row => row.id === transfer).reviewVersion, reviewVersion);
+  }
   const original = stored();
 
   // Both visibility signals must allow approval, even when a legacy fixture
@@ -98,6 +126,7 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   sql("UPDATE public.businesses SET status='hidden' WHERE id=:'place';");
   assert.equal((await queue()).find(row => row.id === transfer)?.approvalAvailable, false);
   await post(transfer, "approve", valid, admin, { status: 409 });
+  await post(transfer, "reject", valid, admin, { status: 409 });
   assert.deepEqual(await get(transfer), pending(transfer));
   sql("UPDATE public.businesses SET status='open' WHERE id=:'place';");
 
@@ -105,13 +134,14 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   await post(stale, "approve", valid, admin, { status: 409 });
   assert.equal((await get(stale)).requestedOwnerId, otherAdmin.user_id);
   const otherIds = { ...ids, requestedOwnerId: otherAdmin.user_id };
-  await post(rejection, "approve", { ...valid, expected: otherIds }, otherAdmin, { status: 403 });
-  const rejected = await post(rejection, "reject", { confirmed: true, note: null, expected: otherIds });
+  const otherExpected = { ...otherIds, reviewVersion: rows.find(row => row.id === rejection).reviewVersion };
+  await post(rejection, "approve", { ...valid, expected: otherExpected }, otherAdmin, { status: 403 });
+  const rejected = await post(rejection, "reject", { confirmed: true, note: null, expected: otherExpected });
   assert.deepEqual(rejected, { id: rejection, ...otherIds, status: "rejected", decidedByViewer: true,
     decidedAt: rejected.decidedAt, note: null, attributionConfirmed: false });
   assert.ok(Number.isFinite(Date.parse(rejected.decidedAt)));
   assert.deepEqual(stored(), original);
-  await post(rejection, "approve", { ...valid, expected: otherIds }, admin, { status: 409 });
+  await post(rejection, "approve", { ...valid, expected: otherExpected }, admin, { status: 409 });
 
   const responses = await Promise.allSettled([admin, otherAdmin].map(member =>
     post(transfer, "approve", { ...valid, note: "  " + valid.note + "  " }, member)));
@@ -126,10 +156,12 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   assert.deepEqual(await get(transfer, actors[winner]), approved, "Reopen an exact immutable receipt without replaying");
   assert.deepEqual(await get(transfer, actors[1 - winner]), { ...approved, decidedByViewer: false });
   assert.equal((await queue()).some(row => row.id === transfer), false);
-  assert.equal((await queue()).find(row => row.id === stale)?.approvalAvailable, false);
+  const reassigned = (await queue()).find(row => row.id === stale);
+  assert.equal(reassigned.approvalAvailable, false);
   assert.equal((await send(bound(`places/${place.id}/profile`, successor), { member: successor })).id, place.id);
   await send(bound(`places/${place.id}/profile`, owner), { member: owner, status: 404 });
-  await post(stale, "approve", { ...valid, expected: otherIds }, admin, { status: 409 });
+  await post(stale, "approve", { ...valid, expected: { ...otherIds, reviewVersion: reassigned.reviewVersion } },
+    admin, { status: 409 });
   assert.deepEqual(stored().listing, { ...original.listing, owner_user_id: successor.user_id, is_claimed: true });
   const audit = JSON.parse(sql("SELECT to_jsonb(d) FROM qmaps_private.owner_transfer_decisions d WHERE transfer_id=:'transfer';").trim());
   assert.equal(audit.actor_user_id, actors[winner].user_id);
@@ -142,6 +174,8 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
        DECLARE signature text;
        BEGIN
          FOREACH signature IN ARRAY ARRAY[
+           'public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)',
+           'public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text)',
            'public.qmaps_pending_owner_transfers()',
            'public.qmaps_read_owner_transfer_decision(uuid)',
            'public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)'

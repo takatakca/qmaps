@@ -444,6 +444,8 @@ try {
     publicFeed: contentColumns + "REVOKE SELECT (created_at) ON public.business_content FROM anon",
     memberAction: contentColumns + "REVOKE SELECT (link_url) ON public.business_content FROM authenticated",
     postInsert: "REVOKE INSERT (id) ON public.business_content FROM authenticated",
+    transferVersion: "ALTER FUNCTION public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean) RESET search_path",
+    transferReview: "ALTER FUNCTION public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text) RESET search_path",
     replyConfig: "ALTER FUNCTION public.qmaps_publish_owner_reply(uuid,uuid,text) RESET search_path",
     reviewRead: "REVOKE SELECT (owner_replied_at) ON public.reviews FROM authenticated",
     owner: listingColumns + "REVOKE SELECT (owner_user_id) ON public.businesses FROM authenticated",

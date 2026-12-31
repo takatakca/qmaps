@@ -108,7 +108,8 @@ export async function verifyOwnerTransferInitiation({
   assert.equal(pendingCount(place), "1");
   assert.equal(sql("SELECT count(*) FROM public.business_claim_requests WHERE business_id=:'place';").trim(), "0");
   const listed = (await queue()).find(row => row.placeId === place);
-  assert.deepEqual(listed, { id: creation.id, ...identities, placeName: "Commerce à transférer",
+  assert.match(listed.reviewVersion, /^[0-9a-f]{64}$/);
+  assert.deepEqual(listed, { reviewVersion: listed.reviewVersion, id: creation.id, ...identities, placeName: "Commerce à transférer",
     createdAt: creation.createdAt, reason: input.reason, approvalAvailable: true });
 
   const attempts = [admin, otherAdmin].map(member => ({ member,
@@ -127,7 +128,7 @@ export async function verifyOwnerTransferInitiation({
   // #344 still requires the separately confirmed review before ownership
   // changes. Its decision cannot replace the initiation receipt or timestamp.
   const decision = await send(bound(`${path}/${creation.id}/approve`, otherAdmin), {
-    member: otherAdmin, method: "POST", body: { confirmed: true, expected: identities, note: null },
+    member: otherAdmin, method: "POST", body: { confirmed: true, expected: { ...identities, reviewVersion: listed.reviewVersion }, note: null },
   });
   assert.equal(decision.id, creation.id);
   assert.equal(decision.status, "approved");

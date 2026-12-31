@@ -167,13 +167,18 @@ const listingReportModerationReady = `(${listingReportReceiptReady})
   AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_moderate_listing(uuid,text)'),'EXECUTE') IS TRUE`;
 const ownerTransferRoute = /^\/v1\/console\/owner-transfers(?:\/([^/]+)(?:\/([^/]+))?)?$/i;
 const ownerTransferPageSize = 100;
+const transferProjection = `
+  q.*, public.qmaps_owner_transfer_review_version(q.id, q."placeId", q."currentOwnerId", q."requestedOwnerId",
+    q."placeName", q.reason, q."createdAt", q."approvalAvailable") AS "reviewVersion"`;
 const ownerTransferReady = `
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM (VALUES
       ('public.qmaps_pending_owner_transfers()'),
       ('public.qmaps_read_owner_transfer_decision(uuid)'),
-      ('public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)')
+      ('public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)'),
+      ('public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)'),
+      ('public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text)')
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
@@ -323,15 +328,19 @@ function ownedOperatingStatusFields(data) {
 }
 function ownerTransferDecision(data) {
   const { confirmed, note, expected } = data;
+  if (expected && !Object.hasOwn(expected, "reviewVersion"))
+    throw new ApiError(400, "Actualisez la console pour vérifier la version de cette demande.");
   if (Object.keys(data).length !== 3 || confirmed !== true ||
-    !expected || typeof expected !== "object" || Array.isArray(expected) || Object.keys(expected).length !== 3 ||
+    !expected || typeof expected !== "object" || Array.isArray(expected) || Object.keys(expected).length !== 4 ||
+    typeof expected.reviewVersion !== "string" || expected.reviewVersion.length !== 64 ||
+    !/^[0-9a-f]{64}$/.test(expected.reviewVersion) ||
     ![expected.placeId, expected.currentOwnerId, expected.requestedOwnerId]
       .every(value => typeof value === "string" && value.length === 36 && uuidValue.test(value)) ||
     (note !== null && (typeof note !== "string" || !note.isWellFormed() || note.includes("\u0000") ||
       codePointLength(note.trim()) > 500))) {
     throw new ApiError(400, "Confirmez cette demande et les parties au transfert.");
   }
-  return [expected.placeId, expected.currentOwnerId, expected.requestedOwnerId, note?.trim() || null];
+  return [expected.placeId, expected.currentOwnerId, expected.requestedOwnerId, note?.trim() || null, expected.reviewVersion];
 }
 function ownerTransferInitiation(data) {
   const { placeId, currentOwnerId, requestedOwnerId, reason, confirmed } = data;
@@ -845,7 +854,7 @@ async function route(req, res) {
         if (!allowed) throw new ApiError(403, "Accès administrateur requis");
         if (!available) throw new ApiError(404, "Introuvable");
         const cursor = timestampCursor(url.searchParams, "Curseur de transfert invalide");
-        return db.query(`SELECT * FROM public.qmaps_pending_owner_transfers_page($1,$2) ORDER BY "createdAt",id`, cursor);
+        return db.query(`SELECT ${transferProjection} FROM public.qmaps_pending_owner_transfers_page($1,$2) q ORDER BY q."createdAt",q.id`, cursor);
       }, { readOnly: true });
       const items = result.rows.slice(0, ownerTransferPageSize).map(({ cursorTime, ...row }) => row);
       const last = result.rows[ownerTransferPageSize - 1];
@@ -857,15 +866,15 @@ async function route(req, res) {
     if (method === "GET" && !decision) {
       const result = await scoped(viewer, db => target
         ? db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target])
-        : db.query("SELECT * FROM public.qmaps_pending_owner_transfers()"), { readOnly: true });
+        : db.query(`SELECT ${transferProjection} FROM public.qmaps_pending_owner_transfers() q ORDER BY q."createdAt",q.id`), { readOnly: true });
       return reply(res, 200, target ? first(result) : result.rows);
     }
     if (method === "POST" && target && ["approve", "reject"].includes(decision)) {
-      const [place, previousOwner, successor, note] = ownerTransferDecision(await body(req));
+      const [place, previousOwner, successor, note, reviewVersion] = ownerTransferDecision(await body(req));
       try {
         const result = await scoped(viewer, db => db.query(
-          "SELECT * FROM public.qmaps_decide_standalone_owner_transfer($1,$2,$3,$4,$5,$6)",
-          [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note],
+          "SELECT * FROM public.qmaps_decide_reviewed_owner_transfer($1,$2,$3,$4,$5,$6,$7)",
+          [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note, reviewVersion],
         ));
         return reply(res, 200, first(result));
       } catch (error) {
