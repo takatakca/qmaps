@@ -335,10 +335,9 @@ function UnavailableClaimReceipt({ userId, placeId, draft, onVerifySession }: Pi
 export function OwnedUnavailableClaimHistory(props: UnavailableClaimProps) {
   const { records } = useClaimDrafts();
   const draft = records[props.userId + ":" + props.placeId];
-  return <>
-    {!draft?.sessionRequired && <UnavailableClaimStatus {...props} />}
-    {draft && <UnavailableClaimReceipt {...props} draft={draft} />}
-  </>;
+  return draft?.sessionRequired
+    ? <UnavailableClaimReceipt {...props} draft={draft} />
+    : <UnavailableClaimStatus {...props} />;
 }
 
 // An exact receipt proves only the outcome of the selected request. A later
@@ -422,7 +421,13 @@ function UnavailableClaimStatus({
   </div>;
   // If the listing is public again the detail view reads the current claim.
   // Only refresh private history here when that view stays mounted.
-  const refusedDraft = records[key]?.outcome === "refused" && (history.isSuccess || missingRoute(history.error));
+  const draft = records[key];
+  const checked = history.isSuccess || missingRoute(history.error);
+  const refusedDraft = checked && draft?.outcome === "refused";
+  // A private receipt can outlive the listing. Only show it after this
+  // account's history check, and unmount its reader if access changes.
+  const submissionReceipt = draft && checked && !history.isFetching && !withdrawal?.sessionRequired &&
+    <UnavailableClaimReceipt userId={userId} placeId={placeId} onVerifySession={onVerifySession} draft={draft} />;
   const refresh = !withdrawal && ((history.isSuccess && history.data) || refusedDraft) && refreshListing &&
     <Button variant="outline" disabled={checkingListing || history.isFetching} onClick={async () => {
       if (await refreshListing()) await history.refetch({ cancelRefetch: false });
@@ -432,6 +437,7 @@ function UnavailableClaimStatus({
     {receipt.notice}
     {!withdrawal?.sessionRequired && history.data && <p role="status">{history.data.message}</p>}
     <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
+    {submissionReceipt}
     {refresh}
     <OwnedClaimWithdrawal key={key} viewer={userId} place={placeId} claimId={claimId} attempt={withdrawal}
       disabled={history.isFetching || !!checkingListing}
@@ -459,12 +465,13 @@ function UnavailableClaimStatus({
     <p role="status">Le suivi privé est temporairement indisponible.</p>
     <Button type="button" variant="outline" onClick={() => void history.refetch()}>Réessayer le suivi</Button>
   </div>;
-  if (!history.isSuccess || !history.data) return <>{unavailable}{receipt.notice}{refresh}</>;
+  if (!history.isSuccess || !history.data) return <>{unavailable}{receipt.notice}{submissionReceipt}{refresh}</>;
   return <section className="space-y-2">
     <h2 className="text-xl font-semibold">Historique de votre demande de gestion</h2>
     {!history.data.withdrawn && receipt.notice}
     <p role="status">{history.data.message}</p>
     <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
+    {submissionReceipt}
     {refresh}
     <Link className="block w-fit underline" to="/compte">Retour au catalogue</Link>
   </section>;

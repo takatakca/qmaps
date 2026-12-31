@@ -727,7 +727,10 @@ describe("claiming a QMAPS listing", () => {
     }
   });
 
-  it.each(["pending", "rejected"] as const)("relit le reçu exact %s après la disparition de la fiche", async status => {
+  it.each([
+    ["pending", 401], ["rejected", 409], ["unconfirmed", 403],
+  ] as const)("protège le reçu %s hors annuaire après un refus %i", async (status, denial) => {
+    let denied = false;
     const history = "/compte?onglet=revendications";
     let listed = true;
     const posts: string[] = [];
@@ -745,11 +748,14 @@ describe("claiming a QMAPS listing", () => {
         posts.push(JSON.parse(String(options.body)).requestId);
         return timeout();
       }
+      if (url === claimPath && denied) return Response.json({
+        error: denial === 409 ? "Session modifiée" : "Accès refusé",
+      }, { status: denial });
       if (url === claimPath) return Response.json({ status: posts.length ? "pending" : "none" });
       if (url.startsWith(resource + "/claim/receipt?")) {
         expect(options.method).toBe("GET");
         receiptReads.push(url);
-        if (receiptReads.length < 3) return timeout();
+        if (receiptReads.length < 3 || status === "unconfirmed") return timeout();
         return Response.json({ status, requestId: posts[0], ...(status === "rejected" && { rejectionCode: "contact_unverified" }) });
       }
       throw new Error("Requête de recette inattendue");
@@ -778,10 +784,33 @@ describe("claiming a QMAPS listing", () => {
       expect(host).toHaveTextContent(aggregate);
       if (number === 2) expect(host).toHaveTextContent(unconfirmed);
     }
-    expect(host).not.toHaveTextContent(unconfirmed);
-    expect(host).toHaveTextContent(status === "pending"
-      ? "Le reçu QMAPS confirme que votre envoi a été enregistré."
-      : "Cette tentative n’a pas été approuvée. Votre saisie est conservée. Vérifiez vos coordonnées de contact");
+    if (status !== "unconfirmed") {
+      expect(host).not.toHaveTextContent(unconfirmed);
+      expect(host).toHaveTextContent(status === "pending"
+        ? "Le reçu QMAPS confirme que votre envoi a été enregistré."
+        : "Cette tentative n’a pas été approuvée. Votre saisie est conservée. Vérifiez vos coordonnées de contact");
+    }
+    denied = true;
+    await act(async () => {
+      await cache.refetchQueries({ queryKey: ["qmaps-own-unavailable-claim-history", viewer.id, placeId], exact: true });
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent("Fiche introuvable"));
+    if (denial !== 403) expect(button("Vérifier ma connexion")).toBeEnabled();
+    expect(host).not.toHaveTextContent(aggregate);
+    expect(host).not.toHaveTextContent("Votre saisie est conservée.");
+    expect(host).not.toHaveTextContent("Le reçu QMAPS confirme");
+    expect(host).not.toHaveTextContent("Vérifiez vos coordonnées");
+    expect(button("Vérifier le reçu de mon envoi")).toBeUndefined();
+
+    // A later successful read for this same account restores the exact receipt
+    // (or the explicit verification button) without submitting or reading it again.
+    denied = false;
+    await act(async () => {
+      await cache.refetchQueries({ queryKey: ["qmaps-own-unavailable-claim-history", viewer.id, placeId], exact: true });
+    });
+    await vi.waitFor(() => expect(host).toHaveTextContent(aggregate));
+    if (status === "unconfirmed") expect(button("Vérifier le reçu de mon envoi")).toBeEnabled();
+    else expect(host).toHaveTextContent(status === "pending" ? "Le reçu QMAPS confirme" : "Cette tentative n’a pas été approuvée.");
     expect(host).not.toHaveTextContent(claimContact.email);
     expect(host.querySelector("form")).toBeNull();
     expect(posts).toHaveLength(1);
