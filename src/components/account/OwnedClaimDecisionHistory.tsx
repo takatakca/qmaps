@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTransferReceipts } from "@/hooks/useTransferReceipts";
+import { focusManager, onlineManager } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { isModerationAccessRefusal } from "@/hooks/useModerationQueue";
 import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
@@ -56,6 +57,19 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     active.current = null;
   }, []);
 
+  // A transfer in another tab does not update our per-listing revisions.
+  // Both counters only increase, including while a receipt read is in flight.
+  const [resumeRevision, setResumeRevision] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const invalidate = (resumed: boolean) => {
+      if (resumed) setResumeRevision(value => value + 1);
+    };
+    const unsubscribeFocus = focusManager.subscribe(invalidate);
+    const unsubscribeOnline = onlineManager.subscribe(invalidate);
+    return () => { unsubscribeFocus(); unsubscribeOnline(); };
+  }, [open]);
+
   function close() {
     active.current?.abort();
     active.current = null;
@@ -101,7 +115,7 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
   const pendingPlace = transfers?.decision[0]?.transfer.placeId.toLowerCase();
   const pending = (row: HistoryRow) => row.status === "approved" && !!pendingPlace &&
     (row.placeId === null || row.placeId === pendingPlace);
-  const revisionFor = (row: HistoryRow) => transfers?.revisions.get(row.placeId) ?? 0;
+  const revisionFor = (row: HistoryRow) => resumeRevision + (transfers?.revisions.get(row.placeId) ?? 0);
 
   function attribution(row: HistoryRow, readRevision: number, confirmed: boolean) {
     if (pending(row)) return "Vérifiez d’abord le reçu du transfert.";
