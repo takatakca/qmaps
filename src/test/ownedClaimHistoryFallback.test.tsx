@@ -120,6 +120,38 @@ describe("private history of a listing absent from the public directory", () => 
     );
   });
 
+  it("keeps an approved listing private when its canonical detail resolves outside the directory", async () => {
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...client, claim_history_available: true });
+      if (url === detail()) return Response.json({
+        id: place, name: "Nom privé inattendu", operating_status: null, claimable: false,
+      });
+      if (url === claim()) return Response.json({ status: "approved", managementAvailable: true });
+      throw new Error("Unexpected private history request");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée."));
+    noPrivateManagement();
+    expect(host).toHaveTextContent(label);
+    expect(host.querySelector('a[href*="fiche="]')).toBeNull();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", detail(), claim()]);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("does not open a private receipt for two listing parameters outside the directory", async () => {
+    const request = vi.fn(async (url: string) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === detail()) return Response.json({ id: place, name: "Nom privé inattendu", operating_status: null });
+      throw new Error("Unexpected private lookup");
+    });
+    vi.stubGlobal("fetch", request);
+    await open(page() + "&fiche=" + place);
+    await vi.waitFor(() => expect(host).toHaveTextContent(label));
+    noPrivateManagement();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", detail()]);
+  });
+
   it("does not promise an empty history on the old API", async () => {
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);

@@ -1085,12 +1085,24 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
         <Button variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>{" "}
         <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
       </div>;
-    return exampleListingTitle(listing) ? (
+    if (exampleListingTitle(listing)) return (
       <section className="space-y-2">
         <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
         <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
       </section>
-    ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession} />;
+    );
+    // The canonical URL can resolve an active row outside the directory.
+    // Only explicit null means unlisted. Older APIs omit this field.
+    if (listing.operating_status === null) {
+      const unavailable = <div className="space-y-2">
+        <p>Cette fiche n’est pas accessible dans l’annuaire.</p>
+        <Link className="underline" to="/compte">Retour au catalogue</Link>
+      </div>;
+      return claimHistory
+        ? <OwnedUnavailableClaimHistory userId={user.id} placeId={placeId} unavailable={unavailable} onVerifySession={onVerifySession} />
+        : unavailable;
+    }
+    return <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession} />;
   }
   if (photoEntry) {
     const listing = place.data;
