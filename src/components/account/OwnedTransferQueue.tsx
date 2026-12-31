@@ -1,9 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import OwnedTransferInitiation, { type TransferInitiationAttempt } from "@/components/account/OwnedTransferInitiation";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
+import {
+  TransferReceiptContext, useTransferReceipts, type TransferAttempt as Attempt, type TransferIdentity as Identity,
+} from "@/hooks/useTransferReceipts";
 import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 import { ownedListingUrl } from "@/lib/ownedRoutes";
 
@@ -18,26 +21,28 @@ const publicFailure = "Impossible de vérifier la file des transferts.";
 const awaitingReceipt = "Le reçu du transfert reste à vérifier. Aucune décision n’est renvoyée.";
 const staleDecision = "La demande ou le propriétaire a changé.";
 
-type Identity = { id: string; placeId: string; currentOwnerId: string; requestedOwnerId: string };
 type Transfer = Identity & {
   placeName: string; reason: string | null; createdAt: string; approvalAvailable: boolean; reviewVersion?: string;
 };
 type TransferPage = { items: Transfer[]; nextCursor: string | null };
-type Decision = "approve" | "reject";
-type Attempt = { transfer: Identity; decision: Decision; note: string | null };
+type Decision = Attempt["decision"];
 type Check = "confirmed" | "other" | "unconfirmed";
-type ReceiptState<T> = [T, Dispatch<SetStateAction<T>>];
-const ReceiptContext = createContext<{
-  decision: ReceiptState<Attempt | null>;
-  creation: ReceiptState<TransferInitiationAttempt | null>;
-  decided: ReceiptState<ReadonlySet<string>>;
-} | null>(null);
 
 export function OwnedTransferReceiptScope({ children }: { children: ReactNode }) {
   const decision = useState<Attempt | null>(null);
   const creation = useState<TransferInitiationAttempt | null>(null);
   const decided = useState<ReadonlySet<string>>(() => new Set());
-  return <ReceiptContext.Provider value={{ decision, creation, decided }}>{children}</ReceiptContext.Provider>;
+  const [revisions, setRevisions] = useState<ReadonlyMap<string | null, number>>(() => new Map());
+  function invalidateAttribution(placeId: string) {
+    setRevisions(previous => {
+      // A claim with a hidden place ID (null) could refer to any transferred listing.
+      const revision = (previous.get(null) ?? 0) + 1;
+      return new Map(previous).set(null, revision).set(placeId.toLowerCase(), revision);
+    });
+  }
+  return <TransferReceiptContext.Provider value={{ decision, creation, decided, revisions, invalidateAttribution }}>
+    {children}
+  </TransferReceiptContext.Provider>;
 }
 
 const sameParties = (a: Identity, b: Identity) => a.id === b.id && a.placeId === b.placeId &&
@@ -97,7 +102,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const localDecision = useState<Attempt | null>(null);
   const localCreation = useState<TransferInitiationAttempt | null>(null);
   const localDecided = useState<ReadonlySet<string>>(() => new Set());
-  const receipts = useContext(ReceiptContext);
+  const receipts = useTransferReceipts();
   const [decided, setDecided] = receipts?.decided ?? localDecided;
   const [pending, setPending] = receipts?.decision ?? localDecision;
   const [creationAttempt, setCreationAttempt] = receipts?.creation ?? localCreation;
@@ -202,6 +207,8 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
       setStatus(null);
       setError("");
       closeReview();
+      // Even a lost response can mean that ownership changed.
+      receipts?.invalidateAttribution(placeId);
       setPending(attempt);
       try {
         const receipt = await ownedApiWithDeadline<unknown>(

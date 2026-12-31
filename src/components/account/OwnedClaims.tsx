@@ -860,7 +860,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
     <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
     {decisionHistoryAvailable && <OwnedClaimDecisionHistory userId={userId} disabled={locked}
-      onRefused={access.refuse} verifyReceipt={historyReceipt} />}
+      onRefused={access.refuse} verifyReceipt={historyReceipt} onVerified={rememberDecision} />}
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {unresolved.filter(attempt => attempt.id !== sendingReview).map(attempt => <div key={attempt.id} className="space-y-2">

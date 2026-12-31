@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner le reçu de revendication, la file des transferts et le type des services commerçants sur la nº 531 après huit échecs et TS2345 | 293 tests ciblés réussis, vérifier les trois PR ensemble et les retraits nº 35 sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler les fonctions de gestion restaurées après transfert, six écarts reproduits puis refusés et trois archives fidèles acceptées en recette | confirmer la CI et maintenir le gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les liaisons de compte ambiguës du profil et des préférences, tester les anciens formulaires après transfert et la reconnexion nº 35 | confirmer les contrôles sous gel VPS2
