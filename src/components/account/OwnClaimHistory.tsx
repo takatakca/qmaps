@@ -15,6 +15,8 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const validId = (value: unknown): value is string => typeof value === "string" && value.length === 36 && uuid.test(value);
 type Item = { placeId: string; name: string | null; status: keyof typeof copy; reason?: unknown; managementAvailable?: unknown; createdAt: string };
 type Page = { items: Item[]; nextAfter: string | null };
+type Cursor = { after: string; checkEarlier: boolean } | null;
+type HistoryPage = Page & { earlierAccess?: string[] | null };
 const formattedDate = new Intl.DateTimeFormat("fr-CA", { dateStyle: "medium", timeZone: "America/Toronto" });
 
 function page(value: Page, after: string | null): Page {
@@ -34,17 +36,39 @@ function page(value: Page, after: string | null): Page {
   return value;
 }
 
+function offersManagement(item: Item) {
+  return item.managementAvailable === true && !!item.name?.trim() &&
+    !exampleListingTitle({ id: item.placeId, name: item.name });
+}
+
+async function currentListings(viewer: string, signal: AbortSignal): Promise<string[] | null> {
+  try {
+    const owned = await ownedApiWithDeadline<unknown>("me/places?" + new URLSearchParams({ account: viewer }), signal);
+    if (Array.isArray(owned) && owned.every(entry => validId(entry?.id))) return owned.map(entry => entry.id);
+  } catch (error) {
+    if (signal.aborted || (error instanceof QmapsRequestError && [401, 403, 409].includes(error.status))) throw error;
+  }
+  return null;
+}
+
 export default function OwnClaimHistory({ viewer, available, onVerifySession }: {
   viewer: string; available: boolean; onVerifySession: () => void;
 }) {
-  const query = useInfiniteQuery<Page, Error, InfiniteData<Page, string | null>, readonly [string, string], string | null>({
+  const query = useInfiniteQuery<HistoryPage, Error, InfiniteData<HistoryPage, Cursor>, readonly [string, string], Cursor>({
     queryKey: ["qmaps-own-claim-history", viewer],
     initialPageParam: null,
-    getNextPageParam: last => last.nextAfter ?? undefined,
+    getNextPageParam: (last, pages) => last.nextAfter ? {
+      after: last.nextAfter,
+      checkEarlier: pages.some(part => part.items.some(offersManagement)),
+    } : undefined,
     queryFn: async ({ pageParam, signal }) => {
       const params = new URLSearchParams({ account: viewer });
-      if (pageParam !== null) params.set("after", pageParam);
-      return page(await ownedApiWithDeadline<Page>("me/claims?" + params, signal), pageParam);
+      if (pageParam) params.set("after", pageParam.after);
+      const { items, nextAfter } = page(await ownedApiWithDeadline<Page>("me/claims?" + params, signal), pageParam?.after ?? null);
+      // Loading a new page does not refresh earlier decisions. A transfer
+      // can revoke a shortcut while the user is paging or retrying.
+      const earlierAccess = pageParam?.checkEarlier ? await currentListings(viewer, signal) : undefined;
+      return { items, nextAfter, earlierAccess };
     },
     enabled: available,
     retry: false,
@@ -58,6 +82,8 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
 
   // History may be retained during a refresh or an error. Only a fresh
   // account-bound response can offer a shortcut to the merchant workspace.
+  const latest = query.data?.pages.at(-1);
+  const earlierAccess = new Set(latest?.earlierAccess);
   const confirmed = query.isSuccess && query.isFetchedAfterMount && query.fetchStatus === "idle";
 
   return <section aria-labelledby="qmaps-my-claims" className="space-y-4">
@@ -78,6 +104,11 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
           <Button type="button" variant="outline" disabled={query.isFetching}
             onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}>Réessayer</Button>
         </div>}
+        {query.isSuccess && latest?.earlierAccess === null && <div className="space-y-2">
+          <p role="alert">Impossible de vérifier les accès à la gestion des fiches des pages précédentes.</p>
+          <Button type="button" variant="outline" disabled={query.isFetching}
+            onClick={() => void query.refetch()}>Vérifier les accès</Button>
+        </div>}
         {query.isSuccess && !items.length && <p>Aucune demande de gestion enregistrée pour ce compte.</p>}
         {!!items.length && <ul className="space-y-3">
           {items.map(item => <li key={item.placeId} className="space-y-2 rounded-lg border p-4">
@@ -85,8 +116,8 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
             <p>{item.status === "rejected" && item.reason === "withdrawn" ? "Retirée par vous" : copy[item.status]} · <time dateTime={item.createdAt}>{formattedDate.format(new Date(item.createdAt))}</time></p>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
               <Link className="underline" to={ownedListingClaimUrl(item.placeId)}>Suivre cette demande</Link>
-              {confirmed && item.managementAvailable === true && item.name?.trim() &&
-                !exampleListingTitle({ id: item.placeId, name: item.name }) && (
+              {confirmed && offersManagement(item) &&
+                (latest?.items.includes(item) || earlierAccess.has(item.placeId)) && (
                   <Link className="underline" to={ownedListingManageUrl(item.placeId)}>Gérer cette fiche</Link>
                 )}
             </div>

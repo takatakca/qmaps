@@ -41,6 +41,107 @@ async function open() {
 }
 
 describe("gestion depuis l’historique des revendications", () => {
+  const listing = (n: number) => ({ ...row, placeId: "00000000-0000-4000-8000-" + String(n).padStart(12, "0"), name: "Commerce " + n });
+  const first = Array.from({ length: 20 }, (_, i) => ({ ...listing(i + 1), managementAvailable: i < 2 }));
+  const next = history + "&after=" + first[19].placeId;
+  const catalogue = "/api/v1/browser/me/places?account=" + viewer;
+  const link = (n: number) => host.querySelector(`a[href="/compte?onglet=commerces&fiche=${listing(n).placeId}&mode=gestion"]`);
+  async function click(label: string) {
+    const button = () => [...host.querySelectorAll("button")].find(node => node.textContent === label);
+    await vi.waitFor(() => expect(button()).toBeEnabled());
+    await act(async () => button()!.click());
+  }
+  function pages(check: () => Response | Promise<Response>, failOnce = false) {
+    const request = vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method !== "GET") throw new Error("Lecture uniquement");
+      if (url === history) return Response.json({ items: first, nextAfter: first[19].placeId });
+      if (url === next && failOnce) {
+        failOnce = false;
+        return Response.json({ error: "Indisponible" }, { status: 503 });
+      }
+      if (url === next) return page({ ...listing(21), managementAvailable: true });
+      if (url === catalogue) return check();
+      throw new Error("Lecture inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    return request;
+  }
+
+  it.each([false, true])("revérifie les liens des pages précédentes après transfert (reprise %s)", async retry => {
+    let finish!: (value: Response) => void;
+    const request = pages(() => new Promise(resolve => { finish = resolve; }), retry);
+    await open();
+    await vi.waitFor(() => expect(link(1)).toBeInTheDocument());
+    await click("Voir les demandes suivantes");
+    if (retry) {
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger la suite"));
+      expect(manage()).toBeNull();
+      await click("Réessayer");
+    }
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await vi.waitFor(() => expect(manage()).toBeNull());
+    await act(async () => finish(Response.json([{ id: listing(2).placeId }, { id: listing(3).placeId }])));
+    await vi.waitFor(() => expect(link(21)).toBeInTheDocument());
+    expect(link(1)).toBeNull();
+    expect(link(2)).toBeInTheDocument();
+    expect(link(3)).toBeNull();
+    expect(host.querySelectorAll('a[href*="mode=revendication"]')).toHaveLength(21);
+    expect(request.mock.calls.map(([url, init]) => [url, init.method])).toEqual(
+      [history, ...(retry ? [next] : []), next, catalogue].map(url => [url, "GET"]));
+  });
+
+  it("réévalue les deux premières pages quand la troisième est chargée", async () => {
+    const second = Array.from({ length: 20 }, (_, i) => ({ ...listing(i + 21), managementAvailable: i === 0 }));
+    let checks = 0;
+    const request = vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method !== "GET") throw new Error("Lecture uniquement");
+      if (url === history) return Response.json({ items: first, nextAfter: first[19].placeId });
+      if (url === next) return Response.json({ items: second, nextAfter: second[19].placeId });
+      if (url === next.replace(first[19].placeId, second[19].placeId)) return page(listing(41));
+      if (url === catalogue) return Response.json((++checks === 1 ? [1, 2] : [2]).map(n => ({ id: listing(n).placeId })));
+      throw new Error("Lecture inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await click("Voir les demandes suivantes");
+    await vi.waitFor(() => expect(link(21)).toBeInTheDocument());
+    expect(link(1)).toBeInTheDocument();
+    await click("Voir les demandes suivantes");
+    await vi.waitFor(() => expect(host.querySelectorAll("li")).toHaveLength(41));
+    expect(link(1)).toBeNull();
+    expect(link(21)).toBeNull();
+    expect(link(2)).toBeInTheDocument();
+    expect(checks).toBe(2);
+  });
+
+  it.each([401, 409])("masque toutes les demandes si le catalogue refuse la session (%i)", async status => {
+    pages(() => Response.json({ error: status === 401 ? "Connexion requise" : "Session modifiée" }, { status }));
+    await open();
+    await click("Voir les demandes suivantes");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
+    expect(host.querySelector("li")).toBeNull();
+    expect(manage()).toBeNull();
+  });
+
+  it.each(["503", "invalide"])("garde le suivi et permet de réessayer après un catalogue %s", async failure => {
+    let restored = false;
+    const request = pages(() => restored ? Response.json([{ id: listing(2).placeId }])
+      : failure === "503" ? Response.json({ error: "Indisponible" }, { status: 503 })
+        : Response.json([{ id: listing(1).placeId }, null]));
+    await open();
+    await click("Voir les demandes suivantes");
+    await vi.waitFor(() => expect(link(21)).toBeInTheDocument());
+    expect(link(1)).toBeNull();
+    expect(link(2)).toBeNull();
+    expect(host.querySelectorAll("li")).toHaveLength(21);
+    restored = true;
+    await click("Vérifier les accès");
+    await vi.waitFor(() => expect(link(2)).toBeInTheDocument());
+    expect(link(1)).toBeNull();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(request.mock.calls.filter(([url]) => url === catalogue)).toHaveLength(2);
+  });
+
   it("distingue une attribution antérieure du droit actuel puis retire le lien dès la relecture", async () => {
     let complete!: (response: Response) => void;
     const request = vi.fn().mockResolvedValueOnce(page({ ...row, managementAvailable: true }))
