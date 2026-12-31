@@ -325,8 +325,8 @@ try {
 
   // A dump can have every receipt and still prevent its intended reader
   // from opening it. Isolate each change in a fresh copy of the same dump.
-  // Compare effective reads, not ACL spelling. The same table grant
-  // expressed column by column is valid until a single read is lost.
+  // Equivalent grants on individual columns must pass. Losing a single
+  // read or write must fail even when every row still matches.
   const listingColumns = `
     REVOKE SELECT ON public.businesses FROM authenticated;
     DO $$
@@ -336,13 +336,46 @@ try {
         FROM pg_attribute WHERE attrelid = 'public.businesses'::regclass AND attnum > 0 AND NOT attisdropped;
       EXECUTE format('GRANT SELECT (%s) ON public.businesses TO authenticated', columns_to_read);
     END $$;`;
+  const preferenceColumns = `
+    REVOKE SELECT, INSERT, UPDATE ON public.qmaps_directory_preferences FROM authenticated;
+    GRANT SELECT (user_id,business_id,viewed_at,dismissed),
+          INSERT (user_id,business_id,viewed_at,dismissed),
+          UPDATE (user_id,business_id,viewed_at,dismissed)
+      ON public.qmaps_directory_preferences TO authenticated;`;
   restore(archive, "qmaps_ci_access_equivalent_" + suffix, database => {
-    execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", listingColumns]);
+    execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", listingColumns + preferenceColumns]);
     execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
   });
-  assert.match(execute("sh", [checker, stale]), /^claim_workflow_restored true$/m);
+  const equivalent = execute("sh", [checker, stale]);
+  assert.match(equivalent, /^claim_workflow_restored true$/m);
+  assert.match(equivalent, /^directory_preferences_restored true$/m);
 
-  const accessChanges = {
+  function checkAccessChanges(changes, expectedError) {
+    for (const [scenario, change] of Object.entries(changes)) {
+      restore(archive, "qmaps_ci_access_" + scenario + "_" + suffix, database => {
+        execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", change]);
+        execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
+      });
+      assert.throws(() => docker(["exec", dbContainer, "sh", checker, stale]),
+        error => error.status === 1 && expectedError.test(error.stderr ?? ""),
+        `Le vérificateur doit refuser la modification de droits (${scenario}).`);
+    }
+  }
+
+  checkAccessChanges({
+    read: preferenceColumns + "REVOKE SELECT (viewed_at) ON public.qmaps_directory_preferences FROM authenticated",
+    create: preferenceColumns + "REVOKE INSERT (business_id) ON public.qmaps_directory_preferences FROM authenticated",
+    view: preferenceColumns + "REVOKE UPDATE (viewed_at) ON public.qmaps_directory_preferences FROM authenticated",
+    dismiss: preferenceColumns + "REVOKE UPDATE (dismissed) ON public.qmaps_directory_preferences FROM authenticated",
+    categories: "REVOKE SELECT ON public.categories FROM authenticated",
+    links: "REVOKE SELECT ON public.business_categories FROM authenticated",
+    effective: "REVOKE SELECT ON public.qmaps_effective_directory_categories FROM authenticated",
+    verified: "REVOKE SELECT (category_id) ON public.qmaps_verified_restaurant_categories FROM authenticated",
+    publicRead: "GRANT SELECT (business_id) ON public.qmaps_directory_preferences TO anon",
+    directRead: "GRANT SELECT (viewed_at) ON public.qmaps_directory_preferences TO qmaps_gateway",
+  }, /^Restored directory preferences differ from the source snapshot$/m);
+
+  checkAccessChanges({
     owner: listingColumns + "REVOKE SELECT (owner_user_id) ON public.businesses FROM authenticated",
     listing: "REVOKE SELECT (owner_user_id) ON public.businesses FROM qmaps_gateway",
     exposure: "GRANT SELECT (price_level) ON public.businesses TO qmaps_gateway",
@@ -355,16 +388,7 @@ try {
     definer: "ALTER FUNCTION public.qmaps_read_place_claim_submission(uuid,uuid) SECURITY INVOKER",
     guest: "GRANT EXECUTE ON FUNCTION public.qmaps_read_owner_transfer_initiation(uuid) TO anon",
     gateway: "GRANT EXECUTE ON FUNCTION public.qmaps_read_place_claim_submission(uuid,uuid) TO qmaps_gateway",
-  };
-  for (const [scenario, change] of Object.entries(accessChanges)) {
-    restore(archive, "qmaps_ci_access_" + scenario + "_" + suffix, database => {
-      execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", change]);
-      execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
-    });
-    assert.throws(() => docker(["exec", dbContainer, "sh", checker, stale]),
-      error => error.status === 1 && /^Restored claim workflow state differs from the source snapshot$/m.test(error.stderr ?? ""),
-      `Le vérificateur doit refuser une modification des droits de gestion (${scenario}).`);
-  }
+  }, /^Restored claim workflow state differs from the source snapshot$/m);
 
   // Only alter a restored disposable copy. Verify permissions without reading account fields.
   for (const role of ["anon", "authenticated"]) {

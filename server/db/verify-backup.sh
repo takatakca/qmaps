@@ -220,6 +220,30 @@ SELECT to_regclass('public.qmaps_verified_restaurant_categories') IS NOT NULL OR
     EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '009-verified-restaurant-categories.sql')
     AS has_verified_categories
 \gset
+-- Rows can match even when the next view or dismissal cannot be saved.
+-- Compare effective privileges, including on empty tables. Older schemas
+-- may predate the verified category table and the effective category view.
+WITH preference_access AS (
+  SELECT required.relation_name, a.attname::text AS column_name, op.privilege_name,
+    has_column_privilege('anon', a.attrelid, a.attnum, op.privilege_name) AS guest_access,
+    has_column_privilege('authenticated', a.attrelid, a.attnum, op.privilege_name) AS member_access,
+    has_column_privilege('qmaps_gateway', a.attrelid, a.attnum, op.privilege_name) AS gateway_access
+  FROM (VALUES
+    ('public.qmaps_directory_preferences', ARRAY['SELECT','INSERT','UPDATE']),
+    ('public.categories', ARRAY['SELECT']),
+    ('public.business_categories', ARRAY['SELECT']),
+    ('public.qmaps_effective_directory_categories', ARRAY['SELECT']),
+    ('public.qmaps_verified_restaurant_categories', ARRAY['SELECT'])
+  ) AS required(relation_name, operations)
+  JOIN pg_attribute a ON a.attrelid = to_regclass(required.relation_name)
+    AND a.attnum > 0 AND NOT a.attisdropped
+  CROSS JOIN LATERAL unnest(required.operations) AS op(privilege_name)
+)
+SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(p)
+    ORDER BY relation_name COLLATE "C", column_name COLLATE "C", privilege_name COLLATE "C"
+  )::text, 'UTF8')), 'hex')
+  FROM preference_access p;
+
 WITH ranked AS (
   -- The backup role has no viewer session and bypasses row security. Apply
   -- the viewer's blocks and verified-category eligibility explicitly.
