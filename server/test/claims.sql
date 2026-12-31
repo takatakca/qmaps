@@ -188,6 +188,8 @@ do $test$
 declare target uuid := 'f3000000-0000-4000-8000-000000000001'; accepted_request uuid;
   applicant uuid := 'f3000000-0000-4000-8000-000000000013';
   submission uuid := 'f3000000-0000-4000-8000-000000000100';
+  listing_status text;
+  expected_confirmation boolean;
 begin
   if not exists (
     select 1 from public.business_claim_requests q join public.businesses b on b.id=q.business_id
@@ -221,6 +223,16 @@ begin
     where status='approved' and "decidedByViewer" and "attributionConfirmed") then
     raise exception 'Receipt should confirm the assignment when its account is active again';
   end if;
+  -- Legacy rows can leave the directory while is_active stays true.
+  for listing_status, expected_confirmation in values
+      ('hidden',false), ('permanently_closed',false), ('temporarily_closed',true), ('seasonal',true), ('open',true)
+  loop
+    update public.businesses set status=listing_status,is_open=(listing_status='open') where id=target;
+    if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
+      where status='approved' and "decidedByViewer" and "attributionConfirmed"=expected_confirmation) then
+      raise exception 'Wrong current attribution or lost approval for listing status %', listing_status;
+    end if;
+  end loop;
   update public.businesses set is_active=false where id=target;
   if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
     where status='approved' and "decidedByViewer" and not "attributionConfirmed") then

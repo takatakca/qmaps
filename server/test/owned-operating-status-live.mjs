@@ -33,7 +33,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
   const read = (member = owner, options = {}, id = place) =>
     send(bound(path(id), member), { member, privateCache: schema !== "legacy", ...options });
   const put = (data, member = owner, options = {}, id = place) => read(member, { method: "PUT", data, ...options }, id);
-  const catalogue = async (id = place) => (await send(bound("me/places", owner), { member: owner })).find(row => row.id === id);
+  const catalogue = async (id = place, browser = true) => (await send(bound("me/places", owner), { member: owner, browser })).find(row => row.id === id);
   const detail = () => send(`places/${place}`);
   const directory = () => send(`directory/${place}`);
   const stored = () => JSON.parse(sql(`SELECT jsonb_build_object('status',status,'isOpen',is_open) FROM public.businesses WHERE id=:'place';`).trim());
@@ -62,6 +62,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     assert.deepEqual(await read(), envelope(open));
     assert.deepEqual(await read(owner, { browser: false }), envelope(open));
     assert.equal((await catalogue()).owner_operating_status_available, true);
+    assert.equal((await catalogue()).claim_history_visible, true);
     assert.equal(await catalogue(other), undefined);
     assert.equal((await detail()).operating_status, "open");
     assert.equal(Object.hasOwn(await detail(), "isOpen"), false);
@@ -96,6 +97,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     assert.deepEqual(await put(edit), envelope(closed));
     assert.deepEqual(await read(), envelope(closed), "A repeat GET gives the exact receipt without replaying PUT");
     assert.equal((await detail()).operating_status, closed.status);
+    assert.equal((await catalogue(place, false)).claim_history_visible, true);
     assert.equal((await directory()).status, closed.status, "A temporarily closed listing remains in the directory");
     const conflict = { error: "Le statut d’activité a changé depuis sa lecture" };
     assert.deepEqual(await put(edit, owner, { status: 409 }), conflict);
@@ -115,6 +117,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     assert.deepEqual(await put(payload(winningState, "seasonal")), envelope(seasonal));
     assert.equal((await detail()).operating_status, seasonal.status);
     assert.equal((await directory()).status, seasonal.status);
+    assert.equal((await catalogue()).claim_history_visible, true);
     assert.deepEqual(await put(payload(seasonal, "open")), envelope(open));
     assert.equal((await detail()).operating_status, open.status);
     assert.deepEqual(stored(), open);
@@ -127,14 +130,20 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     assert.equal((await catalogue()).owner_operating_status_available, true);
     assert.deepEqual(await put(edit), envelope(closed));
     sql("UPDATE public.businesses SET is_active=false WHERE id=:'place';");
-    assert.equal((await catalogue()).owner_operating_status_available, false);
+    const withdrawn = await catalogue();
+    assert.equal(withdrawn.owner_operating_status_available, false);
+    assert.equal(withdrawn.claim_history_visible, false);
+    assert.equal(withdrawn.waitlist_queue_available, true, "An import withdrawal preserves the queue");
     await read(owner, { status: 404 });
     await put(payload(closed, "open"), owner, { status: 404 });
     assert.deepEqual(stored(), closed);
     for (const status of ["hidden", "permanently_closed"]) {
       sql(status === "hidden" ? "UPDATE public.businesses SET is_active=true,status='hidden' WHERE id=:'place';"
         : "UPDATE public.businesses SET status='permanently_closed' WHERE id=:'place';");
-      assert.equal((await catalogue()).owner_operating_status_available, false);
+      const unlisted = await catalogue();
+      assert.equal(unlisted.owner_operating_status_available, false);
+      assert.equal(unlisted.claim_history_visible, false, status);
+      assert.equal((await catalogue(place, false)).claim_history_visible, false, status);
       assert.equal((await detail()).operating_status, null);
       await read(owner, { status: 404 });
       await put(payload(closed, "open"), owner, { status: 404 });
@@ -149,7 +158,9 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     assert.equal(previousDemoOwner, "", "Checked-in demo fixture should have no proprietor");
     sql("UPDATE public.businesses SET owner_user_id=:'owner' WHERE id=:'demo';");
     try {
-      assert.equal((await catalogue(demo)).owner_operating_status_available, false);
+      const sample = await catalogue(demo);
+      assert.equal(sample.owner_operating_status_available, false);
+      assert.equal(sample.claim_history_visible, false);
       assert.equal((await send(`places/${demo}`)).operating_status, null);
       await read(owner, { status: 404 }, demo);
       await put(edit, owner, { status: 404 }, demo);

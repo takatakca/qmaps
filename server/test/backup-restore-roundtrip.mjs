@@ -401,12 +401,16 @@ try {
     directRead: "GRANT SELECT (viewed_at) ON public.qmaps_directory_preferences TO qmaps_gateway",
   }, /^Restored directory preferences differ from the source snapshot$/m);
 
-  // Keep the 068 receipt, owner and grants but restore the original implementation.
+  // Retain the migration receipts, owners and grants while restoring older functions.
   const originalReply = readFileSync(new URL("../db/upgrades/001-reviews.sql", import.meta.url), "utf8")
     .match(/create or replace function public\.qmaps_publish_owner_reply\b[\s\S]*?\n\$\$;/i);
   assert.ok(originalReply, "Fonction de réponse initiale absente");
+  const oldClaimReceipt = readFileSync(new URL("../db/upgrades/055-current-claim-attribution.sql", import.meta.url), "utf8")
+    .match(/create or replace function public\.qmaps_read_place_claim_decision\b[\s\S]*?\n\$\$;/i);
+  assert.ok(oldClaimReceipt, "Fonction d’attribution 055 absente");
   checkWorkflowChanges({
     oldReply: originalReply[0],
+    oldClaimReceipt: oldClaimReceipt[0],
     replyConfig: "ALTER FUNCTION public.qmaps_publish_owner_reply(uuid,uuid,text) RESET search_path",
     reviewRead: "REVOKE SELECT (owner_replied_at) ON public.reviews FROM authenticated",
     owner: listingColumns + "REVOKE SELECT (owner_user_id) ON public.businesses FROM authenticated",

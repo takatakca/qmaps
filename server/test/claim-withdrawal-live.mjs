@@ -96,10 +96,25 @@ if (mode !== "ready") {
   assert.deepEqual(await data(claim(1), { method: "POST", member: applicant, payload: { ...details, requestId } }),
     { status: "rejected", requestId }, "An account-unbound legacy replay keeps its original response");
 
+  // A repeated binding must never select the legacy contract, hide the
+  // withdrawal reason or silently create a new application.
+  const duplicate = scoped(claim(1)) + "&account=" + applicant.id;
+  await request(duplicate, { member: applicant, status: 400 });
+  await request(duplicate, { native: true, member: applicant, method: "POST", payload: { ...details, requestId }, status: 400 });
   const refusedSubmission = { ...details, requestId: randomUUID() };
+  await request(scoped(claim(1)) + "&account=" + admin.id, {
+    member: applicant, method: "POST", payload: refusedSubmission, status: 400,
+  });
+  assert.deepEqual(await pending(1), { status: "rejected", reason: "withdrawn" });
   assert.deepEqual(await own(claim(1), { method: "POST", payload: refusedSubmission }),
     { status: "pending", requestId: refusedSubmission.requestId });
   const refusedId = (await pending(1)).claimId;
+  const decision = `console/claims/${refusedId}`;
+  await request(scoped(decision, admin) + "&account=" + admin.id, { member: admin, native: true, status: 400 });
+  await request(scoped(decision + "/reject", admin) + "&account=" + applicant.id, {
+    member: admin, method: "POST", payload: body, status: 400,
+  });
+  assert.deepEqual(await pending(1), { status: "pending", claimId: refusedId });
   assert.deepEqual(await data(scoped(`console/claims/${refusedId}/reject`, admin), {
     member: admin, method: "POST", payload: body,
   }), { status: "rejected" });

@@ -263,6 +263,11 @@ function checkExpectedAccount(params, id) {
   if (params.has("account") && params.get("account") !== (id ?? ""))
     throw new ApiError(409, "Session modifiée");
 }
+// Only an omitted binding may opt into legacy claim responses.
+function checkClaimAccount(params, id) {
+  if (params.getAll("account").length > 1) throw new ApiError(400, "Compte de revendication invalide");
+  checkExpectedAccount(params, id);
+}
 function hasExactAccount(params, id) {
   return params.getAll("account").length === 1 && params.get("account") === id;
 }
@@ -1025,7 +1030,7 @@ async function route(req, res) {
   }
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
-    checkExpectedAccount(url.searchParams, id);
+    checkClaimAccount(url.searchParams, id);
     const placeId = placeClaim[1];
     const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
@@ -1058,7 +1063,7 @@ async function route(req, res) {
   }
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
     requireUser(id);
-    checkExpectedAccount(url.searchParams, id);
+    checkClaimAccount(url.searchParams, id);
     if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1] ? async db => {
       let includeRejectionCode = false;
       if (hasExactAccount(url.searchParams, id)) {
@@ -1519,6 +1524,8 @@ async function route(req, res) {
         await scoped(id, (db) =>
           db.query(
             `SELECT id,name,city,true AS waitlist_queue_available,
+                (is_active IS TRUE AND ${directoryListedStatus} AND public.qmaps_can_see_publisher(b.owner_user_id)
+                  AND NOT public.qmaps_is_demo_place(b.id,b.name)) IS TRUE AS claim_history_visible,
                 is_active IS TRUE AS waitlist_settings_available,
                 CASE WHEN is_active IS FALSE THEN false WHEN is_active AND (${ownerReviewsReady}) THEN true END
                   AS owner_review_paging_available,

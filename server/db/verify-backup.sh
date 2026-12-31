@@ -99,8 +99,8 @@ WITH workflow_state AS (
   SELECT 'routine_access', p.oid::regprocedure::text, jsonb_build_array(
       p.oid::regprocedure::text, p.prosecdef,
       CASE WHEN p.prosecdef THEN pg_get_userbyid(p.proowner) END,
-      -- Migration 068 changes publication without changing the signature or grants.
-      CASE WHEN p.proname IN ('qmaps_publish_owner_reply', 'qmaps_can_see_publisher')
+      -- 068 and 069 change visibility rules without changing signatures or grants.
+      CASE WHEN p.proname IN ('qmaps_publish_owner_reply', 'qmaps_can_see_publisher', 'qmaps_read_place_claim_decision')
         THEN pg_get_functiondef(p.oid) END,
       has_function_privilege('anon', p.oid, 'EXECUTE'),
       has_function_privilege('authenticated', p.oid, 'EXECUTE'),
@@ -202,7 +202,7 @@ WITH workflow_state AS (
     FROM public.user_roles r
   UNION ALL
   -- A decision can survive while a different sign-in name or a disabled
-  -- applicant changes access, approval (066) or current attribution (055).
+  -- applicant changes access, approval (066) or current attribution (069).
   SELECT 'account', a.user_id::text, jsonb_build_array(
       a.user_id, a.handle, a.publication_terms, u.id IS NOT NULL AND u.deleted_at IS NULL
     )
