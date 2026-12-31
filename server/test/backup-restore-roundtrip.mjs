@@ -323,6 +323,29 @@ try {
   }
   assert.ok(rejected, "Le vérificateur doit refuser un reçu de migration daté différemment.");
 
+  // A dump can have every receipt and still prevent its intended reader
+  // from opening it. Isolate each change in a fresh copy of the same dump.
+  const accessChanges = {
+    submission: "REVOKE EXECUTE ON FUNCTION public.qmaps_read_place_claim_submission(uuid,uuid) FROM authenticated",
+    withdrawal: "REVOKE EXECUTE ON FUNCTION public.qmaps_read_place_claim_withdrawal(uuid,uuid) FROM authenticated",
+    decision: "REVOKE EXECUTE ON FUNCTION public.qmaps_decide_place_claim(uuid,text,boolean) FROM authenticated",
+    profile: "REVOKE EXECUTE ON FUNCTION public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text) FROM authenticated",
+    transfer: "REVOKE EXECUTE ON FUNCTION public.qmaps_pending_owner_transfers_page(timestamptz,uuid) FROM authenticated",
+    viewer: "REVOKE USAGE ON SCHEMA auth FROM authenticated",
+    definer: "ALTER FUNCTION public.qmaps_read_place_claim_submission(uuid,uuid) SECURITY INVOKER",
+    guest: "GRANT EXECUTE ON FUNCTION public.qmaps_read_owner_transfer_initiation(uuid) TO anon",
+    gateway: "GRANT EXECUTE ON FUNCTION public.qmaps_read_place_claim_submission(uuid,uuid) TO qmaps_gateway",
+  };
+  for (const [scenario, change] of Object.entries(accessChanges)) {
+    restore(archive, "qmaps_ci_access_" + scenario + "_" + suffix, database => {
+      execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", change]);
+      execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
+    });
+    assert.throws(() => docker(["exec", dbContainer, "sh", checker, stale]),
+      error => error.status === 1 && /^Restored claim workflow state differs from the source snapshot$/m.test(error.stderr ?? ""),
+      `Le vérificateur doit refuser une modification des droits de gestion (${scenario}).`);
+  }
+
   // Only alter a restored disposable copy. Verify permissions without reading account fields.
   for (const role of ["anon", "authenticated"]) {
     restore(archive, "qmaps_ci_restore_acl_" + role + "_" + suffix, database => {

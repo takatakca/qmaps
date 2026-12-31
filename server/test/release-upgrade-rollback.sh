@@ -159,6 +159,16 @@ if [[ $QMAPS_UPGRADE_BASELINE_HAS_CLAIMS == 1 ]]; then
   export QMAPS_UPGRADE_RETRY_PLACE
 fi
 check_api baseline "$old_image_id"
+# Check the candidate verifier against the populated baseline before any
+# upgrade. Keep both the temporary archive and the restore in this QA stack.
+run "Verify the pre-upgrade archive with the candidate restore checks" \
+  compose exec -T qmaps-db sh -ec '
+    archive=$(mktemp)
+    cleanup_archive() { rm -f -- "$archive"; }
+    trap cleanup_archive EXIT
+    pg_dump -h /var/run/postgresql -U postgres -d qmaps -Fc -f "$archive" </dev/null
+    sh -s -- "$archive"
+  ' < "$candidate/server/db/verify-backup.sh"
 if [[ $QMAPS_UPGRADE_BASELINE_HAS_CLAIMS == 1 ]]; then
   QMAPS_UPGRADE_ORIGINAL_CLAIM=$(execute_sql "select id from public.business_claim_requests
     where business_id='$QMAPS_UPGRADE_RETRY_PLACE' and status='pending' and submission_id is not null")

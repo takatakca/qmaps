@@ -70,7 +70,31 @@ SELECT to_regclass('qmaps_private.place_creation_requests') IS NOT NULL OR
   to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL OR
     EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '038-owner-transfer-initiation.sql') AS has_initiations
 \gset
+-- Use qualified routine identities, not OIDs (which change on restore).
+-- Compare the routines present on the source, including older deployments.
+SET search_path TO pg_catalog;
 WITH workflow_state AS (
+  SELECT 'schema_usage' AS kind, n.nspname::text AS identity, jsonb_build_array(
+      n.nspname,
+      has_schema_privilege('anon', n.oid, 'USAGE'),
+      has_schema_privilege('authenticated', n.oid, 'USAGE'),
+      has_schema_privilege('qmaps_gateway', n.oid, 'USAGE')
+    ) AS state
+    FROM pg_namespace n WHERE n.nspname IN ('auth', 'public', 'qmaps_private')
+  UNION ALL
+  -- EXECUTE can survive a change to SECURITY INVOKER even when reading
+  -- the receipt now fails. Compare the effective execution context too.
+  SELECT 'routine_access', p.oid::regprocedure::text, jsonb_build_array(
+      p.oid::regprocedure::text, p.prosecdef,
+      CASE WHEN p.prosecdef THEN pg_get_userbyid(p.proowner) END,
+      has_function_privilege('anon', p.oid, 'EXECUTE'),
+      has_function_privilege('authenticated', p.oid, 'EXECUTE'),
+      has_function_privilege('qmaps_gateway', p.oid, 'EXECUTE')
+    )
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE (n.nspname = 'public' AND (starts_with(p.proname, 'qmaps_') OR p.proname = 'has_role'))
+       OR (n.nspname = 'auth' AND p.proname IN ('uid', 'role'))
+  UNION ALL
   SELECT 'claim' AS kind, r.id::text AS identity, jsonb_build_array(
       to_jsonb(r) - ARRAY['contact_name', 'business_email', 'business_phone', 'message', 'evidence_url', 'admin_note'],
       b.owner_user_id, b.is_claimed, b.is_active, b.status, b.name,
@@ -178,6 +202,13 @@ SQL
 # Bound each aggregate and compare in primary-key order. Keep the results private.
 preference_snapshot() {
   psql -XqAt -v ON_ERROR_STOP=1 -d "$1" -f - <<'SQL'
+-- The first upgrade baseline has preferences but predates migration 009.
+-- A registered or partially present overlay must still be readable.
+SELECT to_regclass('public.qmaps_verified_restaurant_categories') IS NOT NULL OR
+    to_regprocedure('public.qmaps_show_verified_restaurant_category(uuid,text,text)') IS NOT NULL OR
+    EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '009-verified-restaurant-categories.sql')
+    AS has_verified_categories
+\gset
 WITH ranked AS (
   -- The backup role has no viewer session and bypasses row security. Apply
   -- the viewer's blocks and verified-category eligibility explicitly.
@@ -192,11 +223,13 @@ WITH ranked AS (
         SELECT bc.category_id FROM public.business_categories bc
         JOIN public.categories c ON c.id = bc.category_id AND c.is_active
         WHERE bc.business_id = b.id
+\if :has_verified_categories
         UNION ALL
         SELECT v.category_id FROM public.qmaps_verified_restaurant_categories v
         JOIN public.categories c ON c.id = v.category_id AND c.is_active AND c.slug = 'restaurants'
         WHERE v.business_id = b.id AND public.qmaps_show_verified_restaurant_category(
           v.business_id, v.source_ref, v.reviewed_name_sha256)
+\endif
         ORDER BY 1
       ))
     END AS visit,
