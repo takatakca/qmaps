@@ -133,11 +133,11 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   sql("UPDATE public.business_owner_transfer_requests SET requested_owner_user_id=:'other' WHERE id=:'stale';");
   await post(stale, "approve", valid, admin, { status: 409 });
   assert.equal((await get(stale)).requestedOwnerId, otherAdmin.user_id);
-  const otherIds = { ...ids, requestedOwnerId: otherAdmin.user_id };
-  const otherExpected = { ...otherIds, reviewVersion: rows.find(row => row.id === rejection).reviewVersion };
+  const otherParties = { ...ids, requestedOwnerId: otherAdmin.user_id };
+  const otherExpected = { ...otherParties, reviewVersion: rows.find(row => row.id === rejection).reviewVersion };
   await post(rejection, "approve", { ...valid, expected: otherExpected }, otherAdmin, { status: 403 });
   const rejected = await post(rejection, "reject", { confirmed: true, note: null, expected: otherExpected });
-  assert.deepEqual(rejected, { id: rejection, ...otherIds, status: "rejected", decidedByViewer: true,
+  assert.deepEqual(rejected, { id: rejection, ...otherParties, status: "rejected", decidedByViewer: true,
     decidedAt: rejected.decidedAt, note: null, attributionConfirmed: false });
   assert.ok(Number.isFinite(Date.parse(rejected.decidedAt)));
   assert.deepEqual(stored(), original);
@@ -158,10 +158,11 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   assert.equal((await queue()).some(row => row.id === transfer), false);
   const reassigned = (await queue()).find(row => row.id === stale);
   assert.equal(reassigned.approvalAvailable, false);
+  const otherIds = { ...otherParties, reviewVersion: reassigned.reviewVersion };
+  assert.notEqual(otherIds.reviewVersion, otherExpected.reviewVersion);
   assert.equal((await send(bound(`places/${place.id}/profile`, successor), { member: successor })).id, place.id);
   await send(bound(`places/${place.id}/profile`, owner), { member: owner, status: 404 });
-  await post(stale, "approve", { ...valid, expected: { ...otherIds, reviewVersion: reassigned.reviewVersion } },
-    admin, { status: 409 });
+  await post(stale, "approve", { ...valid, expected: otherIds }, admin, { status: 409 });
   assert.deepEqual(stored().listing, { ...original.listing, owner_user_id: successor.user_id, is_claimed: true });
   const audit = JSON.parse(sql("SELECT to_jsonb(d) FROM qmaps_private.owner_transfer_decisions d WHERE transfer_id=:'transfer';").trim());
   assert.equal(audit.actor_user_id, actors[winner].user_id);

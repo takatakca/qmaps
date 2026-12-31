@@ -1,4 +1,4 @@
-2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les décisions de transfert périmées sous verrou, 8 conflits et 2 attentes concurrentes vérifiés | appliquer la migration 071 avant l’API après levée du gel VPS2
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les décisions de transfert périmées sous verrou, 8 conflits, 2 attentes concurrentes et compatibilité du test avec le retrait nº 528 vérifiés | appliquer la migration 071 avant l’API après levée du gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les contenus restaurés et les droits de publication après transfert, 13 écarts reproduits et détectés et 21 retraits de droits vérifiés | attendre la levée du gel VPS2, puis vérifier les deux domaines
 
