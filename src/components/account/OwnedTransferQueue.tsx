@@ -97,6 +97,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const [decided, setDecided] = receipts?.decided ?? localDecided;
   const [pending, setPending] = receipts?.decision ?? localDecision;
   const [creationAttempt, setCreationAttempt] = receipts?.creation ?? localCreation;
+  const [createdId, setCreatedId] = useState<string | null>(null);
   const openListingSeparately = !!(pending || creationAttempt);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ placeId: string; message: string } | null>(null);
@@ -220,7 +221,10 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
     <h3 id="qmaps-owner-transfers-title" className="text-xl font-semibold">Transferts de gestion des fiches</h3>
     {creationAvailable && <OwnedTransferInitiation userId={userId} visible={!access.refusal && query.isSuccess}
       disabled={locked || !!pending} attempt={creationAttempt} setAttempt={setCreationAttempt}
-      onRefused={access.refuse} onCreated={() => void query.refetch()} />}
+      onRefused={access.refuse} onCreated={id => {
+        setCreatedId(id?.toLowerCase() ?? null);
+        if (id) void query.refetch();
+      }} />}
     {access.refusal ? <div className="space-y-2">
       <p role="alert">{access.recoveryError || access.refusal.message}</p>
       <Button type="button" variant="outline" disabled={busy || access.verifying}
@@ -228,6 +232,9 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
         Vérifier ma connexion
       </Button>
     </div> : <>
+      {creationAvailable && query.isSuccess && createdId && !decided.has(createdId) && <p role="status">
+        La demande de transfert a été créée. L’attribution n’a pas été modifiée par cette demande.
+      </p>}
       {status && <p role="status">
         {status.message}
         {query.isSuccess && items.some(row => row.placeId === status.placeId) &&
