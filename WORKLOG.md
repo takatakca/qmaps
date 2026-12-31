@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | retirer le bouton de vitrine des fiches masquées ou fermées définitivement sur le lien direct | tests API navigateur et natif, gestion et revendications réussis, suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner la visibilité des demandes sans historique et vérifier les règles après restauration | migration 070, contrats Web et natifs et 8 archives périmées vérifiés, suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner le lien direct et le catalogue sans dépendre du droit de lecture des avis | régression 403 corrigée, 102 avis et permissions vérifiés, suivre la CI sous gel VPS2

@@ -2216,7 +2216,7 @@ async function route(req, res) {
     );
   if (!action && method === "GET") {
     // The canonical link can resolve a listing that is no longer in the
-    // directory. Project contact only when the directory can also show it.
+    // directory. Project contact and the storefront action only for listed places.
     const publicContact = `${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)`;
     const { directory_import, menu_available, ...place } = await scoped(id, async db => {
       const menuColumn = await publicPlaceMenuAvailable(db)
@@ -2233,7 +2233,7 @@ async function route(req, res) {
           (SELECT json_build_object('title', c.title, 'body', c.body, 'link_url', c.link_url)
             FROM public.business_content c
             WHERE c.business_id=b.id AND c.kind='action' AND c.is_published
-              AND NOT public.qmaps_is_demo_place(b.id,b.name)) AS storefront_action,
+              AND ${publicContact}) AS storefront_action,
           ${directoryCategoryProjection}${menuColumn}
       FROM public.businesses b WHERE b.id=$1 AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)`,
         [business],

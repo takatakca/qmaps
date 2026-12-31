@@ -34,7 +34,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     send(bound(path(id), member), { member, privateCache: schema !== "legacy", ...options });
   const put = (data, member = owner, options = {}, id = place) => read(member, { method: "PUT", data, ...options }, id);
   const catalogue = async (id = place, browser = true) => (await send(bound("me/places", owner), { member: owner, browser })).find(row => row.id === id);
-  const detail = () => send(`places/${place}`);
+  const detail = (browser = true) => send(`places/${place}`, { browser });
   const directory = () => send(`directory/${place}`);
   const stored = () => JSON.parse(sql(`SELECT jsonb_build_object('status',status,'isOpen',is_open) FROM public.businesses WHERE id=:'place';`).trim());
   const untouched = () => sql(`SELECT to_jsonb(b)-ARRAY['status','is_open','updated_at'] FROM public.businesses b WHERE id=:'place';
@@ -47,6 +47,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
        VALUES (:'action',:'place','action','Bouton intact','Contenu distinct','https://example.invalid/',true);`);
   try {
     const original = untouched();
+    const actionContent = { title: "Bouton intact", body: "Contenu distinct", link_url: "https://example.invalid/" };
     const open = current("open"), closed = current("temporarily_closed"), seasonal = current("seasonal");
     const edit = payload(open, closed.status);
     if (schema !== "ready") {
@@ -101,6 +102,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     assert.deepEqual(await put(edit), envelope(closed));
     assert.deepEqual(await read(), envelope(closed), "A repeat GET gives the exact receipt without replaying PUT");
     assert.equal((await detail()).operating_status, closed.status);
+    assert.deepEqual((await detail()).storefront_action, actionContent);
     assert.equal((await catalogue(place, false)).claim_history_visible, true);
     assert.equal((await directory()).status, closed.status, "A temporarily closed listing remains in the directory");
     const conflict = { error: "Le statut d’activité a changé depuis sa lecture" };
@@ -120,6 +122,7 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     const winningState = current(winner.status, winner.isOpen);
     assert.deepEqual(await put(payload(winningState, "seasonal")), envelope(seasonal));
     assert.equal((await detail()).operating_status, seasonal.status);
+    assert.deepEqual((await detail()).storefront_action, actionContent);
     assert.equal((await directory()).status, seasonal.status);
     assert.equal((await catalogue()).claim_history_visible, true);
     assert.deepEqual(await put(payload(seasonal, "open")), envelope(open));
@@ -147,15 +150,19 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
         : "UPDATE public.businesses SET status='permanently_closed' WHERE id=:'place';");
       const unlisted = await catalogue();
       assert.equal(unlisted.owner_operating_status_available, false);
+      assert.equal(unlisted.owner_storefront_action_available, false, status);
       assert.equal(unlisted.claim_history_visible, false, status);
       assert.deepEqual(await approved(true), { status: "approved", managementAvailable: false });
       assert.equal((await catalogue(place, false)).claim_history_visible, false, status);
       assert.equal((await detail()).operating_status, null);
+      for (const browser of [true, false]) assert.equal((await detail(browser)).storefront_action, null, status);
       await read(owner, { status: 404 });
       await put(payload(closed, "open"), owner, { status: 404 });
       assert.equal(stored().status, status);
     }
-    sql("UPDATE public.businesses SET status='open',is_open=true,owner_user_id=:'observer' WHERE id=:'place';");
+    sql("UPDATE public.businesses SET status='open',is_open=true WHERE id=:'place';");
+    for (const browser of [true, false]) assert.deepEqual((await detail(browser)).storefront_action, actionContent);
+    sql("UPDATE public.businesses SET owner_user_id=:'observer' WHERE id=:'place';");
     await read(owner, { status: 404 });
     await put(edit, owner, { status: 404 });
     assert.equal(await catalogue(), undefined);
