@@ -99,8 +99,11 @@ WITH workflow_state AS (
   SELECT 'routine_access', p.oid::regprocedure::text, jsonb_build_array(
       p.oid::regprocedure::text, p.prosecdef,
       CASE WHEN p.prosecdef THEN pg_get_userbyid(p.proowner) END,
-      -- 068 and 069 change visibility rules without changing signatures or grants.
-      CASE WHEN p.proname IN ('qmaps_publish_owner_reply', 'qmaps_can_see_publisher', 'qmaps_read_place_claim_decision')
+      -- Restoring older bodies can undo listing and claim visibility rules
+      -- without changing signatures or grants. Compare only routines present
+      -- on each side so a matching older deployment remains verifiable.
+      CASE WHEN p.proname ~ '_(place|applicant|admin)_claims?(_|$)'
+          OR p.proname IN ('qmaps_publish_owner_reply', 'qmaps_can_see_publisher', 'qmaps_is_demo_place')
         THEN pg_get_functiondef(p.oid) END,
       has_function_privilege('anon', p.oid, 'EXECUTE'),
       has_function_privilege('authenticated', p.oid, 'EXECUTE'),

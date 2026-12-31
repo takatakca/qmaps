@@ -402,15 +402,23 @@ try {
   }, /^Restored directory preferences differ from the source snapshot$/m);
 
   // Retain the migration receipts, owners and grants while restoring older functions.
-  const originalReply = readFileSync(new URL("../db/upgrades/001-reviews.sql", import.meta.url), "utf8")
-    .match(/create or replace function public\.qmaps_publish_owner_reply\b[\s\S]*?\n\$\$;/i);
-  assert.ok(originalReply, "Fonction de réponse initiale absente");
-  const oldClaimReceipt = readFileSync(new URL("../db/upgrades/055-current-claim-attribution.sql", import.meta.url), "utf8")
-    .match(/create or replace function public\.qmaps_read_place_claim_decision\b[\s\S]*?\n\$\$;/i);
-  assert.ok(oldClaimReceipt, "Fonction d’attribution 055 absente");
+  function oldRoutine(file, name) {
+    const migration = readFileSync(new URL("../db/upgrades/" + file, import.meta.url), "utf8");
+    const definition = migration.match(new RegExp(
+      String.raw`^create or replace function public\.${name}\([\s\S]*?\bas (\$\w*\$)[\s\S]*?^\1;`, "im",
+    ));
+    assert.ok(definition, `Fonction ${name} absente de ${file}`);
+    return definition[0];
+  }
   checkWorkflowChanges({
-    oldReply: originalReply[0],
-    oldClaimReceipt: oldClaimReceipt[0],
+    oldReply: oldRoutine("001-reviews.sql", "qmaps_publish_owner_reply"),
+    oldClaimState: oldRoutine("011-place-claim-supersession.sql", "qmaps_place_claim_state"),
+    oldKeyedSubmission: oldRoutine("013-place-claim-submission-key.sql", "qmaps_submit_place_claim_with_receipt"),
+    oldApprovalQueue: oldRoutine("014-claim-approval-availability.sql", "qmaps_pending_place_claims_with_availability"),
+    oldClaimHistory: oldRoutine("018-own-place-claim-history.sql", "qmaps_own_place_claim_history"),
+    oldSubmission: oldRoutine("019-legacy-claim-retry-content.sql", "qmaps_submit_place_claim"),
+    oldDecision: oldRoutine("041-applicant-claim-withdrawal.sql", "qmaps_decide_place_claim"),
+    oldClaimReceipt: oldRoutine("055-current-claim-attribution.sql", "qmaps_read_place_claim_decision"),
     replyConfig: "ALTER FUNCTION public.qmaps_publish_owner_reply(uuid,uuid,text) RESET search_path",
     reviewRead: "REVOKE SELECT (owner_replied_at) ON public.reviews FROM authenticated",
     owner: listingColumns + "REVOKE SELECT (owner_user_id) ON public.businesses FROM authenticated",

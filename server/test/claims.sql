@@ -228,6 +228,16 @@ begin
       ('hidden',false), ('permanently_closed',false), ('temporarily_closed',true), ('seasonal',true), ('open',true)
   loop
     update public.businesses set status=listing_status,is_open=(listing_status='open') where id=target;
+    -- Only the applicant has an existing claim on this listing.
+    if public.qmaps_place_claim_state(target) is distinct from
+        (case when expected_confirmation then 'none' else 'not_found' end) then
+      raise exception 'Wrong claim status for a non-applicant on listing status %', listing_status;
+    end if;
+    perform set_config('qmaps.user_id',applicant::text,true);
+    if public.qmaps_place_claim_state(target) is distinct from 'approved' then
+      raise exception 'Lost private approval on listing status %', listing_status;
+    end if;
+    perform set_config('qmaps.user_id','f3000000-0000-4000-8000-000000000010',true);
     if not exists(select 1 from public.qmaps_read_place_claim_decision(accepted_request)
       where status='approved' and "decidedByViewer" and "attributionConfirmed"=expected_confirmation) then
       raise exception 'Wrong current attribution or lost approval for listing status %', listing_status;
@@ -376,7 +386,8 @@ begin
   select id into strict legacy_claim from public.business_claim_requests where business_id=legacy_place;
   update public.businesses set status='permanently_closed',is_open=false where id in (keyed_place,legacy_place);
 
-  if public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'pending'
+  if public.qmaps_place_claim_state(keyed_place) is distinct from 'pending'
+    or public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'pending'
     or public.qmaps_submit_place_claim_with_receipt(keyed_place,test_name,test_email,test_message,receipt_key)
       is distinct from 'pending'
     or public.qmaps_submit_place_claim(legacy_place,test_name,test_email,test_message) is distinct from 'pending'
@@ -398,7 +409,8 @@ begin
   end if;
 
   perform set_config('qmaps.user_id',applicant::text,true);
-  if public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'rejected' then
+  if public.qmaps_place_claim_state(keyed_place) is distinct from 'rejected'
+    or public.qmaps_read_place_claim_submission(keyed_place,receipt_key) is distinct from 'rejected' then
     raise exception 'The rejected claim receipt was lost';
   end if;
   update public.businesses set status='open',is_open=true where id=keyed_place;

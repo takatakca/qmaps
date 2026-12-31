@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner la visibilité des demandes sans historique et vérifier les règles après restauration | migration 070, contrats Web et natifs et 8 archives périmées vérifiés, suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner le lien direct et le catalogue sans dépendre du droit de lecture des avis | régression 403 corrigée, 102 avis et permissions vérifiés, suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | aligner le suivi et le reçu administrateur sur la visibilité dans l’annuaire et refuser les paramètres de compte répétés sur les revendications | migration 069, 21 demandes et contrats natifs et Web vérifiés en recette, suivre la CI sous gel VPS2
