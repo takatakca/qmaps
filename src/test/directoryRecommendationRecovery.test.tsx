@@ -224,6 +224,43 @@ async function browserRefocus() {
 }
 
 describe("recommendations account verification on browser focus", () => {
+  it("reads the dismissal again even if identity completes before the next render", async () => {
+    const fixture = focusFixture();
+    const finishOld = fixture.holdPreferences();
+    const reads = () => fixture.requests.filter(item => item.path === "/me/directory-preferences");
+    await mount();
+    await until(() => expect(reads()).toHaveLength(1));
+    await browserRefocus();
+    await until(() => expect(reads()).toHaveLength(2));
+    await act(async () => finishOld(Response.json([])));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+  });
+
+  it.each(["preferences", "candidates"] as const)("discards the pre-focus %s read even when the account has not changed", async source => {
+    const preferences = source === "preferences";
+    const fixture = focusFixture({ dismissed: preferences });
+    const finishOld = preferences ? fixture.holdPreferences() : fixture.holdCandidates();
+    const path = preferences ? "/me/directory-preferences" : "/directory";
+    const reads = () => fixture.requests.filter(item => item.path === path);
+    await mount();
+    await until(() => expect(reads()).toHaveLength(1));
+    const finishIdentity = fixture.holdIdentity();
+    const before = fixture.requests.length;
+    await browserRefocus();
+    await until(() => expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]));
+    const finishNew = preferences ? undefined : fixture.holdCandidates();
+    await act(async () => finishIdentity(Response.json({ id: "qa-one" })));
+    await until(() => expect(reads()).toHaveLength(2));
+    if (finishNew) await act(async () => finishNew(Response.json({ items: [visible], next: null })));
+    await until(() => expect(host).toHaveTextContent(visible.name));
+    expect(host).not.toHaveTextContent(hidden.name);
+    await act(async () => finishOld(Response.json(preferences ? [] : { items: [hidden], next: null })));
+    expect(host).toHaveTextContent(visible.name);
+    expect(host).not.toHaveTextContent(hidden.name);
+    expect(fixture.requests.every(item => item.method === "GET")).toBe(true);
+  });
+
   it("waits for current candidates when the same account’s preferences finish first on focus", async () => {
     const fixture = focusFixture({ dismissed: false });
     await mount();

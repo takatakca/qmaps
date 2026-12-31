@@ -463,7 +463,7 @@ function UnavailableClaimStatus({
 
 export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
   userId: string; place: QmapsPlace; onVerifySession: () => void;
-  recheckListing?: (status: "pending" | "approved" | "rejected" | "not_found") => Promise<QmapsPlace | null>;
+  recheckListing?: (status: Status["status"] | "not_found") => Promise<QmapsPlace | null>;
 }) {
   const cache = useQueryClient();
   const placePath = "places/" + encodeURIComponent(place.id);
@@ -484,13 +484,14 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
       const { status, reason, claimId, managementAvailable, rejectionCode: receivedCode } = await ownedApiWithDeadline<(Partial<Status> & {
         reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
       }) | undefined>(path, signal) ?? {};
-      // A listing may leave the directory while the claim is still pending.
-      // Reuse the parent's initial read and refresh it on subsequent checks.
+      // Even the first eligibility read can detect a listing leaving the
+      // directory. Keep the parent detail in sync without a second request.
       const previous = cache.getQueryData<ClaimState>(queryKey);
-      if (!signal.aborted && recheckListing && previous?.status === "pending" && status === "pending" && !withdrawal) {
-        current = await recheckListing(status);
-      } else if (!signal.aborted && recheckListing && (status === "approved" || status === "rejected") &&
-          (previous?.status === "pending" || previous?.eligibility === "unknown")) {
+      const checkEligibility = (status === "none" || status === "rejected") && managementAvailable !== true;
+      const checkDecision = (status === "approved" || status === "rejected") &&
+        (previous?.status === "pending" || previous?.eligibility === "unknown");
+      const checkPending = status === "pending" && previous?.status === "pending" && !withdrawal;
+      if (!signal.aborted && recheckListing && (checkEligibility || checkDecision || checkPending)) {
         current = await recheckListing(status);
       }
       if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");

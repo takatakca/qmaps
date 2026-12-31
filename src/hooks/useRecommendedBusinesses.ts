@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { isRedactedDismissal } from "@/lib/directoryPreferences";
@@ -41,10 +42,16 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
 } = {}) {
   // A different tab can change the cookie while this tab's account is fresh.
   const account = useDirectoryAccount({ revalidateOnFocus: true });
-  // Paused offline checks retain cached successes, including the previous account.
-  const accountConfirmed = account.isSuccess && account.fetchStatus === "idle";
+  // A fast /me may finish between renders. Observe each new confirmation
+  // before reattaching, even if React never rendered the fetching state.
+  const [confirmedAt, setConfirmedAt] = useState(account.dataUpdatedAt);
+  useEffect(() => setConfirmedAt(account.dataUpdatedAt), [account.dataUpdatedAt]);
+  const accountConfirmed = account.isSuccess && account.fetchStatus === "idle" && confirmedAt === account.dataUpdatedAt;
+  // Detach from pre-focus reads during verification, even if the user returns
+  // to the same account. A disabled observer still shares the in-flight GET.
+  const verifiedViewer = accountConfirmed ? account.data : false;
   const candidates = useQuery({
-    queryKey: [...directoryCandidateKey, account.data, city || "", category || ""],
+    queryKey: [...directoryCandidateKey, verifiedViewer, city || "", category || ""],
     queryFn: ({ signal }) => {
       const filters = new URLSearchParams({ account: account.data ?? "" });
       if (city) filters.set("city", city);
@@ -56,7 +63,7 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
     retry: false,
   });
   const preferences = useQuery({
-    queryKey: [...directoryPreferenceKey, account.data],
+    queryKey: [...directoryPreferenceKey, verifiedViewer],
     queryFn: ({ signal }) => readDirectoryPreferences(account.data ?? "", signal),
     enabled: accountConfirmed && !!account.data,
     refetchOnWindowFocus: false,
@@ -77,8 +84,8 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
   const checkingPreferences = requiresPreferences && (preferences.isPending || preferences.fetchStatus !== "idle");
   const failed = account.isError || candidates.isError || (requiresPreferences && preferences.isError);
   // A stale account's pending reads cannot hide a failed identity check.
-  const loading = account.isPending || account.fetchStatus !== "idle" || (accountConfirmed &&
-    (checkingCandidates || checkingPreferences));
+  const loading = accountConfirmed ? checkingCandidates || checkingPreferences
+    : account.isPending || account.isSuccess || account.fetchStatus !== "idle";
   const ready = accountConfirmed && candidates.isSuccess && !checkingCandidates && !checkingPreferences
     && (!requiresPreferences || preferences.isSuccess);
 
@@ -110,14 +117,8 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
       .sort((a, b) => b.reviews_count - a.reviews_count).slice(0, limit),
     loading,
     retryUnavailable: failed ? async () => {
-      const prior = account.data;
-      const verified = await account.refetch({ cancelRefetch: false });
-      // A changed session starts new account-scoped queries. Never retry the old key with its cookies.
-      if (!verified.isSuccess || verified.data !== prior) return;
-      await Promise.all([
-        candidates.isError && candidates.refetch({ cancelRefetch: false }),
-        requiresPreferences && preferences.isError && preferences.refetch({ cancelRefetch: false }),
-      ]);
+      // Reattaching the verified account restarts its reads exactly once.
+      await account.refetch({ cancelRefetch: false });
     } : undefined,
   };
 }

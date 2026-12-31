@@ -52,6 +52,35 @@ const noPrivateManagement = () => {
 };
 
 describe("private history of a listing absent from the public directory", () => {
+  it.each(["none", "rejected"] as const)("hides a listing removed during the first eligibility check (%s)", async status => {
+    let reads = 0;
+    let published = false;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === detail()) {
+        const listed = ++reads === 1 || published;
+        return Response.json({ id: place, name: published ? "Fiche republiée" : "Nom privé inattendu",
+          claimable: listed, operating_status: listed ? "open" : null });
+      }
+      if (url === claim()) return Response.json({ status });
+      throw new Error("Unexpected read");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent(label));
+    noPrivateManagement();
+    expect(host).not.toHaveTextContent("Retour à la fiche");
+    expect(reads).toBe(2);
+    if (status === "rejected") {
+      await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+      published = true;
+      await act(async () => button("Actualiser le statut")!.click());
+      await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+      expect(host).toHaveTextContent("Fiche republiée");
+    }
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
   it("finds a hidden listing’s existing private claim from the account without remembering its link", async () => {
     const list = api + "me/claims?account=" + client.id;
     const history = "/compte?onglet=revendications";

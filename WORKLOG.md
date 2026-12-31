@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter les réponses antérieures à la reprise de session et masquer la fiche retirée pendant la vérification de revendication, cinq échecs reproduits et 349 tests ciblés réussis | valider l’ensemble des trois branches et les deux comptes en recette, maintenir le gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire le motif après retour à l’ancienne API et suspendre les recommandations périmées, 344 tests ciblés réussis | suivre la CI et maintenir le gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner les confirmations de revendication sur les deux formats de l’API et réinitialiser le motif, 13 échecs reproduits puis 106 tests ciblés réussis | vérifier la CI et maintenir le gel VPS2

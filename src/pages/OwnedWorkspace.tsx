@@ -1119,7 +1119,7 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     }
     return <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession}
       recheckListing={async status => {
-        setCheckingEligibility(status === "rejected" || status === "pending");
+        setCheckingEligibility(status === "rejected" || status === "pending" || status === "none");
         const latest = await place.refetch();
         if (!temporaryCatalogueFailure(latest.error)) setCheckingEligibility(false);
         return latest.isSuccess && latest.data?.id === placeId && latest.data.operating_status !== null ? latest.data : null;
