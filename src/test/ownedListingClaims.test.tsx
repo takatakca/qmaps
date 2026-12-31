@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ownedAdminQueryKey } from "@/lib/ownedAdminQueries";
 import OwnedWorkspace from "@/pages/OwnedWorkspace";
 
 const api = "/api/v1/browser/";
@@ -2098,11 +2099,17 @@ describe("deciding a claim in the QMAPS console", () => {
     let current = admin;
     let submitted = false;
     let reads = 0;
+    let returning = false;
+    let finishRefresh!: (response: Response) => void;
     const refuseChangedAccount = () => Response.json({ error: "Session modifiée" }, { status: 409 });
     const request = vi.fn(async (url: string, options?: RequestInit) => {
       if (url === api + "me") return Response.json(current);
       if (url === overviewPath || url === otherConsole) {
         return Response.json({ places: 1, accounts: 2, media: 0, database: "PostgreSQL" });
+      }
+      if (url === queuePath && returning) {
+        returning = false;
+        return new Promise<Response>(resolve => { finishRefresh = resolve; });
       }
       if (url === queuePath) return current === admin ? Response.json(submitted ? [] : [pendingRow]) : refuseChangedAccount();
       if (url === otherQueue) return current === otherAdmin ? Response.json([]) : refuseChangedAccount();
@@ -2131,9 +2138,19 @@ describe("deciding a claim in the QMAPS console", () => {
     await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
     await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
     expect(button(retryDecision)).toBeUndefined();
+    // A fast return can display a cached empty queue during the refetch.
+    // Its text alone does not mean the receipt can be reopened yet.
+    cache.setQueryData([...ownedAdminQueryKey(admin.id), "claims"], []);
+    returning = true;
     await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
-    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
-    expect(button(retryDecision)).toBeEnabled();
+    await vi.waitFor(() => expect(finishRefresh).toBeTypeOf("function"));
+    expect(button(retryDecision)).toBeDisabled();
+    expect(reads).toBe(1);
+    await act(async () => finishRefresh(Response.json([])));
+    await vi.waitFor(() => {
+      expect(host).toHaveTextContent("Aucune demande en attente.");
+      expect(button(retryDecision)).toBeEnabled();
+    });
     expect(reads).toBe(1);
 
     if (scenario === "same administrator") {
@@ -2198,11 +2215,11 @@ describe("deciding a claim in the QMAPS console", () => {
     await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     await vi.waitFor(() => expect(button(rejectLabel)).toBeEnabled());
     await act(async () => button(rejectLabel)!.click());
-    await vi.waitFor(() => expect(host).toHaveTextContent(matches ? "Demande refusée. Motif visible par le demandeur." :
+    await vi.waitFor(() => expect(host).toHaveTextContent(matches ? "Demande refusée. Motif enregistré." :
       rolledBack ? "Ce serveur ne confirme pas la disponibilité des motifs de refus." : unconfirmed));
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([codedRejectPath]);
     expect(request.mock.calls.filter(([url]) => url === detailPath)).toHaveLength(rolledBack ? 0 : 1);
-    if (!matches) expect(host).not.toHaveTextContent("Demande refusée. Motif visible par le demandeur.");
+    if (!matches) expect(host).not.toHaveTextContent("Demande refusée. Motif enregistré.");
   });
 
   it.each([
