@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre le suivi hors annuaire après décision ou envoi refusé et réinitialiser la confirmation si la demande change | 355 tests ciblés et typage réussis, suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | suivre une demande en attente pendant le masquage et reprendre la lecture à la réouverture | 290 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer une ancienne approbation de la visibilité actuelle, y compris après une nouvelle lecture | 285 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2

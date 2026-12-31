@@ -59,6 +59,96 @@ function commonRead(url: string, listing = place) {
 }
 
 describe("recovering a private claim link from the exact account listing", () => {
+  it.each(["none", "rejected"])("conserve la saisie après disparition de la fiche pendant un envoi (%s)", async status => {
+    const detail = api + "places/" + place.id + "?account=" + client.id;
+    const missing = () => Response.json({ error: "Fiche ou demande introuvable" }, { status: 404 });
+    let state = "open";
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === claim(client) && options.method === "POST") {
+        state = "hidden";
+        return missing();
+      }
+      if (options.method !== "GET") throw new Error("Écriture inattendue");
+      if (url === api + "me") return Response.json(client);
+      if (url === detail) {
+        if (state === "hidden" && status === "none") return missing();
+        return Response.json({ ...place, name: state === "returned" ? "Café du Canal" : place.name,
+          claimable: state !== "hidden", operating_status: state === "hidden" ? null : "open" });
+      }
+      if (url === claim(client)) return state === "hidden" && status === "none" ? missing() : Response.json({ status });
+      throw new Error("Lecture inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(place, destination);
+    const field = (name: string) => host.querySelector<HTMLInputElement | HTMLTextAreaElement>("#claim-" + name);
+    const draft = { "contact-name": "Personne de recette", email: "a@example.invalid", message: "Je gère cette boutique." };
+    await vi.waitFor(() => expect(field("contact-name")).toBeEnabled());
+    await act(async () => {
+      for (const [name, value] of Object.entries(draft)) {
+        const el = field(name)!;
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    const refresh = () => [...host.querySelectorAll("button")].find(node => node.textContent === "Actualiser le statut");
+    await vi.waitFor(() => expect(refresh()).toBeEnabled());
+    expect(host.querySelector("form")).toBeNull();
+    expect(host).not.toHaveTextContent(place.name);
+    expect(host).not.toHaveTextContent("Retour à la fiche");
+    expect(host).toHaveTextContent("Votre saisie est conservée.");
+    state = "returned";
+    await act(async () => refresh()!.click());
+    await vi.waitFor(() => expect(field("contact-name")).toBeEnabled());
+    expect(host).toHaveTextContent("Café du Canal");
+    for (const [name, value] of Object.entries(draft)) expect(field(name)).toHaveValue(value);
+    expect(request.mock.calls.filter(([, options]) => options.method !== "GET").map(([url]) => url)).toEqual([claim(client)]);
+  });
+
+  it.each(["withdrawn", "rejected", "approved", "superseded"])(
+    "retrouve la fiche republiée depuis un suivi privé déjà terminé (%s)", async decision => {
+      const detail = api + "places/" + place.id + "?account=" + client.id;
+      let visible = false;
+      const request = vi.fn(async (url: string, options: RequestInit) => {
+        if (options.method !== "GET") throw new Error("Aucune écriture attendue");
+        if (url === api + "me") return Response.json(client);
+        if (url === detail) {
+          if (!visible && decision === "rejected") return Response.json({ error: "Fiche introuvable" }, { status: 404 });
+          return Response.json({ ...place, name: visible ? "Café du Canal" : place.name,
+            claimable: visible && ["withdrawn", "rejected"].includes(decision), operating_status: visible ? "open" : null });
+        }
+        if (url === api + "me/places?account=" + client.id) return Response.json([]);
+        if (url === claim(client)) return Response.json(decision === "approved"
+          ? { status: "approved", managementAvailable: visible }
+          : { status: "rejected", reason: decision });
+        throw new Error("Requête imprévue pendant le suivi privé");
+      });
+      vi.stubGlobal("fetch", request);
+      const button = (label: string) => [...host.querySelectorAll("button")].find(node => node.textContent === label);
+      const management = () => host.querySelector('a[href*="mode=gestion"]');
+      await mount(place, destination);
+      await vi.waitFor(() => expect(host).toHaveTextContent("Historique de votre demande de gestion"));
+      expect(host).not.toHaveTextContent(place.name);
+      expect(management()).toBeNull();
+      expect(button("Retirer ma demande")).toBeUndefined();
+      expect(button("Actualiser le statut")).toBeEnabled();
+      visible = true;
+      await act(async () => button("Actualiser le statut")!.click());
+      await vi.waitFor(() => expect(host).toHaveTextContent("Café du Canal"));
+      await vi.waitFor(() => expect(host).toHaveTextContent({
+        withdrawn: "Votre demande de gestion a été retirée.",
+        rejected: "Votre demande n’a pas été approuvée.",
+        approved: "Votre demande a été approuvée.",
+        superseded: "La fiche a été attribuée à une autre personne.",
+      }[decision]));
+      expect(host).toHaveTextContent("Retour à la fiche");
+      if (decision === "approved") expect(management()).toHaveTextContent("Gérer cette fiche");
+      else expect(management()).toBeNull();
+      expect(!!button("Soumettre une nouvelle demande")).toBe(["withdrawn", "rejected"].includes(decision));
+      expect(request.mock.calls.filter(([url]) => url === claim(client))).toHaveLength(2);
+      expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+    });
+
   it.each(["masquée", "introuvable", "ancienne API"])(
     "actualise une demande encore en attente lors du retrait et du retour de la fiche (%s)", async variant => {
       const detail = api + "places/" + place.id + "?account=" + client.id;
