@@ -406,6 +406,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       try {
         current = await ownedApiWithDeadline<QmapsPlace>(placePath, signal);
       } catch (error) {
+        if (signal.aborted || needsSessionVerification(error)) throw error;
         if (missingRoute(error)) return { ...claim, eligibility: "ineligible" };
       }
       if (current?.id === place.id && typeof current.claimable === "boolean") {

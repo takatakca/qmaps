@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | masquer le suivi de revendication quand la session expire pendant la relecture de la fiche | 308 tests ciblés et Chromium réussis, vérifier la CI sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | conserver la gestion après transfert quand le reçu permet le retrait sans préciser le droit de gestion, 245 tests ciblés et Chromium isolé réussis | confirmer la CI et maintenir le brouillon sous gel VPS2
 
 2026-12-30 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | rétablir la gestion après transfert sur quatre parcours avec une ancienne API, 199 tests ciblés et Chromium isolé réussis | contrôler la CI du commit et attendre la levée du gel VPS2 avant livraison et vérification sur les deux domaines

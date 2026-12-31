@@ -1880,6 +1880,52 @@ describe("claiming a QMAPS listing", () => {
     expect(request.mock.calls.filter(([url]) => url === placePath)).toHaveLength(3);
   });
 
+  it.each([401, 409])("masque le motif privé si la relecture d’éligibilité refuse la session (%i)", async status => {
+    const nextViewer = status === 401 ? viewer : { ...viewer, id: claimId, handle: "autre-compte" };
+    const reason = "Indiquez comment QMAPS peut vérifier votre lien avec le commerce.";
+    let accountReads = 0;
+    let listingReads = 0;
+    let decided = false;
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      expect(options.method).toBe("GET");
+      if (url === api + "me") return Response.json(++accountReads === 1 ? viewer : nextViewer);
+      if (url === placePath) {
+        if (++listingReads === 2) return Response.json({ error: status === 401 ? "Session expirée" : "Session modifiée" }, { status });
+        return Response.json({ ...thisOwned, claimable: true });
+      }
+      if (url === claimPath) return Response.json(decided
+        ? { status: "rejected", rejectionCode: "relationship_evidence_missing" } : { status: "pending", claimId });
+      if (url === placePath + "/claim?account=" + nextViewer.id) return Response.json({ status: "none" });
+      throw new Error("Requête inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(button("Actualiser le statut")).toBeEnabled());
+    decided = true;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull());
+    expect(host).not.toHaveTextContent(reason);
+    expect(host).not.toHaveTextContent("Votre demande n’a pas été approuvée.");
+    expect(host.querySelector("form")).toBeNull();
+    expect(button("Retirer ma demande")).toBeUndefined();
+    expect(button("Réessayer")).toBeUndefined();
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", placePath, claimPath, claimPath, placePath]);
+
+    await act(async () => button("Vérifier ma connexion")!.click());
+    if (nextViewer.id === viewer.id) {
+      await vi.waitFor(() => expect(button("Soumettre une nouvelle demande")).toBeEnabled());
+      expect(host).toHaveTextContent(reason);
+    } else {
+      await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+      expect(host).not.toHaveTextContent(reason);
+    }
+    const resumed = request.mock.calls.slice(5).map(([url]) => url);
+    expect(resumed[0]).toBe(api + "me");
+    expect(resumed.filter(url => url !== placePath)).toEqual([api + "me", placePath + "/claim?account=" + nextViewer.id]);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
   it("keeps the confirmed refusal and an eligibility retry rather than falling back to a stale place", async () => {
     let status = "pending";
     let available = true;
