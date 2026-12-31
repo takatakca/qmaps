@@ -549,6 +549,11 @@ async function route(req, res) {
             (current_user, 'qmaps_private.attempts', 'UPDATE', ARRAY['attempts']),
             (current_user, 'public.businesses', 'SELECT', ARRAY['is_active']),
             ('authenticated', 'public.user_roles', 'SELECT', ARRAY['user_id','role']),
+            -- Both listing views read the storefront action. Only the anonymous
+            -- feed orders by created_at. Idempotent owner posts also supply id.
+            ('anon', 'public.business_content', 'SELECT', ARRAY['id','business_id','kind','title','body','link_url','is_published','created_at']),
+            ('authenticated', 'public.business_content', 'SELECT', ARRAY['id','business_id','kind','title','body','link_url','is_published']),
+            ('authenticated', 'public.business_content', 'INSERT', ARRAY['id','business_id','kind','title','body','is_published']),
             -- GET settings uses anon. The join policy also reads settings as the requester.
             ('anon', 'public.guest_services', 'SELECT', ARRAY['business_id','reservations','waitlist']),
             ('authenticated', 'public.guest_services', 'SELECT', ARRAY['business_id','reservations','waitlist']),

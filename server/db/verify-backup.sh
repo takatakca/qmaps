@@ -82,16 +82,19 @@ WITH workflow_state AS (
     ) AS state
     FROM pg_namespace n WHERE n.nspname IN ('auth', 'public', 'qmaps_private')
   UNION ALL
-  -- Listing and review reads depend on effective column access. Equivalent
-  -- table and column grants must compare equal, even across older schemas.
-  SELECT 'listing_read', a.attrelid::regclass::text || '/' || a.attname, jsonb_build_array(
-      a.attrelid::regclass::text, a.attname,
-      has_column_privilege('anon', a.attrelid, a.attnum, 'SELECT'),
-      has_column_privilege('authenticated', a.attrelid, a.attnum, 'SELECT'),
-      has_column_privilege('qmaps_gateway', a.attrelid, a.attnum, 'SELECT')
+  -- Reads and post creation use effective column grants. Equivalent table
+  -- and column grants must compare equal, even across older schemas.
+  SELECT 'listing_access', a.attrelid::regclass::text || '/' || a.attname || '/' || op.name, jsonb_build_array(
+      a.attrelid::regclass::text, a.attname, op.name,
+      has_column_privilege('anon', a.attrelid, a.attnum, op.name),
+      has_column_privilege('authenticated', a.attrelid, a.attnum, op.name),
+      has_column_privilege('qmaps_gateway', a.attrelid, a.attnum, op.name)
     )
     FROM pg_attribute a
-    WHERE a.attrelid IN ('public.businesses'::regclass, 'public.reviews'::regclass, 'public.profiles'::regclass)
+    CROSS JOIN (VALUES ('SELECT'), ('INSERT')) AS op(name)
+    WHERE a.attrelid IN ('public.businesses'::regclass, 'public.reviews'::regclass,
+                         'public.profiles'::regclass, 'public.business_content'::regclass)
+      AND (op.name = 'SELECT' OR a.attrelid = 'public.business_content'::regclass)
       AND a.attnum > 0 AND NOT a.attisdropped
   UNION ALL
   -- EXECUTE can survive a change to SECURITY INVOKER even when reading
@@ -103,7 +106,9 @@ WITH workflow_state AS (
       -- without changing signatures or grants. Compare only routines present
       -- on each side so a matching older deployment remains verifiable.
       CASE WHEN p.proname ~ '_(place|applicant|admin)_claims?(_|$)'
-          OR p.proname IN ('qmaps_publish_owner_reply', 'qmaps_can_see_publisher', 'qmaps_is_demo_place')
+          OR p.proname IN ('qmaps_publish_owner_reply', 'qmaps_can_see_publisher', 'qmaps_is_demo_place',
+                           'qmaps_edit_owned_place_address_guarded', 'qmaps_edit_owned_post_content_guarded',
+                           'qmaps_set_owned_storefront_action')
         THEN pg_get_functiondef(p.oid) END,
       has_function_privilege('anon', p.oid, 'EXECUTE'),
       has_function_privilege('authenticated', p.oid, 'EXECUTE'),
@@ -212,9 +217,12 @@ WITH workflow_state AS (
     FROM qmaps_private.accounts a
     LEFT JOIN auth.users u ON u.id = a.user_id
   UNION ALL
-  SELECT 'post_visibility', p.id::text, jsonb_build_array(p.id, p.business_id, p.is_published)
-    FROM public.business_content p
-    WHERE p.kind = 'post'
+  -- The next holder inherits drafts as well as the published storefront.
+  -- Feed order and exact text matter for reads and guarded edits.
+  SELECT 'business_content', c.id::text, jsonb_build_array(
+      c.id, c.business_id, c.kind, c.title, c.body, c.link_url, c.is_published, c.created_at
+    )
+    FROM public.business_content c
 )
 SELECT kind, encode(sha256(convert_to(string_agg(
     encode(sha256(convert_to(state::text, 'UTF8')), 'hex'), '' ORDER BY identity COLLATE "C"

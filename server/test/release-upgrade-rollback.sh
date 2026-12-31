@@ -400,6 +400,36 @@ for signature in 'auth.uid()' 'public.has_role(uuid,public.app_role)'; do
     revoke execute on function $signature from anon, authenticated" >/dev/null
 done
 
+# The feed always runs as anon. A signed-in listing needs link_url but does
+# not order posts. Creating a post with a request ID writes id, not link_url.
+content_columns='id,business_id,kind,title,body,is_published'
+IFS=, read -r -a post_columns <<< "$content_columns"
+execute_sql "revoke select on public.business_content from anon,authenticated;
+  grant select ($content_columns,link_url,created_at) on public.business_content to anon;
+  grant select ($content_columns,link_url) on public.business_content to authenticated;
+  revoke insert (link_url) on public.business_content from authenticated" >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+for db_role in anon authenticated; do
+  for column in "${post_columns[@]}" link_url; do
+    check_schema_grant "$db_role content SELECT on $column" \
+      "revoke select ($column) on public.business_content from $db_role" \
+      "grant select ($column) on public.business_content to $db_role"
+  done
+done
+check_schema_grant 'the public post feed timestamp' \
+  'revoke select (created_at) on public.business_content from anon' \
+  'grant select (created_at) on public.business_content to anon'
+for column in "${post_columns[@]}"; do
+  check_schema_grant "the owner post INSERT on $column" \
+    "revoke insert ($column) on public.business_content from authenticated" \
+    "grant insert ($column) on public.business_content to authenticated"
+done
+execute_sql "revoke select ($content_columns,link_url,created_at) on public.business_content from anon,authenticated;
+  grant select on public.business_content to anon,authenticated;
+  grant insert (link_url) on public.business_content to authenticated" >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+printf '%s\n' 'Both health aliases require the listing action, public post feed and owner post grants.'
+
 # Settings are read anonymously and also by the policy for joining a queue.
 for db_role in anon authenticated; do
   check_schema_grant "$db_role service settings read" \

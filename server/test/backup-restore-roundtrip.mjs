@@ -201,7 +201,21 @@ try {
     response: "owner_reply = 'Autre réponse'",
     replied: "owner_replied_at = owner_replied_at + interval '1 microsecond'",
   };
+  // The listing fixtures in claims.sql include a public feed, a published
+  // action and a different listing's draft. Keep all row counts unchanged.
+  const contentChanges = [
+    ["post_title", "0021", "title = 'Autre actualité'"],
+    ["post_body", "0021", "body = body || ' (recette)'"],
+    ["post_link", "0021", "link_url = NULL"],
+    ["post_order", "0021", "created_at = created_at - interval '1 day'"],
+    ["action_link", "0023", "link_url = 'https://example.invalid/autre'"],
+    ["action_draft", "0024", "is_published = true"],
+    ["action_body", "0024", "body = body || ' (recette)'"],
+  ];
   for (const [state, change] of [
+    ...contentChanges.map(([field, id, assignment]) => [
+      field, `UPDATE public.business_content SET ${assignment} WHERE id = 'f3000000-0000-4000-8000-00000000${id}' RETURNING id`,
+    ]),
     ...Object.entries(reviewChanges).map(([field, assignment]) => [
       "review_" + field, `UPDATE public.reviews r SET ${assignment} WHERE ${repliedReview} RETURNING id`,
     ]),
@@ -368,8 +382,13 @@ try {
           INSERT (user_id,business_id,viewed_at,dismissed),
           UPDATE (user_id,business_id,viewed_at,dismissed)
       ON public.qmaps_directory_preferences TO authenticated;`;
+  const contentColumns = `
+    REVOKE SELECT ON public.business_content FROM anon, authenticated;
+    GRANT SELECT (id,business_id,kind,title,body,link_url,is_published,created_at)
+      ON public.business_content TO anon, authenticated;`;
   restore(archive, "qmaps_ci_access_equivalent_" + suffix, database => {
-    execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", listingColumns + preferenceColumns]);
+    execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c",
+      listingColumns + preferenceColumns + contentColumns]);
     execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
   });
   const equivalent = execute("sh", [checker, stale]);
@@ -405,10 +424,10 @@ try {
   function oldRoutine(file, name) {
     const migration = readFileSync(new URL("../db/upgrades/" + file, import.meta.url), "utf8");
     const definition = migration.match(new RegExp(
-      String.raw`^create or replace function public\.${name}\([\s\S]*?\bas (\$\w*\$)[\s\S]*?^\1;`, "im",
+      String.raw`^create (?:or replace )?function public\.${name}\([\s\S]*?\bas (\$\w*\$)[\s\S]*?^\1;`, "im",
     ));
     assert.ok(definition, `Fonction ${name} absente de ${file}`);
-    return definition[0];
+    return definition[0].replace(/^create function/i, "create or replace function");
   }
   checkWorkflowChanges({
     oldReply: oldRoutine("001-reviews.sql", "qmaps_publish_owner_reply"),
@@ -419,6 +438,12 @@ try {
     oldSubmission: oldRoutine("019-legacy-claim-retry-content.sql", "qmaps_submit_place_claim"),
     oldDecision: oldRoutine("041-applicant-claim-withdrawal.sql", "qmaps_decide_place_claim"),
     oldClaimReceipt: oldRoutine("055-current-claim-attribution.sql", "qmaps_read_place_claim_decision"),
+    oldPostEdit: oldRoutine("034-owner-post-edit.sql", "qmaps_edit_owned_post_content_guarded"),
+    oldAction: oldRoutine("040-owner-storefront-action.sql", "qmaps_set_owned_storefront_action"),
+    oldAddress: oldRoutine("060-owner-address-nonbreaking-spaces.sql", "qmaps_edit_owned_place_address_guarded"),
+    publicFeed: contentColumns + "REVOKE SELECT (created_at) ON public.business_content FROM anon",
+    memberAction: contentColumns + "REVOKE SELECT (link_url) ON public.business_content FROM authenticated",
+    postInsert: "REVOKE INSERT (id) ON public.business_content FROM authenticated",
     replyConfig: "ALTER FUNCTION public.qmaps_publish_owner_reply(uuid,uuid,text) RESET search_path",
     reviewRead: "REVOKE SELECT (owner_replied_at) ON public.reviews FROM authenticated",
     owner: listingColumns + "REVOKE SELECT (owner_user_id) ON public.businesses FROM authenticated",
