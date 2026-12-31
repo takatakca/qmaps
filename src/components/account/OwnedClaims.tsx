@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import type { QueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedApi, ownedApiWithDeadline, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
-import { ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
+import { ownedClaimReturnState, ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
 const claimUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -469,6 +469,13 @@ function UnavailableClaimStatus({
   </section>;
 }
 
+export function ClaimListingReturn({ placeId }: { placeId: string }) {
+  const { state } = useLocation();
+  return <Link className="inline-block underline" to={ownedListingUrl(placeId)} state={ownedClaimReturnState(state)}>
+    Retour à la fiche
+  </Link>;
+}
+
 export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
   userId: string; place: QmapsPlace; onVerifySession: () => void;
   recheckListing?: (status: Status["status"] | "not_found") => Promise<QmapsPlace | null>;
@@ -798,7 +805,7 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
     {canManage && <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>}
     {unlisted
       ? <Link className="inline-block underline" to="/compte">Retour au catalogue</Link>
-      : <Link className="inline-block underline" to={ownedListingUrl(place.id)}>Retour à la fiche</Link>}
+      : <ClaimListingReturn placeId={place.id} />}
   </section>;
 }
 

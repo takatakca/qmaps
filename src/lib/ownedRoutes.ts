@@ -128,6 +128,12 @@ export function ownedListingSearchState({ pathname, search }: { pathname: string
   return hub ? { directoryPath: hub } : undefined;
 }
 
+// Carry only the history destination through a claim, never the account or the listing data.
+export function ownedClaimReturnState(state: unknown) {
+  return ownedListingReturnToSearch(state).pathname === ownedRecentDirectoryUrl
+    ? { directoryPath: ownedRecentDirectoryUrl } : undefined;
+}
+
 export function ownedListingReturnToSearch(state: unknown, city?: string) {
   const origin = state && typeof state === "object" && "directoryPath" in state ? state.directoryPath : null;
   const hub = origin === ownedRecentDirectoryUrl ? ownedRecentDirectoryUrl : directoryHubPath(origin);

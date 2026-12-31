@@ -3,9 +3,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { focusManager, notifyManager, onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import More from "@/pages/More";
 import RecentDirectory from "@/pages/RecentDirectory";
 import PublicOwnedListing from "@/components/business/PublicOwnedListing";
+import { ownedClaimReturnState } from "@/lib/ownedRoutes";
 import { recentDirectory, recentPlaceLimit } from "@/lib/recentDirectory";
 
 vi.mock("@/components/BottomNav", () => ({ default: () => null }));
@@ -53,6 +55,7 @@ async function open(path = "/historique", standalone = false) {
     <QueryClientProvider client={cache}>
       <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <Routes>
+          <Route path="/compte" element={<OwnedWorkspace />} />
           <Route path="/more" element={<More />} />
           <Route path="/historique" element={<RecentDirectory standalone={standalone} />} />
           <Route path="/business/:id" element={<PublicOwnedListing id={place(1)} />} />
@@ -256,7 +259,15 @@ describe("historique réel des consultations", () => {
     expect(request.mock.calls[1][1]?.credentials).toBe("same-origin");
   });
 
-  it.each([200, 404] as const)("returns from a history listing to newly checked history after HTTP %s", async status => {
+  it("carries only the exact history origin through a claim", () => {
+    expect(ownedClaimReturnState({ directoryPath: "/historique", account: accountA, places: [row(1)] }))
+      .toEqual({ directoryPath: "/historique" });
+    for (const directoryPath of ["/historique?account=" + accountA, "/compte", "/city/montreal", undefined]) {
+      expect(ownedClaimReturnState({ directoryPath })).toBeUndefined();
+    }
+  });
+
+  it.each(["direct", "missing", "none", "pending", "mismatch"] as const)("rechecks history after returning from a listing or claim (%s)", async step => {
     let account = accountA;
     const name = "Fiche d’historique de recette";
     const listingPath = prefix + "places/" + place(1);
@@ -265,8 +276,12 @@ describe("historique réel des consultations", () => {
       if (path === preferencePath + "?account=" + accountA) return Response.json([row(1)]);
       if (path === preferencePath + "?account=" + accountB) return Response.json([]);
       if (path === placePath + place(1)) return detail(place(1), name);
-      if (path === listingPath) return status === 200 ? detail(place(1), name)
-        : Response.json({ error: "Fiche introuvable" }, { status });
+      const listing = { id: place(1), name, city: "Montréal", claimable: true };
+      if (path === listingPath) return step === "missing"
+        ? Response.json({ error: "Fiche introuvable" }, { status: 404 }) : Response.json(listing);
+      if (path === listingPath + "?account=" + accountA)
+        return Response.json(step === "mismatch" ? { ...listing, id: place(2) } : listing);
+      if (path === listingPath + "/claim?account=" + accountA) return Response.json({ status: step });
       if (path === listingPath + "/posts" || path === listingPath + "/reviews") return Response.json([]);
       if (path === listingPath + "/photos?offset=0") return Response.json({ photos: [], next: null });
       if (path === listingPath + "/guest-settings") return Response.json({ waitlist: false });
@@ -282,11 +297,22 @@ describe("historique réel des consultations", () => {
     const permalink = `/business/${place(1)}?annuaire=qmaps`;
     expect(card).toHaveAttribute("href", permalink);
     await act(async () => card.click());
-    const listingHeading = status === 200 ? name : "Commerce introuvable";
+    const listingHeading = step === "missing" ? "Commerce introuvable" : name;
     await waitForText(listingHeading);
     expect(host.querySelector("h1")).toHaveTextContent(listingHeading);
     expect(document.head.querySelector("link[rel=canonical]")).toHaveAttribute("href", "https://qmaps.ca" + permalink);
 
+    if (step !== "direct" && step !== "missing") {
+      const claim = [...host.querySelectorAll("a")].find(link => link.textContent === "Demander la gestion de cette fiche");
+      expect(claim).toHaveAttribute("href", `/compte?fiche=${place(1)}&mode=revendication`);
+      await act(async () => claim!.click());
+      await waitForText(step === "mismatch" ? "Impossible de vérifier la fiche à revendiquer."
+        : step === "pending" ? "Votre demande est en cours de vérification." : "Envoyer la demande");
+      const listing = [...host.querySelectorAll("a")].find(link => link.textContent === "Retour à la fiche");
+      expect(listing).toHaveAttribute("href", permalink);
+      await act(async () => listing!.click());
+      await waitForText("Demander la gestion de cette fiche");
+    }
     const back = [...host.querySelectorAll("a")].find(link => /^Retour à/.test(link.textContent ?? ""));
     expect(back).toHaveAttribute("href", "/historique");
     expect(back).toHaveTextContent("Retour à l’historique");

@@ -6,7 +6,7 @@ import {
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
-import { ClaimQueue, OwnedClaim, OwnedClaimDecisionScope, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
+import { ClaimListingReturn, ClaimQueue, OwnedClaim, OwnedClaimDecisionScope, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
 import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
 import OwnedGallery from "@/components/account/OwnedGallery";
@@ -1097,12 +1097,12 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       return <div className="space-y-2">
         <p role="alert">Impossible de vérifier la fiche à revendiquer.</p>
         <Button variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>{" "}
-        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+        <ClaimListingReturn placeId={placeId} />
       </div>;
     if (exampleListingTitle(listing)) return (
       <section className="space-y-2">
         <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
-        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+        <ClaimListingReturn placeId={placeId} />
       </section>
     );
     // The canonical URL can resolve an active row outside the directory.
