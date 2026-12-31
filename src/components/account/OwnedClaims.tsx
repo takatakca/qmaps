@@ -248,7 +248,9 @@ function verifiedDecisionReceipt(receipt: unknown, id: string): receipt is Decis
     (!receipt.decidedByViewer || receipt.status === "approved" || receipt.status === "rejected");
 }
 
-export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; placeId: string }) {
+export function OwnedClaimStatusLink({ userId, placeId, onVerifySession }: {
+  userId: string; placeId: string; onVerifySession: () => void;
+}) {
   const query = useQuery({
     queryKey: ["qmaps-own-claim-entry", userId, placeId],
     queryFn: async ({ signal }) => {
@@ -264,7 +266,13 @@ export function OwnedClaimStatusLink({ userId, placeId }: { userId: string; plac
     networkMode: "always",
     retry: false,
     gcTime: 0,
+    refetchOnWindowFocus: query => !needsSessionVerification(query.state.error),
+    refetchOnReconnect: query => !needsSessionVerification(query.state.error),
   });
+  if (needsSessionVerification(query.error)) return <div className="space-y-2">
+    <p role="alert">Vérifiez votre connexion pour consulter le suivi de vos demandes.</p>
+    <Button type="button" variant="outline" disabled={query.isFetching} onClick={onVerifySession}>Vérifier ma connexion</Button>
+  </div>;
   if (query.isError && ambiguousResponse(query.error)) return <Button type="button" variant="outline"
     disabled={query.isFetching} onClick={() => void query.refetch()}>Réessayer le suivi de ma demande</Button>;
   if (!query.isSuccess || query.fetchStatus !== "idle" || !query.data) return null;

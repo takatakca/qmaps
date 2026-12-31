@@ -720,7 +720,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           <p>{[selected.city, selected.address].filter(Boolean).join(" · ")}</p>
           {selected.description && <p>{selected.description}</p>}
           {followClaimFor === selected.id && !selectedExampleTitle &&
-            <OwnedClaimStatusLink userId={user.id} placeId={selected.id} />}
+            <OwnedClaimStatusLink userId={user.id} placeId={selected.id} onVerifySession={onVerifySession} />}
           {tab === "merchant" && !selectedExampleTitle &&
             <OwnedPublicListingLink place={selected.id} viewer={user.id} />}
           {managedPlace && !selectedExampleTitle && nativePlaceId(managedPlace.id) === managedPlace.id &&

@@ -1,8 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
+import { sessionRejectedError, useOwnedPlaceSection } from "@/hooks/useOwnedPlaceSection";
+import { QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 // Section « attributs » de la fiche du propriétaire : modes de paiement,
 // langues parlées, accessibilité. Mêmes mécanismes que les autres sections
@@ -31,9 +31,6 @@ const canonical = (a: OwnedAttributes) => JSON.stringify(GROUPS.map(({ key }) =>
 const uncertainReceipt = "Les attributs n’ont pas été entièrement confirmés. Votre saisie est conservée.";
 const revisionConflict = (error: unknown) => error instanceof QmapsRequestError && error.status === 409
   && error.message === "La fiche a changé depuis sa lecture";
-const sessionRejectedError = (error: unknown): error is QmapsRequestError => error instanceof QmapsRequestError &&
-  (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"));
-
 function verifiedAttributes(value: unknown, place: string): OwnedAttributes | null {
   if (!value || typeof value !== "object" || (value as { id?: unknown }).id !== place) return null;
   const out = { id: place } as OwnedAttributes;
@@ -111,6 +108,7 @@ function AttributesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
         if (receipt && canonical(receipt) === canonical(submitted)) await saved(receipt);
         else { setAwaitingRead(submitted); await reconcile(submitted); }
       } catch (error) {
+        if (sessionRejectedError(error)) return;
         if (revisionConflict(error)) await reload();
         setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
@@ -124,7 +122,7 @@ function AttributesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
     void run(async () => {
       setSessionNotice(null);
       try {
-        const account = await currentDirectoryAccount(controller.signal);
+        const account = await withOwnedRequestDeadline(controller.signal, currentDirectoryAccount);
         if (controller.signal.aborted) return;
         if (account === null) { setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion."); return; }
         if (typeof account !== "string" || !account) throw new Error("Session non confirmée");
@@ -177,31 +175,10 @@ export default function OwnedPlaceAttributes({ place, viewer, onSave }: {
   viewer: string;
   onSave?: (a: OwnedAttributes) => void;
 }) {
-  const cache = useQueryClient();
-  const endpoint = `places/${encodeURIComponent(place)}/attributes?${new URLSearchParams({ account: viewer })}`;
-  const queryKey = ["qmaps-owned-place-attributes", viewer, place] as const;
-  const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
-  const result = useQuery({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
-      try {
-        const value = await withOwnedRequestDeadline(signal, bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded));
-        const loaded = verifiedAttributes(value, place);
-        if (!loaded) throw new Error("Attributs non confirmés.");
-        return loaded;
-      } catch (error) {
-        if (!signal.aborted && sessionRejectedError(error) && cache.getQueryData(queryKey)) {
-          blockedRead.current = { endpoint, error };
-        }
-        throw error;
-      }
-    },
-    retry: false,
-    gcTime: 0,
-  });
-  const denied = result.error instanceof QmapsRequestError && [401, 403, 404, 409].includes(result.error.status);
-  const sessionRejected = sessionRejectedError(result.error);
+  const { result, denied, sessionRejected, unavailable, reload, save, confirm } = useOwnedPlaceSection(
+    "attributes", place, viewer, verifiedAttributes, onSave,
+  );
+  if (unavailable) return <p role="alert">Cette section n’est plus disponible. Rouvrez la gestion de la fiche.</p>;
   if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement des attributs à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
@@ -209,29 +186,12 @@ export default function OwnedPlaceAttributes({ place, viewer, onSave }: {
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <AttributesEditor key={`${viewer}:${place}`} loaded={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (sessionVerified = false) => {
-      if (sessionVerified && blockedRead.current?.endpoint === endpoint) blockedRead.current = null;
-      const fresh = await result.refetch();
-      return fresh.isSuccess ? fresh.data : null;
-    }} save={async (next, expected) => {
-      let reply: unknown;
-      try {
-        // Only the offered options are editable. The exact baseline also
-        // carries older values for the version check and receipt comparison.
-        reply = await withOwnedRequestDeadline(undefined, signal => ownedApi<unknown>(endpoint, "PUT", {
-          payment_methods: selectedOptions(next.payment_methods, PAYMENT_METHODS),
-          languages: selectedOptions(next.languages, LANGUAGES),
-          accessibility: selectedOptions(next.accessibility, ACCESSIBILITY),
-          expected: { payment_methods: expected.payment_methods, languages: expected.languages, accessibility: expected.accessibility },
-        }, signal));
-      } catch (error) {
-        if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
-        return null;
-      }
-      return verifiedAttributes(reply, place);
-    }} confirm={async (updated) => {
-      await cache.cancelQueries({ queryKey, exact: true });
-      cache.setQueryData(queryKey, updated);
-      onSave?.(updated);
-    }} />;
+    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={reload} confirm={confirm}
+    save={(next, expected) => save({
+      // Only the offered options are editable. The baseline also carries older values.
+      payment_methods: selectedOptions(next.payment_methods, PAYMENT_METHODS),
+      languages: selectedOptions(next.languages, LANGUAGES),
+      accessibility: selectedOptions(next.accessibility, ACCESSIBILITY),
+      expected: { payment_methods: expected.payment_methods, languages: expected.languages, accessibility: expected.accessibility },
+    })} />;
 }

@@ -434,7 +434,50 @@ describe("recovering a private claim link from the exact account listing", () =>
     await vi.waitFor(() => expect(request).toHaveBeenCalledWith(claim(client), expect.objectContaining({ method: "GET" })));
     expect(followLink()).toBeNull();
     expect(host).not.toHaveTextContent("Réessayer le suivi de ma demande");
+    if ([200, 403, 404].includes(http)) expect(host).not.toHaveTextContent("Vérifier ma connexion");
     expect(host).toHaveTextContent("Retour aux fiches");
+  });
+
+  it.each([
+    { http: 401, error: "Session expirée", next: client, status: "pending" },
+    { http: 409, error: "Session modifiée", next: observer, status: "none" },
+    { http: 409, error: "Session modifiée", next: observer, status: "approved" },
+  ])("revérifie le compte avant de reprendre le suivi depuis la fiche ($http, $status)", async ({ http, error, next, status }) => {
+    let changed = false;
+    let verified = false;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") {
+        verified = changed;
+        return Response.json(changed ? next : client);
+      }
+      if (url === claim(client) && !changed) return Response.json({ status: "pending" });
+      if (url === claim(client) && !verified) return Response.json({ error }, { status: http });
+      if (url === claim(next) && verified) return Response.json({ status });
+      return commonRead(url);
+    });
+    vi.stubGlobal("fetch", request);
+    const reads = () => request.mock.calls.map(([url]) => url).filter(url => url === api + "me" || url.includes("/claim?"));
+    const verify = () => [...host.querySelectorAll("button")].find(node => node.textContent === "Vérifier ma connexion");
+    await open();
+    await vi.waitFor(() => expect(followLink()).toHaveTextContent("Suivre ma demande de gestion"));
+    changed = true;
+    await act(async () => cache.getQueryCache().onFocus());
+    await vi.waitFor(() => expect(verify()).toBeEnabled());
+    expect(followLink()).toBeNull();
+    expect(host).toHaveTextContent(place.name);
+    expect(host).toHaveTextContent("Retour aux fiches");
+    expect(host).not.toHaveTextContent("Réessayer le suivi de ma demande");
+    await act(async () => cache.getQueryCache().onOnline());
+    await act(async () => cache.getQueryCache().onFocus());
+    expect(reads()).toEqual([api + "me", claim(client), claim(client)]);
+    await act(async () => verify()!.click());
+    await vi.waitFor(() => expect(cache.getQueryData(["qmaps-own-claim-entry", next.id, place.id])).toBe(status !== "none"));
+    await vi.waitFor(() => expect(verify()).toBeUndefined());
+    expect(host).toHaveTextContent(place.name);
+    if (status === "none") expect(followLink()).toBeNull();
+    else await vi.waitFor(() => expect(followLink()).toHaveTextContent("Suivre ma demande de gestion"));
+    expect(reads()).toEqual([api + "me", claim(client), claim(client), api + "me", claim(next)]);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
   it("retries the suspended private follow-up read for the same account and listing", async () => {
