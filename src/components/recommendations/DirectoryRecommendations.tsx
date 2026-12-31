@@ -59,25 +59,27 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
       }
       if (cache.getQueryData(directoryAccountKey) !== accountId) return;
       await cache.cancelQueries({ queryKey: key, exact: true });
-      try {
-        // This read is the confirmation, even if the response to the write was lost.
-        const readReceipt = () => cache.fetchQuery({
-          queryKey: key, queryFn: ({ signal }) => readDirectoryPreferences(accountId, signal), staleTime: 0, retry: false,
-        });
-        // Focus verification can detach the last observer and cancel this GET.
-        // Recheck the viewer before joining a fresh read. Never replay the PUT.
-        const preferences = await readReceipt().catch(async error => {
-          if (!isCancelledError(error)) throw error;
-          if (!await verifyAccount(accountId)) return null;
-          return readReceipt();
-        });
-        if (preferences === null) return;
-        if (!hasConfirmedDismissal(preferences, id)) throw new Error("Retrait non confirmé");
-      } catch (error) {
-        if (error instanceof QmapsRequestError && (error.status === 401 || error.status === 409)
-            && !await verifyAccount(accountId)) return;
-        throw error;
+      // Focus verification may detach the last observer. Only retry interrupted
+      // reads, rechecking the account each time and never replaying the PUT.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0 && !await verifyAccount(accountId)) return;
+        const updates = cache.getQueryState(key)?.dataUpdateCount ?? 0;
+        try {
+          const preferences = await cache.fetchQuery({
+            queryKey: key, queryFn: ({ signal }) => readDirectoryPreferences(accountId, signal), staleTime: 0, retry: false,
+          });
+          // A cancelled GET can resolve with the previous cached rows.
+          if ((cache.getQueryState(key)?.dataUpdateCount ?? 0) <= updates) continue;
+          if (hasConfirmedDismissal(preferences, id)) return;
+          break;
+        } catch (error) {
+          if (isCancelledError(error)) continue;
+          if (error instanceof QmapsRequestError && (error.status === 401 || error.status === 409)
+              && !await verifyAccount(accountId)) return;
+          throw error;
+        }
       }
+      throw new Error("Retrait non confirmé");
     },
     onError: (_error, { accountId }) => {
       if (cache.getQueryData(directoryAccountKey) === accountId) toast({

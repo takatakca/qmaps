@@ -587,13 +587,25 @@ async function startWithdrawalAndAdvanceDeadline() {
 }
 
 describe("native directory recommendation withdrawal receipts", () => {
-  it.each([false, true])("rechecks a dismissal interrupted by focus without replaying the write (changed viewer: %s)", async changed => {
+  it.each([
+    [1, false], [1, true], [2, false], [2, true],
+  ] as const)("rechecks a dismissal after %i focus events (changed viewer: %s)", async (interruptions, changed) => {
     const fixture = dismissalFixture();
     await mount();
     await until(() => expect(withdrawalControls()).toHaveLength(2));
     fixture.holdRequest("GET");
     await clickWithdrawal(withdrawalControls()[0]);
     await until(() => expect(fixture.receiptAborted()).toBe(false));
+    if (interruptions === 2) {
+      const mark = fixture.calls.length;
+      fixture.holdRequest("GET");
+      await browserRefocus();
+      await until(() => {
+        expect(fixture.calls.slice(mark)).toContainEqual(expect.objectContaining({ path: preferencePath, account: "qa-one" }));
+        expect(fixture.receiptAborted()).toBe(false);
+        expect(cache.isMutating()).toBe(1);
+      });
+    }
     const before = fixture.calls.length;
     if (changed) fixture.changeAccount();
     await browserRefocus();
@@ -606,6 +618,42 @@ describe("native directory recommendation withdrawal receipts", () => {
     await until(() => expect(appearances()).toHaveLength(changed ? 2 : 0));
     expect(fixture.writes()).toHaveLength(1);
     expect(cache.getMutationCache().getAll()[0]?.state.status).toBe("success");
+  });
+
+  it("stops after three interrupted reads without accepting a cached dismissal as the receipt", async () => {
+    const fixture = dismissalFixture();
+    const finish = fixture.pauseReceipt();
+    const key = [...directoryPreferenceKey, "qa-one"];
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(fixture.writes()).toHaveLength(1));
+    // Another refresh saw the dismissal before this PUT completed.
+    act(() => { cache.setQueryData(key, [recordedDismissal(recommendation.id)]); });
+    const mark = fixture.calls.length;
+    const reads = () => fixture.calls.slice(mark).filter(call => call.path === preferencePath);
+    fixture.holdRequest("GET");
+    await finish();
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await until(() => expect(reads()).toHaveLength(attempt));
+      fixture.holdRequest("GET");
+      await act(async () => { await cache.cancelQueries({ queryKey: key, exact: true }); });
+    }
+    await until(() => expect(cache.isMutating()).toBe(0));
+    expect(cache.getMutationCache().getAll()[0]?.state.status).toBe("error");
+    expect(reads()).toHaveLength(3);
+    expect(fixture.writes()).toHaveLength(1);
+  });
+
+  it("does not retry a completed read that lacks the requested dismissal", async () => {
+    const fixture = dismissalFixture([]);
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    const mark = fixture.calls.length;
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(cache.getMutationCache().getAll()[0]?.state.status).toBe("error"));
+    expect(fixture.calls.slice(mark).filter(call => call.path === preferencePath)).toHaveLength(1);
+    expect(fixture.writes()).toHaveLength(1);
   });
 
   it("releases the controls when identity cannot be confirmed and sends no withdrawal", async () => {
