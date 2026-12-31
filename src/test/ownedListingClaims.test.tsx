@@ -643,6 +643,30 @@ describe("claiming a QMAPS listing", () => {
     expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
+  it("garde une fiche masquée si le catalogue échoue puis si la fiche en sort", async () => {
+    let reads = 0;
+    closedListingClaim({ status: "pending", claimId }, () => {
+      if (++reads === 1) return Response.json([{ ...thisOwned, claim_history_visible: false }]);
+      if (reads === 2) return new Response(null, { status: 503 });
+      if (reads === 3) return Response.json([]);
+      return Response.json([{ ...thisOwned, claim_history_visible: true }]);
+    });
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche n’est pas accessible dans l’annuaire."));
+    for (const failed of [true, false]) {
+      await act(async () => button("Actualiser le statut")!.click());
+      await vi.waitFor(() => expect(host.textContent?.includes(unknownAccess)).toBe(failed));
+      expect(button("Retirer ma demande")).toBeEnabled();
+      expect(manageLink()).toBeNull();
+      expect(host).not.toHaveTextContent(thisOwned.name);
+      expect(host).not.toHaveTextContent("Retour à la fiche");
+    }
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(manageLink()).toHaveTextContent("Gérer cette fiche"));
+    expect(host).toHaveTextContent(thisOwned.name);
+    expect(reads).toBe(4);
+  });
+
   it.each([
     [oldApproval, "Votre demande a été approuvée."],
     [historicalClaim, historicalMessage],
