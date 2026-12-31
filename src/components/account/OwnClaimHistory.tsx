@@ -2,17 +2,18 @@ import { useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
-import { ownedAccountUrl, ownedListingClaimUrl } from "@/lib/ownedRoutes";
+import { exampleListingTitle } from "@/lib/exampleListing";
+import { ownedAccountUrl, ownedListingClaimUrl, ownedListingManageUrl } from "@/lib/ownedRoutes";
 
 const copy = {
   pending: "En cours de vérification",
   approved: "Approuvée",
   rejected: "Non approuvée",
-  superseded: "Fiche attribuée à une autre personne",
+  superseded: "Attribution précédente à une autre personne",
 } as const;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const validId = (value: unknown): value is string => typeof value === "string" && value.length === 36 && uuid.test(value);
-type Item = { placeId: string; name: string | null; status: keyof typeof copy; reason?: unknown; createdAt: string };
+type Item = { placeId: string; name: string | null; status: keyof typeof copy; reason?: unknown; managementAvailable?: unknown; createdAt: string };
 type Page = { items: Item[]; nextAfter: string | null };
 const formattedDate = new Intl.DateTimeFormat("fr-CA", { dateStyle: "medium", timeZone: "America/Toronto" });
 
@@ -55,6 +56,10 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
   const unavailable = !available || code === 404;
   const items = denied || unavailable ? [] : query.data?.pages.flatMap(part => part.items) ?? [];
 
+  // History may be retained during a refresh or an error. Only a fresh
+  // account-bound response can offer a shortcut to the merchant workspace.
+  const confirmed = query.isSuccess && query.isFetchedAfterMount && query.fetchStatus === "idle";
+
   return <section aria-labelledby="qmaps-my-claims" className="space-y-4">
     <h2 id="qmaps-my-claims" className="text-2xl font-bold">Mes demandes de gestion</h2>
     <Link to={ownedAccountUrl} className="underline">Retour à mon espace</Link>
@@ -78,7 +83,13 @@ export default function OwnClaimHistory({ viewer, available, onVerifySession }: 
           {items.map(item => <li key={item.placeId} className="space-y-2 rounded-lg border p-4">
             <h3 className="font-semibold">{item.name || "Fiche indisponible dans l’annuaire"}</h3>
             <p>{item.status === "rejected" && item.reason === "withdrawn" ? "Retirée par vous" : copy[item.status]} · <time dateTime={item.createdAt}>{formattedDate.format(new Date(item.createdAt))}</time></p>
-            <Link className="underline" to={ownedListingClaimUrl(item.placeId)}>Suivre cette demande</Link>
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              <Link className="underline" to={ownedListingClaimUrl(item.placeId)}>Suivre cette demande</Link>
+              {confirmed && item.managementAvailable === true && item.name?.trim() &&
+                !exampleListingTitle({ id: item.placeId, name: item.name }) && (
+                  <Link className="underline" to={ownedListingManageUrl(item.placeId)}>Gérer cette fiche</Link>
+                )}
+            </div>
           </li>)}
         </ul>}
         {query.hasNextPage && !query.isError && <Button type="button" variant="outline"
