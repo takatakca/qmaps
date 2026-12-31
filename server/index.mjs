@@ -1084,7 +1084,8 @@ async function route(req, res) {
         if (!capability.available) throw new ApiError(404, "Motif de refus indisponible");
         return decideClaim(db, consoleClaim[1], "reject", data.rejectionCode);
       }
-      if (decision === "reject" && Object.hasOwn(data, "rejectionCode"))
+      // Only reject-with-reason accepts a code. Never approve a contradictory decision.
+      if (Object.hasOwn(data, "rejectionCode"))
         throw new ApiError(400, "Motif de refus inattendu");
       return decideClaim(db, consoleClaim[1], decision);
     }));

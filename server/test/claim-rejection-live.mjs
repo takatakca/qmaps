@@ -209,6 +209,15 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   await submit(rivalPlace, unrelated, winnerContact);
   const rivalId = await findClaim(rivalPlace);
   const winningId = await findClaim(rivalPlace, winnerContact.email);
+  // A stale rejection field must not approve the listing or close its rival.
+  for (const browser of [true, false]) {
+    await decide(winningId, "approve", codeBody, admin, { browser, status: 400 });
+    await decide(winningId, "approve", { confirmed: true, rejectionCode: null }, admin, { browser, status: 400 });
+  }
+  assert.deepEqual(await readState(rivalPlace), { status: "pending", claimId: rivalId });
+  assert.deepEqual(await readState(rivalPlace, unrelated), { status: "pending", claimId: winningId });
+  assert.equal(sql(`SELECT (owner_user_id IS NULL AND NOT is_claimed)::text
+    FROM public.businesses WHERE id=:'rival';`).trim(), "true");
   assert.deepEqual(await decide(winningId, "approve", { confirmed: true }), { status: "approved" });
   await decide(rivalId, "reject-with-reason", codeBody, admin, { status: 409 });
   const superseded = { status: "rejected", reason: "superseded" };
