@@ -126,6 +126,24 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
   assert.deepEqual(await exactReview(older), exact);
   console.log("Owner reviews: hidden review refused, neighbour retained and prior reply unchanged after restoration.");
 
+  // A block made in a different session can hide the author after the editor
+  // opens. Keep the exact read and write in sync, including on older pages.
+  const blockedReview = `FROM public.businesses b JOIN public.reviews r ON r.business_id=b.id
+    WHERE b.id=:'first_place' AND r.id=(left(:'first_place',24) || lpad(to_hex(101),12,'0'))::uuid`;
+  await seed(`INSERT INTO qmaps_private.publisher_blocks(viewer,publisher,label)
+    SELECT b.owner_user_id,r.user_id,'Auteur de recette' ${blockedReview};`);
+  try {
+    assert.deepEqual(await exactReview(older), { items: [], nextAfter: null });
+    assert.deepEqual(ids(await request(route(place, { ...scope(owner), after: first.nextAfter }), { member: owner })), [reviewId(102)]);
+    assert.deepEqual(await request(reply, { member: owner, method: "PUT", body: { body: "Réponse après blocage" }, status: 404 }),
+      { error: "Avis introuvable" });
+  } finally {
+    await seed(`DELETE FROM qmaps_private.publisher_blocks
+      WHERE (viewer,publisher) IN (SELECT b.owner_user_id,r.user_id ${blockedReview});`);
+  }
+  assert.deepEqual(await exactReview(older), exact);
+  console.log("Owner reviews: blocked author excluded from replies and exact reads, prior reply and neighbour retained.");
+
   // Exercise the capability through both the catalogue and health rather
   // than mistaking a healthy, active listing for a working scoped workflow.
   const setSecondActive = active => seed(`UPDATE public.businesses SET is_active=${active} WHERE id=:'second_place';`);
