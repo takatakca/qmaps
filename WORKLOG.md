@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler après restauration les politiques des fiches, avis, profils, actualités et catégories ainsi que la vue effective, neuf copies altérées refusées et deux sauvegardes conformes acceptées | suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver la relecture du refus sans rouvrir la demande et vérifier les règles de sécurité des préférences restaurées, 241 tests ciblés et trois archives altérées refusées | suivre la CI et maintenir le gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | rendre les transferts compatibles avec 071 et relire les premières demandes après un changement de version ou de motif, 24 échecs reproduits puis 268 tests ciblés réussis | livrer la console compatible puis les migrations et l’API après levée du gel VPS2

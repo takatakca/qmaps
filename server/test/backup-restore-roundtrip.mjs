@@ -416,6 +416,12 @@ try {
     missingPolicy: "DROP POLICY qmaps_directory_preferences_own ON public.qmaps_directory_preferences",
     dismissalPolicy: `ALTER POLICY qmaps_directory_preferences_own ON public.qmaps_directory_preferences
       WITH CHECK (user_id = auth.uid() AND NOT dismissed)`,
+    categoryPolicy: 'DROP POLICY "Categories readable by everyone" ON public.categories',
+    linkPolicy: 'DROP POLICY "Visible business categories only" ON public.business_categories',
+    overlayPolicy: 'DROP POLICY "Read only current eligible restaurant overlays" ON public.qmaps_verified_restaurant_categories',
+    categoryInvoker: "ALTER VIEW public.qmaps_effective_directory_categories RESET (security_invoker)",
+    categoryView: `CREATE OR REPLACE VIEW public.qmaps_effective_directory_categories WITH (security_invoker=true)
+      AS SELECT business_id, category_id FROM public.business_categories WHERE false`,
     categories: "REVOKE SELECT ON public.categories FROM authenticated",
     links: "REVOKE SELECT ON public.business_categories FROM authenticated",
     effective: "REVOKE SELECT ON public.qmaps_effective_directory_categories FROM authenticated",
@@ -453,6 +459,11 @@ try {
     transferVersion: "ALTER FUNCTION public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean) RESET search_path",
     transferReview: "ALTER FUNCTION public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text) RESET search_path",
     replyConfig: "ALTER FUNCTION public.qmaps_publish_owner_reply(uuid,uuid,text) RESET search_path",
+    listingPolicy: 'DROP POLICY "Businesses readable by everyone" ON public.businesses',
+    ownerPolicy: `ALTER POLICY "Businesses readable by everyone" ON public.businesses
+      USING (is_active = true AND auth.uid() IS DISTINCT FROM owner_user_id)`,
+    reviewPolicy: 'ALTER POLICY "Reviews readable by everyone" ON public.reviews USING (false)',
+    contentPolicy: 'ALTER POLICY "visible_content" ON public.business_content USING (false)',
     reviewRead: "REVOKE SELECT (owner_replied_at) ON public.reviews FROM authenticated",
     owner: listingColumns + "REVOKE SELECT (owner_user_id) ON public.businesses FROM authenticated",
     listing: "REVOKE SELECT (owner_user_id) ON public.businesses FROM qmaps_gateway",

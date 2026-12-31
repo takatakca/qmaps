@@ -97,6 +97,17 @@ WITH workflow_state AS (
       AND (op.name = 'SELECT' OR a.attrelid = 'public.business_content'::regclass)
       AND a.attnum > 0 AND NOT a.attisdropped
   UNION ALL
+  -- The verifier reads as the backup role. A restored policy can still
+  -- hide a merchant's listing, reviews or posts from the application.
+  SELECT 'listing_security', c.relname::text, jsonb_build_array(
+      c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner),
+      (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.policyname COLLATE "C")
+       FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname)
+    )
+    FROM pg_class c
+    WHERE c.oid IN ('public.businesses'::regclass, 'public.reviews'::regclass,
+                    'public.profiles'::regclass, 'public.business_content'::regclass)
+  UNION ALL
   -- EXECUTE can survive a change to SECURITY INVOKER even when reading
   -- the receipt now fails. Compare the effective execution context too.
   SELECT 'routine_access', p.oid::regprocedure::text, jsonb_build_array(
@@ -290,12 +301,21 @@ SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(p)
 -- hide a missing viewer policy or a WITH CHECK that rejects dismissals.
 -- pg_policies resolves role names and deparses expressions across restores.
 SET search_path TO pg_catalog;
+-- The effective category view reads with the viewer's privileges. Check
+-- its definition and execution mode as well as each underlying policy.
 SELECT encode(sha256(convert_to(jsonb_build_array(
-    c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner),
+    c.relname, c.relkind, c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner),
     (SELECT jsonb_agg(to_jsonb(p) ORDER BY p.policyname COLLATE "C")
-     FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname)
+     FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname),
+    CASE WHEN c.relkind = 'v' THEN pg_get_viewdef(c.oid) END,
+    EXISTS (SELECT FROM pg_options_to_table(c.reloptions)
+      WHERE option_name = 'security_invoker' AND option_value::boolean)
   )::text, 'UTF8')), 'hex')
-  FROM pg_class c WHERE c.oid = 'public.qmaps_directory_preferences'::regclass;
+  FROM pg_class c
+  WHERE c.oid IN ('public.qmaps_directory_preferences'::regclass, 'public.categories'::regclass,
+                  'public.business_categories'::regclass, to_regclass('public.qmaps_verified_restaurant_categories'),
+                  to_regclass('public.qmaps_effective_directory_categories'))
+  ORDER BY c.relname COLLATE "C";
 
 WITH ranked AS (
   -- The backup role has no viewer session and bypasses row security. Apply
