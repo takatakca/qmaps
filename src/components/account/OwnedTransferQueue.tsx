@@ -10,6 +10,7 @@ import { ownedListingUrl } from "@/lib/ownedRoutes";
 const route = "console/owner-transfers";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const cursorFormat = /^[A-Za-z0-9_-]{1,160}$/;
+const reviewVersionFormat = /^[0-9a-f]{64}$/;
 const isId = (value: unknown): value is string => typeof value === "string" && value.length === 36 && uuid.test(value);
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const validTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
@@ -18,7 +19,9 @@ const awaitingReceipt = "Le reçu du transfert reste à vérifier. Aucune décis
 const staleDecision = "La demande ou le propriétaire a changé.";
 
 type Identity = { id: string; placeId: string; currentOwnerId: string; requestedOwnerId: string };
-type Transfer = Identity & { placeName: string; reason: string | null; createdAt: string; approvalAvailable: boolean };
+type Transfer = Identity & {
+  placeName: string; reason: string | null; createdAt: string; approvalAvailable: boolean; reviewVersion?: string;
+};
 type TransferPage = { items: Transfer[]; nextCursor: string | null };
 type Decision = "approve" | "reject";
 type Attempt = { transfer: Identity; decision: Decision; note: string | null };
@@ -44,6 +47,7 @@ function queue(value: unknown): Transfer[] {
   if (!Array.isArray(value) || value.some(row => !isRecord(row) || !isId(row.id) || !isId(row.placeId) ||
       !isId(row.currentOwnerId) || !isId(row.requestedOwnerId) || row.currentOwnerId === row.requestedOwnerId ||
       typeof row.placeName !== "string" || !row.placeName.trim() || !validTime(row.createdAt) ||
+      ("reviewVersion" in row && (typeof row.reviewVersion !== "string" || !reviewVersionFormat.test(row.reviewVersion))) ||
       typeof row.approvalAvailable !== "boolean" || (row.reason !== null && typeof row.reason !== "string")) ||
       new Set(value.map(row => row.id)).size !== value.length) throw new Error(publicFailure);
   return value as Transfer[];
@@ -128,6 +132,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   const selected = review && items.find(row => sameParties(row, review));
   // Consent applies to the details reviewed, even when the four IDs stay the same.
   const confirmed = !!confirmation && !!selected && sameParties(confirmation, selected) &&
+    confirmation.reviewVersion === selected.reviewVersion &&
     confirmation.approvalAvailable === selected.approvalAvailable && confirmation.placeName === selected.placeName &&
     confirmation.reason === selected.reason && confirmation.createdAt === selected.createdAt;
   useEffect(() => {
@@ -191,7 +196,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
   function decide() {
     if (locked || pending || !review || !selected || !decision || !confirmed || !noteValid ||
         (decision === "approve" && !selected.approvalAvailable)) return;
-    const { id, placeId, currentOwnerId, requestedOwnerId } = review;
+    const { id, placeId, currentOwnerId, requestedOwnerId, reviewVersion } = selected;
     const attempt: Attempt = { transfer: { id, placeId, currentOwnerId, requestedOwnerId }, decision, note: decisionNote || null };
     void run(async signal => {
       setStatus(null);
@@ -202,7 +207,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
         const receipt = await ownedApiWithDeadline<unknown>(
           `${route}/${attempt.transfer.id}/${attempt.decision}${scope}`, signal, "POST", {
             confirmed: true, note: attempt.note,
-            expected: { placeId, currentOwnerId, requestedOwnerId },
+            expected: { placeId, currentOwnerId, requestedOwnerId, reviewVersion },
           },
         );
         if (signal.aborted) return;

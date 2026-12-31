@@ -111,6 +111,49 @@ describe("confirmation de la version examinée du transfert", () => {
   };
 
   it.each([
+    ["approbation", true, approve, "Approuver le transfert", "Confirmer le transfert"],
+    ["refus", false, reject, "Refuser le transfert", "Confirmer le refus du transfert"],
+  ] as const)("associe la version relue à la décision (%s) et réinitialise l’examen après un conflit", async (_, paged, action, choose, submit) => {
+    const list = paged ? firstPage : queue;
+    let reviewVersion = "a".repeat(64);
+    const { request, reads, writes } = serve((url, options) => {
+      if (url === list) {
+        const items = [{ ...row, reviewVersion }];
+        return Response.json(paged ? { items, nextCursor: null } : items);
+      }
+      if (url === action && options.method === "POST") return responseError(409, stale);
+      throw new Error("Requête inattendue");
+    });
+    await mount(admin, paged);
+    await click(examine);
+    await click(choose);
+    await act(async () => checkbox().click());
+    expect(button(submit)).toBeEnabled();
+    reviewVersion = "b".repeat(64);
+    await refresh();
+    expect(checkbox()).not.toBeChecked();
+    expect(button(submit)).toBeDisabled();
+    await confirmDecision(submit);
+    await vi.waitFor(() => expect(button(examine)).toBeEnabled());
+    expect(host).toHaveTextContent(stale);
+    expect(checkbox()).toBeNull();
+    expect(reads()).toEqual([list, list, list]);
+    expect(writes()).toEqual([action]);
+    const post = request.mock.calls.find(([url]) => url === action)!;
+    expect(JSON.parse(String(post[1].body))).toEqual({ confirmed: true, note: null, expected: { ...parties, reviewVersion } });
+  });
+
+  it.each([null, 42, "A".repeat(64), "g".repeat(64), "a".repeat(63), "a".repeat(64) + "\n"])(
+    "refuse toute la file si une version fournie est invalide (%j)", async reviewVersion => {
+      const { writes } = serve(() => Response.json([row, { ...next, reviewVersion }]));
+      await mount();
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier la file des transferts."));
+      expect(button(examine)).toBeUndefined();
+      expect(writes()).toEqual([]);
+    },
+  );
+
+  it.each([
     ["nom", { placeName: "Nouveau commerce" }, "approve"],
     ["motif", { reason: "Demande corrigée" }, "reject"],
     ["date", { createdAt: "2026-12-11T12:00:00Z" }, "approve"],
