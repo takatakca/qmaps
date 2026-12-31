@@ -6,6 +6,7 @@ import {
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
+import ClaimListingReturn from "@/components/account/ClaimListingReturn";
 import { ClaimQueue, OwnedClaim, OwnedClaimDecisionScope, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
 import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
@@ -1071,12 +1072,12 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       return <div className="space-y-2">
         <p role="alert">Impossible de vérifier la fiche à revendiquer.</p>
         <Button variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>{" "}
-        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+        <ClaimListingReturn placeId={placeId} />
       </div>;
     return exampleListingTitle(listing) ? (
       <section className="space-y-2">
         <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
-        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+        <ClaimListingReturn placeId={placeId} />
       </section>
     ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession} />;
   }

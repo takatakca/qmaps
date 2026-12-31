@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedApi, ownedApiWithDeadline, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
+import ClaimListingReturn from "@/components/account/ClaimListingReturn";
 import { ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
@@ -696,7 +697,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     {canManage && <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>}
     {unlisted
       ? <Link className="inline-block underline" to="/compte">Retour au catalogue</Link>
-      : <Link className="inline-block underline" to={ownedListingUrl(place.id)}>Retour à la fiche</Link>}
+      : <ClaimListingReturn placeId={place.id} />}
   </section>;
 }
 
