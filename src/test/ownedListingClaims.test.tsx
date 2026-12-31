@@ -462,6 +462,17 @@ describe("claiming a QMAPS listing", () => {
   const anotherOwned = { id: claimId, name: "Autre commerce détenu", city: "Laval" };
   const thisOwned = { id: placeId, name: "Restaurant Pilote", city: "Montréal" };
 
+  it("masque la gestion après approbation hors annuaire sans nier le reçu ni attribuer la fiche à un tiers", async () => {
+    const request = approvedClaim(oldApproval, () => Response.json([{ ...thisOwned, claim_history_visible: false }]));
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée."));
+    expect(host.querySelector(`a[href="${managementUrl}"]`)).toBeNull();
+    expect(host).not.toHaveTextContent(lostAccess);
+    expect(host).not.toHaveTextContent(thisOwned.name);
+    expect(host).toHaveTextContent("Cette fiche n’est pas accessible dans l’annuaire.");
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
   it("reprend le catalogue du compte après une lecture suspendue et refuse une fiche absente", async () => {
     vi.useFakeTimers();
     let catalogueReads = 0;

@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer une ancienne approbation de la visibilité actuelle de la fiche au catalogue | 285 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | lier la relecture après décision à la session et masquer le suivi en cas de changement de compte | tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire la fiche après décision, distinguer le reçu du nom mémorisé et retirer le bouton des vitrines hors annuaire | session modifiée prise en charge, 190 tests ciblés avec la nº 528, suivre la CI sous gel VPS2
