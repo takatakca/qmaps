@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | masquer les noms hors annuaire dans l’historique privé des revendications, sans perdre les décisions ni la pagination | migration 067 et reçus vérifiés en recette, suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le catalogue complet proposé au titulaire après restauration, y compris les catégories non attribuées et leur ordre | copie intacte acceptée et sept altérations détectées, confirmer la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser une approbation accompagnée d’un motif de refus | 149 requêtes de recette réussies, vérifier la CI sous gel VPS2

@@ -282,6 +282,11 @@ from generate_series(1,21) n;
 insert into public.business_claim_requests(business_id,user_id,status,contact_name,business_email,message,created_at)
 values('f4000000-0000-4000-8000-000000000001','f3000000-0000-4000-8000-000000000013','pending',
        'Nom privé','privé@example.invalid','Note privée',now()-interval '1 day');
+-- On the continuation page, legacy hidden and closed listings can still be active.
+update public.businesses set status='hidden',is_open=false where id='f4000000-0000-4000-8000-000000000018';
+update public.businesses set status='permanently_closed',is_open=false where id='f4000000-0000-4000-8000-000000000019';
+update public.businesses set status='temporarily_closed',is_open=false where id='f4000000-0000-4000-8000-000000000020';
+update public.businesses set status='seasonal',is_open=false where id='f4000000-0000-4000-8000-000000000021';
 insert into qmaps_private.publisher_blocks(viewer,publisher,label)
 values('f3000000-0000-4000-8000-000000000013','f3000000-0000-4000-8000-000000000012','Éditeur bloqué');
 set local role authenticated;
@@ -304,6 +309,15 @@ begin
       where h."placeId"='f4000000-0000-4000-8000-000000000001' and h.status='pending'
         and h.name='Fiche de suivi 1') <> 1 then
     raise exception 'History disagrees with exact claim state or repeats a listing';
+  end if;
+  if (select count(*) from public.qmaps_own_place_claim_history('f4000000-0000-4000-8000-000000000017') h
+      where h.status='rejected' and h."createdAt"=now() and (
+        (h."placeId" in ('f4000000-0000-4000-8000-000000000018','f4000000-0000-4000-8000-000000000019')
+          and h.name is null)
+        or (h."placeId"='f4000000-0000-4000-8000-000000000020' and h.name='Fiche de suivi 20')
+        or (h."placeId"='f4000000-0000-4000-8000-000000000021' and h.name='Fiche de suivi 21')
+      )) <> 4 then
+    raise exception 'Private claim history must retain decisions and only name directory-visible listings';
   end if;
 end
 $test$;
