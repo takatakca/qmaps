@@ -1040,9 +1040,12 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
     queryKey: ["qmaps-linked-place", user.id, placeId],
     queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
     networkMode: "always",
+    refetchOnMount: claimEntry ? "always" : true,
     retry: false,
   });
-  if (place.isPending) return <p>Chargement de la fiche…</p>;
+  // A listing can leave the directory between the catalogue and the claim.
+  // Wait on entry only so background refreshes do not unmount an active draft.
+  if (place.isPending || (claimEntry && !place.isFetchedAfterMount)) return <p>Chargement de la fiche…</p>;
   if (place.isError) {
     const expiredSession = claimEntry && place.error instanceof QmapsRequestError && place.error.status === 401;
     const unavailable = <div role="alert" className="space-y-2">
@@ -1483,7 +1486,7 @@ export default function OwnedWorkspace() {
                     ? <ManagedMarketplace key={user.id + ":" + placeId + ":" + reviewManagementEntry}
                       user={user} placeId={placeId} reviewsOnly={reviewManagementEntry}
                       onVerifySession={() => void refresh()} />
-                    : <LinkedMarketplace key={user.id + placeId} user={user} placeId={placeId} reviewEntry={reviewEntry}
+                    : <LinkedMarketplace key={user.id + ":" + placeId + ":" + claimEntry} user={user} placeId={placeId} reviewEntry={reviewEntry}
                       claimEntry={claimEntry} photoEntry={photoEntry} waitlistEntry={waitlistEntry}
                       claimFollowup={claimFollowup} claimHistory={claimHistory} onVerifySession={() => void refresh()} />
                   : <Marketplace key={user.id + "-" + initialTab} user={user} initialTab={initialTab} reviewEntry={reviewEntry}

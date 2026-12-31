@@ -59,6 +59,90 @@ function commonRead(url: string, listing = place) {
 }
 
 describe("recovering a private claim link from the exact account listing", () => {
+  it("revérifie la fiche au passage du catalogue au suivi après son retrait", async () => {
+    const detail = api + "places/" + place.id;
+    let listed = true;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === detail) return Response.json({ ...place, operating_status: listed ? "open" : null });
+      if (url === claim(client)) return Response.json({ status: "approved", managementAvailable: listed });
+      return commonRead(url);
+    });
+    vi.stubGlobal("fetch", request);
+    await open();
+    await vi.waitFor(() => expect(followLink()).toBeInTheDocument());
+    listed = false;
+    await act(async () => followLink()!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée."));
+    expect(host).toHaveTextContent("Cette fiche n’est pas accessible dans l’annuaire.");
+    expect(host).not.toHaveTextContent(place.name);
+    expect(host).not.toHaveTextContent("Ce compte ne gère plus cette fiche.");
+    expect(host.querySelector('a[href*="mode=gestion"]')).toBeNull();
+    expect(request.mock.calls.map(([url]) => url).filter(url => url === detail || url === claim(client)))
+      .toEqual([detail, claim(client), detail, claim(client)]);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("attend la relecture de la fiche en cache avant de consulter la demande sur une ancienne API", async () => {
+    const detail = api + "places/" + place.id;
+    const catalogue = api + "me/places?account=" + client.id;
+    const renamed = { ...place, name: "Atelier du Canal" };
+    cache.setQueryData(["qmaps-linked-place", client.id, place.id], { ...place, operating_status: "open" });
+    let finish!: (response: Response) => void;
+    const held = new Promise<Response>(resolve => { finish = resolve; });
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === detail) return held;
+      if (url === claim(client)) return Response.json({ status: "approved" });
+      if (url === catalogue) return Response.json([renamed]);
+      throw new Error("Lecture de suivi inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(place, destination);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith(detail, expect.anything()));
+    expect(host).not.toHaveTextContent(place.name);
+    expect(host.querySelector('a[href*="mode=gestion"]')).toBeNull();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", detail]);
+    await act(async () => finish(Response.json(renamed)));
+    await vi.waitFor(() => expect(host.querySelector('a[href*="mode=gestion"]')).toHaveTextContent("Gérer cette fiche"));
+    expect(host).toHaveTextContent(renamed.name);
+    expect(host).not.toHaveTextContent(place.name);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", detail, claim(client), catalogue]);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("garde la saisie en cours lors d’une actualisation de la fiche déjà vérifiée", async () => {
+    const detail = api + "places/" + place.id;
+    let finish!: (value: Response) => void;
+    let refresh = false;
+    const request = vi.fn(async (url: string, _options: RequestInit) => {
+      if (url === api + "me") return Response.json(client);
+      if (url === claim(client)) return Response.json({ status: "none" });
+      if (url === detail && refresh) return new Promise<Response>(resolve => { finish = resolve; });
+      if (url === detail) return Response.json({ ...place, claimable: true });
+      throw new Error("Lecture de suivi inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(place, destination);
+    const field = () => host.querySelector<HTMLInputElement>("#claim-contact-name");
+    await vi.waitFor(() => expect(field()).toBeEnabled());
+    const input = field()!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Responsable de recette");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    refresh = true;
+    await act(async () => { void cache.refetchQueries({ queryKey: ["qmaps-linked-place", client.id, place.id] }); });
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(field()).toBe(input);
+    await act(async () => finish(Response.json({ ...place, name: "Nouvelle enseigne", claimable: true })));
+    await vi.waitFor(() => expect(host).toHaveTextContent("Nouvelle enseigne"));
+    expect(field()).toBe(input);
+    expect(input).toHaveValue("Responsable de recette");
+    expect(request.mock.calls.filter(([url]) => url === claim(client))).toHaveLength(1);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
   it("lets a displaced applicant reach the private result after the public claim link goes away", async () => {
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);

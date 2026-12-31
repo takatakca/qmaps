@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire la visibilité de la fiche à l’entrée du suivi depuis le catalogue | 290 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver le masque du suivi privé quand le lien canonique de la fiche retirée répond 200 | 376 tests ciblés et deux liens mobiles vérifiés, suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser les noms et masquer le lien de gestion des fiches retirées de l’annuaire pendant la pagination du suivi | 285 tests ciblés réussis, confirmer la CI et maintenir le brouillon sous gel VPS2
