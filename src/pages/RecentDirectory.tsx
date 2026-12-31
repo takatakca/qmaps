@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
+import { focusManager, onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, History } from "lucide-react";
 import { Link } from "react-router-dom";
 import OwnedLogin from "@/components/account/OwnedLogin";
@@ -11,6 +11,7 @@ import { ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
 import { recentDirectory, recentPlaceLimit, type HistoryTarget } from "@/lib/recentDirectory";
 import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
+const historyKey = ["qmaps-recent-directory"] as const;
 type Dismissal = HistoryTarget & { phase: "confirm" | "saving" | "verify" | "notSent" };
 
 export default function RecentDirectory({ standalone = false, footer }: { standalone?: boolean; footer?: ReactNode }) {
@@ -20,16 +21,29 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
   const active = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => { active.current?.abort(); }, []);
   const history = useQuery({
-    queryKey: ["qmaps-recent-directory"],
+    queryKey: historyKey,
     queryFn: ({ signal }) => withOwnedRequestDeadline(signal, bounded => recentDirectory(bounded, dismissal)),
     retry: false,
     refetchOnMount: "always",
-    // A successful registration/recovery changes the cookie before its one-time
-    // receipt is acknowledged. Do not replace the form on focus or reconnect.
-    refetchOnWindowFocus: holdingRecovery ? false : "always",
-    refetchOnReconnect: !holdingRecovery,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     gcTime: 0,
   });
+  const { refetch } = history;
+  useLayoutEffect(() => {
+    // Registration and recovery must keep their one-time receipt on screen.
+    if (holdingRecovery) return;
+    const refresh = (resuming: boolean) => {
+      if (!resuming || !focusManager.isFocused()) return;
+      // Automatic refetches can reuse a final identity check from the previous
+      // session. Cancel only running reads. Paused reads have not started yet.
+      void cache.cancelQueries({ queryKey: historyKey, exact: true, fetchStatus: "fetching" });
+      void refetch({ cancelRefetch: false });
+    };
+    const unsubscribeFocus = focusManager.subscribe(refresh);
+    const unsubscribeOnline = onlineManager.subscribe(refresh);
+    return () => { unsubscribeFocus(); unsubscribeOnline(); };
+  }, [cache, holdingRecovery, refetch]);
   const sessionDenied = history.error instanceof QmapsRequestError && [401, 409].includes(history.error.status);
   const account = sessionDenied ? undefined : history.data?.account;
   const action = dismissal?.account === account ? dismissal : null;

@@ -52,6 +52,7 @@ type Claim = {
   message: string;
   createdAt: string;
   approvalAvailable?: unknown;
+  reviewVersion?: string;
 };
 type Decision = "approve" | "reject";
 type DecisionAttempt = Pick<Claim, "id" | "placeName"> & {
@@ -826,7 +827,8 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     read: async signal => {
       const rows = await ownedApiWithDeadline<Claim[]>(forAccount("console/claims", userId), signal);
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
-          typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string")) {
+          typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string" ||
+          ("reviewVersion" in row && (typeof row.reviewVersion !== "string" || !/^[0-9a-f]{64}$/.test(row.reviewVersion))))) {
         throw new Error(readFailureMessage);
       }
       return rows;
@@ -838,15 +840,18 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   const rows = query.data ?? [];
   const pending = rows.filter(row => !decided.has(row.id.toLowerCase()));
   const staleQueue = pending.length !== rows.length;
-  const reviewedClaim = pending.find(row => row.id === reviewing);
-  // The checkbox confirms the details just reviewed. A changed or removed
-  // row requires a fresh confirmation, even if approval becomes available again.
-  useLayoutEffect(() => { setConfirmed(false); }, [reviewedClaim]);
   const locked = busy || !!access.refusal || query.fetchStatus !== "idle";
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
   const sendingReview = busy && confirmed ? reviewing : null;
   const needsReason = decision === "reject" && rejectionReasonAvailable;
+  // A legacy queue has no version. Consent still belongs to the exact row
+  // and to the refusal mode that was shown to the reviewer.
+  const reviewedClaim = query.data?.find(row => row.id === reviewing);
+  useLayoutEffect(() => {
+    setConfirmed(false);
+    setSelectedReason(undefined);
+  }, [reviewedClaim, userId, needsReason]);
 
   function examine(id: string) {
     if (locked || query.isError || isUnresolved(id) || decided.has(id.toLowerCase())) return;
@@ -951,7 +956,9 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
         const operation = attempt.rejectionCode ? "reject-with-reason" : decision;
         const path = `console/claims/${encodeURIComponent(claim.id)}/${operation}`;
         const receipt = await ownedApiWithDeadline<unknown>(forAccount(path, userId), signal, "POST", {
-          confirmed: true, ...(attempt.rejectionCode ? { rejectionCode: attempt.rejectionCode } : {}),
+          // Older APIs require literal true, so a rollback cannot ignore a versioned confirmation.
+          confirmed: current.reviewVersion === undefined ? true : { reviewVersion: current.reviewVersion },
+          ...(attempt.rejectionCode ? { rejectionCode: attempt.rejectionCode } : {}),
         });
         if (signal.aborted) return;
         // A nominal response can also report the status left by another administrator's earlier decision.
@@ -976,7 +983,12 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
           setError(attempt.rejectionCode && missingRoute(failure)
             ? "Ce serveur ne confirme pas la disponibilité des motifs de refus. Actualisez la console avant de réessayer."
             : failure.message);
-          if (failure.status === 409) await query.refetch();
+          // A rollout or rollback can change the required confirmation format
+          // between GET and POST. Refresh once, without replaying the decision.
+          if (failure.status === 400 || failure.status === 409) {
+            setSelectedReason(undefined);
+            await query.refetch();
+          }
         }
       }
     });

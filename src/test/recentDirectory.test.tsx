@@ -628,6 +628,74 @@ describe("retrait depuis l’historique autonome", () => {
     },
   );
 
+  it.each([
+    ["à l’ouverture", "focus"],
+    ["à l’ouverture", "reconnexion"],
+    ["après le retrait", "focus"],
+    ["après le retrait", "focus hors ligne"],
+  ] as const)("écarte la dernière lecture de session de A %s au retour de B (%s)", async (step, event) => {
+    const withdrawing = step === "après le retrait";
+    let account = accountA;
+    let sent = false;
+    let holdFinal = false;
+    let release: ((response: Response) => void) | undefined;
+    let held: AbortSignal | null | undefined;
+    const request = mockFetch((path, options) => {
+      if (path === prefix + "me") {
+        if (holdFinal && !release) {
+          held = options?.signal;
+          return new Promise<Response>(resolve => { release = resolve; });
+        }
+        return userResponse(account);
+      }
+      if (path === preferencePath + "?account=" + accountA)
+        return Response.json(sent ? [dismissed, row(2)] : [row(withdrawing ? 1 : 2)]);
+      if (path === preferencePath + "?account=" + accountB) return Response.json([row(1)]);
+      if (path === placePath + place(1)) return detail(place(1), account === accountA ? "Café du parc" : "Café du marché");
+      if (path === placePath + place(2)) {
+        holdFinal = true;
+        return detail(place(2), "Consultation privée de A");
+      }
+      if (path === write && options?.method === "PUT") {
+        sent = true;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("Unexpected request");
+    });
+    if (withdrawing) {
+      await show();
+      await click("Confirmer le retrait");
+    } else await open("/historique", true);
+    await vi.waitFor(() => expect(held).toBeDefined());
+    const before = request.mock.calls.length;
+    await act(async () => {
+      if (event !== "reconnexion") focusManager.setFocused(false);
+      if (event !== "focus") onlineManager.setOnline(false);
+      account = accountB;
+      if (event === "reconnexion") onlineManager.setOnline(true);
+      else focusManager.setFocused(true);
+    });
+    await act(async () => release?.(userResponse(accountA)));
+    if (event === "focus hors ligne") {
+      await waitForText("Hors ligne");
+      expect(host.querySelector("section a, section button")).toBeNull();
+      expect(host).not.toHaveTextContent(success);
+      expect(request.mock.calls).toHaveLength(before);
+      await act(async () => { onlineManager.setOnline(true); });
+    }
+    await waitForText("Café du marché");
+    expect(held?.aborted).toBe(true);
+    expect(host).not.toHaveTextContent("Consultation privée de A");
+    expect(host).not.toHaveTextContent(success);
+    expect(host).not.toHaveTextContent("Retrait non confirmé");
+    expect(request.mock.calls.slice(before).map(([path]) => path)).toEqual([
+      prefix + "me", preferencePath + "?account=" + accountB, placePath + place(1), prefix + "me",
+    ]);
+    const writes = request.mock.calls.filter(([, options]) => options?.method === "PUT");
+    expect(writes).toHaveLength(withdrawing ? 1 : 0);
+    if (withdrawing) expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ action: "dismiss", accountId: accountA });
+  });
+
   it("annule la vérification tardive de A sans interrompre la confirmation de B au retour sur l’onglet", async () => {
     let account = accountA;
     let pending = false;

@@ -1,3 +1,7 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | aligner les confirmations de revendication sur les deux formats de l’API et réinitialiser le motif, 13 échecs reproduits puis 106 tests ciblés réussis | vérifier la CI et maintenir le gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter l’historique et le reçu de retrait de l’ancien compte au retour sur l’onglet ou à la reconnexion, 4 échecs reproduits puis 42 tests ciblés réussis | suivre la CI et maintenir le gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | lier la confirmation à la version présentée, 8 régressions corrigées, 3 473 tests et Chromium réussis | livrer la console compatible avant la nouvelle API après levée du gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | réinitialiser la confirmation d’un transfert modifié et préserver les noms ou retraits confirmés au fil des pages, 7 échecs reproduits et 654 tests ciblés réussis | attendre la levée du gel VPS2, puis vérifier les deux domaines
