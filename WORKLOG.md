@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion des avis après un transfert sans renvoyer la réponse | 262 tests ciblés et Chromium validés en recette, suivre la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer de la file une demande décidée sur un autre appareil après relecture du reçu exact | 158 tests et deux sessions administrateur vérifiés en recette, suivre la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter les revendications déjà traitées d’une file périmée et masquer les recommandations pendant les vérifications hors ligne, cinq régressions corrigées | confirmer la CI et conserver le brouillon sous gel VPS2

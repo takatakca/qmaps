@@ -75,6 +75,7 @@ type OwnedReviewsProps = {
   readOnly?: boolean;
   publicCredentials?: BrowserReadCredentials;
   onVerifyOwnerSession?: () => void;
+  inWorkspace?: boolean;
 };
 
 export default function OwnedReviews(props: OwnedReviewsProps) {
@@ -92,6 +93,7 @@ function ScopedReviews({
   readOnly = false,
   publicCredentials,
   onVerifyOwnerSession,
+  inWorkspace = false,
 }: OwnedReviewsProps) {
   const path = "places/" + place + "/reviews";
   const scopedEdit = !readOnly;
@@ -99,10 +101,13 @@ function ScopedReviews({
   const scopedPath = `${path}?${account}`;
   const preview = readOnly && !owner ? publicCredentials : undefined;
   const cache = useQueryClient();
-  const portalOwner = owner && scopedEdit && Boolean(onVerifyOwnerSession);
-  const portalReadRefused = (error: unknown) => portalOwner && error instanceof QmapsRequestError &&
-    (error.status === 403 || error.status === 404 || reviewSessionRefused(error));
+  const verifyOwner = owner && scopedEdit ? onVerifyOwnerSession : undefined;
+  // Mon espace supports replies on older servers. The merchant portal requires owner paging.
+  const portalOwner = !!verifyOwner && !inWorkspace;
   const paging = owner && scopedEdit && ownerPaging === true;
+  const ownerReadRefused = (error: unknown) => !!verifyOwner && error instanceof QmapsRequestError &&
+    (error.status === 403 || (error.status === 404 && (portalOwner || (paging && error.message === "Avis introuvables"))) ||
+      reviewSessionRefused(error));
   const canReply = owner && scopedEdit && (!portalOwner || paging);
   const exactAuthor = !owner && scopedEdit && ownReviewRead === true;
   const [cursors, setCursors] = useState<string[]>([]);
@@ -124,7 +129,7 @@ function ScopedReviews({
         : await ownedApiWithDeadline<unknown>(scopedEdit ? scopedPath : path, signal)),
       nextAfter: null,
     },
-    ...(portalOwner ? { refetchOnMount: "always" as const, gcTime: 0 } : {}),
+    ...(verifyOwner ? { refetchOnMount: "always" as const, gcTime: 0 } : {}),
     retry: false,
   });
   const authored = useQuery({
@@ -147,8 +152,8 @@ function ScopedReviews({
   useEffect(() => () => exactReplyRead.current?.abort(), []);
   const mine = exactAuthor ? authored.data : reviews.data?.items.find((review) => review.mine);
   const nonPublic = exactAuthor && authored.data && authored.data.status !== "visible" ? authored.data : null;
-  const scopeReadRefused = scopedEdit && (exactAuthor || portalOwner
-    ? reviewSessionRefused(reviews.error) || portalReadRefused(reviews.error) : changedReviewAccount(reviews.error));
+  const scopeReadRefused = scopedEdit && (exactAuthor
+    ? reviewSessionRefused(reviews.error) : changedReviewAccount(reviews.error) || ownerReadRefused(reviews.error));
   const privateSessionError = exactAuthor && reviewSessionRefused(authored.error);
   const scopeBlocked = sessionChanged || scopeReadRefused || privateSessionError;
   // Keep unsent text only for this mounted business and account, never in the query cache.
@@ -165,7 +170,7 @@ function ScopedReviews({
     return draft && draft.original === item.owner_reply ? draft.text : item.owner_reply ?? "";
   }
   const navigationLocked = busy || scopeBlocked || needsRead || pendingReply !== null || reviews.fetchStatus !== "idle" ||
-    (portalOwner && !reviews.isFetchedAfterMount);
+    (!!verifyOwner && !reviews.isFetchedAfterMount);
   const actionsDisabled = exactAuthor
     ? busy || scopeBlocked || needsRead || !authored.isSuccess || authored.isFetching
     : navigationLocked || !reviews.isSuccess;
@@ -211,9 +216,9 @@ function ScopedReviews({
         finishReplyCheck(attempt, exact);
       } catch (error) {
         if (request.signal.aborted) return;
-        if (changedReviewAccount(error) || portalReadRefused(error)) {
+        if (changedReviewAccount(error) || ownerReadRefused(error)) {
           setSessionChanged(true);
-          setMessage(portalOwner ? "Vérifiez de nouveau votre accès à ce commerce." : "Session modifiée");
+          setMessage(verifyOwner ? "Vérifiez de nouveau votre accès à ce commerce." : "Session modifiée");
         } else finishReplyCheck(attempt, []);
       } finally {
         exactReplyRead.current = null;
@@ -221,9 +226,9 @@ function ScopedReviews({
       return;
     }
     const result = await reviews.refetch({ throwOnError: false });
-    if (changedReviewAccount(result.error) || portalReadRefused(result.error)) {
+    if (changedReviewAccount(result.error) || ownerReadRefused(result.error)) {
       setSessionChanged(true);
-      setMessage(portalOwner ? "Vérifiez de nouveau votre accès à ce commerce." : "Session modifiée");
+      setMessage(verifyOwner ? "Vérifiez de nouveau votre accès à ce commerce." : "Session modifiée");
       return;
     }
     finishReplyCheck(attempt, result.isSuccess ? result.data.items.filter(review => review.id === attempt.id) : []);
@@ -274,11 +279,11 @@ function ScopedReviews({
     } catch (error) {
       if (reply && error instanceof QmapsRequestError && error.status === 404 && error.message === "Avis introuvable") {
         await dropUnavailableReview(reply.id, error.message);
-      } else if (portalOwner && error instanceof QmapsRequestError && error.status === 403 && error.message === "Accès refusé") {
+      } else if (verifyOwner && error instanceof QmapsRequestError && error.status === 403 && error.message === "Accès refusé") {
         // An ownership refusal is distinct from the explicit publication-terms requirement.
         setSessionChanged(true);
         setMessage("Vérifiez de nouveau votre accès à ce commerce.");
-      } else if ((exactAuthor || portalOwner) && reviewSessionRefused(error)) {
+      } else if ((exactAuthor || verifyOwner) && reviewSessionRefused(error)) {
         setSessionChanged(true);
         setMessage(error.message);
       } else if (scopedEdit && changedReviewAccount(error)) {
@@ -311,10 +316,10 @@ function ScopedReviews({
             onClick={() => void refreshReviews()}>Réessayer la lecture des avis</Button>}
         </div>
       )}
-      {portalOwner && scopeBlocked && <Button type="button" variant="outline" onClick={onVerifyOwnerSession}>
+      {verifyOwner && scopeBlocked && <Button type="button" variant="outline" onClick={verifyOwner}>
         Vérifier ma connexion
       </Button>}
-      {reviews.data && (!portalOwner || (reviews.isFetchedAfterMount && !scopeBlocked)) && (readOnly && !owner ? (
+      {reviews.data && (!verifyOwner || (reviews.isFetchedAfterMount && !scopeBlocked)) && (readOnly && !owner ? (
         <PublicReviewList key={preview ?? "default"} items={reviews.data.items} readFailed={reviews.isError} />
       ) : (
         <>

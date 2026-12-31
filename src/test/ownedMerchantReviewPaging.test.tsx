@@ -2,6 +2,9 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { ownedListingManageUrl, ownedListingReviewManagementUrl, ownedMerchantUrl } from "@/lib/ownedRoutes";
+import OwnedWorkspace from "@/pages/OwnedWorkspace";
 import OwnedReviews from "@/components/account/OwnedReviews";
 
 const place = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
@@ -261,5 +264,102 @@ describe("owner review pages in the native account", () => {
     expect(host).not.toHaveTextContent("Session modifiée");
     expect(button("Avis plus récents")).toBeUndefined();
     expect(request.mock.calls.map(([url]) => url)).toEqual([initial, olderPage, save, exact, current]);
+  });
+});
+
+describe("gestion des avis dans Mon espace", () => {
+  const session = "/api/v1/browser/me";
+  const catalogue = session + "/places?account=" + viewer;
+  const save = scoped(`reviews/${oldest.id}/reply`);
+  const exact = scoped("owner-reviews", { review: oldest.id });
+  const editor = () => host.querySelector<HTMLTextAreaElement>('textarea[name="reply"]');
+
+  async function open(path: string, respond: (url: string, method: string) => Response | undefined, paged = true) {
+    const listing = { id: place, name: "Café du parc", description: null,
+      ...(paged ? { owner_review_paging_available: true } : {}) };
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const answer = respond(url, options.method ?? "GET");
+      if (answer) return answer;
+      if (url === session) return Response.json({ id: viewer, handle: "titulaire", roles: ["user"] });
+      if (url === catalogue) return Response.json([listing]);
+      if (url === session + "/publication-terms?account=" + viewer) return Response.json({ version: "qa", accepted: true });
+      if (url === scoped("owner-reviews")) return page([oldest, latest[0]]);
+      if (url === scoped("reviews")) return Response.json([oldest, latest[0]]);
+      if (url === scoped("profile") || url === "/api/v1/browser/places/" + place) return Response.json(listing);
+      return Response.json([]);
+    });
+    vi.stubGlobal("fetch", request);
+    await act(async () => root.render(<QueryClientProvider client={cache}>
+      <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <OwnedWorkspace />
+      </MemoryRouter>
+    </QueryClientProvider>));
+    if (path === ownedMerchantUrl) {
+      await vi.waitFor(() => expect(button(listing.name)).toBeEnabled());
+      await act(async () => button(listing.name)!.click());
+    }
+    await shown(oldest.body);
+    await vi.waitFor(() => expect(button("Publier la réponse")).toBeEnabled());
+    return request;
+  }
+
+  async function publish() {
+    const input = editor()!;
+    input.value = reply;
+    await act(async () => input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  }
+
+  it("distingue les conditions de publication du refus de gestion sur une ancienne API", async () => {
+    const terms = "Acceptez les conditions de publication dans votre compte QMAPS.";
+    const request = await open(ownedListingReviewManagementUrl(place), (url, method) =>
+      url === save && method === "PUT" ? Response.json({ error: terms }, { status: 403 }) : undefined, false);
+    await publish();
+    await shown(terms);
+    expect(editor()).toHaveValue(reply);
+    expect(button("Publier la réponse")).toBeEnabled();
+    expect(button("Vérifier ma connexion")).toBeUndefined();
+    expect(request.mock.calls.some(([url]) => url.includes("/owner-reviews"))).toBe(false);
+    expect(request.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+  });
+
+  it("retire seulement l’avis introuvable et conserve les autres réponses possibles", async () => {
+    const request = await open(ownedListingReviewManagementUrl(place), (url, method) =>
+      url === save && method === "PUT" ? Response.json({ error: "Avis introuvable" }, { status: 404 }) : undefined);
+    await publish();
+    await vi.waitFor(() => expect(host).not.toHaveTextContent(oldest.body));
+    expect(host).toHaveTextContent(latest[0].body);
+    expect(button("Publier la réponse")).toBeEnabled();
+    expect(button("Vérifier ma connexion")).toBeUndefined();
+    expect(request.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+  });
+
+  describe.each([ownedListingManageUrl(place), ownedListingReviewManagementUrl(place), ownedMerchantUrl])("%s", path => {
+    it.each(["PUT", "GET"])("revérifie la gestion après transfert pendant le %s sans répéter la réponse", async failure => {
+      let transferred = false;
+      const request = await open(path, (url, method) => {
+        if (url === save && method === "PUT") {
+          transferred = true;
+          return failure === "PUT" ? Response.json({ error: "Accès refusé" }, { status: 403 })
+            : Response.json({ error: "Indisponible" }, { status: 503 });
+        }
+        if (url === exact && method === "GET") return Response.json({ error: "Avis introuvables" }, { status: 404 });
+        if (url === catalogue && transferred) return Response.json([]);
+      });
+      await publish();
+      expect(editor()).toBeNull();
+      expect(host).not.toHaveTextContent(oldest.body);
+      expect(host).not.toHaveTextContent("Réponse publiée");
+      expect(button("Réessayer la lecture des avis")).toBeUndefined();
+      expect(button("Vérifier ma connexion")).toBeEnabled();
+      const previousReads = request.mock.calls.length;
+      await act(async () => button("Vérifier ma connexion")!.click());
+      await shown("Cette fiche ne fait pas partie des commerces que vous pouvez gérer.");
+      expect(request.mock.calls.slice(previousReads).filter(([url]) => url === session || url === catalogue)
+        .map(([url, req]) => [url, req.method])).toEqual([[session, "GET"], [catalogue, "GET"]]);
+      expect(request.mock.calls.filter(([, req]) => req.method === "PUT")).toHaveLength(1);
+      expect(request.mock.calls.filter(([url]) => url === exact)).toHaveLength(failure === "GET" ? 1 : 0);
+      expect(request.mock.calls.some(([url]) => url === scoped("reviews"))).toBe(false);
+      expect(editor()).toBeNull();
+    });
   });
 });
