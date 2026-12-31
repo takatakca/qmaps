@@ -381,9 +381,9 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         const pending: ClaimState = { status };
         if (validWithdrawalClaim(claimId)) pending.claimId = claimId;
         if (managementAvailable === true) pending.management = "available";
-        // Older APIs omit both fields, even after transfer of a listing
-        // with a pending request. Keep the request and its rights separate.
-        else if (managementAvailable === undefined && claimId === undefined && place.claimable === false) {
+        // A withdrawal ID identifies the request, not the current owner.
+        // Some API versions return it without reporting management rights.
+        else if (managementAvailable === undefined && place.claimable === false) {
           pending.management = await catalogueManagement(userId, place.id, signal);
         }
         return pending;

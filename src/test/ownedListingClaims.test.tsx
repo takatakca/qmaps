@@ -646,12 +646,57 @@ describe("claiming a QMAPS listing", () => {
     expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
-  it.each([{ claimId }, { managementAvailable: false }])("préserve la demande en cours sans contrôle superflu (%o)", async receipt => {
-    const request = closedListingClaim({ status: "pending", ...receipt }, () => Response.json([thisOwned]));
+  it.each([true, false])("respecte le droit explicite sur une demande retirable (%s)", async managementAvailable => {
+    const request = closedListingClaim({ status: "pending", claimId, managementAvailable });
     await open();
-    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification."));
-    expect(manageLink()).toBeNull();
+    await vi.waitFor(() => expect(button("Retirer ma demande")).toBeEnabled());
+    expect(Boolean(manageLink())).toBe(managementAvailable);
     expect(request.mock.calls.some(([url]) => url === ownedCatalogue)).toBe(false);
+  });
+
+  it("distingue la gestion de la référence de retrait lors de deux transferts successifs", async () => {
+    let owner = true;
+    const request = closedListingClaim({ status: "pending", claimId }, () =>
+      Response.json(owner ? [anotherOwned, thisOwned] : [anotherOwned]));
+    await open();
+    await vi.waitFor(() => expect(manageLink()).toHaveTextContent("Gérer cette fiche"));
+    expect(button("Retirer ma demande")).toBeEnabled();
+    owner = false;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => {
+      expect(button("Retirer ma demande")).toBeEnabled();
+      expect(manageLink()).toBeNull();
+    });
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      api + "me", placePath, claimPath, ownedCatalogue, claimPath, ownedCatalogue,
+    ]);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("conserve le retrait si le catalogue est indisponible puis retrouve la gestion sans écriture", async () => {
+    let ready = false;
+    const request = closedListingClaim({ status: "pending", claimId }, () =>
+      ready ? Response.json([thisOwned]) : Response.json({ error: "Indisponible" }, { status: 503 }));
+    await open();
+    await vi.waitFor(() => expect(host).toHaveTextContent(unknownAccess));
+    expect(button("Retirer ma demande")).toBeEnabled();
+    expect(manageLink()).toBeNull();
+    ready = true;
+    await act(async () => button("Actualiser le statut")!.click());
+    await vi.waitFor(() => expect(manageLink()).toHaveTextContent("Gérer cette fiche"));
+    expect(button("Retirer ma demande")).toBeEnabled();
+    expect(host).not.toHaveTextContent(unknownAccess);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it.each([401, 409])("masque le retrait et la gestion si le catalogue refuse la session (%s)", async status => {
+    const request = closedListingClaim({ status: "pending", claimId }, () =>
+      Response.json({ error: status === 401 ? "Connexion requise" : "Session modifiée" }, { status }));
+    await open();
+    await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(manageLink()).toBeNull();
+    expect(button("Retirer ma demande")).toBeUndefined();
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
   });
 
   it.each([true, false])("respecte le droit explicite sur une attribution précédente (%s)", async managementAvailable => {

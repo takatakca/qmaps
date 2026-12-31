@@ -1,3 +1,5 @@
+2026-12-30 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | conserver la gestion après transfert quand le reçu permet le retrait sans préciser le droit de gestion, 245 tests ciblés et Chromium isolé réussis | confirmer la CI et maintenir le brouillon sous gel VPS2
+
 2026-12-30 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | rétablir la gestion après transfert sur quatre parcours avec une ancienne API, 199 tests ciblés et Chromium isolé réussis | contrôler la CI du commit et attendre la levée du gel VPS2 avant livraison et vérification sur les deux domaines
 
 2026-12-26 | Codex | PR #528 | deux défauts reproduits sur 898469e3, 143 tests Web et Chromium local réussis | préserver le droit de gestion après le retrait d’une demande historique et pour le titulaire sans demande | confirmer la recette PostgreSQL en CI puis suivre la publication Coolify
