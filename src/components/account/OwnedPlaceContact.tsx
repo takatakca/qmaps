@@ -287,6 +287,9 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
           setRefusedWrite(refusal);
           void cache.cancelQueries({ queryKey, exact: true });
         }
+        if (error instanceof QmapsRequestError && error.status === 503 && error.code === "contact_update_not_attempted") {
+          throw new Error("Enregistrement indisponible. Votre brouillon est conservé.");
+        }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }

@@ -410,6 +410,37 @@ function scoped(id, fn, options) {
   }, options);
 }
 
+// Only a missing dependency for this specific editor is temporary. Keep
+// ownership checks in the original queries and never reinterpret a real 403.
+async function readOwnedFields(viewer, place, columns, unavailable, statement) {
+  return scoped(viewer, async db => {
+    const { rows: [reader] } = await db.query(`
+      SELECT count(*) = cardinality($1::text[])
+        AND bool_and(has_column_privilege(attrelid,attnum,'SELECT')) AS available
+      FROM pg_catalog.pg_attribute
+      WHERE attrelid = to_regclass('public.businesses') AND attnum > 0 AND NOT attisdropped
+        AND attname::text = ANY($1::text[])`, [["id", "owner_user_id", ...columns]]);
+    if (!reader.available) throw new ApiError(503, unavailable);
+    return db.query(statement, [place, viewer]);
+  }, { readOnly: true });
+}
+
+async function saveOwnedFields(res, viewer, code, signature, statement, values, dependency = null) {
+  const result = await scoped(viewer, async db => {
+    const { rows: [writer] } = await db.query(`
+      SELECT has_function_privilege(to_regprocedure($1),'EXECUTE')
+        AND ($2::text IS NULL OR to_regprocedure($2) IS NOT NULL) AS available`,
+    [signature, dependency]);
+    if (!writer.available) return null;
+    return db.query(statement, values);
+  });
+  // Once the write has started, an uncertain outcome requires a fresh read.
+  if (result === null) return reply(res, 503, {
+    code, error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+  });
+  return reply(res, 200, first(result));
+}
+
 // Check only the requested operation. A 403 would tell the client to
 // abandon the request ID even when the original submission may have landed.
 async function applicantClaimCapabilities(db, required, includeDetails) {
@@ -1701,19 +1732,9 @@ async function route(req, res) {
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, async db => {
-        // A missing reader during a restore must not discard an open draft as a 403.
-        const { rows: [reader] } = await db.query(`
-          SELECT count(*) = 4 AND bool_and(has_column_privilege(attrelid,attnum,'SELECT')) AS available
-          FROM pg_catalog.pg_attribute
-          WHERE attrelid = to_regclass('public.businesses') AND attnum > 0 AND NOT attisdropped
-            AND attname IN ('id','owner_user_id','name','description')`);
-        if (!reader.available) throw new ApiError(503, "Lecture du profil temporairement indisponible.");
-        return db.query(
-          "SELECT id,name,description FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-          [profileRoute[1], viewer],
-        );
-      }, { readOnly: true });
+      const result = await readOwnedFields(viewer, profileRoute[1],
+        ["name", "description"], "Lecture du profil temporairement indisponible.",
+        "SELECT id,name,description FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
     // Allow both the new values and the expected revision at their limits.
@@ -1754,22 +1775,10 @@ async function route(req, res) {
     const values = descriptionOnly ? [profileRoute[1], description] : [profileRoute[1], name, description];
     if (expected !== undefined) values.push(expected.name, expected.description);
     try {
-      const result = await scoped(viewer, async db => {
-        // A combined edit delegates to the legacy function under its definer.
-        // A rename or a description-only edit does not use that function.
-        const combined = expected !== undefined && !descriptionOnly && description !== expected.description;
-        const { rows: [writer] } = await db.query(`
-          SELECT has_function_privilege(to_regprocedure($1),'EXECUTE')
-            AND (NOT $2::boolean OR to_regprocedure($3) IS NOT NULL) AS available`,
-        [signature, combined, legacy]);
-        if (!writer.available) return null;
-        return db.query(statement, values);
-      });
-      if (result === null) return reply(res, 503, {
-        code: "profile_update_not_attempted",
-        error: "Enregistrement indisponible. Réessayez dans quelques instants.",
-      });
-      return reply(res, 200, first(result));
+      // Only a combined edit delegates to the legacy function under its definer.
+      const combined = expected !== undefined && !descriptionOnly && description !== expected.description;
+      return await saveOwnedFields(res, viewer, "profile_update_not_attempted",
+        signature, statement, values, combined ? legacy : null);
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
       throw error;
@@ -1780,13 +1789,13 @@ async function route(req, res) {
   // écriture de section complète avec version attendue et reçu exact.
   const contactRoute = new RegExp("^/v1/places/(" + uuid + ")/contact$", "i").exec(path);
   if (contactRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,phone,website FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [contactRoute[1], viewer],
-      ));
+      const result = await readOwnedFields(viewer, contactRoute[1],
+        ["phone", "website"], "Lecture des coordonnées temporairement indisponible.",
+        "SELECT id,phone,website FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
     // Classic could percent-encode a 2,048-unit website after validating its
@@ -1820,11 +1829,11 @@ async function route(req, res) {
       if (typeof data.website === "string" && data.website.trim() && website === null) invalidContact();
     }
     try {
-      const result = await scoped(viewer, (db) => db.query(
+      return await saveOwnedFields(res, viewer, "contact_update_not_attempted",
+        "public.qmaps_edit_owned_place_contact_guarded(uuid,text,text,text,text)",
         "SELECT * FROM public.qmaps_edit_owned_place_contact_guarded($1,$2,$3,$4,$5)",
         [contactRoute[1], phone, website, expected.phone, expected.website],
-      ));
-      return reply(res, 200, first(result));
+      );
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
       if (error?.code === "23514") invalidContact();
@@ -1835,13 +1844,13 @@ async function route(req, res) {
   // (décidé par le serveur à partir de l'état enregistré) retire le repère.
   const addressRoute = new RegExp("^/v1/places/(" + uuid + ")/address$", "i").exec(path);
   if (addressRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,address,city,region,postal_code,latitude,longitude FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [addressRoute[1], viewer],
-      ));
+      const result = await readOwnedFields(viewer, addressRoute[1],
+        ["address", "city", "region", "postal_code", "latitude", "longitude"], "Lecture de l’adresse temporairement indisponible.",
+        "SELECT id,address,city,region,postal_code,latitude,longitude FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
     // The edit and its expected snapshot each carry up to 520 code points.
@@ -1876,12 +1885,12 @@ async function route(req, res) {
     const region = resolve("region", { required: false, max: 80 });
     const postal = resolve("postal_code", { required: false, max: 20 });
     try {
-      const result = await scoped(viewer, (db) => db.query(
+      return await saveOwnedFields(res, viewer, "address_update_not_attempted",
+        "public.qmaps_edit_owned_place_address_guarded(uuid,text,text,text,text,text,text,text,text)",
         "SELECT * FROM public.qmaps_edit_owned_place_address_guarded($1,$2,$3,$4,$5,$6,$7,$8,$9)",
         [addressRoute[1], address, city, region, postal,
           expected.address, expected.city, expected.region, expected.postal_code],
-      ));
-      return reply(res, 200, first(result));
+      );
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
       if (error?.code === "23514") invalidAddress();

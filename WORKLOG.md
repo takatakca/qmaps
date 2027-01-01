@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre la gestion des coordonnées et de l’adresse après interruption | 79 tests ciblés réussis et 28 interruptions sur profil, coordonnées et adresse en recette Web et native, vérifier la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre la gestion du profil après attribution et interruption | 14 interruptions d’écriture et 2 de lecture sur les contrats Web et natif, 222 tests ciblés réussis, vérifier la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre le retrait d’une revendication après interruption | 12 interruptions Web et natives et 325 tests ciblés réussis, reçu relu sans double retrait sur fiches visibles et masquées, vérifier la CI sous gel VPS2
