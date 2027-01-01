@@ -340,7 +340,22 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
       `${session.origin} — le retrait ne confirme pas le refus du contexte de compte différent.`);
   }
-  const preference = async session => (await list(session, preferences, isPreference)).find(item => item.id === placeId);
+  async function readPreferences(session) {
+    const query = new URLSearchParams({ account: session.id });
+    const rows = await list(session, preferences + "?" + query, isPreference);
+    // Only visible visits count towards the limit. A dismissal and a visit
+    // for the same listing must never certify each other by array order.
+    const ids = new Set();
+    let visits = 0;
+    for (const row of rows) {
+      const id = row.id.toLowerCase();
+      if (!row.dismissed) visits++;
+      must(!ids.has(id) && visits <= 25, `${session.origin} — liste inattendue (${preferences}).`);
+      ids.add(id);
+    }
+    return rows;
+  }
+  const preference = async session => (await readPreferences(session)).find(item => item.id.toLowerCase() === placeId);
   const write = (session, action) => call(session.origin, `${preferences}/${placeId}`, 204, {
     method: "PUT", cookie: session.cookie, body: { action, accountId: session.id },
   });
@@ -448,8 +463,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         for (const [session, peer] of [[client, observer], [observer, client]]) {
           const account = new URLSearchParams({ account: session.id });
           const otherAccount = new URLSearchParams({ account: peer.id });
-          for (const [path, acceptsRow] of [[preferences, isPreference], ["/me/bookmarks", isBookmark]]) {
-            await list(session, path + "?" + account, acceptsRow);
+          await readPreferences(session);
+          await list(session, "/me/bookmarks?" + account, isBookmark);
+          for (const path of [preferences, "/me/bookmarks"]) {
             const refusal = await get(session, path + "?" + otherAccount, 409);
             must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
               `${origin} — l’API ne confirme pas le refus du contexte de compte différent (${path}).`);
@@ -490,10 +506,12 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       must(!(await preference(client)) && !(await preference(observer)),
         "La fiche est déjà dans les préférences de recette. Choisir une nouvelle fiche de test.");
     }
-    const { CLIENT: client, OBSERVER: observer } = sessions[0];
+    const { CLIENT: client } = sessions[0];
     await write(client, "view");
-    must((await preference(client))?.dismissed === false && !(await preference(observer)),
-      "Consultation non enregistrée ou non isolée.");
+    for (const { CLIENT: reader, OBSERVER: control } of sessions) {
+      must((await preference(reader))?.dismissed === false && !(await preference(control)),
+        `${reader.origin} — consultation non enregistrée ou non isolée.`);
+    }
     await write(client, "dismiss");
     for (const { CLIENT: reader, OBSERVER: control } of sessions) {
       must((await preference(reader))?.dismissed === true && !(await preference(control)),

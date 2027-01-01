@@ -706,6 +706,36 @@ describe("QMAPS authenticated release verification", () => {
     expect(report.mock.calls.flat().join(" ")).not.toContain("fixture-private-session");
   });
 
+  const visit = (index: number, dismissed = false) => ({
+    id: `a9bf0001-0000-4000-8000-${String(index).padStart(12, "0")}`, city: null, dismissed, category_ids: [],
+  });
+  const visits = Array.from({ length: 25 }, (_, i) => visit(i + 1));
+
+  it("allows 25 visits plus independent redacted dismissals in the same list", async () => {
+    const { request, closed } = clientRequests(false, consoleRefusal, path => path === "/me/directory-preferences"
+      ? [...visits, ...Array.from({ length: 32 }, (_, i) => visit(i + 26, true))] : []);
+    const report = vi.fn();
+    await verifyAuthenticatedRouting(clientFixture(), request, report, "client");
+    expect(report).toHaveBeenCalledTimes(3);
+    expect(closed).toHaveLength(6);
+  });
+
+  it.each([
+    ["a 26th visible visit", [...visits, visit(26)]],
+    ["a repeated visit", [visit(1), visit(1)]],
+    ["a repeated dismissal", [visit(1, true), visit(1, true)]],
+    ["a dismissal followed by the same visit", [visit(1, true), { ...visit(1), id: visit(1).id.toUpperCase() }]],
+  ] as const)("refuses to certify %s across preference rows", async (_scenario, rows) => {
+    const { request, opened, closed } = clientRequests(false, consoleRefusal, (path, origin) =>
+      path === "/me/directory-preferences" && origin === clientOrigins[1] ? [...rows] : []);
+    const report = vi.fn();
+    await expect(verifyAuthenticatedRouting(clientFixture(), request, report, "client"))
+      .rejects.toThrow("liste inattendue (/me/directory-preferences)");
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(opened.size).toBe(0);
+    expect(closed).toHaveLength(4);
+  });
+
   it("accepts real preference and bookmark row shapes, including a nullable city and empty category list", async () => {
     const id = fixture().QMAPS_QA_PLACE_ID;
     const category = "1e680001-0000-4000-8000-000000000001";

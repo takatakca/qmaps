@@ -447,7 +447,25 @@ async function localTransport(address, options) {
   return response;
 }
 const log = line => console.log("[recette locale]", line);
-await verifyAuthenticatedRouting(fixture, localTransport, log);
+// A shared dismissal can hide a missing or misattributed visit on another alias.
+const expectedReaders = new Set([...origins].flatMap(origin =>
+  [created.CLIENT, created.OBSERVER].map(viewer => origin + " " + viewer.user_id)));
+const readers = { view: new Set(), dismiss: new Set() };
+let preferenceAction;
+await verifyAuthenticatedRouting(fixture, async (address, options) => {
+  const url = new URL(address);
+  const preferences = browserPath + "me/directory-preferences";
+  const response = await localTransport(address, options);
+  if (url.pathname === preferences + "/" + fixture.QMAPS_QA_PLACE_ID && options.method === "PUT" && response.ok) {
+    preferenceAction = JSON.parse(options.body).action;
+  }
+  if (preferenceAction && url.pathname === preferences && options.method === "GET" && response.ok) {
+    readers[preferenceAction].add(url.origin + " " + url.searchParams.get("account"));
+  }
+  return response;
+}, log);
+assert.deepEqual(readers.view, expectedReaders, "Check both readers on every alias before dismissal.");
+assert.deepEqual(readers.dismiss, expectedReaders, "Check both readers on every alias after dismissal.");
 assert.equal(closed, roles.length * origins.size, "Toutes les sessions de recette doivent être révoquées.");
 console.log("Recette locale navigateur : quatre rôles, préférences isolées et douze sessions révoquées.");
 
