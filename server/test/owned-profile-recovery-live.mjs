@@ -6,7 +6,8 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const account = owner.user_id;
   async function request(browser, { section = "profile", member = owner, expectedAccount = member?.user_id, data, status = 200 } = {}) {
-    const route = section === "catalogue" ? "me/places" : "places/" + place.id + "/" + section;
+    const route = section === "catalogue" ? "me/places" :
+      section === "claims" ? "me/claims" : "places/" + place.id + "/" + section;
     const path = "/v1/" + (browser ? "browser/" : "") + route;
     const url = new URL(path, origin);
     if (expectedAccount) url.searchParams.set("account", expectedAccount);
@@ -32,6 +33,7 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
   const readErrors = {
     catalogue: "Lecture de vos commerces temporairement indisponible.",
     claim: "Service de revendication temporairement indisponible",
+    claims: "Suivi des demandes temporairement indisponible",
     "hours": "Lecture des horaires temporairement indisponible.",
     "special-hours": "Lecture des heures spéciales temporairement indisponible.",
     "history": "Lecture de l’histoire temporairement indisponible.",
@@ -47,6 +49,7 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
   const catalogue = await request(true, { section: "catalogue" });
   assert.ok(catalogue.some(item => item.id === place.id));
   const claim = await request(true, { section: "claim" });
+  const history = await request(true, { section: "claims" });
   const fields = ["id", "owner_user_id", "name", "status", "is_active", "city"];
   const demo = "public.qmaps_is_demo_place(uuid,text)";
   for (const missing of [...fields, "execute", "routine"]) {
@@ -66,11 +69,15 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
     sql(suspend);
     try {
       for (const browser of [true, false]) {
-        for (const section of ["catalogue", "claim"]) {
+        for (const section of ["catalogue", "claim", "claims"]) {
           await request(browser, { section, member: null, status: 401 });
           await request(browser, { section, member: observer, expectedAccount: account, status: 409 });
           if (section === "claim" && missing === "city") {
             assert.deepEqual(await request(browser, { section }), claim);
+          } else if (section === "claims" && ["city", "status"].includes(missing)) {
+            // The history routine resolves visibility itself. Its additional
+            // ownership check does not need to read the city or listing status.
+            assert.deepEqual(await request(browser, { section }), history);
           } else {
             await request(browser, { section, status: 503 });
           }
@@ -81,13 +88,14 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
     }
     for (const browser of [true, false]) {
       assert.deepEqual(await request(browser, { section: "claim" }), claim);
+      assert.deepEqual(await request(browser, { section: "claims" }), history);
       const current = await request(browser, { section: "catalogue" });
       assert.deepEqual(current.find(item => item.id === place.id), catalogue.find(item => item.id === place.id));
       const other = await request(browser, { section: "catalogue", member: observer });
       assert.ok(!other.some(item => item.id === place.id));
     }
   }
-  console.log("Merchant catalogue and claim: 30 interrupted reads, 64 session checks and recovery verified.");
+  console.log("Merchant catalogue, claim and history: 42 interrupted reads, 96 session checks and recovery verified.");
 
   const initial = await request(true);
   const contact = await request(true, { section: "contact" });

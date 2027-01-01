@@ -385,6 +385,15 @@ for db_role in anon authenticated qmaps_gateway; do
     "revoke usage on schema auth from $db_role" \
     "grant usage on schema auth to $db_role"
 done
+# Listing visibility is evaluated directly under each role. These two
+# routines have explicit grants, unlike the default grants checked below.
+for signature in 'public.qmaps_is_demo_place(uuid,text)' 'public.qmaps_can_see_publisher(uuid)'; do
+  for db_role in anon authenticated; do
+    check_schema_grant "$db_role execution of $signature" \
+      "revoke execute on function $signature from $db_role" \
+      "grant execute on function $signature to $db_role"
+  done
+done
 for signature in 'auth.uid()' 'public.has_role(uuid,public.app_role)'; do
   # The fixture grants EXECUTE via PUBLIC. Split it to test each role alone.
   [[ $(execute_sql "select proacl is null from pg_proc where oid=to_regprocedure('$signature')") == t ]] \

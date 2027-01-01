@@ -426,10 +426,10 @@ async function canReadOwnedFields(db, columns, related = {}, routine = null) {
   return reader.available;
 }
 
-// Both the private catalogue and the claim state project ownedClaimVisible.
-// Keep their checks separate from submission receipts and unrelated editors.
+// The history routine resolves the listing status itself. Only current
+// claim state and the private catalogue project ownedClaimVisible directly.
 function canReadManagement(db, extra = []) {
-  return canReadOwnedFields(db, ["name", "is_active", "status", ...extra], {}, "public.qmaps_is_demo_place(uuid,text)");
+  return canReadOwnedFields(db, ["name", "is_active", ...extra], {}, "public.qmaps_is_demo_place(uuid,text)");
 }
 
 async function readOwnedFields(viewer, place, columns, unavailable, statement, related) {
@@ -642,6 +642,8 @@ async function route(req, res) {
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES ('anon'::name), ('authenticated'::name)) AS scoped(role_name)
           WHERE has_schema_privilege(role_name,to_regnamespace('auth'),'USAGE') IS DISTINCT FROM true
+             OR has_function_privilege(role_name,to_regprocedure('public.qmaps_is_demo_place(uuid,text)'),'EXECUTE') IS DISTINCT FROM true
+             OR has_function_privilege(role_name,to_regprocedure('public.qmaps_can_see_publisher(uuid)'),'EXECUTE') IS DISTINCT FROM true
              OR has_function_privilege(role_name,to_regprocedure('auth.uid()'),'EXECUTE') IS DISTINCT FROM true
              OR has_function_privilege(role_name,to_regprocedure('public.has_role(uuid,public.app_role)'),'EXECUTE') IS DISTINCT FROM true
         )
@@ -1132,7 +1134,8 @@ async function route(req, res) {
         `SELECT (${ownClaimHistoryReady}) AS available, (${claimWithdrawalContextReady}) AS withdrawals`,
       );
       // A reader can become unavailable between pages without invalidating the session.
-      if (!capability.available) throw new ApiError(503, "Suivi des demandes temporairement indisponible");
+      if (!capability.available || !await canReadManagement(db))
+        throw new ApiError(503, "Suivi des demandes temporairement indisponible");
       return ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && capability.withdrawals);
     }, { readOnly: true }));
   }
@@ -1187,7 +1190,7 @@ async function route(req, res) {
     const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
       return reply(res, 200, await scoped(id, async db => {
-        if (!await canReadManagement(db))
+        if (!await canReadManagement(db, ["status"]))
           throw new ApiError(503, "Service de revendication temporairement indisponible");
         return readClaim(db, placeId, await applicantClaimCapabilities(db, claimStateReady, bound));
       }, { readOnly: true }));
@@ -1692,7 +1695,6 @@ async function route(req, res) {
     return reply(res, 201, first(result));
   }
   if (path === "/v1/me/places" && method === "GET") {
-    res.setHeader("Cache-Control", "private, no-store");
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
     return reply(
@@ -1700,7 +1702,7 @@ async function route(req, res) {
       200,
       (
         await scoped(id, async db => {
-          if (!await canReadManagement(db, ["city"]))
+          if (!await canReadManagement(db, ["city", "status"]))
             throw new ApiError(503, "Lecture de vos commerces temporairement indisponible.");
           return db.query(
             `SELECT id,name,city,true AS waitlist_queue_available,
