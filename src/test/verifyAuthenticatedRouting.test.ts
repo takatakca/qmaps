@@ -21,6 +21,7 @@ const clientRoles = {
 
 const consoleStats = { api: "QMAPS", database: "PostgreSQL / PostGIS", places: 1, accounts: 2, media: 0 };
 const consoleRefusal = () => Response.json({ error: "Accès propriétaire requis" }, { status: 403 });
+const anonymousRefusal = () => Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 const sessionRefusal = () => Response.json({ error: "Session expirée" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 
 type ClientList = "/me/directory-preferences" | "/me/bookmarks";
@@ -59,7 +60,7 @@ function clientRequests(failRead = false, consoleReply: (origin: string) => Resp
     if (!cookie) {
       expect(options.method).toBe("GET");
       expect(path).toBe("/me/directory-preferences");
-      return Response.json({ error: "Connexion requise" }, { status: 401 });
+      return anonymousRefusal();
     }
     const previous = revoked.get(cookie);
     if (options.method === "GET" && path === "/me" && previous?.origin === target.origin) {
@@ -152,7 +153,7 @@ function ownerEditorRequests(sectionReply: (origin: string, section: OwnerSectio
       expect(options.method).toBe("GET");
       expect(path).toBe("/me/places");
       expect(target.search).toBe("");
-      return Response.json({ error: "Connexion requise" }, { status: 401 });
+      return anonymousRefusal();
     }
     if (options.method === "GET" && path === "/me" && revoked.get(cookie) === target.origin)
       return sessionRefusal();
@@ -293,7 +294,7 @@ describe("QMAPS authenticated release verification", () => {
       expect(options.method).toBe("GET");
       expect(options.body).toBeUndefined();
       const cookie = new Headers(options.headers).get("cookie");
-      if (!cookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (!cookie) return anonymousRefusal();
       const session = sessions.get(cookie);
       expect(session?.origin).toBe(target.origin);
       if (!session) throw new Error("Session de recette inconnue");
@@ -372,6 +373,100 @@ describe("QMAPS authenticated release verification", () => {
     QMAPS_QA_WITHDRAWN_CLAIM_ID: withdrawnClaimId,
   });
 
+  it.each([
+    ["missing no-store", {}, { error: "Connexion requise" }],
+    ["shared cache", { "Cache-Control": "public, no-store" }, { error: "Connexion requise" }],
+    ["extra field", { "Cache-Control": "no-store" }, { error: "Connexion requise", hint: privateMarker }],
+  ] as const)("rejects an invalid anonymous preferences refusal (%s)", async (_scenario, headers, body) => {
+    const { request } = clientRequests();
+    request.mockImplementationOnce(async () => Response.json(body, { status: 401, headers }));
+    await expect(verifyAuthenticatedRouting(clientFixture(), request, vi.fn(), "client")).rejects.toThrow("absence de session");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  const submissionId = "caa20031-0000-4000-8000-000000000002";
+  const submissionFixture = {
+    QMAPS_QA_MERCHANT_HANDLE: "qa-merchant",
+    QMAPS_QA_MERCHANT_SESSIONS: JSON.stringify(withdrawalCookies),
+    QMAPS_QA_PLACE_ID: ownerPlace,
+    QMAPS_QA_CLAIM_REQUEST_ID: submissionId.toUpperCase(),
+  };
+  it("requires an existing merchant session and the original v4 submission reference", async () => {
+    const args = ["--live-qa", "--claim-receipt-only"];
+    expect(readLiveQaScope([...args, "--existing-sessions"])).toBe("claim-receipt");
+    expect(() => readLiveQaScope(args)).toThrow("sessions existantes");
+    const request = vi.fn();
+    await expect(verifyAuthenticatedRouting(submissionFixture, request, vi.fn(), "claim-receipt")).rejects.toThrow("sessions existantes");
+    for (const value of [undefined, "", submissionId + "\n", submissionId.replace("-4000", "-1000")]) {
+      await expect(verifyAuthenticatedRouting({ ...submissionFixture, QMAPS_QA_CLAIM_REQUEST_ID: value },
+        request, vi.fn(), "claim-receipt", { existingSessions: true })).rejects.toThrow("QMAPS_QA_CLAIM_REQUEST_ID");
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["approved", null], ["missing route", /HTTP 404/], ["missing receipt", /HTTP 404/],
+    ["wrong reference", /reçu de dépôt/], ["pending", /reçu de dépôt/], ["unexpected fields", /reçu de dépôt/],
+    ["cacheable", /cache/], ["anonymous public", /cache/], ["changed context", /contexte/],
+    ["former owner", /gestion actuel/], ["missing section", /HTTP 404/],
+  ] as const)("checks the original claim receipt and current management using GET only (%s)", async (scenario, failure) => {
+    const claim = "/places/" + ownerPlace + "/claim";
+    const receipt = claim + "/receipt";
+    const domains = clientOrigins.slice(0, 2);
+    const seen: string[] = [];
+    const report = vi.fn();
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const target = new URL(url);
+      const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+      const account = target.searchParams.get("account");
+      const cookie = new Headers(options.headers).get("cookie");
+      const mode = target.origin === domains[1] ? scenario : "approved";
+      const headers = { "Cache-Control": "private, no-store" };
+      expect(domains).toContain(target.origin);
+      expect(options).toMatchObject({ method: "GET", cache: "no-store", redirect: "error" });
+      expect(options.body).toBeUndefined();
+      if (!cookie) {
+        expect(path).toBe(receipt);
+        expect(target.search).toBe("");
+        if (mode === "missing route") return Response.json({}, { status: 404 });
+        return Response.json({ error: "Connexion requise" }, { status: 401,
+          headers: mode === "anonymous public" ? { "Cache-Control": "no-store" } : headers });
+      }
+      expect(cookie).toBe(withdrawalCookies[target.origin]);
+      if (path === "/me") return Response.json({ id: ownerId, handle: "qa-merchant", roles: ["user"] });
+      if (path === "/console") return consoleRefusal();
+      if (path === receipt) {
+        expect([...target.searchParams]).toEqual([["account", account], ["requestId", submissionId]]);
+        if (account !== ownerId) return Response.json({ error: mode === "changed context" ? privateMarker : "Session modifiée" },
+          { status: 409, headers });
+        if (mode === "missing receipt") return Response.json({ error: privateMarker }, { status: 404 });
+        return Response.json({ status: mode === "pending" ? "pending" : "approved",
+          requestId: mode === "wrong reference" ? ownerPlace : submissionId,
+          ...(mode === "unexpected fields" ? { name: privateMarker } : {}) },
+        { headers: mode === "cacheable" ? { "Cache-Control": "private" } : headers });
+      }
+      if (account !== ownerId) return Response.json({ error: "Session modifiée" }, { status: 409, headers });
+      if (path === "/me/places") return Response.json([{ id: ownerPlace }]);
+      if (path === claim) return Response.json({ status: "approved", managementAvailable: mode !== "former owner" });
+      const section = path.split("/").pop() as OwnerSection;
+      if (section === "attributes" && mode === "missing section") return Response.json({}, { status: 404 });
+      seen.push(section);
+      return Response.json({ id: ownerPlace, ...ownerEditorRows[section] });
+    });
+    let error: unknown;
+    try { await verifyAuthenticatedRouting(submissionFixture, request, report, "claim-receipt", { existingSessions: true }); }
+    catch (caught) { error = caught; }
+    if (failure) expect(String(error)).toMatch(failure);
+    else {
+      expect(error).toBeUndefined();
+      expect(seen).toEqual(domains.flatMap(() => Object.keys(ownerEditorRows)));
+    }
+    expect(report).toHaveBeenCalledTimes(failure ? 1 : 2);
+    const output = String(error) + report.mock.calls.flat().join(" ");
+    for (const value of [privateMarker, ownerId, ownerPlace, submissionId, ...Object.values(withdrawalCookies)])
+      expect(output).not.toContain(value);
+  });
+
   it("requires the exact listing, withdrawn claim and existing client sessions before any request", async () => {
     expect(readLiveQaScope(["--live-qa", "--claim-withdrawal-only", "--existing-sessions"])).toBe("claim-withdrawal");
     expect(() => readLiveQaScope(["--live-qa", "--claim-withdrawal-only"])).toThrow("sessions existantes");
@@ -409,7 +504,7 @@ describe("QMAPS authenticated release verification", () => {
       expect(clientOrigins.slice(0, 2)).toContain(target.origin);
       expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
       expect(options.body).toBeUndefined();
-      if (!cookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (!cookie) return anonymousRefusal();
       expect(cookie).toBe(withdrawalCookies[target.origin]);
       if (path === "/me") return Response.json({ id: scenario === "different session account" &&
         target.origin === clientOrigins[1] ? other : account, handle: "qa-client", roles: ["user"] });
@@ -460,7 +555,7 @@ describe("QMAPS authenticated release verification", () => {
       expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
       expect(options.body).toBeUndefined();
       expect(moderationOrigins).toContain(target.origin);
-      if (!cookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+      if (!cookie) return anonymousRefusal();
       expect(cookie).toBe(cookies[target.origin]);
       if (path === "/me") return Response.json({ id: ownerId, handle: "qa-admin", roles: ["admin"] });
       expect([listingReceiptRoute, photoPageRoute]).toContain(path);
@@ -771,7 +866,7 @@ describe("QMAPS authenticated release verification", () => {
       }
       expect(options.method).toBe("GET");
       if (path === "/me/places" && scope === "merchant") {
-        return currentCookie ? Response.json([{ id: placeId }]) : Response.json({ error: "Connexion requise" }, { status: 401 });
+        return currentCookie ? Response.json([{ id: placeId }]) : anonymousRefusal();
       }
       if (path === `/places/${placeId}/profile` && currentCookie === cookie && scope === "merchant") {
         const requested = target.searchParams.get("account");
@@ -810,7 +905,7 @@ describe("QMAPS authenticated release verification", () => {
         }, { status: 409 });
       }
       if (path === "/console") {
-        if (!currentCookie) return Response.json({ error: "Connexion requise" }, { status: 401 });
+        if (!currentCookie) return anonymousRefusal();
         if (scope === "merchant") return scenario === "empty denial" ? new Response(null, { status: 403 }) : consoleRefusal();
         expect([...target.searchParams]).toEqual([["account", id]]);
         if (scenario === "marker without counts") return Response.json({ api: "QMAPS" });
