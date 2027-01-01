@@ -480,6 +480,10 @@ describe("QMAPS authenticated release verification", () => {
           { existingSessions: true })).rejects.toThrow(key);
       }
     }
+    for (const value of ["", submissionId.replace("-4000-", "-1000-"), submissionId + "\n"]) {
+      await expect(verifyAuthenticatedRouting({ ...env, QMAPS_QA_WITHDRAWN_REQUEST_ID: value }, request, vi.fn(),
+        "claim-withdrawal", { existingSessions: true })).rejects.toThrow("QMAPS_QA_WITHDRAWN_REQUEST_ID");
+    }
     const incompleteCookies = JSON.stringify({ [clientOrigins[0]]: withdrawalCookies[clientOrigins[0]] });
     await expect(verifyAuthenticatedRouting({ ...env, QMAPS_QA_CLIENT_SESSIONS: incompleteCookies }, request, vi.fn(),
       "claim-withdrawal", { existingSessions: true })).rejects.toThrow("QMAPS_QA_CLIENT_SESSIONS");
@@ -492,6 +496,10 @@ describe("QMAPS authenticated release verification", () => {
     ["old API", "/places/{id}/claim/withdrawals/{id} — HTTP 404"], ["shared cache", "réponse privée"],
     ["missing private", "réponse privée"], ["public directive", "réponse privée"], ["context accepted", "attendu 409"],
     ["different session account", "comptes différents du domaine principal"],
+    ["anonymous unavailable", "HTTP 404"], ["anonymous not private", "absence de session"],
+    ["original withdrawn", ""], ["original missing", "HTTP 404"], ["original replaced", "reçu de dépôt"],
+    ["original approved", "reçu de dépôt"], ["original rejected", "reçu de dépôt"],
+    ["original cacheable", "cache"], ["original wrong context", "contexte"],
   ])("verifies the exact withdrawn receipt for the same applicant on both domains (%s)", async (scenario, failure) => {
     const account = clientRoles["qa-client"];
     const other = clientRoles["qa-observer"];
@@ -504,8 +512,27 @@ describe("QMAPS authenticated release verification", () => {
       expect(clientOrigins.slice(0, 2)).toContain(target.origin);
       expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
       expect(options.body).toBeUndefined();
-      if (!cookie) return anonymousRefusal();
+      const original = `/places/${ownerPlace}/claim/receipt`;
+      if (!cookie) {
+        if (path !== withdrawalRoute && path !== original) return anonymousRefusal();
+        expect(target.search).toBe("");
+        if (scenario === "anonymous unavailable") return Response.json({}, { status: 404 });
+        return scenario === "anonymous not private" ? anonymousRefusal() :
+          Response.json({ error: "Connexion requise" }, { status: 401, headers: privateHeaders });
+      }
       expect(cookie).toBe(withdrawalCookies[target.origin]);
+      if (path === original) {
+        expect(target.searchParams.get("requestId")).toBe(submissionId);
+        if (target.searchParams.get("account") !== account)
+          return Response.json({ error: scenario === "original wrong context" ? privateMarker : "Session modifiée" },
+            { status: 409, headers: privateHeaders });
+        if (scenario === "original missing") return Response.json({}, { status: 404 });
+        return Response.json({
+          requestId: scenario === "original replaced" ? withdrawnClaimId : submissionId,
+          status: scenario === "original approved" ? "approved" : "rejected",
+          ...(["original rejected", "original approved"].includes(scenario) ? {} : { reason: "withdrawn" }),
+        }, { headers: scenario === "original cacheable" ? {} : privateHeaders });
+      }
       if (path === "/me") return Response.json({ id: scenario === "different session account" &&
         target.origin === clientOrigins[1] ? other : account, handle: "qa-client", roles: ["user"] });
       expect(path).toBe(withdrawalRoute);
@@ -528,19 +555,22 @@ describe("QMAPS authenticated release verification", () => {
       } });
     });
     const report = vi.fn();
-    const run = verifyAuthenticatedRouting(withdrawalFixture(), request, report, "claim-withdrawal", { existingSessions: true });
+    const withSubmission = scenario.startsWith("original ");
+    const env = { ...withdrawalFixture(), ...(withSubmission ? { QMAPS_QA_WITHDRAWN_REQUEST_ID: submissionId.toUpperCase() } : {}) };
+    const run = verifyAuthenticatedRouting(env, request, report, "claim-withdrawal", { existingSessions: true });
     let outcome = "";
     if (failure) {
       await expect(run.catch((error: Error) => { outcome = error.message; throw error; })).rejects.toThrow(failure);
     } else {
       await run;
       expect(report).toHaveBeenCalledTimes(2);
-      expect(request.mock.calls.filter(([url]) => url.includes(withdrawalRoute))).toHaveLength(4);
+      expect(request.mock.calls.filter(([url]) => url.includes(withdrawalRoute))).toHaveLength(6);
+      expect(request.mock.calls.filter(([url]) => url.includes("/claim/receipt"))).toHaveLength(withSubmission ? 6 : 0);
     }
     if (scenario === "different session account")
-      expect(request.mock.calls.filter(([url]) => url.startsWith(clientOrigins[1]) && url.includes(withdrawalRoute))).toHaveLength(0);
+      expect(request.mock.calls.filter(([url]) => url.startsWith(clientOrigins[1]) && url.includes(withdrawalRoute + "?"))).toHaveLength(0);
     const diagnostics = report.mock.calls.flat().join(" ") + outcome;
-    for (const value of [privateMarker, account, ownerPlace, withdrawnClaimId, ...Object.values(withdrawalCookies)])
+    for (const value of [privateMarker, account, ownerPlace, withdrawnClaimId, submissionId, ...Object.values(withdrawalCookies)])
       expect(diagnostics).not.toContain(value);
   });
 
@@ -833,6 +863,7 @@ describe("QMAPS authenticated release verification", () => {
     ["admin", "exact approval receipt"], ["admin", "wrong receipt ID"], ["admin", "rejected receipt"],
     ["admin", "different reviewer"], ["admin", "ownership transferred"], ["admin", "extra private field"], ["admin", "missing receipt"],
     ["admin", "missing claim queue"], ["admin", "invalid claim queue"],
+    ["admin", "approved still pending"], ["admin", "invalid review version"],
     ["admin", "ignored console context"], ["admin", "ignored claim queue context"],
     ["admin", "ignored approval receipt context"], ["admin", "extra context refusal field"],
   ] as const)("verifies %s without data writes (%s)", async (scope, scenario) => {
@@ -840,7 +871,7 @@ describe("QMAPS authenticated release verification", () => {
     const placeId = fixture().QMAPS_QA_PLACE_ID;
     const claimId = "aaaf1000-0000-4000-8000-000000000001";
     const checkAdminReceipt = ["exact approval receipt", "wrong receipt ID", "rejected receipt", "different reviewer",
-      "ownership transferred", "extra private field", "missing receipt", "ignored approval receipt context"].includes(scenario);
+      "ownership transferred", "extra private field", "missing receipt", "ignored approval receipt context", "approved still pending"].includes(scenario);
     const handle = `qa-${scope}`;
     const env = { [`${key}_HANDLE`]: handle, [`${key}_PASSWORD`]: "un-mot-de-passe-fictif",
       ...(scope === "merchant" ? { QMAPS_QA_PLACE_ID: placeId } : {}),
@@ -926,6 +957,10 @@ describe("QMAPS authenticated release verification", () => {
         if (scenario === "missing claim queue") return Response.json({ error: "Introuvable" }, { status: 404 });
         if (scenario === "invalid claim queue") return Response.json([{ id, placeId, createdAt: "wrong",
           placeName: "fixture-private-row", approvalAvailable: "false" }]);
+        if (scenario === "approved still pending" || scenario === "invalid review version") {
+          return Response.json([{ id: claimId.toUpperCase(), placeId, placeName: "Fiche de recette", approvalAvailable: true,
+            createdAt: "2026-12-02T00:00:00.000Z", reviewVersion: scenario === "invalid review version" ? "bad" : "f".repeat(64) }]);
+        }
         return Response.json(target.origin === clientOrigins[0] ?
           [{ id, placeId, placeName: "Fiche de recette", createdAt: "2026-12-02T00:00:00.000Z", approvalAvailable: false }] : []);
       }
@@ -952,7 +987,8 @@ describe("QMAPS authenticated release verification", () => {
       if (claimCheck) expect(report.mock.calls.flat().join(" ")).toContain("revendication approuvée");
       if (scope === "admin") expect(report.mock.calls.flat().join(" ")).not.toContain("Fiche de recette");
     } else {
-      const failure = scenario.startsWith("ignored ") && scenario.endsWith(" context") ? /HTTP 200, attendu 409/ :
+      const failure = scenario === "approved still pending" ? /encore en attente/ :
+        scenario === "invalid review version" ? /liste inattendue/ : scenario.startsWith("ignored ") && scenario.endsWith(" context") ? /HTTP 200, attendu 409/ :
         (scenario === "extra context refusal field" || scenario === "extra claim refusal field") ? /contexte de compte différent/ : checkAdminReceipt ? (scenario === "missing receipt" ? /console\/claims\/\{id\} — HTTP 404/ : /reçu exact/) : claimCheck ? /revendication approuvée/ : scenario === "missing profile" ? /HTTP 404, attendu 200/ : scenario === "wrong profile ID"
         ? /profil exact/ : scenario === "ignored expected account" ? /HTTP 200, attendu 409/ :
           scenario === "empty denial" ? /Réponse JSON requise/ : scenario === "missing claim queue"

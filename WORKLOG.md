@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le reçu de revendication après retrait et nouveau dépôt | 13 échecs corrigés, 125 tests et trois parcours PostgreSQL réussis, contrôler la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier en lecture seule le reçu du dépôt approuvé, les neuf sections et le refus anonyme | trois refus mal validés corrigés, 114 tests et trois rôles sur deux domaines simulés réussis, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier la création de fiches et les reçus par colonne avant et après restauration | six archives incomplètes refusées, droits équivalents et base historique acceptés, deux routes de santé et 38 tests réussis, confirmer la CI sous gel VPS2

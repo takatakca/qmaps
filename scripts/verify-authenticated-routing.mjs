@@ -28,7 +28,8 @@ const isBookmark = row => isUuid(row?.id) && typeof row.name === "string" && isC
 const isClaimQueueRow = row => isUuid(row?.id) && isUuid(row.placeId) &&
   typeof row.placeName === "string" && row.placeName.trim().length > 0 &&
   typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt)) &&
-  typeof row.approvalAvailable === "boolean";
+  typeof row.approvalAvailable === "boolean" &&
+  (!Object.hasOwn(row, "reviewVersion") || (typeof row.reviewVersion === "string" && /^[0-9a-f]{64}$/.test(row.reviewVersion)));
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const exactFields = (row, fields) => isRecord(row) && Object.keys(row).length === fields.length &&
   fields.every(field => Object.hasOwn(row, field));
@@ -179,10 +180,11 @@ export function readQaFixture(env, scope = "full", { existingSessions = false } 
     withdrawnClaimId = env.QMAPS_QA_WITHDRAWN_CLAIM_ID.toLowerCase();
   }
   let claimRequestId;
-  if (scope === "claim-receipt") {
-    const value = env.QMAPS_QA_CLAIM_REQUEST_ID;
+  const requestKey = scope === "claim-withdrawal" ? "QMAPS_QA_WITHDRAWN_REQUEST_ID" : "QMAPS_QA_CLAIM_REQUEST_ID";
+  if (scope === "claim-receipt" || (scope === "claim-withdrawal" && env[requestKey] !== undefined)) {
+    const value = env[requestKey];
     must(isUuid(value) && value[14] === "4" && /[89ab]/i.test(value[19]),
-      "QMAPS_QA_CLAIM_REQUEST_ID doit désigner la référence UUID v4 du dépôt approuvé.");
+      `${requestKey} doit désigner la référence UUID v4 du dépôt à relire.`);
     claimRequestId = value.toLowerCase();
   }
   let approvedClaimId;
@@ -313,17 +315,20 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       return json(response);
     };
     const receipt = await read(session.id, 200);
-    must(exactFields(receipt, ["requestId", "status"]) && receipt.requestId === claimRequestId && receipt.status === "approved",
-      `${session.origin} — reçu de dépôt approuvé non confirmé pour cette référence.`);
+    const withdrawn = scope === "claim-withdrawal";
+    const expected = withdrawn ? ["requestId", "status", "reason"] : ["requestId", "status"];
+    must(exactFields(receipt, expected) && receipt.requestId === claimRequestId &&
+      (withdrawn ? receipt.status === "rejected" && receipt.reason === "withdrawn" : receipt.status === "approved"),
+      `${session.origin} — reçu de dépôt ${withdrawn ? "retiré" : "approuvé"} non confirmé pour cette référence.`);
     const refused = await read(unrelatedAccount(session.id), 409);
     must(exactFields(refused, ["error"]) && refused.error === "Session modifiée",
       `${session.origin} — le reçu de dépôt ne confirme pas le refus du contexte de compte différent.`);
   }
 
+  const withdrawalPath = `/places/${placeId}/claim/withdrawals/${withdrawnClaimId}`;
   async function verifyClaimWithdrawal(session) {
-    const path = `/places/${placeId}/claim/withdrawals/${withdrawnClaimId}`;
     const readPrivate = async (account, status) => {
-      const response = await call(session.origin, `${path}?${new URLSearchParams({ account })}`, status, { cookie: session.cookie });
+      const response = await call(session.origin, `${withdrawalPath}?${new URLSearchParams({ account })}`, status, { cookie: session.cookie });
       must(hasPrivateCache(response), `${session.origin} — réponse privée de retrait sans mise en cache requise.`);
       return json(response);
     };
@@ -342,14 +347,22 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
 
   let completed = false;
   try {
-    const anonymousPath = scope === "claim-receipt" ? submissionPath :
-      roles.length === 1 ? (roles[0] === "ADMIN" ? "/console" : "/me/places") : preferences;
+    const anonymousPaths = [];
+    if (withdrawnClaimId) anonymousPaths.push(withdrawalPath);
+    if (claimRequestId) anonymousPaths.push(submissionPath);
+    if (!anonymousPaths.length) {
+      const entry = roles[0] === "ADMIN" ? "/console" : "/me/places";
+      anonymousPaths.push(roles.length === 1 ? entry : preferences);
+    }
     const sessions = [];
     for (const origin of selectedOrigins) {
-      const response = await call(origin, anonymousPath, 401);
-      const anon = await json(response);
-      must(hasNoStore(response, scope === "claim-receipt") && exactFields(anon, ["error"]) && anon.error === "Connexion requise",
-        `${origin} — l’API anonyme ne confirme pas l’absence de session sans mise en cache.`);
+      for (const path of anonymousPaths) {
+        const response = await call(origin, path, 401);
+        const anon = await json(response);
+        const privateReceipt = path === submissionPath || path === withdrawalPath;
+        must(hasNoStore(response, privateReceipt) && exactFields(anon, ["error"]) && anon.error === "Connexion requise",
+          `${origin} — l’API anonyme ne confirme pas l’absence de session sans mise en cache.`);
+      }
       const current = {};
       for (const role of roles) {
         current[role] = existingSessions
@@ -407,13 +420,16 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
           [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
           `${origin} — console QMAPS inattendue.`);
-        await list(admin, `${queuePath}?${account}`, isClaimQueueRow);
         if (receiptPath) {
           const receipt = await get(admin, `${receiptPath}?${account}`);
           must(receipt?.id === approvedClaimId && receipt.status === "approved" &&
             receipt.decidedByViewer === true && receipt.attributionConfirmed === true && Object.keys(receipt).length === 4,
             `${origin} — reçu exact, décision de cet administrateur et attribution actuelle non confirmés.`);
         }
+        // Read the queue after the receipt. An approval may finish between two reads.
+        const queue = await list(admin, `${queuePath}?${account}`, isClaimQueueRow);
+        must(!approvedClaimId || !queue.some(row => row.id.toLowerCase() === approvedClaimId),
+          `${origin} — demande approuvée encore en attente dans la file.`);
         const protectedReads = receiptPath ? [consolePath, queuePath, receiptPath] : [consolePath, queuePath];
         for (const path of protectedReads) {
           const refusal = await get(admin, `${path}?${otherAccount}`, 409);
@@ -436,6 +452,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         }
       } else if (scope === "claim-withdrawal") {
         await verifyClaimWithdrawal(client);
+        if (claimRequestId) await verifyClaimReceipt(client);
       } else if (client) {
         must(!(await list(client, "/me/places")).some(item => item?.id === placeId),
           `${origin} — la fiche commerçant apparaît dans les fiches du client.`);
@@ -451,6 +468,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
+        scope === "claim-withdrawal" && claimRequestId ? "retrait et dépôt retiré relus pour les deux références fournies" :
         scope === "claim-withdrawal" ? "reçu exact de retrait relu par le demandeur, contexte de compte différent refusé" :
         scope === "client" ? "deux comptes clients, préférences et favoris lisibles, contexte de compte différent et console refusés" :
         "sessions, fiche du commerçant et accès console";
