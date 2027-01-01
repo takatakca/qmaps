@@ -35,6 +35,29 @@ export async function verifyOwnedWaitlistCapabilities({ localApi, place, owner, 
   await capabilities(true);
   await send(settings, { member: owner, method: "PUT", data: publicSettings, status: 204 });
   assert.deepEqual(await send(settings, { member: owner }), publicSettings);
+  const change = { member: owner, method: "PUT", data: { reservations: false, waitlist: false } };
+  for (const [role, permission] of [["anon", "SELECT"], ["authenticated", "UPDATE(waitlist)"],
+    ["authenticated", "INSERT(reservations)"]]) {
+    fixtureSql(`REVOKE ${permission} ON public.guest_services FROM ${role};`);
+    try {
+      if (role === "anon") {
+        assert.deepEqual(Object.keys(await send(settings, { status: 503 })), ["error"]);
+      } else {
+        assert.deepEqual(await send(settings), publicSettings);
+      }
+      const refusal = await send(settings, { ...change, status: 503 });
+      assert.equal(refusal.code, "guest_settings_update_not_attempted");
+      if (permission === "INSERT(reservations)") {
+        // Toggling just the waitlist must not require or overwrite reservations.
+        await send(settings, { ...change, data: { ...change.data, waitlist_only: true }, status: 204 });
+        assert.deepEqual(await send(settings), { reservations: true, waitlist: false });
+        await send(settings, { ...change, data: { ...publicSettings, waitlist_only: true }, status: 204 });
+      }
+    } finally {
+      fixtureSql(`GRANT ${permission} ON public.guest_services TO ${role};`);
+    }
+    assert.deepEqual(await send(settings), publicSettings);
+  }
   const pending = await send(listing + "/waitlist", { member: guest, method: "POST",
     data: { name: "Client de recette", party_size: 2 }, status: 201 });
   assert.equal(pending.status, "pending");

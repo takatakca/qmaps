@@ -121,7 +121,7 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
         ...(data && { "Content-Type": "application/json" }),
       }, body: data && JSON.stringify(data),
     });
-    const receipt = await response.json();
+    const receipt = response.status === 204 ? null : await response.json();
     assert.equal(response.status, status, `${method} ${path} returned ${JSON.stringify(receipt)}`);
     return receipt;
   }
@@ -133,10 +133,13 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
   const { catalogue: [category] } = await request(path(owner), owner);
   assert.deepEqual(await write(owner, [category.id], []), { id: place.id, category_ids: [category.id] });
 
-  // Exercise a second edit on the same transfer. Unlike categories, a
-  // waitlist decision can block on the request rather than on the listing.
-  fixtureSql({ place: place.id }, `INSERT INTO public.guest_services (business_id,waitlist)
-    VALUES (:'place',true) ON CONFLICT (business_id) DO UPDATE SET waitlist=true;`);
+  // A decision and a settings change can block on different rows while
+  // the ownership transfer holds the listing lock.
+  const settings = `places/${place.id}/guest-settings`;
+  const setServices = (member, waitlist, options = {}) => request(
+    settings + "?account=" + member.user_id, member, { method: "PUT", status: 204,
+      data: { waitlist, reservations: waitlist }, ...options });
+  await setServices(owner, true);
   const pending = await request(`places/${place.id}/waitlist`, guest, { method: "POST", status: 201,
     data: { name: "Client de recette", party_size: 2 } });
   const receipt = member => `places/${place.id}/waitlist/queue/${pending.id}?account=${member.user_id}`;
@@ -154,7 +157,7 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
   let inputError;
   stdin.on("error", error => { inputError = error; });
   const controller = new AbortController();
-  let oldOwner, queuedDecision;
+  let oldOwner, queuedDecision, queuedSettings;
   let commit = false;
   async function waitFor(check) {
     const deadline = performance.now() + 7_000;
@@ -169,6 +172,7 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
       SET LOCAL lock_timeout='7s';
       SET LOCAL idle_in_transaction_session_timeout='15s';
       SELECT id FROM public.guest_requests WHERE id=:'request' FOR UPDATE;
+      SELECT business_id FROM public.guest_services WHERE business_id=:'place' FOR UPDATE;
       SET LOCAL ROLE authenticated;
       SELECT set_config('qmaps.user_id',:'admin',true);
       SELECT status FROM public.qmaps_decide_standalone_owner_transfer(
@@ -191,20 +195,32 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
       WHERE wait_event_type='Lock' AND query LIKE 'UPDATE public.guest_requests %'
         AND :'pid'::int=ANY(pg_blocking_pids(pid)));`).trim() === "t"),
     "The old owner's decision must be waiting on the locked request before transfer commit");
+    queuedSettings = setServices(owner, false, { status: 403,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
+      .then(receipt => ({ receipt }), error => ({ error }));
+    assert.ok(await waitFor(() => fixtureSql({ pid }, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+      WHERE wait_event_type='Lock' AND query LIKE 'INSERT INTO public.guest_services%'
+        AND :'pid'::int=ANY(pg_blocking_pids(pid)));`).trim() === "t"),
+    "The settings change must wait on this transfer before completing");
     commit = true;
   } finally {
     if (!commit) controller.abort();
     stdin.end(commit ? "COMMIT;\n" : "ROLLBACK;\n");
-    const [decision, edit, queued] = await Promise.all([transfer, oldOwner, queuedDecision]);
+    const [decision, edit, queued, services] = await Promise.all([transfer, oldOwner, queuedDecision, queuedSettings]);
     if (commit) {
       assert.ifError(inputError);
       assert.ifError(decision.error);
       assert.match(decision.result.stdout, /^approved$/m);
       assert.ifError(edit.error);
       assert.ifError(queued.error);
+      assert.ifError(services.error);
       assert.deepEqual(edit.receipt, { error: "Fiche introuvable" });
     }
   }
+  assert.deepEqual(await request(settings, successor), { reservations: true, waitlist: true });
+  await setServices(successor, false);
+  assert.deepEqual(await request(settings, guest), { reservations: false, waitlist: false });
+  console.log("Guest settings: both values preserved on transfer, successor closes intake.");
   await request(receipt(owner), owner, { status: 404 });
   assert.deepEqual(await request(receipt(successor), successor), pending);
   assert.deepEqual(await accept(successor), { id: pending.id, status: "accepted" });

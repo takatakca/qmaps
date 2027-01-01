@@ -423,6 +423,33 @@ async function canReadOwnedFields(db, columns, related = {}, routine = null) {
   return reader.available;
 }
 
+function settingsNotAttempted(res) {
+  return reply(res, 503, {
+    code: "guest_settings_update_not_attempted", error: "Modification des réglages temporairement indisponible.",
+  });
+}
+
+// Both the public listing and the merchant confirm settings as anon.
+// A waitlist-only change never writes the independent reservation flag.
+async function guestSettingsAvailable(db, changed = []) {
+  const { rows: [access] } = await db.query(`
+    SELECT NOT EXISTS (
+      SELECT 1 FROM (VALUES
+        ('anon','businesses','SELECT',ARRAY['id','is_active']),
+        ('anon','guest_services','SELECT',ARRAY['business_id','reservations','waitlist']),
+        ('authenticated','guest_services','SELECT',array_prepend('business_id',$1::text[])),
+        ('authenticated','guest_services','INSERT',array_prepend('business_id',$1::text[])),
+        ('authenticated','guest_services','UPDATE',$1::text[])
+      ) AS required(role_name,relation_name,privilege_name,fields)
+      CROSS JOIN LATERAL unnest(required.fields) AS needed(field)
+      LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=to_regclass('public.' || required.relation_name)
+        AND a.attname=needed.field AND a.attnum>0 AND NOT a.attisdropped
+      WHERE (required.role_name='anon' OR cardinality($1::text[])>0)
+        AND has_column_privilege(required.role_name,a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
+    ) AS available`, [changed]);
+  return access.available;
+}
+
 function postNotAttempted(res) {
   return reply(res, 503, {
     code: "post_publication_not_attempted", error: "Publication temporairement indisponible.",
@@ -2519,9 +2546,10 @@ async function route(req, res) {
   }
   if (id && action) {
     const publishingPost = action === "posts" && method === "POST";
-    if (publishingPost) checkExpectedAccount(url.searchParams, id);
+    const savingSettings = action === "guest-settings" && method === "PUT";
+    if (publishingPost || savingSettings) checkExpectedAccount(url.searchParams, id);
     const visible = await scoped(id, async db => {
-      if (action === "posts" && !await canReadOwnedFields(db, ["is_active"], {}, "public.qmaps_can_see_publisher(uuid)"))
+      if ((action === "posts" || action === "guest-settings") && !await canReadOwnedFields(db, ["is_active"], {}, "public.qmaps_can_see_publisher(uuid)"))
         return null;
       return db.query(
         "SELECT id FROM public.businesses WHERE id=$1 AND is_active AND public.qmaps_can_see_publisher(owner_user_id)",
@@ -2530,6 +2558,8 @@ async function route(req, res) {
     });
     if (visible === null) {
       if (publishingPost) return postNotAttempted(res);
+      if (savingSettings) return settingsNotAttempted(res);
+      if (action === "guest-settings") throw new ApiError(503, "Lecture des réglages temporairement indisponible.");
       throw new ApiError(503, "Lecture des actualités temporairement indisponible.");
     }
     first(visible);
@@ -2633,19 +2663,16 @@ async function route(req, res) {
     }, { readOnly: true });
     return reply(res, 200, posts.rows);
   }
-  if (action === "guest-settings" && method === "GET")
-    return reply(
-      res,
-      200,
-      (
-        await scoped(null, (db) =>
-          db.query(
-            "SELECT reservations,waitlist FROM public.guest_services WHERE business_id=$1",
-            [business],
-          ),
-        )
-      ).rows[0] || { reservations: false, waitlist: false },
-    );
+  if (action === "guest-settings" && method === "GET") {
+    const settings = await scoped(null, async db => {
+      if (!await guestSettingsAvailable(db)) throw new ApiError(503, "Lecture des réglages temporairement indisponible.");
+      const { rows } = await db.query(
+        "SELECT reservations,waitlist FROM public.guest_services WHERE business_id=$1", [business],
+      );
+      return rows[0] ?? { reservations: false, waitlist: false };
+    }, { readOnly: true });
+    return reply(res, 200, settings);
+  }
   requireUser(id);
   if (action === "bookmark" && ["PUT", "DELETE"].includes(method)) {
     checkExpectedAccount(url.searchParams, id);
@@ -2718,7 +2745,6 @@ async function route(req, res) {
     return reply(res, 201, post);
   }
   if (action === "guest-settings" && method === "PUT") {
-    checkExpectedAccount(url.searchParams, id);
     const obj = await body(req);
     if (
       typeof obj.waitlist !== "boolean" ||
@@ -2727,20 +2753,33 @@ async function route(req, res) {
       throw new ApiError(400, "Choix des services requis");
     if (obj.waitlist_only !== undefined && typeof obj.waitlist_only !== "boolean")
       throw new ApiError(400, "Choix des services requis");
-    if (obj.waitlist_only === true) {
-      await scoped(id, (db) => db.query(
-        "INSERT INTO public.guest_services(business_id,waitlist) VALUES($1,$2) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist",
-        [business, obj.waitlist],
-      ));
-      return reply(res, 204);
-    }
-    await scoped(id, (db) =>
-      db.query(
-        "INSERT INTO public.guest_services(business_id,waitlist,reservations) VALUES($1,$2,$3) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist,reservations=excluded.reservations",
-        [business, obj.waitlist, obj.reservations],
-      ),
-    );
-    return reply(res, 204);
+    const saved = await scoped(id, async db => {
+      const requireOwner = async () => {
+        const owner = await db.query(
+          "SELECT id FROM public.businesses WHERE id=$1 AND owner_user_id=$2 AND is_active", [business, id],
+        );
+        if (!owner.rowCount) throw new ApiError(403, "Accès refusé");
+      };
+      await requireOwner();
+      const only = obj.waitlist_only === true;
+      if (!await guestSettingsAvailable(db, only ? ["waitlist"] : ["waitlist", "reservations"])) return false;
+      if (only) {
+        await db.query(
+          "INSERT INTO public.guest_services(business_id,waitlist) VALUES($1,$2) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist",
+          [business, obj.waitlist],
+        );
+      } else {
+        await db.query(
+          "INSERT INTO public.guest_services(business_id,waitlist,reservations) VALUES($1,$2,$3) ON CONFLICT(business_id) DO UPDATE SET waitlist=excluded.waitlist,reservations=excluded.reservations",
+          [business, obj.waitlist, obj.reservations],
+        );
+      }
+      // The upsert may have waited on guest_services during a transfer.
+      // A fresh snapshot here rolls back either form of the stale edit.
+      await requireOwner();
+      return true;
+    });
+    return saved ? reply(res, 204) : settingsNotAttempted(res);
   }
   if (action === "waitlist" && method === "POST") {
     checkExpectedAccount(url.searchParams, id);
