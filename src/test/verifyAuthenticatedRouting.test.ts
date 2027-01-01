@@ -19,7 +19,13 @@ const clientRoles = {
   "qa-observer": "451b0001-0000-4000-8000-000000000002",
 } as const;
 
-const consoleStats = { api: "QMAPS", database: "PostgreSQL / PostGIS", places: 1, accounts: 2, media: 0 };
+const consoleStats = { api: "QMAPS", database: "PostgreSQL / PostGIS", places: 1, accounts: 2, media: 0,
+  claim_decision_history_available: true };
+const historyRoute = "/console/claim-decisions";
+const historyReply = (data: unknown, status = 200, cache = "private, no-store") =>
+  Response.json(data, { status, headers: { "Cache-Control": cache } });
+const historyAnonymous = () => historyReply({ error: "Connexion requise" }, 401);
+const historyContext = () => historyReply({ error: "Session modifiée" }, 409);
 const consoleRefusal = () => Response.json({ error: "Accès propriétaire requis" }, { status: 403 });
 const anonymousRefusal = () => Response.json({ error: "Connexion requise" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 const sessionRefusal = () => Response.json({ error: "Session expirée" }, { status: 401, headers: { "Cache-Control": "no-store" } });
@@ -294,12 +300,14 @@ describe("QMAPS authenticated release verification", () => {
       expect(options.method).toBe("GET");
       expect(options.body).toBeUndefined();
       const cookie = new Headers(options.headers).get("cookie");
-      if (!cookie) return anonymousRefusal();
+      if (!cookie) return path === historyRoute ? historyAnonymous() : anonymousRefusal();
       const session = sessions.get(cookie);
       expect(session?.origin).toBe(target.origin);
       if (!session) throw new Error("Session de recette inconnue");
       const { role, account } = session;
       if (path === "/me") return Response.json({ id: account, handle: `qa-${role}`, roles: [role === "admin" ? "admin" : "user"] });
+      if (path === historyRoute)
+        return target.searchParams.get("account") === account ? historyReply({ account, items: [] }) : historyContext();
       if (target.searchParams.has("account") && target.searchParams.get("account") !== account)
         return Response.json({ error: "Session modifiée" }, { status: 409 });
       if (path === "/console") return role === "admin" ? Response.json(consoleStats) : consoleRefusal();
@@ -312,7 +320,8 @@ describe("QMAPS authenticated release verification", () => {
       .rejects.toThrow("https://www.qmaps.ca — comptes différents du domaine principal.");
     const secondDomainPaths = request.mock.calls.map(([url]) => new URL(url))
       .filter(target => target.origin === origins[1]).map(target => target.pathname);
-    expect(secondDomainPaths).toEqual([anonymousPath, ...roles.map(() => "/me")].map(path => "/api/v1/browser" + path));
+    const anonymous = scope === "admin" ? [anonymousPath, historyRoute] : [anonymousPath];
+    expect(secondDomainPaths).toEqual([...anonymous, ...roles.map(() => "/me")].map(path => "/api/v1/browser" + path));
     expect(report).toHaveBeenCalledTimes(1);
     expect(report.mock.calls[0][0]).toContain(origins[0]);
     expect(JSON.stringify(report.mock.calls)).not.toContain(otherId);
@@ -341,14 +350,91 @@ describe("QMAPS authenticated release verification", () => {
   });
 
   const listingReportId = "d13e0001-0000-4000-8000-000000000023";
-  const moderationOrigins = clientOrigins.slice(0, 2);
+  const adminOrigins = clientOrigins.slice(0, 2);
   const listingReceiptRoute = `/console/listing-reports/${listingReportId}/receipt`;
   const photoPageRoute = "/console/photo-reports/page";
-  const adminModerationFixture = () => ({
+  const adminSessions = () => ({
     QMAPS_QA_ADMIN_HANDLE: "qa-admin",
-    QMAPS_QA_ADMIN_SESSIONS: JSON.stringify(Object.fromEntries(moderationOrigins.map((origin, index) =>
+    QMAPS_QA_ADMIN_SESSIONS: JSON.stringify(Object.fromEntries(adminOrigins.map((origin, index) =>
       [origin, "__Host-qmaps_session=" + String(index + 1).padStart(43, "x")]))),
-    QMAPS_QA_LISTING_REPORT_ID: listingReportId,
+  });
+  const adminModerationFixture = () => ({ ...adminSessions(), QMAPS_QA_LISTING_REPORT_ID: listingReportId });
+
+  it.each([
+    "ready", "older approval", "not available", "missing route", "other account", "extra field",
+    "duplicate", "too many", "half hidden", "pending", "invalid date", "wrong order", "contact",
+    "missing approval", "contradictory approval", "still queued", "public list", "public refusal",
+    "anonymous cache", "context accepted", "unexpected refusal",
+  ])("checks the reviewer's private history before confirming attribution (%s)", async scenario => {
+    const account = "abef0001-0000-4000-8000-000000000001";
+    const approval = { id: "ca110001-0000-4000-8000-000000000001", placeId: ownerPlace,
+      placeName: privateMarker, status: "approved", reviewedAt: "2026-12-03T11:30:00.123Z" };
+    const hidden = { id: "ca110002-0000-4000-8000-000000000002", placeId: null, placeName: null,
+      status: "rejected", reviewedAt: "2026-12-03T11:30:00Z" };
+    const env = { ...adminSessions(), QMAPS_QA_APPROVED_CLAIM_ID: approval.id };
+    const sessions = JSON.parse(env.QMAPS_QA_ADMIN_SESSIONS);
+    const page = Array.from({ length: 25 }, (_, i) => ({
+      ...hidden, id: hidden.id.slice(0, -2) + String(i).padStart(2, "0"),
+    }));
+    const items: Record<string, unknown[]> = {
+      "older approval": page, "too many": [approval, ...page], duplicate: [approval, approval],
+      "half hidden": [approval, { ...hidden, placeName: privateMarker }],
+      pending: [approval, { ...hidden, status: "pending" }], "invalid date": [{ ...approval, reviewedAt: "yesterday" }],
+      "wrong order": [hidden, approval], contact: [{ ...approval, email: privateMarker }],
+      "missing approval": [hidden], "contradictory approval": [{ ...approval, status: "rejected" }],
+    };
+    const calls: string[] = [];
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const target = new URL(url);
+      const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
+      const cookie = new Headers(options.headers).get("cookie");
+      expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
+      expect(options.body).toBeUndefined();
+      if (!cookie) {
+        if (path !== historyRoute) return anonymousRefusal();
+        expect(target.search).toBe("");
+        calls.push(target.origin + " anonymous");
+        return scenario === "anonymous cache" ? anonymousRefusal() : historyAnonymous();
+      }
+      expect(cookie).toBe(sessions[target.origin]);
+      if (path === "/me") return Response.json({ id: account, handle: "qa-admin", roles: ["admin"] });
+      const other = target.searchParams.get("account") !== account;
+      if (path === historyRoute) {
+        expect([...target.searchParams]).toEqual([["account", other ? "00000000-0000-4000-8000-000000000001" : account]]);
+        calls.push(target.origin + (other ? " refusal" : " history"));
+        if (other) {
+          if (scenario === "context accepted") return historyReply({ account, items: [] });
+          if (scenario === "public refusal") return historyReply({ error: "Session modifiée" }, 409, "no-store");
+          if (scenario === "unexpected refusal") return historyReply({ error: "Autre erreur" }, 409);
+          return historyContext();
+        }
+        if (scenario === "missing route") return historyReply({ error: privateMarker }, 404);
+        return historyReply({ account: scenario === "other account" ? ownerPlace : account,
+          items: items[scenario] ?? [approval, hidden], ...(scenario === "extra field" ? { notes: privateMarker } : {}) },
+        200, scenario === "public list" ? "private, public, no-store" : "private, no-store");
+      }
+      if (other) return historyContext();
+      if (path === "/console") return Response.json({ ...consoleStats, claim_decision_history_available: scenario !== "not available" });
+      if (path === "/console/claims") return Response.json(scenario === "still queued" ? [{ id: hidden.id.toUpperCase(),
+        placeId: ownerPlace, placeName: privateMarker, createdAt: hidden.reviewedAt, approvalAvailable: true }] : []);
+      expect(path).toBe("/console/claims/" + approval.id);
+      return Response.json({ id: approval.id, status: "approved", decidedByViewer: true, attributionConfirmed: true });
+    });
+    const report = vi.fn();
+    const run = verifyAuthenticatedRouting(env, request, report, "admin-approval", { existingSessions: true });
+    if (scenario === "ready" || scenario === "older approval") {
+      await run;
+      expect(calls).toEqual(adminOrigins.flatMap(origin =>
+        [" anonymous", " history", " refusal"].map(step => origin + step)));
+      expect(report).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(report.mock.calls)).not.toMatch(/fixture-private|ca110001|abef0001/);
+    } else {
+      const failure = scenario === "context accepted" ? /HTTP 200, attendu 409/ :
+        scenario === "missing route" ? /claim-decisions — HTTP 404/ :
+          scenario === "unexpected refusal" ? /contexte de compte différent/ : /historique/i;
+      await expect(run).rejects.toThrow(failure);
+      expect(report).not.toHaveBeenCalled();
+    }
   });
 
   it("requires an existing admin session and exact moderation receipt ID before any request", async () => {
@@ -592,7 +678,7 @@ describe("QMAPS authenticated release verification", () => {
       const path = target.pathname.replace(/^\/api\/v1\/browser/, "");
       expect(options).toMatchObject({ method: "GET", redirect: "error", cache: "no-store" });
       expect(options.body).toBeUndefined();
-      expect(moderationOrigins).toContain(target.origin);
+      expect(adminOrigins).toContain(target.origin);
       if (!cookie) return anonymousRefusal();
       expect(cookie).toBe(cookies[target.origin]);
       if (path === "/me") return Response.json({ id: ownerId, handle: "qa-admin", roles: ["admin"] });
@@ -615,7 +701,7 @@ describe("QMAPS authenticated release verification", () => {
     const run = verifyAuthenticatedRouting(env, request, report, "admin-moderation", { existingSessions: true });
     if (scenario === "ready") {
       await run;
-      expect(report).toHaveBeenCalledTimes(moderationOrigins.length);
+      expect(report).toHaveBeenCalledTimes(adminOrigins.length);
       expect(request.mock.calls.filter(([url]) => url.includes(listingReceiptRoute))).toHaveLength(4);
       expect(request.mock.calls.filter(([url]) => url.includes(photoPageRoute) && url.includes("?account="))).toHaveLength(4);
     } else {
@@ -963,6 +1049,13 @@ describe("QMAPS authenticated release verification", () => {
         return Response.json(receipt);
       }
       const adminAccount = target.searchParams.get("account");
+      if (path === historyRoute && scope === "admin") {
+        if (!currentCookie) return historyAnonymous();
+        if (adminAccount !== id) return historyContext();
+        return historyReply({ account: id, items: checkAdminReceipt ? [{
+          id: claimId, placeId, placeName: "Fiche de recette", status: "approved", reviewedAt: "2026-12-03T00:00:00Z",
+        }] : [] });
+      }
       if (currentCookie === cookie && scope === "admin" && adminAccount && adminAccount !== id &&
           (path === "/console" || path === "/console/claims" || path === `/console/claims/${claimId}`)) {
         expect([...target.searchParams]).toEqual([["account", "00000000-0000-4000-8000-000000000001"]]);
@@ -1021,6 +1114,7 @@ describe("QMAPS authenticated release verification", () => {
       expect(report).toHaveBeenCalledTimes(3);
       expect(request.mock.calls.filter(([url]) => url.includes("/profile?")).length).toBe(scope === "merchant" ? 6 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes("/console?")).length).toBe(scope === "admin" ? 6 : 0);
+      expect(request.mock.calls.filter(([url]) => url.includes(historyRoute))).toHaveLength(scope === "admin" ? 9 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes("/console/claims?")).length).toBe(scope === "admin" ? 6 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes("/claim?"))).toHaveLength(claimCheck ? 6 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes(`/console/claims/${claimId}?`))).toHaveLength(checkAdminReceipt ? 9 : 0);

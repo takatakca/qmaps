@@ -16,6 +16,7 @@ const scopes = {
   "admin-moderation": ["ADMIN"],
 };
 const preferences = "/me/directory-preferences";
+const decisionHistoryPath = "/console/claim-decisions";
 const existingSessionsFlag = "--existing-sessions";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -38,6 +39,28 @@ const hasNoStore = (response, requirePrivate = false) => {
   return (!requirePrivate || cache.includes("private")) && cache.includes("no-store") && !cache.includes("public");
 };
 const hasPrivateCache = response => hasNoStore(response, true);
+const isHistoryId = value => isUuid(value) && value === value.toLowerCase();
+function isDecisionHistory(page, account, approvedClaimId) {
+  if (!exactFields(page, ["account", "items"]) || page.account !== account ||
+      !Array.isArray(page.items) || page.items.length > 25) return false;
+  const seen = new Set();
+  let previous = Infinity;
+  for (const row of page.items) {
+    if (!exactFields(row, ["id", "placeId", "placeName", "status", "reviewedAt"]) ||
+        !isHistoryId(row.id) || seen.has(row.id) || !["approved", "rejected"].includes(row.status) ||
+        (row.id === approvedClaimId && row.status !== "approved")) return false;
+    const named = isHistoryId(row.placeId) && typeof row.placeName === "string" && row.placeName.trim().length > 0;
+    if (!named && (row.placeId !== null || row.placeName !== null)) return false;
+    if (typeof row.reviewedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(row.reviewedAt))
+      return false;
+    const time = Date.parse(row.reviewedAt);
+    if (!Number.isFinite(time) || time > previous) return false;
+    previous = time;
+    seen.add(row.id);
+  }
+  // A full page may omit an older approval. Its exact receipt is checked separately.
+  return !approvedClaimId || seen.has(approvedClaimId) || page.items.length === 25;
+}
 const isPhotoReportPage = page => exactFields(page, ["items", "nextCursor"]) &&
   Array.isArray(page.items) && page.items.length <= 50 &&
   page.items.every(row => exactFields(row, ["id", "name", "reports"]) && isUuid(row.id) &&
@@ -211,7 +234,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     must(method === "GET" || (!existingSessions && (scope === "full" ||
       (method === "POST" && ["/accounts/login", "/accounts/logout"].includes(path)))),
       "Une vérification en ligne ne peut pas modifier les données de recette.");
-    const safePath = path.split("?", 1)[0]
+    const route = path.split("?", 1)[0];
+    const safePath = route
       .replace(/^\/console\/claims\/[^/]+$/, "/console/claims/{id}")
       .replace(/^\/console\/listing-reports\/[^/]+\/receipt$/, "/console/listing-reports/{id}/receipt")
       .replace(/^(\/places\/[^/]+\/claim\/withdrawals\/)[^/]+$/, "$1{id}")
@@ -231,6 +255,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       throw new Error(`${label} — requête échouée ou redirigée.`);
     }
     must(response.status === status, `${label} — HTTP ${response.status}, attendu ${status}.`);
+    if (route === decisionHistoryPath)
+      must(hasPrivateCache(response), `${origin} — historique des décisions requis en réponse privée sans mise en cache.`);
     return response;
   }
 
@@ -375,6 +401,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       const entry = roles[0] === "ADMIN" ? "/console" : "/me/places";
       anonymousPaths.push(roles.length === 1 ? entry : preferences);
     }
+    if (roles.includes("ADMIN") && scope !== "admin-moderation") anonymousPaths.push(decisionHistoryPath);
     const sessions = [];
     for (const origin of selectedOrigins) {
       for (const path of anonymousPaths) {
@@ -443,6 +470,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
           [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
           `${origin} — console QMAPS inattendue.`);
+        must(adminConsole.claim_decision_history_available === true,
+          `${origin} — historique des décisions indisponible dans la console.`);
         async function verifyApproval() {
           const receipt = await get(admin, `${receiptPath}?${account}`);
           must(receipt?.id === approvedClaimId && receipt.status === "approved" &&
@@ -450,11 +479,17 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
             `${origin} — reçu exact, décision de cet administrateur et attribution actuelle non confirmés.`);
         }
         if (receiptPath) await verifyApproval();
-        // Read the queue after the receipt. An approval may finish between two reads.
+        const history = await get(admin, `${decisionHistoryPath}?${account}`);
+        must(isDecisionHistory(history, admin.id, approvedClaimId),
+          `${origin} — historique des décisions incohérent pour cet administrateur.`);
+        // Read the queue after the history. A pending claim may be resolved between two reads.
         const queue = await list(admin, `${queuePath}?${account}`, isClaimQueueRow);
         must(!approvedClaimId || !queue.some(row => row.id.toLowerCase() === approvedClaimId),
           `${origin} — demande approuvée encore en attente dans la file.`);
-        const protectedReads = receiptPath ? [consolePath, queuePath, receiptPath] : [consolePath, queuePath];
+        must(!queue.some(row => history.items.some(item => item.id === row.id.toLowerCase())),
+          `${origin} — une décision de l’historique figure encore dans la file.`);
+        const protectedReads = [consolePath, queuePath, decisionHistoryPath];
+        if (receiptPath) protectedReads.push(receiptPath);
         for (const path of protectedReads) {
           const refusal = await get(admin, `${path}?${otherAccount}`, 409);
           must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
@@ -489,9 +524,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           `${origin} — la fiche de recette n’est pas accessible au client.`);
       }
       sessions.push(current);
-      const result = scope === "admin-approval" ? "reçu exact relu, approbation de cet administrateur et attribution actuelle confirmées" :
+      const result = scope === "admin-approval" ? "historique et reçu exact relus, approbation de cet administrateur et attribution actuelle confirmées" :
         scope === "admin-moderation" ? "page photo et reçu exact de modération relus, contexte de compte différent refusé" :
-        scope === "admin" ? "console et file de revendications lisibles, aucune décision envoyée" :
+        scope === "admin" ? "console, historique des décisions et file de revendications lisibles, aucune décision envoyée" :
         scope === "claim-receipt" ? "reçu de dépôt approuvé, gestion actuelle et neuf sections confirmés" :
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :
