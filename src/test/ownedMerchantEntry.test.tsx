@@ -401,7 +401,11 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     it("masque la gestion si la session change pendant le contrôle de la section", async () => {
       const { requests } = await editBeforeTransfer(false, false,
         () => Response.json({ error: "Session modifiée" }, { status: 409 }), section);
-      await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
+      // The special-hours panel also offers this button while the catalogue
+      // check is pending. Wait for the account refusal from the workspace.
+      await vi.waitFor(() => expect(host).toHaveTextContent("Session modifiée"));
+      expect(host).toHaveTextContent("Vérifier ma connexion");
+      expect(host.querySelector(selector)).toBeNull();
       expect(host.querySelector("#h-monday-0-o, #owned-address-line1, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
       expect(requests).toEqual([`PUT ${section}`, "GET catalogue"]);
     });

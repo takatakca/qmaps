@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier le refus du catalogue après un changement de session pendant la modification des heures spéciales | course reproduite avec notification retardée puis 3 cas et 108 tests réussis, confirmer la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | fermer les éditeurs après transfert pendant une réponse et préserver le brouillon en cas de modification de la seule fiche | 13 échecs reproduits et corrigés, 46 tests et trois scénarios Chromium réussis, vérifier la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | lier le brouillon du gestionnaire à la version consultée et relire le conflit sans réémission | 14 régressions reproduites et corrigées, vérifier les deux fenêtres en recette et la CI sous gel VPS2
