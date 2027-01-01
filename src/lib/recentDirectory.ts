@@ -5,7 +5,7 @@ import { ownedApi, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
 
 type HistoryPlace = Pick<QmapsPlace, "id" | "name" | "city" | "address">;
 export type HistoryTarget = { account: string; id: string };
-type History = { account: string; places: HistoryPlace[]; confirmedDismissal?: string } | null;
+type History = { account: string; places: HistoryPlace[]; confirmedDismissal?: string; detailsUnavailable?: boolean } | null;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const recentPlaceLimit = 10;
 
@@ -71,9 +71,21 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   if (!account) return null;
   const initial = await readPreferences(account, signal);
   if (!initial) return null;
+  // A failed public detail cannot decide the outcome of a private withdrawal.
+  // Keep the final preference and account checks even when another card fails.
+  const unavailable = new Set<string>();
+  const readDetail = async (id: string) => {
+    try {
+      return await readPublicDetail(id, signal);
+    } catch (error) {
+      if (signal.aborted || target?.account !== account) throw error;
+      unavailable.add(id);
+      return null;
+    }
+  };
   // Keep null results so missing and demo listings are never requested twice.
   const loaded = new Map(await Promise.all(recentVisits(initial).map(async ([id]) =>
-    [id, await readPublicDetail(id, signal)] as const)));
+    [id, await readDetail(id)] as const)));
   if (signal.aborted) throw signal.reason;
 
   // Anonymous details cannot reflect a dismissal in another window or transfer
@@ -90,7 +102,7 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   const refresh = visits.filter(needsRefresh);
   if (refresh.length) {
     await Promise.all(refresh.map(async ([id]) => {
-      loaded.set(id, await readPublicDetail(id, signal));
+      loaded.set(id, await readDetail(id));
     }));
     if (signal.aborted) throw signal.reason;
     preferences = await readPreferences(account, signal);
@@ -104,13 +116,12 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   // An empty history belongs to the original account too.
   if (!await historySessionStillActive(account, signal)) return null;
 
-  // A new visit or another move can leave us with no current details. Offer a retry.
-  if (!places.length && visits.some(needsRefresh)) throw new Error("Historique modifié pendant la lecture.");
-
   // Absence from the limited history is not a receipt. Only a unique, redacted
   // preference can confirm a dismissal, even after a lost write response.
-  if (target?.account === account && hasConfirmedDismissal(preferences, target.id)) {
-    return { account, places, confirmedDismissal: target.id };
+  const confirmed = target?.account === account && hasConfirmedDismissal(preferences, target.id);
+  if (visits.some(([id]) => unavailable.has(id)) || (!places.length && visits.some(needsRefresh))) {
+    if (!confirmed) throw new Error("Historique indisponible ou modifié pendant la lecture.");
+    return { account, places: [], confirmedDismissal: target.id, detailsUnavailable: true };
   }
-  return { account, places };
+  return confirmed ? { account, places, confirmedDismissal: target.id } : { account, places };
 }

@@ -694,6 +694,80 @@ describe("retrait depuis l’historique autonome", () => {
     await click("Masquer");
   }
 
+  it.each(["503", "503 après déménagement", "deux déménagements", "réponse du PUT perdue"] as const)(
+    "confirme le retrait malgré une autre fiche indisponible et relit la liste sans réécrire (%s)", async scenario => {
+      let sent = false;
+      let reads = 0;
+      let recovered = false;
+      const request = mockFetch((path, options) => {
+        if (path === prefix + "me") return userResponse(accountA);
+        if (path === preferencePath + "?account=" + accountA) {
+          if (!sent) return Response.json([row(1), row(2)]);
+          reads++;
+          const city = recovered ? "Québec" : ["Montréal", "Longueuil", "Québec"][reads - 1];
+          return Response.json([{ ...row(2), city }, dismissed]);
+        }
+        if (path === write && options?.method === "PUT") {
+          sent = true;
+          if (scenario === "réponse du PUT perdue") throw new TypeError("Réponse perdue");
+          return new Response(null, { status: 204 });
+        }
+        if (path === placePath + place(1)) return detail(place(1), "Café du parc");
+        if (path === placePath + place(2)) {
+          if (sent && !recovered && scenario !== "deux déménagements" &&
+              (scenario !== "503 après déménagement" || reads === 2)) return Response.json({}, { status: 503 });
+          const city = recovered ? "Québec" : reads === 2 ? "Longueuil" : "Montréal";
+          return Response.json({ id: place(2), name: "Librairie", city });
+        }
+        throw new Error("Requête inattendue");
+      });
+      await show();
+      await click("Confirmer le retrait");
+      await waitForText(success);
+      expect(host).toHaveTextContent("Impossible de charger vos consultations");
+      expect(host).not.toHaveTextContent("Retrait non confirmé");
+      expect(host).not.toHaveTextContent("Aucune consultation");
+      expect(host.querySelector("li")).toBeNull();
+      expect(reads).toBe(scenario === "deux déménagements" || scenario === "503 après déménagement" ? 3 : 2);
+      recovered = true;
+      await click("Réessayer");
+      await waitForText("LibrairieQuébec");
+      expect(host).not.toHaveTextContent("Café du parc");
+      expect(host).not.toHaveTextContent("Impossible de charger vos consultations");
+      expect(request.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(1);
+    },
+  );
+
+  it.each(["reçu absent", "reçu contradictoire", "préférences indisponibles", "compte changé"] as const)(
+    "ne confirme jamais le retrait sur le seul reçu initial après un détail à 503 (%s)", async scenario => {
+      let sent = false;
+      let reads = 0;
+      const request = mockFetch((path, options) => {
+        if (path === prefix + "me") return userResponse(reads === 2 && scenario === "compte changé" ? accountB : accountA);
+        if (path === preferencePath + "?account=" + accountA) {
+          if (!sent) return Response.json([row(1), row(2)]);
+          if (++reads === 1 || scenario === "compte changé") return Response.json([row(2), dismissed]);
+          if (scenario === "préférences indisponibles") return Response.json({}, { status: 503 });
+          return Response.json(scenario === "reçu absent" ? [row(2)] : [row(2), dismissed, row(1)]);
+        }
+        if (path === write && options?.method === "PUT") {
+          sent = true;
+          return new Response(null, { status: 204 });
+        }
+        if (path === placePath + place(1)) return detail(place(1), "Café du parc");
+        if (path === placePath + place(2)) return sent ? Response.json({}, { status: 503 }) : detail(place(2), "Librairie");
+        throw new Error("Requête inattendue");
+      });
+      await show();
+      await click("Confirmer le retrait");
+      await waitForText(scenario === "compte changé" ? "Impossible de charger vos consultations" : "Retrait non confirmé");
+      expect(reads).toBe(2);
+      expect(host).not.toHaveTextContent(success);
+      expect(host.querySelector("li")).toBeNull();
+      expect(request.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(1);
+    },
+  );
+
   it("demande confirmation, puis vérifie le reçu exact après une réponse perdue sans rejouer le PUT", async () => {
     let sent = false;
     const request = mockFetch((path, options) => {

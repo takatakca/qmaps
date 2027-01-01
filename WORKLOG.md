@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer le reçu du retrait nº 35 de la disponibilité des autres consultations | huit échecs corrigés, 139 tests et deux comptes Chromium par interface réussis sans nouvel envoi, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | éviter un historique vide après deux changements de ville pendant la lecture nº 35 | deux échecs corrigés, 124 tests et deux comptes Chromium vérifiés, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire le compte au retour du réseau et les consultations nº 35 apparues pendant le chargement | dix échecs corrigés, 196 tests ciblés et deux comptes Chromium vérifiés, confirmer la CI sous gel VPS2

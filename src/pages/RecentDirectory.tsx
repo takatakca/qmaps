@@ -83,7 +83,8 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
     }
   }
 
-  const verified = action?.phase === "verify" && history.data?.confirmedDismissal === action.id;
+  const verified = history.isSuccess && action?.phase === "verify" && history.data.confirmedDismissal === action.id;
+  const receipt = verified && <p role="status">Fiche masquée de votre historique et de vos recommandations.</p>;
   const uncertain = action?.phase === "verify" && !verified;
   const verifyWithdrawal = <div className="space-y-2">
     <p role="alert">Retrait non confirmé. Vérifiez le résultat avant de réessayer.</p>
@@ -115,14 +116,15 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
           ) : action?.phase === "saving" ? <p role="status">Vérification du retrait…</p>
           : history.isPending || history.isFetching ? <p role="status">Chargement de vos consultations…</p>
           : history.isError && action?.phase === "verify" ? verifyWithdrawal
-          : history.isError ? (
+          : history.isError || history.data.detailsUnavailable ? (
             <>
+              {receipt}
               <p role="alert">Impossible de charger vos consultations.</p>
               <Button variant="outline" onClick={() => void history.refetch()}>Réessayer</Button>
             </>
           ) : (
             <>
-              {verified && <p role="status">Fiche masquée de votre historique et de vos recommandations.</p>}
+              {receipt}
               {action?.phase === "notSent" && <p role="alert">Le retrait n’a pas été envoyé. Vérifiez votre connexion.</p>}
               {uncertain && verifyWithdrawal}
               {history.data.places.length === 0 ? (
