@@ -34,14 +34,20 @@ function evidence(database) {
   return JSON.parse(execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], sql));
 }
 
-function restore(copy, name, inspect = evidence) {
-  execute("createdb", [...postgres, "--template=template0", name]);
+function withDatabase(template, name, inspect) {
+  execute("createdb", [...postgres, "--template=" + template, name]);
   try {
-    execute("pg_restore", [...postgres, "--exit-on-error", "--dbname=" + name, copy]);
     return inspect(name);
   } finally {
     execute("dropdb", [...postgres, "--if-exists", name]);
   }
+}
+
+function restore(copy, name, inspect = evidence) {
+  return withDatabase("template0", name, database => {
+    execute("pg_restore", [...postgres, "--exit-on-error", "--dbname=" + database, copy]);
+    return inspect(database);
+  });
 }
 
 function complete(result) {
@@ -79,12 +85,15 @@ assert.deepEqual(restoredCounts, sourceCounts, "Les décomptes source et restaur
 assert.deepEqual(sourceCountsAfter, sourceCounts, "La source doit rester stable pendant la vérification.");
 assert.ok(sourceCounts.guest_requests > 0 && sourceCounts.directory_preferences > 0,
   "Les demandes et préférences synthétiques doivent figurer dans l’archive complète.");
-const restored = restore(archive, "qmaps_ci_restore_" + suffix);
-assert.ok(complete(restored), "La base restaurée doit contenir les données et conserver les droits attendus.");
-assert.ok(Object.keys(original).every(key => restored[key] === original[key]),
-  "La base restaurée ne correspond pas aux parcours synthétiques enregistrés.");
+// Restore the complete archive once. Each mutation gets its own isolated
+// copy of that verified database. The operator checker still performs a
+// full restore from each resulting dump into a fresh database.
+function checkCopies(template) {
+  const restored = evidence(template);
+  assert.ok(complete(restored), "La base restaurée doit contenir les données et conserver les droits attendus.");
+  assert.ok(Object.keys(original).every(key => restored[key] === original[key]),
+    "La base restaurée ne correspond pas aux parcours synthétiques enregistrés.");
 
-try {
   // Negative control: a valid archive that intentionally omits publications.
   // It must still restore successfully, but fail the semantic completion gate.
   execute("pg_dump", [...postgres, "--dbname=qmaps", "--format=custom",
@@ -138,7 +147,7 @@ try {
         AND city = 'QMAPS QA History Visibility')
       RETURNING id`],
   ]) {
-    restore(archive, "qmaps_ci_pref_" + field + "_" + suffix, database => {
+    withDatabase(template, "qmaps_ci_pref_" + field + "_" + suffix, database => {
       const changed = execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], `
         WITH changed AS (${change}) SELECT count(*) FROM changed;
       `).trim();
@@ -332,7 +341,7 @@ try {
           WHERE existing.user_id = (SELECT user_id FROM fixture_claim) AND existing.role = 'admin')
       RETURNING r.id`],
   ]) {
-    restore(archive, "qmaps_ci_restore_claim_" + state + "_" + suffix, database => {
+    withDatabase(template, "qmaps_ci_restore_claim_" + state + "_" + suffix, database => {
       const changed = execute("psql", [...postgres, "-XqAt", "--set=ON_ERROR_STOP=1", "-d", database], `
         WITH fixture_claim AS (${fixtureClaim}), changed AS (${change})
         SELECT count(*) FROM changed;
@@ -348,7 +357,7 @@ try {
 
   // A separate restored copy keeps every migration name and differs by only
   // one microsecond in its first receipt. The operator checker must reject it.
-  restore(archive, "qmaps_ci_restore_stale_" + suffix, database => {
+  withDatabase(template, "qmaps_ci_restore_stale_" + suffix, database => {
     execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", `
       UPDATE qmaps_private.schema_migrations SET applied_at=applied_at - interval '1 microsecond'
       WHERE filename=(SELECT min(filename) FROM qmaps_private.schema_migrations)
@@ -386,7 +395,7 @@ try {
     REVOKE SELECT ON public.business_content FROM anon, authenticated;
     GRANT SELECT (id,business_id,kind,title,body,link_url,is_published,created_at)
       ON public.business_content TO anon, authenticated;`;
-  restore(archive, "qmaps_ci_access_equivalent_" + suffix, database => {
+  withDatabase(template, "qmaps_ci_access_equivalent_" + suffix, database => {
     execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c",
       listingColumns + preferenceColumns + contentColumns]);
     execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
@@ -397,7 +406,7 @@ try {
 
   function checkWorkflowChanges(changes, expectedError) {
     for (const [scenario, change] of Object.entries(changes)) {
-      restore(archive, "qmaps_ci_access_" + scenario + "_" + suffix, database => {
+      withDatabase(template, "qmaps_ci_access_" + scenario + "_" + suffix, database => {
         execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", change]);
         execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
       });
@@ -490,7 +499,7 @@ try {
 
   // Only alter a restored disposable copy. Verify permissions without reading account fields.
   for (const role of ["anon", "authenticated"]) {
-    restore(archive, "qmaps_ci_restore_acl_" + role + "_" + suffix, database => {
+    withDatabase(template, "qmaps_ci_restore_acl_" + role + "_" + suffix, database => {
       execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c",
         `GRANT SELECT (user_id) ON qmaps_private.accounts TO ${role}`]);
       execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + accountColumns]);
@@ -499,6 +508,10 @@ try {
       error => error.status === 3 && /^ERROR:\s+Private account read privilege after restore$/m.test(error.stderr ?? ""),
       `Le vérificateur doit refuser un droit de lecture sur une colonne de comptes pour ${role}.`);
   }
+}
+
+try {
+  restore(archive, "qmaps_ci_restore_" + suffix, checkCopies);
 } finally {
   execute("rm", ["-f", partial, stale, accountColumns]);
 }
