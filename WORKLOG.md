@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | relire les droits après annulation d’une réponse concurrente | 5 échecs corrigés, 21 tests Node passés, transfert 403 et fiche modifiée 409 confirmés sous PostgreSQL, vérifier la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | comparer la version de l’avis avant la réponse du gestionnaire | deux écrasements reproduits, un seul PUT concurrent accepté en recette PostgreSQL, contrôler la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le compte lors de la création historique et de la lecture du détail | 201 et 200 croisés reproduits puis 409 sans consommation du quota, deux parcours PostgreSQL et 39 tests passés, confirmer la CI sous gel VPS2

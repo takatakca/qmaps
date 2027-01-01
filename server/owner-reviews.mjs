@@ -85,28 +85,31 @@ export async function readOwnerReviews(db, place, viewer, { time = null, id = nu
 const reviewConflict = () => new ApiError(409, "L’avis ou la réponse a changé depuis la lecture");
 
 export async function publishOwnerReply(scoped, viewer, place, review, message, version) {
+  async function checkReview(db) {
+    const page = await readOwnerReviews(db, place, viewer, { review }).catch(error => {
+      // The feed hides unowned listings. Writes retain the existing 403.
+      if (error instanceof ApiError && error.status === 404) throw new ApiError(403, "Accès refusé");
+      throw error;
+    });
+    if (!page.items.length) throw new ApiError(404, "Avis introuvable");
+    if (page.items[0].reviewVersion !== version) throw reviewConflict();
+  }
+
   // Keep the snapshot through the guarded UPDATE in migration 068. PostgreSQL
   // aborts a write to a row changed after our read, even by another owner tab.
   try {
     await scoped(viewer, async db => {
-      if (version !== undefined) {
-        const page = await readOwnerReviews(db, place, viewer, { review }).catch(error => {
-          // The feed hides unowned listings. Writes retain the existing 403.
-          if (error instanceof ApiError && error.status === 404) throw new ApiError(403, "Accès refusé");
-          throw error;
-        });
-        if (!page.items.length) throw new ApiError(404, "Avis introuvable");
-        if (page.items[0].reviewVersion !== version) throw reviewConflict();
-      }
+      if (version !== undefined) await checkReview(db);
       const { rows: [answer] } = await db.query(
         "SELECT public.qmaps_publish_owner_reply($1,$2,$3) AS updated", [place, review, message],
       );
       if (!answer.updated) throw new ApiError(404, "Avis introuvable");
     }, { repeatableRead: version !== undefined });
   } catch (error) {
-    // A concurrent customer edit can also take the review and rating locks
-    // in the opposite order. Never retry with a different review snapshot.
-    if (version !== undefined && (error.code === "40001" || error.code === "40P01")) throw reviewConflict();
-    throw error;
+    if (version === undefined || (error.code !== "40001" && error.code !== "40P01")) throw error;
+    // A transfer or an unrelated listing update can interrupt the same locks.
+    // After rollback, recheck the exact review under a fresh snapshot, never replay the write.
+    await scoped(viewer, checkReview, { readOnly: true });
+    throw new ApiError(409, "Publication interrompue par une modification simultanée");
   }
 }
