@@ -47,12 +47,13 @@ async function open(publish: (draft: Submission) => Response | Promise<Response>
   readPosts: (id: string) => Response | Promise<Response> = () => Response.json([]),
   readAccount: () => Response | Promise<Response> = () => Response.json(account),
   withdrawal?: { available: boolean; respond: (post: string, method: string) => Response | Promise<Response> },
-  editor?: { available: boolean; respond: (post: string, method: string, body: unknown) => Response | Promise<Response> }) {
+  editor?: { available: boolean; respond: (post: string, method: string, body: unknown) => Response | Promise<Response> },
+  catalogue?: () => Response | Promise<Response> | undefined) {
   const send = vi.fn(publish);
   const request = vi.fn(async (url: string, options: RequestInit) => {
     if (url === api + "me") return readAccount();
     if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
-    if (url === api + "me/places?account=" + account.id) return Response.json([
+    if (url === api + "me/places?account=" + account.id) return catalogue?.() ?? Response.json([
       { ...place, owner_post_withdrawal_available: withdrawal?.available, owner_post_edit_available: editor?.available }, otherPlace,
     ]);
     if (url.endsWith("/guest-settings")) return Response.json({ waitlist: false });
@@ -106,6 +107,42 @@ const storedPost = { id: legacyId, ...draft };
 const otherPost = { id: "47017b82-bb0f-42cb-b019-681c32dc8834", title: "Autre actualité", body: draft.body };
 const withdrawalReceipt = (status: "withdrawn" | "published", id = legacyId, placeId = place.id) => Response.json({ status, id, placeId });
 
+const unavailable = (code?: string, status = 503) => Response.json({ error: "Indisponible", code }, { status });
+const missing = () => Response.json({ error: "Introuvable" }, { status: 404 });
+
+function catalogueAfterMissingPost(step: string) {
+  let absent = false, checks = 0;
+  let release!: () => void;
+  return {
+    notFound() {
+      absent = true;
+      return missing();
+    },
+    read() {
+      if (!absent) return;
+      if (++checks === 1 && step === "panne du catalogue") return unavailable();
+      if (step === "actualité seule") return;
+      if (checks > 1) return Response.json([]);
+      return new Promise<Response>(resolve => { release = () => resolve(Response.json([])); });
+    },
+    async verify(retry: string) {
+      await vi.waitFor(() => expect(checks).toBe(1));
+      if (step === "panne du catalogue") {
+        await vi.waitFor(() => expect(button("Revérifier mes droits")).toBeEnabled());
+        await click("Revérifier mes droits");
+        expect(checks).toBe(2);
+      } else if (step !== "actualité seule") await act(async () => release());
+      if (step === "actualité seule") {
+        expect(host).toHaveTextContent("Modifier ma fiche");
+        expect(button(retry)).toBeEnabled();
+      } else {
+        await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer."));
+        expect(host).not.toHaveTextContent("Modifier ma fiche");
+      }
+    },
+  };
+}
+
 describe("editing a published bulletin exactly", () => {
   const original = { title: "Titre relu", body: "Texte exact déjà public avant la correction." };
   const revised = { title: "Titre corrigé", body: "Texte corrigé de la même actualité." };
@@ -127,6 +164,69 @@ describe("editing a published bulletin exactly", () => {
     });
     return controls();
   }
+
+  it("conserve la correction si son enregistrement n’a pas commencé et attend une nouvelle validation", async () => {
+    let writes = 0;
+    const respond = vi.fn((_post: string, method: string, _payload: unknown) =>
+      method === "GET" ? exact(original) : ++writes === 1 ? unavailable("post_edit_not_attempted") : exact(revised));
+    await open(accepted, owner, place, () => Response.json([storedPost, otherPost]), undefined,
+      undefined, { available: true, respond });
+    await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+    const form = await editFields();
+    await click("Enregistrer l’actualité");
+    const put = [legacyId, "PUT", { ...revised, expected: original }];
+    expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined], put]);
+    expect(host).toHaveTextContent("L’actualité n’a pas été modifiée. Votre saisie est conservée.");
+    expect(form.querySelector("input")).toHaveValue(revised.title);
+    expect(form.querySelector("textarea")).toHaveValue(revised.body);
+    expect(form.querySelector("input")).toBeEnabled();
+    expect(form.querySelector("textarea")).toBeEnabled();
+    expect(button("Retirer l’actualité")).toBeUndefined();
+    await click("Enregistrer l’actualité");
+    expect(respond.mock.calls).toEqual([[legacyId, "GET", undefined], put, put]);
+    expect(host).toHaveTextContent("Actualité mise à jour.");
+    expect(host).toHaveTextContent(otherPost.title);
+  });
+
+  it.each([[503, undefined], [503, "post_withdrawal_not_attempted"], [500, "post_edit_not_attempted"]] as const)(
+    "garde une correction incertaine après %s et %s, même si le GET renvoie le code de refus du PUT", async (status, code) => {
+      let sent = false;
+      const respond = vi.fn((_post: string, method: string) => {
+        if (method === "GET") return sent ? unavailable("post_edit_not_attempted") : exact(original);
+        sent = true;
+        return unavailable(code, status);
+      });
+      await open(accepted, owner, place, () => Response.json([storedPost]), undefined, undefined, { available: true, respond });
+      await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+      await editFields();
+      await click("Enregistrer l’actualité");
+      expect(respond.mock.calls.map(call => call[1])).toEqual(["GET", "PUT", "GET"]);
+      expect(button("Enregistrer l’actualité")).toBeDisabled();
+      expect(button("Vérifier l’actualité")).toBeEnabled();
+    },
+  );
+
+  it.each(["lecture", "modification", "relecture", "panne du catalogue", "actualité seule"])(
+    "revérifie la gestion après un 404 de l’éditeur sans rejouer la modification (%s)", async step => {
+      let sent = false;
+      const catalogue = catalogueAfterMissingPost(step);
+      const respond = vi.fn((_post: string, method: string) => {
+        if (method === "GET" && !sent && step !== "lecture") return exact(original);
+        if (method === "PUT" && step === "relecture") { sent = true; return unavailable(); }
+        return catalogue.notFound();
+      });
+      await open(accepted, owner, place, () => Response.json([storedPost]), undefined, undefined, { available: true, respond }, catalogue.read);
+      await vi.waitFor(() => expect(button("Modifier l’actualité")).toBeEnabled());
+      if (step === "lecture") await click("Modifier l’actualité");
+      else {
+        await editFields();
+        await click("Enregistrer l’actualité");
+      }
+      await catalogue.verify("Vérifier l’actualité");
+      expect(respond.mock.calls.map(call => call[1])).toEqual(
+        step === "lecture" ? ["GET"] : step === "relecture" ? ["GET", "PUT", "GET"] : ["GET", "PUT"]);
+    },
+  );
 
   const unicodeLimit = { title: "🌱".repeat(100), body: "🌱".repeat(2000) };
 
@@ -359,6 +459,87 @@ describe("editing a published bulletin exactly", () => {
 });
 
 describe("withdrawing an exact publication", () => {
+  it.each(["annuler", "confirmer"])("rétablit la confirmation du retrait non tenté sans relecture (%s)", async choice => {
+    let attempts = 0;
+    const respond = vi.fn(() => ++attempts === 1 ? unavailable("post_withdrawal_not_attempted") : withdrawalReceipt("withdrawn"));
+    await open(accepted, owner, place, () => Response.json(attempts < 2 ? [storedPost, otherPost] : [otherPost]), undefined,
+      { available: true, respond });
+    await vi.waitFor(() => expect(button("Retirer l’actualité")).toBeEnabled());
+    expect(button("Modifier l’actualité")).toBeUndefined();
+    await click("Retirer l’actualité");
+    await click("Confirmer le retrait");
+    expect(respond.mock.calls).toEqual([[legacyId, "DELETE"]]);
+    const panel = host.querySelector('[aria-label="Confirmation du retrait"]');
+    expect(panel).toHaveTextContent("Le retrait n’a pas commencé.");
+    expect(panel).toHaveTextContent(storedPost.title);
+    expect(button("Vérifier le retrait")).toBeUndefined();
+    if (choice === "annuler") {
+      await click("Annuler");
+      expect(button("Retirer l’actualité")).toBeEnabled();
+      expect(host).toHaveTextContent(storedPost.title);
+      expect(respond).toHaveBeenCalledTimes(1);
+    } else {
+      await click("Confirmer le retrait");
+      expect(respond.mock.calls).toEqual([[legacyId, "DELETE"], [legacyId, "DELETE"]]);
+      await vi.waitFor(() => expect(host).toHaveTextContent("Actualité retirée"));
+      expect(host).not.toHaveTextContent(storedPost.title);
+    }
+    expect(host).toHaveTextContent(otherPost.title);
+    expect(host).not.toHaveTextContent("Le retrait n’a pas commencé.");
+  });
+
+  it.each([[503, undefined], [503, "post_edit_not_attempted"], [500, "post_withdrawal_not_attempted"]] as const)(
+    "garde un retrait incertain après %s et %s, même si le GET renvoie le code de refus du DELETE", async (status, code) => {
+      const respond = vi.fn((_post: string, method: string) => method === "DELETE"
+        ? unavailable(code, status) : unavailable("post_withdrawal_not_attempted"));
+      await open(accepted, owner, place, () => Response.json([storedPost]), undefined, { available: true, respond });
+      await vi.waitFor(() => expect(button("Retirer l’actualité")).toBeEnabled());
+      await click("Retirer l’actualité");
+      await click("Confirmer le retrait");
+      expect(respond.mock.calls).toEqual([[legacyId, "DELETE"], [legacyId, "GET"]]);
+      expect(button("Confirmer le retrait")).toBeUndefined();
+      expect(button("Vérifier le retrait")).toBeEnabled();
+    },
+  );
+
+  it.each(["retrait", "relecture", "panne du catalogue", "actualité seule"])(
+    "revérifie la gestion après un 404 du retrait sans renvoyer la demande (%s)", async step => {
+      const catalogue = catalogueAfterMissingPost(step);
+      const respond = vi.fn((_post: string, method: string) => {
+        if (method === "DELETE" && step === "relecture") return unavailable();
+        return catalogue.notFound();
+      });
+      await open(accepted, owner, place, () => Response.json([storedPost]), undefined, { available: true, respond }, undefined, catalogue.read);
+      await vi.waitFor(() => expect(button("Retirer l’actualité")).toBeEnabled());
+      await click("Retirer l’actualité");
+      await click("Confirmer le retrait");
+      await catalogue.verify("Vérifier le retrait");
+      expect(host).not.toHaveTextContent("Actualité retirée");
+      expect(respond.mock.calls.map(call => call[1])).toEqual(step === "relecture" ? ["DELETE", "GET"] : ["DELETE"]);
+    },
+  );
+
+  it.each([404, 503])("n’affiche pas le refus tardif %s sur la fiche suivante", async status => {
+    let finish!: (reply: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const respond = vi.fn(() => pending);
+    const catalogue = vi.fn(() => undefined);
+    await open(accepted, owner, place, id => Response.json(id === place.id ? [storedPost] : []), undefined,
+      { available: true, respond }, undefined, catalogue);
+    await vi.waitFor(() => expect(button("Retirer l’actualité")).toBeEnabled());
+    await click("Retirer l’actualité");
+    await click("Confirmer le retrait");
+    await click("Retour aux fiches");
+    await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(otherPlace.name))!.click());
+    await vi.waitFor(() => expect(host.querySelector("h2")).toHaveTextContent(otherPlace.name));
+    catalogue.mockClear();
+    await act(async () => finish(status === 404 ? missing() : unavailable("post_withdrawal_not_attempted")));
+    expect(catalogue).not.toHaveBeenCalled();
+    expect(respond.mock.calls).toEqual([[legacyId, "DELETE"]]);
+    expect(button("Confirmer le retrait")).toBeUndefined();
+    expect(host).not.toHaveTextContent("Le retrait n’a pas commencé.");
+  });
+
   it("sends nothing before explicit confirmation and withdraws only the selected bulletin, once", async () => {
     let committed = false;
     const respond = vi.fn(() => {

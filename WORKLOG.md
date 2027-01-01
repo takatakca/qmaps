@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre la modification et le retrait d’une actualité si l’écriture n’a pas commencé et revérifier les droits après un transfert | 12 échecs reproduits puis 271 tests ciblés réussis, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver la saisie du bouton d’action si le PUT n’a pas commencé et revérifier les droits après une panne du catalogue | trois échecs reproduits puis 230 tests ciblés réussis, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre les corrections du brouillon après refus explicite et revérifier la gestion si le menu disparaît | 14 échecs reproduits puis 192 tests ciblés réussis, confirmer la CI sous gel VPS2

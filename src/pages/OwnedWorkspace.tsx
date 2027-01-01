@@ -408,7 +408,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     const latest = await refreshList();
     return latest.isSuccess && latest.data.some(item => item.id === selectedId);
   }, [onProfileMissing, refreshList, selectedId]);
-  // The waitlist, menu and storefront editors unmount if their catalogue becomes unavailable.
+  // The waitlist, menu, storefront and post editors unmount if their catalogue becomes unavailable.
   // Keep the outcome here only until a fresh catalogue or a different selection.
   const [catalogueCheck, setCatalogueCheck] = useState<"waitlistRefused" | "waitlistUnconfirmed" | "section" | null>(null);
   useEffect(() => setCatalogueCheck(null), [list.dataUpdatedAt, selectedRevision]);
@@ -971,7 +971,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             available={!!managedPlace && !selectedExampleTitle && managedPlace.owner_post_withdrawal_available === true}
             editAvailable={!!managedPlace && !selectedExampleTitle && managedPlace.owner_post_edit_available === true}
             posts={posts.isSuccess ? posts.data : []} refreshing={posts.isFetching || list.isFetching}
-            onVerifySession={onVerifySession} onWithdrawn={id => {
+            onManagementMissing={checkSectionManagement} onVerifySession={onVerifySession} onWithdrawn={id => {
               const queryKey = postListKey(selected.id);
               void cache.cancelQueries({ queryKey, exact: true }).then(() => {
                 cache.setQueryData<PublishedPost[]>(queryKey, rows => rows?.filter(row => row.id !== id));
