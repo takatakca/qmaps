@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | conserver la lecture du statut d’activité pendant une interruption d’écriture après attribution | quatre attributions et deux transferts vérifiés, lecture 200 et modification 503 sur panne d’écriture, vérifier la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer les interruptions de lecture de la fiche et des préférences des écritures non tentées | 66 écarts corrigés sur HTTP Web et natif, contrôles du retrait et de la visibilité réussis en recette, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver la lecture du suivi et signaler les dépendances indisponibles sur les deux routes de santé | contrat no-store rétabli, liste d’attente, 42 interruptions et 96 contrôles de session vérifiés, confirmer la CI sous gel VPS2

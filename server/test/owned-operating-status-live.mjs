@@ -99,6 +99,35 @@ export async function verifyOwnedOperatingStatus({ localApi, owner, observer, fi
     assert.deepEqual(stored(), open);
     assert.equal(untouched(), original);
 
+    // An open editor can outlive a temporary loss of the write routine.
+    // Keep the GET receipt available without advertising new edits.
+    const reader = "public.qmaps_read_owned_operating_status(uuid)";
+    const writer = "public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean)";
+    for (const routine of [writer, reader]) {
+      sql(`REVOKE EXECUTE ON FUNCTION ${routine} FROM authenticated;`);
+      try {
+        for (const browser of [true, false]) {
+          assert.equal((await catalogue(place, browser)).owner_operating_status_available, false);
+          if (routine === writer) {
+            assert.deepEqual(await read(owner, { browser }), envelope(open));
+            await read(observer, { browser, status: 404 });
+            await put(edit, observer, { browser, status: 404 });
+          } else {
+            await read(owner, { browser, status: 503 });
+          }
+          await put(edit, owner, { browser, status: 503 });
+          await send(route, { browser, member: observer, status: 409, privateCache: true });
+          await send(route, { browser, status: 401, privateCache: true });
+          assert.deepEqual(stored(), open);
+          assert.equal(untouched(), original);
+        }
+      } finally {
+        sql(`GRANT EXECUTE ON FUNCTION ${routine} TO authenticated;`);
+      }
+      assert.equal((await catalogue()).owner_operating_status_available, true);
+      assert.deepEqual(await read(), envelope(open));
+    }
+
     assert.deepEqual(await put(edit), envelope(closed));
     assert.deepEqual(await read(), envelope(closed), "A repeat GET gives the exact receipt without replaying PUT");
     assert.equal((await detail()).operating_status, closed.status);

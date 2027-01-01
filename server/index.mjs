@@ -96,14 +96,11 @@ const ownerMenuReady = `
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
 const ownerOperatingStatusRoute = /^\/v1\/places\/([^/]+)\/operating-status$/i;
+const operatingStatusReader = "public.qmaps_read_owned_operating_status(uuid)";
+const operatingStatusWriter = "public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean)";
 const ownerOperatingStatusReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owned_operating_status(uuid)'),
-      ('public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  has_function_privilege('authenticated',to_regprocedure('${operatingStatusReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${operatingStatusWriter}'),'EXECUTE') IS TRUE`;
 const ownerStorefrontActionRoute = /^\/v1\/places\/([^/]+)\/storefront-action$/i;
 const ownerMenuDraftRoute = /^\/v1\/places\/([^/]+)\/owner-menu\/drafts(?:\/([^/]+))?$/i;
 const ownerMenuDraftEditRoute = /^\/v1\/places\/([^/]+)\/owner-menu\/([^/]+)\/draft-content$/i;
@@ -875,9 +872,20 @@ async function route(req, res) {
     const change = method === "PUT" ? ownedOperatingStatusFields(await body(req)) : null;
     try {
       const result = await scoped(viewer, async db => {
-        const { rows: [{ available }] } = await db.query(`SELECT (${ownerOperatingStatusReady}) AS available`);
-        if (!available) throw new ApiError(404, "Introuvable");
-        if (!change) return db.query("SELECT * FROM public.qmaps_read_owned_operating_status($1)", [place]);
+        // The catalogue and health checks require both routines. An editor
+        // already open can still verify the receipt when only the writer is down.
+        const { rows: [{ readable, writable }] } = await db.query(`
+          SELECT has_function_privilege(to_regprocedure($1),'EXECUTE') AS readable,
+                 has_function_privilege(to_regprocedure($2),'EXECUTE') AS writable`,
+        [operatingStatusReader, operatingStatusWriter]);
+        // Before migration 042 neither routine exists.
+        if (readable === null && writable === null) throw new ApiError(404, "Introuvable");
+        if (!readable) throw new ApiError(503, "Lecture du statut d’activité temporairement indisponible.");
+        if (!change || !writable) {
+          const receipt = await db.query("SELECT * FROM public.qmaps_read_owned_operating_status($1)", [place]);
+          if (!change || !receipt.rowCount) return receipt;
+          throw new ApiError(503, "Modification du statut d’activité temporairement indisponible.");
+        }
         return db.query("SELECT * FROM public.qmaps_set_owned_operating_status($1,$2,$3,$4,true)", [place, ...change]);
       }, { readOnly: method === "GET" });
       return reply(res, 200, first(result));
