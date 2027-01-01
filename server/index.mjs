@@ -1194,8 +1194,10 @@ async function route(req, res) {
     return reply(res, 204);
   }
   const directoryPlace = new RegExp("^/v1/directory/(" + uuid + ")$", "i").exec(path);
-  if (method === "GET" && directoryPlace)
+  if (method === "GET" && directoryPlace) {
+    checkExpectedAccount(url.searchParams, id);
     return reply(res, 200, await scoped(id, db => directoryDetail(db, directoryPlace[1])));
+  }
   if (path === "/v1/me/publication-terms" && ["GET", "PUT"].includes(method)) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
@@ -1263,9 +1265,10 @@ async function route(req, res) {
   const ownerReply = ownerReplyRoute.exec(path);
   if (ownerReply && method === "PUT") checkExpectedAccount(url.searchParams, requireUser(id));
   const keyedPlaceCreation = path === "/v1/me/place-creations" && method === "POST";
-  if (keyedPlaceCreation) checkExpectedAccount(url.searchParams, requireUser(id));
+  const legacyPlaceCreation = path === "/v1/places" && method === "POST";
+  if (keyedPlaceCreation || legacyPlaceCreation) checkExpectedAccount(url.searchParams, requireUser(id));
   const publishing =
-    keyedPlaceCreation || (path === "/v1/places" && method === "POST") ||
+    keyedPlaceCreation || legacyPlaceCreation ||
     (method === "PUT" &&
       path.startsWith("/v1/places/") &&
       path.endsWith("/reply")) ||
@@ -1519,8 +1522,7 @@ async function route(req, res) {
     const key = creationRequestId(placeCreationReceipt[1]);
     return reply(res, 200, await readPlaceCreation(pool, viewer, key));
   }
-  if (path === "/v1/places" && method === "POST") {
-    requireUser(id);
+  if (legacyPlaceCreation) {
     const [name, city, address] = placeCreationFields(await body(req));
     const result = await scoped(id, async (db) => {
       await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [id]);

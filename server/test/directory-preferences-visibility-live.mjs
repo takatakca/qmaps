@@ -100,6 +100,16 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
     await send("/directory/" + place(14), 404, { cookie: viewer.cookie });
     await send("/directory/" + place(14), 200, { cookie: observer.cookie });
 
+    // The same detail has different visibility for these two accounts.
+    const detail = "/directory/" + place(14) + "?account=";
+    await send(detail + viewer.id, 409, { cookie: observer.cookie });
+    await send(detail + observer.id, 409, { cookie: viewer.cookie });
+    await send(detail + observer.id + "&account=" + observer.id, 400, { cookie: observer.cookie });
+    await send(detail + viewer.id, 404, { cookie: viewer.cookie });
+    await send(detail + observer.id, 200, { cookie: observer.cookie });
+    await send(detail + observer.id, 409);
+    await send(detail, 200);
+
     const rows = await read(viewer);
     const visibleVisits = Array.from({ length: 25 }, (_, i) => place(i + 26));
     assert.deepEqual(rows.filter(row => !row.dismissed).map(row => row.id), visibleVisits,
