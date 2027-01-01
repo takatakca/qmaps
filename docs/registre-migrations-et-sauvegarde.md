@@ -4,6 +4,14 @@ Cette procédure audite le registre réel `qmaps_private.schema_migrations`,
 vérifie une sauvegarde par restauration sur une base temporaire, puis applique
 les migrations manquantes de la révision candidate approuvée.
 
+## Rattachement du retrait au dépôt et migration 073
+
+La migration additive `073-claim-withdrawal-submission.sql` permet de relire un retrait avec sa référence de dépôt.
+Elle ne modifie ni les demandes ni les reçus existants. En son absence, l’API répond 404 à la lecture
+avec `requestId`. La lecture historique sans cette référence reste disponible.
+En cas de retour à l’ancienne API, le diagnostic avec les deux références refuse une réponse sans `requestId`.
+Voir la [vérification en lecture seule](verification-authentifiee-qmaps.md).
+
 ## Première revendication et migration 072
 
 Publier la console compatible puis appliquer `072-place-claim-review-version.sql` avant de lancer la nouvelle API.

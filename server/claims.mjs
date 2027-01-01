@@ -113,15 +113,17 @@ export async function readClaimSubmission(db, placeId, requestId, { includeRejec
   return { ...receipt, requestId };
 }
 
-export async function claimWithdrawal(db, { account, placeId, claimId }, write = false) {
-  const { rows: [{ status }] } = await db.query(write
-    ? "SELECT public.qmaps_withdraw_place_claim($1,$2,true) AS status"
-    : "SELECT public.qmaps_read_place_claim_withdrawal($1,$2) AS status", [placeId, claimId]);
+export async function claimWithdrawal(db, { account, placeId, claimId, requestId }, write = false) {
+  const linked = !write && requestId !== undefined;
+  const query = write ? "SELECT public.qmaps_withdraw_place_claim($1,$2,true) AS status" :
+    linked ? "SELECT public.qmaps_read_place_claim_withdrawal_by_submission($1,$2,$3) AS status" :
+    "SELECT public.qmaps_read_place_claim_withdrawal($1,$2) AS status";
+  const { rows: [{ status }] } = await db.query(query, linked ? [placeId, claimId, requestId] : [placeId, claimId]);
   if (status === null || status === "not_found") throw new ApiError(404, "Demande introuvable");
   if (status === "conflict") throw new ApiError(409, "La demande n’est plus en attente");
   if (!(write ? ["withdrawn"] : ["pending", "approved", "rejected", "superseded", "withdrawn"]).includes(status))
     throw new Error("Unexpected QMAPS claim withdrawal status");
-  return { account, placeId, claimId, status };
+  return { account, placeId, claimId, status, ...(linked ? { requestId } : {}) };
 }
 
 export async function claimQueue(db) {

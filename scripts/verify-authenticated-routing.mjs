@@ -328,12 +328,18 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
   const withdrawalPath = `/places/${placeId}/claim/withdrawals/${withdrawnClaimId}`;
   async function verifyClaimWithdrawal(session) {
     const readPrivate = async (account, status) => {
-      const response = await call(session.origin, `${withdrawalPath}?${new URLSearchParams({ account })}`, status, { cookie: session.cookie });
+      const query = new URLSearchParams({ account });
+      if (claimRequestId) query.set("requestId", claimRequestId);
+      const response = await call(session.origin, `${withdrawalPath}?${query}`, status, { cookie: session.cookie });
       must(hasPrivateCache(response), `${session.origin} — réponse privée de retrait sans mise en cache requise.`);
       return json(response);
     };
     const receipt = await readPrivate(session.id, 200);
-    must(exactFields(receipt, ["account", "placeId", "claimId", "status"]) &&
+    // Older APIs ignore requestId. Never certify two independent receipts
+    // for different submissions on the same listing as a matched pair.
+    const fields = ["account", "placeId", "claimId", "status"];
+    if (claimRequestId) fields.push("requestId");
+    must(exactFields(receipt, fields) && receipt.requestId === claimRequestId &&
       receipt.account === session.id && receipt.placeId === placeId && receipt.claimId === withdrawnClaimId &&
       receipt.status === "withdrawn", `${session.origin} — Reçu exact de retrait non confirmé pour ce compte.`);
     const refusal = await readPrivate(unrelatedAccount(session.id), 409);
@@ -490,7 +496,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
-        scope === "claim-withdrawal" && claimRequestId ? "retrait et dépôt retiré relus pour les deux références fournies" :
+        scope === "claim-withdrawal" && claimRequestId ? "retrait rattaché au dépôt initial et deux reçus relus" :
         scope === "claim-withdrawal" ? "reçu exact de retrait relu par le demandeur, contexte de compte différent refusé" :
         scope === "client" ? "deux comptes clients, préférences et favoris lisibles, contexte de compte différent et console refusés" :
         "sessions, fiche du commerçant et accès console";

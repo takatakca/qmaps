@@ -153,6 +153,8 @@ const claimWithdrawalContextReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)'),'EXECUTE') IS TRUE`;
 const claimWithdrawalReceiptReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_read_place_claim_withdrawal(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const linkedClaimWithdrawalReady = `(${claimWithdrawalReceiptReady}) AND has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_place_claim_withdrawal_by_submission(uuid,uuid,uuid)'),'EXECUTE') IS TRUE`;
 const claimWithdrawalReady = `(${claimWithdrawalContextReady}) AND (${claimWithdrawalReceiptReady})
   AND has_function_privilege('authenticated',
     to_regprocedure('public.qmaps_withdraw_place_claim(uuid,uuid,boolean)'),'EXECUTE') IS TRUE`;
@@ -1032,8 +1034,13 @@ async function route(req, res) {
     const [, place, claim] = placeClaimWithdrawal;
     const subject = { account: viewer, placeId: place.toLowerCase(), claimId: claim.toLowerCase() };
     const write = method === "POST";
+    if (url.searchParams.has("requestId")) {
+      if (write) throw new ApiError(400, "Référence de dépôt réservée à la lecture");
+      subject.requestId = claimReceiptRequestId(url.searchParams);
+    }
     return reply(res, 200, await scoped(viewer, async db => {
-      const readiness = write ? claimWithdrawalReady : claimWithdrawalReceiptReady;
+      const readiness = write ? claimWithdrawalReady :
+        subject.requestId ? linkedClaimWithdrawalReady : claimWithdrawalReceiptReady;
       const { rows: [capability] } = await db.query(`SELECT (${readiness}) AS available`);
       if (!capability.available) throw new ApiError(404, "Retrait des demandes indisponible");
       if (write) {

@@ -502,6 +502,8 @@ describe("QMAPS authenticated release verification", () => {
     ["original withdrawn", ""], ["original missing", "HTTP 404"], ["original replaced", "reçu de dépôt"],
     ["original approved", "reçu de dépôt"], ["original rejected", "reçu de dépôt"],
     ["original cacheable", "cache"], ["original wrong context", "contexte"],
+    ["original unlinked", "Reçu exact de retrait"], ["original mismatch", "Reçu exact de retrait"],
+    ["original crossed", "HTTP 404"],
   ])("verifies the exact withdrawn receipt for the same applicant on both domains (%s)", async (scenario, failure) => {
     const account = clientRoles["qa-client"];
     const other = clientRoles["qa-observer"];
@@ -539,13 +541,17 @@ describe("QMAPS authenticated release verification", () => {
         target.origin === clientOrigins[1] ? other : account, handle: "qa-client", roles: ["user"] });
       expect(path).toBe(withdrawalRoute);
       const boundAccount = target.searchParams.get("account");
-      expect([...target.searchParams]).toEqual([["account", boundAccount]]);
+      expect([...target.searchParams]).toEqual([["account", boundAccount],
+        ...(withSubmission ? [["requestId", submissionId]] : [])]);
       if (boundAccount !== account && scenario !== "context accepted") {
         expect(boundAccount).toBe("00000000-0000-4000-8000-000000000001");
         return Response.json({ error: "Session modifiée" }, { status: 409, headers: privateHeaders });
       }
-      if (scenario === "old API") return Response.json({ error: privateMarker }, { status: 404, headers: privateHeaders });
+      if (scenario === "old API" || scenario === "original crossed")
+        return Response.json({ error: privateMarker }, { status: 404, headers: privateHeaders });
       return Response.json({ ...receipt,
+        ...(withSubmission && scenario !== "original unlinked"
+          ? { requestId: scenario === "original mismatch" ? withdrawnClaimId : submissionId } : {}),
         account: scenario === "wrong account" ? other : account,
         placeId: scenario === "wrong place" ? other : ownerPlace,
         claimId: scenario === "wrong claim" ? other : withdrawnClaimId,

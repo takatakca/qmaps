@@ -108,6 +108,32 @@ if (mode !== "ready") {
   const duplicate = scoped(claim(1)) + "&account=" + applicant.id;
   await request(duplicate, { member: applicant, status: 400 });
   await request(duplicate, { native: true, member: applicant, method: "POST", payload: { ...details, requestId }, status: 400 });
+  // Both requests below have a real withdrawn receipt on the same account
+  // and listing. Only the original pair must match, even after resubmission.
+  const secondRequest = randomUUID();
+  await own(claim(1), { method: "POST", payload: { ...details, requestId: secondRequest } });
+  const second = (await pending(1)).claimId;
+  assert.notEqual(second, newer.claimId);
+  const linked = (id, key, member = applicant) => scoped(withdrawal(1, id), member) + "&requestId=" + key;
+  const secondPath = linked(second, secondRequest);
+  await request(secondPath, { member: applicant, method: "POST", payload: body, status: 400 });
+  assert.deepEqual(await pending(1), { status: "pending", claimId: second });
+  await withdraw(withdrawal(1, second));
+  for (const native of [true, false]) {
+    const viewer = { member: applicant, native };
+    const original = linked(newer.claimId, requestId.toUpperCase());
+    assert.deepEqual(await data(original, viewer), { ...receipt(1, newer.claimId, "withdrawn"), requestId });
+    assert.deepEqual(await data(secondPath, viewer), { ...receipt(1, second, "withdrawn"), requestId: secondRequest });
+    for (const path of [linked(newer.claimId, secondRequest), linked(second, requestId), linked(firstId, requestId)])
+      await request(path, { ...viewer, status: 404 });
+    for (const key of ["", "invalid", requestId + "&requestId=" + requestId])
+      await request(linked(newer.claimId, key), { ...viewer, status: 400 });
+    await request(original, { native, status: 401 });
+    await request(original, { member: admin, native, status: 409 });
+    await request(linked(newer.claimId, requestId, admin), { member: admin, native, status: 404 });
+  }
+  assert.deepEqual(await own(withdrawal(1, newer.claimId)), receipt(1, newer.claimId, "withdrawn"));
+
   const refusedSubmission = { ...details, requestId: randomUUID() };
   await request(scoped(claim(1)) + "&account=" + admin.id, {
     member: applicant, method: "POST", payload: refusedSubmission, status: 400,

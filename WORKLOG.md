@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le rattachement du dépôt à son retrait après plusieurs revendications sur une fiche | deux faux positifs reproduits puis refusés, anciennes lectures préservées, 225 tests ciblés et 13 du registre réussis, vérifier la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | contrôler la consultation et le retrait nº 35 pour les deux comptes sur chaque origine de recette et refuser les doublons ou plus de 25 visites visibles | quatre faux positifs reproduits puis corrigés, 143 tests ciblés réussis, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | éviter une confirmation de gestion périmée pendant la relecture du dépôt ou de la file après transfert | trois confirmations périmées reproduites puis refusées pendant trois transferts isolés, 128 tests ciblés et 132 intégrés réussis, suivre la CI sous gel VPS2
