@@ -18,12 +18,14 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
       },
       body: json,
     });
-    assert.equal(response.status, status, method + " " + url.pathname);
+    if (Array.isArray(status)) assert.ok(status.includes(response.status), method + " " + url.pathname + " " + response.status);
+    else assert.equal(response.status, status, method + " " + url.pathname);
     if (url.pathname.endsWith("/owner-reviews")) {
       assert.equal(response.headers.get("cache-control"), "private, no-store");
       assert.match(response.headers.get("content-type") ?? "", /^application\/json(?:;|$)/i);
     }
-    return status === 204 ? null : response.json();
+    const payload = response.status === 204 ? null : await response.json();
+    return Array.isArray(status) ? { status: response.status, payload } : payload;
   }
 
   // Match the public routing checks before any account or review data is supplied.
@@ -74,9 +76,11 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
   ]);
   assert.equal(next.nextAfter, null);
   assert.equal(new Set([...ids(first), ...ids(next)]).size, 102);
+  for (const item of [...first.items, ...next.items]) assert.match(item.reviewVersion, /^[a-f0-9]{64}$/);
   const publicFeed = await request(`/v1/browser/places/${place.id}/reviews`);
   assert.ok(Array.isArray(publicFeed));
   assert.deepEqual(publicFeed.map((item) => item.id), ids(first));
+  assert.ok(publicFeed.every(item => !Object.hasOwn(item, "reviewVersion")));
 
   const invalid = Buffer.from(JSON.stringify([place.id, owner.user_id, "2026-02-30T00:00:00.000021Z", reviewId(100)])).toString("base64url");
   for (const after of ["", invalid, first.nextAfter + "="]) {
@@ -91,6 +95,55 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
     assert.deepEqual(await exactReview(excluded), { items: [], nextAfter: null });
   }
   assert.deepEqual(await request(route(other, scope(otherOwner)), { member: otherOwner }), { items: [], nextAfter: null });
+
+  // The author can edit the same review without changing its ID. Neither a
+  // stale draft nor a second tab should overwrite what the merchant just read.
+  const original = next.items[1];
+  const current = async () => (await exactReview(original.id)).items[0];
+  const target = `/v1/browser/places/${place.id}/reviews/${original.id}/reply?${new URLSearchParams(scope(owner))}`;
+  const publish = (reviewVersion, body, status) => request(target, {
+    member: owner, method: "PUT", body: { reply: { body, reviewVersion } }, status,
+  });
+  const conflict = { error: "L’avis ou la réponse a changé depuis la lecture" };
+  const change = fields => seed(`UPDATE public.reviews SET ${fields}
+    WHERE business_id=:'first_place' AND id=(left(:'first_place',24) || lpad(to_hex(102),12,'0'))::uuid;`);
+  assert.deepEqual(await current(), original);
+  for (const invalid of [undefined, null, 1, "", "a".repeat(63), "A".repeat(64), "g".repeat(64), "a".repeat(65)]) {
+    await publish(invalid, "Réponse sans version valide", 400);
+  }
+  assert.deepEqual(await current(), original);
+  try {
+    await change("body='Avis de recette modifié'");
+    const edited = await current();
+    assert.equal(edited.body, "Avis de recette modifié");
+    assert.notEqual(edited.reviewVersion, original.reviewVersion);
+    assert.deepEqual(await publish(original.reviewVersion, "Réponse à un ancien texte", 409), conflict);
+    assert.deepEqual(await current(), edited);
+    await change("rating=2");
+    const rerated = await current();
+    assert.equal(rerated.rating, 2);
+    assert.notEqual(rerated.reviewVersion, edited.reviewVersion);
+    assert.deepEqual(await publish(edited.reviewVersion, "Réponse à une ancienne note", 409), conflict);
+    assert.deepEqual(await current(), rerated);
+
+    const tabs = ["Réponse du premier onglet", "Réponse du second onglet"];
+    const results = await Promise.all(tabs.map(message => publish(rerated.reviewVersion, message, [204, 409])));
+    const winner = results.findIndex(result => result.status === 204);
+    assert.notEqual(winner, -1);
+    assert.deepEqual(results[1 - winner], { status: 409, payload: conflict });
+    const published = await current();
+    assert.equal(published.owner_reply, tabs[winner]);
+    assert.notEqual(published.reviewVersion, rerated.reviewVersion);
+    assert.deepEqual(await publish(rerated.reviewVersion, "Nouvel envoi périmé", 409), conflict);
+    assert.deepEqual(await current(), published);
+    await publish(published.reviewVersion, "Réponse après relecture", 204);
+    assert.equal((await current()).owner_reply, "Réponse après relecture");
+  } finally {
+    await change("body='Avis de recette 102',rating=4,owner_reply=NULL,owner_replied_at=NULL");
+  }
+  assert.deepEqual(await current(), original);
+  console.log("Owner review versions: author edits and stale replies refused, one concurrent reply published and reread.");
+
   const older = reviewId(101);
   const reply = `/v1/browser/places/${place.id}/reviews/${older}/reply?${new URLSearchParams(scope(owner))}`;
   const body = { body: "Réponse de recette à un avis ancien." };
@@ -98,6 +151,14 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
   await request(reply, { method: "PUT", body, status: 401 });
   await request(reply, { member: otherOwner, method: "PUT", body, status: 409 });
   const otherReply = `/v1/browser/places/${place.id}/reviews/${older}/reply?${new URLSearchParams(scope(otherOwner))}`;
+  const guarded = { reply: { ...body, reviewVersion: next.items[0].reviewVersion } };
+  await request(reply.split("?")[0], { member: owner, method: "PUT", body: guarded, status: 400 });
+  await request(reply, { member: owner, method: "PUT", body: guarded.reply, status: 400 });
+  await request(reply, { member: owner, method: "PUT", body: { ...body, ...guarded }, status: 400 });
+  assert.deepEqual(await request(reply, { member: otherOwner, method: "PUT", body: guarded, status: 409 }),
+    { error: "Session modifiée" });
+  assert.deepEqual(await request(otherReply, { member: otherOwner, method: "PUT", body: guarded, status: 403 }),
+    { error: "Accès refusé" });
   // This fixture accepted publication terms. SQL rejects the ownership check
   // with 42501, which the HTTP boundary projects to a generic 403.
   assert.deepEqual(await request(otherReply, { member: otherOwner, method: "PUT", body, status: 403 }),
@@ -116,6 +177,8 @@ export async function verifyOwnerReviewPaging({ localApi, owner, observer, other
     WHERE business_id=:'first_place' AND id=(left(:'first_place',24) || lpad(to_hex(101),12,'0'))::uuid;`);
   await setVisibility(false);
   try {
+    assert.deepEqual(await request(reply, { member: owner, method: "PUT", body: guarded, status: 404 }),
+      { error: "Avis introuvable" });
     assert.deepEqual(await request(reply, { member: owner, method: "PUT", body: { body: "Réponse tardive" }, status: 404 }),
       { error: "Avis introuvable" });
     assert.deepEqual(await exactReview(older), { items: [], nextAfter: null });

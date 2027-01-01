@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ownerReviewSelection, readOwnerReviews } from "../owner-reviews.mjs";
+import { transaction } from "../accounts.mjs";
+import { ownerReviewSelection, publishOwnerReply, readOwnerReviews } from "../owner-reviews.mjs";
 
 const place = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const anotherPlace = "1944a6d1-a00d-49b9-84b0-c480074e3f27";
@@ -47,4 +48,33 @@ test("exact older review reads are scoped and empty owned reads are distinct fro
   assert.deepEqual(await readOwnerReviews(query([{ items }]), place, owner, exact), { items, nextAfter: null });
   assert.deepEqual(await readOwnerReviews(query([{ items: [] }]), place, owner, exact), { items: [], nextAfter: null });
   await assert.rejects(readOwnerReviews(query([]), place, owner, exact), { status: 404 });
+});
+
+test("a concurrent edit rolls back the versioned reply without replaying it", async () => {
+  const version = "a".repeat(64);
+  for (const code of ["40001", "40P01"]) {
+    const calls = [];
+    const db = {
+      async query(sql) {
+        if (sql.includes("SELECT page.items")) {
+          calls.push("read");
+          return { rows: [{ items: [{ id: id(1), reviewVersion: version }] }] };
+        }
+        if (sql.includes("qmaps_publish_owner_reply")) {
+          calls.push("write");
+          throw Object.assign(new Error("concurrent edit"), { code });
+        }
+        calls.push(sql);
+      },
+      release() { calls.push("release"); },
+    };
+    const scoped = (viewer, work, options) => {
+      assert.equal(viewer, owner);
+      return transaction({ connect: async () => db }, work, options);
+    };
+    await assert.rejects(publishOwnerReply(scoped, owner, place, id(1), "Merci", version), {
+      status: 409, message: "L’avis ou la réponse a changé depuis la lecture",
+    });
+    assert.deepEqual(calls, ["BEGIN ISOLATION LEVEL REPEATABLE READ", "read", "write", "ROLLBACK", "release"]);
+  }
 });

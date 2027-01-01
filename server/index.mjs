@@ -22,7 +22,7 @@ import { publicDirectoryImport } from "./directory-credit.mjs";
 import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, ownedClaimVisible, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
-import { ownerReviewsReady, ownerReviewSelection, readOwnerReviews } from "./owner-reviews.mjs";
+import { ownerReviewsReady, ownerReviewSelection, publishOwnerReply, readOwnerReviews } from "./owner-reviews.mjs";
 import { allowedBrowserOrigin } from "./browser-origin.mjs";
 import { normalizeBusinessWebsite } from "./contact.mjs";
 import { canonicalWeeklyHours, summarizeWeeklyHours, weeklyHoursBodyLimit } from "./hours.mjs";
@@ -2155,16 +2155,20 @@ async function route(req, res) {
   if (ownerReply && method === "PUT") {
     requireUser(id);
     // Up to 2,000 code points, including 12-byte JSON-escaped characters.
-    const message = field(await body(req, 32 * 1024), "body", 2000, codePointLength);
+    const data = await body(req, 32 * 1024);
+    // Older servers require a top-level body. A nested reply cannot silently
+    // fall back to an unconditional write during a rolling deployment.
+    const versioned = Object.hasOwn(data, "reply");
+    if (Object.keys(data).length !== 1) throw new ApiError(400, "Réponse invalide");
+    if (versioned) {
+      requireBoundAccount(url.searchParams, id);
+      const version = data.reply?.reviewVersion;
+      if (typeof version !== "string" || !/^[0-9a-f]{64}$/.test(version) || Object.keys(data.reply).length !== 2)
+        throw new ApiError(400, "Version de l’avis invalide");
+    }
+    const message = field(versioned ? data.reply : data, "body", 2000, codePointLength);
     if (!message.isWellFormed() || message.includes("\0")) throw new ApiError(400, "Réponse invalide");
-    const answer = await scoped(id, (db) =>
-      db.query("SELECT public.qmaps_publish_owner_reply($1,$2,$3) AS updated", [
-        ownerReply[1],
-        ownerReply[2],
-        message,
-      ]),
-    );
-    if (!answer.rows[0].updated) throw new ApiError(404, "Avis introuvable");
+    await publishOwnerReply(scoped, id, ownerReply[1], ownerReply[2], message, data.reply?.reviewVersion);
     return reply(res, 204);
   }
   if (ownPhoto) {

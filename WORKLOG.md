@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | comparer la version de l’avis avant la réponse du gestionnaire | deux écrasements reproduits, un seul PUT concurrent accepté en recette PostgreSQL, contrôler la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le compte lors de la création historique et de la lecture du détail | 201 et 200 croisés reproduits puis 409 sans consommation du quota, deux parcours PostgreSQL et 39 tests passés, confirmer la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | valider les anciennes commodités de la fiche avant comparaison dans PostgreSQL | cinq erreurs 500 devenues 400, anciennes valeurs valides et horaires préservés, confirmer la CI sous gel VPS2
