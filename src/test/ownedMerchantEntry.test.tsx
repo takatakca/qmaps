@@ -223,6 +223,42 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(calls.filter(([url]) => url === ownerProfileUrl)).toHaveLength(1);
   });
 
+  const rightsButtons = () => [...host.querySelectorAll("button")].filter(item => item.textContent === "Revérifier mes droits");
+
+  it.each([403, 503])("relit les droits depuis la fiche ouverte et conserve la saisie si elle reste gérée (%s)", async status => {
+    signedIn = true;
+    const normal = apiMock();
+    let catalogue = () => Promise.resolve(Response.json([ownedPlace]));
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) => path === ownedPlacesUrl ? catalogue() : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await openManagement(false);
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+    const field = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Mon brouillon");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    catalogue = () => Promise.resolve(Response.json({ error: "Catalogue indisponible" }, { status }));
+    await act(async () => cache.refetchQueries({ queryKey: ["qmaps-owned-places", "qa-owner", "merchant"], exact: true }));
+    await vi.waitFor(() => expect(rightsButtons()).toHaveLength(1));
+    expect(host).toHaveTextContent("Impossible de vérifier vos droits de gestion.");
+    expect(host).not.toHaveTextContent("Le réglage de la liste d’attente reste à confirmer.");
+    expect(field).toHaveValue("Mon brouillon");
+    const before = fetchOwned.mock.calls.length;
+    let resolve!: (response: Response) => void;
+    catalogue = () => new Promise<Response>(finish => { resolve = finish; });
+    await act(async () => rightsButtons()[0].click());
+    await vi.waitFor(() => expect(rightsButtons()[0]).toBeDisabled());
+    await act(async () => resolve(Response.json([ownedPlace])));
+    await vi.waitFor(() => expect(rightsButtons()).toHaveLength(0));
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+    const calls = fetchOwned.mock.calls.slice(before);
+    expect(calls.filter(([path]) => path === ownedPlacesUrl)).toHaveLength(1);
+    expect(calls.some(([path]) => path === ownerProfileUrl)).toBe(false);
+    expect(calls.every(([, options]) => options?.method === "GET")).toBe(true);
+  });
+
   async function toggleWaitlist(direct: boolean, lost: boolean, catalogue: () => Response, result: "refused" | "saved" | "changed" = "refused") {
     signedIn = true;
     const normal = apiMock([], [withWaitlist]);
@@ -303,15 +339,15 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
       const requests = await toggleWaitlist(direct, lost, () => offline
         ? Response.json({ error: "Indisponible" }, { status: 503 })
         : Response.json(transferred ? [] : [withWaitlist]));
-      const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Revérifier mes droits");
       await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier vos droits de gestion."));
+      expect(rightsButtons()).toHaveLength(1);
       expect(host.textContent?.includes("La modification de la liste d’attente a été refusée.")).toBe(!lost);
       expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
       expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull();
       expect(requests).toEqual(["PUT réglages", "GET catalogue"]);
 
       offline = false;
-      await act(async () => retry()!.click());
+      await act(async () => rightsButtons()[0].click());
       if (transferred) {
         await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
         expect(host.querySelector("#owned-profile-name")).toBeNull();
@@ -319,7 +355,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
         await vi.waitFor(() => expect(host).toHaveTextContent("La liste d’attente est ouverte."));
         expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
       }
-      expect(retry()).toBeUndefined();
+      expect(rightsButtons()).toHaveLength(0);
       expect(requests).toEqual(["PUT réglages", "GET catalogue", "GET catalogue", ...(transferred ? [] : ["GET public"])]);
     });
 
@@ -568,10 +604,13 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(requests).toEqual(["PUT profil", "GET catalogue", "GET catalogue", "GET profil"]);
   });
 
-  it.each([true, false])("retire les commandes si la session change pendant le contrôle (lien direct %s)", async direct => {
+  it.each([
+    [true, 409], [false, 409], [true, 401], [false, 401],
+  ] as const)("retire les commandes en cas de refus de session (lien direct %s, statut %s)", async (direct, status) => {
     const { requests } = await editBeforeTransfer(direct, false,
-      () => Response.json({ error: "Session modifiée" }, { status: 409 }));
+      () => Response.json({ error: status === 409 ? "Session modifiée" : "Session expirée" }, { status }));
     await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
+    expect(host).not.toHaveTextContent("Revérifier mes droits");
     expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
     expect(requests).toEqual(["PUT profil", "GET catalogue"]);
   });
@@ -1357,10 +1396,12 @@ describe("entry to the owned merchant catalogue", () => {
     expect(host).toHaveTextContent("Modifier ma fiche");
     expect(host.querySelector("[data-gallery]")).toBeInTheDocument();
 
+    await vi.waitFor(() => expect(button("Revérifier mes droits")).toBeEnabled());
+    expect(host).toHaveTextContent("Impossible de vérifier vos droits de gestion.");
     const callsBeforeRemoval = fetchOwned.mock.calls.length;
     catalogue = () => Promise.resolve(Response.json([remaining]));
-    await act(async () => { await reload(); });
-    expect(cache.getQueryData(queryKey)).toEqual([remaining]);
+    await act(async () => button("Revérifier mes droits")!.click());
+    await vi.waitFor(() => expect(cache.getQueryData(queryKey)).toEqual([remaining]));
     const removed = () => expect(host.querySelector('[role="alert"]'))
       .toHaveTextContent("Cette fiche ne fait plus partie des commerces que vous pouvez gérer.");
     await vi.waitFor(removed);

@@ -747,12 +747,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             <Button asChild variant="outline">
               <Link to={ownedListingReviewManagementUrl(managedPlace.id)}>Gérer les avis</Link>
             </Button>}
-          {tab === "merchant" && waitlistCheck && list.isRefetchError && (
+          {tab === "merchant" && list.isRefetchError && (!managedEntry || waitlistCheck) && (
             <div className="space-y-2 rounded-md border p-3">
               <p role="alert">
-                {waitlistCheck === "refused"
-                  ? "La modification de la liste d’attente a été refusée."
-                  : "Le réglage de la liste d’attente reste à confirmer."}{" "}
+                {waitlistCheck === "refused" && "La modification de la liste d’attente a été refusée. "}
+                {waitlistCheck === "unconfirmed" && "Le réglage de la liste d’attente reste à confirmer. "}
                 Impossible de vérifier vos droits de gestion.
               </p>
               <Button type="button" variant="outline" disabled={list.isFetching} onClick={() => void checkManagement()}>

@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion depuis la fiche après une interruption du catalogue | 135 tests ciblés réussis, brouillon préservé si la gestion reste valide et fiche fermée après transfert, contrôler la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver la saisie dans les six autres rubriques si l’écriture n’a pas commencé | six échecs reproduits puis 147 tests ciblés réussis, contrôler la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | garder le reçu de dépôt accessible au retour dans la console | 43 tests ciblés réussis, relecture conservée sans nouvelle création et sans faux état vide, vérifier la CI sous gel VPS2
