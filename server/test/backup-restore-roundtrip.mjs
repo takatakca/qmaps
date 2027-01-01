@@ -424,7 +424,12 @@ function checkCopies(template) {
       ON public.business_content TO anon, authenticated;`;
   withDatabase(template, "qmaps_ci_access_equivalent_" + suffix, database => {
     execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c",
-      listingColumns + roleColumns + preferenceColumns + contentColumns + receiptColumns]);
+      listingColumns + roleColumns + preferenceColumns + contentColumns + receiptColumns + `
+        ALTER TABLE public.qmaps_directory_preferences
+          RENAME CONSTRAINT qmaps_directory_preferences_business_id_fkey TO restored_business_fk;
+        ALTER TABLE qmaps_private.owner_transfer_initiations
+          RENAME CONSTRAINT owner_transfer_initiations_transfer_id_key TO restored_transfer_key;
+        ALTER INDEX public.qmaps_claim_submission_key RENAME TO restored_submission_key;`]);
     execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
   });
   const equivalent = execute("sh", [checker, stale]);
@@ -448,6 +453,14 @@ function checkCopies(template) {
     create: preferenceColumns + "REVOKE INSERT (business_id) ON public.qmaps_directory_preferences FROM authenticated",
     view: preferenceColumns + "REVOKE UPDATE (viewed_at) ON public.qmaps_directory_preferences FROM authenticated",
     dismiss: preferenceColumns + "REVOKE UPDATE (dismissed) ON public.qmaps_directory_preferences FROM authenticated",
+    // A copy can still serve the old history even though the next save fails.
+    missingKey: "ALTER TABLE public.qmaps_directory_preferences DROP CONSTRAINT qmaps_directory_preferences_pkey",
+    deferredKey: `ALTER TABLE public.qmaps_directory_preferences
+      DROP CONSTRAINT qmaps_directory_preferences_pkey, ADD PRIMARY KEY (user_id, business_id) DEFERRABLE`,
+    accountLink: "ALTER TABLE public.qmaps_directory_preferences DROP CONSTRAINT qmaps_directory_preferences_user_id_fkey",
+    placeCascade: `ALTER TABLE public.qmaps_directory_preferences
+      DROP CONSTRAINT qmaps_directory_preferences_business_id_fkey,
+      ADD FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE RESTRICT`,
     rowSecurity: "ALTER TABLE public.qmaps_directory_preferences DISABLE ROW LEVEL SECURITY",
     missingPolicy: "DROP POLICY qmaps_directory_preferences_own ON public.qmaps_directory_preferences",
     dismissalPolicy: `ALTER POLICY qmaps_directory_preferences_own ON public.qmaps_directory_preferences
@@ -484,6 +497,13 @@ function checkCopies(template) {
     return definition[0].replace(/^create function/i, "create or replace function");
   }
   checkWorkflowChanges({
+    submissionPredicate: `DROP INDEX public.qmaps_claim_submission_key;
+      CREATE UNIQUE INDEX qmaps_claim_submission_key ON public.business_claim_requests (business_id, user_id, submission_id)
+        WHERE submission_id IS NOT NULL AND status = 'pending'`,
+    transferKey: `ALTER TABLE qmaps_private.owner_transfer_initiations
+      DROP CONSTRAINT owner_transfer_initiations_transfer_id_key`,
+    transferLink: `ALTER TABLE qmaps_private.owner_transfer_initiations
+      DROP CONSTRAINT owner_transfer_initiations_transfer_id_fkey`,
     attributionGrant: "GRANT EXECUTE ON FUNCTION qmaps_private.check_review_attribution() TO service_role",
     coverRoutine: "ALTER FUNCTION qmaps_private.check_cover_owner() RESET search_path",
     coverWrite: "REVOKE UPDATE ON qmaps_private.gallery_covers FROM qmaps_gateway",

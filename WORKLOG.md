@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les clés des reçus de gestion et de l’historique nº 35 après restauration | 13 archives altérées refusées, deux témoins et trois schémas antérieurs acceptés, confirmer la CI et la recette connectée sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier après restauration les protections de la galerie et des avis lors d’une attribution | 15 écarts refusés, quatre schémas antérieurs acceptés et 13 comparaisons du nº 35 réussies, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | attendre la décision de revendication ou de transfert avant de publier un avis et indiquer la gestion sur le reçu privé | 24 écritures vérifiées par version sur 075 et 19 comparaisons du nº 35, confirmer la CI sous gel VPS2

@@ -110,6 +110,28 @@ WITH workflow_state AS (
     ) AS state
     FROM pg_namespace n WHERE n.nspname IN ('auth', 'public', 'qmaps_private')
   UNION ALL
+  -- Restoring the same receipts without their keys changes how the next
+  -- submission, transfer or deletion behaves. Ignore local names and OIDs.
+  SELECT 'workflow_key', c.conrelid::regclass::text || '/' || pg_get_constraintdef(c.oid),
+    jsonb_build_array(c.conrelid::regclass::text, pg_get_constraintdef(c.oid))
+    FROM pg_constraint c
+    WHERE c.contype IN ('p','u','f') AND c.conrelid IN (
+      'public.business_claim_requests'::regclass, 'public.business_owner_transfer_requests'::regclass,
+      to_regclass('qmaps_private.place_creation_requests'), to_regclass('qmaps_private.owner_transfer_decisions'),
+      to_regclass('qmaps_private.owner_transfer_initiations'))
+  UNION ALL
+  -- The partial submission key from 013 is an index, not a constraint.
+  SELECT 'claim_submission_index', definition::text, definition
+    FROM (
+      SELECT jsonb_build_array(i.indisvalid, i.indimmediate,
+        ARRAY(SELECT pg_get_indexdef(i.indexrelid, k, false)
+              FROM generate_series(1, i.indnkeyatts) k ORDER BY k),
+        pg_get_expr(i.indpred, i.indrelid)) AS definition
+      FROM pg_index i
+      WHERE i.indrelid = 'public.business_claim_requests'::regclass
+        AND i.indisunique AND i.indpred IS NOT NULL
+    ) AS submission_keys
+  UNION ALL
   -- Compare trigger events, predicates and actual implementations. A
   -- matching name and an enabled trigger do not prove identical behaviour.
   SELECT 'ownership_trigger', t.tgrelid::regclass::text || '/' || t.tgname,
@@ -380,6 +402,14 @@ SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(p)
 -- hide a missing viewer policy or a WITH CHECK that rejects dismissals.
 -- pg_policies resolves role names and deparses expressions across restores.
 SET search_path TO pg_catalog;
+-- ON CONFLICT (user_id, business_id) needs an immediate key. Both
+-- references must still cascade even when the restored history is empty.
+-- Compare definitions rather than the database-local OIDs or key names.
+SELECT pg_get_constraintdef(oid) AS definition
+  FROM pg_constraint
+  WHERE conrelid = 'public.qmaps_directory_preferences'::regclass AND contype IN ('p','u','f')
+  ORDER BY pg_get_constraintdef(oid) COLLATE "C";
+
 -- The effective category view reads with the viewer's privileges. Check
 -- its definition and execution mode as well as each underlying policy.
 SELECT encode(sha256(convert_to(jsonb_build_array(
