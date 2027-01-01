@@ -82,8 +82,9 @@ WITH workflow_state AS (
     ) AS state
     FROM pg_namespace n WHERE n.nspname IN ('auth', 'public', 'qmaps_private')
   UNION ALL
-  -- Reads and post creation use effective column grants. Equivalent table
-  -- and column grants must compare equal, even across older schemas.
+  -- Compare effective column grants, including on empty tables. A restored
+  -- listing can still be readable when creation or receipt replay is broken.
+  -- The private ledger is optional before migration 017.
   SELECT 'listing_access', a.attrelid::regclass::text || '/' || a.attname || '/' || op.name, jsonb_build_array(
       a.attrelid::regclass::text, a.attname, op.name,
       has_column_privilege('anon', a.attrelid, a.attnum, op.name),
@@ -93,8 +94,10 @@ WITH workflow_state AS (
     FROM pg_attribute a
     CROSS JOIN (VALUES ('SELECT'), ('INSERT')) AS op(name)
     WHERE a.attrelid IN ('public.businesses'::regclass, 'public.reviews'::regclass,
-                         'public.profiles'::regclass, 'public.business_content'::regclass)
-      AND (op.name = 'SELECT' OR a.attrelid = 'public.business_content'::regclass)
+                         'public.profiles'::regclass, 'public.business_content'::regclass,
+                         to_regclass('qmaps_private.place_creation_requests'))
+      AND (op.name = 'SELECT' OR a.attrelid IN ('public.businesses'::regclass, 'public.business_content'::regclass,
+                                                to_regclass('qmaps_private.place_creation_requests')))
       AND a.attnum > 0 AND NOT a.attisdropped
   UNION ALL
   -- The verifier reads as the backup role. A restored policy can still

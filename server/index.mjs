@@ -512,7 +512,6 @@ async function route(req, res) {
     const { rows: [schema] } = await pool.query(`
       WITH dependencies AS (
         SELECT to_regclass('qmaps_private.accounts') AS accounts,
-               to_regclass('qmaps_private.place_creation_requests') AS receipt,
                to_regclass('public.businesses') AS businesses
       )
       SELECT coalesce(has_schema_privilege(to_regnamespace('qmaps_private'), 'USAGE')
@@ -523,8 +522,6 @@ async function route(req, res) {
         AND has_any_column_privilege(to_regclass('qmaps_private.media'), 'SELECT')
         AND has_table_privilege(to_regclass('qmaps_private.sessions'), 'DELETE')
         AND has_table_privilege(to_regclass('qmaps_private.attempts'), 'DELETE')
-        AND has_table_privilege(receipt, 'SELECT')
-        AND has_table_privilege(receipt, 'INSERT')
         AND to_regprocedure('qmaps_private.qmaps_public_review_totals(uuid)') IS NOT NULL
         AND (${ownerMenuReady})
         AND (${ownerOperatingStatusReady})
@@ -565,6 +562,11 @@ async function route(req, res) {
             (current_user, 'qmaps_private.attempts', 'INSERT', ARRAY['key','expires_at','attempts']),
             (current_user, 'qmaps_private.attempts', 'UPDATE', ARRAY['attempts']),
             (current_user, 'public.businesses', 'SELECT', ARRAY['is_active']),
+            -- Both creation routes write the listing as its owner. The keyed
+            -- route reads and records the receipt under the gateway role.
+            ('authenticated', 'public.businesses', 'INSERT', ARRAY['name','city','address','owner_user_id']),
+            (current_user, 'qmaps_private.place_creation_requests', 'SELECT', ARRAY['user_id','request_id','place_id','payload_hash','name','city']),
+            (current_user, 'qmaps_private.place_creation_requests', 'INSERT', ARRAY['user_id','request_id','place_id','payload_hash','name','city']),
             ('authenticated', 'public.user_roles', 'SELECT', ARRAY['user_id','role']),
             -- Both listing views read the storefront action. Only the anonymous
             -- feed orders by created_at. Idempotent owner posts also supply id.

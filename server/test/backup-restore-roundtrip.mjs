@@ -385,6 +385,11 @@ function checkCopies(template) {
         FROM pg_attribute WHERE attrelid = 'public.businesses'::regclass AND attnum > 0 AND NOT attisdropped;
       EXECUTE format('GRANT SELECT (%s) ON public.businesses TO authenticated', columns_to_read);
     END $$;`;
+  const receiptColumns = `
+    REVOKE SELECT, INSERT ON qmaps_private.place_creation_requests FROM qmaps_gateway;
+    GRANT SELECT (user_id,request_id,place_id,payload_hash,name,city),
+          INSERT (user_id,request_id,place_id,payload_hash,name,city)
+      ON qmaps_private.place_creation_requests TO qmaps_gateway;`;
   const preferenceColumns = `
     REVOKE SELECT, INSERT, UPDATE ON public.qmaps_directory_preferences FROM authenticated;
     GRANT SELECT (user_id,business_id,viewed_at,dismissed),
@@ -397,7 +402,7 @@ function checkCopies(template) {
       ON public.business_content TO anon, authenticated;`;
   withDatabase(template, "qmaps_ci_access_equivalent_" + suffix, database => {
     execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c",
-      listingColumns + preferenceColumns + contentColumns]);
+      listingColumns + preferenceColumns + contentColumns + receiptColumns]);
     execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
   });
   const equivalent = execute("sh", [checker, stale]);
@@ -483,6 +488,9 @@ function checkCopies(template) {
     reviewPolicy: 'ALTER POLICY "Reviews readable by everyone" ON public.reviews USING (false)',
     contentPolicy: 'ALTER POLICY "visible_content" ON public.business_content USING (false)',
     reviewRead: "REVOKE SELECT (owner_replied_at) ON public.reviews FROM authenticated",
+    creation: "REVOKE INSERT (owner_user_id) ON public.businesses FROM authenticated",
+    creationRead: receiptColumns + "REVOKE SELECT (payload_hash) ON qmaps_private.place_creation_requests FROM qmaps_gateway",
+    creationWrite: receiptColumns + "REVOKE INSERT (request_id) ON qmaps_private.place_creation_requests FROM qmaps_gateway",
     owner: listingColumns + "REVOKE SELECT (owner_user_id) ON public.businesses FROM authenticated",
     listing: "REVOKE SELECT (owner_user_id) ON public.businesses FROM qmaps_gateway",
     exposure: "GRANT SELECT (price_level) ON public.businesses TO qmaps_gateway",

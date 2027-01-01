@@ -458,9 +458,25 @@ execute_sql 'revoke select (id,business_id,user_id,kind,guest_name,party_size,st
   grant select on public.guest_requests to authenticated' >/dev/null
 printf '%s\n' 'Both health aliases require the public listing, claim decision and waitlist grants.'
 
-check_schema_grant 'the receipt INSERT grant' \
-  'revoke insert on qmaps_private.place_creation_requests from qmaps_gateway' \
-  'grant insert on qmaps_private.place_creation_requests to qmaps_gateway'
+for column in name city address owner_user_id; do
+  check_schema_grant "the listing creation $column INSERT grant" \
+    "revoke insert ($column) on public.businesses from authenticated" \
+    "grant insert ($column) on public.businesses to authenticated"
+done
+# Complete column grants suffice for both creation and exact receipt replay.
+receipt_columns='user_id,request_id,place_id,payload_hash,name,city'
+execute_sql "revoke select,insert on qmaps_private.place_creation_requests from qmaps_gateway;
+  grant select ($receipt_columns),insert ($receipt_columns) on qmaps_private.place_creation_requests to qmaps_gateway" >/dev/null
+node "$candidate/server/test/schema-readiness-live.mjs" ready
+for privilege in select insert; do
+  for column in user_id request_id place_id payload_hash name city; do
+    check_schema_grant "the creation receipt $column $privilege grant" \
+      "revoke $privilege ($column) on qmaps_private.place_creation_requests from qmaps_gateway" \
+      "grant $privilege ($column) on qmaps_private.place_creation_requests to qmaps_gateway"
+  done
+done
+execute_sql "revoke select ($receipt_columns),insert ($receipt_columns) on qmaps_private.place_creation_requests from qmaps_gateway;
+  grant select,insert on qmaps_private.place_creation_requests to qmaps_gateway" >/dev/null
 check_schema_grant 'the authenticated claim-history EXECUTE grant' \
   'revoke execute on function public.qmaps_own_place_claim_history(uuid) from authenticated' \
   'grant execute on function public.qmaps_own_place_claim_history(uuid) to authenticated'
