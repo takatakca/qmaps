@@ -423,6 +423,35 @@ async function canReadOwnedFields(db, columns, related = {}, routine = null) {
   return reader.available;
 }
 
+function postNotAttempted(res) {
+  return reply(res, 503, {
+    code: "post_publication_not_attempted", error: "Publication temporairement indisponible.",
+  });
+}
+
+// The Web client confirms an interrupted publication through the public feed.
+// A keyed retry also reads the original row as the owner. RETURNING alone
+// needs only id and title for legacy clients without a request identifier.
+async function postAvailable(db, operation) {
+  const { rows: [access] } = await db.query(`
+    SELECT NOT EXISTS (
+      SELECT 1 FROM (VALUES
+        ('anon', 'business_content', 'SELECT', ARRAY['id','business_id','kind','title','body','link_url','is_published','created_at']),
+        ('anon', 'businesses', 'SELECT', ARRAY['id','is_active']),
+        ('authenticated', 'business_content', 'SELECT', CASE WHEN $1 = 'keyed'
+          THEN ARRAY['id','business_id','kind','title','body','is_published'] ELSE ARRAY['id','title'] END),
+        ('authenticated', 'business_content', 'INSERT', CASE WHEN $1 = 'keyed'
+          THEN ARRAY['id','business_id','kind','title','body','is_published'] ELSE ARRAY['business_id','kind','title','body','is_published'] END)
+      ) AS required(role_name,relation_name,privilege_name,fields)
+      CROSS JOIN LATERAL unnest(required.fields) AS needed(field)
+      LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=to_regclass('public.' || required.relation_name)
+        AND a.attname=needed.field AND a.attnum>0 AND NOT a.attisdropped
+      WHERE (required.role_name='anon' OR $1 <> 'feed')
+        AND has_column_privilege(required.role_name,a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
+    ) AS available`, [operation]);
+  return access.available;
+}
+
 // The history routine resolves the listing status itself. Only current
 // claim state and the private catalogue project ownedClaimVisible directly.
 function canReadManagement(db, extra = []) {
@@ -2477,15 +2506,23 @@ async function route(req, res) {
     }, { readOnly: true });
     return reply(res, 200, menu);
   }
-  if (id && action)
-    first(
-      await scoped(id, (db) =>
-        db.query(
-          "SELECT id FROM public.businesses WHERE id=$1 AND is_active AND public.qmaps_can_see_publisher(owner_user_id)",
-          [business],
-        ),
-      ),
-    );
+  if (id && action) {
+    const publishingPost = action === "posts" && method === "POST";
+    if (publishingPost) checkExpectedAccount(url.searchParams, id);
+    const visible = await scoped(id, async db => {
+      if (action === "posts" && !await canReadOwnedFields(db, ["is_active"], {}, "public.qmaps_can_see_publisher(uuid)"))
+        return null;
+      return db.query(
+        "SELECT id FROM public.businesses WHERE id=$1 AND is_active AND public.qmaps_can_see_publisher(owner_user_id)",
+        [business],
+      );
+    });
+    if (visible === null) {
+      if (publishingPost) return postNotAttempted(res);
+      throw new ApiError(503, "Lecture des actualités temporairement indisponible.");
+    }
+    first(visible);
+  }
   if (!action && method === "GET") {
     // Public links omit account. A claim refresh must still match its original viewer.
     if (url.searchParams.has("account")) requireBoundAccount(url.searchParams, requireUser(id));
@@ -2575,19 +2612,16 @@ async function route(req, res) {
     );
     return reply(res, 204);
   }
-  if (action === "posts" && method === "GET")
-    return reply(
-      res,
-      200,
-      (
-        await scoped(null, (db) =>
-          db.query(
-            "SELECT id,title,body,link_url FROM public.business_content WHERE business_id=$1 AND kind='post' AND is_published ORDER BY created_at DESC,id DESC",
-            [business],
-          ),
-        )
-      ).rows,
-    );
+  if (action === "posts" && method === "GET") {
+    const posts = await scoped(null, async db => {
+      if (!await postAvailable(db, "feed")) throw new ApiError(503, "Lecture des actualités temporairement indisponible.");
+      return db.query(
+        "SELECT id,title,body,link_url FROM public.business_content WHERE business_id=$1 AND kind='post' AND is_published ORDER BY created_at DESC,id DESC",
+        [business],
+      );
+    }, { readOnly: true });
+    return reply(res, 200, posts.rows);
+  }
   if (action === "guest-settings" && method === "GET")
     return reply(
       res,
@@ -2625,7 +2659,6 @@ async function route(req, res) {
     return reply(res, 204);
   }
   if (action === "posts" && method === "POST") {
-    checkExpectedAccount(url.searchParams, id);
     const obj = await body(req, postContentBodyLimit);
     if (![obj.title, obj.body].every(storableText))
       throw new ApiError(400, "Contenu de publication invalide");
@@ -2636,17 +2669,27 @@ async function route(req, res) {
       throw new ApiError(400, "Référence de publication invalide");
     }
     const post = await scoped(id, async (db) => {
-      if (requestId === undefined) return first(await db.query(
-        "INSERT INTO public.business_content(business_id,kind,title,body,is_published) VALUES($1,'post',$2,$3,true) RETURNING id,title",
-        values,
-      ));
-      const priorOrNew = [...values, requestId];
-      const inserted = await db.query(
-        `INSERT INTO public.business_content(id,business_id,kind,title,body,is_published)
-         VALUES($4,$1,'post',$2,$3,true) ON CONFLICT (id) DO NOTHING RETURNING id,title`,
-        priorOrNew,
-      );
-      if (inserted.rowCount) return inserted.rows[0];
+      if (!await postAvailable(db, requestId === undefined ? "legacy" : "keyed")) return null;
+      const inserted = requestId === undefined
+        ? await db.query(
+          "INSERT INTO public.business_content(business_id,kind,title,body,is_published) VALUES($1,'post',$2,$3,true) RETURNING id,title",
+          values,
+        )
+        : await db.query(
+          `INSERT INTO public.business_content(id,business_id,kind,title,body,is_published)
+           VALUES($4,$1,'post',$2,$3,true) ON CONFLICT (id) DO NOTHING RETURNING id,title`,
+          [...values, requestId],
+        );
+      if (inserted.rowCount) {
+        // The FK check waits for a transfer's FOR UPDATE lock, but INSERT's
+        // policy saw the previous owner. Read a fresh snapshot while the FK
+        // still holds KEY SHARE. Throwing rolls back the unpublished row.
+        const owner = await db.query(
+          "SELECT id FROM public.businesses WHERE id=$1 AND owner_user_id=$2 AND is_active", [business, id],
+        );
+        if (!owner.rowCount) throw new ApiError(403, "Accès refusé");
+        return inserted.rows[0];
+      }
       // Use a fresh statement in the same transaction: a racing insert may
       // have committed after the INSERT statement's snapshot was taken.
       const existing = await db.query(
@@ -2654,11 +2697,13 @@ async function route(req, res) {
          JOIN public.businesses b ON b.id=c.business_id
          WHERE c.business_id=$1 AND c.title=$2 AND c.body=$3 AND c.id=$4
            AND c.kind='post' AND c.is_published AND b.is_active AND b.owner_user_id=$5`,
-        [...priorOrNew, id],
+        [...values, requestId, id],
       );
       if (!existing.rowCount) throw new ApiError(409, "Référence déjà utilisée pour une autre publication");
       return existing.rows[0];
     });
+    // Only the preflight can say this attempt did not reach INSERT.
+    if (post === null) return postNotAttempted(res);
     return reply(res, 201, post);
   }
   if (action === "guest-settings" && method === "PUT") {

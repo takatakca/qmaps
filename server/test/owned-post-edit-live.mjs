@@ -23,7 +23,9 @@ function postFixtureRequest(localApi) {
       assert.deepEqual(response.headers.get("cache-control")?.split(",").map(v => v.trim()).sort(), ["no-store", "private"]);
     }
     const result = await response.json();
-    if (status === 503 && (method === "PUT" || method === "DELETE")) {
+    if (status === 503 && method === "POST") {
+      assert.deepEqual(result, { code: "post_publication_not_attempted", error: "Publication temporairement indisponible." });
+    } else if (status === 503 && (method === "PUT" || method === "DELETE")) {
       assert.deepEqual(result, method === "PUT"
         ? { code: "post_edit_not_attempted", error: "Modification de l’actualité temporairement indisponible." }
         : { code: "post_withdrawal_not_attempted", error: "Retrait de l’actualité temporairement indisponible." });
@@ -32,7 +34,7 @@ function postFixtureRequest(localApi) {
   };
 }
 
-export async function verifyOwnedPostPublication({ localApi, owner }) {
+export async function verifyOwnedPostPublication({ localApi, owner, fixtureSql }) {
   const request = postFixtureRequest(localApi);
   const place = await request("places", { member: owner, method: "POST", status: 201,
     data: { name: "Création d’actualités en recette", city: "Québec", address: "Adresse de recette" } });
@@ -63,11 +65,62 @@ export async function verifyOwnedPostPublication({ localApi, owner }) {
   assert.deepEqual(posts.find(post => post.id === requestId), { id: requestId, title, body, link_url: null });
   assert.deepEqual(posts.find(post => post.id === old.id),
     { id: old.id, title: old.title, body: "Texte historique.", link_url: null });
-  console.log("QMAPS post creation: exact Unicode limits, size of valid escaped JSON, compatible receipt and rejected invalid fields.");
+  const sql = statement => fixtureSql({ listing: place.id }, statement);
+  const count = () => sql("SELECT count(*) FROM public.business_content WHERE business_id=:'listing';").trim();
+  const next = { title: "Nouvelle du jour", body: "Ouverture à 8 h.", requestId: randomUUID() };
+  const columns = "(id,business_id,kind,title,body,link_url,is_published,created_at)";
+  try {
+    sql(`REVOKE SELECT ON public.business_content FROM anon, authenticated;
+         GRANT SELECT ${columns} ON public.business_content TO anon, authenticated;`);
+    for (const [grant, role] of [
+      ["INSERT (id)", "authenticated"], ["INSERT (body)", "authenticated"],
+      ["SELECT (body)", "authenticated"], ["SELECT (created_at)", "anon"],
+    ]) {
+      sql(`REVOKE ${grant} ON public.business_content FROM ${role};`);
+      for (const browser of [true, false]) {
+        await publish(next, { browser, token: null, status: 401 });
+        await request(`${feed}?account=${randomUUID()}`, { member: owner, method: "POST", browser, data: next, status: 409 });
+        await publish({ ...next, title: "" }, { browser, status: 400 });
+        await publish(next, { browser, status: 503 });
+        if (role === "anon") await request(feed, { browser, status: 503 });
+        else assert.deepEqual(await request(feed, { browser }), posts);
+      }
+      assert.equal(count(), "2");
+      sql(`GRANT ${grant} ON public.business_content TO ${role};`);
+    }
+
+    const visibility = "public.qmaps_can_see_publisher(uuid)";
+    sql(`REVOKE EXECUTE ON FUNCTION ${visibility} FROM authenticated;`);
+    try {
+      for (const browser of [true, false]) {
+        assert.deepEqual(await request(feed, { browser }), posts);
+        await request(feed, { member: owner, browser, status: 503 });
+        await request(`${feed}?account=${randomUUID()}`, { member: owner, method: "POST", browser, data: next, status: 409 });
+        await publish(next, { browser, status: 503 });
+      }
+    } finally {
+      sql(`GRANT EXECUTE ON FUNCTION ${visibility} TO authenticated;`);
+    }
+
+    // Legacy callers do not supply an id. Neither caller needs to insert a link.
+    sql("REVOKE INSERT (id,link_url) ON public.business_content FROM authenticated;");
+    await publish({ title: "Ancien client", body: "Sans référence." }, { browser: false });
+    sql("GRANT INSERT (id) ON public.business_content TO authenticated;");
+    const receipt = { id: next.requestId, title: next.title };
+    assert.deepEqual(await publish(next), receipt);
+    assert.deepEqual(await publish(next, { browser: false }), receipt);
+    await publish({ ...next, body: "Autre texte." }, { status: 409 });
+    assert.equal(count(), "4");
+  } finally {
+    sql(`REVOKE SELECT ${columns} ON public.business_content FROM anon, authenticated;
+         GRANT SELECT ON public.business_content TO anon, authenticated;
+         GRANT INSERT (id,body,link_url) ON public.business_content TO authenticated;`);
+  }
+  console.log("QMAPS post creation: Unicode limits, unavailable feed or insert, legacy receipt and idempotent retry.");
 }
 
 export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observer, noTermsOwner, otherListing, fixtureSql }) {
-  await verifyOwnedPostPublication({ localApi, owner });
+  await verifyOwnedPostPublication({ localApi, owner, fixtureSql });
   const request = postFixtureRequest(localApi);
   const place = await request("places", { member: owner, method: "POST", status: 201,
     data: { name: "Publications à modifier en recette", city: "Québec", address: "Adresse de recette" } });
@@ -315,11 +368,13 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
   stdin.on("error", error => { inputError = error; });
   const editController = new AbortController();
   const firstContent = { title: first.title, body: first.body };
-  let formerOwner;
+  let formerOwner, publication;
   let commit = false;
   try {
     stdin.write(
       "BEGIN;\nSET LOCAL lock_timeout='7s';\nSET LOCAL idle_in_transaction_session_timeout='12s';\n" +
+      // The approval routine locks the listing FOR UPDATE before changing its owner.
+      "SELECT id FROM public.businesses WHERE id=:'listing' FOR UPDATE;\n" +
       "UPDATE public.businesses SET owner_user_id=:'next_owner' WHERE id=:'listing';\n",
     );
     const transferPid = await waitForActivity(() => Number(sql(`
@@ -337,15 +392,25 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
         AND query LIKE 'SELECT * FROM public.qmaps_edit_owned_post_content_guarded(%'
         AND ${transferPid} = ANY (pg_blocking_pids(pid)));`).trim() === "t");
     assert.ok(blocked, "Edit must wait for the listing lock before confirming the current owner");
+    publication = request(scoped(feed, owner), {
+      member: owner, method: "POST", data: { ...next, requestId: randomUUID() }, status: 403,
+      signal: AbortSignal.any([editController.signal, AbortSignal.timeout(10_000)]),
+    }).then(() => null, error => error);
+    const inserting = await waitForActivity(() => sql(`
+      SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+      WHERE datname=current_database() AND wait_event_type='Lock'
+        AND query LIKE 'INSERT INTO public.business_content(%');`).trim() === "t");
+    assert.ok(inserting, "The new post must reach its FK check while the transfer is still pending");
     commit = true;
   } finally {
     if (!commit) editController.abort();
     stdin.end(commit ? "COMMIT;\n" : "ROLLBACK;\n");
-    const [transferError, editError] = await Promise.all([transferResult, formerOwner]);
+    const [transferError, editError, publicationError] = await Promise.all([transferResult, formerOwner, publication]);
     if (commit) {
       assert.ifError(inputError);
       assert.ifError(transferError);
       assert.ifError(editError);
+      assert.ifError(publicationError);
     }
   }
   await exact(first.requestId, owner, { status: 404 });

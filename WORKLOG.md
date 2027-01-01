@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger la première publication pendant un transfert et vérifier le fil avant insertion | deux publications de l’ancien titulaire annulées en recette, 31 interruptions vérifiées et nº 35 stable, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les reçus de modification et de retrait des actualités après attribution | deux écritures sans relecture et deux faux 403 corrigés, transfert concurrent et nº 35 vérifiés en recette, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger le reçu du bouton d’action après attribution | insertion sans relecture et faux 403 reproduits puis corrigés sur HTTP Web et natif, nº 35 stable après transfert et retour arrière, confirmer la CI sous gel VPS2
