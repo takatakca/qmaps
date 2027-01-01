@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger la couverture de galerie lors du transfert de gestion | quatre choix périmés annulés, 24 interruptions et treize comparaisons du nº 35 en recette, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les inscriptions tardives et distinguer les interruptions avant inscription ou annulation | quatre courses et 36 interruptions vérifiées en recette, dix comparaisons du nº 35 stables, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger les réglages de liste et de réservations pendant un transfert | quatre écritures périmées annulées, 32 interruptions et dix comparaisons du nº 35 vérifiées, confirmer la CI sous gel VPS2

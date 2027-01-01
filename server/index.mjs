@@ -2539,7 +2539,10 @@ async function route(req, res) {
       (method === "POST" && photo[2] === "report"))
   ) {
     checkExpectedAccount(url.searchParams, requireUser(id));
-    await changePhoto(pool, photo[1], id, photo[2] || "delete");
+    const changed = await changePhoto(pool, photo[1], id, photo[2] || "delete");
+    if (changed === false) return reply(res, 503, {
+      code: "gallery_cover_not_attempted", error: "Choix de la couverture temporairement indisponible.",
+    });
     return reply(res, 204);
   }
   if (photo && !photo[2] && method === "GET") {

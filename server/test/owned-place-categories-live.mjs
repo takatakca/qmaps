@@ -146,7 +146,30 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
   const accept = (member, options) => request(receipt(member), member, { method: "PATCH",
     data: { from: "pending", to: "accepted" }, ...options });
   const variables = { transfer: randomUUID(), place: place.id, owner: owner.user_id, request: pending.id,
-    successor: successor.user_id, admin: admin.user_id };
+    successor: successor.user_id, admin: admin.user_id, first: randomUUID(), late: randomUUID(), next: randomUUID() };
+  const gallery = member => request(`places/${place.id}/photos?account=${member.user_id}`, member);
+  const choose = (photo, member, options = {}) => request(`photos/${photo}/cover?account=${member.user_id}`,
+    member, { method: "PUT", status: 204, ...options });
+  fixtureSql(variables, `INSERT INTO qmaps_private.media(id,business_id,user_id,mime,data)
+    SELECT photo, :'place', author, 'image/png',
+      decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5+sAAAAASUVORK5CYII=', 'base64')
+    FROM (VALUES (:'first'::uuid,:'owner'::uuid), (:'late',:'owner'), (:'next',:'successor')) AS photos(photo,author);`);
+  await choose(variables.first, owner);
+  assert.equal((await gallery(owner)).photos[0].id, variables.first);
+  for (const permission of ["UPDATE", "SELECT"]) {
+    fixtureSql({}, `REVOKE ${permission} ON qmaps_private.gallery_covers FROM qmaps_gateway;`);
+    try {
+      const result = await choose(variables.late, owner, { status: 503 });
+      assert.equal(result.code, "gallery_cover_not_attempted");
+      if (permission === "UPDATE") assert.equal((await gallery(owner)).photos[0].id, variables.first);
+      else assert.deepEqual(Object.keys(await request(`places/${place.id}/photos`, owner, { status: 503 })), ["error"]);
+    } finally {
+      fixtureSql({}, `GRANT ${permission} ON qmaps_private.gallery_covers TO qmaps_gateway;`);
+    }
+  }
+  const storedCover = () => fixtureSql(variables,
+    "SELECT photo_id FROM qmaps_private.gallery_covers WHERE business_id=:'place';").trim();
+  assert.equal(storedCover(), variables.first);
   fixtureSql(variables, `INSERT INTO public.business_owner_transfer_requests
     (id,business_id,current_owner_user_id,requested_owner_user_id,status)
     VALUES (:'transfer',:'place',:'owner',:'successor','pending');`);
@@ -157,7 +180,7 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
   let inputError;
   stdin.on("error", error => { inputError = error; });
   const controller = new AbortController();
-  let oldOwner, queuedDecision, queuedSettings;
+  let oldOwner, queuedDecision, queuedSettings, queuedCover;
   let commit = false;
   async function waitFor(check) {
     const deadline = performance.now() + 7_000;
@@ -173,6 +196,7 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
       SET LOCAL idle_in_transaction_session_timeout='15s';
       SELECT id FROM public.guest_requests WHERE id=:'request' FOR UPDATE;
       SELECT business_id FROM public.guest_services WHERE business_id=:'place' FOR UPDATE;
+      SELECT business_id FROM qmaps_private.gallery_covers WHERE business_id=:'place' FOR UPDATE;
       SET LOCAL ROLE authenticated;
       SELECT set_config('qmaps.user_id',:'admin',true);
       SELECT status FROM public.qmaps_decide_standalone_owner_transfer(
@@ -202,11 +226,20 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
       WHERE wait_event_type='Lock' AND query LIKE 'INSERT INTO public.guest_services%'
         AND :'pid'::int=ANY(pg_blocking_pids(pid)));`).trim() === "t"),
     "The settings change must wait on this transfer before completing");
+    queuedCover = choose(variables.late, owner, { status: 403,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
+      .then(receipt => ({ receipt }), error => ({ error }));
+    assert.ok(await waitFor(() => fixtureSql({ pid }, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+      WHERE wait_event_type='Lock' AND query LIKE 'INSERT INTO qmaps_private.gallery_covers%'
+        AND :'pid'::int=ANY(pg_blocking_pids(pid)));`).trim() === "t"),
+    "The former owner's cover replacement must wait for this transfer");
     commit = true;
   } finally {
     if (!commit) controller.abort();
     stdin.end(commit ? "COMMIT;\n" : "ROLLBACK;\n");
-    const [decision, edit, queued, services] = await Promise.all([transfer, oldOwner, queuedDecision, queuedSettings]);
+    const [decision, edit, queued, services, cover] = await Promise.all([
+      transfer, oldOwner, queuedDecision, queuedSettings, queuedCover,
+    ]);
     if (commit) {
       assert.ifError(inputError);
       assert.ifError(decision.error);
@@ -214,9 +247,23 @@ export async function verifyOwnedCategoryTransferReceipt({ localApi, owner, succ
       assert.ifError(edit.error);
       assert.ifError(queued.error);
       assert.ifError(services.error);
+      assert.ifError(cover.error);
+      assert.deepEqual(cover.receipt, { error: "Une photo de votre commerce est requise" });
       assert.deepEqual(edit.receipt, { error: "Fiche introuvable" });
     }
   }
+  assert.equal(storedCover(), variables.first);
+  for (const member of [owner, successor, guest]) {
+    const { photos } = await gallery(member);
+    assert.equal(photos.length, 3);
+    assert.ok(photos.every(photo => !photo.cover && photo.merchant_photo === (photo.id === variables.next)));
+  }
+  await choose(variables.first, successor, { status: 403 });
+  await choose(variables.next, successor);
+  const { photos } = await gallery(guest);
+  assert.equal(photos[0].id, variables.next);
+  assert.deepEqual(photos.filter(photo => photo.cover), [photos[0]]);
+  console.log("Gallery: delayed choice rolled back, visitor photos retained, successor's cover first.");
   assert.deepEqual(await request(settings, successor), { reservations: true, waitlist: true });
   await setServices(successor, false);
   assert.deepEqual(await request(settings, guest), { reservations: false, waitlist: false });
