@@ -398,11 +398,16 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     setRemovedSelection(missingSelectedGrant);
     postSessionCheck.current?.abort();
   }, [missingSelectedGrant]);
-  const checkManagement = onProfileMissing ?? (async () => {
-    if (!selected) return false;
-    const latest = await list.refetch();
-    return latest.isSuccess && latest.data.some(item => item.id === selected.id);
-  });
+  // These callbacks are dependencies of the editors' initial reads. Refreshing
+  // the catalogue must not restart a section read that returned 404.
+  const refreshList = list.refetch;
+  const selectedId = selected?.id;
+  const checkManagement = useCallback(async () => {
+    if (onProfileMissing) return onProfileMissing();
+    if (!selectedId) return false;
+    const latest = await refreshList();
+    return latest.isSuccess && latest.data.some(item => item.id === selectedId);
+  }, [onProfileMissing, refreshList, selectedId]);
   const postsPlace = merchantSessionRefusal || selectedGrantRemoved ? undefined : selected?.id;
   const posts = useQuery({
     queryKey: postListKey(postsPlace),
@@ -762,10 +767,10 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
           )}
           {!selectedExampleTitle && managedPlace?.owner_operating_status_available === true &&
             <OwnedOperatingStatus key={`operating:${user.id}:${managedPlace.id}`} place={managedPlace.id}
-              viewer={user.id} disabled={list.isFetching} />}
+              viewer={user.id} disabled={list.isFetching} onManagementMissing={checkManagement} />}
           {!selectedExampleTitle && managedPlace?.owner_storefront_action_available === true &&
             <OwnedStorefrontAction key={`storefront:${user.id}:${managedPlace.id}`} place={managedPlace.id}
-              viewer={user.id} disabled={list.isFetching} />}
+              viewer={user.id} disabled={list.isFetching} onManagementMissing={checkManagement} />}
           {!selectedExampleTitle && managedPlace?.owner_menu_draft_available === true &&
             <OwnedMenuDraft place={managedPlace.id} viewer={user.id} disabled={list.isFetching} />}
           {!selectedExampleTitle && managedPlace?.owner_menu_availability_available === true &&
@@ -1184,6 +1189,13 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
   // Only an editor already open for this account and place may keep its
   // draft during a temporary outage. Never open a direct link from cache.
   const [checkingProfile, setCheckingProfile] = useState(false);
+  const refreshPlaces = places.refetch;
+  const checkProfile = useCallback(async () => {
+    setCheckingProfile(true);
+    const latest = await refreshPlaces();
+    if (!temporaryCatalogueFailure(latest.error)) setCheckingProfile(false);
+    return latest.isSuccess && latest.data.some(item => item.id === placeId);
+  }, [placeId, refreshPlaces]);
   const keepDraft = checkingProfile && places.isRefetchError && temporaryCatalogueFailure(places.error);
   if (places.isPending || !places.isFetchedAfterMount)
     return <p>Vérification de la gestion de cette fiche…</p>;
@@ -1217,12 +1229,7 @@ function ManagedMarketplace({ user, placeId, reviewsOnly = false, onVerifySessio
     </section>
   );
   return <Marketplace user={user} initialTab="merchant" initialPlace={place} managedEntry onVerifySession={onVerifySession}
-    onProfileMissing={async () => {
-      setCheckingProfile(true);
-      const latest = await places.refetch();
-      if (!temporaryCatalogueFailure(latest.error)) setCheckingProfile(false);
-      return latest.isSuccess && latest.data.some(item => item.id === placeId);
-    }} />;
+    onProfileMissing={checkProfile} />;
 }
 
 function verifiedBrowserAccount(current: QmapsUser): QmapsUser {

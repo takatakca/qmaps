@@ -74,7 +74,60 @@ async function waitForText(text: string) {
 }
 
 describe("historique réel des consultations", () => {
-  it.each(["compte", "préférences", "fiche", "vérification finale"] as const)(
+  it.each(["retrait dans une autre fenêtre", "attribution à un éditeur bloqué", "retrait contradictoire"] as const)(
+    "écarte une fiche devenue invisible pendant le chargement des détails (%s)", async change => {
+      const preference = preferencePath + "?account=" + accountA;
+      let release!: (response: Response) => void;
+      const delayed = new Promise<Response>(resolve => { release = resolve; });
+      const hidden = { id: place(1), dismissed: true, city: null, category_ids: [] };
+      let rows: unknown[] = [row(1), row(2), row(3)];
+      const request = mockFetch(path => {
+        if (path === prefix + "me") return userResponse(accountA);
+        if (path === preference) return Response.json(rows);
+        if (path === placePath + place(1)) return delayed;
+        if (path === placePath + place(2)) return detail(place(2), "Fiche voisine");
+        if (path === placePath + place(3)) return detail(place(3), "Fiche revue");
+        throw new Error("Unexpected request");
+      });
+      await open();
+      expect(request).toHaveBeenCalledWith(placePath + place(1), expect.objectContaining({ credentials: "omit" }));
+      rows = [row(3), row(2)];
+      if (change === "retrait dans une autre fenêtre") rows.push(hidden);
+      if (change === "retrait contradictoire") rows.push(row(1), { ...hidden, id: place(1).toUpperCase() });
+      await act(async () => release(detail(place(1), "Ancienne fiche")));
+      await waitForText("Fiche voisine");
+      expect(host).not.toHaveTextContent("Ancienne fiche");
+      expect([...host.querySelectorAll("li a")].map(link => link.textContent))
+        .toEqual(["Fiche revueMontréal", "Fiche voisineMontréal"]);
+      expect(request.mock.calls.map(([path]) => path)).toEqual([
+        prefix + "me", preference, placePath + place(1), placePath + place(2), placePath + place(3), preference, prefix + "me",
+      ]);
+      expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    },
+  );
+
+  it.each(["503", "session modifiée", "réponse invalide"] as const)(
+    "ne montre aucun détail si la relecture des préférences échoue (%s)", async failure => {
+      let reads = 0;
+      const request = mockFetch(path => {
+        if (path === prefix + "me") return userResponse(accountA);
+        if (path === preferencePath + "?account=" + accountA) {
+          if (++reads === 1) return Response.json([row(1)]);
+          if (failure === "réponse invalide") return Response.json({});
+          return Response.json({ error: failure }, { status: failure === "503" ? 503 : 409 });
+        }
+        if (path === placePath + place(1)) return detail(place(1), "Fiche à revérifier");
+        throw new Error("Unexpected request");
+      });
+      await open();
+      await waitForText("Impossible de charger vos consultations");
+      expect(host).not.toHaveTextContent("Fiche à revérifier");
+      expect(reads).toBe(2);
+      expect(request.mock.calls.filter(([path]) => path.startsWith(placePath))).toHaveLength(1);
+    },
+  );
+
+  it.each(["compte", "préférences", "fiche", "relecture", "vérification finale"] as const)(
     "relit les consultations sur le compte exact après une réponse suspendue (%s)",
     async stage => {
       vi.useFakeTimers();
@@ -82,6 +135,7 @@ describe("historique réel des consultations", () => {
       let held: AbortSignal | null | undefined;
       let completeLate: ((response: Response) => void) | undefined;
       let identityReads = 0;
+      let preferenceReads = 0;
       let resumed = false;
       const pending = (options?: RequestInit) => {
         held = options?.signal;
@@ -96,7 +150,8 @@ describe("historique réel des consultations", () => {
           return userResponse(accountA);
         }
         if (path === preference) {
-          if (!resumed && stage === "préférences") return pending(options);
+          preferenceReads++;
+          if (!resumed && (stage === "préférences" || (stage === "relecture" && preferenceReads === 2))) return pending(options);
           return Response.json([row(1), { ...row(2), dismissed: true }]);
         }
         if (path === placePath + place(1)) {
@@ -118,9 +173,9 @@ describe("historique réel des consultations", () => {
       await act(async () => retry!.click());
       await vi.waitFor(() => expect(host).toHaveTextContent("Fiche exacte après relance"));
       const calls = () => request.mock.calls.map(([path]) => path);
-      expect(calls().slice(-4)).toEqual([prefix + "me", preference, placePath + place(1), prefix + "me"]);
+      expect(calls().slice(-5)).toEqual([prefix + "me", preference, placePath + place(1), preference, prefix + "me"]);
       const finishedCalls = calls();
-      await act(async () => completeLate?.(stage === "préférences" ? Response.json([row(2)])
+      await act(async () => completeLate?.(stage === "préférences" || stage === "relecture" ? Response.json([row(2)])
         : stage === "fiche" ? detail(place(1), "Ancienne réponse") : userResponse(accountB)));
       expect(host).toHaveTextContent("Fiche exacte après relance");
       expect(host).not.toHaveTextContent("Ancienne réponse");
@@ -321,7 +376,7 @@ describe("historique réel des consultations", () => {
     await waitForText("Aucune consultation à afficher pour ce compte.");
     expect(host).not.toHaveTextContent(name);
     expect(request.mock.calls.filter(([path]) => path.startsWith(preferencePath + "?")).map(([path]) => path)).toEqual([
-      preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountB,
+      preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountB,
     ]);
   });
 
@@ -395,7 +450,7 @@ describe("historique réel des consultations", () => {
     await waitForText("Aucune consultation à afficher");
     expect(host).not.toHaveTextContent("Première fiche");
     expect(request.mock.calls.filter(([path]) => path.startsWith(preferencePath)).map(([path]) => path)).toEqual(
-      [accountA, accountB].map(id => preferencePath + "?account=" + id),
+      [accountA, accountA, accountB].map(id => preferencePath + "?account=" + id),
     );
   });
 
@@ -464,7 +519,7 @@ describe("historique réel des consultations", () => {
     await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer")!.click());
     await waitForText("Consultation du second compte");
     expect(request.mock.calls.filter(([path]) => path.startsWith(preferencePath + "?")).map(([path]) => path)).toEqual([
-      preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountB,
+      preferencePath + "?account=" + accountA, preferencePath + "?account=" + accountB, preferencePath + "?account=" + accountB,
     ]);
   });
 
@@ -582,7 +637,7 @@ describe("retrait depuis l’historique autonome", () => {
     const request = mockFetch((path, options) => {
       if (path === prefix + "me") return userResponse(accountA);
       if (path === preferencePath + "?account=" + accountA)
-        return Response.json([[row(1)], response, [dismissed]][reads++]);
+        return Response.json([[row(1)], [row(1)], response, [dismissed]][reads++]);
       if (path.toLowerCase() === placePath + place(1)) return detail(path.slice(placePath.length), "Café du parc");
       if (path === write && options?.method === "PUT") return new Response(null, { status: 204 });
       throw new Error("Unexpected request");
@@ -715,7 +770,7 @@ describe("retrait depuis l’historique autonome", () => {
     expect(host).not.toHaveTextContent(success);
     expect(host).not.toHaveTextContent("Retrait non confirmé");
     expect(request.mock.calls.slice(before).map(([path]) => path)).toEqual([
-      prefix + "me", preferencePath + "?account=" + accountB, placePath + place(1), prefix + "me",
+      prefix + "me", preferencePath + "?account=" + accountB, placePath + place(1), preferencePath + "?account=" + accountB, prefix + "me",
     ]);
     const writes = request.mock.calls.filter(([, options]) => options?.method === "PUT");
     expect(writes).toHaveLength(withdrawing ? 1 : 0);

@@ -30,10 +30,7 @@ async function historySessionStillActive(account: string, signal: AbortSignal) {
   return current === account;
 }
 
-export async function recentDirectory(signal: AbortSignal, target?: HistoryTarget | null): Promise<History> {
-  const account = await currentDirectoryAccount(signal);
-  if (signal.aborted) throw signal.reason;
-  if (!account) return null;
+async function readPreferences(account: string, signal: AbortSignal) {
   const params = new URLSearchParams({ account });
   let preferences: DirectoryPreferenceRow[];
   try {
@@ -45,19 +42,36 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   }
   if (signal.aborted) throw signal.reason;
   if (!Array.isArray(preferences)) throw new Error("Réponse de l’historique invalide.");
+  return preferences;
+}
+
+function recentIds(preferences: DirectoryPreferenceRow[]) {
   // A contradictory visit must not trigger a detail read for a dismissed listing.
   const dismissed = new Set<string>();
   for (const row of preferences) {
     if (row?.dismissed === true && typeof row.id === "string") dismissed.add(row.id.toLowerCase());
   }
-  const ids = [...new Set(preferences.flatMap(row =>
+  return [...new Set(preferences.flatMap(row =>
     row?.dismissed === false && typeof row.id === "string" && uuid.test(row.id) && !dismissed.has(row.id.toLowerCase()) ? [row.id] : [],
   ))].slice(0, recentPlaceLimit);
-  const details = await Promise.all(ids.map(id => readPublicDetail(id, signal)));
-  // The preferences read or public detail reads can finish after a session change.
-  // An empty history belongs to the original account too.
+}
+
+export async function recentDirectory(signal: AbortSignal, target?: HistoryTarget | null): Promise<History> {
+  const account = await currentDirectoryAccount(signal);
   if (signal.aborted) throw signal.reason;
-  const places = details.filter((item): item is HistoryPlace => item !== null);
+  if (!account) return null;
+  const initial = await readPreferences(account, signal);
+  if (!initial) return null;
+  const details = await Promise.all(recentIds(initial).map(id => readPublicDetail(id, signal)));
+  if (signal.aborted) throw signal.reason;
+
+  // Anonymous details cannot reflect a dismissal in another window or transfer
+  // to a blocked publisher. Check visibility once more before showing any card.
+  const loaded = new Map(details.filter(item => item !== null).map(item => [item.id, item]));
+  const preferences = loaded.size ? await readPreferences(account, signal) : initial;
+  if (!preferences) return null;
+  const places = recentIds(preferences).flatMap(id => loaded.get(id) ?? []);
+  // An empty history belongs to the original account too.
   if (!await historySessionStillActive(account, signal)) return null;
 
   // Absence from the limited history is not a receipt. Only a unique, redacted

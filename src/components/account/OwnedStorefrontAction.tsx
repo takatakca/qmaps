@@ -65,7 +65,9 @@ function Choice({ value }: { value: Fields | null }) {
   </dl>;
 }
 
-export default function OwnedStorefrontAction({ viewer, place, disabled }: { viewer: string; place: string; disabled: boolean }) {
+export default function OwnedStorefrontAction({ viewer, place, disabled, onManagementMissing }: {
+  place: string; viewer: string; disabled: boolean; onManagementMissing: () => Promise<boolean>;
+}) {
   const endpoint = `places/${encodeURIComponent(place)}/storefront-action?${new URLSearchParams({ account: viewer })}`;
   const [baseline, setBaseline] = useState<StorefrontAction | null | undefined>(undefined);
   const [draft, setDraft] = useState<Fields | null>(null);
@@ -84,10 +86,12 @@ export default function OwnedStorefrontAction({ viewer, place, disabled }: { vie
       setRefused(true);
       setReview(null);
       setNotice(null);
-    } else setNotice({ ok: false, message: error instanceof QmapsRequestError && error.status === 404
-      ? "Le bouton d’action n’est pas accessible sur ce serveur ou pour cette fiche."
-      : "Impossible de relire le bouton d’action de cette fiche." });
-  }, []);
+    } else if (error instanceof QmapsRequestError && error.status === 404) {
+      setBaseline(undefined);
+      void onManagementMissing();
+      setNotice({ ok: false, message: "Le bouton d’action n’est pas accessible sur ce serveur ou pour cette fiche." });
+    } else setNotice({ ok: false, message: "Impossible de relire le bouton d’action de cette fiche." });
+  }, [onManagementMissing]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -132,14 +136,14 @@ export default function OwnedStorefrontAction({ viewer, place, disabled }: { vie
       const actual = await read(signal);
       if (signal.aborted) return;
       if (exactResult(actual, attempt)) { finish(actual, true); return; }
+      setBaseline(actual);
       setWaiting(null);
       if (attempt.conflict || !sameRevision(actual, attempt.expected)) {
-        setBaseline(actual);
         setChanged(true);
       } else setNotice({ ok: false, message: "La relecture retrouve la version précédente. Vérifiez votre brouillon avant de confirmer à nouveau." });
     } catch (error) {
       if (signal.aborted) return;
-      if (isRefused(error)) reportRead(error);
+      if (isRefused(error) || (error instanceof QmapsRequestError && error.status === 404)) reportRead(error);
       else setNotice({ ok: false, message: uncertain });
     }
   }
@@ -168,8 +172,8 @@ export default function OwnedStorefrontAction({ viewer, place, disabled }: { vie
             await reconcile(stale, signal);
             return;
           }
-          if ([400, 403, 404, 422].includes(error.status)) {
-            if (error.status === 404) setBaseline(undefined);
+          if (error.status === 404) { reportRead(error); return; }
+          if ([400, 403, 422].includes(error.status)) {
             setNotice({ ok: false, message: error.message });
             return;
           }

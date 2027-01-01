@@ -40,7 +40,9 @@ async function capped<T>(outer: AbortSignal, work: (signal: AbortSignal) => Prom
   }
 }
 
-export default function OwnedOperatingStatus({ place, viewer, disabled }: { place: string; viewer: string; disabled: boolean }) {
+export default function OwnedOperatingStatus({ place, viewer, disabled, onManagementMissing }: {
+  place: string; viewer: string; disabled: boolean; onManagementMissing: () => Promise<boolean>;
+}) {
   const endpoint = `places/${encodeURIComponent(place)}/operating-status?${new URLSearchParams({ account: viewer })}`;
   const [baseline, setBaseline] = useState<Revision | null>(null);
   const [selection, setSelection] = useState<Status | null>(null);
@@ -59,11 +61,15 @@ export default function OwnedOperatingStatus({ place, viewer, disabled }: { plac
       setRefused(true);
       setProposal(null);
     } else {
-      if (error instanceof QmapsRequestError && error.status === 404) setBaseline(null);
-      setNotice({ ok: false, message: error instanceof QmapsRequestError && error.status === 404
+      const missing = error instanceof QmapsRequestError && error.status === 404;
+      if (missing) {
+        setBaseline(null);
+        void onManagementMissing();
+      }
+      setNotice({ ok: false, message: missing
         ? "Le statut d’activité n’est pas disponible pour cette fiche." : "Impossible de relire le statut d’activité." });
     }
-  }, []);
+  }, [onManagementMissing]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -110,6 +116,7 @@ export default function OwnedOperatingStatus({ place, viewer, disabled }: { plac
       const actual = await fetchStatus(signal);
       if (signal.aborted || confirmResult(actual, intent, true)) return;
       if (!intent.conflict && equal(actual, intent.expected)) {
+        setBaseline(actual);
         setAwaiting(null);
         setNotice({ ok: false, message: "Le statut actuel est inchangé. Vous pouvez vérifier votre choix de nouveau." });
         return;
@@ -122,7 +129,7 @@ export default function OwnedOperatingStatus({ place, viewer, disabled }: { plac
       }
     } catch (error) {
       if (signal.aborted) return;
-      if (isRefused(error)) loadError(error);
+      if (isRefused(error) || (error instanceof QmapsRequestError && error.status === 404)) loadError(error);
       else setNotice({ ok: false, message: uncertain });
     }
   }

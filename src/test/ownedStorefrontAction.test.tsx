@@ -43,13 +43,14 @@ afterEach(() => {
 });
 
 async function mount(handler: (req: RequestInit) => Response | Promise<Response>, options?: {
-  capable?: boolean; user?: () => typeof viewer; present?: boolean; path?: string;
+  capable?: boolean; user?: () => typeof viewer; present?: boolean; path?: string; catalogue?: () => Response;
 }) {
   const fetcher = vi.fn(async (url: string, req: RequestInit) => {
     if (url === api + "me") return Response.json(options?.user?.() ?? viewer);
     if (url === api + "me/places?account=" + viewer.id)
-      return Response.json(options?.present === false ? [] : [{ ...shop, owner_storefront_action_available: options?.capable !== false }]);
+      return options?.catalogue?.() ?? Response.json(options?.present === false ? [] : [{ ...shop, owner_storefront_action_available: options?.capable !== false }]);
     if (url === actionRoute) return handler(req);
+    if (url === api + `places/${place}/profile?account=${viewer.id}`) return Response.json({ ...shop, description: null });
     if (url.startsWith(api + "me/publication-terms?")) return Response.json({ version: "test", accepted: true });
     if (url.startsWith(api + `places/${place}/posts`)) return Response.json([]);
     return failed(404, "Introuvable");
@@ -211,5 +212,60 @@ describe("storefront button in the verified independent merchant workspace", () 
     await click("Vérifier ma connexion");
     expect(panel()).toHaveTextContent("Le bouton actuel correspond à votre choix.");
     expect(reads()).toEqual(["GET", "PUT", "GET"]);
+  });
+});
+
+describe("gestion après changement de titulaire", () => {
+  it.each(["lecture", "envoi", "relecture"])("vérifie la gestion une seule fois après un 404 en %s", async step => {
+    let checks = 0;
+    let missing = false;
+    let sent = false;
+    const requests = await mount(req => {
+      if (req.method === "PUT") {
+        sent = true;
+        if (step === "relecture") return failed(503, "Indisponible");
+      }
+      missing = sent || step === "lecture";
+      return missing ? failed(404, "Introuvable") : Response.json(envelope());
+    }, { catalogue: () => {
+      if (missing) checks++;
+      return Response.json(missing ? [] : [{ ...shop, owner_storefront_action_available: true }]);
+    } });
+    if (step !== "lecture") {
+      await prepare();
+      await click("Confirmer l’enregistrement");
+    }
+    expect(checks).toBe(1);
+    expect(requests()).toEqual(step === "lecture" ? ["GET"] : step === "envoi" ? ["GET", "PUT"] : ["GET", "PUT", "GET"]);
+    expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer.");
+    expect(host).not.toHaveTextContent("Modifier ma fiche");
+    expect(panel()).toBeNull();
+  });
+
+  it.each(["conservée", "inconnue"])("conserve le profil si la gestion reste %s après un 404", async state => {
+    let checks = 0;
+    let missing = false;
+    const requests = await mount(req => {
+      missing = req.method === "PUT";
+      return missing ? failed(404, "Introuvable") : Response.json(envelope());
+    }, {
+      catalogue: () => {
+        if (missing) checks++;
+        if (missing && state === "inconnue") return failed(503, "Indisponible");
+        return Response.json([{ ...shop, owner_storefront_action_available: true }]);
+      },
+    });
+    await prepare();
+    await click("Confirmer l’enregistrement");
+    expect(checks).toBe(1);
+    expect(host).toHaveTextContent("Modifier ma fiche");
+    if (state === "inconnue") {
+      expect(requests()).toEqual(["GET", "PUT"]);
+      return;
+    }
+    await click("Relire le bouton");
+    expect(requests()).toEqual(["GET", "PUT", "GET"]);
+    expect(button("Confirmer l’enregistrement")).toBeUndefined();
+    expect(checks).toBe(1);
   });
 });

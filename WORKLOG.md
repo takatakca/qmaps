@@ -1,3 +1,7 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer de l’historique les fiches masquées dans une autre fenêtre ou attribuées à un éditeur bloqué pendant la lecture | 6 échecs reproduits puis Chromium à deux comptes et 3 687 tests intégrés réussis, vérifier la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion après un transfert pendant la confirmation du statut ou du bouton de vitrine | 10 échecs reproduits puis 28 tests ciblés et quatre scénarios Chromium réussis, vérifier la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier le refus du catalogue après un changement de session pendant la modification des heures spéciales | course reproduite avec notification retardée puis 3 cas et 108 tests réussis, confirmer la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | fermer les éditeurs après transfert pendant une réponse et préserver le brouillon en cas de modification de la seule fiche | 13 échecs reproduits et corrigés, 46 tests et trois scénarios Chromium réussis, vérifier la CI sous gel VPS2
