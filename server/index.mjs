@@ -531,6 +531,29 @@ async function publicPlaceMenuAvailable(db) {
     current_user, to_regprocedure('${publicMenuSignature}'), 'EXECUTE') IS TRUE AS ready`);
   return ready;
 }
+function signupNotAttempted(res) {
+  return reply(res, 503, {
+    code: "waitlist_signup_not_attempted", error: "Inscription temporairement indisponible.",
+  });
+}
+
+// Reading or cancelling an existing receipt doesn't require intake to be open.
+async function ownWaitlistAvailable(db, operation = "read") {
+  const related = { guest_requests: ["id", "business_id", "user_id", "kind", "status"] };
+  if (operation === "signup") related.guest_services = ["business_id", "waitlist", "reservations"];
+  if (!await canReadOwnedFields(db, [], related)) {
+    if (operation !== "read") return false;
+    throw new ApiError(503, "Lecture de la demande temporairement indisponible.");
+  }
+  if (operation !== "signup") return true;
+  const { rows: [access] } = await db.query(`
+    SELECT count(*)=4 AND bool_and(has_column_privilege(attrelid,attnum,'INSERT')) AS available
+    FROM pg_catalog.pg_attribute
+    WHERE attrelid=to_regclass('public.guest_requests') AND NOT attisdropped
+      AND attname IN ('business_id','kind','party_size','guest_name')`);
+  return access.available;
+}
+
 async function ownWaitlistStatus(db, place, viewer, request) {
   // Merchant access to this table must not broaden this customer-side read.
   const { rows: [row] } = await db.query(
@@ -543,6 +566,15 @@ async function ownWaitlistStatus(db, place, viewer, request) {
 }
 
 async function cancelOwnWaitlist(db, place, viewer, request, expected) {
+  if (!await ownWaitlistAvailable(db, "cancel")) return null;
+  const { rows: [access] } = await db.query(
+    "SELECT has_column_privilege('public.guest_requests','status','UPDATE') AS available",
+  );
+  if (!access.available) {
+    const current = await ownWaitlistStatus(db, place, viewer, request);
+    if (current.status !== expected) throw new ApiError(409, "La demande a déjà changé");
+    return null;
+  }
   const { rows: [row] } = await db.query(
     `UPDATE public.guest_requests SET status='cancelled'
      WHERE business_id=$1 AND user_id=$2 AND id=$3 AND kind='waitlist' AND status=$4
@@ -1205,12 +1237,15 @@ async function route(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     requireBoundAccount(url.searchParams, viewer);
-    const { rows: [request] } = await scoped(viewer, db => db.query(
-      `SELECT id,status FROM public.guest_requests
-       WHERE business_id=$1 AND user_id=$2 AND kind='waitlist'
-       AND status IN ('pending','accepted')`,
-      [currentWaitlist[1], viewer],
-    ), { readOnly: true });
+    const { rows: [request] } = await scoped(viewer, async db => {
+      await ownWaitlistAvailable(db);
+      return db.query(
+        `SELECT id,status FROM public.guest_requests
+         WHERE business_id=$1 AND user_id=$2 AND kind='waitlist'
+         AND status IN ('pending','accepted')`,
+        [currentWaitlist[1], viewer],
+      );
+    }, { readOnly: true });
     return reply(res, 200, { request: request ?? null });
   }
   const ownRequest = ownWaitlistRoute.exec(path);
@@ -1218,15 +1253,21 @@ async function route(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
-    if (method === "GET") return reply(res, 200, await scoped(viewer,
-      db => ownWaitlistStatus(db, ownRequest[1], viewer, ownRequest[2]), { readOnly: true }));
+    if (method === "GET") return reply(res, 200, await scoped(viewer, async db => {
+      await ownWaitlistAvailable(db);
+      return ownWaitlistStatus(db, ownRequest[1], viewer, ownRequest[2]);
+    }, { readOnly: true }));
     if (url.searchParams.getAll("account").length !== 1 || !url.searchParams.get("account"))
       throw new ApiError(400, "Compte de la demande requis");
     const change = await body(req, 1024);
     if (Object.keys(change).length !== 2 || !["pending", "accepted"].includes(change.from) || change.to !== "cancelled")
       throw new ApiError(400, "Annulation de liste d’attente invalide");
-    return reply(res, 200, await scoped(viewer,
-      db => cancelOwnWaitlist(db, ownRequest[1], viewer, ownRequest[2], change.from)));
+    const result = await scoped(viewer,
+      db => cancelOwnWaitlist(db, ownRequest[1], viewer, ownRequest[2], change.from));
+    if (result === null) return reply(res, 503, {
+      code: "waitlist_cancellation_not_attempted", error: "Annulation temporairement indisponible.",
+    });
+    return reply(res, 200, result);
   }
   const waitlist = ownerWaitlistRoute.exec(path);
   if (waitlist && (method === "GET" || (waitlist[2] && method === "PATCH"))) {
@@ -2547,9 +2588,10 @@ async function route(req, res) {
   if (id && action) {
     const publishingPost = action === "posts" && method === "POST";
     const savingSettings = action === "guest-settings" && method === "PUT";
-    if (publishingPost || savingSettings) checkExpectedAccount(url.searchParams, id);
+    const signingUp = action === "waitlist" && method === "POST";
+    if (publishingPost || savingSettings || signingUp) checkExpectedAccount(url.searchParams, id);
     const visible = await scoped(id, async db => {
-      if ((action === "posts" || action === "guest-settings") && !await canReadOwnedFields(db, ["is_active"], {}, "public.qmaps_can_see_publisher(uuid)"))
+      if ((action === "posts" || action === "guest-settings" || signingUp) && !await canReadOwnedFields(db, ["is_active"], {}, "public.qmaps_can_see_publisher(uuid)"))
         return null;
       return db.query(
         "SELECT id FROM public.businesses WHERE id=$1 AND is_active AND public.qmaps_can_see_publisher(owner_user_id)",
@@ -2559,6 +2601,7 @@ async function route(req, res) {
     if (visible === null) {
       if (publishingPost) return postNotAttempted(res);
       if (savingSettings) return settingsNotAttempted(res);
+      if (signingUp) return signupNotAttempted(res);
       if (action === "guest-settings") throw new ApiError(503, "Lecture des réglages temporairement indisponible.");
       throw new ApiError(503, "Lecture des actualités temporairement indisponible.");
     }
@@ -2782,7 +2825,6 @@ async function route(req, res) {
     return saved ? reply(res, 204) : settingsNotAttempted(res);
   }
   if (action === "waitlist" && method === "POST") {
-    checkExpectedAccount(url.searchParams, id);
     const obj = await body(req);
     if (
       !Number.isInteger(obj.party_size) ||
@@ -2793,10 +2835,23 @@ async function route(req, res) {
     const name = field(obj, "name", 80, codePointLength);
     if (!storableText(name)) throw new ApiError(400, "Nom invalide");
     try {
-      const result = await scoped(id, db => db.query(
-        "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
-        [business, obj.party_size, name],
-      ));
+      const result = await scoped(id, async db => {
+        if (!await ownWaitlistAvailable(db, "signup")) return null;
+        const inserted = await db.query(
+          "INSERT INTO public.guest_requests(business_id,kind,party_size,guest_name) VALUES($1,'waitlist',$2,$3) RETURNING id,status",
+          [business, obj.party_size, name],
+        );
+        // INSERT can wait behind a settings change or another active request.
+        // Recheck on a fresh statement snapshot and roll back any late arrival.
+        const open = await db.query(
+          `SELECT s.business_id FROM public.guest_services s JOIN public.businesses b ON b.id=s.business_id
+           WHERE s.business_id=$1 AND s.waitlist AND b.is_active AND public.qmaps_can_see_publisher(b.owner_user_id)`,
+          [business],
+        );
+        if (!open.rowCount) throw new ApiError(403, "Accès refusé");
+        return inserted;
+      });
+      if (result === null) return signupNotAttempted(res);
       return reply(res, 201, first(result));
     } catch (error) {
       if (error?.code === "23505" && error.constraint === "guest_one_open_request")

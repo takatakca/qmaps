@@ -90,10 +90,17 @@ try {
     method: "POST", token, status: 201,
     body: { name: "Fiche de liste d’attente de recette", city: "Montréal", address: "Adresse de recette" },
   });
+  const startSql = (application, variables) => promisify(execFile)("docker", [
+    "exec", "-i", "-e", `PGAPPNAME=${application}`, dbContainer,
+    "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+    ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+  ], { timeout: 25_000 });
   await verifyOwnedWaitlistCapabilities({ localApi, place: waitlistPlace, owner: created.MERCHANT, guest: created.CLIENT,
-    fixtureSql: sql => docker([
-      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
-      "-v", "ON_ERROR_STOP=1", "-v", "place=" + waitlistPlace.id, "-f", "-",
+    startSql,
+    fixtureSql: (sql, variables = {}) => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-v", "place=" + waitlistPlace.id,
+      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
     ], sql),
   });
   const reviewPlace = await setup("/v1/places", {
@@ -337,11 +344,7 @@ try {
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
     ], sql),
-    startSql: (application, variables) => promisify(execFile)("docker", [
-      "exec", "-i", "-e", `PGAPPNAME=${application}`, dbContainer,
-      "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
-      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
-    ], { timeout: 25_000 }),
+    startSql,
   });
   created.TRANSFER_ADMIN = await setup("/v1/accounts/register", {
     method: "POST", status: 201, body: { handle: "qa-transfer-" + suffix, password: randomBytes(24).toString("base64url") },

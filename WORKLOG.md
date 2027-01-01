@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | refuser les inscriptions tardives et distinguer les interruptions avant inscription ou annulation | quatre courses et 36 interruptions vérifiées en recette, dix comparaisons du nº 35 stables, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger les réglages de liste et de réservations pendant un transfert | quatre écritures périmées annulées, 32 interruptions et dix comparaisons du nº 35 vérifiées, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger la décision de liste d’attente pendant un transfert de gestion | ancien titulaire refusé après attente sous verrou en Web et natif, reprise vérifiée avec le nº 35, confirmer la CI sous gel VPS2
