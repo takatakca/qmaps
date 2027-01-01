@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | suspendre le dépôt d’un avis après attribution et permettre le retrait de l’avis précédent | 119 tests ciblés et quatre parcours Chromium vérifiés, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer la mention de couverture des photos de visiteurs et relire la galerie après refus | trois défauts reproduits puis corrigés, transfert et nouvelle sélection validés en recette Chromium, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver les champs et redemander confirmation après une interruption avant écriture | 374 tests ciblés et reprise manuelle après transfert validés en recette, confirmer la CI sous gel VPS2

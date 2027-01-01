@@ -35,17 +35,20 @@ function readReviewList(value: unknown, ownerPage = false): Review[] {
     return { ...review, reviewVersion };
   });
 }
-function readAuthoredReview(value: unknown, place: string, viewer: string): AuthoredReview | null {
+type AuthoredReceipt = { review: AuthoredReview | null; isOwner: boolean };
+function readAuthoredReview(value: unknown, place: string, viewer: string): AuthoredReceipt {
   const invalid = () => new Error("Votre avis n’a pas été confirmé.");
   if (!value || typeof value !== "object" || !("placeId" in value) || value.placeId !== place || !("review" in value))
     throw invalid();
-  if (value.review === null) return null;
+  if ("isOwner" in value && typeof value.isOwner !== "boolean") throw invalid();
+  const isOwner = "isOwner" in value && value.isOwner === true;
+  if (value.review === null) return { isOwner, review: null };
   if (!value.review || typeof value.review !== "object" || Array.isArray(value.review)) throw invalid();
   const { id, user_id, body, rating, status } = value.review as Record<string, unknown>;
   if (user_id !== viewer || typeof id !== "string" || id.length !== 36 || !reviewIdPattern.test(id) ||
       typeof rating !== "number" || !Number.isInteger(rating) || rating < 1 || rating > 5 || !nullableText(body) ||
       (status !== "visible" && status !== "hidden" && status !== "needs_review")) throw invalid();
-  return { id, rating, body, status };
+  return { isOwner, review: { id, rating, body, status } };
 }
 type ReviewPage = { items: Review[]; nextAfter: string | null };
 function readOwnerReviewPage(value: unknown): ReviewPage {
@@ -65,6 +68,7 @@ function reviewReceipt(value: unknown, expectedId?: string) {
     typeof value.id === "string" && reviewIdPattern.test(value.id) &&
     (expectedId === undefined || value.id === expectedId);
 }
+const selfReviewRefusal = "Un propriétaire ne peut pas évaluer son commerce";
 const unconfirmed = "La modification de l’avis n’a pas été confirmée.";
 type ReplyAttempt = { id: string; body: string; reviewVersion?: string; conflict?: typeof replyConflict | typeof interruptedReply };
 const interruptedReply = "Publication interrompue par une modification simultanée";
@@ -95,7 +99,7 @@ type OwnedReviewsProps = {
 export default function OwnedReviews(props: OwnedReviewsProps) {
   const paging = props.owner && !props.readOnly && props.ownerPaging === true;
   const exactAuthor = !props.owner && !props.readOnly && props.ownReviewRead === true;
-  return <ScopedReviews key={`${props.place}:${props.viewer}:${paging}:${exactAuthor}`} {...props} />;
+  return <ScopedReviews key={`${props.place}:${props.viewer}:${props.owner}:${paging}:${exactAuthor}`} {...props} />;
 }
 
 function ScopedReviews({
@@ -162,11 +166,17 @@ function ScopedReviews({
   const [needsRead, setNeedsRead] = useState(false);
   const [pendingReply, setPendingReply] = useState<ReplyAttempt | null>(null);
   const [blockedBy, setBlockedBy] = useState<"session" | "management" | null>(null);
+  // A late or legacy author read without an ownership flag cannot lift a refusal.
+  const [reviewRefused, setReviewRefused] = useState(false);
+  const selfReviewBlocked = reviewRefused || authored.data?.isOwner === true;
+  useEffect(() => {
+    if (authored.data?.isOwner) setReviewRefused(true);
+  }, [authored.data?.isOwner]);
   const sending = useRef(false);
-  const exactReplyRead = useRef<AbortController | null>(null);
-  useEffect(() => () => exactReplyRead.current?.abort(), []);
-  const mine = exactAuthor ? authored.data : reviews.data?.items.find((review) => review.mine);
-  const nonPublic = exactAuthor && authored.data && authored.data.status !== "visible" ? authored.data : null;
+  const verificationRead = useRef<AbortController | null>(null);
+  useEffect(() => () => verificationRead.current?.abort(), []);
+  const mine = exactAuthor ? authored.data?.review : reviews.data?.items.find((review) => review.mine);
+  const nonPublic = exactAuthor && authored.data?.review && authored.data.review.status !== "visible" ? authored.data.review : null;
   const scopeReadRefused = scopedEdit && (exactAuthor
     ? reviewSessionRefused(reviews.error) : changedReviewAccount(reviews.error) || ownerReadRefused(reviews.error));
   const privateSessionError = exactAuthor && reviewSessionRefused(authored.error);
@@ -232,7 +242,7 @@ function ScopedReviews({
     setPendingReply(attempt);
     if (paging) {
       const request = new AbortController();
-      exactReplyRead.current = request;
+      verificationRead.current = request;
       try {
         const receipt = await readOwnerPage({ review: attempt.id }, request.signal);
         if (request.signal.aborted) return;
@@ -262,7 +272,7 @@ function ScopedReviews({
           setMessage(verifyOwner ? "Vérifiez de nouveau votre accès à ce commerce." : "Session modifiée");
         } else finishReplyCheck(attempt, []);
       } finally {
-        exactReplyRead.current = null;
+        verificationRead.current = null;
       }
       return;
     }
@@ -294,6 +304,56 @@ function ScopedReviews({
       void reviews.refetch({ throwOnError: false });
     }
   }
+  async function checkReviewEligibility() {
+    if (sending.current || scopeBlocked || !selfReviewBlocked) return;
+    sending.current = true;
+    setBusy(true);
+    setMessage("");
+    const request = new AbortController();
+    verificationRead.current = request;
+    try {
+      // A claim receipt does not cover every way a listing can change hands.
+      // Check the current account's complete catalogue without using cached data.
+      const catalogue = await ownedApiWithDeadline<unknown>(`me/places?${account}`, request.signal, "GET", undefined, 200);
+      if (request.signal.aborted) return;
+      if (!Array.isArray(catalogue)) throw new Error("Catalogue invalide");
+      const ids = new Set<string>();
+      for (const row of catalogue) {
+        if (typeof row?.id !== "string" || !reviewIdPattern.test(row.id) || ids.has(row.id.toLowerCase()))
+          throw new Error("Catalogue invalide");
+        ids.add(row.id.toLowerCase());
+      }
+      if (ids.has(place.toLowerCase())) {
+        setMessage("Vous gérez toujours ce commerce.");
+        return;
+      }
+      if (exactAuthor) {
+        // Replace the cached owner receipt, cancelling an older in-flight read.
+        const latest = await authored.refetch({ cancelRefetch: true, throwOnError: false });
+        if (request.signal.aborted) return;
+        if (!latest.isSuccess) {
+          if (reviewSessionRefused(latest.error)) setBlockedBy("session");
+          return;
+        }
+        if (latest.data.isOwner) {
+          setMessage("Vous gérez toujours ce commerce.");
+          return;
+        }
+      }
+      setReviewRefused(false);
+      setMessage("Vous pouvez de nouveau enregistrer votre avis.");
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if (reviewSessionRefused(error)) {
+        setBlockedBy("session");
+        setMessage(error.message);
+      } else setMessage("Impossible de vérifier vos commerces.");
+    } finally {
+      verificationRead.current = null;
+      sending.current = false;
+      setBusy(false);
+    }
+  }
   function markUnconfirmed() {
     setMessage(unconfirmed);
     setNeedsRead(true);
@@ -323,6 +383,9 @@ function ScopedReviews({
         await checkReply({ ...reply, conflict: error.message });
       } else if (reply && error instanceof QmapsRequestError && error.status === 404 && error.message === "Avis introuvable") {
         await dropUnavailableReview(reply.id, error.message);
+      } else if (!owner && error instanceof QmapsRequestError && error.status === 403 && error.message === selfReviewRefusal) {
+        // The author can still remove an earlier review after taking ownership.
+        setReviewRefused(true);
       } else if (verifyOwner && error instanceof QmapsRequestError && error.status === 403 && error.message === "Accès refusé") {
         // An ownership refusal is distinct from the explicit publication-terms requirement.
         setBlockedBy("management");
@@ -448,6 +511,10 @@ function ScopedReviews({
           key={mine?.id ?? "new"}
           className="space-y-2"
           onSubmit={(e) => {
+            if (selfReviewBlocked) {
+              e.preventDefault();
+              return;
+            }
             const data = values(e);
             const draft = data.get("review");
             if (typeof draft !== "string") return;
@@ -471,7 +538,7 @@ function ScopedReviews({
             <select
               name="rating"
               required
-              disabled={scopeBlocked}
+              disabled={scopeBlocked || selfReviewBlocked}
               defaultValue={mine?.rating ?? ""}
               className="rounded border p-1"
             >
@@ -489,11 +556,11 @@ function ScopedReviews({
               name="review"
               defaultValue={mine?.body ?? ""}
               required
-              disabled={scopeBlocked}
+              disabled={scopeBlocked || selfReviewBlocked}
               className="block w-full rounded border p-2"
             />
           </label>
-          <Button disabled={actionsDisabled}>Enregistrer mon avis</Button>
+          <Button disabled={actionsDisabled || selfReviewBlocked}>Enregistrer mon avis</Button>
           {mine && (
             <Button
               disabled={actionsDisabled}
@@ -508,6 +575,14 @@ function ScopedReviews({
             </Button>
           )}
         </form>
+      )}
+      {selfReviewBlocked && !scopeBlocked && (
+        <div className="space-y-2">
+          <p role="status">{selfReviewRefusal}.</p>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void checkReviewEligibility()}>
+            Vérifier si je peux publier un avis
+          </Button>
+        </div>
       )}
       {paging && (cursors.length > 0 || older) && (
         <nav aria-label="Pages d’avis" className="flex flex-wrap gap-2">

@@ -65,6 +65,156 @@ function draft(form: HTMLFormElement, reply?: string) {
 const submit = (form: HTMLFormElement) => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 const privateReview = { id: saved.id, user_id: viewer, rating: 5, body: "Avis de recette non public.", status: "hidden" };
 
+describe("customer review after gaining management", () => {
+  const refusal = "Un propriétaire ne peut pas évaluer son commerce";
+  const verify = "Vérifier si je peux publier un avis";
+  const catalogue = "/api/v1/browser/me/places?account=" + viewer;
+
+  function fixture(owned: (request: RequestInit) => Response | Promise<Response>, existing = false, error = refusal) {
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === catalogue && options.method === "GET") return owned(options);
+      if (url === ownReviewFor(viewer) && options.method === "GET")
+        return Response.json({ placeId: listing, review: existing ? { ...privateReview, status: "visible" } : null });
+      if (url !== reviewFor(viewer)) throw new Error("Unexpected account or place");
+      if (options.method === "GET") return Response.json(existing ? [saved] : []);
+      if (options.method === "DELETE") {
+        existing = false;
+        return new Response(null, { status: 204 });
+      }
+      return Response.json({ error }, { status: 403 });
+    });
+    vi.stubGlobal("fetch", request);
+    return request;
+  }
+
+  async function refuse(capability = true, existing = false, error = refusal) {
+    await mount(false, false, false, viewer, capability);
+    await shown(existing ? "Modifier mon avis" : "Écrire un avis");
+    const form = host.querySelector("form")!;
+    form.querySelector("select")!.value = "4";
+    form.querySelector("textarea")!.value = saved.body;
+    await act(async () => submit(form));
+    await shown(error);
+    return form;
+  }
+
+  it.each([true, false])("holds the draft through failed and stale checks until the transfer is confirmed (private read %s)", async capability => {
+    const results = [
+      unavailable(), Response.json([{}]), Response.json([], { status: 206 }),
+      Response.json([{ id: saved.id }, { id: saved.id }]),
+      Response.json([{ id: listing.toUpperCase() }]), Response.json([{ id: saved.id }]),
+    ];
+    const request = fixture(() => results.shift()!);
+    const form = await refuse(capability);
+    const save = button("Enregistrer mon avis")!;
+    expect(save).toBeDisabled();
+    expect(request.mock.calls.filter(([url]) => url === catalogue)).toHaveLength(0);
+    const checks = results.length - 1;
+    for (let i = 0; i < checks; i++) {
+      await act(async () => submit(form));
+      await act(async () => button(verify)!.click());
+      await shown(results.length === 1 ? refusal : "Impossible de vérifier vos commerces.");
+      expect(save).toBeDisabled();
+    }
+    await act(async () => button(verify)!.click());
+    await shown("Vous pouvez de nouveau enregistrer votre avis.");
+    expect(save).toBeEnabled();
+    expect(form.querySelector("textarea")).toHaveValue(saved.body);
+    expect(form.querySelector("select")).toHaveValue("4");
+    expect(button(verify)).toBeUndefined();
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(1);
+    await act(async () => submit(form));
+    expect(request.mock.calls.filter(([, options]) => options.method === "PUT")).toHaveLength(2);
+  });
+
+  it.each([false, true])("requires fresh catalogue and private reads after reopening as owner (previous review %s)", async existing => {
+    const review = existing ? { ...privateReview, status: "visible" } : null;
+    const first = { placeId: listing, review, isOwner: true };
+    const results = [Response.json(first), Response.json(first), unavailable(), Response.json({ placeId: listing, review })];
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (options.method !== "GET") throw new Error("A verification cannot write an opinion");
+      if (url === ownReviewFor(viewer)) return results.shift()!;
+      if (url === reviewFor(viewer)) return Response.json(existing ? [saved] : []);
+      if (url === catalogue) return Response.json([]);
+      throw new Error("Unexpected read");
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(false, false, false, viewer, true);
+    await shown(refusal);
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    if (existing) expect(button("Retirer mon avis")).toBeEnabled();
+    await act(async () => button(verify)!.click());
+    await shown("Vous gérez toujours ce commerce.");
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    await act(async () => button(verify)!.click());
+    await shown("Impossible de vérifier votre avis.");
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    await act(async () => button("Réessayer la lecture de mon avis")!.click());
+    await shown(refusal);
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    results.push(Response.json({ placeId: listing, review }));
+    await act(async () => button(verify)!.click());
+    await shown("Vous pouvez de nouveau enregistrer votre avis.");
+    expect(button("Enregistrer mon avis")).toBeEnabled();
+    expect(request.mock.calls.filter(([url]) => url === catalogue)).toHaveLength(3);
+    expect(request.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
+  });
+
+  it("does not enable the form from an invalid ownership flag", async () => {
+    vi.stubGlobal("fetch", async (url: string) => url === ownReviewFor(viewer)
+      ? Response.json({ placeId: listing, review: null, isOwner: "true" }) : Response.json([]));
+    await mount(false, false, false, viewer, true);
+    await shown("Impossible de vérifier votre avis.");
+    expect(button("Enregistrer mon avis")).toBeUndefined();
+  });
+
+  it("keeps removal available without enabling another submission after removal", async () => {
+    const request = fixture(() => Response.json([]), true);
+    await refuse(true, true);
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    expect(button("Retirer mon avis")).toBeEnabled();
+    await act(async () => button("Retirer mon avis")!.click());
+    await shown("Avis retiré");
+    await shown("Écrire un avis");
+    expect(button("Enregistrer mon avis")).toBeDisabled();
+    expect(button(verify)).toBeEnabled();
+    expect(request.mock.calls.filter(([, options]) => options.method !== "GET").map(([, o]) => o.method))
+      .toEqual(["PUT", "DELETE"]);
+  });
+
+  it.each([[401, "Connexion requise"], [409, "Session modifiée"]] as const)(
+    "blocks all actions when the catalogue refuses the session (%s)", async (status, error) => {
+      fixture(() => Response.json({ error }, { status }), true);
+      await refuse(true, true);
+      await act(async () => button(verify)!.click());
+      await shown(error);
+      expect(host.querySelector("form")).toBeNull();
+      expect(button(verify)).toBeUndefined();
+    },
+  );
+
+  it("cancels the pending account check on unmount and does not repeat it", async () => {
+    let signal: AbortSignal | undefined;
+    const request = fixture(options => {
+      signal = options.signal!;
+      return new Promise<Response>(() => {});
+    });
+    await refuse();
+    await act(async () => { button(verify)!.click(); button(verify)!.click(); });
+    expect(request.mock.calls.filter(([url]) => url === catalogue)).toHaveLength(1);
+    expect(signal?.aborted).toBe(false);
+    await act(async () => root.render(null));
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("does not interpret a publication terms refusal as ownership", async () => {
+    fixture(() => Response.json([]), false, "Publication suspendue");
+    await refuse(true, false, "Publication suspendue");
+    expect(button("Enregistrer mon avis")).toBeEnabled();
+    expect(button(verify)).toBeUndefined();
+  });
+});
+
 describe("private exact authored review", () => {
   it("preserves an overlength draft and submits all 4,000 Unicode code points at the limit", async () => {
     const limit = "🌳".repeat(4_000);
