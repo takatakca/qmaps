@@ -164,6 +164,80 @@ describe("draft-only article creation for an exact independent merchant menu", (
     expect(reads()).toEqual([["POST", path + account]]);
   });
 
+  it("retains the original entry and requires a new review and confirmation after a POST explicitly not attempted", async () => {
+    const ids: string[] = [];
+    const reads = await mount((_url, req) => {
+      if (req.method !== "POST") return error(404, "Introuvable");
+      const body = JSON.parse(String(req.body));
+      ids.push(body.requestId);
+      if (ids.length === 1) return Response.json({ error: "Indisponible", code: "menu_draft_not_attempted" }, { status: 503 });
+      return Response.json({ ...receipt(body.requestId, 1234), description: "Du jour", category: "Entrée" }, { status: 201 });
+    });
+    await preview("12,34");
+    await click("Modifier");
+    await edit("Description", " Du jour ");
+    await edit("Catégorie", "Entrée");
+    await click("Vérifier le brouillon");
+    await click("Enregistrer le brouillon");
+    expect(panel()).toHaveTextContent("Enregistrement indisponible. Votre saisie est conservée.");
+    expect([...panel()!.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea")].map(el => el.value))
+      .toEqual([name, " Du jour ", "Entrée", "12,34"]);
+    expect(button("Vérifier le reçu")).toBeUndefined();
+    expect(button("Enregistrer le brouillon")).toBeUndefined();
+    await click("Vérifier le brouillon");
+    expect(reads()).toEqual([["POST", path + account]]);
+    await click("Enregistrer le brouillon");
+    expect(panel()).toHaveTextContent(success);
+    expect(reads()).toEqual([["POST", path + account], ["POST", path + account]]);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it.each(["compte changé", "lecture interrompue"])("keeps the unsaved fields hidden until the same account is verified (%s)", async state => {
+    let verify = false;
+    const reads = await mount(() => {
+      verify = true;
+      return Response.json({ error: "Indisponible", code: "menu_draft_not_attempted" }, { status: 503 });
+    }, { current: () => {
+      if (!verify) return viewer;
+      if (state === "lecture interrompue") throw new Error("Connexion interrompue");
+      return other;
+    } });
+    await preview();
+    await click("Enregistrer le brouillon");
+    expect(button("Vérifier ma connexion")).toBeEnabled();
+    expect(panel()?.querySelector("input,textarea")).toBeNull();
+    expect(panel()).not.toHaveTextContent(name);
+    verify = false;
+    await click("Vérifier ma connexion");
+    expect(panel()?.querySelector("input")).toHaveValue(name);
+    expect(button("Vérifier le brouillon")).toBeEnabled();
+    expect(reads()).toEqual([["POST", path + account]]);
+  });
+
+  it.each([
+    [503, { code: "menu_draft_not_attempted", extra: true }],
+    [503, { code: "menu_draft_update_not_attempted" }],
+    [500, { code: "menu_draft_not_attempted" }],
+    [422, { code: "menu_draft_not_attempted" }],
+    [503, {}],
+  ] as const)("keeps receipt-only recovery for ambiguous POST %i %j and ignores a non-attempt code from GET", async (status, detail) => {
+    let id: string;
+    const reads = await mount((_url, req) => {
+      if (req.method === "POST") {
+        id = confirmPayload(req, null);
+        return Response.json({ error: "Indisponible", ...detail }, { status });
+      }
+      return Response.json({ error: "Indisponible", code: "menu_draft_not_attempted" }, { status: 503 });
+    });
+    await preview();
+    await click("Enregistrer le brouillon");
+    expect(button("Vérifier le reçu")).toBeEnabled();
+    await click("Vérifier le reçu");
+    expect(panel()?.querySelector("input,textarea")).toBeNull();
+    expect(button("Vérifier le reçu")).toBeEnabled();
+    expect(reads()).toEqual([["POST", path + account], ["GET", path + "/" + id! + account], ["GET", path + "/" + id! + account]]);
+  });
+
   it("keeps a blank price absent and recovers a lost POST with the exact request receipt only", async () => {
     let id: string;
     const reads = await mount((url, req) => {

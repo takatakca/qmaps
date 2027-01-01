@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver les champs du brouillon de menu quand le serveur confirme que la création n’a pas commencé | quatre échecs corrigés, 38 tests ciblés et deux reprises Chromium vérifiés sans doublon, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter la lecture du compte précédent au retour sur les recommandations pendant une vérification | deux échecs reproduits puis 152 tests ciblés réussis, reprise sous Chromium avec deux comptes, vérifier la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | permettre une nouvelle confirmation manuelle du retrait après une écriture non tentée | 128 tests ciblés réussis, aucune répétition automatique, confirmer la CI sous gel VPS2
