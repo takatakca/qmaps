@@ -822,6 +822,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`special-hours:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onSpecialHoursMissing={checkManagement}
             />
           )}
           {reviewMode && reviews}

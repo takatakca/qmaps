@@ -223,6 +223,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(calls.filter(([url]) => url === ownerProfileUrl)).toHaveLength(1);
   });
 
+  const ownerSpecialHoursUrl = "/api/v1/browser/places/" + placeId + "/special-hours?account=qa-owner";
   const ownerHoursUrl = "/api/v1/browser/places/" + placeId + "/hours?account=qa-owner";
   const ownerAddressUrl = "/api/v1/browser/places/" + placeId + "/address?account=qa-owner";
   const address = { id: placeId, address: "12 rue de recette", city: ownedPlace.city, region: "Québec",
@@ -230,6 +231,8 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
   const sections = {
     profil: { endpoint: ownerProfileUrl, selector: "#owned-profile-name", initial: ownedPlace.name, draft: "Nouvelle enseigne" },
     coordonnées: { endpoint: ownerContactUrl, selector: "#owned-contact-phone", initial: "", draft: "514 555-0123" },
+    "horaires spéciaux": { endpoint: ownerSpecialHoursUrl, selector: "[aria-label='Modifier mes heures spéciales'] input[placeholder]",
+      initial: "Fermeture", draft: "Congé exceptionnel" },
     horaires: { endpoint: ownerHoursUrl, selector: "#h-monday-0-o", initial: "09:00", draft: "08:00" },
     adresse: { endpoint: ownerAddressUrl, selector: "#owned-address-line1", initial: address.address, draft: "24 rue du reçu" },
   };
@@ -246,8 +249,9 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
         submitted = true;
         requests.push(`PUT ${section}`);
         if (lostReceipt) throw new TypeError("Réponse interrompue");
-        return Response.json({ error: "Introuvable" }, { status: 404 });
+        return Response.json({ error: "Fiche introuvable" }, { status: 404 });
       }
+      if (submitted && path === "/api/v1/browser/me") requests.push("GET session");
       if (submitted && path === ownedPlacesUrl) {
         requests.push("GET catalogue");
         return catalogue();
@@ -259,6 +263,9 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
           return Response.json({ error: "Introuvable" }, { status: 404 });
         }
       }
+      if (path === ownerSpecialHoursUrl && section === "horaires spéciaux") return Response.json({
+        id: placeId, special_hours: { "2026-12-25": { closed: true, blocks: [], note: initial } },
+      });
       if (path === ownerHoursUrl && section === "horaires") return Response.json({ id: placeId, hours_json: null, hours: null });
       if (path === ownerAddressUrl && section === "adresse") return Response.json(address);
       if (path === ownerContactUrl) return Response.json({ id: placeId, phone: null, website: null });
@@ -267,10 +274,10 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     await openManagement(direct);
     await vi.waitFor(() => expect(host.querySelector(selector)).toHaveValue(initial));
     const field = host.querySelector<HTMLInputElement>(selector)!;
-    const form = field.form ?? field.closest<HTMLElement>("[aria-label='Modifier mes heures']")!;
-    const save = section === "horaires"
-      ? [...form.querySelectorAll("button")].find(item => item.textContent === "Enregistrer les heures")!
-      : form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    const form = field.form ?? field.closest<HTMLElement>("section")!;
+    const label = section === "horaires spéciaux" ? "Enregistrer les heures spéciales" : "Enregistrer les heures";
+    const save = field.form ? form.querySelector<HTMLButtonElement>("button[type=submit]")!
+      : [...form.querySelectorAll("button")].find(item => item.textContent === label)!;
     const submit = () => field.form ? field.form.requestSubmit() : save.click();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, draft);
@@ -333,7 +340,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(fetchOwned.mock.calls.filter(([url]) => url === ownerContactUrl)).toHaveLength(1);
   });
 
-  describe.each(["adresse", "horaires"] as const)("%s", section => {
+  describe.each(["adresse", "horaires", "horaires spéciaux"] as const)("%s", section => {
     const { endpoint, selector, draft } = sections[section];
 
     it.each([
@@ -342,6 +349,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
       async (direct, lostReceipt) => {
         const { requests } = await editBeforeTransfer(direct, lostReceipt, () => Response.json([]), section);
         await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+        expect(host.querySelector(selector)).toBeNull();
         expect(host.querySelector("#h-monday-0-o, #owned-address-line1, #owned-contact-phone, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
         expect(requests).toEqual([`PUT ${section}`, ...(lostReceipt ? [`GET ${section}`] : []), "GET catalogue"]);
       });
@@ -353,8 +361,27 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
       const { form, field, requests, save, submit } = await editBeforeTransfer(true, lostReceipt, () => unavailable
         ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]), section);
       const beforeRetry = [`PUT ${section}`, ...(lostReceipt ? [`GET ${section}`] : []), "GET catalogue"];
-      await vi.waitFor(() => expect(form).toHaveTextContent(section === "horaires" ? "Votre saisie est conservée" : "Votre brouillon est conservé"));
+      await vi.waitFor(() => expect(form).toHaveTextContent(section === "adresse" ? "Votre brouillon est conservé" : "Votre saisie est conservée"));
       await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      if (section === "horaires spéciaux") {
+        // Special dates stay hidden until the same account has been verified.
+        expect(host.querySelector(selector)).toBeNull();
+        expect(save).not.toBeInTheDocument();
+        expect(requests).toEqual(beforeRetry);
+        const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Vérifier ma connexion");
+        const checks = ["GET session", "GET catalogue"];
+        if (unavailable) {
+          await act(async () => retry!.click());
+          await vi.waitFor(() => expect(retry).toBeEnabled());
+          expect(host.querySelector(selector)).toBeNull();
+          expect(requests).toEqual([...beforeRetry, ...checks]);
+        }
+        unavailable = false;
+        await act(async () => retry!.click());
+        await vi.waitFor(() => expect(host.querySelector(selector)).toHaveValue(draft));
+        expect(requests).toEqual([...beforeRetry, ...(outage ? checks : []), ...checks, `GET ${section}`]);
+        return;
+      }
       expect(form).toBeInTheDocument();
       expect(save).toBeDisabled();
       expect(field).toHaveValue(draft);
@@ -389,6 +416,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
       await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
       await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
       expect(host.querySelector(selector)).toBeNull();
+      if (section === "horaires spéciaux") expect(host.querySelector("[aria-label='Modifier mes heures spéciales']")).toBeNull();
       expect(fetchOwned.mock.calls.filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
       expect(fetchOwned.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(1);
     });

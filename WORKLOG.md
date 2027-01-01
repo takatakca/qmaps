@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier aussi la gestion des horaires spéciaux après transfert | profil resté ouvert reproduit dans Chromium et dix tests, 121 tests réussis, confirmer la recette intégrée et la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer approbation et gestion après transfert, revérifier les droits sur les horaires et préserver le statut HTTP des lectures publiques | 14 échecs reproduits puis corrigés, valider la recette intégrée et la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | garder visible le refus de création après changement de compte | volet replié reproduit dans Chromium et avec une réponse différée, 87 tests réussis, confirmer le parcours intégré et la CI sous gel VPS2
