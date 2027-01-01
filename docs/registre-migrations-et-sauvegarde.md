@@ -9,6 +9,12 @@ les migrations manquantes de la révision candidate approuvée.
 La migration additive `073-claim-withdrawal-submission.sql` permet de relire un retrait avec sa référence de dépôt.
 Elle ne modifie ni les demandes ni les reçus existants. En son absence, l’API répond 404 à la lecture
 avec `requestId`. La lecture historique sans cette référence reste disponible.
+
+Appliquer la migration 073 avant de lancer cette version de l’API. Si la fonction de lecture liée
+est absente ou si le rôle `authenticated` ne peut pas l’exécuter, les deux routes de santé
+`/v1/health` et `/v1/browser/health` répondent 503. Après restauration, vérifier leur retour à 200
+et relire une paire de reçus connue en recette isolée.
+
 En cas de retour à l’ancienne API, le diagnostic avec les deux références refuse une réponse sans `requestId`.
 Voir la [vérification en lecture seule](verification-authentifiee-qmaps.md).
 

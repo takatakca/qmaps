@@ -255,6 +255,24 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     assert.fail("Expected the claim in the applicant's own history");
   };
   assert.deepEqual(await withdraw(withdrawnId), withdrawalReceipt);
+  // The linked reader is required for a complete release. Losing it must
+  // not disable the original withdrawal receipt or the separate claim read.
+  const linkedRoutine = "public.qmaps_read_place_claim_withdrawal_by_submission(uuid,uuid,uuid)";
+  const linkedPath = scoped(withdrawalPath(withdrawnId), applicant) +
+    "&" + new URLSearchParams({ requestId: withdrawnAttempt.requestId });
+  sql(`REVOKE EXECUTE ON FUNCTION ${linkedRoutine} FROM authenticated`);
+  try {
+    for (const browser of [true, false]) {
+      await send(linkedPath, { member: applicant, browser, status: 404, privateCache: true });
+      assert.deepEqual(await readWithdrawal(applicant, { browser }), withdrawalReceipt);
+      assert.deepEqual(await readExact(legacyPlace, withdrawnAttempt.requestId, applicant, { browser }),
+        { ...withdrawn, requestId: withdrawnAttempt.requestId });
+    }
+  } finally {
+    sql(`GRANT EXECUTE ON FUNCTION ${linkedRoutine} TO authenticated`);
+  }
+  assert.deepEqual(await send(linkedPath, { member: applicant, privateCache: true }),
+    { ...withdrawalReceipt, requestId: withdrawnAttempt.requestId });
   const writeRoutine = "public.qmaps_withdraw_place_claim(uuid,uuid,boolean)";
   let nextAttempt;
   sql(`REVOKE EXECUTE ON FUNCTION ${writeRoutine} FROM authenticated`);

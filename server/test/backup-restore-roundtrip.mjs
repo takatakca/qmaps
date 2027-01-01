@@ -515,6 +515,8 @@ function checkCopies(template) {
     exposure: "GRANT SELECT (price_level) ON public.businesses TO qmaps_gateway",
     submission: "REVOKE EXECUTE ON FUNCTION public.qmaps_read_place_claim_submission(uuid,uuid) FROM authenticated",
     withdrawal: "REVOKE EXECUTE ON FUNCTION public.qmaps_read_place_claim_withdrawal(uuid,uuid) FROM authenticated",
+    linkedWithdrawal: "REVOKE EXECUTE ON FUNCTION public.qmaps_read_place_claim_withdrawal_by_submission(uuid,uuid,uuid) FROM authenticated",
+    missingLinkedWithdrawal: "DROP FUNCTION public.qmaps_read_place_claim_withdrawal_by_submission(uuid,uuid,uuid)",
     decision: "REVOKE EXECUTE ON FUNCTION public.qmaps_decide_place_claim(uuid,text,boolean) FROM authenticated",
     profile: "REVOKE EXECUTE ON FUNCTION public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text) FROM authenticated",
     transfer: "REVOKE EXECUTE ON FUNCTION public.qmaps_pending_owner_transfers_page(timestamptz,uuid) FROM authenticated",

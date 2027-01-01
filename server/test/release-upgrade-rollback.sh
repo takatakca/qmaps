@@ -528,6 +528,9 @@ check_schema_grant 'the claim submission receipt EXECUTE grant' \
 check_schema_grant 'the exact claim submission receipt read EXECUTE grant' \
   'revoke execute on function public.qmaps_read_place_claim_submission(uuid,uuid) from authenticated' \
   'grant execute on function public.qmaps_read_place_claim_submission(uuid,uuid) to authenticated'
+check_schema_grant 'the withdrawal receipt linked to its submission' \
+  'revoke execute on function public.qmaps_read_place_claim_withdrawal_by_submission(uuid,uuid,uuid) from authenticated' \
+  'grant execute on function public.qmaps_read_place_claim_withdrawal_by_submission(uuid,uuid,uuid) to authenticated'
 check_schema_grant 'the coded claim rejection EXECUTE grant' \
   'revoke execute on function public.qmaps_reject_place_claim_with_code(uuid,text) from authenticated' \
   'grant execute on function public.qmaps_reject_place_claim_with_code(uuid,text) to authenticated'

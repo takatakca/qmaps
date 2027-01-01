@@ -542,6 +542,7 @@ async function route(req, res) {
         AND (${ownReviewHistoryReady})
         AND (${messagingReady})
         AND (${claimWithdrawalReady})
+        AND (${linkedClaimWithdrawalReady})
         AND has_function_privilege('anon',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',to_regprocedure('${publicMenuSignature}'),'EXECUTE') IS TRUE
         AND has_function_privilege('authenticated',
