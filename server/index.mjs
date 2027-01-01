@@ -188,21 +188,23 @@ const ownerTransferPageSize = 100;
 const transferProjection = `
   q.*, public.qmaps_owner_transfer_review_version(q.id, q."placeId", q."currentOwnerId", q."requestedOwnerId",
     q."placeName", q.reason, q."createdAt", q."approvalAvailable") AS "reviewVersion"`;
-const transferVersionReady = `has_function_privilege('authenticated',
-  to_regprocedure('public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)'), 'EXECUTE') IS TRUE`;
+const transferVersion = "public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)";
+const transferLegacyDecision = "public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)";
+const transferVersionReady = `has_function_privilege('authenticated',to_regprocedure('${transferVersion}'),'EXECUTE') IS TRUE`;
 const transferListReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_pending_owner_transfers()'), 'EXECUTE') IS TRUE`;
+const transferReceiptReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_owner_transfer_decision(uuid)'), 'EXECUTE') IS TRUE`;
+// Only the versioned entry point runs as the caller. The two routines it
+// invokes as its definer must exist, even when the queue was loaded earlier.
+const transferDecisionReady = `has_function_privilege('authenticated',
+    to_regprocedure('public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text)'), 'EXECUTE') IS TRUE
+  AND to_regprocedure('${transferVersion}') IS NOT NULL
+  AND to_regprocedure('${transferLegacyDecision}') IS NOT NULL`;
 const ownerTransferReady = `
-  (${transferVersionReady}) AND (${transferListReady})
+  (${transferVersionReady}) AND (${transferListReady}) AND (${transferReceiptReady}) AND (${transferDecisionReady})
   AND to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
-  AND NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owner_transfer_decision(uuid)'),
-      ('public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)'),
-      ('public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  AND has_function_privilege('authenticated',to_regprocedure('${transferLegacyDecision}'),'EXECUTE') IS TRUE`;
 const ownerTransferPagingReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_pending_owner_transfers_page(timestamptz,uuid)'), 'EXECUTE') IS TRUE`;
 const ownerTransferInitiationReady = `
@@ -355,6 +357,14 @@ function ownedOperatingStatusFields(data) {
     throw new ApiError(400, "Statut d’activité invalide");
   return [expected.status, expected.isOpen, status];
 }
+async function transferAvailable(db, required) {
+  const { rows: [access] } = await db.query(
+    `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${required}) AS available`,
+  );
+  if (!access.allowed) throw new ApiError(403, "Accès administrateur requis");
+  return access.available;
+}
+
 function ownerTransferDecision(data) {
   const { confirmed, note, expected } = data;
   if (expected && !Object.hasOwn(expected, "reviewVersion"))
@@ -889,12 +899,8 @@ async function route(req, res) {
       // Keep the other projection and the individual receipt independent.
       const queueReady = paged ? ownerTransferPagingReady : transferListReady;
       const result = await scoped(viewer, async db => {
-        const { rows: [{ allowed, available }] } = await db.query(
-          `SELECT public.has_role(auth.uid(),'admin') AS allowed,
-            (${transferVersionReady}) AND (${queueReady}) AS available`,
-        );
-        if (!allowed) throw new ApiError(403, "Accès administrateur requis");
-        if (!available) throw new ApiError(404, "Introuvable");
+        if (!await transferAvailable(db, `(${transferVersionReady}) AND (${queueReady})`))
+          throw new ApiError(404, "Introuvable");
         if (!paged)
           return db.query(`SELECT ${transferProjection} FROM public.qmaps_pending_owner_transfers() q ORDER BY q."createdAt",q.id`);
         const cursor = timestampCursor(url.searchParams, "Curseur de transfert invalide");
@@ -909,17 +915,28 @@ async function route(req, res) {
     if (target && (target.length !== 36 || !uuidValue.test(target)))
       throw new ApiError(404, "Demande introuvable");
     if (method === "GET" && !decision) {
-      const result = await scoped(viewer, db =>
-        db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target]), { readOnly: true });
+      const result = await scoped(viewer, async db => {
+        if (!await transferAvailable(db, transferReceiptReady))
+          throw new ApiError(503, "Reçu du transfert temporairement indisponible");
+        return db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target]);
+      }, { readOnly: true });
       return reply(res, 200, first(result));
     }
     if (method === "POST" && target && ["approve", "reject"].includes(decision)) {
       const [place, previousOwner, successor, note, reviewVersion] = ownerTransferDecision(await body(req));
       try {
-        const result = await scoped(viewer, db => db.query(
-          "SELECT * FROM public.qmaps_decide_reviewed_owner_transfer($1,$2,$3,$4,$5,$6,$7)",
-          [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note, reviewVersion],
-        ));
+        const result = await scoped(viewer, async db => {
+          if (!await transferAvailable(db, transferDecisionReady)) return null;
+          return db.query(
+            "SELECT * FROM public.qmaps_decide_reviewed_owner_transfer($1,$2,$3,$4,$5,$6,$7)",
+            [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note, reviewVersion],
+          );
+        });
+        // Once the decision query has started, only its receipt can settle an ambiguous response.
+        if (result === null) return reply(res, 503, {
+          code: "transfer_decision_not_attempted",
+          error: "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
+        });
         return reply(res, 200, first(result));
       } catch (error) {
         if (error?.code === "P4090") throw new ApiError(409, "La demande ou le propriétaire a changé.");

@@ -309,6 +309,65 @@ describe("pagination des transferts dans la console autonome", () => {
     expect(writes()).toEqual([]);
   });
 
+  it.each(["approve", "reject"])("renouvelle l’accord sur la même page après une décision non lancée (%s)", async operation => {
+    const action = operation === "approve" ? "Approuver le transfert" : "Refuser le transfert";
+    const confirm = operation === "approve" ? "Confirmer le transfert" : "Confirmer le refus du transfert";
+    const path = operation === "approve" ? approve : reject;
+    const error = "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.";
+    const before = "a".repeat(64), after = "b".repeat(64);
+    const sent: unknown[] = [];
+    const { reads, writes } = serve((url, options) => {
+      if (url === firstPage) return Response.json({ items: [next], nextCursor: cursor });
+      if (url === secondPage) return Response.json({
+        items: sent.length === 2 ? [] : [{ ...row, reviewVersion: sent.length ? after : before }], nextCursor: null,
+      });
+      if (url === path && options.method === "POST") {
+        sent.push(JSON.parse(String(options.body)));
+        if (sent.length === 1) return Response.json({ code: "transfer_decision_not_attempted", error }, { status: 503 });
+        return Response.json(operation === "approve" ? approved : { ...approved, status: "rejected", attributionConfirmed: false });
+      }
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount(admin, true);
+    await clickQueueButton(following);
+    await click(examine);
+    await click(action);
+    await confirmDecision(confirm);
+    await vi.waitFor(() => expect(button(examine, item(row.placeName))).toBeEnabled());
+    expect(host).toHaveTextContent(error);
+    expect(button(reread)).toBeUndefined();
+    expect(reads()).toEqual([firstPage, secondPage, secondPage]);
+    expect(writes()).toEqual([path]);
+    await click(examine);
+    await click(action);
+    expect(button(confirm)).toBeDisabled();
+    await confirmDecision(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(operation === "approve" ? confirmed : "Refus du transfert confirmé."));
+    expect(writes()).toEqual([path, path]);
+    expect(sent).toEqual([before, after].map(reviewVersion => ({
+      confirmed: true, note: null, expected: { ...parties, reviewVersion },
+    })));
+  });
+
+  it.each([
+    { code: "claim_decision_not_attempted", error: "Autre opération" },
+    { code: "transfer_decision_not_attempted", error: "Réponse contradictoire", status: "approved" },
+    { code: "transfer_decision_not_attempted" },
+  ])("conserve le reçu après un 503 ambigu de transfert (%j)", async payload => {
+    const { reads, writes } = serve((url, options) => {
+      if (url === queue) return Response.json([row]);
+      if (url === approve && options.method === "POST") return Response.json(payload, { status: 503 });
+      if (url === exact) return responseError(503, "Reçu du transfert temporairement indisponible");
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mount();
+    await approveFirst();
+    await vi.waitFor(() => expect(button(reread)).toBeEnabled());
+    expect(button(examine, item(row.placeName))).toBeDisabled();
+    expect(reads()).toEqual([queue, exact]);
+    expect(writes()).toEqual([approve]);
+  });
+
   it("locks page navigation until the exact receipt of a second-page decision is confirmed", async () => {
     const exactSecond = base + "/" + next.id + "?account=" + admin;
     const approveSecond = base + "/" + next.id + "/approve?account=" + admin;

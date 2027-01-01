@@ -22,7 +22,12 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
       assert.deepEqual(response.headers.get("cache-control")?.split(",").map(value => value.trim()).sort(), ["no-store", "private"]);
     }
     const value = await response.json();
-    if (status >= 400) assert.deepEqual(Object.keys(value), ["error"]);
+    if (status === 503 && method === "POST") {
+      assert.deepEqual(value, {
+        code: "transfer_decision_not_attempted",
+        error: "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
+      });
+    } else if (status >= 400) assert.deepEqual(Object.keys(value), ["error"]);
     return value;
   }
   const place = await send("places", { member: owner, method: "POST", status: 201,
@@ -133,6 +138,45 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   const stored = () => JSON.parse(sql(`SELECT jsonb_build_object('listing',to_jsonb(b)-'updated_at','transfer',to_jsonb(t))
     FROM public.businesses b JOIN public.business_owner_transfer_requests t ON t.business_id=b.id
     WHERE b.id=:'place' AND t.id=:'transfer';`).trim());
+
+  // A dependency can disappear between review and confirmation. Preserve the
+  // exact pending receipt and never downgrade to the previous decision routine.
+  const writer = "public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text)";
+  const nested = "public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)";
+  const version = "public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)";
+  const receipt = "public.qmaps_read_owner_transfer_decision(uuid)";
+  const initialState = stored();
+  for (const [mode, signature] of [
+    ["revoke", writer], ["rename", writer], ["rename", nested], ["rename", version],
+    ["revoke", receipt], ["rename", receipt],
+  ]) {
+    const name = signature.split("(")[0];
+    sql(mode === "revoke" ? `REVOKE EXECUTE ON FUNCTION ${signature} FROM authenticated;` :
+      `ALTER FUNCTION ${signature} RENAME TO qa_transfer_paused;`);
+    try {
+      for (const browser of [true, false]) {
+        if (signature === receipt) {
+          await get(transfer, admin, { browser, status: 503 });
+          await get(transfer, owner, { browser, status: 403 });
+          assert.equal((await queue(admin, { browser })).find(row => row.id === transfer).reviewVersion, reviewVersion);
+        } else {
+          for (const action of ["approve", "reject"])
+            await post(transfer, action, valid, admin, { browser, status: 503 });
+          await post(transfer, "approve", valid, owner, { browser, status: 403 });
+          await post(transfer, "approve", { ...valid, confirmed: false }, admin, { browser, status: 400 });
+          assert.deepEqual(await get(transfer, admin, { browser }), pending(transfer));
+        }
+        assert.equal((await send("me", { member: admin, browser })).id, admin.user_id);
+        assert.deepEqual(stored(), initialState);
+      }
+    } finally {
+      sql(mode === "revoke" ? `GRANT EXECUTE ON FUNCTION ${signature} TO authenticated;` :
+        `ALTER FUNCTION ${signature.replace(name, "public.qa_transfer_paused")} RENAME TO ${name.split(".")[1]};`);
+    }
+    assert.deepEqual(await get(transfer), pending(transfer));
+    assert.equal((await queue()).find(row => row.id === transfer).reviewVersion, reviewVersion);
+  }
+  console.log("Owner transfer recovery: 16 decisions not attempted, 4 interrupted reads, original session and ownership intact.");
 
   // No intervening queue refresh: the parties alone cannot identify the
   // material the administrator reviewed. Even a sub-millisecond edit counts.
