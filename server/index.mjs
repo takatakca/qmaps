@@ -112,14 +112,11 @@ const ownerMenuDraftEditReady = `
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
   )`;
+const menuDraftReader = "public.qmaps_read_owned_menu_draft(uuid,uuid)";
+const menuDraftWriter = "public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer)";
 const ownerMenuDraftReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owned_menu_draft(uuid,uuid)'),
-      ('public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  has_function_privilege('authenticated',to_regprocedure('${menuDraftReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${menuDraftWriter}'),'EXECUTE') IS TRUE`;
 const ownerStorefrontActionReady = `
   NOT EXISTS (
     SELECT 1 FROM (VALUES
@@ -405,6 +402,17 @@ function scoped(id, fn, options) {
     await db.query("SELECT set_config('qmaps.user_id',$1,true)", [id || ""]);
     return fn(db);
   }, options);
+}
+
+// Each pair was installed in a single migration. Keep the old 404 on
+// earlier schemas and distinguish unavailable routines from missing receipts.
+async function editorRoutines(db, reader, writer) {
+  const { rows: [access] } = await db.query(`
+    SELECT has_function_privilege(to_regprocedure($1),'EXECUTE') AS readable,
+           has_function_privilege(to_regprocedure($2),'EXECUTE') AS writable`,
+  [reader, writer]);
+  if (access.readable === null && access.writable === null) throw new ApiError(404, "Introuvable");
+  return access;
 }
 
 // Only a missing dependency for this specific editor is temporary. Keep
@@ -811,16 +819,26 @@ async function route(req, res) {
     if (placeId.length !== 36 || !uuidValue.test(placeId)) throw new ApiError(404, "Introuvable");
     if (method === "GET" && exactRequest) {
       const requestId = claimRequestId({ requestId: exactRequest });
-      const result = await scoped(viewer, db =>
-        db.query("SELECT * FROM public.qmaps_read_owned_menu_draft($1,$2)", [placeId, requestId]), { readOnly: true });
+      const result = await scoped(viewer, async db => {
+        const { readable } = await editorRoutines(db, menuDraftReader, menuDraftWriter);
+        if (!readable) throw new ApiError(503, "Lecture du reçu du brouillon temporairement indisponible.");
+        return db.query("SELECT * FROM public.qmaps_read_owned_menu_draft($1,$2)", [placeId, requestId]);
+      }, { readOnly: true });
       return reply(res, 200, first(result));
     }
     if (method === "POST" && !exactRequest) {
       const values = menuDraftInput(await body(req, 32768));
       try {
-        const result = await scoped(viewer, db => db.query(
-          "SELECT * FROM public.qmaps_create_owned_menu_draft($1,$2,$3,$4,$5,$6)", [placeId, ...values],
-        ));
+        const result = await scoped(viewer, async db => {
+          // Do not create an item if its receipt cannot be checked after a lost response.
+          const { readable, writable } = await editorRoutines(db, menuDraftReader, menuDraftWriter);
+          if (!readable || !writable) return null;
+          return db.query("SELECT * FROM public.qmaps_create_owned_menu_draft($1,$2,$3,$4,$5,$6)", [placeId, ...values]);
+        });
+        // Only the preflight can prove this POST never reached the writer.
+        if (result === null) return reply(res, 503, {
+          code: "menu_draft_not_attempted", error: "Création du brouillon temporairement indisponible.",
+        });
         return reply(res, 201, first(result));
       } catch (error) {
         if (error?.code === "P4090") throw new ApiError(409, "La référence du brouillon est déjà utilisée.");
@@ -874,12 +892,7 @@ async function route(req, res) {
       const result = await scoped(viewer, async db => {
         // The catalogue and health checks require both routines. An editor
         // already open can still verify the receipt when only the writer is down.
-        const { rows: [{ readable, writable }] } = await db.query(`
-          SELECT has_function_privilege(to_regprocedure($1),'EXECUTE') AS readable,
-                 has_function_privilege(to_regprocedure($2),'EXECUTE') AS writable`,
-        [operatingStatusReader, operatingStatusWriter]);
-        // Before migration 042 neither routine exists.
-        if (readable === null && writable === null) throw new ApiError(404, "Introuvable");
+        const { readable, writable } = await editorRoutines(db, operatingStatusReader, operatingStatusWriter);
         if (!readable) throw new ApiError(503, "Lecture du statut d’activité temporairement indisponible.");
         if (!change || !writable) {
           const receipt = await db.query("SELECT * FROM public.qmaps_read_owned_operating_status($1)", [place]);
