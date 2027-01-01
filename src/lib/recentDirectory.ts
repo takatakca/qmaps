@@ -71,26 +71,25 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   if (!account) return null;
   const initial = await readPreferences(account, signal);
   if (!initial) return null;
-  const details = await Promise.all(recentVisits(initial).map(([id]) => readPublicDetail(id, signal)));
+  // Keep null results so missing and demo listings are never requested twice.
+  const loaded = new Map(await Promise.all(recentVisits(initial).map(async ([id]) =>
+    [id, await readPublicDetail(id, signal)] as const)));
   if (signal.aborted) throw signal.reason;
 
   // Anonymous details cannot reflect a dismissal in another window or transfer
   // to a blocked publisher. Check visibility once more before showing any card.
-  const loaded = new Map(details.filter(item => item !== null).map(item => [item.id, item]));
   let preferences = loaded.size ? await readPreferences(account, signal) : initial;
   if (!preferences) return null;
   let visits = recentVisits(preferences);
-  // If a merchant moved during loading, refresh only the affected details once.
-  // A dismissal or another move during this read still takes precedence.
-  const moved = visits.flatMap(([id, city]) => {
+  // Allow one more batch for newly visited places and changes of city.
+  // The final preference read can still remove a listing, but never starts another batch.
+  const refresh = visits.flatMap(([id, city]) => {
     const place = loaded.get(id);
-    return place && !matchesCity(place, city) ? [id] : [];
+    return place === undefined || (place && !matchesCity(place, city)) ? [id] : [];
   });
-  if (moved.length) {
-    await Promise.all(moved.map(async id => {
-      const place = await readPublicDetail(id, signal);
-      if (place) loaded.set(id, place);
-      else loaded.delete(id);
+  if (refresh.length) {
+    await Promise.all(refresh.map(async id => {
+      loaded.set(id, await readPublicDetail(id, signal));
     }));
     if (signal.aborted) throw signal.reason;
     preferences = await readPreferences(account, signal);
@@ -103,6 +102,9 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   });
   // An empty history belongs to the original account too.
   if (!await historySessionStillActive(account, signal)) return null;
+
+  // If every result was replaced again, offer a retry instead of claiming the history is empty.
+  if (!places.length && visits.some(([id]) => !loaded.has(id))) throw new Error("Historique modifié pendant la lecture.");
 
   // Absence from the limited history is not a receipt. Only a unique, redacted
   // preference can confirm a dismissal, even after a lost write response.

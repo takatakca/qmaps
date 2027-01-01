@@ -106,6 +106,39 @@ describe("historique réel des consultations", () => {
     },
   );
 
+  it.each(["nouvelle visite", "ancienne fiche introuvable", "retrait", "session modifiée", "visites continues"] as const)(
+    "charge une nouvelle consultation apparue pendant la lecture, en une seule reprise (%s)", async change => {
+      const preference = preferencePath + "?account=" + accountA;
+      const hidden = (i: number) => ({ ...row(i), dismissed: true, city: null, category_ids: [] });
+      let reads = 0;
+      const request = mockFetch((path, options) => {
+        if (path === prefix + "me") return userResponse(reads === 3 && change === "session modifiée" ? accountB : accountA);
+        if (path === preference) {
+          if (++reads === 1) return Response.json([row(1)]);
+          if (reads === 2) return Response.json([row(2), hidden(1)]);
+          if (change === "retrait") return Response.json([hidden(1), hidden(2)]);
+          if (change === "visites continues") return Response.json([row(reads), hidden(1), hidden(2)]);
+          return Response.json([row(2), hidden(1)]);
+        }
+        expect(options).toMatchObject({ credentials: "omit", cache: "no-store" });
+        if (path === placePath + place(1)) return change === "ancienne fiche introuvable"
+          ? Response.json({}, { status: 404 }) : detail(place(1), "Ancienne fiche");
+        if (path === placePath + place(2)) return detail(place(2), "Nouvelle consultation");
+        throw new Error("Requête inattendue");
+      });
+      await open();
+      const error = change === "session modifiée" || change === "visites continues";
+      await waitForText(error ? "Impossible de charger vos consultations"
+        : change === "retrait" ? "Aucune consultation à afficher" : "Nouvelle consultation");
+      expect(host).not.toHaveTextContent("Ancienne fiche");
+      if (error || change === "retrait") expect(host).not.toHaveTextContent("Nouvelle consultation");
+      expect(request.mock.calls.map(([path]) => path)).toEqual([
+        prefix + "me", preference, placePath + place(1), preference, placePath + place(2), preference, prefix + "me",
+      ]);
+      expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    },
+  );
+
   it.each(["déménagement", "retrait", "éditeur bloqué", "nouveau déménagement", "fiche retirée", "session modifiée"] as const)(
     "revérifie uniquement la fiche dont la ville a changé avant de montrer son adresse (%s)", async change => {
       const preference = preferencePath + "?account=" + accountA;

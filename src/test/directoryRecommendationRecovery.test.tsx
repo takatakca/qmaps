@@ -304,6 +304,51 @@ describe("recommendations account verification on browser focus", () => {
     expect(host).not.toHaveTextContent(hidden.name);
   });
 
+  it.each(["ouverture", "retour sur l’onglet"] as const)(
+    "écarte la vérification du compte commencée avant la coupure réseau (%s)", async stage => {
+      const fixture = focusFixture();
+      if (stage === "retour sur l’onglet") {
+        await mount();
+        await until(() => expect(host).toHaveTextContent(visible.name));
+      }
+      const finish = fixture.holdIdentity();
+      if (stage === "ouverture") await mount();
+      else await browserRefocus();
+      await until(() => expect(host).toHaveTextContent("Chargement…"));
+      const before = fixture.requests.length;
+      onlineManager.setOnline(false);
+      fixture.setViewer("qa-two");
+      await act(async () => { onlineManager.setOnline(true); });
+      await act(async () => finish(Response.json({ id: "qa-one" })));
+      await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
+      expect(host).not.toHaveTextContent(visible.name);
+      expect(fixture.requests[before]).toEqual({ path: "/me", account: null, method: "GET" });
+      expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+    },
+  );
+
+  it.each([directoryCandidateKey, directoryPreferenceKey])(
+    "attend le compte à la reconnexion avant de reprendre une lecture suspendue de %s", async key => {
+      const fixture = focusFixture();
+      await mount();
+      await until(() => expect(host).toHaveTextContent(visible.name));
+      onlineManager.setOnline(false);
+      await act(async () => { await cache.invalidateQueries({ queryKey: [key, "qa-one"] }); });
+      await until(() => expect(host).not.toHaveTextContent(visible.name));
+
+      const before = fixture.requests.length;
+      const finish = fixture.holdIdentity();
+      fixture.setViewer("qa-two");
+      await act(async () => { onlineManager.setOnline(true); });
+      await until(() => expect(fixture.requests.slice(before)).toEqual([{ path: "/me", account: null, method: "GET" }]));
+      expect(host.querySelector("button")).toBeNull();
+      await act(async () => finish(Response.json({ id: "qa-two" })));
+      await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
+      expect(host).not.toHaveTextContent(visible.name);
+      expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+    },
+  );
+
   it("hides the previous account’s cards and actions on offline focus until the new account is verified", async () => {
     const fixture = focusFixture();
     await mount();
@@ -587,6 +632,22 @@ async function startWithdrawalAndAdvanceDeadline() {
 }
 
 describe("native directory recommendation withdrawal receipts", () => {
+  it("retrouve les recommandations du nouveau compte à la reconnexion sans retour de focus", async () => {
+    const fixture = dismissalFixture();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    const before = fixture.calls.length;
+    onlineManager.setOnline(false);
+    fixture.changeAccount();
+    await act(async () => { onlineManager.setOnline(true); });
+    await until(() => expect(host).toHaveTextContent(nextAccountRecommendation.name));
+    expect(fixture.calls[before]).toMatchObject({ path: api + "/me", method: "GET" });
+    expect(fixture.calls.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
+    expect(fixture.calls.slice(before + 1).map(item => item.path).sort()).toEqual([
+      api + "/directory", api + "/me/bookmarks", preferencePath,
+    ]);
+  });
+
   it.each(["au clic", "avant la vérification", "pendant la vérification"] as const)(
     "ne reporte pas le retrait à la reconnexion si le réseau est perdu %s", async stage => {
       const fixture = dismissalFixture();

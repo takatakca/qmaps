@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { useDirectoryAccount } from "@/hooks/useDirectoryAccount";
+import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
+import { directoryAccountKey, useDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { isRedactedDismissal } from "@/lib/directoryPreferences";
 import { topPlaces } from "@/lib/ownedDirectory";
 import { ownedApi, withOwnedRequestDeadline, type QmapsPlace } from "@/lib/ownedApi";
@@ -42,6 +42,24 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
 } = {}) {
   // A different tab can change the cookie while this tab's account is fresh.
   const account = useDirectoryAccount({ revalidateOnFocus: true });
+  const cache = useQueryClient();
+  const { data: viewer, refetch: verifyAccount } = account;
+  useEffect(() => onlineManager.subscribe(online => {
+    if (!online) return;
+    // Paused queries resume even with refetchOnReconnect disabled. Discard
+    // this viewer's paused reads before reattaching with a fresh identity.
+    if (viewer !== undefined) {
+      for (const queryKey of [
+        [...directoryCandidateKey, viewer], [...directoryPreferenceKey, viewer], ["qmaps-public-bookmarks", viewer],
+      ]) {
+        void cache.cancelQueries({ queryKey, fetchStatus: "paused" });
+      }
+    }
+    // A GET started before disconnect can return the previous account, even on initial mount.
+    void cache.cancelQueries({ queryKey: directoryAccountKey, exact: true, fetchStatus: "fetching" });
+    void verifyAccount({ cancelRefetch: false });
+  }), [cache, viewer, verifyAccount]);
+
   // A fast /me may finish between renders. Observe each new confirmation
   // before reattaching, even if React never rendered the fetching state.
   const [confirmedAt, setConfirmedAt] = useState(account.dataUpdatedAt);
@@ -59,7 +77,8 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
       return topPlaces(filters, 80, signal);
     },
     enabled: accountConfirmed,
-    refetchOnWindowFocus: false, // Wait for the identity check before reusing this query key.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
   const preferences = useQuery({
@@ -67,6 +86,7 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
     queryFn: ({ signal }) => readDirectoryPreferences(account.data ?? "", signal),
     enabled: accountConfirmed && !!account.data,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
   const bookmarks = useQuery({
@@ -74,6 +94,7 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
     queryFn: () => ownedApi<QmapsPlace[]>("me/bookmarks?account=" + account.data),
     enabled: accountConfirmed && !!account.data,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
     staleTime: 15000,
   });
