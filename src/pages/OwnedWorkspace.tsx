@@ -6,6 +6,7 @@ import {
   PublicationTerms,
 } from "@/components/account/PublisherModeration";
 import { OwnedClosure, ClosureQueue } from "@/components/account/OwnedClosure";
+import ClaimListingReturn from "@/components/account/ClaimListingReturn";
 import { ClaimQueue, OwnedClaim, OwnedClaimDecisionScope, OwnedClaimDraftScope, OwnedClaimStatusLink, OwnedUnavailableClaimHistory } from "@/components/account/OwnedClaims";
 import OwnedTransferQueue, { OwnedTransferReceiptScope } from "@/components/account/OwnedTransferQueue";
 import PhotoModeration from "@/components/account/PhotoModeration";
@@ -1023,13 +1024,16 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
 }) {
   const place = useQuery({
     queryKey: ["qmaps-linked-place", user.id, placeId],
-    queryFn: ({ signal }) => ownedApiWithDeadline<QmapsPlace>("places/" + placeId, signal),
+    queryFn: ({ signal }) => {
+      const account = claimEntry ? "?" + new URLSearchParams({ account: user.id }) : "";
+      return ownedApiWithDeadline<QmapsPlace>("places/" + placeId + account, signal);
+    },
     networkMode: "always",
     retry: false,
   });
   if (place.isPending) return <p>Chargement de la fiche…</p>;
   if (place.isError) {
-    const expiredSession = claimEntry && place.error instanceof QmapsRequestError && place.error.status === 401;
+    const expiredSession = claimEntry && merchantCatalogueSessionRefused(place.error);
     const unavailable = <div role="alert" className="space-y-2">
       <p>{place.error.message}</p>
       {expiredSession
@@ -1068,12 +1072,12 @@ function LinkedMarketplace({ user, placeId, reviewEntry, claimEntry, photoEntry,
       return <div className="space-y-2">
         <p role="alert">Impossible de vérifier la fiche à revendiquer.</p>
         <Button variant="outline" disabled={place.isFetching} onClick={() => void place.refetch()}>Réessayer</Button>{" "}
-        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+        <ClaimListingReturn placeId={placeId} />
       </div>;
     return exampleListingTitle(listing) ? (
       <section className="space-y-2">
         <p>Une fiche d’exemple ne peut pas faire l’objet d’une demande de gestion.</p>
-        <Link className="underline" to={ownedListingUrl(placeId)}>Retour à la fiche</Link>
+        <ClaimListingReturn placeId={placeId} />
       </section>
     ) : <OwnedClaim key={user.id + placeId} userId={user.id} place={{ ...listing, id: placeId }} onVerifySession={onVerifySession} />;
   }

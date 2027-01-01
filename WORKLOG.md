@@ -1,3 +1,37 @@
+2027-01-01 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | garder le reçu de dépôt accessible au retour dans la console | 45 tests ciblés réussis, relecture conservée sans nouvelle création et sans faux état vide, vérifier la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | distinguer la décision du droit de gestion après transfert | 2 échecs corrigés, 226 tests ciblés réussis et transfert validé en recette intégrée, vérifier la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | distinguer le motif du refus et les démarches possibles après attribution de la fiche | 4 échecs reproduits puis 332 tests ciblés réussis, confirmer la recette et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | confirmer la version du transfert et relire le reçu de revendication après changement de gestion, aligner npm sur la CI | 400, 32 échecs et pagination reproduits puis 304 tests ciblés réussis, confirmer les droits et la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | transmettre la version examinée à l’API nº 530 et renouveler le consentement en cas de changement | refus 400 et 16 échecs reproduits puis 231 tests ciblés réussis, confirmer CI et attribution sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | conserver le retour à l’historique nº 35 après revendication, aligner le lien et le typage des services avec la nº 531 | trois échecs reproduits puis 308 tests ciblés réussis, confirmer la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | masquer la fiche retirée de l’annuaire lorsque le demandeur perd aussi la gestion | 257 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | garder le nom masqué et le retrait disponible après transfert même si le catalogue échoue | 255 tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | lier la vérification d’éligibilité au compte et conserver les droits actuels après transfert | tests ciblés, typage et compilation réussis, suivre la CI sous gel VPS2
+
+2026-12-31 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | masquer le suivi de revendication quand la session expire pendant la relecture de la fiche | 308 tests ciblés et Chromium réussis, vérifier la CI sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | conserver la gestion après transfert quand le reçu permet le retrait sans préciser le droit de gestion, 245 tests ciblés et Chromium isolé réussis | confirmer la CI et maintenir le brouillon sous gel VPS2
+
+2026-12-30 | Codex | codex/qmaps-billing-handoff-deadlines → PR #528 | PR #528 | rétablir la gestion après transfert sur quatre parcours avec une ancienne API, 199 tests ciblés et Chromium isolé réussis | contrôler la CI du commit et attendre la levée du gel VPS2 avant livraison et vérification sur les deux domaines
+
+2026-12-26 | Codex | PR #528 | deux défauts reproduits sur 898469e3, 143 tests Web et Chromium local réussis | préserver le droit de gestion après le retrait d’une demande historique et pour le titulaire sans demande | confirmer la recette PostgreSQL en CI puis suivre la publication Coolify
+
+2026-12-26 | Codex | PR #528 | défaut reproduit, 225 tests ciblés et Chromium isolé verts | rétablir le lien de gestion du titulaire confirmé après un transfert avec demande encore en attente | confirmer la recette PostgreSQL et la CI exacte avant publication autorisée
+
+2026-12-26 | Codex | PR #528 | deux défauts reproduits, 187 tests ciblés et Chromium isolé verts | conserver le reçu de création après un 409 ambigu et la demande de facturation au retour au premier plan | vérifier la CI exacte puis reprendre la voie Coolify confirmée
+
+2026-12-26 | Codex | PR #528 | deux régressions reproduites, 135 tests ciblés et Chromium isolé verts | retrouver la première page et la page suivante des demandes malgré un signal hors ligne | confirmer la CI exacte et reprendre la voie Coolify dès qu’elle est vérifiable
+
+2026-12-25 | Codex | codex/qmaps-billing-handoff-deadlines | cinq régressions reproduites, 225 tests ciblés et Chromium local verts | reprendre les commandes de facturation et la relecture du reçu de transfert après une réponse interrompue | vérifier la CI exacte puis le Web servi par Coolify
+
 2026-12-20 | Codex | PR #500 | diagnostic réaligné sur #526 | préserver le journal des favoris et les critères de comparaison des SHA et du 401 JSON | vérifier la publication par la voie Coolify existante avant fusion
 
 2026-12-20 | Codex | codex/qmaps-recover-stalled-bookmark-requests | défauts reproduits, 333 tests ciblés et Chromium autonome et Classic verts | reprendre les favoris après un contrôle, une écriture ou une relecture suspendus | confirmer la CI puis les versions Web et API servies

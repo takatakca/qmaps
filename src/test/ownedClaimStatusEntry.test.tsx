@@ -49,7 +49,7 @@ async function open(listing = place) {
 
 function commonRead(url: string, listing = place) {
   if (url.split("?")[0] === api + "me/publication-terms") return Response.json({ version: "qa", accepted: true });
-  if (url === api + `places/${listing.id}`) return Response.json(listing);
+  if (url === api + `places/${listing.id}` || url === api + `places/${listing.id}?account=${client.id}`) return Response.json(listing);
   if (url === api + `places/${listing.id}/guest-settings`) return Response.json({ waitlist: false, reservations: false });
   if ([client, observer].some(account =>
     url === api + `places/${listing.id}/photos?offset=0&account=${account.id}`)) return Response.json({ photos: [], next: null });
@@ -62,6 +62,7 @@ describe("recovering a private claim link from the exact account listing", () =>
   it("lets a displaced applicant reach the private result after the public claim link goes away", async () => {
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);
+      if (url === api + "me/places?account=" + client.id) return Response.json([]);
       if (url === claim(client)) return Response.json({ status: "rejected", reason: "superseded" });
       return commonRead(url);
     });
@@ -172,7 +173,7 @@ describe("recovering a private claim link from the exact account listing", () =>
 
   it("reprend la lecture de la fiche à revendiquer quand le navigateur se dit hors ligne", async () => {
     const wasOnline = onlineManager.isOnline();
-    const listingPath = api + "places/" + place.id;
+    const listingPath = api + "places/" + place.id + "?account=" + client.id;
     let placeReads = 0;
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);

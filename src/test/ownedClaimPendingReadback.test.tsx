@@ -47,8 +47,9 @@ afterEach(async () => {
 function fixture(status: () => Response | Promise<Response>, posted?: (requestId: string) => Response | Promise<Response>) {
   let acceptedPost = false;
   const request = vi.fn(async (url: string, options: RequestInit) => {
-    if (url === base + listing.id) return Response.json({ ...listing, claimable: true });
-    if (url === base + otherListing.id) return Response.json({ ...otherListing, claimable: true });
+    if ([viewer, otherViewer].some(id => url === base + listing.id + "?account=" + id))
+      return Response.json({ ...listing, claimable: true });
+    if (url === base + otherListing.id + "?account=" + viewer) return Response.json({ ...otherListing, claimable: true });
     if (url === route && options.method === "POST") {
       const fields = JSON.parse(String(options.body));
       expect(fields).toEqual({ ...contact, requestId: expect.any(String) });

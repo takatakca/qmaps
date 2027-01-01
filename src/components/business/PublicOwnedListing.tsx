@@ -18,7 +18,7 @@ import { businessWebsite } from "@/lib/businessWebsite";
 import { loadPublicPlace, QmapsRequestError } from "@/lib/ownedApi";
 import { exampleListingTitle } from "@/lib/exampleListing";
 import { flexsSourceCredit } from "@/lib/flexsSourceCredit";
-import { ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
+import { ownedClaimReturnState, ownedListingClaimUrl, ownedListingPhotoUrl, ownedListingReturnToSearch, ownedListingReviewUrl, ownedListingUrl, ownedRecentDirectoryUrl } from "@/lib/ownedRoutes";
 import { publicListingDirections } from "@/lib/publicListingDirections";
 
 type Result = Awaited<ReturnType<typeof loadPublicPlace>> | { missing: boolean };
@@ -177,7 +177,7 @@ export default function PublicOwnedListing({ id: requestedId, legacyUnavailable 
     </div>
     {!exampleTitle && place.claimable === true && <section className="space-y-2 rounded-lg border p-4" aria-label="Gestion de la fiche">
       <p>Vous représentez ce commerce? L’équipe QMAPS devra vérifier votre demande avant de vous donner accès à la fiche.</p>
-      <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)}>Demander la gestion de cette fiche</Link></Button>
+      <Button asChild variant="outline"><Link to={ownedListingClaimUrl(id)} state={ownedClaimReturnState(state)}>Demander la gestion de cette fiche</Link></Button>
     </section>}
     {isMatchingRealPlace && <PublicListingHours weekly={place.hours_json} special={place.special_hours} />}
     {mayLoadDirectorySections && <PublicListingAmenities id={id} credentials={result.credentials} />}

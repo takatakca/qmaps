@@ -1,4 +1,4 @@
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -81,6 +81,55 @@ afterEach(() => {
 });
 
 describe("independent owner billing journey", () => {
+  it("keeps the exact Checkout handoff during a passive tab refocus", async () => {
+    const providerResponse = deferred<Response>();
+    const backgroundRead = deferred<Response>();
+    post.mockReturnValueOnce(providerResponse.promise);
+    await mount(); await ready();
+    await act(async () => {
+      const select = host.querySelector("select")!;
+      select.value = "pro";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ plan: "pro", billingJourney });
+    expect(account).toHaveBeenCalledTimes(1);
+    read.mockReturnValueOnce(backgroundRead.promise);
+
+    try {
+      await act(async () => { focusManager.setFocused(false); });
+      await act(async () => { focusManager.setFocused(true); });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      expect(post.mock.calls[0][1].signal.aborted, "a passive read aborted the explicit Checkout").toBe(false);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(host.querySelector("select")?.value).toBe("pro");
+      await act(async () => providerResponse.resolve(Response.json(checkoutReceipt)));
+      expect(account).toHaveBeenCalledTimes(2);
+      expect(redirect).toHaveBeenCalledExactlyOnceWith(checkout);
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
+  it("still checks the current owner projection on focus when no handoff is in progress", async () => {
+    await mount(); await ready();
+    read.mockResolvedValueOnce(Response.json({ error: "Introuvable" }, { status: 404 }));
+
+    try {
+      await act(async () => { focusManager.setFocused(false); });
+      await act(async () => { focusManager.setFocused(true); });
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("indisponible"));
+      expect(button("Continuer vers Stripe")).toBeUndefined();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(post).not.toHaveBeenCalled();
+      expect(redirect).not.toHaveBeenCalled();
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
   it("treats success in the URL as navigation only, then uses the QMAPS cookie and exact account/listing on a manual Checkout", async () => {
     await mount(ownerA, placeA, ownedListingManageUrl(placeA) + "&facturation=success");
     await ready();
@@ -322,6 +371,67 @@ describe("independent owner billing journey", () => {
     expect(host.querySelector("select")).toHaveValue("pro");
     expect(post).not.toHaveBeenCalled();
     expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it.each(["checkout", "portal"])("unlocks %s when the session response stalls without replaying it", async operation => {
+    const response = deferred<Response>();
+    post.mockReturnValueOnce(response.promise);
+    const checkoutOperation = operation === "checkout";
+    if (!checkoutOperation) read.mockImplementation(async (id: string) =>
+      Response.json({ placeId: id, subscription, canOpenStripePortal: true, billingJourney }));
+    const label = checkoutOperation ? "Continuer vers Stripe" : "Gérer l’abonnement dans Stripe";
+    await mount();
+    await vi.waitFor(() => expect(button(label)).toBeEnabled());
+    if (checkoutOperation) {
+      await act(async () => {
+        const select = host.querySelector("select")!;
+        select.value = "pro";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+    vi.useFakeTimers();
+
+    await click(label);
+    expect(post).toHaveBeenCalledTimes(1);
+    const signal = post.mock.calls[0][1].signal as AbortSignal;
+    expect(button(label)).toBeDisabled();
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(signal.aborted).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
+    expect(button(label)).toBeEnabled();
+    expect(button("Actualiser le statut")).toBeEnabled();
+    if (checkoutOperation) expect(host.querySelector("select")).toHaveValue("pro");
+    await act(async () => response.resolve(Response.json(checkoutOperation ? checkoutReceipt : { url: portal, billingJourney })));
+    expect(account).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("discards the billing URL if the account reread after the receipt stalls", async () => {
+    const after = deferred<Response>();
+    account.mockResolvedValueOnce(Response.json({ id: ownerA })).mockReturnValueOnce(after.promise);
+    await mount();
+    await ready();
+    vi.useFakeTimers();
+
+    await click("Continuer vers Stripe");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(account).toHaveBeenCalledTimes(2);
+    const signal = account.mock.calls[1][0].signal as AbortSignal;
+    await act(async () => vi.advanceTimersByTimeAsync(8_100));
+
+    expect(signal.aborted).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toHaveTextContent("n’a pas pu être confirmée");
+    expect(button("Continuer vers Stripe")).toBeEnabled();
+    expect(button("Actualiser le statut")).toBeEnabled();
+    await act(async () => after.resolve(Response.json({ id: ownerA })));
+    expect(redirect).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+    await click("Actualiser le statut");
+    await ready();
+    expect(read.mock.calls.map(([id]) => id)).toEqual([placeA, placeA]);
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("does not POST after an old account preflight resolves late", async () => {

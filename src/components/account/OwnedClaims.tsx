@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { isModerationAccessRefusal, useModerationQueue } from "@/hooks/useModerationQueue";
 import { ownedApi, ownedApiWithDeadline, QmapsRequestError, type QmapsPlace } from "@/lib/ownedApi";
+import ClaimListingReturn from "@/components/account/ClaimListingReturn";
 import { ownedListingClaimUrl, ownedListingManageUrl, ownedListingUrl } from "@/lib/ownedRoutes";
 
 type Status = { status: "none" | "pending" | "approved" | "rejected" };
@@ -28,11 +29,14 @@ function rejectionCode(value: unknown): RejectionCode | undefined {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(rejectionReasons, value)
     ? value as RejectionCode : undefined;
 }
-function rejectedMessage(reason: unknown, code: unknown) {
+function rejectedMessage(reason: unknown, code: unknown, canReapply = false) {
   if (reason === "withdrawn") return withdrawnClaimMessage;
   if (reason === "superseded") return "La fiche a été attribuée à une autre personne.";
   const recognized = rejectionCode(code);
-  return "Votre demande n’a pas été approuvée." + (recognized ? ` ${rejectionReasons[recognized][1]}` : "");
+  const status = "Votre demande n’a pas été approuvée.";
+  if (!recognized) return status;
+  const [label, advice] = rejectionReasons[recognized];
+  return `${status} ${canReapply ? advice : label + "."}`;
 }
 type ClaimContact = { contactName: string; email: string; message: string };
 type SubmissionAttempt = { requestId: string; contact: ClaimContact };
@@ -41,7 +45,7 @@ type ClaimState = Status & {
   claimId?: string;
   rejectionCode?: RejectionCode;
   eligibility?: "eligible" | "ineligible" | "unknown";
-  management?: "available" | "unavailable" | "unknown";
+  management?: "available" | "unavailable" | "unlisted" | "unknown";
 };
 type Claim = {
   id: string;
@@ -52,6 +56,7 @@ type Claim = {
   message: string;
   createdAt: string;
   approvalAvailable?: unknown;
+  reviewVersion?: string;
 };
 type Decision = "approve" | "reject";
 type DecisionAttempt = Pick<Claim, "id" | "placeName"> & {
@@ -65,10 +70,16 @@ type DecisionReceipt = {
   rejectionCode?: unknown;
 };
 
-const ClaimDecisionContext = createContext<[DecisionAttempt[], Dispatch<SetStateAction<DecisionAttempt[]>>] | null>(null);
+function useClaimDecisions() {
+  const [unresolved, setUnresolved] = useState<DecisionAttempt[]>([]);
+  const [decided, setDecided] = useState<ReadonlySet<string>>(() => new Set());
+  return { unresolved, setUnresolved, decided, setDecided };
+}
+
+const ClaimDecisionContext = createContext<ReturnType<typeof useClaimDecisions> | null>(null);
 
 export function OwnedClaimDecisionScope({ children }: { children: ReactNode }) {
-  const decisions = useState<DecisionAttempt[]>([]);
+  const decisions = useClaimDecisions();
   return <ClaimDecisionContext.Provider value={decisions}>{children}</ClaimDecisionContext.Provider>;
 }
 
@@ -144,6 +155,31 @@ function useClaimDrafts() {
 }
 
 const forAccount = (path: string, userId: string) => path + "?" + new URLSearchParams({ account: userId });
+
+// A legacy decision predates any subsequent transfer. Verify current rights
+// against the exact listing in this account's management catalogue.
+async function catalogueManagement(userId: string, placeId: string, signal: AbortSignal): Promise<NonNullable<ClaimState["management"]>> {
+  try {
+    const owned = await ownedApiWithDeadline<unknown>(forAccount("me/places", userId), signal);
+    if (signal.aborted || !Array.isArray(owned)) return "unknown";
+    const seen = new Set<string>();
+    let access: NonNullable<ClaimState["management"]> = "unavailable";
+    for (const row of owned) {
+      if (typeof row?.id !== "string" || !row.id.trim() || seen.has(row.id)) return "unknown";
+      seen.add(row.id);
+      // The owner can keep a queue for a listing outside the directory.
+      // Older catalogues only report ownership and omit the visibility flag.
+      const visible = row.claim_history_visible;
+      if (visible !== undefined && typeof visible !== "boolean") return "unknown";
+      if (row.id === placeId) access = visible === false ? "unlisted" : "available";
+    }
+    return access;
+  } catch (error) {
+    if (signal.aborted || needsSessionVerification(error)) throw error;
+  }
+  return "unknown";
+}
+
 const missingRoute = (error: unknown) => error instanceof QmapsRequestError && error.status === 404;
 const ambiguousResponse = (error: unknown) => !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
 const needsSessionVerification = (error: unknown) => error instanceof QmapsRequestError &&
@@ -359,24 +395,40 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
   const query = useQuery<ClaimState>({
     queryKey,
     queryFn: async ({ signal }) => {
+      let current: QmapsPlace | null | undefined;
       const { status, reason, claimId, managementAvailable, rejectionCode: receivedCode } = await ownedApiWithDeadline<(Partial<Status> & {
         reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
       }) | undefined>(path, signal) ?? {};
       if (signal.aborted) throw new DOMException("Lecture annulée", "AbortError");
-      if (status === "pending") return { status, ...(validWithdrawalClaim(claimId) ? { claimId } : {}) };
+      if (status === "pending") {
+        const pending: ClaimState = { status };
+        if (validWithdrawalClaim(claimId)) pending.claimId = claimId;
+        // Losing a listing from the owner's catalogue doesn't establish whether
+        // it is still public. Reuse a fresh detail read when the parent made one.
+        if (current === undefined && place.claimable === false && !withdrawal &&
+            cache.getQueryData<ClaimState>(queryKey)?.status === "pending") {
+          try {
+            current = await ownedApiWithDeadline<QmapsPlace>(forAccount(placePath, userId), signal);
+          } catch (error) {
+            if (signal.aborted || needsSessionVerification(error)) throw error;
+            return { ...pending, management: missingRoute(error) ? "unlisted" : "unknown" };
+          }
+        }
+        if (current !== undefined) {
+          if (current?.id !== place.id) return { ...pending, management: "unknown" };
+          if (current.operating_status === null) return { ...pending, management: "unlisted" };
+        }
+        if (managementAvailable === true) pending.management = "available";
+        // A withdrawal ID identifies the request, not the current owner.
+        else if (managementAvailable === undefined && (current ?? place).claimable === false) {
+          pending.management = await catalogueManagement(userId, place.id, signal);
+        }
+        return pending;
+      }
       if (status === "approved") {
         if (typeof managementAvailable === "boolean") return { status, management: managementAvailable ? "available" : "unavailable" };
-        if (managementAvailable === undefined) {
-          // Existing claim APIs return the historical state only. Confirm the
-          // same listing in the current account's real management collection.
-          try {
-            const owned = await ownedApiWithDeadline<unknown>(forAccount("me/places", userId), signal);
-            if (Array.isArray(owned) && owned.every(row => row && typeof row.id === "string" && row.id)) {
-              return { status, management: owned.some(row => row.id === place.id) ? "available" : "unavailable" };
-            }
-          } catch { /* Keep the history visible without claiming current access. */ }
-        }
-        return { status, management: "unknown" };
+        return { status, management: managementAvailable === undefined
+          ? await catalogueManagement(userId, place.id, signal) : "unknown" };
       }
       if (status !== "none" && status !== "rejected") throw new Error("Impossible de vérifier le statut de votre demande.");
       const claim: ClaimState = { status };
@@ -384,14 +436,19 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         if (reason === "superseded" || reason === "withdrawn") claim.reason = reason;
         else claim.rejectionCode = rejectionCode(receivedCode);
       }
+      if (managementAvailable === true) return { ...claim, management: "available" };
       // A previous decision does not determine current eligibility. Only a
       // fresh listing read can enable a new request.
       try {
-        const current = await ownedApiWithDeadline<QmapsPlace>(placePath, signal);
+        if (current === undefined) current = await ownedApiWithDeadline<QmapsPlace>(forAccount(placePath, userId), signal);
         if (current?.id === place.id && typeof current.claimable === "boolean") {
+          if (!current.claimable && managementAvailable === undefined && !signal.aborted) {
+            return { ...claim, eligibility: "ineligible", management: await catalogueManagement(userId, place.id, signal) };
+          }
           return { ...claim, eligibility: current.claimable ? "eligible" : "ineligible" };
         }
       } catch (error) {
+        if (signal.aborted || needsSessionVerification(error)) throw error;
         if (missingRoute(error)) return { ...claim, eligibility: "ineligible" };
       }
       return { ...claim, eligibility: "unknown" };
@@ -409,11 +466,27 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     update(draftKey, previous => ({ ...previous, ...changes }));
   const status = query.data?.status;
   const eligibility = query.data?.eligibility;
+  const management = query.data?.management;
+  // A failed owner lookup or a second transfer cannot confirm republication.
+  // Keep the last removal scoped to this account and listing while retrying.
+  const [hiddenScope, setHiddenScope] = useState<string | null>(null);
+  const listed = management === "available" || eligibility === "eligible";
+  useLayoutEffect(() => {
+    if (management === "unlisted") setHiddenScope(draftKey);
+    else if (listed) setHiddenScope(null);
+  }, [draftKey, listed, management]);
+  const unlisted = management === "unlisted" || (!listed && hiddenScope === draftKey);
+  const canManage = !sessionRequired && !withdrawal?.sessionRequired && query.isSuccess &&
+    query.isFetchedAfterMount && !query.isFetching && management === "available";
   const missingAfterReceipt = deliveryConfirmed && status === "none";
   const showForm = !withdrawal && !sessionRequired && !query.isError && !missingAfterReceipt &&
     eligibility === "eligible" && (status === "none" || status === "rejected");
   const canSubmit = showForm && !query.isFetching;
   const locked = busy || query.isFetching;
+  const retryManagement = <>
+    <p role="alert">Impossible de vérifier l’accès à la gestion.</p>
+    <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Vérifier l’accès</Button>
+  </>;
   const verifySession = needsSessionVerification(query.error);
   const resumingRejected = status === "rejected" && submission !== null && sameClaimContact(submission.contact, draft);
 
@@ -550,8 +623,11 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
     void cache.invalidateQueries({ queryKey: ["qmaps-own-claim-history", userId], exact: true });
     void query.refetch();
   }
-  return <section aria-labelledby="qmaps-claim-title" className="space-y-3 rounded-lg border p-4">
-    <h2 id="qmaps-claim-title" className="text-2xl font-bold">Gestion de la fiche · {place.name}</h2>
+  return <section aria-labelledby="qmaps-claim-title" className="flex flex-col gap-3 rounded-lg border p-4 [&>a]:self-start [&>button]:self-start">
+    <h2 id="qmaps-claim-title" className="text-2xl font-bold">
+      {unlisted ? "Historique de votre demande de gestion" : `Gestion de la fiche · ${place.name}`}
+    </h2>
+    {unlisted && <p>Cette fiche n’est pas accessible dans l’annuaire.</p>}
     {withdrawal?.sessionRequired ? null : sessionRequired ? <div className="space-y-2">
         <p role="alert">Votre session doit être vérifiée. Votre brouillon est conservé.</p>
         <Button type="button" variant="outline" disabled={busy} onClick={() => {
@@ -569,19 +645,16 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       </div>
       : status === "approved" ? <div className="space-y-2">
         <p role="status">Votre demande a été approuvée.</p>
-        {query.isFetching ? <p>Vérification de l’accès à la gestion…</p> : query.data?.management === "available" ? (
-          <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>
-        ) : query.data?.management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : <>
-          <p role="alert">Impossible de vérifier l’accès à la gestion.</p>
-          <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Vérifier l’accès</Button>
-        </>}
+        {query.isFetching ? <p>Vérification de l’accès à la gestion…</p> :
+          management === "unavailable" ? <p>Ce compte ne gère plus cette fiche.</p> : management === "unknown" && retryManagement}
         {outcome === "unconfirmed" && <>
           <p role="alert">{submissionNotice} Votre saisie est conservée.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
         </>}
       </div>
       : status === "pending" ? <div className="space-y-2">
-        <p role="status">Votre demande est en cours de vérification. Vous ne pouvez pas encore gérer cette fiche.</p>
+        <p role="status">Votre demande est en cours de vérification.</p>
+        {management === "unknown" && <p role="alert">Impossible de vérifier l’accès à la gestion.</p>}
         {submissionNotice && <p role="alert">{submissionNotice} Votre saisie est conservée.</p>}
         {!withdrawal && <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>}
       </div>
@@ -591,13 +664,15 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Actualiser le statut</Button>
       </div>
       : <>
-        {status === "rejected" && <p role="status">{rejectedMessage(query.data?.reason, query.data?.rejectionCode)}</p>}
-        {eligibility === "unknown" ? <div className="space-y-2">
+        {status === "rejected" && <p role="status">{(management === "available" || management === "unknown" || unlisted) && query.data?.reason === "superseded"
+          ? "Votre demande a été close lors d’une attribution précédente."
+          : rejectedMessage(query.data?.reason, query.data?.rejectionCode, canSubmit)}</p>}
+        {management === "unknown" ? retryManagement : !unlisted && management !== "available" && (eligibility === "unknown" ? <div className="space-y-2">
           <p role="alert">Impossible de vérifier si cette fiche accepte une nouvelle demande.</p>
           <Button variant="outline" onClick={() => void refreshStatus()} disabled={locked}>Réessayer</Button>
         </div> : !showForm && <p>{status === "rejected"
           ? "Cette fiche n’accepte pas de nouvelle demande de gestion."
-          : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>}
+          : "Cette fiche ne peut pas faire l’objet d’une demande de gestion."}</p>)}
         {!showForm && submissionNotice && <p role={outcome === "unconfirmed" ? "alert" : "status"}>
           {submissionNotice} Votre saisie est conservée.
         </p>}
@@ -629,7 +704,10 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
         if (value?.sessionRequired) void cache.cancelQueries({ queryKey, exact: true });
         rememberWithdrawal(draftKey, value);
       }} onResolved={resolveWithdrawal} />}
-    <Link className="inline-block underline" to={ownedListingUrl(place.id)}>Retour à la fiche</Link>
+    {canManage && <Button asChild><Link to={ownedListingManageUrl(place.id)}>Gérer cette fiche</Link></Button>}
+    {unlisted
+      ? <Link className="inline-block underline" to="/compte">Retour au catalogue</Link>
+      : <ClaimListingReturn placeId={place.id} />}
   </section>;
 }
 
@@ -643,8 +721,8 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   userId: string; onVerifySession: (signal: AbortSignal) => Promise<boolean>; rejectionReasonAvailable?: boolean;
   decisionHistoryAvailable?: boolean;
 }) {
-  const localDecisions = useState<DecisionAttempt[]>([]);
-  const [unresolved, setUnresolved] = useContext(ClaimDecisionContext) ?? localDecisions;
+  const localDecisions = useClaimDecisions();
+  const { unresolved, setUnresolved, decided, setDecided } = useContext(ClaimDecisionContext) ?? localDecisions;
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [decision, setDecision] = useState<Decision>("approve");
   const [selectedReason, setSelectedReason] = useState<RejectionCode | undefined>();
@@ -668,27 +746,46 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     read: async signal => {
       const rows = await ownedApiWithDeadline<Claim[]>(forAccount("console/claims", userId), signal);
       if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
-          typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string")) {
+          typeof row.placeId !== "string" || typeof row.placeName !== "string" || typeof row.createdAt !== "string" ||
+          ("reviewVersion" in row && (typeof row.reviewVersion !== "string" || !/^[0-9a-f]{64}$/.test(row.reviewVersion))))) {
         throw new Error(readFailureMessage);
       }
       return rows;
     },
   });
   const query = access.query;
+  // A stale queue cannot reopen a closed claim. A new request for the
+  // same listing has its own ID and remains available for review.
+  const rows = query.data ?? [];
+  const pending = rows.filter(row => !decided.has(row.id.toLowerCase()));
+  const staleQueue = pending.length !== rows.length;
   const locked = busy || !!access.refusal || query.fetchStatus !== "idle";
   const unconfirmed = "Le serveur n’a pas confirmé cette décision.";
   const isUnresolved = (id: string) => unresolved.some(attempt => attempt.id === id);
   const sendingReview = busy && confirmed ? reviewing : null;
   const needsReason = decision === "reject" && rejectionReasonAvailable;
+  // A legacy queue has no version. Consent still belongs to the exact row
+  // and to the refusal mode that was shown to the reviewer.
+  const reviewedClaim = query.data?.find(row => row.id === reviewing);
+  useLayoutEffect(() => {
+    setConfirmed(false);
+    setSelectedReason(undefined);
+  }, [reviewedClaim, userId, needsReason]);
 
   function examine(id: string) {
-    if (locked || query.isError || isUnresolved(id)) return;
+    if (locked || query.isError || isUnresolved(id) || decided.has(id.toLowerCase())) return;
     setReviewing(id);
     setDecision("approve");
     setSelectedReason(undefined);
     setConfirmed(false);
     setStatus("");
     setError("");
+  }
+
+  // A terminal receipt closes the request, but cannot by itself confirm a local attempt.
+  function rememberDecision(id: string) {
+    const key = id.toLowerCase();
+    setDecided(previous => previous.has(key) ? previous : new Set(previous).add(key));
   }
 
   function replaceAttempt(id: string, attempt: DecisionAttempt | null) {
@@ -705,13 +802,25 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     try {
       const path = `console/claims/${encodeURIComponent(attempt.id)}`;
       const receipt = await ownedApiWithDeadline<unknown>(forAccount(path, userId), signal);
+      if (signal.aborted) return false;
       // A valid pending receipt may have been read before the first write finished.
       if (!verifiedDecisionReceipt(receipt, attempt.id) || receipt.status === "pending") retry = true;
-      else if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
-          (attempt.decision === "reject" || receipt.attributionConfirmed) &&
-          (attempt.rejectionCode === undefined || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode)) {
-        note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." :
-          attempt.rejectionCode ? "Demande refusée. Motif visible par le demandeur." : "Demande refusée.";
+      else {
+        // Another administrator's decision also closes this request.
+        rememberDecision(attempt.id);
+        if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer) {
+          // A later transfer can change ownership without undoing the approval.
+          if (attempt.decision === "approve") {
+            note = receipt.attributionConfirmed ? "Demande approuvée. La fiche a été attribuée." :
+              "Demande approuvée. L’attribution actuelle n’est pas confirmée par ce reçu.";
+          }
+          // A rollback can hide the stored reason. Keep the exact read available
+          // without reopening the request or retrying the decision.
+          else if (attempt.rejectionCode && receipt.rejectionCode === undefined) retry = true;
+          else if (!attempt.rejectionCode || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode) {
+            note = attempt.rejectionCode ? "Demande refusée. Motif enregistré." : "Demande refusée.";
+          }
+        }
       }
     } catch (failure) {
       // An older API reports only the status. It cannot confirm who made the decision or current ownership.
@@ -757,7 +866,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   }
 
   function decide(claim: Claim) {
-    const current = query.data?.find(row => row.id === claim.id);
+    const current = pending.find(row => row.id === claim.id);
     if (deciding.current || locked || !confirmed || reviewing !== claim.id || query.isError ||
         isUnresolved(claim.id) || !current || (decision === "approve" && !allowsApproval(current)) ||
         (needsReason && !selectedReason)) return;
@@ -773,7 +882,9 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
         const operation = attempt.rejectionCode ? "reject-with-reason" : decision;
         const path = `console/claims/${encodeURIComponent(claim.id)}/${operation}`;
         const receipt = await ownedApiWithDeadline<unknown>(forAccount(path, userId), signal, "POST", {
-          confirmed: true, ...(attempt.rejectionCode ? { rejectionCode: attempt.rejectionCode } : {}),
+          // Older APIs require literal true, so a rollback cannot ignore a versioned confirmation.
+          confirmed: current.reviewVersion === undefined ? true : { reviewVersion: current.reviewVersion },
+          ...(attempt.rejectionCode ? { rejectionCode: attempt.rejectionCode } : {}),
         });
         if (signal.aborted) return;
         // A nominal response can also report the status left by another administrator's earlier decision.
@@ -798,7 +909,12 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
           setError(attempt.rejectionCode && missingRoute(failure)
             ? "Ce serveur ne confirme pas la disponibilité des motifs de refus. Actualisez la console avant de réessayer."
             : failure.message);
-          if (failure.status === 409) await query.refetch();
+          // A rollout or rollback can change the required confirmation format
+          // between GET and POST. Refresh once, without replaying the decision.
+          if (failure.status === 400 || failure.status === 409) {
+            setSelectedReason(undefined);
+            await query.refetch();
+          }
         }
       }
     });
@@ -818,18 +934,22 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
     <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
     {decisionHistoryAvailable && <OwnedClaimDecisionHistory userId={userId} disabled={locked}
-      onRefused={access.refuse} verifyReceipt={historyReceipt} />}
+      onRefused={access.refuse} verifyReceipt={historyReceipt} onVerified={rememberDecision} />}
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {unresolved.filter(attempt => attempt.id !== sendingReview).map(attempt => <div key={attempt.id} className="space-y-2">
       <p>Le résultat reste à vérifier pour {attempt.placeName}.</p>
       <Button variant="outline" disabled={locked} onClick={() => void retryDecision(attempt)}>Relire la décision</Button>
     </div>)}
+    {staleQueue && query.isSuccess && !query.isFetching && <div className="space-y-2">
+      <p role="alert">La file contient encore une demande déjà traitée.</p>
+      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Actualiser les demandes</Button>
+    </div>}
     {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
       <p role="alert">{query.error.message}</p>
       <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>
-    </div> : query.data.length === 0 ? <p>Aucune demande en attente.</p> : <ul className="space-y-2">
-      {query.data.map(claim => {
+    </div> : !pending.length ? !staleQueue && <p>Aucune demande en attente.</p> : <ul className="space-y-2">
+      {pending.map(claim => {
         const approvalAvailable = allowsApproval(claim);
         const decisionUnavailable = (decision === "approve" && !approvalAvailable) || (needsReason && !selectedReason);
         return <li key={claim.id} className="space-y-2 rounded border p-3">
