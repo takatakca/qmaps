@@ -412,33 +412,47 @@ function scoped(id, fn, options) {
 
 // Only a missing dependency for this specific editor is temporary. Keep
 // ownership checks in the original queries and never reinterpret a real 403.
-async function readOwnedFields(viewer, place, columns, unavailable, statement) {
+async function canReadOwnedFields(db, columns, related = {}) {
+  const fields = { businesses: ["id", "owner_user_id", ...columns], ...related };
+  const names = Object.entries(fields).flatMap(([table, keys]) => keys.map(() => "public." + table));
+  const { rows: [reader] } = await db.query(`
+    SELECT count(*) = cardinality($1::text[])
+      AND bool_and(has_column_privilege(a.attrelid,a.attnum,'SELECT')) AS available
+    FROM unnest($1::text[],$2::text[]) AS required(relation,field)
+    JOIN pg_catalog.pg_attribute a ON a.attrelid = to_regclass(required.relation)
+      AND a.attname = required.field AND a.attnum > 0 AND NOT a.attisdropped`,
+  [names, Object.values(fields).flat()]);
+  return reader.available;
+}
+
+async function readOwnedFields(viewer, place, columns, unavailable, statement, related) {
   return scoped(viewer, async db => {
-    const { rows: [reader] } = await db.query(`
-      SELECT count(*) = cardinality($1::text[])
-        AND bool_and(has_column_privilege(attrelid,attnum,'SELECT')) AS available
-      FROM pg_catalog.pg_attribute
-      WHERE attrelid = to_regclass('public.businesses') AND attnum > 0 AND NOT attisdropped
-        AND attname::text = ANY($1::text[])`, [["id", "owner_user_id", ...columns]]);
-    if (!reader.available) throw new ApiError(503, unavailable);
+    if (!await canReadOwnedFields(db, columns, related)) throw new ApiError(503, unavailable);
     return db.query(statement, [place, viewer]);
   }, { readOnly: true });
 }
 
-async function saveOwnedFields(res, viewer, code, signature, statement, values, dependency = null) {
+async function writeOwnedSection(res, viewer, code, signature, write, { dependency = null, receipt } = {}) {
   const result = await scoped(viewer, async db => {
     const { rows: [writer] } = await db.query(`
       SELECT has_function_privilege(to_regprocedure($1),'EXECUTE')
         AND ($2::text IS NULL OR to_regprocedure($2) IS NOT NULL) AS available`,
     [signature, dependency]);
     if (!writer.available) return null;
-    return db.query(statement, values);
+    // Some guarded calls need a second SELECT to verify the receipt.
+    if (receipt && !await canReadOwnedFields(db, receipt.columns, receipt.related)) return null;
+    return write(db);
   });
   // Once the write has started, an uncertain outcome requires a fresh read.
   if (result === null) return reply(res, 503, {
     code, error: "Enregistrement indisponible. Réessayez dans quelques instants.",
   });
-  return reply(res, 200, first(result));
+  return reply(res, 200, result);
+}
+
+function saveOwnedFields(res, viewer, code, signature, statement, values, dependency) {
+  return writeOwnedSection(res, viewer, code, signature,
+    async db => first(await db.query(statement, values)), { dependency });
 }
 
 // Check only the requested operation. A 403 would tell the client to
@@ -1905,7 +1919,8 @@ async function route(req, res) {
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(`
+      // Reading the mappings also evaluates the category visibility policy on businesses.is_active.
+      const result = await readOwnedFields(viewer, categoriesRoute[1], ["is_active"], "Lecture des catégories temporairement indisponible.", `
         SELECT ARRAY(
           SELECT bc.category_id FROM public.business_categories bc
           WHERE bc.business_id=b.id ORDER BY bc.category_id
@@ -1921,7 +1936,10 @@ async function route(req, res) {
           WHERE bc.business_id=b.id AND c.is_active IS NOT TRUE
         ),'[]'::jsonb) AS inactive_assigned
         FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2
-      `, [categoriesRoute[1], viewer]), { readOnly: true });
+      `, {
+        business_categories: ["business_id", "category_id"],
+        categories: ["id", "slug", "name", "icon", "is_active", "sort_order"],
+      });
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, { id: categoriesRoute[1], ...first(result) });
     }
@@ -1932,23 +1950,22 @@ async function route(req, res) {
     if (Object.keys(data).some((key) => !["category_ids", "expected"].includes(key)) ||
         !isUuidList(data.category_ids) || !isUuidList(data.expected)) invalidCategories();
     try {
-      const result = await scoped(viewer, async (db) => {
-        const written = await db.query(
-          "SELECT * FROM public.qmaps_set_owned_place_categories_guarded($1,$2,$3)",
-          [categoriesRoute[1], data.category_ids, data.expected]);
-        if (written.rowCount) return written.rows.map((r) => r.category_id);
-        // The same empty set can mean an actual clear or loss of ownership
-        // while waiting for the lock. Confirm the empty result after the
-        // guarded call, which keeps the listing locked on success.
-        const { rows: [listing] } = await db.query(
-          `SELECT NOT EXISTS (SELECT 1 FROM public.business_categories bc WHERE bc.business_id=b.id) AS empty
-           FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2`, [categoriesRoute[1], viewer]);
-        if (!listing) return null;
-        if (!listing.empty || data.category_ids.length) throw new ApiError(409, "La fiche a changé depuis sa lecture");
-        return [];
-      });
-      if (!result) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, { id: categoriesRoute[1], category_ids: result });
+      return await writeOwnedSection(res, viewer, "categories_update_not_attempted",
+        "public.qmaps_set_owned_place_categories_guarded(uuid,uuid[],uuid[])", async db => {
+          const written = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_categories_guarded($1,$2,$3)",
+            [categoriesRoute[1], data.category_ids, data.expected]);
+          if (written.rowCount) return { id: categoriesRoute[1], category_ids: written.rows.map(r => r.category_id) };
+          // The same empty set can mean an actual clear or loss of ownership
+          // while waiting for the lock. Confirm the empty result after the
+          // guarded call, which keeps the listing locked on success.
+          const { rows: [listing] } = await db.query(
+            `SELECT NOT EXISTS (SELECT 1 FROM public.business_categories bc WHERE bc.business_id=b.id) AS empty
+             FROM public.businesses b WHERE b.id=$1 AND b.owner_user_id=$2`, [categoriesRoute[1], viewer]);
+          if (!listing) throw new ApiError(404, "Fiche introuvable");
+          if (!listing.empty || data.category_ids.length) throw new ApiError(409, "La fiche a changé depuis sa lecture");
+          return { id: categoriesRoute[1], category_ids: [] };
+        }, { receipt: { columns: ["is_active"], related: { business_categories: ["business_id"] } } });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -1960,13 +1977,13 @@ async function route(req, res) {
   // son résumé texte, calculé côté serveur pour rester en phase avec l'affichage.
   const hoursRoute = new RegExp("^/v1/places/(" + uuid + ")/hours$", "i").exec(path);
   if (hoursRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,hours_json,hours FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [hoursRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, hoursRoute[1],
+        ["hours_json", "hours"], "Lecture des horaires temporairement indisponible.",
+        "SELECT id,hours_json,hours FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
     const data = await body(req, weeklyHoursBodyLimit);
@@ -1979,12 +1996,15 @@ async function route(req, res) {
     const expected = jsonbRevision(data.expected, invalidHours);
     const summary = summarizeWeeklyHours(week);
     try {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_hours_guarded($1,$2,$3,$4)",
-        [hoursRoute[1], JSON.stringify(week), summary, expected],
-      ));
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, first(result));
+      return await writeOwnedSection(res, viewer, "hours_update_not_attempted",
+        "public.qmaps_set_owned_place_hours_guarded(uuid,jsonb,text,jsonb)", async db => {
+          const result = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_hours_guarded($1,$2,$3,$4)",
+            [hoursRoute[1], JSON.stringify(week), summary, expected],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return first(result);
+        });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -1995,13 +2015,13 @@ async function route(req, res) {
   // Québec civil day; overnight ranges remain valid just like weekly hours.
   const specialHoursRoute = new RegExp("^/v1/places/(" + uuid + ")/special-hours$", "i").exec(path);
   if (specialHoursRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,special_hours FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [specialHoursRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, specialHoursRoute[1],
+        ["special_hours"], "Lecture des heures spéciales temporairement indisponible.",
+        "SELECT id,special_hours FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       return reply(res, 200, first(result));
     }
     const data = await body(req, specialHoursBodyLimit);
@@ -2012,12 +2032,15 @@ async function route(req, res) {
     if (special === undefined) invalidSpecialHours();
     const expected = jsonbRevision(data.expected, invalidSpecialHours);
     try {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_special_hours_guarded($1,$2,$3)",
-        [specialHoursRoute[1], special === null ? null : JSON.stringify(special), expected],
-      ));
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, first(result));
+      return await writeOwnedSection(res, viewer, "special_hours_update_not_attempted",
+        "public.qmaps_set_owned_place_special_hours_guarded(uuid,jsonb,jsonb)", async db => {
+          const result = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_special_hours_guarded($1,$2,$3)",
+            [specialHoursRoute[1], special === null ? null : JSON.stringify(special), expected],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return first(result);
+        });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -2028,13 +2051,13 @@ async function route(req, res) {
   // guarded pair (founding year + story) with an exact optimistic revision.
   const historyRoute = new RegExp("^/v1/places/(" + uuid + ")/history$", "i").exec(path);
   if (historyRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [historyRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, historyRoute[1],
+        ["founding_year", "business_history"], "Lecture de l’histoire temporairement indisponible.",
+        "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
     }
@@ -2053,21 +2076,22 @@ async function route(req, res) {
     const history = next.business_history !== expected.business_history && typeof next.business_history === "string" && next.business_history.trim() === ""
       ? null : next.business_history;
     try {
-      const result = await scoped(viewer, async (db) => {
-        const saved = await db.query(
-          "SELECT * FROM public.qmaps_set_owned_place_history_guarded($1::uuid,$2::integer,$3::text,$4::integer,$5::text)",
-          [historyRoute[1], next.founding_year, history, expected.founding_year, expected.business_history],
-        );
-        if (!saved.rowCount) return saved;
-        // Return a fresh row projection from the table rather than relying on
-        // the function's RETURN QUERY column labels across pg driver versions.
-        return db.query(
-          "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-          [historyRoute[1], viewer],
-        );
-      });
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, first(result));
+      return await writeOwnedSection(res, viewer, "history_update_not_attempted",
+        "public.qmaps_set_owned_place_history_guarded(uuid,integer,text,integer,text)", async db => {
+          const saved = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_history_guarded($1::uuid,$2::integer,$3::text,$4::integer,$5::text)",
+            [historyRoute[1], next.founding_year, history, expected.founding_year, expected.business_history],
+          );
+          if (!saved.rowCount) throw new ApiError(404, "Fiche introuvable");
+          // Return a fresh row projection from the table rather than relying on
+          // the function's RETURN QUERY column labels across pg driver versions.
+          const result = await db.query(
+            "SELECT id,founding_year,business_history FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+            [historyRoute[1], viewer],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return first(result);
+        }, { receipt: { columns: ["founding_year", "business_history"] } });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -2078,6 +2102,7 @@ async function route(req, res) {
   // multi et préserve toute autre clé d'attributes (dont la provenance).
   const amenitiesRoute = new RegExp("^/v1/places/(" + uuid + ")/amenities$", "i").exec(path);
   if (amenitiesRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     const projectRow = (row) => ({
@@ -2087,10 +2112,9 @@ async function route(req, res) {
       expected: { ...rawAmenityProjection(row.attributes), legacyAmenities: row.amenities },
     });
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,attributes,amenities FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [amenitiesRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, amenitiesRoute[1],
+        ["attributes", "amenities"], "Lecture des commodités temporairement indisponible.",
+        "SELECT id,attributes,amenities FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, projectRow(first(result)));
     }
@@ -2105,13 +2129,16 @@ async function route(req, res) {
     const amenityJson = JSON.stringify(retainUneditableAmenityValues(sanitized, expected.structured));
     const legacy = toLegacyAmenities(sanitized);
     try {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
-        [amenitiesRoute[1], amenityJson, legacy, expectedJson,
-          expected.legacy === undefined ? null : JSON.stringify(expected.legacy), editableLegacyAmenities],
-      ));
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, projectRow(first(result)));
+      return await writeOwnedSection(res, viewer, "amenities_update_not_attempted",
+        "public.qmaps_set_owned_place_amenities_guarded(uuid,jsonb,text[],jsonb,jsonb,text[])", async db => {
+          const result = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
+            [amenitiesRoute[1], amenityJson, legacy, expectedJson,
+              expected.legacy === undefined ? null : JSON.stringify(expected.legacy), editableLegacyAmenities],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return projectRow(first(result));
+        });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
@@ -2122,13 +2149,13 @@ async function route(req, res) {
   // langues parlées, accessibilité (colonnes text[] dédiées, listes fermées).
   const attributesRoute = new RegExp("^/v1/places/(" + uuid + ")/attributes$", "i").exec(path);
   if (attributesRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,payment_methods,languages,accessibility FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [attributesRoute[1], viewer],
-      ), { readOnly: true });
+      const result = await readOwnedFields(viewer, attributesRoute[1],
+        ["payment_methods", "languages", "accessibility"], "Lecture des attributs temporairement indisponible.",
+        "SELECT id,payment_methods,languages,accessibility FROM public.businesses WHERE id=$1 AND owner_user_id=$2");
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
       return reply(res, 200, first(result));
     }
@@ -2155,13 +2182,16 @@ async function route(req, res) {
       expected[key] = snapshot;
     }
     try {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT * FROM public.qmaps_set_owned_place_attributes_guarded($1,$2,$3,$4,$5,$6,$7)",
-        [attributesRoute[1], next.payment_methods, next.languages, next.accessibility,
-          expected.payment_methods, expected.languages, expected.accessibility],
-      ));
-      if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
-      return reply(res, 200, first(result));
+      return await writeOwnedSection(res, viewer, "attributes_update_not_attempted",
+        "public.qmaps_set_owned_place_attributes_guarded(uuid,text[],text[],text[],text[],text[],text[])", async db => {
+          const result = await db.query(
+            "SELECT * FROM public.qmaps_set_owned_place_attributes_guarded($1,$2,$3,$4,$5,$6,$7)",
+            [attributesRoute[1], next.payment_methods, next.languages, next.accessibility,
+              expected.payment_methods, expected.languages, expected.accessibility],
+          );
+          if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+          return first(result);
+        });
     } catch (error) {
       if (error instanceof ApiError) throw error;
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");

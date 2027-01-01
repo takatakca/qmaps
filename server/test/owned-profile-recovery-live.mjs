@@ -23,12 +23,18 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
     assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/);
     const result = await response.json();
     if (status === 503) assert.deepEqual(result, data ? {
-      code: section + "_update_not_attempted", error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+      code: section.replace("-", "_") + "_update_not_attempted", error: "Enregistrement indisponible. Réessayez dans quelques instants.",
     } : { error: readErrors[section] });
     return result;
   }
 
   const readErrors = {
+    "hours": "Lecture des horaires temporairement indisponible.",
+    "special-hours": "Lecture des heures spéciales temporairement indisponible.",
+    "history": "Lecture de l’histoire temporairement indisponible.",
+    "amenities": "Lecture des commodités temporairement indisponible.",
+    "attributes": "Lecture des attributs temporairement indisponible.",
+    "categories": "Lecture des catégories temporairement indisponible.",
     profile: "Lecture du profil temporairement indisponible.",
     contact: "Lecture des coordonnées temporairement indisponible.",
     address: "Lecture de l’adresse temporairement indisponible.",
@@ -45,7 +51,30 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
   const description = "Description de recette";
   const legacy = "qmaps_edit_owned_place_profile(uuid,text,text)";
   const combined = { name, description, expected };
+  const sections = [
+    ["hours", "hours_json,hours", "hours_json", "qmaps_set_owned_place_hours_guarded(uuid,jsonb,text,jsonb)"],
+    ["special-hours", "special_hours", "special_hours", "qmaps_set_owned_place_special_hours_guarded(uuid,jsonb,jsonb)"],
+    ["history", "founding_year,business_history", "business_history", "qmaps_set_owned_place_history_guarded(uuid,integer,text,integer,text)"],
+    ["amenities", "attributes,amenities", "amenities", "qmaps_set_owned_place_amenities_guarded(uuid,jsonb,text[],jsonb,jsonb,text[])"],
+    ["attributes", "payment_methods,languages,accessibility", "languages", "qmaps_set_owned_place_attributes_guarded(uuid,text[],text[],text[],text[],text[],text[])"],
+    ["categories", "", "", "qmaps_set_owned_place_categories_guarded(uuid,uuid[],uuid[])"],
+  ];
+  const snapshots = {};
+  for (const [section] of sections) snapshots[section] = await request(true, { section });
+  const closed = { closed: true, blocks: [] };
+  const days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+  const { payment_methods, languages, accessibility } = snapshots.attributes;
+  const { founding_year, business_history } = snapshots.history;
+  const edits = {
+    hours: { hours_json: Object.fromEntries(days.map(day => [day, closed])), expected: snapshots.hours.hours_json },
+    "special-hours": { special_hours: { "2027-01-01": closed }, expected: snapshots["special-hours"].special_hours },
+    history: { founding_year: 2012, business_history: "Notre histoire", expected: { founding_year, business_history } },
+    amenities: { attributes: { boolean: { "Offers Takeout": true }, single: {}, multi: {} }, expected: snapshots.amenities.expected },
+    attributes: { payment_methods: [], languages: ["Français"], accessibility: [], expected: { payment_methods, languages, accessibility } },
+    categories: { category_ids: [], expected: snapshots.categories.category_ids },
+  };
   const editors = [
+    ...sections.map(([section, , , signature]) => [section, snapshots[section], signature, edits[section]]),
     ["profile", initial, legacy, { name, description }],
     ["profile", initial, "qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)", combined],
     ["profile", initial, "qmaps_edit_owned_place_description_guarded(uuid,text,text,text)", { description, expected }],
@@ -85,6 +114,8 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
   // Each reader must work with just its own column grants. A missing
   // column in one section must not interfere with either other section.
   const readers = [
+    ...sections.filter(([, fields]) => fields).map(([section, fields, missing]) =>
+      [section, snapshots[section], fields, missing, edits[section]]),
     ["profile", initial, "name,description", "description", combined],
     ["contact", contact, "phone,website", "website", updateContact],
     ["address", address, "address,city,region,postal_code,latitude,longitude", "latitude", updateAddress],
@@ -93,7 +124,7 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
   const table = "public.businesses";
   for (const [section, original, fields, missing, data] of readers) {
     const required = common + "," + fields;
-    const remaining = [common, ...readers.map(([, , columns]) => columns)].join(",")
+    const remaining = [common, "is_active", ...readers.map(([, , columns]) => columns)].join(",")
       .split(",").filter(column => column !== missing).join(",");
     sql("BEGIN; REVOKE SELECT ON " + table + " FROM authenticated; " +
       "GRANT SELECT (" + remaining + ") ON " + table + " TO authenticated; COMMIT;");
@@ -102,6 +133,9 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
         await request(browser, { section, member: null, status: 401 });
         await request(browser, { section, member: observer, expectedAccount: account, status: 409 });
         await request(browser, { section, status: 503 });
+        // History must read back the saved row within the transaction.
+        if (section === "history") await request(browser, { section, data, status: 503 });
+        assert.deepEqual(await request(browser, { section: "categories" }), snapshots.categories);
         for (const [other, snapshot] of readers) {
           if (other !== section) assert.deepEqual(await request(browser, { section: other }), snapshot);
         }
@@ -119,5 +153,34 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
       assert.deepEqual(await request(browser, { section }), original);
     }
   }
-  console.log("Owner profile, contact and address: 22 interrupted writes and 6 interrupted reads, original values preserved.");
+  // A catalogue outage must not be confused with loss of ownership.
+  // A clear additionally needs to confirm the empty mapping under the lock.
+  const section = "categories", data = edits.categories;
+  for (const [relation, available, missing] of [
+    ["businesses", "id,owner_user_id,hours_json,hours", "is_active"],
+    ["categories", "id,slug,name,icon,is_active", "sort_order"],
+    ["business_categories", "category_id", "business_id"],
+  ]) {
+    sql("BEGIN; REVOKE SELECT ON public." + relation + " FROM authenticated; " +
+      "GRANT SELECT (" + available + ") ON public." + relation + " TO authenticated; COMMIT;");
+    try {
+      for (const browser of [true, false]) {
+        await request(browser, { section, member: null, status: 401 });
+        await request(browser, { section, member: observer, expectedAccount: account, status: 409 });
+        await request(browser, { section, status: 503 });
+        if (missing !== "sort_order") await request(browser, { section, data, status: 503 });
+        assert.deepEqual(await request(browser, { section: "hours" }), snapshots.hours);
+      }
+      sql("GRANT SELECT (" + missing + ") ON public." + relation + " TO authenticated;");
+      for (const browser of [true, false]) assert.deepEqual(await request(browser, { section }), snapshots.categories);
+    } finally {
+      sql("BEGIN; REVOKE SELECT ON public." + relation + " FROM authenticated; " +
+        "GRANT SELECT ON public." + relation + " TO authenticated; COMMIT;");
+    }
+  }
+  for (const browser of [true, false]) {
+    await request(browser, { section, member: observer, status: 404 });
+    await request(browser, { section, member: observer, data, status: 404 });
+  }
+  console.log("Nine owner sections: 52 interrupted writes and 22 interrupted reads, original values preserved.");
 }
