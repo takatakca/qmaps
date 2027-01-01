@@ -616,6 +616,125 @@ describe("withdrawing an exact publication", () => {
 });
 
 describe("publishing from the native merchant workspace", () => {
+  const notAttempted = "post_publication_not_attempted";
+  const refused = () => Response.json({ error: "Publication refusée" }, { status: 403 });
+
+  it("garde la saisie modifiable sans relire le fil quand la première publication n’a pas commencé", async () => {
+    let attempts = 0;
+    const read = vi.fn(() => Response.json([]));
+    const editor = await open(({ requestId, title }) => ++attempts === 1 ? unavailable(notAttempted)
+      : Response.json({ id: requestId, title }, { status: 201 }), owner, place, read);
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await click("Enregistrer le brouillon");
+    await click("Publier");
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(host).toHaveTextContent("La publication n’a pas commencé");
+    expect(editor.title).toHaveValue(draft.title);
+    expect(editor.body).toHaveValue(draft.body);
+    expect(button("Publier")).toBeEnabled();
+    expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+
+    restart();
+    const restored = await open(editor.send);
+    expect(restored.title).toHaveValue(draft.title);
+    expect(restored.body).toHaveValue(draft.body);
+    restored.body.value = "Horaire corrigé";
+    await click("Publier");
+    expect(editor.send.mock.calls).toEqual([[fullDraft], [{ ...fullDraft, body: "Horaire corrigé" }]]);
+    expect(host).toHaveTextContent("Actualité publiée");
+  });
+
+  it.each([[503, "post_edit_not_attempted"], [500, notAttempted]] as const)(
+    "ne déverrouille pas une publication incertaine sur une réponse différente (%i, %s)", async (status, code) => {
+      let sent = false;
+      const read = vi.fn(() => sent ? unavailable(notAttempted) : Response.json([]));
+      const editor = await open(() => { sent = true; return unavailable(code, status); }, owner, place, read);
+      editor.title.value = draft.title;
+      editor.body.value = draft.body;
+      await click("Publier");
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(button("Vérifier les actualités")).toBeEnabled();
+      expect(button("Publier")).toBeDisabled();
+      expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+    },
+  );
+
+  it.each(["refus", "interruption"])("conserve la référence initiale si la reprise est refusée (%s)", async step => {
+    let attempts = 0;
+    const editor = await open(() => ++attempts === 1 ? unavailable()
+      : step === "refus" ? refused() : unavailable(notAttempted), owner, place,
+      () => attempts < 2 ? Response.json([]) : unavailable());
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await click("Publier");
+    await click("Reprendre le brouillon");
+    await click("Publier");
+    const [first] = editor.send.mock.calls[0];
+    expect(editor.send.mock.calls).toEqual([[fullDraft], [first]]);
+    expect(button("Publier")).toBeDisabled();
+    expect(button("Vérifier les actualités")).toBeEnabled();
+    expect(host).not.toHaveTextContent("La publication n’a pas commencé");
+
+    restart();
+    const restored = await open(accepted, owner, place, () => Response.json([{ ...draft, id: first.requestId }]));
+    expect(button("Publier")).toBeDisabled();
+    await click("Vérifier les actualités");
+    expect(host).toHaveTextContent("Actualité publiée");
+    expect(restored.send).not.toHaveBeenCalled();
+  });
+
+  it.each(["transfert", "panne du catalogue", "conditions manquantes"])(
+    "revérifie les droits après un refus de publication sans renvoi (%s)", async step => {
+      let sent = false, checks = 0;
+      const editor = await open(() => { sent = true; return refused(); }, owner, place, undefined, undefined,
+        undefined, undefined, () => {
+          if (!sent) return;
+          if (++checks === 1 && step === "panne du catalogue") return unavailable();
+          return step === "conditions manquantes" ? undefined : Response.json([]);
+        });
+      editor.title.value = draft.title;
+      editor.body.value = draft.body;
+      await click("Publier");
+      expect(checks).toBe(1);
+      if (step === "panne du catalogue") {
+        await vi.waitFor(() => expect(button("Revérifier mes droits")).toBeEnabled());
+        expect(button("Publier")).toBeDisabled();
+        await act(async () => { editor.submit(); });
+        await click("Revérifier mes droits");
+      }
+      if (step === "conditions manquantes") {
+        expect(host).toHaveTextContent("Publication refusée");
+        expect(editor.title).toHaveValue(draft.title);
+        expect(editor.body).toHaveValue(draft.body);
+        await vi.waitFor(() => expect(button("Publier")).toBeEnabled());
+      } else {
+        await vi.waitFor(() => expect(host).toHaveTextContent("Cette fiche ne fait pas partie des commerces que vous pouvez gérer."));
+        expect(button("Publier")).not.toBeDefined();
+      }
+      expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+    },
+  );
+
+  it("n’actualise pas la gestion d’une autre fiche si le refus arrive après la navigation", async () => {
+    let finish!: (result: Response) => void;
+    const catalogue = vi.fn(() => undefined);
+    const editor = await open(() => new Promise<Response>(resolve => { finish = resolve; }),
+      owner, place, undefined, undefined, undefined, undefined, catalogue);
+    editor.title.value = draft.title;
+    editor.body.value = draft.body;
+    await click("Publier");
+    await click("Retour aux fiches");
+    await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(otherPlace.name))!.click());
+    const before = catalogue.mock.calls.length;
+    await act(async () => finish(refused()));
+    expect(host.querySelector("h2")).toHaveTextContent(otherPlace.name);
+    expect(host).not.toHaveTextContent("Publication refusée");
+    expect(catalogue).toHaveBeenCalledTimes(before);
+    expect(editor.send).toHaveBeenCalledExactlyOnceWith(fullDraft);
+  });
+
   it("attributes a late confirmation to the submitted listing and does not reload the newly selected listing", async () => {
     let finish!: (result: Response) => void;
     const pending = new Promise<Response>(resolve => { finish = resolve; });

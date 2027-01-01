@@ -540,7 +540,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
   const requiresPostSession = postAttempt?.sessionRequired === true;
   const matchingReview = postReview?.requestId === postAttempt?.requestId ? postReview : null;
   const mode = requiresPostSession ? null : matchingReview?.mode;
-  const holdPublication = Boolean(postAttempt && (requiresPostSession || mode !== "resumed"));
+  const holdPublication = list.isRefetchError || Boolean(postAttempt && (requiresPostSession || mode !== "resumed"));
   const editorDraft = matchingReview?.restoredSession ? postAttempt : storedDraft?.text ?? postAttempt;
 
   function savePostAttempt(key: string, attempt: PostAttempt) {
@@ -652,15 +652,29 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
         // identifier and exact title, but do not reuse our request ID.
         if (!nativePlaceId(published?.id) || published.title !== title) throw new Error("Publication non confirmée");
       } catch (error) {
+        // A refusal only settles this POST. Reusing an uncertain reference
+        // still requires verifying the original publication.
+        if (!continuing && error instanceof QmapsRequestError && error.status === 503 &&
+            error.code === "post_publication_not_attempted") {
+          clearPostAttempt(key, attempt);
+          setPostFeedback(key, {
+            failed: true,
+            text: "La publication n’a pas commencé. Votre saisie est conservée. Vous pouvez réessayer.",
+          });
+          return;
+        }
         const ambiguous = !(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500;
         setPostFeedback(key, {
           failed: true,
           text: ambiguous ? "La publication n’a pas pu être confirmée. Votre saisie est conservée." : error.message,
         });
         if (ambiguous) await reviewPost(key, place, attempt, form);
-        else if (continuing && (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"))) {
-          // This refusal only settles the retry, not the initial unknown write.
-          // Keep its reference on the original account/listing until a read can reconcile it.
+        else if (error.status === 403) {
+          // A 403 may also mean missing publication terms. Only the current
+          // account’s catalogue can establish whether ownership changed.
+          if (!continuing) clearPostAttempt(key, attempt);
+          if (form.isConnected && selectionRevision.current === selectedRevision) await checkSectionManagement();
+        } else if (continuing && (error.status === 401 || (error.status === 409 && error.message === "Session modifiée"))) {
           savePostAttempt(key, { ...attempt, sessionRequired: true });
         } else clearPostAttempt(key, attempt);
         return;
