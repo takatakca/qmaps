@@ -1206,14 +1206,25 @@ async function route(req, res) {
     res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
-    if (!waitlist[2]) {
-      const cursor = waitlistCursor(url.searchParams);
-      return reply(res, 200, await scoped(viewer, db => ownerWaitlist(db, waitlist[1], viewer, cursor), { readOnly: true }));
-    }
-    if (method === "GET") return reply(res, 200, await scoped(viewer,
-      db => ownerWaitlistStatus(db, waitlist[1], viewer, waitlist[2]), { readOnly: true }));
-    const transition = waitlistTransition(await body(req));
-    return reply(res, 200, await scoped(viewer, db => decideWaitlist(db, waitlist[1], viewer, waitlist[2], transition)));
+    const [, place, request] = waitlist;
+    const cursor = !request && waitlistCursor(url.searchParams);
+    const transition = method === "PATCH" && waitlistTransition(await body(req));
+    const result = await scoped(viewer, async db => {
+      // A receipt needs neither the guest's details nor write access.
+      const fields = ["id", "business_id", "kind", "status"];
+      if (!request) fields.push("guest_name", "party_size", "created_at");
+      if (!await canReadOwnedFields(db, [], { guest_requests: fields })) {
+        if (transition) return null;
+        throw new ApiError(503, "Lecture de la liste d’attente temporairement indisponible.");
+      }
+      if (!request) return ownerWaitlist(db, place, viewer, cursor);
+      if (!transition) return ownerWaitlistStatus(db, place, viewer, request);
+      return decideWaitlist(db, place, viewer, request, transition);
+    }, { readOnly: method === "GET" });
+    if (result === null) return reply(res, 503, {
+      code: "waitlist_decision_not_attempted", error: "Décision temporairement indisponible.",
+    });
+    return reply(res, 200, result);
   }
   if (path === "/v1/me/claims" && method === "GET") {
     res.setHeader("Cache-Control", "private, no-store");

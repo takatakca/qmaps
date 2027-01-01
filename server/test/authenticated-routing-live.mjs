@@ -91,10 +91,10 @@ try {
     body: { name: "Fiche de liste d’attente de recette", city: "Montréal", address: "Adresse de recette" },
   });
   await verifyOwnedWaitlistCapabilities({ localApi, place: waitlistPlace, owner: created.MERCHANT, guest: created.CLIENT,
-    setActive: active => docker([
+    fixtureSql: sql => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
-      "-v", "ON_ERROR_STOP=1", "-v", "place=" + waitlistPlace.id, "-v", "active=" + active, "-f", "-",
-    ], "UPDATE public.businesses SET is_active=:'active'::boolean WHERE id=:'place'::uuid;"),
+      "-v", "ON_ERROR_STOP=1", "-v", "place=" + waitlistPlace.id, "-f", "-",
+    ], sql),
   });
   const reviewPlace = await setup("/v1/places", {
     method: "POST", token, status: 201,
@@ -332,6 +332,7 @@ try {
     method: "POST", status: 201, body: { handle: "qa-cat-next-" + suffix, password: randomBytes(24).toString("base64url") },
   });
   await verifyOwnedCategoryTransferReceipt({ localApi, owner: otherBillingOwner, successor: created.CATEGORY_SUCCESSOR, admin,
+    guest: created.CLIENT,
     fixtureSql: (variables, sql) => docker([
       "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
       ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
