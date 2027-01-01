@@ -119,6 +119,49 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   await decide(exactId, "approve", {}, admin, { status: 409 });
   assert.deepEqual(dossier(), saved, "No replay alters the persisted reason, actor, time or private note");
 
+  // A lost response can hide a decision already made. A service interruption
+  // must not look like a definitive denial or turn a replay into a new claim.
+  const originalReceipt = { ...rejected, requestId: initial.requestId };
+  const claimPath = scoped(latest(place), applicant);
+  const retry = { method: "POST", data: { ...contact, requestId: initial.requestId } };
+  for (const [routine, signature, path, request] of [
+    ["qmaps_place_claim_state", "uuid", claimPath, {}],
+    ["qmaps_read_place_claim_submission", "uuid,uuid", exact(place, initial.requestId, applicant), {}],
+    ["qmaps_submit_place_claim_with_receipt", "uuid,text,text,text,uuid", claimPath, retry],
+    ["qmaps_submit_place_claim", "uuid,text,text,text", claimPath, { method: "POST", data: contact }],
+  ]) {
+    const original = `public.${routine}(${signature})`;
+    for (const [disable, restore] of [
+      [`REVOKE EXECUTE ON FUNCTION ${original} FROM authenticated`, `GRANT EXECUTE ON FUNCTION ${original} TO authenticated`],
+      [`ALTER FUNCTION ${original} RENAME TO paused_claim`, `ALTER FUNCTION public.paused_claim(${signature}) RENAME TO ${routine}`],
+    ]) {
+      sql(disable);
+      try {
+        for (const browser of [false, true]) {
+          const options = { ...request, browser, privateCache: true };
+          await send(path, { ...options, status: 401 });
+          await send(path, { ...options, member: unrelated, status: 409 });
+          await send(path + "&account=" + applicant.user_id, { ...options, member: applicant, status: 400 });
+          await send(path, { ...options, member: applicant, status: 503 });
+          if (path === claimPath) {
+            await send(latest(place), { ...options, member: applicant, status: 503 });
+            assert.deepEqual(await readExact(place, initial.requestId, applicant, { browser }), originalReceipt);
+          }
+          if (path !== claimPath || request.method)
+            assert.deepEqual(await readState(place, applicant, { browser }), rejected);
+          if (request !== retry)
+            assert.deepEqual(await replay(place, initial.requestId, { browser }), originalReceipt);
+        }
+      } finally {
+        sql(restore);
+      }
+      assert.deepEqual(await replay(place, initial.requestId), originalReceipt);
+      assert.deepEqual(dossier(), saved);
+      assert.equal(sql("SELECT count(*) FROM public.business_claim_requests WHERE business_id=:'place';").trim(), "1");
+    }
+  }
+  console.log("Claim applicant: four independent interruptions recovered without duplicating the original request.");
+
   const followup = await submit(place, applicant);
   const followupId = await findClaim(place);
   // A pending resubmission must stay separate from the first decision.

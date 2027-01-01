@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | conserver la référence de dépôt après perte de réponse et indisponibilité de la revendication | doublon reproduit puis évité en recette, 16 interruptions Web et natives et 708 tests ciblés réussis, vérifier la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une interruption de lecture de la file ou du reçu d’une perte de rôle administrateur | 708 tests ciblés réussis, reprise Web et native sur PostgreSQL isolé, vérifier les contrôles sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une interruption du suivi des revendications d’une perte de session et vérifier la gestion dans les pages du demandeur | 607 tests ciblés réussis, reprise sur 22 demandes et nº 35 conservé après retrait et attribution, six ordres compatibles hors journal, suivre la CI sous gel VPS2

@@ -142,6 +142,14 @@ const consoleClaimRoute = new RegExp(
   "^/v1/console/claims(?:/(" + uuid + ")(?:/(approve|reject|reject-with-reason))?)?$",
   "i",
 );
+const claimStateReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_place_claim_state(uuid)'),'EXECUTE') IS TRUE`;
+const claimSubmissionReceiptReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_place_claim_submission(uuid,uuid)'),'EXECUTE') IS TRUE`;
+const claimSubmissionReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),'EXECUTE') IS TRUE`;
+const legacyClaimSubmissionReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_submit_place_claim(uuid,text,text,text)'),'EXECUTE') IS TRUE`;
 const applicantClaimRejectionCodeReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE`;
 const adminClaimRejectionCodeReady = `has_function_privilege('authenticated',
@@ -392,13 +400,16 @@ function scoped(id, fn, options) {
   }, options);
 }
 
-async function applicantClaimCapabilities(db) {
-  const { rows: [capabilities] } = await db.query(
-    `SELECT (${applicantClaimRejectionCodeReady}) AS "includeRejectionCode",
+// Check only the requested operation. A 403 would tell the client to
+// abandon the request ID even when the original submission may have landed.
+async function applicantClaimCapabilities(db, required, includeDetails) {
+  const details = includeDetails ? `,
+      (${applicantClaimRejectionCodeReady}) AS "includeRejectionCode",
       (${claimWithdrawalContextReady}) AS "includeWithdrawal",
-      (${claimWithdrawalReady}) AS "canWithdraw"`,
-  );
-  return capabilities;
+      (${claimWithdrawalReady}) AS "canWithdraw"` : "";
+  const { rows: [capabilities] } = await db.query(`SELECT (${required}) AS available${details}`);
+  if (!capabilities.available) throw new ApiError(503, "Service de revendication temporairement indisponible");
+  return includeDetails ? capabilities : undefined;
 }
 async function publicPlaceMenuAvailable(db) {
   const { rows: [{ ready }] } = await db.query(`SELECT has_function_privilege(
@@ -545,6 +556,10 @@ async function route(req, res) {
         AND (${ownerReviewsReady})
         AND (${ownerPostWithdrawalReady})
         AND (${ownerPostEditReady})
+        AND (${claimStateReady})
+        AND (${claimSubmissionReceiptReady})
+        AND (${claimSubmissionReady})
+        AND (${legacyClaimSubmissionReady})
         AND (${claimRejectionReady})
         AND (${claimQueueReady})
         AND (${claimDecisionReceiptReady})
@@ -626,10 +641,6 @@ async function route(req, res) {
         )
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES
-            ('public.qmaps_place_claim_state(uuid)'),
-            ('public.qmaps_submit_place_claim(uuid,text,text,text)'),
-            ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
-            ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
             ('public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
@@ -1080,7 +1091,8 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const requestId = claimReceiptRequestId(url.searchParams);
     return reply(res, 200, await scoped(viewer, async db =>
-      readClaimSubmission(db, claimSubmission[1], requestId, await applicantClaimCapabilities(db)), { readOnly: true }));
+      readClaimSubmission(db, claimSubmission[1], requestId,
+        await applicantClaimCapabilities(db, claimSubmissionReceiptReady, true)), { readOnly: true }));
   }
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
@@ -1089,16 +1101,20 @@ async function route(req, res) {
     const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
       return reply(res, 200, await scoped(id, async db =>
-        readClaim(db, placeId, bound ? await applicantClaimCapabilities(db) : undefined), { readOnly: true }));
+        readClaim(db, placeId, await applicantClaimCapabilities(db, claimStateReady, bound)), { readOnly: true }));
     }
     // Each of the 120 + 254 + 1,000 code points may need 12 bytes in
     // escaped JSON. Leave room for the field names and optional request ID.
     const input = await body(req, 18 * 1024);
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
-    return reply(res, 200, await scoped(id, db => submitClaim(db, placeId, contact, requestId, {
-      rejectedReplayCapabilities: bound ? () => applicantClaimCapabilities(db) : undefined,
-    })));
+    return reply(res, 200, await scoped(id, async db => {
+      const required = requestId ? claimSubmissionReady : legacyClaimSubmissionReady;
+      const details = await applicantClaimCapabilities(db, required, bound && requestId !== undefined);
+      return submitClaim(db, placeId, contact, requestId, {
+        rejectedReplayCapabilities: details ? () => details : undefined,
+      });
+    }));
   }
   if (claimDecisionHistory && method === "GET") {
     const viewer = requireUser(id);
