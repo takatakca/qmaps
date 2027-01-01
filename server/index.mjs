@@ -207,15 +207,13 @@ const ownerTransferReady = `
   AND has_function_privilege('authenticated',to_regprocedure('${transferLegacyDecision}'),'EXECUTE') IS TRUE`;
 const ownerTransferPagingReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_pending_owner_transfers_page(timestamptz,uuid)'), 'EXECUTE') IS TRUE`;
+const transferCreationReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text)'), 'EXECUTE') IS TRUE`;
+const transferCreationReceiptReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_read_owner_transfer_initiation(uuid)'), 'EXECUTE') IS TRUE`;
 const ownerTransferInitiationReady = `
   to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL
-  AND NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owner_transfer_initiation(uuid)'),
-      ('public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  AND (${transferCreationReady}) AND (${transferCreationReceiptReady})`;
 const moderationRoute = new RegExp(
   "^/v1/console/photo-reports(?:/(" + uuid + ")/(dismiss|remove|preview))?$",
   "i",
@@ -875,17 +873,25 @@ async function route(req, res) {
     const decision = rawDecision?.toLowerCase();
     if (method === "GET" && target?.toLowerCase() === "requests" && rawDecision) {
       const requestId = claimRequestId({ requestId: rawDecision });
-      const result = await scoped(viewer, db =>
-        db.query("SELECT * FROM public.qmaps_read_owner_transfer_initiation($1)", [requestId]), { readOnly: true });
+      const result = await scoped(viewer, async db => {
+        if (!await transferAvailable(db, transferCreationReceiptReady))
+          throw new ApiError(503, "Reçu de création temporairement indisponible");
+        return db.query("SELECT * FROM public.qmaps_read_owner_transfer_initiation($1)", [requestId]);
+      }, { readOnly: true });
       return reply(res, 200, first(result));
     }
     if (method === "POST" && !target) {
       try {
         const result = await scoped(viewer, async db => {
-          const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
-          if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
+          const available = await transferAvailable(db, transferCreationReady);
           const fields = ownerTransferInitiation(await body(req));
+          if (!available) return null;
           return db.query("SELECT * FROM public.qmaps_create_owner_transfer_initiation($1,$2,$3,$4,$5)", fields);
+        });
+        // Only a refusal before invoking the writer can release the draft for a new review.
+        if (result === null) return reply(res, 503, {
+          code: "transfer_creation_not_attempted",
+          error: "Création indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
         });
         return reply(res, 201, first(result));
       } catch (error) {

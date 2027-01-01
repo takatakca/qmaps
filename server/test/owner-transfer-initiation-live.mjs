@@ -22,7 +22,12 @@ export async function verifyOwnerTransferInitiation({
     assert.equal(response.status, status, `${method} ${route}`);
     if (privateCache) assert.deepEqual(response.headers.get("cache-control")?.split(",").map(v => v.trim()).sort(), ["no-store", "private"]);
     const result = await response.json();
-    if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
+    if (method === "POST" && status === 503) {
+      assert.deepEqual(result, {
+        code: "transfer_creation_not_attempted",
+        error: "Création indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
+      });
+    } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     return result;
   }
   const place = randomUUID(), competing = randomUUID(), ineligible = randomUUID(), historical = randomUUID();
@@ -82,12 +87,55 @@ export async function verifyOwnerTransferInitiation({
   assert.equal((await send(bound("console", admin), { member: admin, privateCache: false })).owner_transfer_create_available, true);
   await exactRead(input.requestId, admin, { status: 404 });
 
+  const writer = "public.qmaps_create_owner_transfer_initiation(uuid,uuid,uuid,uuid,text)";
+  const reader = "public.qmaps_read_owner_transfer_initiation(uuid)";
+  const available = async () => (await send(bound("console", admin), {
+    member: admin, privateCache: false,
+  })).owner_transfer_create_available;
+  async function interrupted(signature, check) {
+    const [name, args] = signature.split("(");
+    for (const [disable, restore] of [
+      [`REVOKE EXECUTE ON FUNCTION ${signature} FROM authenticated;`,
+        `GRANT EXECUTE ON FUNCTION ${signature} TO authenticated;`],
+      [`ALTER FUNCTION ${signature} RENAME TO qa_paused_initiation;`,
+        `ALTER FUNCTION public.qa_paused_initiation(${args} RENAME TO ${name.slice(7)};`],
+    ]) {
+      sql(disable);
+      try {
+        assert.equal(await available(), false);
+        for (const browser of [true, false]) await check(browser);
+      } finally {
+        sql(restore);
+      }
+      assert.equal(await available(), true);
+    }
+  }
+  await interrupted(writer, async browser => {
+    await create(input, admin, { browser, status: 503 });
+    await create(input, owner, { browser, status: 403 });
+    await create({ ...input, confirmed: false }, admin, { browser, status: 400 });
+    await exactRead(input.requestId, admin, { browser, status: 404 });
+    assert.equal(pendingCount(place), "0");
+    assert.equal(businessOwner(), owner.user_id);
+    assert.equal((await queue()).some(row => row.placeId === historical), true);
+  });
+
   const [creation, concurrentReplay] = await Promise.all([
     create({ ...input, reason: " " + input.reason + " ", requestedOwnerId: successor.user_id.toUpperCase() },
       admin, { browser: false }),
     create(input),
   ]);
   assert.deepEqual(concurrentReplay, creation);
+  await interrupted(reader, async browser => {
+    await exactRead(input.requestId, admin, { browser, status: 503 });
+    await exactRead(input.requestId, owner, { browser, status: 403 });
+    assert.equal((await queue()).filter(row => row.id === creation.id).length, 1);
+    assert.equal(pendingCount(place), "1");
+    assert.equal(businessOwner(), owner.user_id);
+  });
+  await interrupted(writer, async browser => {
+    assert.deepEqual(await exactRead(input.requestId, admin, { browser }), creation);
+  });
   assert.match(creation.id, /^[a-f0-9-]{36}$/);
   assert.notEqual(creation.id, input.requestId);
   assert.ok(Number.isFinite(Date.parse(creation.createdAt)));

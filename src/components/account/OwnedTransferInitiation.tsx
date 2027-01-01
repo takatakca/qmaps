@@ -115,8 +115,9 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
       } catch (failure) {
         if (signal.aborted) return;
         if (isModerationAccessRefusal(failure)) { setAttempt(null); onRefused(failure); return; }
-        // QMAPS sends this exact conflict when the creation transaction rejects the draft.
+        // A generic 503 may hide a committed transfer. Only the creation preflight code is conclusive.
         if (failure instanceof QmapsRequestError && ([400, 404, 422].includes(failure.status) ||
+            (failure.status === 503 && failure.code === "transfer_creation_not_attempted") ||
             (failure.status === 409 && failure.message === creationConflict))) {
           setAttempt(null);
           setError(failure.status === 404

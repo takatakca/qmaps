@@ -242,7 +242,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
 
   return <section className="space-y-3" aria-labelledby="qmaps-owner-transfers-title">
     <h3 id="qmaps-owner-transfers-title" className="text-xl font-semibold">Transferts de gestion des fiches</h3>
-    {creationAvailable && <OwnedTransferInitiation userId={userId} visible={!access.refusal && query.isSuccess}
+    {(creationAvailable || creationAttempt) && <OwnedTransferInitiation userId={userId} visible={!access.refusal && query.isSuccess}
       disabled={locked || !!pending} attempt={creationAttempt} setAttempt={setCreationAttempt}
       onRefused={access.refuse} onCreated={id => {
         setCreatedId(id?.toLowerCase() ?? null);
@@ -255,7 +255,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
         Vérifier ma connexion
       </Button>
     </div> : <>
-      {creationAvailable && query.isSuccess && createdId && !decided.has(createdId) && <p role="status">
+      {query.isSuccess && !creationAttempt && createdId && !decided.has(createdId) && <p role="status">
         La demande de transfert a été créée. L’attribution n’a pas été modifiée par cette demande.
       </p>}
       {status && <p role="status">
@@ -281,7 +281,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
           Réessayer de charger les transferts
         </Button>
       </div> : !items.length ? (
-        !stalePage && <p>{previous ? "Aucun transfert en attente sur cette page." : "Aucun transfert en attente."}</p>
+        !stalePage && !creationAttempt && !query.isFetching && <p>{previous ? "Aucun transfert en attente sur cette page." : "Aucun transfert en attente."}</p>
       ) : <ul className="space-y-2">
         {items.map(row => <li key={row.id} className="space-y-2 rounded border p-3">
           <Link className="font-semibold underline" to={ownedListingUrl(row.placeId)}

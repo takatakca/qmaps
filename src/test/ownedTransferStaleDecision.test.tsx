@@ -478,6 +478,45 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     expect(writes()).toEqual([]);
   });
 
+  const unavailable = "Création indisponible. Vérifiez à nouveau le transfert avant de confirmer.";
+  it.each([
+    { failure: { code: "transfer_creation_not_attempted", error: unavailable }, retry: true },
+    { failure: { code: "transfer_decision_not_attempted", error: unavailable }, retry: false },
+    { failure: { code: "transfer_creation_not_attempted", error: unavailable, id }, retry: false },
+    { failure: { error: unavailable }, retry: false },
+  ])("allows a new creation review only for an unambiguous preflight refusal ($failure)", async ({ failure, retry }) => {
+    let receiptPath = "";
+    const { reads, writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
+      if (url.startsWith("/api/v1/browser/console?account=")) return Response.json({ places: 2, accounts: 4,
+        media: 0, database: "PostgreSQL", owner_transfers_available: true, owner_transfer_create_available: true });
+      if (url === queue && options.method === "POST") {
+        const { requestId } = JSON.parse(String(options.body));
+        receiptPath = `${base}/requests/${requestId}?account=${admin}`;
+        return Response.json(failure, { status: 503 });
+      }
+      if (url === receiptPath) return responseError(503, "Reçu temporairement indisponible");
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mountWorkspace();
+    await submitCreation();
+    if (retry) {
+      await vi.waitFor(() => expect(host).toHaveTextContent(unavailable));
+      expect(button("Relire le reçu de création")).toBeUndefined();
+      for (const [name, value] of Object.entries(parties))
+        expect(host.querySelector(`input[name="${name}"]`)).toHaveValue(value);
+      await clickQueueButton("Examiner la nouvelle demande");
+      expect(button("Créer la demande en attente")).toBeDisabled();
+    } else {
+      await vi.waitFor(() => expect(button("Relire le reçu de création")).toBeEnabled());
+      expect(button("Examiner la nouvelle demande")).toBeUndefined();
+      expect(host).not.toHaveTextContent("Aucun transfert en attente.");
+    }
+    expect(reads().filter(url => url.includes("/owner-transfers/requests/"))).toEqual(retry ? [] : [receiptPath]);
+    expect(writes()).toEqual([queue]);
+  });
+
   it("refreshes a definitive 409 and permits an explicit rejection without repeating the approval", async () => {
     let available = true;
     let rejected = false;
@@ -536,6 +575,59 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     expect(reads()).toEqual([queue, exact, exact]);
     expect(writes()).toEqual([approve]);
     expect(host).not.toHaveTextContent(confirmed);
+  });
+
+  async function submitCreation() {
+    await clickQueueButton("Préparer un transfert");
+    await act(async () => {
+      for (const [name, value] of Object.entries(parties)) {
+        const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await clickQueueButton("Examiner la nouvelle demande");
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Préparer une demande de transfert"] input[type="checkbox"]')!.click());
+    await clickQueueButton("Créer la demande en attente");
+  }
+
+  it("keeps receipt recovery available when new transfers are disabled on return to the console", async () => {
+    let requestId = "";
+    let receiptPath = "";
+    let receiptReads = 0;
+    const { reads, writes } = serve((url, options) => {
+      if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
+      if (url === `/api/v1/browser/console?account=${admin}`) return Response.json({
+        places: 2, accounts: 3, media: 0, database: "PostgreSQL",
+        owner_transfers_available: true, owner_transfer_create_available: !requestId,
+      });
+      if (url === queue && options.method === "POST") {
+        requestId = JSON.parse(String(options.body)).requestId;
+        receiptPath = `${base}/requests/${requestId}?account=${admin}`;
+        return responseError(503, "Réponse perdue");
+      }
+      if (url === receiptPath) return ++receiptReads === 1 ? responseError(503, "Lecture indisponible")
+        : Response.json({ ...parties, id, requestId, reason: null, createdAt: row.createdAt });
+      if (url === queue) return Response.json(requestId ? [row] : []);
+      if (options.method === "GET") return Response.json([]);
+      throw new Error("Unexpected synthetic HTTP request");
+    });
+    await mountWorkspace();
+    await submitCreation();
+    const recover = "Relire le reçu de création";
+    await vi.waitFor(() => expect(button(recover)).toBeEnabled());
+    expect(host).not.toHaveTextContent("Aucun transfert en attente.");
+
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());
+    await vi.waitFor(() => expect(host.querySelector("h1")).toHaveTextContent("Mon espace QMAPS"));
+    await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/console"]')!.click());
+    await vi.waitFor(() => expect(item(row.placeName)).toBeInTheDocument());
+    expect(host).not.toHaveTextContent("La demande de transfert a été créée.");
+    await clickQueueButton(recover);
+    await vi.waitFor(() => expect(host).toHaveTextContent("La demande de transfert a été créée."));
+    expect(button("Préparer un transfert")).toBeUndefined();
+    expect(reads().filter(url => url.includes("/requests/"))).toEqual([receiptPath, receiptPath]);
+    expect(writes()).toEqual([queue]);
   });
 
   it("reads back the registered decision after a stalled transfer request", async () => {
@@ -741,17 +833,7 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
       throw new Error("Unexpected synthetic HTTP request");
     });
     await mountWorkspace();
-    await clickQueueButton("Préparer un transfert");
-    await act(async () => {
-      for (const [name, value] of Object.entries(parties)) {
-        const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    });
-    await clickQueueButton("Examiner la nouvelle demande");
-    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Préparer une demande de transfert"] input[type="checkbox"]')!.click());
-    await clickQueueButton("Créer la demande en attente");
+    await submitCreation();
     await vi.waitFor(() => expect(button(rereadCreation)).toBeEnabled());
 
     await act(async () => host.querySelector<HTMLAnchorElement>('header a[href="/compte"]')!.click());

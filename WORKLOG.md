@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre le dépôt de transfert et le reçu initial après interruption | 52 tests ciblés et reprise Web et native sur PostgreSQL isolé, dépôt unique et reçu retrouvé après navigation, vérifier la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre une décision de transfert ou la lecture de son reçu après interruption | 20 interruptions vérifiées sur PostgreSQL et reprise sans double envoi sous Chromium, contrôler la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une décision non lancée d’une réponse perdue après attribution | 18 interruptions et 715 tests ciblés réussis, reprise explicite sous Chromium sans double décision, vérifier la CI sous gel VPS2
