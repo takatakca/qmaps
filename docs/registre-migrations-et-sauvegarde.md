@@ -4,6 +4,25 @@ Cette procédure audite le registre réel `qmaps_private.schema_migrations`,
 vérifie une sauvegarde par restauration sur une base temporaire, puis applique
 les migrations manquantes de la révision candidate approuvée.
 
+## Transfert de gestion et migration 074
+
+Après la sauvegarde vérifiée, appliquer `074-gallery-cover-ownership.sql` avant le démarrage
+de l’API candidate. La migration retire les associations de couverture dont la photo
+n’appartient pas au titulaire de la même fiche. Elle conserve les images, les signalements
+et les choix valides, y compris ceux des fiches inactives.
+
+Un changement de titulaire retire la couverture dans la transaction de transfert.
+Le choix reste intact si la demande est refusée, si la transaction est annulée
+ou si le titulaire reste le même. Même si la gestion revient au premier titulaire, il doit choisir à nouveau sa photo.
+Un choix en attente du transfert est vérifié sous verrou et renvoie 403 si la photo
+n’appartient plus au titulaire. Relire alors la galerie sans renvoyer le choix.
+
+Les deux routes de santé de la nouvelle API répondent 503 si l’un des déclencheurs
+`qmaps_clear_transferred_cover` ou `qmaps_check_cover_owner` est absent ou désactivé
+pour les écritures ordinaires. En cas de retour à l’ancienne image de l’API, conserver
+le schéma migré. Cette image lit directement l’association en base. Un retour à l’image
+précédente ne rétablit pas les associations périmées retirées par la migration.
+
 ## Rattachement du retrait au dépôt et migration 073
 
 La migration additive `073-claim-withdrawal-submission.sql` permet de relire un retrait avec sa référence de dépôt.

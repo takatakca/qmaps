@@ -698,6 +698,20 @@ async function route(req, res) {
         AND (${ownerMenuDraftReady})
         AND (${ownerMenuDraftEditReady})
         AND (${ownerTransferReady})
+        -- The previous API can read this same database during rollback.
+        -- Both triggers must be active for ordinary application writes.
+        AND EXISTS (
+          SELECT 1 FROM pg_catalog.pg_trigger
+          WHERE tgrelid=businesses AND tgname='qmaps_clear_transferred_cover'
+            AND tgfoid=to_regprocedure('qmaps_private.clear_transferred_cover()')
+            AND tgenabled IN ('O','A')
+        )
+        AND EXISTS (
+          SELECT 1 FROM pg_catalog.pg_trigger
+          WHERE tgrelid=to_regclass('qmaps_private.gallery_covers') AND tgname='qmaps_check_cover_owner'
+            AND tgfoid=to_regprocedure('qmaps_private.check_cover_owner()')
+            AND tgenabled IN ('O','A')
+        )
         AND (${ownerTransferPagingReady})
         AND (${ownerTransferInitiationReady})
         AND (${ownerReviewsReady})

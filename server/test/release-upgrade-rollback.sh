@@ -229,6 +229,29 @@ INSERT INTO public.reviews (business_id,user_id,rating,moderation_status) VALUES
 SQL
 )
 execute_sql "$rating_fixtures" >/dev/null
+
+# Legacy API images use the stored cover flag directly. Seed one stale and
+# one valid link on the first two rating fixtures before the upgrade.
+execute_sql "
+  UPDATE public.businesses SET owner_user_id='f7630000-0000-4000-8000-000000000010'
+    WHERE id IN ('f7630000-0000-4000-8000-000000000001','f7630000-0000-4000-8000-000000000002');
+  INSERT INTO qmaps_private.media (id,business_id,user_id,mime,data)
+    SELECT id,id,owner_user_id,'image/png',
+      decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5+sAAAAASUVORK5CYII=', 'base64')
+    FROM public.businesses WHERE id IN ('f7630000-0000-4000-8000-000000000001','f7630000-0000-4000-8000-000000000002');
+  INSERT INTO qmaps_private.gallery_covers (business_id,photo_id)
+    SELECT business_id,id FROM qmaps_private.media WHERE user_id='f7630000-0000-4000-8000-000000000010';
+  UPDATE public.businesses SET owner_user_id='f7630000-0000-4000-8000-000000000011'
+    WHERE id='f7630000-0000-4000-8000-000000000001';" >/dev/null
+cover_receipt() {
+  execute_sql "SELECT concat_ws(':',count(*),count(c.photo_id) FILTER (WHERE m.user_id<>b.owner_user_id),
+    count(c.photo_id) FILTER (WHERE m.user_id=b.owner_user_id))
+    FROM qmaps_private.media m JOIN public.businesses b ON b.id=m.business_id
+    LEFT JOIN qmaps_private.gallery_covers c ON c.photo_id=m.id AND c.business_id=m.business_id
+    WHERE m.user_id='f7630000-0000-4000-8000-000000000010'"
+}
+[[ $(cover_receipt) == '2:1:1' ]] || fail "Expected one stale and one valid cover before migration"
+
 rating_receipt() {
   execute_sql "SELECT string_agg(concat_ws(':',avg_rating,reviews_count),';' ORDER BY id)
     || '/' || count(*) FILTER (WHERE id='f7630000-0000-4000-8000-000000000003'
@@ -297,6 +320,7 @@ before_count=$(printf '%s\n' "$before" | wc -l)
 corrected_ratings='5.00:1;0.00:0;4.20:19/1/3'
 [[ $(rating_receipt) == "$corrected_ratings" ]] ||
   fail "The upgrade failed to reconcile preexisting public ratings while preserving review rows and unrelated imported totals"
+[[ $(cover_receipt) == '2:0:1' ]] || fail "Upgrade must preserve both photos and only the current owner's choice"
 run "Confirm migration replay is a no-op" compose run --rm --no-deps qmaps-migrate
 check_database
 [[ $(ledger) == "$after" ]] || fail "Migration replay changed the applied ledger"
@@ -337,6 +361,12 @@ check_schema_grant() {
   [[ $grant_check == 0 ]] || fail "The candidate advertised readiness without $label"
   node "$candidate/server/test/schema-readiness-live.mjs" ready
 }
+check_schema_grant 'the cover cleanup on owner change' \
+  'alter table public.businesses disable trigger qmaps_clear_transferred_cover' \
+  'alter table public.businesses enable trigger qmaps_clear_transferred_cover'
+check_schema_grant 'the cover ownership check for ordinary writes' \
+  'alter table qmaps_private.gallery_covers enable replica trigger qmaps_check_cover_owner' \
+  'alter table qmaps_private.gallery_covers enable trigger qmaps_check_cover_owner'
 # Session lookup and the admin totals use the gateway directly. The role
 # lookup in /me and /console runs under the scoped authenticated role.
 for relation in sessions attempts; do
@@ -686,6 +716,7 @@ run "Roll back only the API to its retained baseline image" compose up --no-deps
 check_database
 [[ $(ledger) == "$after" && $(schema_marker) == t ]] || fail "API rollback must not downgrade PostgreSQL"
 [[ $(rating_receipt) == "$corrected_ratings" ]] || fail "API rollback changed corrected public ratings"
+[[ $(cover_receipt) == '2:0:1' ]] || fail "Cover choices changed on replay or API rollback"
 check_api rollback "$old_image_id"
 
 # Return to the very same candidate image and recover the exact receipts.
