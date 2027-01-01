@@ -23,6 +23,7 @@ vi.mock("@/components/account/OwnedReviews", () => ({
 const placeId = "1944a6d1-a00d-49b9-84b0-c480074e3f26";
 const ownedPlacesUrl = "/api/v1/browser/me/places?account=qa-owner";
 const ownerProfileUrl = "/api/v1/browser/places/" + placeId + "/profile?account=qa-owner";
+const ownerContactUrl = "/api/v1/browser/places/" + placeId + "/contact?account=qa-owner";
 const ownedPlace = { id: placeId, name: "Commerce de recette", city: "Montréal" };
 type Place = { id: string; name: string; city: string; waitlist_queue_available?: unknown; waitlist_settings_available?: unknown };
 let host: HTMLDivElement;
@@ -222,15 +223,19 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(calls.filter(([url]) => url === ownerProfileUrl)).toHaveLength(1);
   });
 
-  async function editBeforeTransfer(direct: boolean, lostReceipt: boolean, catalogue: () => Response) {
+  async function editBeforeTransfer(direct: boolean, lostReceipt: boolean, catalogue: () => Response,
+    section: "profil" | "coordonnées" = "profil") {
+    const contact = section === "coordonnées";
+    const endpoint = contact ? ownerContactUrl : ownerProfileUrl;
+    const selector = contact ? "#owned-contact-phone" : "#owned-profile-name";
     signedIn = true;
     const normal = apiMock([], [ownedPlace]);
     const requests: string[] = [];
     let submitted = false;
     vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
-      if (path === ownerProfileUrl && options?.method === "PUT") {
+      if (path === endpoint && options?.method === "PUT") {
         submitted = true;
-        requests.push("PUT profil");
+        requests.push(`PUT ${section}`);
         if (lostReceipt) throw new TypeError("Réponse interrompue");
         return Response.json({ error: "Introuvable" }, { status: 404 });
       }
@@ -238,23 +243,76 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
         requests.push("GET catalogue");
         return catalogue();
       }
-      if (submitted && path === ownerProfileUrl) {
-        requests.push("GET profil");
+      if (submitted && path === endpoint) {
+        requests.push(`GET ${section}`);
         if (lostReceipt) return Response.json({ error: "Introuvable" }, { status: 404 });
       }
+      if (path === ownerContactUrl) return Response.json({ id: placeId, phone: null, website: null });
       return normal(path, options);
     });
     await openManagement(direct);
-    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
-    const field = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
+    await vi.waitFor(() => expect(host.querySelector(selector)).toHaveValue(contact ? "" : ownedPlace.name));
+    const field = host.querySelector<HTMLInputElement>(selector)!;
     const form = field.form!;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Nouvelle enseigne");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, contact ? "514 555-0123" : "Nouvelle enseigne");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => form.requestSubmit());
     return { form, field, requests };
   }
+
+  it.each([
+    [true, false], [false, false], [true, true], [false, true],
+  ])("ferme la gestion après un 404 des coordonnées confirmé par le catalogue (lien direct %s, reçu perdu %s)",
+    async (direct, lostReceipt) => {
+      const { requests } = await editBeforeTransfer(direct, lostReceipt, () => Response.json([]), "coordonnées");
+      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+      expect(host.querySelector("#owned-contact-phone, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+      expect(requests).toEqual(["PUT coordonnées", ...(lostReceipt ? ["GET coordonnées"] : []), "GET catalogue"]);
+    });
+
+  it.each([true, false])("garde le téléphone en brouillon sans rejouer le PUT des coordonnées (panne %s)", async outage => {
+    let unavailable = outage;
+    const { form, field, requests } = await editBeforeTransfer(true, false, () => unavailable
+      ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]), "coordonnées");
+    const save = form.querySelector("button[type=submit]");
+    await vi.waitFor(() => expect(form).toHaveTextContent("Votre brouillon est conservé"));
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(save).toBeDisabled();
+    expect(field).toHaveValue("514 555-0123");
+    await act(async () => form.requestSubmit());
+    expect(requests).toEqual(["PUT coordonnées", "GET catalogue"]);
+    unavailable = false;
+    const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Réessayer");
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(save).toBeEnabled());
+    expect(field).toHaveValue("514 555-0123");
+    expect(form).not.toHaveTextContent("Introuvable");
+    expect(requests).toEqual(["PUT coordonnées", "GET catalogue", "GET catalogue", "GET coordonnées"]);
+  });
+
+  it("masque la gestion si la session change pendant le contrôle des coordonnées", async () => {
+    const { requests } = await editBeforeTransfer(false, false,
+      () => Response.json({ error: "Session modifiée" }, { status: 409 }), "coordonnées");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
+    expect(host.querySelector("#owned-contact-phone, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+    expect(requests).toEqual(["PUT coordonnées", "GET catalogue"]);
+  });
+
+  it("tolère une ancienne API sans coordonnées dès la première lecture", async () => {
+    signedIn = true;
+    const normal = apiMock([], [ownedPlace]);
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) => path === ownerContactUrl
+      ? Response.json({ error: "Introuvable" }, { status: 404 }) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await openManagement(false);
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(host.querySelector("#owned-contact-phone")).toBeNull();
+    expect(fetchOwned.mock.calls.filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
+    expect(fetchOwned.mock.calls.filter(([url]) => url === ownerContactUrl)).toHaveLength(1);
+  });
 
   it.each([true, false])("ferme la gestion après un PUT 404 et un retrait confirmé du catalogue (lien direct %s)", async direct => {
     const { requests } = await editBeforeTransfer(direct, false, () => Response.json([]));

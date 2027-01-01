@@ -398,6 +398,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     setRemovedSelection(missingSelectedGrant);
     postSessionCheck.current?.abort();
   }, [missingSelectedGrant]);
+  const checkManagement = onProfileMissing ?? (async () => {
+    if (!selected) return false;
+    const latest = await list.refetch();
+    return latest.isSuccess && latest.data.some(item => item.id === selected.id);
+  });
   const postsPlace = merchantSessionRefusal || selectedGrantRemoved ? undefined : selected?.id;
   const posts = useQuery({
     queryKey: postListKey(postsPlace),
@@ -740,10 +745,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               viewer={user.id}
               showSubscription={managedPlace?.id === selected.id}
               onProfileVerified={updateSelectedProfile}
-              onProfileMissing={onProfileMissing ?? (async () => {
-                const latest = await list.refetch();
-                return latest.isSuccess && latest.data.some(item => item.id === selected.id);
-              })}
+              onProfileMissing={checkManagement}
               onSave={profile => {
                 updateSelectedProfile(profile);
                 void list.refetch();
@@ -773,6 +775,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`contact:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onContactMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (

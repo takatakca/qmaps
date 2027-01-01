@@ -136,7 +136,8 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
           await reconcile(intended, signal);
         }
       } catch (error) {
-        if (signal.aborted || contactSessionRejected(error)) return;
+        if (signal.aborted || contactSessionRejected(error)
+          || (error instanceof QmapsRequestError && error.status === 404)) return;
         if (revisionConflict(error)) await reload(signal);
         if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
@@ -218,19 +219,37 @@ function ContactEditor({ contact, viewer, refreshing, failedRefresh, sessionReje
   );
 }
 
-export default function OwnedPlaceContact({ place, viewer, onSave }: {
+export default function OwnedPlaceContact({ place, viewer, onSave, onContactMissing }: {
   place: string;
   viewer: string;
   onSave?: (contact: OwnedContact) => void;
+  onContactMissing?: () => Promise<boolean>;
 }) {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/contact?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-contact", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
+  const [missingFor, setMissingFor] = useState<string | null>(null);
+  const missing = missingFor === endpoint;
+
+  // An older API may never have offered this section. Only a previously
+  // verified contact disappearing warrants a fresh ownership check.
+  async function checkMissingContact(error: unknown, signal: AbortSignal) {
+    if (signal.aborted || !(error instanceof QmapsRequestError) || error.status !== 404
+      || !cache.getQueryData(queryKey)) return;
+    setMissingFor(endpoint);
+    await onContactMissing?.();
+  }
+
   async function readContact(signal: AbortSignal) {
-    const contact = verifiedContact(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
+    const reply = await ownedApiWithDeadline<unknown>(endpoint, signal).catch(async error => {
+      await checkMissingContact(error, signal);
+      throw error;
+    });
+    const contact = verifiedContact(reply, place);
     if (!contact) throw new Error("Coordonnées non confirmées.");
+    if (!signal.aborted) setMissingFor(current => current === endpoint ? null : current);
     return contact;
   }
   const result = useQuery({
@@ -247,13 +266,16 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
         throw error;
       }
     },
+    refetchOnWindowFocus: !missing,
+    refetchOnReconnect: !missing,
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
   const rejectedWrite = refusedWrite?.endpoint === endpoint ? refusedWrite : null;
   const sessionRejected = contactSessionRejected(result.error) || rejectedWrite !== null;
-  if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
+  if (!result.data && result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement des coordonnées à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
     <p role="alert">Impossible de charger le formulaire des coordonnées.</p>
@@ -261,7 +283,11 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
       onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <ContactEditor key={`${viewer}:${place}`} contact={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+    failedRefresh={result.isError || missing} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+      if (missing && onContactMissing) {
+        const stillManaged = await onContactMissing();
+        if (!stillManaged || signal.aborted) return null;
+      }
       if (sessionVerified && rejectedWrite) {
         // Keep passive refetches blocked while the explicitly verified read runs.
         const fresh = await readContact(signal);
@@ -286,6 +312,11 @@ export default function OwnedPlaceContact({ place, viewer, onSave }: {
           blockedRead.current = refusal;
           setRefusedWrite(refusal);
           void cache.cancelQueries({ queryKey, exact: true });
+        }
+        if (!signal.aborted && error instanceof QmapsRequestError && error.status === 404) {
+          // A GET predating the transfer cannot re-enable the form.
+          await cache.cancelQueries({ queryKey, exact: true });
+          await checkMissingContact(error, signal);
         }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
