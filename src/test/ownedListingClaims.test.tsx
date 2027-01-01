@@ -2150,7 +2150,7 @@ describe("deciding a claim in the QMAPS console", () => {
   it.each([
     { decision: "approve" as const, flag: "decidedByViewer", value: false },
     { decision: "reject" as const, flag: "decidedByViewer", value: false },
-    { decision: "approve" as const, flag: "attributionConfirmed", value: false },
+    { decision: "approve" as const, flag: "attributionConfirmed", value: undefined },
     { decision: "approve" as const, flag: "id", value: placeId },
   ])("does not confirm $decision from a nominal POST when the exact receipt differs in $flag", async ({ decision, flag, value }) => {
     const approving = decision === "approve";
@@ -2277,10 +2277,25 @@ describe("deciding a claim in the QMAPS console", () => {
     ]);
   });
 
+  it.each([200, 503])("distingue une approbation confirmée de l’attribution actuelle après transfert (POST %s)", async status => {
+    const requests = await openApproval({
+      queue: () => Response.json([pendingRow]),
+      post: () => status === 200 ? Response.json({ status: "approved" }) : Response.json({ error: "Réponse perdue" }, { status }),
+      detail: () => Response.json({ ...approvedDetail, attributionConfirmed: false }),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="status"]')).toHaveTextContent(
+      "Demande approuvée. L’attribution actuelle n’est pas confirmée par ce reçu."));
+    expect(host).not.toHaveTextContent(unconfirmed);
+    expect(host).not.toHaveTextContent("La fiche a été attribuée");
+    expect(button("Examiner la demande")).toBeUndefined();
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
+  });
+
   it.each([
     { ...approvedDetail, id: placeId },
     { ...approvedDetail, decidedByViewer: false },
-    { ...approvedDetail, attributionConfirmed: false },
+    { ...approvedDetail, attributionConfirmed: "false" },
     { ...approvedDetail, status: "superseded" },
     { ...approvedDetail, status: "rejected" },
     { ...approvedDetail, status: "pending" },

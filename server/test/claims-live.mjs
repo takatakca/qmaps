@@ -478,19 +478,36 @@ await request(inAccount(ownHistory, second), { member: first, browser: true, sta
 await request(inAccount(ownHistory, first) + "&after=unknown", { member: first, status: 400 });
 await request(inAccount(ownHistory, first) + "&after=" + fixture("0002") + "&after=" + fixture("0003"),
   { member: first, status: 400 });
-const historyA = await data(inAccount(ownHistory, first), { member: first });
-assert.deepEqual(await data(inAccount(ownHistory, first), { member: first, browser: true }), historyA);
+// An approval can outlive management. Only the current holder should get
+// the shortcut, whether the history is read from the browser or native API.
+async function readHistory(member) {
+  const path = inAccount(ownHistory, member);
+  const history = await data(path, { member });
+  assert.deepEqual(await data(path, { member, browser: true }), history);
+  const expected = member === admin ? fixture("0004") : fixture("0001");
+  const item = history.items.find(row => row.placeId === expected);
+  assert.ok(item);
+  assert.equal(item.status, member === otherSession ? "superseded" : "approved");
+  assert.equal(item.managementAvailable, member === ownerSession ? true : undefined);
+  assert.deepEqual(Object.keys(item).sort(), member === ownerSession
+    ? ["createdAt", "managementAvailable", "name", "placeId", "status"]
+    : ["createdAt", "name", "placeId", "status"]);
+  return history;
+}
+const historyA = await readHistory(first);
+await readHistory(second);
 assert.equal(historyA.nextAfter, null);
 assert.deepEqual(historyA.items.map(item => item.placeId), [fixture("0001"), fixture("0002"), fixture("0003")]);
 for (const item of historyA.items) {
-  assert.deepEqual(Object.keys(item).sort(), ["createdAt", "name", "placeId", "status"]);
+  if (item.placeId !== fixture("0001"))
+    assert.deepEqual(Object.keys(item).sort(), ["createdAt", "name", "placeId", "status"]);
   assert.ok(Number.isFinite(Date.parse(item.createdAt)));
 }
 const decisionA = await state("0001", first);
 assert.equal(historyA.items[0].status, decisionA.reason === "superseded" ? "superseded" : decisionA.status);
 assert.deepEqual(await data(inAccount(ownHistory, first) + "&after=" + fixture("0002"), { member: first }),
   { items: historyA.items.slice(2), nextAfter: null });
-const adminHistory = await data(inAccount(ownHistory, admin), { member: admin });
+const adminHistory = await readHistory(admin);
 assert.ok(adminHistory.items.every(item => item.placeId === fixture("0003") || item.placeId === fixture("0004")),
   "An administrator sees only their own claims on the member endpoint");
 console.log("QMAPS account-scoped claim history: native/browser, cursor, private projection verified");
