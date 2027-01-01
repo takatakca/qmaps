@@ -396,18 +396,20 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         }
         const refusal = await get(merchant, scopedProfile(unrelatedAccount(merchant.id)), 409);
         must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
+        if (scope === "claim-receipt") await verifyClaimReceipt(merchant);
+        await verifyConsoleRefusal(merchant);
         if (scope === "approved-claim" || scope === "claim-receipt") {
           const claimPath = `/places/${placeId}/claim`;
-          const claim = await get(merchant, `${claimPath}?${query}`);
-          must(exactFields(claim, ["status", "managementAvailable"]) && claim.status === "approved" && claim.managementAvailable === true,
-            `${origin} — revendication approuvée et droit de gestion actuel non confirmés.`);
           const otherAccount = new URLSearchParams({ account: unrelatedAccount(merchant.id) });
           const refusedClaim = await get(merchant, `${claimPath}?${otherAccount}`, 409);
           must(exactFields(refusedClaim, ["error"]) && refusedClaim.error === "Session modifiée",
             `${origin} — la revendication ne confirme pas le refus du contexte de compte différent.`);
+          // The original submission stays approved after a transfer. Read the
+          // current right last, after the receipt and the refusal checks.
+          const claim = await get(merchant, `${claimPath}?${query}`);
+          must(exactFields(claim, ["status", "managementAvailable"]) && claim.status === "approved" && claim.managementAvailable === true,
+            `${origin} — revendication approuvée et droit de gestion actuel non confirmés.`);
         }
-        if (scope === "claim-receipt") await verifyClaimReceipt(merchant);
-        await verifyConsoleRefusal(merchant);
       }
       if (scope === "admin-moderation") await verifyModeration(admin);
       else if (admin) {
@@ -420,12 +422,13 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
           [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
           `${origin} — console QMAPS inattendue.`);
-        if (receiptPath) {
+        async function verifyApproval() {
           const receipt = await get(admin, `${receiptPath}?${account}`);
           must(receipt?.id === approvedClaimId && receipt.status === "approved" &&
             receipt.decidedByViewer === true && receipt.attributionConfirmed === true && Object.keys(receipt).length === 4,
             `${origin} — reçu exact, décision de cet administrateur et attribution actuelle non confirmés.`);
         }
+        if (receiptPath) await verifyApproval();
         // Read the queue after the receipt. An approval may finish between two reads.
         const queue = await list(admin, `${queuePath}?${account}`, isClaimQueueRow);
         must(!approvedClaimId || !queue.some(row => row.id.toLowerCase() === approvedClaimId),
@@ -436,6 +439,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
             `${origin} — la console ne confirme pas le refus du contexte de compte différent.`);
         }
+        // A transfer during the queue read leaves the claim approved and
+        // absent from the queue. Confirm its attribution again before reporting.
+        if (receiptPath) await verifyApproval();
       }
       if (scope === "client") {
         const observer = current.OBSERVER;

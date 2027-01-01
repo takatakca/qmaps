@@ -408,12 +408,13 @@ describe("QMAPS authenticated release verification", () => {
     ["approved", null], ["missing route", /HTTP 404/], ["missing receipt", /HTTP 404/],
     ["wrong reference", /reçu de dépôt/], ["pending", /reçu de dépôt/], ["unexpected fields", /reçu de dépôt/],
     ["cacheable", /cache/], ["anonymous public", /cache/], ["changed context", /contexte/],
-    ["former owner", /gestion actuel/], ["missing section", /HTTP 404/],
+    ["former owner", /gestion actuel/], ["transfer during receipt", /gestion actuel/], ["missing section", /HTTP 404/],
   ] as const)("checks the original claim receipt and current management using GET only (%s)", async (scenario, failure) => {
     const claim = "/places/" + ownerPlace + "/claim";
     const receipt = claim + "/receipt";
     const domains = clientOrigins.slice(0, 2);
     const seen: string[] = [];
+    let transferred = false;
     const report = vi.fn();
     const request = vi.fn(async (url: string, options: RequestInit) => {
       const target = new URL(url);
@@ -439,6 +440,7 @@ describe("QMAPS authenticated release verification", () => {
         expect([...target.searchParams]).toEqual([["account", account], ["requestId", submissionId]]);
         if (account !== ownerId) return Response.json({ error: mode === "changed context" ? privateMarker : "Session modifiée" },
           { status: 409, headers });
+        if (mode === "transfer during receipt") transferred = true;
         if (mode === "missing receipt") return Response.json({ error: privateMarker }, { status: 404 });
         return Response.json({ status: mode === "pending" ? "pending" : "approved",
           requestId: mode === "wrong reference" ? ownerPlace : submissionId,
@@ -447,7 +449,7 @@ describe("QMAPS authenticated release verification", () => {
       }
       if (account !== ownerId) return Response.json({ error: "Session modifiée" }, { status: 409, headers });
       if (path === "/me/places") return Response.json([{ id: ownerPlace }]);
-      if (path === claim) return Response.json({ status: "approved", managementAvailable: mode !== "former owner" });
+      if (path === claim) return Response.json({ status: "approved", managementAvailable: mode !== "former owner" && !transferred });
       const section = path.split("/").pop() as OwnerSection;
       if (section === "attributes" && mode === "missing section") return Response.json({}, { status: 404 });
       seen.push(section);
@@ -855,7 +857,7 @@ describe("QMAPS authenticated release verification", () => {
   });
 
   it.each([
-    ["merchant", "nominal"], ["merchant", "approved claim"], ["merchant", "pending claim"],
+    ["merchant", "nominal"], ["merchant", "approved claim"], ["merchant", "transfer during console refusal"], ["merchant", "pending claim"],
     ["merchant", "former owner"], ["merchant", "missing management flag"], ["merchant", "extra claim field"],
     ["merchant", "ignored claim context"], ["merchant", "extra claim refusal field"], ["admin", "nominal"], ["merchant", "missing profile"],
     ["merchant", "wrong profile ID"], ["merchant", "ignored expected account"], ["merchant", "empty denial"],
@@ -863,7 +865,7 @@ describe("QMAPS authenticated release verification", () => {
     ["admin", "exact approval receipt"], ["admin", "wrong receipt ID"], ["admin", "rejected receipt"],
     ["admin", "different reviewer"], ["admin", "ownership transferred"], ["admin", "extra private field"], ["admin", "missing receipt"],
     ["admin", "missing claim queue"], ["admin", "invalid claim queue"],
-    ["admin", "approved still pending"], ["admin", "invalid review version"],
+    ["admin", "approved still pending"], ["admin", "invalid review version"], ["admin", "transfer during queue"],
     ["admin", "ignored console context"], ["admin", "ignored claim queue context"],
     ["admin", "ignored approval receipt context"], ["admin", "extra context refusal field"],
   ] as const)("verifies %s without data writes (%s)", async (scope, scenario) => {
@@ -871,7 +873,7 @@ describe("QMAPS authenticated release verification", () => {
     const placeId = fixture().QMAPS_QA_PLACE_ID;
     const claimId = "aaaf1000-0000-4000-8000-000000000001";
     const checkAdminReceipt = ["exact approval receipt", "wrong receipt ID", "rejected receipt", "different reviewer",
-      "ownership transferred", "extra private field", "missing receipt", "ignored approval receipt context", "approved still pending"].includes(scenario);
+      "ownership transferred", "extra private field", "missing receipt", "ignored approval receipt context", "approved still pending", "transfer during queue"].includes(scenario);
     const handle = `qa-${scope}`;
     const env = { [`${key}_HANDLE`]: handle, [`${key}_PASSWORD`]: "un-mot-de-passe-fictif",
       ...(scope === "merchant" ? { QMAPS_QA_PLACE_ID: placeId } : {}),
@@ -879,6 +881,7 @@ describe("QMAPS authenticated release verification", () => {
     const id = "451b0001-0000-4000-8000-000000000001";
     const cookie = "__Host-qmaps_session=" + "a".repeat(43);
     const revoked = new Set<string>();
+    let transferred = false;
     const report = vi.fn();
     const request = vi.fn(async (url: string, options: RequestInit) => {
       const target = new URL(url);
@@ -910,7 +913,7 @@ describe("QMAPS authenticated release verification", () => {
       }
       if (path === `/places/${placeId}/claim` && currentCookie === cookie) {
         const receipt = { status: scenario === "pending claim" ? "pending" : "approved",
-          managementAvailable: scenario !== "former owner",
+          managementAvailable: scenario !== "former owner" && !transferred,
           ...(scenario === "extra claim field" ? { placeId: id } : {}) };
         if (target.searchParams.get("account") !== id) {
           expect([...target.searchParams]).toEqual([["account", "00000000-0000-4000-8000-000000000001"]]);
@@ -937,6 +940,7 @@ describe("QMAPS authenticated release verification", () => {
       }
       if (path === "/console") {
         if (!currentCookie) return anonymousRefusal();
+        if (scenario === "transfer during console refusal") transferred = true;
         if (scope === "merchant") return scenario === "empty denial" ? new Response(null, { status: 403 }) : consoleRefusal();
         expect([...target.searchParams]).toEqual([["account", id]]);
         if (scenario === "marker without counts") return Response.json({ api: "QMAPS" });
@@ -949,11 +953,12 @@ describe("QMAPS authenticated release verification", () => {
         if (scenario === "missing receipt") return Response.json({ error: "Introuvable" }, { status: 404 });
         return Response.json({ id: scenario === "wrong receipt ID" ? id : claimId,
           status: scenario === "rejected receipt" ? "rejected" : "approved",
-          decidedByViewer: scenario !== "different reviewer", attributionConfirmed: scenario !== "ownership transferred",
+          decidedByViewer: scenario !== "different reviewer", attributionConfirmed: scenario !== "ownership transferred" && !transferred,
           ...(scenario === "extra private field" ? { contactName: "fixture-private-row" } : {}) });
       }
       if (path === "/console/claims" && currentCookie === cookie && scope === "admin") {
         expect([...target.searchParams]).toEqual([["account", id]]);
+        if (scenario === "transfer during queue") transferred = true;
         if (scenario === "missing claim queue") return Response.json({ error: "Introuvable" }, { status: 404 });
         if (scenario === "invalid claim queue") return Response.json([{ id, placeId, createdAt: "wrong",
           placeName: "fixture-private-row", approvalAvailable: "false" }]);
@@ -970,7 +975,7 @@ describe("QMAPS authenticated release verification", () => {
       throw new Error("Unexpected request");
     });
 
-    const claimCheck = ["approved claim", "pending claim", "former owner", "missing management flag", "extra claim field",
+    const claimCheck = ["transfer during console refusal", "approved claim", "pending claim", "former owner", "missing management flag", "extra claim field",
       "ignored claim context", "extra claim refusal field"].includes(scenario);
     const mode = checkAdminReceipt ? "admin-approval" : claimCheck ? "approved-claim" : scope;
     const verification = verifyAuthenticatedRouting(env, request, report, mode);
@@ -982,7 +987,7 @@ describe("QMAPS authenticated release verification", () => {
       expect(request.mock.calls.filter(([url]) => url.includes("/console?")).length).toBe(scope === "admin" ? 6 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes("/console/claims?")).length).toBe(scope === "admin" ? 6 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes("/claim?"))).toHaveLength(claimCheck ? 6 : 0);
-      expect(request.mock.calls.filter(([url]) => url.includes(`/console/claims/${claimId}?`))).toHaveLength(checkAdminReceipt ? 6 : 0);
+      expect(request.mock.calls.filter(([url]) => url.includes(`/console/claims/${claimId}?`))).toHaveLength(checkAdminReceipt ? 9 : 0);
       if (checkAdminReceipt) expect(report.mock.calls.flat().join(" ")).toContain("approbation de cet administrateur");
       if (claimCheck) expect(report.mock.calls.flat().join(" ")).toContain("revendication approuvée");
       if (scope === "admin") expect(report.mock.calls.flat().join(" ")).not.toContain("Fiche de recette");
