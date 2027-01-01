@@ -4,6 +4,23 @@ Cette procédure audite le registre réel `qmaps_private.schema_migrations`,
 vérifie une sauvegarde par restauration sur une base temporaire, puis applique
 les migrations manquantes de la révision candidate approuvée.
 
+## Restauration des protections liées au titulaire
+
+`verify-backup.sh` vérifie sur la source et sur la copie restaurée chaque
+déclencheur requis par les migrations 074 et 075 déjà inscrites au registre.
+L’erreur `Missing or inactive ownership trigger` signale une protection absente,
+associée à une autre fonction ou inactive pour les écritures ordinaires.
+Une source et une copie présentant toutes deux ce défaut échouent aussi.
+Les versions antérieures restent vérifiables avant leur mise à niveau.
+
+Le contrôle compare les événements et conditions des déclencheurs, leurs
+fonctions et les droits associés. Il compare aussi les notes moyennes et
+les compteurs des fiches gérées ou avec avis, les droits sur les colonnes
+de la galerie, chaque choix de couverture et la photo sélectionnée.
+PostgreSQL calcule l’empreinte de cette photo sans exporter ses octets
+dans le journal. Cette comparaison des couvertures ne vérifie pas le
+contenu des autres images de la galerie.
+
 ## Avis et attribution de la fiche (075)
 
 Après vérification de la sauvegarde, appliquer `075-review-attribution.sql` après la 074

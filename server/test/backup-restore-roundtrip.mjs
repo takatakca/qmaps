@@ -231,6 +231,15 @@ function checkCopies(template) {
     ["action_body", "0024", "body = body || ' (recette)'"],
   ];
   for (const [state, change] of [
+    // The authenticated transfer leaves the successor's selected cover.
+    ["cover_missing", `DELETE FROM qmaps_private.gallery_covers
+      WHERE business_id = (SELECT business_id FROM qmaps_private.gallery_covers ORDER BY business_id LIMIT 1)
+      RETURNING photo_id`],
+    ["cover_image", `UPDATE qmaps_private.media SET data = data || decode('00','hex')
+      WHERE id = (SELECT photo_id FROM qmaps_private.gallery_covers ORDER BY business_id LIMIT 1)
+      RETURNING id`],
+    ["review_count", `UPDATE public.businesses SET reviews_count = coalesce(reviews_count,0) + 1
+      WHERE id = (SELECT business_id FROM fixture_claim) RETURNING id`],
     ["menu_missing", `DELETE FROM public.business_menu_items WHERE ${menuItem} RETURNING id`],
     ...contentChanges.map(([field, id, assignment]) => [
       field, `UPDATE public.business_content SET ${assignment} WHERE id = 'f3000000-0000-4000-8000-00000000${id}' RETURNING id`,
@@ -422,14 +431,14 @@ function checkCopies(template) {
   assert.match(equivalent, /^claim_workflow_restored true$/m);
   assert.match(equivalent, /^directory_preferences_restored true$/m);
 
-  function checkWorkflowChanges(changes, expectedError) {
+  function checkWorkflowChanges(changes, expectedError, expectedStatus = 1) {
     for (const [scenario, change] of Object.entries(changes)) {
       withDatabase(template, "qmaps_ci_access_" + scenario + "_" + suffix, database => {
         execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c", change]);
         execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
       });
       assert.throws(() => docker(["exec", dbContainer, "sh", checker, stale]),
-        error => error.status === 1 && expectedError.test(error.stderr ?? ""),
+        error => error.status === expectedStatus && expectedError.test(error.stderr ?? ""),
         `Le vérificateur doit refuser la modification du parcours (${scenario}).`);
     }
   }
@@ -457,6 +466,14 @@ function checkCopies(template) {
     directRead: "GRANT SELECT (viewed_at) ON public.qmaps_directory_preferences TO qmaps_gateway",
   }, /^Restored directory preferences differ from the source snapshot$/m);
 
+  // The restored ledger still records 074/075. ON_ERROR_STOP returns 3
+  // when a required trigger is absent or cannot fire on normal writes.
+  checkWorkflowChanges({
+    coverClear: "DROP TRIGGER qmaps_clear_transferred_cover ON public.businesses",
+    coverCheck: "ALTER TABLE qmaps_private.gallery_covers DISABLE TRIGGER qmaps_check_cover_owner",
+    reviewCheck: "ALTER TABLE public.reviews ENABLE REPLICA TRIGGER qmaps_check_review_attribution",
+  }, /Missing or inactive ownership trigger/, 3);
+
   // Retain the migration receipts, owners and grants while restoring older functions.
   function oldRoutine(file, name) {
     const migration = readFileSync(new URL("../db/upgrades/" + file, import.meta.url), "utf8");
@@ -467,6 +484,12 @@ function checkCopies(template) {
     return definition[0].replace(/^create function/i, "create or replace function");
   }
   checkWorkflowChanges({
+    attributionGrant: "GRANT EXECUTE ON FUNCTION qmaps_private.check_review_attribution() TO service_role",
+    coverRoutine: "ALTER FUNCTION qmaps_private.check_cover_owner() RESET search_path",
+    coverWrite: "REVOKE UPDATE ON qmaps_private.gallery_covers FROM qmaps_gateway",
+    reviewPredicate: `DROP TRIGGER qmaps_check_review_attribution ON public.reviews;
+      CREATE TRIGGER qmaps_check_review_attribution BEFORE INSERT ON public.reviews
+      FOR EACH ROW EXECUTE FUNCTION qmaps_private.check_review_attribution()`,
     menuPrice: restoreDraft("price_cents + 1", "updated_at"),
     menuRevision: restoreDraft("price_cents", "updated_at + interval '1 microsecond'"),
     roleRead: roleColumns + "REVOKE SELECT (role) ON public.user_roles FROM authenticated",

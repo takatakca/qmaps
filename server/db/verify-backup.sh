@@ -75,6 +75,32 @@ SELECT to_regclass('qmaps_private.place_creation_requests') IS NOT NULL OR
 -- Use qualified routine identities, not OIDs (which change on restore).
 -- Compare the routines present on the source, including older deployments.
 SET search_path TO pg_catalog;
+-- A matching archive is not sufficient if the source has already lost a
+-- trigger required by its migration ledger. Earlier releases do not have
+-- these receipts and must still be verifiable before the upgrade.
+DO $check$
+BEGIN
+  IF EXISTS (
+    SELECT FROM (VALUES
+      ('074-gallery-cover-ownership.sql', 'public.businesses', 'qmaps_clear_transferred_cover',
+        'qmaps_private.clear_transferred_cover()'),
+      ('074-gallery-cover-ownership.sql', 'qmaps_private.gallery_covers', 'qmaps_check_cover_owner',
+        'qmaps_private.check_cover_owner()'),
+      ('075-review-attribution.sql', 'public.reviews', 'qmaps_check_review_attribution',
+        'qmaps_private.check_review_attribution()')
+    ) AS required(migration, relation_name, trigger_name, routine)
+    JOIN qmaps_private.schema_migrations m ON m.filename = required.migration
+    WHERE NOT EXISTS (
+      SELECT FROM pg_trigger t
+      WHERE t.tgrelid = to_regclass(required.relation_name) AND t.tgname = required.trigger_name
+        AND t.tgfoid = to_regprocedure(required.routine) AND t.tgenabled IN ('O','A')
+        AND NOT t.tgisinternal
+    )
+  ) THEN
+    RAISE EXCEPTION 'Missing or inactive ownership trigger';
+  END IF;
+END
+$check$;
 WITH workflow_state AS (
   SELECT 'schema_usage' AS kind, n.nspname::text AS identity, jsonb_build_array(
       n.nspname,
@@ -83,6 +109,25 @@ WITH workflow_state AS (
       has_schema_privilege('qmaps_gateway', n.oid, 'USAGE')
     ) AS state
     FROM pg_namespace n WHERE n.nspname IN ('auth', 'public', 'qmaps_private')
+  UNION ALL
+  -- Compare trigger events, predicates and actual implementations. A
+  -- matching name and an enabled trigger do not prove identical behaviour.
+  SELECT 'ownership_trigger', t.tgrelid::regclass::text || '/' || t.tgname,
+    jsonb_build_array(pg_get_triggerdef(t.oid), t.tgenabled, pg_get_functiondef(p.oid),
+      pg_get_userbyid(p.proowner),
+      has_function_privilege('anon', p.oid, 'EXECUTE'),
+      has_function_privilege('authenticated', p.oid, 'EXECUTE'),
+      has_function_privilege('qmaps_gateway', p.oid, 'EXECUTE'),
+      has_function_privilege('service_role', p.oid, 'EXECUTE'))
+    FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+    WHERE NOT t.tgisinternal AND t.tgname IN (
+      'qmaps_clear_transferred_cover', 'qmaps_check_cover_owner', 'qmaps_check_review_attribution')
+  UNION ALL
+  -- Only read image bytes for selected covers. Keep their digest and the
+  -- exact business/photo binding inside the workflow fingerprint.
+  SELECT 'gallery_cover', c.business_id::text, jsonb_build_array(
+      c.business_id, c.photo_id, m.business_id, m.user_id, m.mime, m.created_at, encode(sha256(m.data), 'hex'))
+    FROM qmaps_private.gallery_covers c LEFT JOIN qmaps_private.media m ON m.id = c.photo_id
   UNION ALL
   -- Compare effective column grants, including on empty tables. A restored
   -- listing can still be readable when creation or receipt replay is broken.
@@ -94,12 +139,14 @@ WITH workflow_state AS (
       has_column_privilege('qmaps_gateway', a.attrelid, a.attnum, op.name)
     )
     FROM pg_attribute a
-    CROSS JOIN (VALUES ('SELECT'), ('INSERT')) AS op(name)
+    CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE')) AS op(name)
     WHERE a.attrelid IN ('public.businesses'::regclass, 'public.reviews'::regclass, 'public.user_roles'::regclass,
                          'public.profiles'::regclass, 'public.business_content'::regclass,
+                         'qmaps_private.media'::regclass, 'qmaps_private.gallery_covers'::regclass,
                          to_regclass('qmaps_private.place_creation_requests'))
-      AND (op.name = 'SELECT' OR a.attrelid IN ('public.businesses'::regclass, 'public.business_content'::regclass,
-                                                to_regclass('qmaps_private.place_creation_requests')))
+      AND (op.name = 'SELECT' OR a.attrelid = 'qmaps_private.gallery_covers'::regclass OR
+           (op.name = 'INSERT' AND a.attrelid IN ('public.businesses'::regclass, 'public.business_content'::regclass,
+                                                 to_regclass('qmaps_private.place_creation_requests'))))
       -- /me reads the account and role columns, never the surrogate key.
       AND (a.attrelid <> 'public.user_roles'::regclass OR a.attname IN ('user_id', 'role'))
       AND a.attnum > 0 AND NOT a.attisdropped
@@ -163,7 +210,7 @@ WITH workflow_state AS (
   UNION ALL
   -- A merchant can create a listing without ever submitting a claim.
   SELECT 'managed_listing', b.id::text, jsonb_build_array(
-      b.id, b.owner_user_id, b.is_claimed, b.is_active, b.status, b.is_open,
+      b.id, b.owner_user_id, b.is_claimed, b.is_active, b.status, b.is_open, b.avg_rating, b.reviews_count,
       b.name, b.description,
       b.address, b.city, b.region, b.postal_code, b.latitude, b.longitude,
       b.phone, b.website, b.founding_year, b.business_history,
@@ -282,6 +329,7 @@ WITH review_state AS (
     encode(sha256(convert_to(jsonb_build_array(
       r.id, r.business_id, r.user_id, p.display_name, r.rating, r.body,
       r.moderation_status, r.created_at, r.owner_reply, r.owner_replied_at,
+      b.avg_rating, b.reviews_count,
       EXISTS (SELECT 1 FROM qmaps_private.publisher_blocks blocked
         WHERE blocked.viewer = b.owner_user_id AND blocked.publisher = r.user_id)
     )::text, 'UTF8')), 'hex') AS digest
