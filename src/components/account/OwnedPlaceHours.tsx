@@ -8,7 +8,8 @@ import {
   type DayKey, type WeeklyHours,
 } from "@/lib/businessHours";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
+import { QmapsRequestError } from "@/lib/ownedApi";
+import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
 
 // Section « horaires » de la fiche du propriétaire. Mêmes mécanismes que les
 // autres sections (brouillon, version attendue, conflit 409, reçu exact,
@@ -145,7 +146,8 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
         if (receipt && matchesSavedHours(receipt, submitted)) await saved(receipt, signal);
         else { setAwaitingRead(submitted); await reconcile(submitted, signal); }
       } catch (error) {
-        if (signal.aborted || sessionRejectedError(error)) return;
+        if (signal.aborted || sessionRejectedError(error)
+          || (error instanceof QmapsRequestError && error.status === 404)) return;
         if (revisionConflict(error)) await reload(signal);
         if (!signal.aborted) setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
@@ -231,21 +233,21 @@ function HoursEditor({ loaded, viewer, refreshing, failedRefresh, sessionRejecte
   );
 }
 
-export default function OwnedPlaceHours({ place, viewer, onSave }: {
+export default function OwnedPlaceHours({ place, viewer, onSave, onHoursMissing }: {
   place: string;
   viewer: string;
   onSave?: (hours: OwnedHours) => void;
+  onHoursMissing?: () => Promise<boolean>;
 }) {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/hours?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-hours", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
-  async function readHours(signal: AbortSignal) {
-    const hours = verifiedHours(await ownedApiWithDeadline<unknown>(endpoint, signal), place);
-    if (!hours) throw new Error("Heures non confirmées.");
-    return hours;
-  }
+  const { missing, read: readHours, write, canRetry } = useOptionalOwnedSection({
+    endpoint, queryKey, checkManagement: onHoursMissing,
+    verify: value => verifiedHours(value, place), invalid: "Heures non confirmées.",
+  });
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
@@ -259,20 +261,24 @@ export default function OwnedPlaceHours({ place, viewer, onSave }: {
         throw error;
       }
     },
+    refetchOnWindowFocus: !missing,
+    refetchOnReconnect: !missing,
+    networkMode: "always",
     retry: false,
     gcTime: 0,
   });
   const denied = result.error instanceof QmapsRequestError && [401, 403, 409].includes(result.error.status);
   const rejectedWrite = refusedWrite?.endpoint === endpoint ? refusedWrite : null;
   const sessionRejected = sessionRejectedError(result.error) || rejectedWrite !== null;
-  if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
+  if (!result.data && result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement des heures à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
     <p role="alert">Impossible de charger les heures.</p>
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <HoursEditor key={`${viewer}:${place}`} loaded={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+    failedRefresh={result.isError || missing} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
+      if (missing && !await canRetry(signal)) return null;
       if (sessionVerified && rejectedWrite) {
         // Keep passive reads blocked until the verified account finishes this read.
         const fresh = await readHours(signal);
@@ -290,7 +296,7 @@ export default function OwnedPlaceHours({ place, viewer, onSave }: {
     }} save={async (week, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { hours_json: week, expected });
+        reply = await write(signal, { hours_json: week, expected });
       } catch (error) {
         if (!signal.aborted && sessionRejectedError(error)) {
           const refusal = { endpoint, error };

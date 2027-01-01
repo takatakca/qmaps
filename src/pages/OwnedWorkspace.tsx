@@ -800,6 +800,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`hours:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onHoursMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (

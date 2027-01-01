@@ -32,9 +32,19 @@ const guestGet = (url, request, accept) => request(url, {
   headers: { Accept: accept, "Cache-Control": "no-cache" },
 });
 
+// An unread body can already be in error. Cleanup must not hide the HTTP
+// response or the size limit that caused us to stop reading.
+async function discard(stream) {
+  try {
+    await stream?.cancel();
+  } catch {
+    // Keep the original diagnostic and omit any transport details.
+  }
+}
+
 async function readBounded(response, limit) {
   if (Number(response.headers.get("content-length")) > limit) {
-    await response.body?.cancel();
+    await discard(response.body);
     return null;
   }
   if (!response.body) return Buffer.alloc(0);
@@ -47,7 +57,7 @@ async function readBounded(response, limit) {
       if (done) break;
       size += value.byteLength;
       if (size > limit) {
-        await reader.cancel();
+        await discard(reader);
         return null;
       }
       chunks.push(value);
@@ -59,19 +69,27 @@ async function readBounded(response, limit) {
 }
 
 async function readJson(url, status, request, maxBytes) {
+  let response;
   try {
-    const response = await guestGet(url, request, "application/json");
-    const type = responseType(response);
-    if (response.status !== status || type !== "application/json") {
-      await response.body?.cancel();
-      return { error: `HTTP ${response.status}, ${type || "type absent"} (attendu HTTP ${status} JSON)` };
-    }
-    const cacheControl = response.headers.get("cache-control");
+    response = await guestGet(url, request, "application/json");
+  } catch {
+    return { error: "Aucune réponse HTTP reçue" };
+  }
+  const type = responseType(response);
+  const received = `HTTP ${response.status}, ${type || "type absent"}`;
+  if (response.status !== status || type !== "application/json") {
+    await discard(response.body);
+    return { error: `${received} (attendu HTTP ${status} JSON)` };
+  }
+  const cacheControl = response.headers.get("cache-control");
+  try {
     if (maxBytes === undefined) return { body: await response.json(), cacheControl };
     const bytes = await readBounded(response, maxBytes);
-    return bytes === null ? { error: "Le corps dépasse la taille attendue" } : { body: JSON.parse(bytes.toString("utf8")), cacheControl };
-  } catch {
-    return { error: "La requête ou la lecture du JSON a échoué" };
+    if (bytes === null) return { error: `${received} — Le corps dépasse la taille attendue` };
+    return { body: JSON.parse(bytes.toString("utf8")), cacheControl };
+  } catch (error) {
+    const reason = error?.name === "SyntaxError" ? "JSON invalide" : "Lecture du JSON impossible";
+    return { error: `${received} — ${reason}` };
   }
 }
 
@@ -213,7 +231,7 @@ export async function verifyPublicMedia(placeId, photoId, request = fetch) {
       const response = await guestGet(base + `/photos/${photo}`, request, "image/png, image/jpeg");
       const type = responseType(response);
       if (response.status !== 200 || !["image/png", "image/jpeg"].includes(type)) {
-        await response.body?.cancel();
+        await discard(response.body);
         return { url, error: `Photo — HTTP ${response.status}, ${type || "type absent"} (attendu HTTP 200 PNG ou JPEG)` };
       }
       const bytes = await readBounded(response, 3 * 1024 * 1024);
@@ -279,7 +297,7 @@ async function readWebText(url, request, types, limit) {
     const response = await guestGet(url, request, types.join(", "));
     const type = responseType(response);
     if (response.status !== 200 || !types.includes(type)) {
-      await response.body?.cancel();
+      await discard(response.body);
       return { error: `HTTP ${response.status}, ${type || "type absent"} (attendu HTTP 200 ${types[0]})` };
     }
     const bytes = await readBounded(response, limit);

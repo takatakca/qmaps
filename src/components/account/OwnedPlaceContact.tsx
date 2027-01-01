@@ -5,7 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { businessWebsite } from "@/lib/businessWebsite";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
+import { QmapsRequestError } from "@/lib/ownedApi";
+import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
 
 // Section « coordonnées » (téléphone, site web) de la fiche du propriétaire.
 // Reprend les mécanismes d'OwnedPlaceProfile : brouillon, version attendue,
@@ -230,28 +231,10 @@ export default function OwnedPlaceContact({ place, viewer, onSave, onContactMiss
   const queryKey = ["qmaps-owned-place-contact", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
-  const [missingFor, setMissingFor] = useState<string | null>(null);
-  const missing = missingFor === endpoint;
-
-  // An older API may never have offered this section. Only a previously
-  // verified contact disappearing warrants a fresh ownership check.
-  async function checkMissingContact(error: unknown, signal: AbortSignal) {
-    if (signal.aborted || !(error instanceof QmapsRequestError) || error.status !== 404
-      || !cache.getQueryData(queryKey)) return;
-    setMissingFor(endpoint);
-    await onContactMissing?.();
-  }
-
-  async function readContact(signal: AbortSignal) {
-    const reply = await ownedApiWithDeadline<unknown>(endpoint, signal).catch(async error => {
-      await checkMissingContact(error, signal);
-      throw error;
-    });
-    const contact = verifiedContact(reply, place);
-    if (!contact) throw new Error("Coordonnées non confirmées.");
-    if (!signal.aborted) setMissingFor(current => current === endpoint ? null : current);
-    return contact;
-  }
+  const { missing, read: readContact, write, canRetry } = useOptionalOwnedSection({
+    endpoint, queryKey, checkManagement: onContactMissing,
+    verify: value => verifiedContact(value, place), invalid: "Coordonnées non confirmées.",
+  });
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
@@ -284,10 +267,7 @@ export default function OwnedPlaceContact({ place, viewer, onSave, onContactMiss
   </div>;
   return <ContactEditor key={`${viewer}:${place}`} contact={result.data} viewer={viewer} refreshing={result.isFetching}
     failedRefresh={result.isError || missing} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
-      if (missing && onContactMissing) {
-        const stillManaged = await onContactMissing();
-        if (!stillManaged || signal.aborted) return null;
-      }
+      if (missing && !await canRetry(signal)) return null;
       if (sessionVerified && rejectedWrite) {
         // Keep passive refetches blocked while the explicitly verified read runs.
         const fresh = await readContact(signal);
@@ -305,18 +285,13 @@ export default function OwnedPlaceContact({ place, viewer, onSave, onContactMiss
     }} save={async (changes, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { ...changes, expected });
+        reply = await write(signal, { ...changes, expected });
       } catch (error) {
         if (!signal.aborted && contactSessionRejected(error)) {
           const refusal = { endpoint, error };
           blockedRead.current = refusal;
           setRefusedWrite(refusal);
           void cache.cancelQueries({ queryKey, exact: true });
-        }
-        if (!signal.aborted && error instanceof QmapsRequestError && error.status === 404) {
-          // A GET predating the transfer cannot re-enable the form.
-          await cache.cancelQueries({ queryKey, exact: true });
-          await checkMissingContact(error, signal);
         }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;

@@ -223,12 +223,14 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(calls.filter(([url]) => url === ownerProfileUrl)).toHaveLength(1);
   });
 
+  const ownerHoursUrl = "/api/v1/browser/places/" + placeId + "/hours?account=qa-owner";
   const ownerAddressUrl = "/api/v1/browser/places/" + placeId + "/address?account=qa-owner";
   const address = { id: placeId, address: "12 rue de recette", city: ownedPlace.city, region: "Québec",
     postal_code: null, latitude: null, longitude: null };
   const sections = {
     profil: { endpoint: ownerProfileUrl, selector: "#owned-profile-name", initial: ownedPlace.name, draft: "Nouvelle enseigne" },
     coordonnées: { endpoint: ownerContactUrl, selector: "#owned-contact-phone", initial: "", draft: "514 555-0123" },
+    horaires: { endpoint: ownerHoursUrl, selector: "#h-monday-0-o", initial: "09:00", draft: "08:00" },
     adresse: { endpoint: ownerAddressUrl, selector: "#owned-address-line1", initial: address.address, draft: "24 rue du reçu" },
   };
   async function editBeforeTransfer(direct: boolean, lostReceipt: boolean, catalogue: () => Response,
@@ -257,6 +259,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
           return Response.json({ error: "Introuvable" }, { status: 404 });
         }
       }
+      if (path === ownerHoursUrl && section === "horaires") return Response.json({ id: placeId, hours_json: null, hours: null });
       if (path === ownerAddressUrl && section === "adresse") return Response.json(address);
       if (path === ownerContactUrl) return Response.json({ id: placeId, phone: null, website: null });
       return normal(path, options);
@@ -264,13 +267,18 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     await openManagement(direct);
     await vi.waitFor(() => expect(host.querySelector(selector)).toHaveValue(initial));
     const field = host.querySelector<HTMLInputElement>(selector)!;
-    const form = field.form!;
+    const form = field.form ?? field.closest<HTMLElement>("[aria-label='Modifier mes heures']")!;
+    const save = section === "horaires"
+      ? [...form.querySelectorAll("button")].find(item => item.textContent === "Enregistrer les heures")!
+      : form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    const submit = () => field.form ? field.form.requestSubmit() : save.click();
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, draft);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => form.requestSubmit());
-    return { form, field, requests };
+    expect(save).toBeEnabled();
+    await act(async () => submit());
+    return { form, field, requests, save, submit };
   }
 
   it.each([
@@ -285,14 +293,14 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
 
   it.each([true, false])("garde le téléphone en brouillon sans rejouer le PUT des coordonnées (panne %s)", async outage => {
     let unavailable = outage;
-    const { form, field, requests } = await editBeforeTransfer(true, false, () => unavailable
+    const { form, field, requests, submit } = await editBeforeTransfer(true, false, () => unavailable
       ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]), "coordonnées");
     const save = form.querySelector("button[type=submit]");
     await vi.waitFor(() => expect(form).toHaveTextContent("Votre brouillon est conservé"));
     await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
     expect(save).toBeDisabled();
     expect(field).toHaveValue("514 555-0123");
-    await act(async () => form.requestSubmit());
+    await act(async () => submit());
     expect(requests).toEqual(["PUT coordonnées", "GET catalogue"]);
     unavailable = false;
     const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Réessayer");
@@ -325,61 +333,65 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(fetchOwned.mock.calls.filter(([url]) => url === ownerContactUrl)).toHaveLength(1);
   });
 
-  it.each([
-    [true, false], [false, false], [true, true], [false, true],
-  ])("ferme la gestion après un 404 de l’adresse confirmé par le catalogue (lien direct %s, reçu perdu %s)",
-    async (direct, lostReceipt) => {
-      const { requests } = await editBeforeTransfer(direct, lostReceipt, () => Response.json([]), "adresse");
-      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
-      expect(host.querySelector("#owned-address-line1, #owned-contact-phone, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
-      expect(requests).toEqual(["PUT adresse", ...(lostReceipt ? ["GET adresse"] : []), "GET catalogue"]);
+  describe.each(["adresse", "horaires"] as const)("%s", section => {
+    const { endpoint, selector, draft } = sections[section];
+
+    it.each([
+      [true, false], [false, false], [true, true], [false, true],
+    ])("ferme la gestion après un 404 de la section confirmé par le catalogue (lien direct %s, reçu perdu %s)",
+      async (direct, lostReceipt) => {
+        const { requests } = await editBeforeTransfer(direct, lostReceipt, () => Response.json([]), section);
+        await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+        expect(host.querySelector("#h-monday-0-o, #owned-address-line1, #owned-contact-phone, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+        expect(requests).toEqual([`PUT ${section}`, ...(lostReceipt ? [`GET ${section}`] : []), "GET catalogue"]);
+      });
+
+    it.each([
+      [true, false], [false, false], [true, true], [false, true],
+    ])("conserve la saisie sans rejouer le PUT après le 404 (panne %s, reçu perdu %s)", async (outage, lostReceipt) => {
+      let unavailable = outage;
+      const { form, field, requests, save, submit } = await editBeforeTransfer(true, lostReceipt, () => unavailable
+        ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]), section);
+      const beforeRetry = [`PUT ${section}`, ...(lostReceipt ? [`GET ${section}`] : []), "GET catalogue"];
+      await vi.waitFor(() => expect(form).toHaveTextContent(section === "horaires" ? "Votre saisie est conservée" : "Votre brouillon est conservé"));
+      await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      expect(form).toBeInTheDocument();
+      expect(save).toBeDisabled();
+      expect(field).toHaveValue(draft);
+      if (section === "adresse") expect(host.querySelector("h2 + p")).not.toHaveTextContent(draft);
+      else expect(form).not.toHaveTextContent("Heures enregistrées.");
+      await act(async () => submit());
+      expect(requests).toEqual(beforeRetry);
+      unavailable = false;
+      const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Réessayer");
+      await act(async () => retry!.click());
+      await vi.waitFor(() => expect(save).toBeEnabled());
+      expect(field).toHaveValue(draft);
+      expect(form).not.toHaveTextContent("Introuvable");
+      expect(requests).toEqual([...beforeRetry, "GET catalogue", `GET ${section}`]);
     });
 
-  it.each([
-    [true, false], [false, false], [true, true],
-  ])("conserve l’adresse sans rejouer le PUT après le 404 (panne %s, reçu perdu %s)", async (outage, lostReceipt) => {
-    let unavailable = outage;
-    const { form, field, requests } = await editBeforeTransfer(true, lostReceipt, () => unavailable
-      ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]), "adresse");
-    const save = form.querySelector("button[type=submit]");
-    const beforeRetry = ["PUT adresse", ...(lostReceipt ? ["GET adresse"] : []), "GET catalogue"];
-    await vi.waitFor(() => expect(form).toHaveTextContent("Votre brouillon est conservé"));
-    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
-    expect(form).toBeInTheDocument();
-    expect(save).toBeDisabled();
-    expect(field).toHaveValue(sections.adresse.draft);
-    expect(host.querySelector("h2 + p")).not.toHaveTextContent(sections.adresse.draft);
-    await act(async () => form.requestSubmit());
-    expect(requests).toEqual(beforeRetry);
-    unavailable = false;
-    const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Réessayer");
-    await act(async () => retry!.click());
-    await vi.waitFor(() => expect(save).toBeEnabled());
-    expect(field).toHaveValue(sections.adresse.draft);
-    expect(form).not.toHaveTextContent("Introuvable");
-    expect(requests).toEqual([...beforeRetry, "GET catalogue", "GET adresse"]);
-  });
+    it("masque la gestion si la session change pendant le contrôle de la section", async () => {
+      const { requests } = await editBeforeTransfer(false, false,
+        () => Response.json({ error: "Session modifiée" }, { status: 409 }), section);
+      await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
+      expect(host.querySelector("#h-monday-0-o, #owned-address-line1, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+      expect(requests).toEqual([`PUT ${section}`, "GET catalogue"]);
+    });
 
-  it("masque la gestion si la session change pendant le contrôle de l’adresse", async () => {
-    const { requests } = await editBeforeTransfer(false, false,
-      () => Response.json({ error: "Session modifiée" }, { status: 409 }), "adresse");
-    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
-    expect(host.querySelector("#owned-address-line1, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
-    expect(requests).toEqual(["PUT adresse", "GET catalogue"]);
-  });
-
-  it("tolère une ancienne API sans adresse dès la première lecture", async () => {
-    signedIn = true;
-    const normal = apiMock([], [ownedPlace]);
-    const fetchOwned = vi.fn((path: string, options?: RequestInit) => path === ownerAddressUrl
-      ? Response.json({ error: "Introuvable" }, { status: 404 }) : normal(path, options));
-    vi.stubGlobal("fetch", fetchOwned);
-    await openManagement(false);
-    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
-    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
-    expect(host.querySelector("#owned-address-line1")).toBeNull();
-    expect(fetchOwned.mock.calls.filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
-    expect(fetchOwned.mock.calls.filter(([url]) => url === ownerAddressUrl)).toHaveLength(1);
+    it("tolère une ancienne API sans cette section dès la première lecture", async () => {
+      signedIn = true;
+      const normal = apiMock([], [ownedPlace]);
+      const fetchOwned = vi.fn((path: string, options?: RequestInit) => path === endpoint
+        ? Response.json({ error: "Introuvable" }, { status: 404 }) : normal(path, options));
+      vi.stubGlobal("fetch", fetchOwned);
+      await openManagement(false);
+      await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+      await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      expect(host.querySelector(selector)).toBeNull();
+      expect(fetchOwned.mock.calls.filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
+      expect(fetchOwned.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(1);
+    });
   });
 
   it.each([true, false])("ferme la gestion après un PUT 404 et un retrait confirmé du catalogue (lien direct %s)", async direct => {
@@ -397,14 +409,14 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
 
   it.each([true, false])("préserve le brouillon après un catalogue 503 sans renvoyer le PUT (lien direct %s)", async direct => {
     let outage = true;
-    const { form, field, requests } = await editBeforeTransfer(direct, false, () => outage
+    const { form, field, requests, submit } = await editBeforeTransfer(direct, false, () => outage
       ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]));
     const save = form.querySelector("button[type=submit]");
     await vi.waitFor(() => expect(form).toHaveTextContent("Votre brouillon est conservé"));
     await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
     expect(field).toHaveValue("Nouvelle enseigne");
     expect(save).toBeDisabled();
-    await act(async () => form.requestSubmit());
+    await act(async () => submit());
     expect(requests).toEqual(["PUT profil", "GET catalogue"]);
     expect(form).toBeInTheDocument();
     outage = false;

@@ -920,14 +920,17 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
       else {
         // Another administrator's decision also closes this request.
         rememberDecision(attempt.id);
-        if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer &&
-            (attempt.decision === "reject" || receipt.attributionConfirmed)) {
+        if (receipt.status === decisionStatus(attempt.decision) && receipt.decidedByViewer) {
+          // A later transfer can change ownership without undoing the approval.
+          if (attempt.decision === "approve") {
+            note = receipt.attributionConfirmed ? "Demande approuvée. La fiche a été attribuée." :
+              "Demande approuvée. L’attribution actuelle n’est pas confirmée par ce reçu.";
+          }
           // A rollback can hide the stored reason. Keep the exact read available
           // without reopening the request or retrying the decision.
-          if (attempt.rejectionCode && receipt.rejectionCode === undefined) retry = true;
+          else if (attempt.rejectionCode && receipt.rejectionCode === undefined) retry = true;
           else if (!attempt.rejectionCode || rejectionCode(receipt.rejectionCode) === attempt.rejectionCode) {
-            note = attempt.decision === "approve" ? "Demande approuvée. La fiche a été attribuée." :
-              attempt.rejectionCode ? "Demande refusée. Motif enregistré." : "Demande refusée.";
+            note = attempt.rejectionCode ? "Demande refusée. Motif enregistré." : "Demande refusée.";
           }
         }
       }

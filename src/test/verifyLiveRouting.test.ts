@@ -24,6 +24,26 @@ describe("QMAPS live routing smoke", () => {
     expect(request.mock.calls.filter(([url]) => url.startsWith("https://qmaps.takatak.ca/"))).toHaveLength(4);
   });
 
+  it("distinguishes HTTP refusals, malformed JSON and missing responses on preferences", async () => {
+    const request = vi.fn(async (url: string) => {
+      if (!url.endsWith("/me/directory-preferences")) return apiResponse(url);
+      const host = new URL(url).hostname;
+      if (host === "qmaps.ca") return new Response("private upstream message", { status: 503 });
+      if (host === "www.qmaps.ca") return new Response("private malformed reply", {
+        status: 401, headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+      throw new Error("private transport details");
+    });
+    const rows = await verifyLiveRouting(request);
+    expect(request).toHaveBeenCalledTimes(12);
+    expect(rows.filter(row => row.error).map(row => row.error)).toEqual([
+      expect.stringContaining("HTTP 503, text/plain"),
+      expect.stringContaining("HTTP 401, application/json — JSON invalide"),
+      "Aucune réponse HTTP reçue",
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("private");
+  });
+
   it("rejects a cacheable or expanded 401 as proof of the anonymous preferences refusal", async () => {
     const path = "/api/v1/browser/me/directory-preferences";
     const cached = "https://qmaps.ca" + path;
@@ -590,6 +610,26 @@ describe("QMAPS live routing smoke", () => {
         expect.stringContaining("image API"),
         expect.stringContaining("text/html"),
       ]);
+    });
+
+    it("preserves the API manifest status on both decoding and stream failures", async () => {
+      const request = vi.fn(async (url: string) => {
+        const host = new URL(url).hostname;
+        const headers = { "Content-Type": "application/json" };
+        if (host === "qmaps.ca") return new Response("private malformed manifest", { headers });
+        if (host === "www.qmaps.ca") return new Response(new ReadableStream({
+          start(stream) { stream.error(new Error("private stream failure")); },
+        }), { headers });
+        return Response.json(release, { headers: { "Cache-Control": "no-store" } });
+      });
+      const rows = await verifyApiRelease(sha, request);
+      expect(request).toHaveBeenCalledTimes(4);
+      expect(rows.map(row => row.error)).toEqual([
+        "HTTP 200, application/json — JSON invalide",
+        "HTTP 200, application/json — Lecture du JSON impossible",
+        null, null,
+      ]);
+      expect(JSON.stringify(rows)).not.toContain("private");
     });
 
     it("requires a complete known SHA before contacting the API", async () => {

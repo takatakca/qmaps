@@ -5,7 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { splitAddressUnit, addressMoved, type AddressValues } from "@/lib/businessAddress";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
+import { QmapsRequestError } from "@/lib/ownedApi";
+import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
 
 // Section « adresse » (adresse, ville, province, code postal) de la fiche du
 // propriétaire. Reprend les mécanismes d'OwnedPlaceProfile/Contact : brouillon,
@@ -253,27 +254,10 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
   const queryKey = ["qmaps-owned-place-address", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const [refusedWrite, setRefusedWrite] = useState<typeof blockedRead.current>(null);
-  const [missingFor, setMissingFor] = useState<string | null>(null);
-  const missing = missingFor === endpoint;
-
-  async function checkMissingAddress(error: unknown, signal: AbortSignal) {
-    // A first 404 can mean the older API never offered this optional section.
-    if (signal.aborted || !(error instanceof QmapsRequestError) || error.status !== 404
-      || !cache.getQueryData(queryKey)) return;
-    setMissingFor(endpoint);
-    await onAddressMissing?.();
-  }
-
-  async function readAddress(signal: AbortSignal) {
-    const reply = await ownedApiWithDeadline<unknown>(endpoint, signal).catch(async error => {
-      await checkMissingAddress(error, signal);
-      throw error;
-    });
-    const address = verifiedAddress(reply, place);
-    if (!address) throw new Error("Adresse non confirmée.");
-    if (!signal.aborted) setMissingFor(current => current === endpoint ? null : current);
-    return address;
-  }
+  const { missing, read: readAddress, write, canRetry } = useOptionalOwnedSection({
+    endpoint, queryKey, checkManagement: onAddressMissing,
+    verify: value => verifiedAddress(value, place), invalid: "Adresse non confirmée.",
+  });
   const result = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
@@ -312,10 +296,7 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
   </div>;
   return <AddressEditor key={`${viewer}:${place}`} address={result.data} viewer={viewer} refreshing={result.isFetching}
     failedRefresh={result.isError || missing} sessionRejected={sessionRejected} reload={async (signal, sessionVerified = false) => {
-      if (missing && onAddressMissing) {
-        const stillManaged = await onAddressMissing();
-        if (!stillManaged || signal.aborted) return null;
-      }
+      if (missing && !await canRetry(signal)) return null;
       if (sessionVerified && rejectedWrite) {
         // The authorized read runs independently while passive refetches stay blocked.
         const fresh = await readAddress(signal);
@@ -333,18 +314,13 @@ export default function OwnedPlaceAddress({ place, viewer, onAddressVerified, on
     }} save={async (changes, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await ownedApiWithDeadline<unknown>(endpoint, signal, "PUT", { ...changes, expected });
+        reply = await write(signal, { ...changes, expected });
       } catch (error) {
         if (!signal.aborted && sessionRejectedError(error)) {
           const refusal = { endpoint, error };
           blockedRead.current = refusal;
           setRefusedWrite(refusal);
           void cache.cancelQueries({ queryKey, exact: true });
-        }
-        if (!signal.aborted && error instanceof QmapsRequestError && error.status === 404) {
-          // A read started before the transfer must not restore editing rights.
-          await cache.cancelQueries({ queryKey, exact: true });
-          await checkMissingAddress(error, signal);
         }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;

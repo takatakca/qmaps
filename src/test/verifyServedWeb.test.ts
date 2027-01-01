@@ -69,6 +69,23 @@ describe("public Web revision receipt", () => {
     }
   });
 
+  it("keeps the Web manifest HTTP evidence even if cancelling a 503 body fails", async () => {
+    const cancel = vi.fn(() => { throw new Error("private cancellation details"); });
+    const request = serve(origin => origin === sites[0]
+      ? new Response(new ReadableStream({ cancel }), {
+        status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" },
+      })
+      : response("private malformed manifest", "application/json"));
+    const rows = await check(request);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(rows.map(row => row.error)).toEqual([
+      "HTTP 503, text/plain (attendu HTTP 200 JSON)",
+      "HTTP 200, application/json — JSON invalide",
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("private");
+  });
+
   it("does not report success if matching manifests refer to a missing JavaScript entry", async () => {
     const request = serve((origin, path) => origin === sites[1] && path === entry
       ? response("Not found", "text/plain", 404) : undefined);
