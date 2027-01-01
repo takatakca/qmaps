@@ -23,7 +23,11 @@ function postFixtureRequest(localApi) {
       assert.deepEqual(response.headers.get("cache-control")?.split(",").map(v => v.trim()).sort(), ["no-store", "private"]);
     }
     const result = await response.json();
-    if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
+    if (status === 503 && (method === "PUT" || method === "DELETE")) {
+      assert.deepEqual(result, method === "PUT"
+        ? { code: "post_edit_not_attempted", error: "Modification de l’actualité temporairement indisponible." }
+        : { code: "post_withdrawal_not_attempted", error: "Retrait de l’actualité temporairement indisponible." });
+    } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     return result;
   };
 }
@@ -129,27 +133,44 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
     assert.equal(listing?.owner_post_withdrawal_available, canWithdraw);
     assert.equal(listing?.owner_post_edit_available, canEdit);
   };
+  const rows = () => JSON.parse(sql(`SELECT jsonb_object_agg(c.id, to_jsonb(c))
+    FROM public.business_content c WHERE c.business_id=:'listing';`).trim());
+  const original = rows();
   const permissions = [
-    ["qmaps_read_owned_post(uuid,uuid)", false, true,
-      () => request(withdrawal, { member: owner, status: 403 })],
-    ["qmaps_withdraw_owned_post(uuid,uuid)", false, true,
-      () => request(withdrawal, { member: owner, method: "DELETE", status: 403 })],
-    ["qmaps_read_owned_post_content(uuid,uuid)", true, false,
-      () => exact(target.requestId, owner, { status: 403 })],
-    ["qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)", true, false,
-      () => update(target.requestId, payload, owner, { status: 403 })],
+    ["qmaps_read_owned_post(uuid,uuid)", "DELETE", "read"],
+    ["qmaps_withdraw_owned_post(uuid,uuid)", "DELETE", "write"],
+    ["qmaps_read_owned_post_content(uuid,uuid)", "PUT", "read"],
+    ["qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)", "PUT", "write"],
   ];
-  for (const [signature, canWithdraw, canEdit, operation] of permissions) {
+  for (const [signature, method, outage] of permissions) {
+    const editing = method === "PUT";
+    const path = editing ? pathFor(target.requestId) : `${feed}/${target.requestId}`;
     const permission = `EXECUTE ON FUNCTION public.${signature}`;
     sql(`REVOKE ${permission} FROM authenticated;`);
     try {
-      await advertised(canWithdraw, canEdit);
+      await advertised(editing, !editing);
       for (const browser of [false, true]) {
         assert.deepEqual(await request("health", { browser, status: 503 }), { error: "Service temporairement indisponible" });
+        const options = { browser, member: owner, privateReceipt: true };
+        const write = { ...options, method, data: editing ? payload : undefined };
+        await request(scoped(path, owner), { ...write, member: undefined, status: 401 });
+        await request(scoped(path, owner), { ...write, member: observer, status: 409 });
+        if (editing) await update(target.requestId, {}, owner, { browser, status: 400 });
+        if (outage === "write") {
+          await request(scoped(path, observer), { ...write, member: observer, status: 404 });
+        }
+        await request(scoped(path, owner), { ...write, status: 503 });
+        // Editing and withdrawing have independent receipts. The other
+        // operation's reader must remain usable during either outage.
+        for (const [route, expected] of [[withdrawal, published], [scoped(pathFor(target.requestId), owner), receipt(storedBaseline)]]) {
+          if (route === scoped(path, owner) && outage === "read") {
+            await request(route, { ...options, status: 503 });
+          } else {
+            assert.deepEqual(await request(route, options), expected);
+          }
+        }
+        assert.deepEqual(rows(), original, "Unavailable operations leave all content untouched");
       }
-      assert.deepEqual(await operation(), { error: "Accès refusé" });
-      if (canWithdraw) assert.deepEqual(await request(withdrawal, { member: owner }), published);
-      else assert.deepEqual(await exact(target.requestId), receipt(storedBaseline));
     } finally {
       sql(`GRANT ${permission} TO authenticated;`);
     }
@@ -158,9 +179,6 @@ export async function verifyOwnedPostEdit({ localApi, dbContainer, owner, observ
   for (const browser of [false, true]) await request("health", { browser });
   console.log("Owner publications: missing read or operation privileges remove only the affected capability and readiness.");
 
-  const rows = () => JSON.parse(sql(`SELECT jsonb_object_agg(c.id, to_jsonb(c))
-    FROM public.business_content c WHERE c.business_id=:'listing';`).trim());
-  const original = rows();
   const path = pathFor(target.requestId);
   const bound = scoped(path, owner);
   await update(target.requestId, payload, owner, { status: 403, browserOrigin: "https://example.invalid" });

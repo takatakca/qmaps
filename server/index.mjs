@@ -78,13 +78,16 @@ const ownConversationReadRoute = new RegExp('^/v1/me/conversations/(' + uuid + '
 const ownNotificationReadRoute = new RegExp('^/v1/me/notifications/(' + uuid + ')/read$', 'i');
 const ownerPostRoute = new RegExp("^/v1/places/(" + uuid + ")/posts/(" + uuid + ")$", "i");
 const ownerPostContentRoute = /^\/v1\/places\/([^/]+)\/posts\/([^/]+)\/content$/i;
+const postStatusReader = "public.qmaps_read_owned_post(uuid,uuid)";
+const postWithdrawalWriter = "public.qmaps_withdraw_owned_post(uuid,uuid)";
+const postContentReader = "public.qmaps_read_owned_post_content(uuid,uuid)";
+const postEditWriter = "public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)";
 const ownerPostWithdrawalReady = `
-  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE
-  AND has_function_privilege('authenticated',to_regprocedure('public.qmaps_withdraw_owned_post(uuid,uuid)'),'EXECUTE') IS TRUE`;
+  has_function_privilege('authenticated',to_regprocedure('${postStatusReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${postWithdrawalWriter}'),'EXECUTE') IS TRUE`;
 const ownerPostEditReady = `
-  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_owned_post_content(uuid,uuid)'),'EXECUTE') IS TRUE
-  AND has_function_privilege('authenticated',
-    to_regprocedure('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),'EXECUTE') IS TRUE`;
+  has_function_privilege('authenticated',to_regprocedure('${postContentReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${postEditWriter}'),'EXECUTE') IS TRUE`;
 const ownerMenuRoute = /^\/v1\/places\/([^/]+)\/owner-menu(?:\/([^/]+))?$/i;
 // Keep NULL (migration absent) distinct from false (temporarily unavailable).
 const menuGrant = signature => `has_function_privilege('authenticated',to_regprocedure('${signature}'),'EXECUTE')`;
@@ -1076,47 +1079,57 @@ async function route(req, res) {
     }, { readOnly: true });
     return reply(res, 200, { account: viewer, items: history.rows.slice(0, 25), truncated: history.rows.length > 25 });
   }
-  if (ownerPost) {
+  if (ownerPost || (ownerPostContent && (method === "GET" || method === "PUT"))) {
     const viewer = requireUser(id);
     const accounts = url.searchParams.getAll("account");
     if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
       throw new ApiError(400, "Compte de gestion invalide");
     checkExpectedAccount(url.searchParams, viewer);
-    const readOnly = method === "GET";
-    const sql = readOnly ? "SELECT * FROM public.qmaps_read_owned_post($1,$2)"
-      : "SELECT * FROM public.qmaps_withdraw_owned_post($1,$2)";
-    const result = await scoped(viewer, db => db.query(sql, ownerPost.slice(1)), { readOnly });
-    return reply(res, 200, first(result));
-  }
-  if (ownerPostContent && (method === "GET" || method === "PUT")) {
-    const viewer = requireUser(id);
-    const accounts = url.searchParams.getAll("account");
-    if (accounts.length !== 1 || accounts[0].length !== 36 || !uuidValue.test(accounts[0]))
-      throw new ApiError(400, "Compte de gestion invalide");
-    checkExpectedAccount(url.searchParams, viewer);
-    const targets = ownerPostContent.slice(1);
+    const targets = (ownerPostContent || ownerPost).slice(1);
     if (targets.some(value => value.length !== 36 || !uuidValue.test(value)))
       throw new ApiError(404, "Introuvable");
-    const readContent = () => scoped(viewer, db => db.query(
-      "SELECT * FROM public.qmaps_read_owned_post_content($1,$2)", targets,
-    ), { readOnly: true });
-    if (method === "GET") return reply(res, 200, first(await readContent()));
-    try {
-      await requirePublishingTerms(viewer);
-    } catch (error) {
-      // Keep the same exact scope refusal even for a viewer without terms.
-      // A valid current owner can still read, or withdraw on the #334 route.
-      if (error instanceof ApiError && error.status === 403) first(await readContent());
-      throw error;
+    const readOnly = method === "GET";
+    let fields, termsError;
+    if (method === "PUT") {
+      try {
+        await requirePublishingTerms(viewer);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 403)) throw error;
+        termsError = error;
+      }
+      if (!termsError) fields = ownedPostContentFields(await body(req, postEditBodyLimit));
     }
-    const fields = ownedPostContentFields(await body(req, postEditBodyLimit));
     try {
-      const result = await scoped(viewer, db => db.query(
-        "SELECT * FROM public.qmaps_edit_owned_post_content_guarded($1,$2,$3,$4,$5,$6)", [...targets, ...fields],
-      ));
+      const result = await scoped(viewer, async db => {
+        // Content disappears on withdrawal. The separate status receipt
+        // survives it, so an outage must affect only its own pair of routines.
+        const { readable, writable } = ownerPostContent
+          ? await editorRoutines(db, postContentReader, postEditWriter)
+          : await editorRoutines(db, postStatusReader, postWithdrawalWriter);
+        if (!readable) {
+          if (!readOnly) return null;
+          throw new ApiError(503, "Lecture de l’actualité temporairement indisponible.");
+        }
+        if (readOnly || !writable || termsError) {
+          // Check the exact owner and publication before reporting a refusal.
+          const receipt = await db.query(ownerPostContent
+            ? "SELECT * FROM public.qmaps_read_owned_post_content($1,$2)"
+            : "SELECT * FROM public.qmaps_read_owned_post($1,$2)", targets);
+          if (readOnly || !receipt.rowCount) return receipt;
+          if (termsError) throw termsError;
+          return null;
+        }
+        if (method === "DELETE") return db.query("SELECT * FROM public.qmaps_withdraw_owned_post($1,$2)", targets);
+        return db.query("SELECT * FROM public.qmaps_edit_owned_post_content_guarded($1,$2,$3,$4,$5,$6)",
+          [...targets, ...fields]);
+      }, { readOnly: readOnly || !!termsError });
+      // Only the preflight can prove the writer was never called.
+      if (result === null) return reply(res, 503, ownerPostContent
+        ? { code: "post_edit_not_attempted", error: "Modification de l’actualité temporairement indisponible." }
+        : { code: "post_withdrawal_not_attempted", error: "Retrait de l’actualité temporairement indisponible." });
       return reply(res, 200, first(result));
     } catch (error) {
-      if (error?.code === "P4090") throw new ApiError(409, "La publication a changé depuis sa lecture");
+      if (method === "PUT" && error?.code === "P4090") throw new ApiError(409, "La publication a changé depuis sa lecture");
       throw error;
     }
   }
