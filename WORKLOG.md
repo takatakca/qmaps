@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les rôles de la console et les brouillons de menu après restauration | 10 archives altérées refusées, 2 témoins acceptés et 3 rôles relus sur base vierge, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer la décision du droit de gestion après transfert et publier le droit actuel dans le suivi API | 2 échecs corrigés, 189 tests ciblés réussis et transfert validé en recette intégrée, vérifier la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le reçu de revendication après retrait et nouveau dépôt | 13 échecs corrigés, 125 tests et trois parcours PostgreSQL réussis, contrôler la CI sous gel VPS2

@@ -210,8 +210,17 @@ function checkCopies(template) {
     response: "owner_reply = 'Autre réponse'",
     replied: "owner_replied_at = owner_replied_at + interval '1 microsecond'",
   };
+  const menuItem = "id = 'f3000000-0000-4000-8000-000000000025'";
+  // An UPDATE would also advance updated_at. Reinsert the draft on a
+  // disposable copy to test price and microsecond revision independently.
+  const restoreDraft = (price, revision) => `
+    WITH prior AS (DELETE FROM public.business_menu_items WHERE ${menuItem} RETURNING *)
+    INSERT INTO public.business_menu_items
+      (id,business_id,name,description,category,price_cents,currency,photo_url,is_available,sort_order,created_at,updated_at)
+    SELECT id,business_id,name,description,category,${price},currency,photo_url,is_available,sort_order,created_at,${revision}
+    FROM prior RETURNING id`;
   // The listing fixtures in claims.sql include a public feed, a published
-  // action and a different listing's draft. Keep all row counts unchanged.
+  // action and a different listing's draft. Keep content row counts unchanged.
   const contentChanges = [
     ["post_title", "0021", "title = 'Autre actualité'"],
     ["post_body", "0021", "body = body || ' (recette)'"],
@@ -222,6 +231,7 @@ function checkCopies(template) {
     ["action_body", "0024", "body = body || ' (recette)'"],
   ];
   for (const [state, change] of [
+    ["menu_missing", `DELETE FROM public.business_menu_items WHERE ${menuItem} RETURNING id`],
     ...contentChanges.map(([field, id, assignment]) => [
       field, `UPDATE public.business_content SET ${assignment} WHERE id = 'f3000000-0000-4000-8000-00000000${id}' RETURNING id`,
     ]),
@@ -385,6 +395,9 @@ function checkCopies(template) {
         FROM pg_attribute WHERE attrelid = 'public.businesses'::regclass AND attnum > 0 AND NOT attisdropped;
       EXECUTE format('GRANT SELECT (%s) ON public.businesses TO authenticated', columns_to_read);
     END $$;`;
+  const roleColumns = `
+    REVOKE SELECT ON public.user_roles FROM authenticated;
+    GRANT SELECT (user_id,role) ON public.user_roles TO authenticated;`;
   const receiptColumns = `
     REVOKE SELECT, INSERT ON qmaps_private.place_creation_requests FROM qmaps_gateway;
     GRANT SELECT (user_id,request_id,place_id,payload_hash,name,city),
@@ -402,7 +415,7 @@ function checkCopies(template) {
       ON public.business_content TO anon, authenticated;`;
   withDatabase(template, "qmaps_ci_access_equivalent_" + suffix, database => {
     execute("psql", [...postgres, "-Xq", "--set=ON_ERROR_STOP=1", "-d", database, "-c",
-      listingColumns + preferenceColumns + contentColumns + receiptColumns]);
+      listingColumns + roleColumns + preferenceColumns + contentColumns + receiptColumns]);
     execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
   });
   const equivalent = execute("sh", [checker, stale]);
@@ -454,6 +467,12 @@ function checkCopies(template) {
     return definition[0].replace(/^create function/i, "create or replace function");
   }
   checkWorkflowChanges({
+    menuPrice: restoreDraft("price_cents + 1", "updated_at"),
+    menuRevision: restoreDraft("price_cents", "updated_at + interval '1 microsecond'"),
+    roleRead: roleColumns + "REVOKE SELECT (role) ON public.user_roles FROM authenticated",
+    rolePolicy: 'DROP POLICY "Users can read own roles" ON public.user_roles',
+    roleDefinition: "ALTER FUNCTION public.has_role(uuid,public.app_role) VOLATILE",
+    menuDefinition: "ALTER FUNCTION public.qmaps_list_owned_menu(uuid,integer,uuid) VOLATILE",
     oldReply: oldRoutine("001-reviews.sql", "qmaps_publish_owner_reply"),
     oldClaimState: oldRoutine("011-place-claim-supersession.sql", "qmaps_place_claim_state"),
     oldKeyedSubmission: oldRoutine("013-place-claim-submission-key.sql", "qmaps_submit_place_claim_with_receipt"),

@@ -68,7 +68,9 @@ SELECT to_regclass('qmaps_private.place_creation_requests') IS NOT NULL OR
   to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL OR
     EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '035-owner-transfer-review.sql') AS has_decisions,
   to_regclass('qmaps_private.owner_transfer_initiations') IS NOT NULL OR
-    EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '038-owner-transfer-initiation.sql') AS has_initiations
+    EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '038-owner-transfer-initiation.sql') AS has_initiations,
+  to_regclass('public.business_menu_items') IS NOT NULL OR
+    EXISTS (SELECT FROM qmaps_private.schema_migrations WHERE filename = '043-public-place-menu.sql') AS has_menu
 \gset
 -- Use qualified routine identities, not OIDs (which change on restore).
 -- Compare the routines present on the source, including older deployments.
@@ -93,11 +95,13 @@ WITH workflow_state AS (
     )
     FROM pg_attribute a
     CROSS JOIN (VALUES ('SELECT'), ('INSERT')) AS op(name)
-    WHERE a.attrelid IN ('public.businesses'::regclass, 'public.reviews'::regclass,
+    WHERE a.attrelid IN ('public.businesses'::regclass, 'public.reviews'::regclass, 'public.user_roles'::regclass,
                          'public.profiles'::regclass, 'public.business_content'::regclass,
                          to_regclass('qmaps_private.place_creation_requests'))
       AND (op.name = 'SELECT' OR a.attrelid IN ('public.businesses'::regclass, 'public.business_content'::regclass,
                                                 to_regclass('qmaps_private.place_creation_requests')))
+      -- /me reads the account and role columns, never the surrogate key.
+      AND (a.attrelid <> 'public.user_roles'::regclass OR a.attname IN ('user_id', 'role'))
       AND a.attnum > 0 AND NOT a.attisdropped
   UNION ALL
   -- The verifier reads as the backup role. A restored policy can still
@@ -108,7 +112,7 @@ WITH workflow_state AS (
        FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname)
     )
     FROM pg_class c
-    WHERE c.oid IN ('public.businesses'::regclass, 'public.reviews'::regclass,
+    WHERE c.oid IN ('public.businesses'::regclass, 'public.reviews'::regclass, 'public.user_roles'::regclass,
                     'public.profiles'::regclass, 'public.business_content'::regclass)
   UNION ALL
   -- EXECUTE can survive a change to SECURITY INVOKER even when reading
@@ -122,7 +126,9 @@ WITH workflow_state AS (
       -- only routines present on each side so older deployments still verify.
       CASE WHEN p.proname ~ '_(place|applicant|admin)_claims?(_|$)'
           OR p.proname ~ '^qmaps_(edit|set)_owned_place_.*_guarded$'
-          OR p.proname IN ('qmaps_publish_owner_reply', 'qmaps_can_see_publisher', 'qmaps_is_demo_place',
+          OR p.proname ~ '^qmaps_(list|read|set|create)_owned_menu(_|$)'
+          OR p.proname IN ('has_role', 'qmaps_public_place_menu',
+                           'qmaps_publish_owner_reply', 'qmaps_can_see_publisher', 'qmaps_is_demo_place',
                            'qmaps_text_set', 'qmaps_edit_owned_post_content_guarded',
                            'qmaps_set_owned_storefront_action',
                            'qmaps_pending_owner_transfers', 'qmaps_pending_owner_transfers_page',
@@ -251,6 +257,22 @@ SELECT kind, encode(sha256(convert_to(string_agg(
     encode(sha256(convert_to(state::text, 'UTF8')), 'hex'), '' ORDER BY identity COLLATE "C"
   ), 'UTF8')), 'hex')
   FROM workflow_state GROUP BY kind ORDER BY kind;
+
+\if :has_menu
+-- A new holder inherits every menu page, including unavailable drafts.
+-- Compare the same fields and microsecond revision as qmaps_list_owned_menu.
+-- Keep the actual content and per-item digests inside PostgreSQL.
+WITH menu_state AS (
+  SELECT m.id, (row_number() OVER (ORDER BY m.id) - 1) / 4096 AS batch,
+    encode(sha256(convert_to(jsonb_build_array(
+      m.id, m.business_id, m.name, m.description, m.category, m.price_cents, m.currency,
+      m.is_available, m.sort_order, m.updated_at
+    )::text, 'UTF8')), 'hex') AS digest
+  FROM public.business_menu_items m
+)
+SELECT 'menu', encode(sha256(convert_to(string_agg(digest, '' ORDER BY id), 'UTF8')), 'hex')
+  FROM menu_state GROUP BY batch ORDER BY batch;
+\endif
 
 -- The exact receipt can be on any page. Compare all reviews in bounded
 -- batches, without returning authors, review text or replies to the shell.
