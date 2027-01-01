@@ -457,6 +457,8 @@ function checkCopies(template) {
     missingKey: "ALTER TABLE public.qmaps_directory_preferences DROP CONSTRAINT qmaps_directory_preferences_pkey",
     deferredKey: `ALTER TABLE public.qmaps_directory_preferences
       DROP CONSTRAINT qmaps_directory_preferences_pkey, ADD PRIMARY KEY (user_id, business_id) DEFERRABLE`,
+    independentIndex: `CREATE UNIQUE INDEX qa_visit_key ON public.qmaps_directory_preferences
+      (business_id, user_id) INCLUDE (dismissed) WHERE NOT dismissed`,
     accountLink: "ALTER TABLE public.qmaps_directory_preferences DROP CONSTRAINT qmaps_directory_preferences_user_id_fkey",
     placeCascade: `ALTER TABLE public.qmaps_directory_preferences
       DROP CONSTRAINT qmaps_directory_preferences_business_id_fkey,

@@ -410,6 +410,21 @@ SELECT pg_get_constraintdef(oid) AS definition
   WHERE conrelid = 'public.qmaps_directory_preferences'::regclass AND contype IN ('p','u','f')
   ORDER BY pg_get_constraintdef(oid) COLLATE "C";
 
+-- An independent unique index can also serve ON CONFLICT without a
+-- pg_constraint row. Fingerprint key columns, not extra INCLUDE columns.
+SELECT encode(sha256(convert_to(definition::text, 'UTF8')), 'hex')
+  FROM (
+    SELECT jsonb_build_array(i.indisvalid, i.indisready, i.indimmediate,
+      ARRAY(SELECT pg_get_indexdef(i.indexrelid, k, false)
+            FROM generate_series(1, i.indnkeyatts) k ORDER BY k),
+      pg_get_expr(i.indpred, i.indrelid)) AS definition
+    FROM pg_index i
+    WHERE i.indrelid = 'public.qmaps_directory_preferences'::regclass
+      AND i.indisunique AND NOT EXISTS (
+        SELECT FROM pg_constraint c WHERE c.conrelid = i.indrelid AND c.conindid = i.indexrelid
+      )
+  ) AS preference_indexes ORDER BY definition;
+
 -- The effective category view reads with the viewer's privileges. Check
 -- its definition and execution mode as well as each underlying policy.
 SELECT encode(sha256(convert_to(jsonb_build_array(
