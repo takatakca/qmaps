@@ -176,6 +176,57 @@ describe("historique réel des consultations", () => {
     },
   );
 
+  it.each(["seule", "avec une fiche introuvable"] as const)(
+    "propose de réessayer si la seule fiche visible déménage deux fois (%s)", async scenario => {
+      const preference = preferencePath + "?account=" + accountA;
+      const missing = scenario === "avec une fiche introuvable";
+      const cities = ["Montréal", "Longueuil"];
+      let city = "";
+      const request = mockFetch((path, options) => {
+        if (path === prefix + "me") return userResponse(accountA);
+        if (path === preference) {
+          city = cities.shift() ?? "Québec";
+          return Response.json([{ ...row(1), city }, ...(missing ? [row(2)] : [])]);
+        }
+        expect(options).toMatchObject({ credentials: "omit", cache: "no-store" });
+        if (path === placePath + place(2)) return Response.json({}, { status: 404 });
+        if (path === placePath + place(1)) return Response.json({ id: place(1), name: "Librairie", city });
+        throw new Error("Requête inattendue");
+      });
+      await open();
+      await waitForText("Impossible de charger vos consultations");
+      expect(host).not.toHaveTextContent("Aucune consultation à afficher");
+      expect(host).not.toHaveTextContent("Librairie");
+      const initial = [prefix + "me", preference, placePath + place(1), ...(missing ? [placePath + place(2)] : [])];
+      const firstRead = [...initial, preference, placePath + place(1), preference, prefix + "me"];
+      expect(request.mock.calls.map(([path]) => path)).toEqual(firstRead);
+      const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Réessayer");
+      expect(retry).toBeEnabled();
+      await act(async () => retry!.click());
+      await waitForText("Librairie");
+      expect(host.querySelector("li a")).toHaveTextContent("LibrairieQuébec");
+      expect(request.mock.calls.map(([path]) => path)).toEqual([...firstRead, ...initial, preference, prefix + "me"]);
+      expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    },
+  );
+
+  it("garde un historique vide si la seule fiche déplacée est introuvable à la relecture", async () => {
+    let reads = 0;
+    const request = mockFetch(path => {
+      if (path === prefix + "me") return userResponse(accountA);
+      if (path === preferencePath + "?account=" + accountA)
+        return Response.json([{ ...row(1), city: ++reads === 1 ? "Montréal" : "Longueuil" }]);
+      if (path === placePath + place(1)) return reads === 1
+        ? detail(place(1), "Librairie") : Response.json({}, { status: 404 });
+      throw new Error("Requête inattendue");
+    });
+    await open();
+    await waitForText("Aucune consultation à afficher");
+    expect(host).not.toHaveTextContent("Librairie");
+    expect(request.mock.calls.filter(([path]) => path.startsWith(placePath))).toHaveLength(2);
+    expect(reads).toBe(3);
+  });
+
   it.each(["503", "session modifiée", "réponse invalide"] as const)(
     "ne montre aucun détail si la relecture des préférences échoue (%s)", async failure => {
       let reads = 0;

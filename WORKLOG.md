@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | éviter un historique vide après deux changements de ville pendant la lecture nº 35 | deux échecs corrigés, 124 tests et deux comptes Chromium vérifiés, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | relire le compte au retour du réseau et les consultations nº 35 apparues pendant le chargement | dix échecs corrigés, 196 tests ciblés et deux comptes Chromium vérifiés, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver le refus du réglage et relire les droits après une panne du catalogue | quatre échecs corrigés, 306 tests ciblés et reprise Chromium 403 puis 503 sans renvoi du PUT, confirmer la CI sous gel VPS2

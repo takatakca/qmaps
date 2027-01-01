@@ -83,12 +83,13 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   let visits = recentVisits(preferences);
   // Allow one more batch for newly visited places and changes of city.
   // The final preference read can still remove a listing, but never starts another batch.
-  const refresh = visits.flatMap(([id, city]) => {
+  const needsRefresh = ([id, city]: [string, unknown]) => {
     const place = loaded.get(id);
-    return place === undefined || (place && !matchesCity(place, city)) ? [id] : [];
-  });
+    return place === undefined || (place !== null && !matchesCity(place, city));
+  };
+  const refresh = visits.filter(needsRefresh);
   if (refresh.length) {
-    await Promise.all(refresh.map(async id => {
+    await Promise.all(refresh.map(async ([id]) => {
       loaded.set(id, await readPublicDetail(id, signal));
     }));
     if (signal.aborted) throw signal.reason;
@@ -103,8 +104,8 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   // An empty history belongs to the original account too.
   if (!await historySessionStillActive(account, signal)) return null;
 
-  // If every result was replaced again, offer a retry instead of claiming the history is empty.
-  if (!places.length && visits.some(([id]) => !loaded.has(id))) throw new Error("Historique modifié pendant la lecture.");
+  // A new visit or another move can leave us with no current details. Offer a retry.
+  if (!places.length && visits.some(needsRefresh)) throw new Error("Historique modifié pendant la lecture.");
 
   // Absence from the limited history is not a receipt. Only a unique, redacted
   // preference can confirm a dismissal, even after a lost write response.
