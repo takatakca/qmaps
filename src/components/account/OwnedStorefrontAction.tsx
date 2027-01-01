@@ -166,6 +166,10 @@ export default function OwnedStorefrontAction({ viewer, place, disabled, onManag
           return;
         }
         if (error instanceof QmapsRequestError) {
+          if (error.status === 503 && error.code === "storefront_action_not_attempted") {
+            setNotice({ ok: false, message: "Le bouton d’action n’a pas été enregistré. Votre saisie est conservée. Vérifiez-la avant de confirmer à nouveau." });
+            return;
+          }
           if (error.status === 409 && error.message === conflictMessage) {
             const stale = { ...attempt, conflict: true as const };
             setWaiting(stale);

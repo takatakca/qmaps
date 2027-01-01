@@ -408,16 +408,16 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     const latest = await refreshList();
     return latest.isSuccess && latest.data.some(item => item.id === selectedId);
   }, [onProfileMissing, refreshList, selectedId]);
-  // The waitlist and menu editors unmount if their catalogue becomes unavailable.
+  // The waitlist, menu and storefront editors unmount if their catalogue becomes unavailable.
   // Keep the outcome here only until a fresh catalogue or a different selection.
-  const [catalogueCheck, setCatalogueCheck] = useState<"waitlistRefused" | "waitlistUnconfirmed" | "menu" | null>(null);
+  const [catalogueCheck, setCatalogueCheck] = useState<"waitlistRefused" | "waitlistUnconfirmed" | "section" | null>(null);
   useEffect(() => setCatalogueCheck(null), [list.dataUpdatedAt, selectedRevision]);
   function checkWaitlistManagement(refused: boolean) {
     setCatalogueCheck(refused ? "waitlistRefused" : "waitlistUnconfirmed");
     return checkManagement();
   }
-  const checkMenuManagement = useCallback(() => {
-    setCatalogueCheck("menu");
+  const checkSectionManagement = useCallback(() => {
+    setCatalogueCheck("section");
     return checkManagement();
   }, [checkManagement]);
   const postsPlace = merchantSessionRefusal || selectedGrantRemoved ? undefined : selected?.id;
@@ -796,13 +796,13 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               viewer={user.id} disabled={list.isFetching} onManagementMissing={checkManagement} />}
           {!selectedExampleTitle && managedPlace?.owner_storefront_action_available === true &&
             <OwnedStorefrontAction key={`storefront:${user.id}:${managedPlace.id}`} place={managedPlace.id}
-              viewer={user.id} disabled={list.isFetching} onManagementMissing={checkManagement} />}
+              viewer={user.id} disabled={list.isFetching} onManagementMissing={checkSectionManagement} />}
           {!selectedExampleTitle && managedPlace?.owner_menu_draft_available === true &&
             <OwnedMenuDraft place={managedPlace.id} viewer={user.id} disabled={list.isFetching} />}
           {!selectedExampleTitle && managedPlace?.owner_menu_availability_available === true &&
             <OwnedMenuAvailability key={`menu-availability:${user.id}:${managedPlace.id}`} place={managedPlace.id}
               viewer={user.id} disabled={list.isFetching} canEditDraft={managedPlace.owner_menu_draft_edit_available === true}
-              onManagementMissing={checkMenuManagement} />}
+              onManagementMissing={checkSectionManagement} />}
           {tab === "merchant" && !selectedExampleTitle && (
             <OwnedPlaceContact
               key={`contact:${user.id}:${selected.id}`}

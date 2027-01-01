@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver la saisie du bouton d’action si le PUT n’a pas commencé et revérifier les droits après une panne du catalogue | trois échecs reproduits puis 230 tests ciblés réussis, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre les corrections du brouillon après refus explicite et revérifier la gestion si le menu disparaît | 14 échecs reproduits puis 192 tests ciblés réussis, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver les champs du brouillon de menu quand le serveur confirme que la création n’a pas commencé | quatre échecs corrigés, 38 tests ciblés et deux reprises Chromium vérifiés sans doublon, confirmer la CI sous gel VPS2
