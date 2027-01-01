@@ -267,6 +267,122 @@ describe("owner review pages in the native account", () => {
   });
 });
 
+describe("réponse à la version consultée", () => {
+  const list = scoped("owner-reviews");
+  const write = scoped(`reviews/${oldest.id}/reply`);
+  const exact = scoped("owner-reviews", { review: oldest.id });
+  const initial = { ...oldest, reviewVersion: "a".repeat(64) };
+  const updated = { ...oldest, rating: 2, body: "Expérience corrigée", reviewVersion: "b".repeat(64) };
+  const conflict = "L’avis ou la réponse a changé depuis la lecture";
+  const fields = () => host.querySelectorAll<HTMLTextAreaElement>('textarea[name="reply"]');
+  const type = (value: string, index = 0) => act(async () => {
+    fields()[index].value = value;
+    fields()[index].dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const submit = () => act(async () => button("Publier la réponse")!.click());
+
+  async function open(answer: (url: string) => Response) {
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      if (url === list) return page([initial, { ...latest[0], reviewVersion: "c".repeat(64) }]);
+      return answer(url);
+    });
+    vi.stubGlobal("fetch", request);
+    await mount(true, true);
+    await shown(initial.body);
+    await type("Brouillon voisin", 1);
+    await type(reply);
+    return {
+      routes: () => request.mock.calls.map(([url, req]) => [url, req.method]),
+      writes: () => request.mock.calls.filter(([, req]) => req.method === "PUT")
+        .map(([, req]) => JSON.parse(String(req.body))),
+    };
+  }
+
+  it.each([true, false])("refuse une page partiellement versionnée (version en tête %s)", async first => {
+    const mixed = [initial, latest[0]];
+    vi.stubGlobal("fetch", vi.fn(async () => page(first ? mixed : mixed.reverse())));
+    await mount(true, true);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger les avis."));
+    expect(fields()).toHaveLength(0);
+  });
+
+  it.each([null, "a".repeat(63), "A".repeat(64), "a".repeat(64) + "\n"])(
+    "refuse une version invalide sans proposer une écriture historique (%j)", async reviewVersion => {
+      const request = vi.fn(async () => page([{ ...oldest, reviewVersion }]));
+      vi.stubGlobal("fetch", request);
+      await mount(true, true);
+      await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de charger les avis."));
+      expect(fields()).toHaveLength(0);
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+
+  it.each([null, "Réponse de l’autre fenêtre", reply])(
+    "relit le conflit, même si une autre fenêtre publie le même texte (%j)", async owner_reply => {
+      const { routes, writes } = await open(url => url === exact ? page([{ ...updated, owner_reply }])
+        : Response.json({ error: conflict }, { status: 409 }));
+      await submit();
+      expect(routes()).toEqual([[list, "GET"], [write, "PUT"], [exact, "GET"]]);
+      expect(writes()).toEqual([{ reply: { body: reply, reviewVersion: initial.reviewVersion } }]);
+      await shown(updated.body);
+      expect(host).toHaveTextContent("Client de recette · 2/5");
+      expect(host).toHaveTextContent(conflict);
+      expect(host).not.toHaveTextContent("Réponse publiée");
+      expect(fields()[0]).toHaveValue(owner_reply ?? "");
+      expect(fields()[1]).toHaveValue("Brouillon voisin");
+      expect(button("Vérifier ma connexion")).toBeUndefined();
+      await type("Nouvelle réponse");
+      await submit();
+      expect(writes()[1]).toEqual({ reply: { body: "Nouvelle réponse", reviewVersion: updated.reviewVersion } });
+    });
+
+  it("refuse de basculer sur un reçu sans version en cas de conflit et reprend en lecture seule", async () => {
+    let reads = 0;
+    const { routes, writes } = await open(url => url === exact
+      ? page([++reads === 1 ? oldest : { ...updated, owner_reply: reply }])
+      : Response.json({ error: conflict }, { status: 409 }));
+    await submit();
+    expect(button("Publier la réponse")).toBeDisabled();
+    expect(button("Réessayer la lecture des avis")).toBeEnabled();
+    await act(async () => button("Réessayer la lecture des avis")!.click());
+    await shown(updated.body);
+    expect(host).toHaveTextContent(conflict);
+    expect(host).not.toHaveTextContent("Réponse publiée");
+    expect(writes()).toHaveLength(1);
+    expect(routes()).toEqual([[list, "GET"], [write, "PUT"], [exact, "GET"], [exact, "GET"]]);
+  });
+
+  it.each([null, reply])("relit une réponse perdue et écarte la saisie de l’ancienne version (%j)", async owner_reply => {
+    const { writes } = await open(url => url === exact ? page([{ ...updated, owner_reply }])
+      : Response.json({ error: "Indisponible" }, { status: 503 }));
+    await submit();
+    await shown(updated.body);
+    expect(host).toHaveTextContent(owner_reply ? "Réponse publiée" : "La modification de l’avis n’a pas été confirmée.");
+    expect(fields()[0]).toHaveValue(owner_reply ?? "");
+    expect(fields()[1]).toHaveValue("Brouillon voisin");
+    expect(writes()).toEqual([{ reply: { body: reply, reviewVersion: initial.reviewVersion } }]);
+  });
+
+  it("écarte le brouillon à la relecture automatique d’un avis modifié", async () => {
+    const { writes } = await open(() => new Response(null, { status: 400 }));
+    const key = cache.getQueryCache().getAll()[0].queryKey;
+    await act(async () => { cache.setQueryData(key, { items: [updated, { ...latest[0], reviewVersion: "c".repeat(64) }], nextAfter: null }); });
+    await shown(updated.body);
+    expect(fields()[0]).toHaveValue("");
+    expect(fields()[1]).toHaveValue("Brouillon voisin");
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("ne renvoie jamais la réponse sans version si une ancienne API refuse le format", async () => {
+    const { routes, writes } = await open(() => Response.json({ error: "Réponse invalide" }, { status: 400 }));
+    await submit();
+    expect(host).toHaveTextContent("Réponse invalide");
+    expect(fields()[0]).toHaveValue(reply);
+    expect(routes()).toEqual([[list, "GET"], [write, "PUT"]]);
+    expect(writes()).toEqual([{ reply: { body: reply, reviewVersion: initial.reviewVersion } }]);
+  });
+});
+
 describe("gestion des avis dans Mon espace", () => {
   const session = "/api/v1/browser/me";
   const catalogue = session + "/places?account=" + viewer;
