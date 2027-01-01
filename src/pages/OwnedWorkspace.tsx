@@ -408,14 +408,18 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     const latest = await refreshList();
     return latest.isSuccess && latest.data.some(item => item.id === selectedId);
   }, [onProfileMissing, refreshList, selectedId]);
-  // The settings editor unmounts when the private catalogue becomes unavailable.
+  // The waitlist and menu editors unmount if their catalogue becomes unavailable.
   // Keep the outcome here only until a fresh catalogue or a different selection.
-  const [waitlistCheck, setWaitlistCheck] = useState<"refused" | "unconfirmed" | null>(null);
-  useEffect(() => setWaitlistCheck(null), [list.dataUpdatedAt, selectedRevision]);
+  const [catalogueCheck, setCatalogueCheck] = useState<"waitlistRefused" | "waitlistUnconfirmed" | "menu" | null>(null);
+  useEffect(() => setCatalogueCheck(null), [list.dataUpdatedAt, selectedRevision]);
   function checkWaitlistManagement(refused: boolean) {
-    setWaitlistCheck(refused ? "refused" : "unconfirmed");
+    setCatalogueCheck(refused ? "waitlistRefused" : "waitlistUnconfirmed");
     return checkManagement();
   }
+  const checkMenuManagement = useCallback(() => {
+    setCatalogueCheck("menu");
+    return checkManagement();
+  }, [checkManagement]);
   const postsPlace = merchantSessionRefusal || selectedGrantRemoved ? undefined : selected?.id;
   const posts = useQuery({
     queryKey: postListKey(postsPlace),
@@ -747,11 +751,11 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             <Button asChild variant="outline">
               <Link to={ownedListingReviewManagementUrl(managedPlace.id)}>Gérer les avis</Link>
             </Button>}
-          {tab === "merchant" && list.isRefetchError && (!managedEntry || waitlistCheck) && (
+          {tab === "merchant" && list.isRefetchError && (!managedEntry || catalogueCheck) && (
             <div className="space-y-2 rounded-md border p-3">
               <p role="alert">
-                {waitlistCheck === "refused" && "La modification de la liste d’attente a été refusée. "}
-                {waitlistCheck === "unconfirmed" && "Le réglage de la liste d’attente reste à confirmer. "}
+                {catalogueCheck === "waitlistRefused" && "La modification de la liste d’attente a été refusée. "}
+                {catalogueCheck === "waitlistUnconfirmed" && "Le réglage de la liste d’attente reste à confirmer. "}
                 Impossible de vérifier vos droits de gestion.
               </p>
               <Button type="button" variant="outline" disabled={list.isFetching} onClick={() => void checkManagement()}>
@@ -797,7 +801,8 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             <OwnedMenuDraft place={managedPlace.id} viewer={user.id} disabled={list.isFetching} />}
           {!selectedExampleTitle && managedPlace?.owner_menu_availability_available === true &&
             <OwnedMenuAvailability key={`menu-availability:${user.id}:${managedPlace.id}`} place={managedPlace.id}
-              viewer={user.id} disabled={list.isFetching} canEditDraft={managedPlace.owner_menu_draft_edit_available === true} />}
+              viewer={user.id} disabled={list.isFetching} canEditDraft={managedPlace.owner_menu_draft_edit_available === true}
+              onManagementMissing={checkMenuManagement} />}
           {tab === "merchant" && !selectedExampleTitle && (
             <OwnedPlaceContact
               key={`contact:${user.id}:${selected.id}`}

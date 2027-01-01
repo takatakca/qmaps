@@ -296,6 +296,79 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     return requests;
   }
 
+  it.each([
+    ["liste", true, false], ["lecture du brouillon", false, false],
+    ["disponibilité", true, false], ["reçu de disponibilité", false, false],
+    ["correction", false, false], ["reçu de correction", true, false],
+    ["reçu de disponibilité", true, true], ["correction", false, true],
+  ] as const)("revérifie la gestion si le menu disparaît pendant %s (lien direct %s, panne du catalogue %s)",
+    async (step, direct, outage) => {
+      signedIn = true;
+      const shop = { ...ownedPlace, owner_menu_availability_available: true, owner_menu_draft_edit_available: true };
+      const normal = apiMock([], [shop]);
+      const base = "/api/v1/browser/places/" + placeId + "/owner-menu";
+      const article = { itemId: "0c8b1665-bed9-4c2b-8095-d12c563d0503", name: "Soupe en préparation", description: null,
+        category: null, currency: "CAD", priceCents: 750, revision: "2027-01-01T15:00:00.123456Z", isAvailable: false };
+      const scope = { account: "qa-owner", placeId };
+      const requests: string[] = [];
+      let missing = false;
+      let offline = outage;
+      const lost = step.startsWith("reçu");
+      const editing = step.endsWith("correction") || step === "lecture du brouillon";
+      vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+        if (missing && path === ownedPlacesUrl) {
+          requests.push("GET catalogue");
+          return offline ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([]);
+        }
+        if (!path.startsWith(base)) return normal(path, options);
+        if (options?.method === "PUT") {
+          requests.push("PUT article");
+          if (lost) return Response.json({ error: "Réponse interrompue" }, { status: 503 });
+        } else if (step !== "liste" && path === base + "?account=qa-owner") {
+          return Response.json({ ...scope, items: [article], nextCursor: null });
+        } else if (editing && step !== "lecture du brouillon" && !requests.length) {
+          return Response.json({ ...scope, ...article });
+        } else requests.push("GET menu");
+        missing = true;
+        return Response.json({ error: "Introuvable" }, { status: 404 });
+      });
+      await openManagement(direct);
+      async function click(label: string) {
+        const button = () => [...host.querySelectorAll("button")].find(el => el.textContent === label);
+        await vi.waitFor(() => expect(button()).toBeEnabled());
+        await act(async () => button()!.click());
+      }
+      await click("Gérer la disponibilité du menu");
+      if (editing) {
+        await click("Corriger le brouillon");
+        if (step !== "lecture du brouillon") {
+          const name = host.querySelector<HTMLInputElement>('[aria-label="Corrections du brouillon"] input[name=name]')!;
+          await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Velouté maison");
+            name.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+          await click("Vérifier les corrections");
+          await click("Enregistrer les corrections");
+        }
+      } else if (step !== "liste") {
+        await click("Marquer disponible");
+        await click("Confirmer la disponibilité");
+      }
+      expect(host).not.toHaveTextContent(article.name);
+      if (offline) {
+        await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier vos droits de gestion."));
+        expect(rightsButtons()).toHaveLength(1);
+        offline = false;
+        await click("Revérifier mes droits");
+      }
+      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+      expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+      expect(requests).toEqual([
+        ...(step === "liste" || step === "lecture du brouillon" ? ["GET menu"] : ["PUT article", ...(lost ? ["GET menu"] : [])]),
+        "GET catalogue", ...(outage ? ["GET catalogue"] : []),
+      ]);
+    });
+
   const withWaitlist = { ...ownedPlace, waitlist_queue_available: true, waitlist_settings_available: true };
   it.each([
     [true, false], [false, false], [true, true], [false, true],
