@@ -284,6 +284,9 @@ export default function OwnedPlaceProfile({ place, viewer, onSave, showSubscript
             error.status === 400 && error.message === "Champ invalide: name") {
           throw new Error("Cette version ne peut pas conserver le nom actuel. Votre brouillon est conservé.");
         }
+        if (error instanceof QmapsRequestError && error.status === 503 && error.code === "profile_update_not_attempted") {
+          throw new Error("Enregistrement indisponible. Votre brouillon est conservé.");
+        }
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }

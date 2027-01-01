@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { verifyAuthenticatedRouting } from "../../scripts/verify-authenticated-routing.mjs";
 import { verifyDisposableRoutingStack } from "./disposable-routing-stack.mjs";
 import { verifyDirectoryPreferencesVisibility } from "./directory-preferences-visibility-live.mjs";
+import { verifyOwnedProfileRecovery } from "./owned-profile-recovery-live.mjs";
 import { verifyLegacyProfileDescription } from "./legacy-profile-description-live.mjs";
 import { verifyOwnedPlaceContact } from "./owned-place-contact-live.mjs";
 import { verifyOwnedWaitlistCapabilities } from "./owned-waitlist-capabilities-live.mjs";
@@ -226,6 +227,12 @@ try {
       "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
       "-v", "ON_ERROR_STOP=1", "-v", `first_place=${place.id}`, "-v", `second_place=${legacyPlace.id}`, "-f", "-",
     ], sql),
+  });
+  await verifyOwnedProfileRecovery({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
+    sql: statement => docker([
+      "exec", "-i", dbContainer, "psql", "-X", "-q", "-U", "postgres", "-d", "qmaps",
+      "-v", "ON_ERROR_STOP=1", "-f", "-",
+    ], statement),
   });
   await verifyLegacyProfileDescription({ localApi, place: legacyPlace, owner: created.MERCHANT, observer: created.OBSERVER,
     seedDescription: description => docker([

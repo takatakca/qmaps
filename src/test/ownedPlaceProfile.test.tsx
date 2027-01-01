@@ -31,7 +31,7 @@ beforeEach(() => {
       const reply = await api(path, request.method ?? "GET", body, request.signal ?? undefined);
       return reply === undefined ? new Response(null, { status: 204 }) : Response.json(reply);
     } catch (error) {
-      if (error instanceof QmapsRequestError) return Response.json({ error: error.message }, { status: error.status });
+      if (error instanceof QmapsRequestError) return Response.json({ error: error.message, code: error.code }, { status: error.status });
       throw error;
     }
   });
@@ -67,6 +67,49 @@ async function profileButton(label: string) {
 }
 
 describe("édition dans Mon commerce", () => {
+  it.each(["name", "description"] as const)("conserve le brouillon %s après un refus avant écriture et attend un nouvel envoi", async field => {
+    const initial = { id: place, name: "Marché", description: "Ouvert" };
+    const saved = { ...initial, [field]: "Nouvelle valeur" };
+    const onSave = vi.fn();
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Enregistrement indisponible.", "profile_update_not_attempted"))
+      .mockResolvedValueOnce(saved);
+    await mount(onSave);
+    await act(async () => type("#owned-profile-" + field,
+      field === "name" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, saved[field]));
+    await submitProfile();
+    expect(host).toHaveTextContent("Enregistrement indisponible. Votre brouillon est conservé.");
+    expect(host.querySelector("#owned-profile-" + field)).toHaveValue(saved[field]);
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(onSave).not.toHaveBeenCalled();
+    await profileButton("Enregistrer les modifications");
+    expect(onSave).toHaveBeenCalledWith(saved);
+    expect(api.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      [endpoint, "GET"], [endpoint, "PUT"], [endpoint, "PUT"],
+    ]);
+    expect(api.mock.calls[2][2]).toEqual(api.mock.calls[1][2]);
+  });
+
+  it("relit après un 503 ambigu, conserve la saisie pendant l’interruption et ne renvoie pas le PUT", async () => {
+    const initial = { id: place, name: "Marché", description: null };
+    const saved = { ...initial, description: "Nouvelle valeur" };
+    const onSave = vi.fn();
+    api.mockResolvedValueOnce(initial)
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Enregistrement indisponible."))
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Lecture du profil temporairement indisponible."))
+      .mockResolvedValueOnce(saved);
+    await mount(onSave);
+    await act(async () => type("#owned-profile-description", HTMLTextAreaElement.prototype, saved.description));
+    await submitProfile();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de revérifier la fiche. Votre brouillon est conservé."));
+    expect(host.querySelector("#owned-profile-description")).toHaveValue(saved.description);
+    expect(host.querySelector("button[type=submit]")).toBeDisabled();
+    expect(onSave).not.toHaveBeenCalled();
+    await profileButton("Réessayer");
+    expect(onSave).toHaveBeenCalledWith(saved);
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET", "GET"]);
+  });
+
   it("reprend la lecture initiale suspendue sur le même compte et la même fiche", async () => {
     vi.useFakeTimers();
     const profile = { id: place, name: "Marché", description: null };

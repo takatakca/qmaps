@@ -1697,13 +1697,23 @@ async function route(req, res) {
   }
   const profileRoute = new RegExp("^/v1/places/(" + uuid + ")/profile$", "i").exec(path);
   if (profileRoute && (method === "GET" || method === "PUT")) {
+    res.setHeader("Cache-Control", "private, no-store");
     const viewer = requireUser(id);
     checkExpectedAccount(url.searchParams, viewer);
     if (method === "GET") {
-      const result = await scoped(viewer, (db) => db.query(
-        "SELECT id,name,description FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
-        [profileRoute[1], viewer],
-      ));
+      const result = await scoped(viewer, async db => {
+        // A missing reader during a restore must not discard an open draft as a 403.
+        const { rows: [reader] } = await db.query(`
+          SELECT count(*) = 4 AND bool_and(has_column_privilege(attrelid,attnum,'SELECT')) AS available
+          FROM pg_catalog.pg_attribute
+          WHERE attrelid = to_regclass('public.businesses') AND attnum > 0 AND NOT attisdropped
+            AND attname IN ('id','owner_user_id','name','description')`);
+        if (!reader.available) throw new ApiError(503, "Lecture du profil temporairement indisponible.");
+        return db.query(
+          "SELECT id,name,description FROM public.businesses WHERE id=$1 AND owner_user_id=$2",
+          [profileRoute[1], viewer],
+        );
+      }, { readOnly: true });
       return reply(res, 200, first(result));
     }
     // Allow both the new values and the expected revision at their limits.
@@ -1725,12 +1735,14 @@ async function route(req, res) {
     if (name !== null && (!storableText(name) || /\p{Cc}/u.test(name))) {
       throw new ApiError(400, "Profil du commerce invalide");
     }
-    let statement = "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)";
-    if (expected !== undefined) {
-      statement = descriptionOnly ?
-        "SELECT * FROM public.qmaps_edit_owned_place_description_guarded($1,$2,$3,$4)" :
-        "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)";
-    }
+    const legacy = "public.qmaps_edit_owned_place_profile(uuid,text,text)";
+    const [signature, statement] = expected === undefined
+      ? [legacy, "SELECT * FROM public.qmaps_edit_owned_place_profile($1,$2,$3)"]
+      : descriptionOnly
+        ? ["public.qmaps_edit_owned_place_description_guarded(uuid,text,text,text)",
+          "SELECT * FROM public.qmaps_edit_owned_place_description_guarded($1,$2,$3,$4)"]
+        : ["public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)",
+          "SELECT * FROM public.qmaps_edit_owned_place_profile_guarded($1,$2,$3,$4,$5)"];
     // The guarded function checks the revision and ownership before it can
     // preserve a verbatim legacy value (including NULL or overlong text).
     const keepDescription = expected !== undefined && data.description === expected.description;
@@ -1742,7 +1754,21 @@ async function route(req, res) {
     const values = descriptionOnly ? [profileRoute[1], description] : [profileRoute[1], name, description];
     if (expected !== undefined) values.push(expected.name, expected.description);
     try {
-      const result = await scoped(viewer, (db) => db.query(statement, values));
+      const result = await scoped(viewer, async db => {
+        // A combined edit delegates to the legacy function under its definer.
+        // A rename or a description-only edit does not use that function.
+        const combined = expected !== undefined && !descriptionOnly && description !== expected.description;
+        const { rows: [writer] } = await db.query(`
+          SELECT has_function_privilege(to_regprocedure($1),'EXECUTE')
+            AND (NOT $2::boolean OR to_regprocedure($3) IS NOT NULL) AS available`,
+        [signature, combined, legacy]);
+        if (!writer.available) return null;
+        return db.query(statement, values);
+      });
+      if (result === null) return reply(res, 503, {
+        code: "profile_update_not_attempted",
+        error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+      });
       return reply(res, 200, first(result));
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "La fiche a changé depuis sa lecture");
