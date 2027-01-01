@@ -171,6 +171,77 @@ describe("independent claim withdrawal", () => {
     await vi.waitFor(() => expect(host).toHaveTextContent(positive));
     expect(withdrawalMethods()).toEqual(["POST", "GET", "GET", "POST"]);
   });
+  const notAttempted = {
+    code: "claim_withdrawal_not_attempted",
+    error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
+  };
+
+  it.each(["detail", "hidden"] as const)("reopens %s only after a refused withdrawal and its exact pending receipt", async surface => {
+    let posts = 0, reads = 0;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(posts === 2 ? optedOut : pending);
+      if (path === exact && method === "POST") return ++posts === 1
+        ? Response.json(notAttempted, { status: 503 }) : Response.json(receipt);
+      if (path === exact && method === "GET") {
+        if (++reads === 1) return failed(404, "Retrait des demandes indisponible");
+        return Response.json({ ...receipt, status: "pending", account: reads === 2 ? other : viewer });
+      }
+      throw new Error("Unexpected request");
+    });
+    const methods = () => request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method);
+    await mount(surface); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(notAttempted.error));
+    expect(methods()).toEqual(["POST"]);
+    for (let i = 0; i < 2; i++) {
+      await click(recovery);
+      expect(button(begin)).toBeUndefined();
+      expect(button(confirm)).toBeUndefined();
+    }
+    await click(recovery);
+    await click(begin);
+    expect(methods()).toEqual(["POST", "GET", "GET", "GET"]);
+    await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(methods()).toEqual(["POST", "GET", "GET", "GET", "POST"]);
+  });
+
+  it.each([
+    { error: notAttempted.error },
+    { ...notAttempted, code: "claim_decision_not_attempted" },
+    { ...notAttempted, status: "withdrawn" },
+    { code: notAttempted.code },
+  ])("does not retry a withdrawal on an ambiguous 503 (%j)", async failure => {
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(pending);
+      if (path === exact && method === "POST") return Response.json(failure, { status: 503 });
+      if (path === exact) return Response.json({ ...receipt, status: "pending" });
+      throw new Error("Unexpected request");
+    });
+    await mount(); await click(begin); await click(confirm); await click(recovery);
+    expect(button(begin)).toBeUndefined();
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method))
+      .toEqual(["POST", "GET", "GET"]);
+  });
+
+  it("honours an approval made between a refused withdrawal and the manual receipt check", async () => {
+    let approved = false;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(approved ? { status: "approved", managementAvailable: false } : pending);
+      if (path === exact && method === "POST") return Response.json(notAttempted, { status: 503 });
+      if (path === exact) return Response.json({ ...receipt, status: approved ? "approved" : "pending" });
+      throw new Error("Unexpected request");
+    });
+    await mount(); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(notAttempted.error));
+    approved = true;
+    await click(recovery);
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande a été approuvée."));
+    expect(button(begin)).toBeUndefined();
+    expect(host).not.toHaveTextContent(positive);
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method))
+      .toEqual(["POST", "GET"]);
+  });
+
   it("keeps an uncertain POST locked when only its receipt GET was refused", async () => {
     let reads = 0;
     const request = requestWith((path, method) => {

@@ -44,7 +44,10 @@ const details = { contactName: "Demandeur de recette", email: "withdrawal@exampl
 if (mode !== "ready") {
   assert.deepEqual(await pending(1), { status: ["rollback", "unavailable-resolved"].includes(mode) ? "rejected" : "pending" });
   await own(firstReceipt, { status: 404 });
-  await withdraw(firstReceipt, { status: 404 });
+  if (mode.startsWith("unavailable")) {
+    const result = await withdraw(firstReceipt, { status: 503 });
+    assert.equal(result.data.code, "claim_withdrawal_not_attempted");
+  } else await withdraw(firstReceipt, { status: 404 });
   console.log(`Claim withdrawal ${mode}: exact route absent or disabled, legacy status remains usable.`);
 } else {
   const review = async id => {

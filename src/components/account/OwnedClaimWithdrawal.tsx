@@ -91,6 +91,12 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
       } catch (error) {
         if (signal.aborted) return;
         if (deniedSession(error)) return rememberSession({ ...submitted, writeRefused: true });
+        if (error instanceof QmapsRequestError && error.status === 503 && error.code === "claim_withdrawal_not_attempted") {
+          // Recheck this exact receipt on demand. A decision may arrive during the outage.
+          remember({ ...submitted, writeRefused: true });
+          setNotice(error.message);
+          return;
+        }
         if (error instanceof QmapsRequestError && error.status === 409 && error.message === "La demande n’est plus en attente") {
           return resolved(claimId, false);
         }

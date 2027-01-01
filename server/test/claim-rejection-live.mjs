@@ -37,6 +37,11 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
         error: "Décision indisponible. Vérifiez à nouveau la demande avant de confirmer.",
         code: "claim_decision_not_attempted",
       });
+    } else if (status === 503 && method === "POST" && path.includes("/claim/withdrawals/")) {
+      assert.deepEqual(result, {
+        code: "claim_withdrawal_not_attempted",
+        error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
+      });
     } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     assert.ok(!JSON.stringify(result).includes(privateNote), "Internal notes never appear on these routes");
     return result;
@@ -344,8 +349,8 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   const withdrawalReceipt = { account: applicant.user_id, placeId: legacyPlace, claimId: withdrawnId, status: "withdrawn" };
   const readWithdrawal = (member = applicant, options = {}) =>
     send(scoped(withdrawalPath(withdrawnId), member), { member, privateCache: true, ...options });
-  const withdraw = (id, status = 200) => send(scoped(withdrawalPath(id), applicant), {
-    member: applicant, method: "POST", data: { confirmed: true }, status, privateCache: true,
+  const withdraw = (id, status = 200, options = {}) => send(scoped(withdrawalPath(id), applicant), {
+    member: applicant, method: "POST", data: { confirmed: true }, status, privateCache: true, ...options,
   });
   const verifyHistoricalContext = async (placeId, reason, status) => {
     let after;
@@ -392,7 +397,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     assert.deepEqual(await readExact(legacyPlace, withdrawnAttempt.requestId), { ...withdrawn, requestId: withdrawnAttempt.requestId });
     assert.deepEqual(await replay(legacyPlace, withdrawnAttempt.requestId), { ...withdrawn, requestId: withdrawnAttempt.requestId });
     await verifyHistoricalContext(legacyPlace, "withdrawn", "rejected");
-    await withdraw(withdrawnId, 404);
+    await withdraw(withdrawnId, 503);
     assert.deepEqual(await readWithdrawal(), withdrawalReceipt);
     nextAttempt = await submit(legacyPlace, applicant);
     assert.deepEqual(await readState(legacyPlace), { status: "pending" });
@@ -403,20 +408,42 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   const pendingWithdrawal = await readState(legacyPlace);
   assert.equal(pendingWithdrawal.status, "pending");
   assert.notEqual(pendingWithdrawal.claimId, withdrawnId);
-  for (const readRoutine of ["public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)",
-    "public.qmaps_read_place_claim_withdrawal(uuid,uuid)"]) {
-    sql(`REVOKE EXECUTE ON FUNCTION ${readRoutine} FROM authenticated`);
-    try {
-      assert.deepEqual(await readState(legacyPlace), { status: "pending" });
-      assert.deepEqual(await readExact(legacyPlace, nextAttempt.requestId), { status: "pending", requestId: nextAttempt.requestId });
-      if (readRoutine.includes("withdrawal_context")) assert.deepEqual(await readWithdrawal(), withdrawalReceipt);
-      else await readWithdrawal(applicant, { status: 404 });
-      await withdraw(pendingWithdrawal.claimId, 404);
-    } finally {
-      sql(`GRANT EXECUTE ON FUNCTION ${readRoutine} TO authenticated`);
+  const pendingIdToWithdraw = pendingWithdrawal.claimId;
+  const snapshot = () => sql(`SELECT row_to_json(r) FROM public.business_claim_requests r WHERE id=:'id';
+    SELECT row_to_json(b) FROM public.businesses b WHERE id=:'legacy';`, { id: pendingIdToWithdraw });
+  const beforeWithdrawal = snapshot();
+  const reader = "public.qmaps_read_place_claim_withdrawal(uuid,uuid)";
+  for (const routine of [writeRoutine, "public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)", reader]) {
+    const originalName = routine.slice("public.".length, routine.indexOf("("));
+    const args = routine.slice(routine.indexOf("("));
+    for (const [disable, restore] of [
+      [`REVOKE EXECUTE ON FUNCTION ${routine} FROM authenticated`, `GRANT EXECUTE ON FUNCTION ${routine} TO authenticated`],
+      [`ALTER FUNCTION ${routine} RENAME TO paused_withdrawal`,
+        `ALTER FUNCTION public.paused_withdrawal${args} RENAME TO ${originalName}`],
+    ]) {
+      sql(disable);
+      try {
+        for (const browser of [true, false]) {
+          await withdraw(pendingIdToWithdraw, 401, { browser, member: undefined });
+          await withdraw(pendingIdToWithdraw, 409, { browser, member: unrelated });
+          await withdraw(pendingIdToWithdraw, 400, { browser, data: { confirmed: false } });
+          await withdraw(pendingIdToWithdraw, 503, { browser });
+          assert.deepEqual(await readState(legacyPlace, applicant, { browser }), { status: "pending" });
+          assert.deepEqual(await readExact(legacyPlace, nextAttempt.requestId, applicant, { browser }),
+            { status: "pending", requestId: nextAttempt.requestId });
+          if (routine === reader) await readWithdrawal(applicant, { browser, status: 404 });
+          else assert.deepEqual(await readWithdrawal(applicant, { browser }), withdrawalReceipt);
+          assert.ok(snapshot() === beforeWithdrawal, "An unavailable withdrawal cannot change the claim or listing");
+        }
+      } finally {
+        sql(restore);
+      }
+      assert.deepEqual(await readState(legacyPlace), pendingWithdrawal);
+      assert.deepEqual(await send(scoped(withdrawalPath(pendingIdToWithdraw), applicant),
+        { member: applicant, privateCache: true }), { ...withdrawalReceipt, claimId: pendingIdToWithdraw, status: "pending" });
     }
   }
-  assert.deepEqual(await readState(legacyPlace), pendingWithdrawal);
+  console.log("Claim withdrawal: 12 interruptions before execution, pending receipt preserved, no implicit write.");
   assert.deepEqual(await withdraw(pendingWithdrawal.claimId), { ...withdrawalReceipt, claimId: pendingWithdrawal.claimId });
   console.log("QMAPS claim withdrawal receipts stay readable without write access; incomplete withdrawal actions remain unavailable.");
 

@@ -1095,18 +1095,27 @@ async function route(req, res) {
       if (write) throw new ApiError(400, "Référence de dépôt réservée à la lecture");
       subject.requestId = claimReceiptRequestId(url.searchParams);
     }
-    return reply(res, 200, await scoped(viewer, async db => {
+    if (write) {
+      const data = await body(req, 1024);
+      if (Object.keys(data).length !== 1 || data.confirmed !== true)
+        throw new ApiError(400, "Confirmation du retrait requise");
+    }
+    const result = await scoped(viewer, async db => {
       const readiness = write ? claimWithdrawalReady :
         subject.requestId ? linkedClaimWithdrawalReady : claimWithdrawalReceiptReady;
       const { rows: [capability] } = await db.query(`SELECT (${readiness}) AS available`);
-      if (!capability.available) throw new ApiError(404, "Retrait des demandes indisponible");
-      if (write) {
-        const data = await body(req, 1024);
-        if (Object.keys(data).length !== 1 || data.confirmed !== true)
-          throw new ApiError(400, "Confirmation du retrait requise");
+      if (!capability.available) {
+        if (write) return null;
+        throw new ApiError(404, "Retrait des demandes indisponible");
       }
       return claimWithdrawal(db, subject, write);
-    }, { readOnly: !write }));
+    }, { readOnly: !write });
+    // Only the preflight refusal proves the withdrawal query never ran.
+    if (result === null) return reply(res, 503, {
+      code: "claim_withdrawal_not_attempted",
+      error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
+    });
+    return reply(res, 200, result);
   }
   if (claimSubmission) {
     const viewer = requireUser(id);
