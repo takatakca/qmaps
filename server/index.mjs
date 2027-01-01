@@ -172,14 +172,17 @@ const ownerTransferPageSize = 100;
 const transferProjection = `
   q.*, public.qmaps_owner_transfer_review_version(q.id, q."placeId", q."currentOwnerId", q."requestedOwnerId",
     q."placeName", q.reason, q."createdAt", q."approvalAvailable") AS "reviewVersion"`;
+const transferVersionReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)'), 'EXECUTE') IS TRUE`;
+const transferListReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_pending_owner_transfers()'), 'EXECUTE') IS TRUE`;
 const ownerTransferReady = `
-  to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
+  (${transferVersionReady}) AND (${transferListReady})
+  AND to_regclass('qmaps_private.owner_transfer_decisions') IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM (VALUES
-      ('public.qmaps_pending_owner_transfers()'),
       ('public.qmaps_read_owner_transfer_decision(uuid)'),
       ('public.qmaps_decide_standalone_owner_transfer(uuid,uuid,uuid,uuid,text,text)'),
-      ('public.qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)'),
       ('public.qmaps_decide_reviewed_owner_transfer(uuid,uuid,uuid,uuid,text,text,text)')
     ) AS required(signature)
     WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
@@ -861,16 +864,24 @@ async function route(req, res) {
         throw error;
       }
     }
-    if (method === "GET" && target?.toLowerCase() === "page" && !decision) {
+    const paged = target?.toLowerCase() === "page";
+    if (method === "GET" && !decision && (!target || paged)) {
+      // A missing queue function is not a change in the viewer's role.
+      // Keep the other projection and the individual receipt independent.
+      const queueReady = paged ? ownerTransferPagingReady : transferListReady;
       const result = await scoped(viewer, async db => {
         const { rows: [{ allowed, available }] } = await db.query(
-          `SELECT public.has_role(auth.uid(),'admin') AS allowed, (${ownerTransferPagingReady}) AS available`,
+          `SELECT public.has_role(auth.uid(),'admin') AS allowed,
+            (${transferVersionReady}) AND (${queueReady}) AS available`,
         );
         if (!allowed) throw new ApiError(403, "Accès administrateur requis");
         if (!available) throw new ApiError(404, "Introuvable");
+        if (!paged)
+          return db.query(`SELECT ${transferProjection} FROM public.qmaps_pending_owner_transfers() q ORDER BY q."createdAt",q.id`);
         const cursor = timestampCursor(url.searchParams, "Curseur de transfert invalide");
         return db.query(`SELECT ${transferProjection} FROM public.qmaps_pending_owner_transfers_page($1,$2) q ORDER BY q."createdAt",q.id`, cursor);
       }, { readOnly: true });
+      if (!paged) return reply(res, 200, result.rows);
       const items = result.rows.slice(0, ownerTransferPageSize).map(({ cursorTime, ...row }) => row);
       const last = result.rows[ownerTransferPageSize - 1];
       const nextCursor = result.rows.length > ownerTransferPageSize ? encodeTimestampCursor(last.cursorTime, last.id) : null;
@@ -879,10 +890,9 @@ async function route(req, res) {
     if (target && (target.length !== 36 || !uuidValue.test(target)))
       throw new ApiError(404, "Demande introuvable");
     if (method === "GET" && !decision) {
-      const result = await scoped(viewer, db => target
-        ? db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target])
-        : db.query(`SELECT ${transferProjection} FROM public.qmaps_pending_owner_transfers() q ORDER BY q."createdAt",q.id`), { readOnly: true });
-      return reply(res, 200, target ? first(result) : result.rows);
+      const result = await scoped(viewer, db =>
+        db.query("SELECT * FROM public.qmaps_read_owner_transfer_decision($1)", [target]), { readOnly: true });
+      return reply(res, 200, first(result));
     }
     if (method === "POST" && target && ["approve", "reject"].includes(decision)) {
       const [place, previousOwner, successor, note, reviewVersion] = ownerTransferDecision(await body(req));

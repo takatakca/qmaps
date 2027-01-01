@@ -17,6 +17,7 @@ const scopes = {
 };
 const preferences = "/me/directory-preferences";
 const decisionHistoryPath = "/console/claim-decisions";
+const transferPagePath = "/console/owner-transfers/page";
 const existingSessionsFlag = "--existing-sessions";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -39,7 +40,9 @@ const hasNoStore = (response, requirePrivate = false) => {
   return (!requirePrivate || cache.includes("private")) && cache.includes("no-store") && !cache.includes("public");
 };
 const hasPrivateCache = response => hasNoStore(response, true);
-const isHistoryId = value => isUuid(value) && value === value.toLowerCase();
+const isCanonicalId = value => isUuid(value) && value === value.toLowerCase();
+const isQueueTimestamp = value => typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value);
 function isDecisionHistory(page, account, approvedClaimId) {
   if (!exactFields(page, ["account", "items"]) || page.account !== account ||
       !Array.isArray(page.items) || page.items.length > 25) return false;
@@ -47,12 +50,11 @@ function isDecisionHistory(page, account, approvedClaimId) {
   let previous = Infinity;
   for (const row of page.items) {
     if (!exactFields(row, ["id", "placeId", "placeName", "status", "reviewedAt"]) ||
-        !isHistoryId(row.id) || seen.has(row.id) || !["approved", "rejected"].includes(row.status) ||
+        !isCanonicalId(row.id) || seen.has(row.id) || !["approved", "rejected"].includes(row.status) ||
         (row.id === approvedClaimId && row.status !== "approved")) return false;
-    const named = isHistoryId(row.placeId) && typeof row.placeName === "string" && row.placeName.trim().length > 0;
+    const named = isCanonicalId(row.placeId) && typeof row.placeName === "string" && row.placeName.trim().length > 0;
     if (!named && (row.placeId !== null || row.placeName !== null)) return false;
-    if (typeof row.reviewedAt !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(row.reviewedAt))
-      return false;
+    if (!isQueueTimestamp(row.reviewedAt)) return false;
     const time = Date.parse(row.reviewedAt);
     if (!Number.isFinite(time) || time > previous) return false;
     previous = time;
@@ -60,6 +62,30 @@ function isDecisionHistory(page, account, approvedClaimId) {
   }
   // A full page may omit an older approval. Its exact receipt is checked separately.
   return !approvedClaimId || seen.has(approvedClaimId) || page.items.length === 25;
+}
+function isTransferPage(page, account, previous) {
+  if (!exactFields(page, ["items", "nextCursor"]) || !Array.isArray(page.items) || page.items.length > 100) return false;
+  const cursor = page.nextCursor;
+  if (cursor !== null && (page.items.length !== 100 || typeof cursor !== "string" ||
+      !/^[A-Za-z0-9_-]{1,160}$/.test(cursor) || cursor === previous?.nextCursor)) return false;
+  const seen = new Set(previous?.items.map(row => row.id));
+  // The cursor retains microseconds. Different database times can share a JSON millisecond.
+  let last = previous ? Date.parse(previous.items.at(-1).createdAt) : -Infinity;
+  for (const row of page.items) {
+    if (!exactFields(row, ["id", "placeId", "placeName", "currentOwnerId", "requestedOwnerId", "createdAt",
+      "reason", "approvalAvailable", "reviewVersion"]) ||
+      ![row.id, row.placeId, row.currentOwnerId, row.requestedOwnerId].every(isCanonicalId) || seen.has(row.id) ||
+      row.currentOwnerId === row.requestedOwnerId || typeof row.approvalAvailable !== "boolean" ||
+      (row.approvalAvailable && row.requestedOwnerId === account.toLowerCase()) ||
+      typeof row.placeName !== "string" || !row.placeName.trim() || !isNullableText(row.reason) ||
+      typeof row.reviewVersion !== "string" || !/^[0-9a-f]{64}$/.test(row.reviewVersion) ||
+      !isQueueTimestamp(row.createdAt)) return false;
+    const time = Date.parse(row.createdAt);
+    if (!Number.isFinite(time) || time < last) return false;
+    last = time;
+    seen.add(row.id);
+  }
+  return true;
 }
 const isPhotoReportPage = page => exactFields(page, ["items", "nextCursor"]) &&
   Array.isArray(page.items) && page.items.length <= 50 &&
@@ -255,6 +281,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       throw new Error(`${label} — requête échouée ou redirigée.`);
     }
     must(response.status === status, `${label} — HTTP ${response.status}, attendu ${status}.`);
+    if (route === transferPagePath)
+      must(hasPrivateCache(response), `${origin} — la file des transferts exige une réponse privée sans mise en cache.`);
     if (route === decisionHistoryPath)
       must(hasPrivateCache(response), `${origin} — historique des décisions requis en réponse privée sans mise en cache.`);
     return response;
@@ -311,6 +339,18 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     const refused = await get(session, "/console", 403);
     must(refused?.error === "Accès propriétaire requis", `${session.origin} — l’API QMAPS ne confirme pas le refus de la console.`);
   };
+  async function verifyTransfers(session) {
+    const read = async previous => {
+      const params = new URLSearchParams({ account: session.id });
+      if (previous) params.set("after", previous.nextCursor);
+      const page = await get(session, `${transferPagePath}?${params}`);
+      must(isTransferPage(page, session.id, previous), `${session.origin} — file des transferts incohérente.`);
+      return page;
+    };
+    // Sample one continuation only. Another reviewer may have emptied it since the first read.
+    const first = await read();
+    if (first.nextCursor !== null) await read(first);
+  }
   async function verifyModeration(session) {
     const photoPagePath = "/console/photo-reports/page";
     const receiptPath = `/console/listing-reports/${listingReportId}/receipt`;
@@ -401,7 +441,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       const entry = roles[0] === "ADMIN" ? "/console" : "/me/places";
       anonymousPaths.push(roles.length === 1 ? entry : preferences);
     }
-    if (roles.includes("ADMIN") && scope !== "admin-moderation") anonymousPaths.push(decisionHistoryPath);
+    if (roles.includes("ADMIN") && scope !== "admin-moderation") anonymousPaths.push(decisionHistoryPath, transferPagePath);
     const sessions = [];
     for (const origin of selectedOrigins) {
       for (const path of anonymousPaths) {
@@ -472,6 +512,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           `${origin} — console QMAPS inattendue.`);
         must(adminConsole.claim_decision_history_available === true,
           `${origin} — historique des décisions indisponible dans la console.`);
+        must(adminConsole.owner_transfers_available === true && adminConsole.owner_transfer_paging_available === true,
+          `${origin} — file paginée des transferts indisponible dans la console.`);
         async function verifyApproval() {
           const receipt = await get(admin, `${receiptPath}?${account}`);
           must(receipt?.id === approvedClaimId && receipt.status === "approved" &&
@@ -488,7 +530,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           `${origin} — demande approuvée encore en attente dans la file.`);
         must(!queue.some(row => history.items.some(item => item.id === row.id.toLowerCase())),
           `${origin} — une décision de l’historique figure encore dans la file.`);
-        const protectedReads = [consolePath, queuePath, decisionHistoryPath];
+        await verifyTransfers(admin);
+        const protectedReads = [consolePath, queuePath, decisionHistoryPath, transferPagePath];
         if (receiptPath) protectedReads.push(receiptPath);
         for (const path of protectedReads) {
           const refusal = await get(admin, `${path}?${otherAccount}`, 409);
@@ -524,9 +567,9 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           `${origin} — la fiche de recette n’est pas accessible au client.`);
       }
       sessions.push(current);
-      const result = scope === "admin-approval" ? "historique et reçu exact relus, approbation de cet administrateur et attribution actuelle confirmées" :
+      const result = scope === "admin-approval" ? "file des transferts, historique et reçu exact relus, approbation de cet administrateur et attribution actuelle confirmées" :
         scope === "admin-moderation" ? "page photo et reçu exact de modération relus, contexte de compte différent refusé" :
-        scope === "admin" ? "console, historique des décisions et file de revendications lisibles, aucune décision envoyée" :
+        scope === "admin" ? "console, historique des décisions, revendications et transferts lisibles, aucune décision envoyée" :
         scope === "claim-receipt" ? "reçu de dépôt approuvé, gestion actuelle et neuf sections confirmés" :
         scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :

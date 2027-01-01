@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une file de transferts indisponible du refus de rôle et vérifier la pagination | 310 tests ciblés réussis, 101 demandes et deux transferts successifs sans perte du nº 35, suivre la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier l’historique des décisions et le nº 35 après attribution et changement de nom | deux faux positifs corrigés, deux historiques administrateur isolés, six consultations et deux retraits conservés, 259 tests ciblés réussis, vérifier la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | signaler l’indisponibilité des reçus liés aux deux routes de santé et vérifier la reprise du nº 35 | quatre faux positifs corrigés, deux archives incomplètes refusées, 225 tests ciblés et 13 tests du registre réussis, confirmer la CI sous gel VPS2

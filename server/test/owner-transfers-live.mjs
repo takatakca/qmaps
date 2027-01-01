@@ -248,6 +248,28 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   for (const after of ["", "invalid"])
     await send(`${bound(pagePath, admin)}&after=${after}`, { member: admin, status: 400 });
 
+  // A missing queue dependency must not look like a revoked admin role.
+  // Check both projections independently and preserve the exact receipt.
+  for (const [signature, legacyStatus, pageStatus] of [
+    ["qmaps_owner_transfer_review_version(uuid,uuid,uuid,uuid,text,text,timestamptz,boolean)", 404, 404],
+    ["qmaps_pending_owner_transfers()", 404, 200],
+    ["qmaps_pending_owner_transfers_page(timestamptz,uuid)", 200, 404],
+  ]) {
+    sql(`REVOKE EXECUTE ON FUNCTION public.${signature} FROM authenticated;`);
+    try {
+      for (const [read, status] of [[queue, legacyStatus], [page, pageStatus]]) {
+        await read(admin, { status });
+        await read(admin, { status, browser: false });
+        await read(owner, { status: 403 });
+        await read(admin, { member: otherAdmin, status: 409 });
+      }
+      assert.deepEqual(await get(transfer, actors[winner]), approved);
+    } finally {
+      sql(`GRANT EXECUTE ON FUNCTION public.${signature} TO authenticated;`);
+    }
+    assert.deepEqual((await page()).items, await queue());
+  }
+
   // Put three UUIDs that sort first at the later timestamp, so the rows on
   // either side of the page boundary share the same PostgreSQL microsecond.
   const prefix = randomUUID().slice(0, 24);
