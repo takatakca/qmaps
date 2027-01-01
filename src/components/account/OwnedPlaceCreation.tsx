@@ -112,7 +112,7 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
           // In the mixed fleet, an old endpoint can refuse the dedicated path,
           // but an earlier ambiguous attempt must not fall back to legacy writes.
           if (!attempt && (!next.keyed || error.status !== 404)) remember(null);
-          if (error.status === 409 && error.message === "Session modifiée") throw new Error(sessionChanged);
+          if (!next.keyed && error.status === 409 && error.message === "Session modifiée") throw new Error(sessionChanged);
           throw error;
         }
         setMessage({ error: true, text: unconfirmed });
