@@ -295,6 +295,34 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(requests).toEqual(["PUT réglages", "GET catalogue"]);
   });
 
+  it.each([
+    [true, false, true], [false, false, false], [true, true, false], [false, true, true],
+  ])("propose de relire les droits après une panne du catalogue sans répéter le réglage (lien direct %s, réponse perdue %s, transfert %s)",
+    async (direct, lost, transferred) => {
+      let offline = true;
+      const requests = await toggleWaitlist(direct, lost, () => offline
+        ? Response.json({ error: "Indisponible" }, { status: 503 })
+        : Response.json(transferred ? [] : [withWaitlist]));
+      const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Revérifier mes droits");
+      await vi.waitFor(() => expect(host).toHaveTextContent("Impossible de vérifier vos droits de gestion."));
+      expect(host.textContent?.includes("La modification de la liste d’attente a été refusée.")).toBe(!lost);
+      expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+      expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull();
+      expect(requests).toEqual(["PUT réglages", "GET catalogue"]);
+
+      offline = false;
+      await act(async () => retry()!.click());
+      if (transferred) {
+        await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+        expect(host.querySelector("#owned-profile-name")).toBeNull();
+      } else {
+        await vi.waitFor(() => expect(host).toHaveTextContent("La liste d’attente est ouverte."));
+        expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+      }
+      expect(retry()).toBeUndefined();
+      expect(requests).toEqual(["PUT réglages", "GET catalogue", "GET catalogue", ...(transferred ? [] : ["GET public"])]);
+    });
+
   const ownerHistoryUrl = "/api/v1/browser/places/" + placeId + "/history?account=qa-owner";
   const ownerSpecialHoursUrl = "/api/v1/browser/places/" + placeId + "/special-hours?account=qa-owner";
   const ownerHoursUrl = "/api/v1/browser/places/" + placeId + "/hours?account=qa-owner";

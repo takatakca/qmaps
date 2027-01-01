@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver le refus du réglage et relire les droits après une panne du catalogue | quatre échecs corrigés, 306 tests ciblés et reprise Chromium 403 puis 503 sans renvoi du PUT, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier la gestion après changement de la liste d’attente même si le réglage est déjà appliqué | neuf échecs corrigés et cinq transferts vérifiés dans Chromium sans répéter le PUT, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser la page courante des revendications avec les droits et noms du dernier catalogue | cinq échecs corrigés et 23 demandes vérifiées sur deux pages dans Chromium, confirmer la CI sous gel VPS2

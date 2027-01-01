@@ -11,7 +11,7 @@ const changedSession = "Le compte a changé. Ouvrez de nouveau la gestion de cet
 export default function OwnedWaitlistSettings({ place, viewer, checkManagement }: {
   place: string;
   viewer: string;
-  checkManagement?: () => Promise<boolean>;
+  checkManagement?: (refused: boolean) => Promise<boolean>;
 }) {
   const cache = useQueryClient();
   const path = `places/${encodeURIComponent(place)}/guest-settings`;
@@ -49,7 +49,7 @@ export default function OwnedWaitlistSettings({ place, viewer, checkManagement }
       if (!fresh.isSuccess || signal.aborted) return;
       // Settings are public. The new owner might already have made this change.
       if (fresh.data.waitlist === waitlist) {
-        await checkManagement?.().catch(() => false);
+        await checkManagement?.(false).catch(() => false);
         return;
       }
       if (await withOwnedRequestDeadline(signal, currentDirectoryAccount) !== viewer) {
@@ -78,7 +78,7 @@ export default function OwnedWaitlistSettings({ place, viewer, checkManagement }
       if (signal.aborted) return;
       // Ownership may have changed before the response, even for a successful PUT.
       if (checkManagement) {
-        const managed = await checkManagement().catch(() => false);
+        const managed = await checkManagement(refused).catch(() => false);
         if (signal.aborted || !managed) return;
       }
       const confirmed = await settings.refetch();

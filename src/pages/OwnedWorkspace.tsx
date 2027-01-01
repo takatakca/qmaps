@@ -408,6 +408,14 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     const latest = await refreshList();
     return latest.isSuccess && latest.data.some(item => item.id === selectedId);
   }, [onProfileMissing, refreshList, selectedId]);
+  // The settings editor unmounts when the private catalogue becomes unavailable.
+  // Keep the outcome here only until a fresh catalogue or a different selection.
+  const [waitlistCheck, setWaitlistCheck] = useState<"refused" | "unconfirmed" | null>(null);
+  useEffect(() => setWaitlistCheck(null), [list.dataUpdatedAt, selectedRevision]);
+  function checkWaitlistManagement(refused: boolean) {
+    setWaitlistCheck(refused ? "refused" : "unconfirmed");
+    return checkManagement();
+  }
   const postsPlace = merchantSessionRefusal || selectedGrantRemoved ? undefined : selected?.id;
   const posts = useQuery({
     queryKey: postListKey(postsPlace),
@@ -739,10 +747,23 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             <Button asChild variant="outline">
               <Link to={ownedListingReviewManagementUrl(managedPlace.id)}>Gérer les avis</Link>
             </Button>}
+          {tab === "merchant" && waitlistCheck && list.isRefetchError && (
+            <div className="space-y-2 rounded-md border p-3">
+              <p role="alert">
+                {waitlistCheck === "refused"
+                  ? "La modification de la liste d’attente a été refusée."
+                  : "Le réglage de la liste d’attente reste à confirmer."}{" "}
+                Impossible de vérifier vos droits de gestion.
+              </p>
+              <Button type="button" variant="outline" disabled={list.isFetching} onClick={() => void checkManagement()}>
+                Revérifier mes droits
+              </Button>
+            </div>
+          )}
           {waitlistQueueAvailable && !selectedExampleTitle &&
             managedPlace?.waitlist_settings_available === true &&
             <OwnedWaitlistSettings key={`waitlist-settings:${user.id}:${selected.id}`} place={selected.id} viewer={user.id}
-              checkManagement={checkManagement} />}
+              checkManagement={checkWaitlistManagement} />}
           {waitlistQueueAvailable && !selectedExampleTitle &&
             <OwnedWaitlistQueue place={selected.id} viewer={user.id} />}
           {tab === "merchant" && !selectedExampleTitle && (
