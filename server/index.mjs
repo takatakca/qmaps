@@ -149,6 +149,10 @@ const adminClaimRejectionCodeReady = `has_function_privilege('authenticated',
 const claimRejectionReady = `(${applicantClaimRejectionCodeReady}) AND (${adminClaimRejectionCodeReady})
   AND has_function_privilege('authenticated',
     to_regprocedure('public.qmaps_reject_place_claim_with_code(uuid,text)'),'EXECUTE') IS TRUE`;
+const claimQueueReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_reviewable_place_claims(uuid)'),'EXECUTE') IS TRUE`;
+const claimDecisionReceiptReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_place_claim_decision(uuid)'),'EXECUTE') IS TRUE`;
 const claimDecisionHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_recent_place_claim_decisions()'),'EXECUTE') IS TRUE`;
 const claimWithdrawalContextReady = `has_function_privilege('authenticated',
@@ -542,6 +546,8 @@ async function route(req, res) {
         AND (${ownerPostWithdrawalReady})
         AND (${ownerPostEditReady})
         AND (${claimRejectionReady})
+        AND (${claimQueueReady})
+        AND (${claimDecisionReceiptReady})
         AND (${claimDecisionHistoryReady})
         AND (${listingReportModerationReady})
         AND (${ownClaimHistoryReady})
@@ -625,9 +631,7 @@ async function route(req, res) {
             ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
             ('public.qmaps_read_place_claim_submission(uuid,uuid)'),
             ('public.qmaps_pending_place_claims_with_availability()'),
-            ('public.qmaps_reviewable_place_claims(uuid)'),
             ('public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)'),
-            ('public.qmaps_read_place_claim_decision(uuid)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
             ('public.qmaps_edit_owned_place_profile(uuid,text,text)'),
             ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)'),
@@ -1114,14 +1118,18 @@ async function route(req, res) {
   if (consoleClaim && (consoleClaim[2] ? method === "POST" : method === "GET")) {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id, "Compte de revendication invalide");
-    if (method === "GET") return reply(res, 200, await scoped(id, consoleClaim[1] ? async db => {
-      let includeRejectionCode = false;
-      if (hasExactAccount(url.searchParams, id)) {
-        const { rows: [capability] } = await db.query(`SELECT (${adminClaimRejectionCodeReady}) AS available`);
-        includeRejectionCode = capability.available === true;
-      }
-      return readClaimDecision(db, consoleClaim[1], includeRejectionCode);
-    } : claimQueue, { readOnly: true }));
+    if (method === "GET") return reply(res, 200, await scoped(id, async db => {
+      const claimId = consoleClaim[1];
+      const withReason = claimId && hasExactAccount(url.searchParams, id);
+      // A reader outage must not look like a revoked role or block the other read.
+      const { rows: [access] } = await db.query(`
+        SELECT public.has_role(auth.uid(),'admin') AS allowed,
+          (${claimId ? claimDecisionReceiptReady : claimQueueReady}) AS available,
+          (${withReason ? adminClaimRejectionCodeReady : "false"}) AS reason`);
+      if (!access.allowed) throw new ApiError(403, "Accès refusé");
+      if (!access.available) throw new ApiError(503, "Lecture des demandes temporairement indisponible");
+      return claimId ? readClaimDecision(db, claimId, access.reason) : claimQueue(db);
+    }, { readOnly: true }));
     return reply(res, 200, await scoped(id, async db => {
       const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
       if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");

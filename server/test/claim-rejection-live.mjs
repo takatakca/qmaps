@@ -121,6 +121,33 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
 
   const followup = await submit(place, applicant);
   const followupId = await findClaim(place);
+  // A pending resubmission must stay separate from the first decision.
+  // Lose each reader independently without losing the administrator's role.
+  const queue = await send(scoped(queuePath, admin), { member: admin, privateCache: true });
+  const receiptPath = adminReceipt(exactId);
+  for (const [reader, path, expected, unaffected, preserved] of [
+    ["qmaps_reviewable_place_claims", queuePath, queue, receiptPath, decision],
+    ["qmaps_read_place_claim_decision", receiptPath, decision, queuePath, queue],
+  ]) {
+    sql(`REVOKE EXECUTE ON FUNCTION public.${reader}(uuid) FROM authenticated;`);
+    try {
+      for (const browser of [false, true]) {
+        const options = { browser, privateCache: true };
+        await send(path, { ...options, status: 401 });
+        await send(scoped(path, applicant), { ...options, member: applicant, status: 403 });
+        await send(scoped(path, admin), { ...options, member: otherAdmin, status: 409 });
+        await send(scoped(path, admin) + "&account=" + admin.user_id, { ...options, member: admin, status: 400 });
+        await send(scoped(path, admin), { ...options, member: admin, status: 503 });
+        await send(path, { ...options, member: admin, status: 503 });
+        assert.deepEqual(await send(scoped(unaffected, admin), { ...options, member: admin }), preserved);
+      }
+    } finally {
+      sql(`GRANT EXECUTE ON FUNCTION public.${reader}(uuid) TO authenticated;`);
+    }
+    assert.deepEqual(await send(scoped(path, admin), { member: admin, privateCache: true }), expected);
+    assert.deepEqual(dossier(), saved);
+  }
+  console.log("Claim console: independent queue and receipt interruptions recovered with the same admin session.");
   // Only the exact, account-bound pending read can authorize a withdrawal.
   assert.deepEqual(await readState(place), { status: "pending", claimId: followupId });
   assert.deepEqual(await send(latest(place), { member: applicant, privateCache: true }), { status: "pending" });
