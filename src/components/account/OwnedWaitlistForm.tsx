@@ -19,9 +19,10 @@ const statusText = {
 };
 type Status = keyof typeof statusText;
 type Receipt = { id: string; people: number | null; status: Status | null };
-type CancellationNote = "changed" | "unconfirmed" | "unavailable";
+type CancellationNote = "notAttempted" | "changed" | "unconfirmed" | "unavailable";
 const terminalStatuses = new Set<Status>(["declined", "cancelled", "completed"]);
 const cancellationNotes: Record<CancellationNote, string> = {
+  notAttempted: "L’annulation n’a pas été envoyée. Vous pouvez réessayer.",
   changed: "La demande a changé. Vérifiez son état avant de confirmer une nouvelle annulation.",
   unconfirmed: "L’annulation n’a pas été confirmée. Vérifiez l’état de votre demande.",
   unavailable: "L’annulation n’est pas disponible. Vous pouvez vérifier l’état de votre demande.",
@@ -145,6 +146,11 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
       confirmReceipt(received.id, received.status, people);
     } catch (failure) {
       if (submission.current !== write) return;
+      if (failure instanceof QmapsRequestError && failure.status === 503 && failure.code === "waitlist_signup_not_attempted") {
+        phase.current = "idle";
+        setError("La demande n’a pas été envoyée. Vous pouvez réessayer.");
+        return;
+      }
       const activeConflict = currentCapability.current && failure instanceof QmapsRequestError &&
         failure.status === 409 && failure.message === "Une demande est déjà active";
       if (failure instanceof QmapsRequestError && refusedBeforeCommit.has(failure.status) && !activeConflict) {
@@ -249,6 +255,10 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
       setReceipt(current => current?.id === id ? { ...current, status: "cancelled" } : current);
     } catch (failure) {
       if (cancellation.current !== request) return;
+      if (failure instanceof QmapsRequestError && failure.status === 503 && failure.code === "waitlist_cancellation_not_attempted") {
+        setCancellationNote("notAttempted");
+        return;
+      }
       if (failure instanceof QmapsRequestError && failure.status === 409 && failure.message === "La demande a déjà changé") {
         setCancellationNote("changed");
       } else if (failure instanceof QmapsRequestError && refusedBeforeCommit.has(failure.status)) {
@@ -324,7 +334,10 @@ export default function OwnedWaitlistForm({ place, viewer, canJoin, cancellation
           Confirmer l’annulation
         </Button>{" "}
         <Button type="button" variant="outline" onClick={() => setConfirmingCancel(false)}>Garder ma demande</Button>
-      </div> : <Button type="button" variant="outline" disabled={checkingStatus || cancelling} onClick={() => setConfirmingCancel(true)}>
+      </div> : <Button type="button" variant="outline" disabled={checkingStatus || cancelling} onClick={() => {
+        setCancellationNote(null);
+        setConfirmingCancel(true);
+      }}>
         Annuler ma demande
       </Button>)}
       {canPrepareAfterReceipt && <Button type="button" variant="outline" disabled={checkingStatus || cancelling || activeRead !== "idle"} onClick={() => void prepareAfterReceipt()}>

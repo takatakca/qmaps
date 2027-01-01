@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver les champs et redemander confirmation après une interruption avant écriture | 374 tests ciblés et reprise manuelle après transfert validés en recette, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver le réglage de liste après refus explicite avant écriture | quatre échecs reproduits, 368 tests ciblés et trois comptes Chromium vérifiés, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion de la file après une décision interrompue | 5 échecs reproduits puis 367 tests ciblés et parcours Chromium réussis, confirmer la CI sous gel VPS2
