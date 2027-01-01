@@ -22,7 +22,11 @@ export async function verifyOwnedStorefrontAction({ localApi, owner, observer, f
     assert.equal(response.status, status, `${method} ${route}`);
     if (privateCache) assert.deepEqual(response.headers.get("cache-control")?.split(",").map(v => v.trim()).sort(), ["no-store", "private"]);
     const result = await response.json();
-    if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
+    if (status === 503 && method === "PUT") {
+      assert.deepEqual(result, {
+        code: "storefront_action_not_attempted", error: "Enregistrement du bouton d’action temporairement indisponible.",
+      });
+    } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     return result;
   }
   const sql = statement => fixtureSql({ place, other, post, demo, owner: owner.user_id, observer: observer.user_id }, statement);
@@ -102,6 +106,40 @@ export async function verifyOwnedStorefrontAction({ localApi, owner, observer, f
     sql("UPDATE public.businesses SET owner_user_id=NULL WHERE id=:'demo';");
   }
 
+  // A lost PUT response must be verifiable. Simulate partial availability
+  // both before creation and while the listing already has a public action.
+  async function verifyOutages(action) {
+    const reader = "public.qmaps_read_owned_storefront_action(uuid)";
+    const writer = "public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean)";
+    const before = storefrontRow(), visible = await publicAction();
+    for (const routine of [reader, writer]) {
+      sql(`REVOKE EXECUTE ON FUNCTION ${routine} FROM authenticated;`);
+      try {
+        assert.equal((await catalogue()).find(row => row.id === place)?.owner_storefront_action_available, false);
+        for (const browser of [true, false]) {
+          const data = payload(action);
+          const options = { method: "PUT", data, browser, privateCache: true };
+          await send(route, { ...options, status: 401 });
+          await send(route, { ...options, member: observer, status: 409 });
+          await put({ ...data, confirmed: false }, owner, { browser, status: 400 });
+          if (routine === reader) {
+            await read(owner, { browser, status: 503 });
+          } else {
+            assert.deepEqual(await read(owner, { browser }), envelope(action));
+            await put(data, observer, { browser, status: 404 });
+          }
+          await put(data, owner, { browser, status: 503 });
+          assert.deepEqual(storefrontRow(), before);
+          assert.deepEqual(await publicAction({ browser }), visible);
+        }
+      } finally {
+        sql(`GRANT EXECUTE ON FUNCTION ${routine} TO authenticated;`);
+      }
+      assert.deepEqual(await read(), envelope(action));
+    }
+  }
+  await verifyOutages(null);
+
   // Creating a draft remains possible before the same account accepts terms.
   sql("UPDATE qmaps_private.accounts SET publication_terms=NULL WHERE user_id=:'owner';");
   assert.deepEqual(await put(payload(null, { ...draft, published: true }), owner, { status: 403 }),
@@ -138,6 +176,7 @@ export async function verifyOwnedStorefrontAction({ localApi, owner, observer, f
   assert.deepEqual(await publicAction({ browser: false }), { title: published.title, body: published.body, link_url: published.linkUrl });
   assert.equal(storefrontRow().id, firstRow.id);
   assert.equal(storefrontRow().created_at, firstRow.created_at);
+  await verifyOutages({ id: legacy.id, ...published });
   assert.equal(untouched(), originalPost);
 
   sql("UPDATE qmaps_private.accounts SET publication_terms=NULL WHERE user_id=:'owner';");

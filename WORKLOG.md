@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger le reçu du bouton d’action après attribution | insertion sans relecture et faux 403 reproduits puis corrigés sur HTTP Web et natif, nº 35 stable après transfert et retour arrière, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver les reçus de correction et de publication du menu après attribution | deux faux 404 reproduits puis corrigés sur HTTP Web et natif, nº 35 stable après transfert et retour arrière, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une création de brouillon de menu non tentée d’une interruption de lecture du reçu | reçu exact conservé en panne de création, contrôle Web et natif réussi, confirmer la CI sous gel VPS2

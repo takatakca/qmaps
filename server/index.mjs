@@ -109,14 +109,11 @@ const menuDraftWriter = "public.qmaps_create_owned_menu_draft(uuid,uuid,text,tex
 const ownerMenuDraftReady = `
   has_function_privilege('authenticated',to_regprocedure('${menuDraftReader}'),'EXECUTE') IS TRUE
   AND has_function_privilege('authenticated',to_regprocedure('${menuDraftWriter}'),'EXECUTE') IS TRUE`;
+const storefrontActionReader = "public.qmaps_read_owned_storefront_action(uuid)";
+const storefrontActionWriter = "public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean)";
 const ownerStorefrontActionReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owned_storefront_action(uuid)'),
-      ('public.qmaps_set_owned_storefront_action(uuid,jsonb,text,text,text,boolean)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+  has_function_privilege('authenticated',to_regprocedure('${storefrontActionReader}'),'EXECUTE') IS TRUE
+  AND has_function_privilege('authenticated',to_regprocedure('${storefrontActionWriter}'),'EXECUTE') IS TRUE`;
 const placeClaimRoute = new RegExp("^/v1/places/(" + uuid + ")/claim$", "i");
 const placeClaimSubmissionRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/receipt$", "i");
 const placeClaimWithdrawalRoute = new RegExp("^/v1/places/(" + uuid + ")/claim/withdrawals/(" + uuid + ")$", "i");
@@ -931,23 +928,38 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, viewer);
     const place = ownerStorefrontAction[1];
     if (place.length !== 36 || !uuidValue.test(place)) throw new ApiError(404, "Introuvable");
-    const readAction = () => scoped(viewer, db =>
-      db.query("SELECT * FROM public.qmaps_read_owned_storefront_action($1)", [place]), { readOnly: true });
-    if (method === "GET") return reply(res, 200, first(await readAction()));
-    const change = storefrontActionUpdate(await body(req, 65536));
-    if (change.published) {
+    const change = method === "PUT" ? storefrontActionUpdate(await body(req, 65536)) : null;
+    let termsError;
+    if (change?.published) {
       try {
         await requirePublishingTerms(viewer);
       } catch (error) {
-        if (error instanceof ApiError && error.status === 403) first(await readAction());
-        throw error;
+        if (!(error instanceof ApiError && error.status === 403)) throw error;
+        termsError = error;
       }
     }
     try {
-      const result = await scoped(viewer, db => db.query(
-        "SELECT * FROM public.qmaps_set_owned_storefront_action($1,$2,$3,$4,$5,$6)",
-        [place, change.expected, change.title, change.body, change.linkUrl, change.published],
-      ));
+      const result = await scoped(viewer, async db => {
+        const { readable, writable } = await editorRoutines(db, storefrontActionReader, storefrontActionWriter);
+        if (!readable) {
+          if (change) return null;
+          throw new ApiError(503, "Lecture du bouton d’action temporairement indisponible.");
+        }
+        if (!change || !writable || termsError) {
+          // Check ownership before reporting a refusal. Keep receipts readable
+          // even when this editor is no longer offered in the catalogue.
+          const receipt = await db.query("SELECT * FROM public.qmaps_read_owned_storefront_action($1)", [place]);
+          if (!change || !receipt.rowCount) return receipt;
+          if (termsError) throw termsError;
+          return null;
+        }
+        return db.query("SELECT * FROM public.qmaps_set_owned_storefront_action($1,$2,$3,$4,$5,$6)",
+          [place, change.expected, change.title, change.body, change.linkUrl, change.published]);
+      }, { readOnly: method === "GET" || !!termsError });
+      // Never tell the client a retry is safe after dispatching the write.
+      if (result === null) return reply(res, 503, {
+        code: "storefront_action_not_attempted", error: "Enregistrement du bouton d’action temporairement indisponible.",
+      });
       return reply(res, 200, first(result));
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "Le bouton d’action a changé depuis sa lecture");
