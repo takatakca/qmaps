@@ -827,6 +827,16 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
       } catch (failure) {
         if (signal.aborted) return;
         setConfirmed(false);
+        // Only the server's explicit pre-execution refusal permits a new
+        // review. A generic 503 may follow a committed decision.
+        if (failure instanceof QmapsRequestError && failure.status === 503 &&
+            failure.code === "claim_decision_not_attempted") {
+          replaceAttempt(attempt.id, null);
+          setSelectedReason(undefined);
+          setError(failure.message);
+          await query.refetch();
+          return;
+        }
         if (ambiguousResponse(failure)) {
           setError(unconfirmed);
           await readDecision(attempt, signal);

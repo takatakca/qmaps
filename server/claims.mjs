@@ -147,13 +147,16 @@ export async function readClaimDecision(db, claimId, includeRejectionCode = fals
     ? { ...decision, rejectionCode } : decision;
 }
 
-export function decideClaim(db, claimId, decision, confirmed, rejectionCode) {
+export function decideClaim(db, claimId, decision, confirmed, { available, rejectionCode }) {
   // A versioned object also fails closed on a previous API expecting literal true.
   const version = confirmed?.reviewVersion;
   if (typeof version !== "string" || !/^[0-9a-f]{64}$/.test(version) || Object.keys(confirmed).length !== 1)
     throw new ApiError(400, "Actualisez la console et confirmez la version examinée de la demande.");
   if (rejectionCode !== undefined && (decision !== "reject" || !rejectionCodes.has(rejectionCode)))
     throw new ApiError(400, "Motif de refus invalide");
+  // Only a refusal before the SQL call proves that no write was attempted.
+  // Once execution starts, any failure still requires the exact receipt.
+  if (!available) return null;
   return claimStatus(db.query(
     "SELECT * FROM public.qmaps_decide_reviewed_place_claim($1,$2,$3,$4)",
     [claimId, decision, rejectionCode ?? null, version],

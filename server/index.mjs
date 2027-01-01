@@ -159,6 +159,8 @@ const claimRejectionReady = `(${applicantClaimRejectionCodeReady}) AND (${adminC
     to_regprocedure('public.qmaps_reject_place_claim_with_code(uuid,text)'),'EXECUTE') IS TRUE`;
 const claimQueueReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_reviewable_place_claims(uuid)'),'EXECUTE') IS TRUE`;
+const claimDecisionReady = `has_function_privilege('authenticated',
+  to_regprocedure('public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)'),'EXECUTE') IS TRUE`;
 const claimDecisionReceiptReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_read_place_claim_decision(uuid)'),'EXECUTE') IS TRUE`;
 const claimDecisionHistoryReady = `
@@ -562,6 +564,7 @@ async function route(req, res) {
         AND (${legacyClaimSubmissionReady})
         AND (${claimRejectionReady})
         AND (${claimQueueReady})
+        AND (${claimDecisionReady})
         AND (${claimDecisionReceiptReady})
         AND (${claimDecisionHistoryReady})
         AND (${listingReportModerationReady})
@@ -642,7 +645,6 @@ async function route(req, res) {
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES
             ('public.qmaps_pending_place_claims_with_availability()'),
-            ('public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)'),
             ('public.qmaps_decide_place_claim(uuid,text,boolean)'),
             ('public.qmaps_edit_owned_place_profile(uuid,text,text)'),
             ('public.qmaps_edit_owned_place_profile_guarded(uuid,text,text,text,text)'),
@@ -1146,26 +1148,38 @@ async function route(req, res) {
       if (!access.available) throw new ApiError(503, "Lecture des demandes temporairement indisponible");
       return claimId ? readClaimDecision(db, claimId, access.reason) : claimQueue(db);
     }, { readOnly: true }));
-    return reply(res, 200, await scoped(id, async db => {
-      const roles = await db.query("SELECT public.has_role(auth.uid(),'admin') AS allowed");
-      if (!roles.rows[0].allowed) throw new ApiError(403, "Accès administrateur requis");
+    const decision = consoleClaim[2].toLowerCase();
+    const coded = decision === "reject-with-reason";
+    const result = await scoped(id, async db => {
+      // The versioned writer rechecks the queue under lock. Its internal
+      // calls run as the definer, so only their existence is needed here.
+      const { rows: [access] } = await db.query(`
+        SELECT public.has_role(auth.uid(),'admin') AS allowed,
+          (${claimDecisionReady})
+            AND to_regprocedure('public.qmaps_reviewable_place_claims(uuid)') IS NOT NULL
+            AND ${coded ? "true" : "to_regprocedure('public.qmaps_decide_place_claim(uuid,text,boolean)') IS NOT NULL"} AS available,
+          (${coded ? claimRejectionReady : "false"}) AS reason`);
+      if (!access.allowed) throw new ApiError(403, "Accès administrateur requis");
       const data = await body(req);
-      const decision = consoleClaim[2].toLowerCase();
       // Older APIs must refuse the explicit operation rather than turning a
       // coded rejection into an irreversible legacy rejection without a code.
-      if (decision === "reject-with-reason") {
+      if (coded) {
         if (!hasExactAccount(url.searchParams, id))
           throw new ApiError(400, "Compte de gestion invalide");
         if (!Object.hasOwn(data, "rejectionCode")) throw new ApiError(400, "Motif de refus requis");
-        const { rows: [capability] } = await db.query(`SELECT (${claimRejectionReady}) AS available`);
-        if (!capability.available) throw new ApiError(404, "Motif de refus indisponible");
-        return decideClaim(db, consoleClaim[1], "reject", data.confirmed, data.rejectionCode);
-      }
-      // Only reject-with-reason accepts a code. Never approve a contradictory decision.
-      if (Object.hasOwn(data, "rejectionCode"))
+        if (!access.reason) throw new ApiError(404, "Motif de refus indisponible");
+      } else if (Object.hasOwn(data, "rejectionCode")) {
         throw new ApiError(400, "Motif de refus inattendu");
-      return decideClaim(db, consoleClaim[1], decision, data.confirmed);
-    }));
+      }
+      return decideClaim(db, consoleClaim[1], coded ? "reject" : decision, data.confirmed, {
+        available: access.available, rejectionCode: data.rejectionCode,
+      });
+    });
+    if (result === null) return reply(res, 503, {
+      code: "claim_decision_not_attempted",
+      error: "Décision indisponible. Vérifiez à nouveau la demande avant de confirmer.",
+    });
+    return reply(res, 200, result);
   }
   if (method === "GET" && path === "/v1/directory") {
     checkExpectedAccount(url.searchParams, id);

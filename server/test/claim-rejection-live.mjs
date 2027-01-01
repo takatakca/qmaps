@@ -32,7 +32,12 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
       assert.deepEqual(response.headers.get("cache-control")?.split(",").map(v => v.trim()).sort(), ["no-store", "private"]);
     }
     const result = await response.json();
-    if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
+    if (status === 503 && method === "POST" && path.startsWith("console/claims/")) {
+      assert.deepEqual(result, {
+        error: "Décision indisponible. Vérifiez à nouveau la demande avant de confirmer.",
+        code: "claim_decision_not_attempted",
+      });
+    } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     assert.ok(!JSON.stringify(result).includes(privateNote), "Internal notes never appear on these routes");
     return result;
   }
@@ -80,6 +85,39 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     console.log("Baseline refuses the coded route and leaves the claim and reviewer state unchanged.");
     return;
   }
+  // An unavailable writer is not a revoked admin session. Nothing may fall
+  // back to an unversioned decision, even if the legacy routine is present.
+  const writer = "public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)";
+  const pendingSnapshot = () => sql(`SELECT row_to_json(r) FROM public.business_claim_requests r WHERE id=:'id';
+    SELECT row_to_json(b) FROM public.businesses b WHERE id=:'place';`, { id: exactId });
+  const untouched = pendingSnapshot();
+  for (const [disable, restore] of [
+    [`REVOKE EXECUTE ON FUNCTION ${writer} FROM authenticated`, `GRANT EXECUTE ON FUNCTION ${writer} TO authenticated`],
+    [`ALTER FUNCTION ${writer} RENAME TO paused_decision`,
+      "ALTER FUNCTION public.paused_decision(uuid,text,text,text) RENAME TO qmaps_decide_reviewed_place_claim"],
+    ["ALTER FUNCTION public.qmaps_reviewable_place_claims(uuid) RENAME TO paused_review",
+      "ALTER FUNCTION public.paused_review(uuid) RENAME TO qmaps_reviewable_place_claims"],
+  ]) {
+    sql(disable);
+    try {
+      for (const browser of [false, true]) {
+        await decide(exactId, "approve", {}, applicant, { browser, status: 403 });
+        await decide(exactId, "approve", {}, admin, { browser, member: otherAdmin, status: 409 });
+        await decide(exactId, "approve", {}, admin, { browser, member: undefined, status: 401 });
+        await decide(exactId, "approve", {}, admin, { browser, data: { confirmed: true }, status: 400 });
+        await decide(exactId, "reject-with-reason", { rejectionCode: "invalid" }, admin, { browser, status: 400 });
+        for (const action of ["approve", "reject", "reject-with-reason"]) {
+          await decide(exactId, action, action === "reject-with-reason" ? codeBody : {}, admin, { browser, status: 503 });
+          assert.equal((await readDecision(exactId, admin, { browser })).status, "pending");
+          assert.ok(pendingSnapshot() === untouched, "Decision outage must leave the request and listing unchanged");
+        }
+      }
+    } finally {
+      sql(restore);
+    }
+    assert.equal(await findClaim(place), exactId);
+  }
+  console.log("Claim decisions: 18 interruptions before execution, admin session preserved, no implicit write.");
   await decide(exactId, "reject", codeBody, admin, { status: 400 });
   assert.deepEqual(await readState(place), { status: "pending" });
   assert.deepEqual(await decide(exactId, "reject-with-reason", codeBody, admin, { browser: false }), rejected);

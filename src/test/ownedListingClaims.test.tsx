@@ -1766,6 +1766,81 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([approvePath]);
   });
 
+  it.each([approvePath, rejectPath, codedRejectPath])("exige une nouvelle confirmation après un refus avant exécution (%s)", async path => {
+    const coded = path === codedRejectPath;
+    const approval = path === approvePath;
+    const submit = approval ? confirmLabel : rejectLabel;
+    const before = { ...pendingRow, reviewVersion: "a".repeat(64) };
+    const after = { ...before, placeName: "Papeterie du canal", reviewVersion: "b".repeat(64) };
+    const writes: unknown[] = [];
+    const code = coded ? { rejectionCode: "contact_unverified" } : {};
+    const status = approval ? "approved" : "rejected";
+    const request = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === api + "me") return Response.json({ ...viewer, roles: ["admin"] });
+      if (url === overviewPath) return Response.json({ places: 1, accounts: 1, media: 0,
+        database: "PostgreSQL", claim_rejection_reason_available: coded });
+      if (url === "/qmaps-release.json") return Response.json({ sha: "a".repeat(40) });
+      if (url === "/api/v1/release") return Response.json({ service: "QMAPS", component: "api", sha: "b".repeat(40) });
+      if (["console/listing-reports", "console/photo-reports", "console/closures"].some(route => url === api + route + account))
+        return Response.json([]);
+      if (url === queuePath) return Response.json(writes.length === 2 ? [] : [writes.length ? after : before]);
+      if (url === path && options?.method === "POST") {
+        writes.push(JSON.parse(String(options.body)));
+        return writes.length === 1
+          ? Response.json({ code: "claim_decision_not_attempted", error: "Décision indisponible" }, { status: 503 })
+          : Response.json({ status });
+      }
+      if (url === detailPath) return Response.json({ id: claimId, status, decidedByViewer: true, attributionConfirmed: approval, ...code });
+      throw new Error("Opération inattendue");
+    });
+    vi.stubGlobal("fetch", request);
+    await open("/console");
+    const click = async (label: string) => {
+      await vi.waitFor(() => expect(button(label)).toBeEnabled());
+      await act(async () => button(label)!.click());
+    };
+    await click("Examiner la demande");
+    if (!approval) await click("Refuser");
+    const reason = () => host.querySelector<HTMLSelectElement>('select[name="claim-rejection-code"]')!;
+    const consent = async () => {
+      if (coded) await act(async () => {
+        reason().value = "contact_unverified";
+        reason().dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+      await click(submit);
+    };
+    await consent();
+    await vi.waitFor(() => expect(host).toHaveTextContent(after.placeName));
+    expect(host).toHaveTextContent("Décision indisponible");
+    expect(button(retryDecision)).toBeUndefined();
+    expect(button(submit)).toBeDisabled();
+    if (coded) expect(reason()).toHaveValue("");
+    expect(request.mock.calls.some(([url]) => url === detailPath)).toBe(false);
+    expect(writes).toEqual([{ confirmed: { reviewVersion: before.reviewVersion }, ...code }]);
+    await consent();
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+    expect(writes).toEqual([before, after].map(({ reviewVersion }) => ({ confirmed: { reviewVersion }, ...code })));
+  });
+
+  it.each([
+    { status: 503, payload: { error: "Décision indisponible" } },
+    { status: 503, payload: { error: "Interruption", code: "other" } },
+    { status: 503, payload: { error: "Interruption", code: "claim_decision_not_attempted", status: "approved" } },
+    { status: 500, payload: { error: "Interruption", code: "claim_decision_not_attempted" } },
+  ])("garde la décision en attente si le refus est ambigu ($status, $payload)", async ({ status, payload }) => {
+    const requests = await openApproval({
+      queue: () => Response.json([pendingRow]),
+      post: () => Response.json(payload, { status }),
+      detail: () => Response.json({ id: claimId, status: "pending", decidedByViewer: false, attributionConfirmed: false }),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(button(retryDecision)).toBeEnabled());
+    expect(button(confirmLabel)).toBeUndefined();
+    expect(button("Examiner la demande")?.matches(":enabled")).toBeFalsy();
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
+  });
+
   it.each(["match", "mismatch", "legacy after capability"])("needs an exact receipt for the selected applicant-facing reason (%s)", async mode => {
     const matches = mode === "match";
     const rolledBack = mode === "legacy after capability";
