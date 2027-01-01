@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { QmapsRequestError } from "@/lib/ownedApi";
-import { useOptionalOwnedSection } from "@/components/account/useOptionalOwnedSection";
+import { throwIfUpdateNotAttempted, useOptionalOwnedSection } from "@/components/account/useOptionalOwnedSection";
 
 export const sessionRejectedError = (error: unknown): error is QmapsRequestError =>
   error instanceof QmapsRequestError && (error.status === 401 ||
@@ -73,6 +73,7 @@ export function useOwnedPlaceSection<T>(
       return verify(reply, place);
     } catch (error) {
       if (request.signal.aborted) throw error;
+      throwIfUpdateNotAttempted(error, section);
       if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) {
         if (error.status === 403 || (error.status === 404 && !onManagementMissing) || sessionRejectedError(error)) {
           setRefusal({ endpoint, error });

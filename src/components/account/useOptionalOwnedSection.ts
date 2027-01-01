@@ -2,6 +2,16 @@ import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useState } from "react";
 import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
+// Only this PUT's explicit refusal rules out a write. Other failures still
+// need the editor's normal readback before another submission.
+export function throwIfUpdateNotAttempted(
+  error: unknown, section: "hours" | "special_hours" | "categories" | "history" | "amenities" | "attributes",
+) {
+  if (error instanceof QmapsRequestError && error.status === 503 && error.code === `${section}_update_not_attempted`) {
+    throw new Error("Enregistrement indisponible. Votre brouillon est conservé.");
+  }
+}
+
 export function useOptionalOwnedSection<T>({ endpoint, queryKey, checkManagement, verify, invalid }: {
   endpoint: string;
   queryKey: QueryKey;

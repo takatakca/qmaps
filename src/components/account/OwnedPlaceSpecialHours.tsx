@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { ownedApiWithDeadline, QmapsRequestError, type QmapsUser } from "@/lib/ownedApi";
 import { formatDateKey, isValidBlock, parseSpecialHours, type DayHours, type SpecialHours } from "@/lib/businessHours";
-import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
+import { throwIfUpdateNotAttempted, useOptionalOwnedSection } from "./useOptionalOwnedSection";
 
 type OwnedSpecialHours = { id: string; special_hours: unknown };
 type Edit = { dates: SpecialHours; baseline: string };
@@ -204,6 +204,7 @@ function SpecialHoursEditor({ place, viewer, onSpecialHoursMissing }: Props) {
       } catch (error) {
         if (signal.aborted) return;
         if (staleRevision(error)) { setMustReload(true); return; }
+        throwIfUpdateNotAttempted(error, "special_hours");
         if (scopeRefusal(error) || (error instanceof QmapsRequestError && error.status !== 408 && error.status < 500)) throw error;
       }
       setAwaiting({ submitted });

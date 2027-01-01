@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver la saisie dans les six autres rubriques si l’écriture n’a pas commencé | six échecs reproduits puis 147 tests ciblés réussis, contrôler la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | garder le reçu de dépôt accessible au retour dans la console | 43 tests ciblés réussis, relecture conservée sans nouvelle création et sans faux état vide, vérifier la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer le reçu du retrait nº 35 de la disponibilité des autres consultations | huit échecs corrigés, 139 tests et deux comptes Chromium par interface réussis sans nouvel envoi, confirmer la CI sous gel VPS2

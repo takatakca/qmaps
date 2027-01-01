@@ -9,7 +9,7 @@ import {
 } from "@/lib/businessHours";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { QmapsRequestError } from "@/lib/ownedApi";
-import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
+import { throwIfUpdateNotAttempted, useOptionalOwnedSection } from "./useOptionalOwnedSection";
 
 // Section « horaires » de la fiche du propriétaire. Mêmes mécanismes que les
 // autres sections (brouillon, version attendue, conflit 409, reçu exact,
@@ -304,6 +304,7 @@ export default function OwnedPlaceHours({ place, viewer, onSave, onHoursMissing 
           setRefusedWrite(refusal);
           void cache.cancelQueries({ queryKey, exact: true });
         }
+        throwIfUpdateNotAttempted(error, "hours");
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }

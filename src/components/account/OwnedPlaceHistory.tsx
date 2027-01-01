@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
+import { throwIfUpdateNotAttempted, useOptionalOwnedSection } from "./useOptionalOwnedSection";
 import { QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 type OwnedHistory = { id: string; founding_year: number | null; business_history: string | null };
@@ -158,6 +158,7 @@ export default function OwnedPlaceHistory({ place, viewer, onManagementMissing }
           }
           return;
         }
+        throwIfUpdateNotAttempted(error, "history");
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
       }
       if (signal.aborted) return;

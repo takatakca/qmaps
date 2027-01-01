@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
-import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
+import { throwIfUpdateNotAttempted, useOptionalOwnedSection } from "./useOptionalOwnedSection";
 
 // Section « catégories » de la fiche du propriétaire. Remplacement d'ensemble
 // avec les mêmes mécanismes qu'OwnedPlaceContact/Address : brouillon, version
@@ -326,6 +326,7 @@ export default function OwnedPlaceCategories({ place, viewer, onSave, onManageme
           setRefusal(blocked);
           void cache.cancelQueries({ queryKey, exact: true });
         }
+        throwIfUpdateNotAttempted(error, "categories");
         if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) throw error;
         return null;
       }
