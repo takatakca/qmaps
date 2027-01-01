@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | valider les anciennes commodités de la fiche avant comparaison dans PostgreSQL | cinq erreurs 500 devenues 400, anciennes valeurs valides et horaires préservés, confirmer la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préparer les archives altérées à partir de copies isolées de la restauration vérifiée après expiration des 12 minutes de CI | deux témoins acceptés, cinq écarts et deux échecs de préparation contrôlés, confirmer la CI complète sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les reçus de transfert restaurés et la persistance des retraits opposés nº 35 | trois archives altérées désormais refusées, cinq pertes simulées détectées par configuration, confirmer reprise PostgreSQL et CI sous gel VPS2

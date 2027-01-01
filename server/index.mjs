@@ -292,9 +292,9 @@ async function requirePublishingTerms(id) {
 const storableText = (value) => typeof value === "string" && value.isWellFormed() && !value.includes("\0");
 const nullablePlaceText = (value) => value === null || storableText(value);
 
-// Compare the original snapshot, including legacy shapes and longer notes.
+// Compare the original snapshot, including legacy fields and longer notes.
 // Reject only text that PostgreSQL cannot represent in jsonb.
-function hoursRevision(expected, invalid) {
+function jsonbRevision(expected, invalid) {
   if (expected === null) return null;
   return JSON.stringify(expected, (key, value) => {
     if (!storableText(key) || (typeof value === "string" && !storableText(value))) invalid();
@@ -1842,7 +1842,7 @@ async function route(req, res) {
     // The canonical week also validates every active block and the ≤2-blocks rule.
     const week = canonicalWeeklyHours(data.hours_json, data.expected);
     if (!week) invalidHours();
-    const expected = hoursRevision(data.expected, invalidHours);
+    const expected = jsonbRevision(data.expected, invalidHours);
     const summary = summarizeWeeklyHours(week);
     try {
       const result = await scoped(viewer, (db) => db.query(
@@ -1876,7 +1876,7 @@ async function route(req, res) {
         !Object.hasOwn(data, "special_hours") || !Object.hasOwn(data, "expected")) invalidSpecialHours();
     const special = canonicalSpecialHours(data.special_hours);
     if (special === undefined) invalidSpecialHours();
-    const expected = hoursRevision(data.expected, invalidSpecialHours);
+    const expected = jsonbRevision(data.expected, invalidSpecialHours);
     try {
       const result = await scoped(viewer, (db) => db.query(
         "SELECT * FROM public.qmaps_set_owned_place_special_hours_guarded($1,$2,$3)",
@@ -1967,12 +1967,13 @@ async function route(req, res) {
     const sanitized = sanitizeAttributes(data.attributes);
     const expected = parseAmenityRevision(data.expected);
     if (!sanitized || !expected) invalidAmenities();
+    const expectedJson = jsonbRevision(expected.structured, invalidAmenities);
     const amenityJson = JSON.stringify(retainUneditableAmenityValues(sanitized, expected.structured));
     const legacy = toLegacyAmenities(sanitized);
     try {
       const result = await scoped(viewer, (db) => db.query(
         "SELECT * FROM public.qmaps_set_owned_place_amenities_guarded($1,$2,$3,$4,$5,$6)",
-        [amenitiesRoute[1], amenityJson, legacy, JSON.stringify(expected.structured),
+        [amenitiesRoute[1], amenityJson, legacy, expectedJson,
           expected.legacy === undefined ? null : JSON.stringify(expected.legacy), editableLegacyAmenities],
       ));
       if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
