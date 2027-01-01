@@ -694,6 +694,82 @@ describe("retrait depuis l’historique autonome", () => {
     await click("Masquer");
   }
 
+  const unavailable = "Enregistrement indisponible. Réessayez dans quelques instants.";
+  const notAttempted = { code: "directory_preference_not_attempted", error: unavailable };
+
+  it.each(["lecture réussie", "lecture interrompue", "autre fenêtre", "compte changé"] as const)(
+    "relit après un refus avant écriture et attend une nouvelle confirmation (%s)", async scenario => {
+      let account = accountA;
+      let writes = 0;
+      let reads = 0;
+      mockFetch((path, options) => {
+        if (path === prefix + "me") return userResponse(account);
+        if (path === preferencePath + "?account=" + account) {
+          if (!writes) return Response.json([row(1)]);
+          if (++reads === 1 && scenario === "lecture interrompue") throw new TypeError("Connexion interrompue");
+          return Response.json(writes === 2 || scenario === "autre fenêtre" ? [dismissed] : [row(1)]);
+        }
+        if (path === placePath + place(1)) return detail(place(1), account === accountA ? "Café du parc" : "Café du marché");
+        if (path === write && options?.method === "PUT") {
+          if (++writes === 2) return new Response(null, { status: 204 });
+          if (scenario === "compte changé") account = accountB;
+          return Response.json(notAttempted, { status: 503 });
+        }
+        throw new Error("Requête inattendue");
+      });
+      await show();
+      await click("Confirmer le retrait");
+      if (scenario === "lecture interrompue") {
+        await waitForText("Impossible de charger vos consultations");
+        expect(host).not.toHaveTextContent(success);
+        expect(host.querySelector("li")).toBeNull();
+        await click("Réessayer");
+      }
+      await waitForText(scenario === "compte changé" ? "Café du marché" : scenario === "autre fenêtre" ? success : unavailable);
+      expect(writes).toBe(1);
+      expect(reads).toBeGreaterThan(0);
+      expect(host).not.toHaveTextContent("Retrait non confirmé");
+      if (scenario === "autre fenêtre") {
+        expect(host).not.toHaveTextContent(unavailable);
+        expect(button("Masquer")).toBeUndefined();
+        return;
+      }
+      expect(host).not.toHaveTextContent(success);
+      expect(button("Masquer")).toBeEnabled();
+      if (scenario === "compte changé") {
+        expect(host).not.toHaveTextContent(unavailable);
+        return;
+      }
+      await click("Masquer");
+      expect(writes).toBe(1);
+      await click("Confirmer le retrait");
+      await waitForText(success);
+      expect(writes).toBe(2);
+      expect(host).not.toHaveTextContent(unavailable);
+    },
+  );
+
+  it.each([
+    [503, { error: unavailable }], [503, { ...notAttempted, code: "hours_update_not_attempted" }],
+    [503, { ...notAttempted, extra: true }], [500, notAttempted],
+  ] as const)("garde le retrait incertain sans refus exact du PUT (%s, %j)", async (status, body) => {
+    const request = mockFetch((path, options) => {
+      if (path === prefix + "me") return userResponse(accountA);
+      if (path === preferencePath + "?account=" + accountA) return Response.json([row(1)]);
+      if (path === placePath + place(1)) return detail(place(1), "Café du parc");
+      if (path === write && options?.method === "PUT") return Response.json(body, { status });
+      throw new Error("Requête inattendue");
+    });
+    await show();
+    await click("Confirmer le retrait");
+    await waitForText("Retrait non confirmé");
+    expect(host).not.toHaveTextContent(unavailable);
+    expect(host).not.toHaveTextContent(success);
+    expect(button("Masquer")).toBeDisabled();
+    expect(button("Vérifier le retrait")).toBeEnabled();
+    expect(request.mock.calls.filter(([, options]) => options?.method === "PUT")).toHaveLength(1);
+  });
+
   it.each(["503", "503 après déménagement", "deux déménagements", "réponse du PUT perdue"] as const)(
     "confirme le retrait malgré une autre fiche indisponible et relit la liste sans réécrire (%s)", async scenario => {
       let sent = false;

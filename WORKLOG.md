@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | permettre une nouvelle confirmation manuelle du retrait après une écriture non tentée | 128 tests ciblés réussis, aucune répétition automatique, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion depuis la fiche après une interruption du catalogue | 135 tests ciblés réussis, brouillon préservé si la gestion reste valide et fiche fermée après transfert, contrôler la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | préserver la saisie dans les six autres rubriques si l’écriture n’a pas commencé | six échecs reproduits puis 147 tests ciblés réussis, contrôler la CI sous gel VPS2

@@ -12,7 +12,7 @@ import { recentDirectory, recentPlaceLimit, type HistoryTarget } from "@/lib/rec
 import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 const historyKey = ["qmaps-recent-directory"] as const;
-type Dismissal = HistoryTarget & { phase: "confirm" | "saving" | "verify" | "notSent" };
+type Dismissal = HistoryTarget & { phase: "confirm" | "saving" | "verify" | "notSent" | "notAttempted" };
 
 export default function RecentDirectory({ standalone = false, footer }: { standalone?: boolean; footer?: ReactNode }) {
   const cache = useQueryClient();
@@ -61,29 +61,32 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
     const { signal } = controller;
     active.current = controller;
     setDismissal({ ...action, phase: "saving" });
-    let sent = false;
+    let phase: Dismissal["phase"] = "notSent";
     try {
       // Another tab can change the cookie after this page was rendered.
       const current = await withOwnedRequestDeadline(signal, currentDirectoryAccount);
       if (signal.aborted || current !== action.account || !onlineManager.isOnline()) return;
-      sent = true;
+      phase = "verify";
       await withOwnedRequestDeadline(signal, bounded => ownedApi(
         "me/directory-preferences/" + encodeURIComponent(action.id), "PUT",
         { action: "dismiss", accountId: action.account }, bounded, 204,
       ));
-    } catch {
-      // Never replay an uncertain write. The scoped GET below is authoritative.
+    } catch (error) {
+      // Only the PUT can rule out a write. Another tab may still have dismissed the listing.
+      if (phase === "verify" && error instanceof QmapsRequestError && error.status === 503 &&
+          error.code === "directory_preference_not_attempted") phase = "notAttempted";
     } finally {
-      if (sent) void cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, action.account], exact: true });
+      if (phase !== "notSent") void cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, action.account], exact: true });
       if (!signal.aborted) {
         await history.refetch();
-        if (!signal.aborted && active.current === controller) setDismissal({ ...action, phase: sent ? "verify" : "notSent" });
+        if (!signal.aborted && active.current === controller) setDismissal({ ...action, phase });
       }
       if (active.current === controller) active.current = null;
     }
   }
 
-  const verified = history.isSuccess && action?.phase === "verify" && history.data.confirmedDismissal === action.id;
+  const verified = history.isSuccess && (action?.phase === "verify" || action?.phase === "notAttempted") &&
+    history.data.confirmedDismissal === action.id;
   const receipt = verified && <p role="status">Fiche masquée de votre historique et de vos recommandations.</p>;
   const uncertain = action?.phase === "verify" && !verified;
   const verifyWithdrawal = <div className="space-y-2">
@@ -126,6 +129,9 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
             <>
               {receipt}
               {action?.phase === "notSent" && <p role="alert">Le retrait n’a pas été envoyé. Vérifiez votre connexion.</p>}
+              {action?.phase === "notAttempted" && !verified && (
+                <p role="alert">Enregistrement indisponible. Réessayez dans quelques instants.</p>
+              )}
               {uncertain && verifyWithdrawal}
               {history.data.places.length === 0 ? (
                 <div className="space-y-4">
