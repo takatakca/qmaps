@@ -64,12 +64,18 @@ export default function OwnedWaitlistSettings({ place, viewer, checkManagement }
           reservations: fresh.data.reservations, waitlist, waitlist_only: true,
         });
       } catch (cause) {
+        // Only this explicit pre-write refusal is safe to retry. A public
+        // reread might otherwise confirm a change made by a different owner.
+        if (cause instanceof QmapsRequestError && cause.status === 503 && cause.code === "guest_settings_update_not_attempted") {
+          if (!signal.aborted) setError("Le réglage n’a pas été enregistré. Vous pouvez réessayer.");
+          return;
+        }
         if (cause instanceof QmapsRequestError && cause.status === 409 && cause.message === "Session modifiée") {
           // This request was rejected. A public reread could show a change from another tab.
           if (!signal.aborted) setError(changedSession);
           return;
         }
-        refused = cause instanceof QmapsRequestError && [401, 403].includes(cause.status);
+        refused = cause instanceof QmapsRequestError && [401, 403, 404].includes(cause.status);
       }
       // The request can commit without returning a receipt. Never replay it automatically.
       void cache.invalidateQueries({

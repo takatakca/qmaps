@@ -134,6 +134,44 @@ describe("réglages de la liste d’attente du commerce", () => {
     expect(fake.methods().every(([method]) => method === "GET")).toBe(true);
   });
 
+  it.each([true, false])("permet de réessayer sans confirmer un réglage non tenté (liste ouverte %s)", async waitlist => {
+    const fake = simulate({ reservations: true, waitlist });
+    const label = waitlist ? deactivate : activate;
+    fake.returnWrite(() => Response.json({
+      error: "Service indisponible", code: "guest_settings_update_not_attempted",
+    }, { status: 503 }), false);
+    await mount();
+    await vi.waitFor(() => expect(button(label)).toBeEnabled());
+    await click(label);
+
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le réglage n’a pas été enregistré. Vous pouvez réessayer."));
+    expect(fake.reads()).toBe(2);
+    expect(fake.writes).toHaveLength(1);
+    expect(button(label)).toBeEnabled();
+    fake.updateElsewhere({ reservations: false, waitlist });
+    fake.returnWrite(() => new Response(null, { status: 204 }));
+    await click(label);
+    await vi.waitFor(() => expect(host).toHaveTextContent(waitlist ? closed : opened));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(fake.writes).toHaveLength(2);
+    expect(fake.writes[1]).toEqual({ waitlist: !waitlist, reservations: false, waitlist_only: true });
+  });
+
+  it.each([
+    [500, { error: "Interruption", code: "guest_settings_update_not_attempted" }],
+    [503, { error: "Interruption", code: "waitlist_decision_not_attempted" }],
+    [503, { error: "Interruption", code: "guest_settings_update_not_attempted", extra: true }],
+  ] as const)("relit la disponibilité si le refus ne correspond pas au réglage (%s, %j)", async (status, body) => {
+    const fake = simulate({ reservations: true, waitlist: false });
+    fake.returnWrite(() => Response.json(body, { status }));
+    await mount();
+    await vi.waitFor(() => expect(button(activate)).toBeEnabled());
+    await click(activate);
+    await vi.waitFor(() => expect(host).toHaveTextContent(opened));
+    expect(fake.writes).toHaveLength(1);
+    expect(fake.reads()).toBe(3);
+  });
+
   it("confirme l’accueil depuis la lecture si l’écriture a réussi sans reçu", async () => {
     const fake = simulate({ reservations: true, waitlist: false });
     fake.returnWrite(() => Response.json({ error: "Réponse perdue" }, { status: 503 }));
@@ -197,7 +235,7 @@ describe("réglages de la liste d’attente du commerce", () => {
     expect(fake.writes).toHaveLength(0);
   });
 
-  it.each([401, 403])("affiche le refus %s même si l’état public a changé", async status => {
+  it.each([401, 403, 404])("affiche le refus %s même si l’état public a changé", async status => {
     const fake = simulate({ reservations: true, waitlist: false });
     fake.returnWrite(() => {
       fake.updateElsewhere({ reservations: false, waitlist: true });

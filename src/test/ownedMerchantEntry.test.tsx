@@ -259,7 +259,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(calls.every(([, options]) => options?.method === "GET")).toBe(true);
   });
 
-  async function toggleWaitlist(direct: boolean, lost: boolean, catalogue: () => Response, result: "refused" | "saved" | "changed" = "refused") {
+  async function toggleWaitlist(direct: boolean, lost: boolean, catalogue: () => Response, result: "refused" | "saved" | "changed" | "unavailable" = "refused") {
     signedIn = true;
     const normal = apiMock([], [withWaitlist]);
     const settings = "/api/v1/browser/places/" + placeId + "/guest-settings";
@@ -269,6 +269,9 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
       if (path === settings + "?account=qa-owner" && options?.method === "PUT") {
         requests.push("PUT réglages");
         if (result === "saved") return new Response(null, { status: 204 });
+        if (result === "unavailable") return Response.json({
+          code: "guest_settings_update_not_attempted", error: "Service indisponible",
+        }, { status: 503 });
         if (lost) throw new TypeError("Réponse interrompue");
         return Response.json({ error: "Accès refusé" }, { status: 403 });
       }
@@ -434,6 +437,14 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
       expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull();
       expect(requests).toEqual(["PUT réglages", "GET catalogue"]);
     });
+
+  it.each([true, false])("garde le brouillon si le réglage n’a pas été tenté (lien direct %s)", async direct => {
+    const requests = await toggleWaitlist(direct, false, () => Response.json([withWaitlist]), "unavailable");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Le réglage n’a pas été enregistré."));
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+    expect(host).not.toHaveTextContent("La liste d’attente est ouverte.");
+    expect(requests).toEqual(["PUT réglages"]);
+  });
 
   it.each(["saved", "changed"] as const)("revérifie la gestion même si le réglage demandé est déjà enregistré (%s)", async result => {
     const requests = await toggleWaitlist(true, false, () => Response.json([]), result);
