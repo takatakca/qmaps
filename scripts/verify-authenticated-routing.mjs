@@ -16,6 +16,7 @@ const scopes = {
   "admin-moderation": ["ADMIN"],
 };
 const preferences = "/me/directory-preferences";
+const ownClaimsPath = "/me/claims";
 const decisionHistoryPath = "/console/claim-decisions";
 const transferPagePath = "/console/owner-transfers/page";
 const existingSessionsFlag = "--existing-sessions";
@@ -43,6 +44,23 @@ const hasPrivateCache = response => hasNoStore(response, true);
 const isCanonicalId = value => isUuid(value) && value === value.toLowerCase();
 const isQueueTimestamp = value => typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value);
+function isOwnClaimPage(page, after) {
+  if (!exactFields(page, ["items", "nextAfter"]) || !Array.isArray(page.items) || page.items.length > 20)
+    return false;
+  let previous = after;
+  for (const row of page.items) {
+    if (!isRecord(row)) return false;
+    const fields = ["placeId", "name", "status", "createdAt"];
+    if (row.reason === "withdrawn" && row.status === "rejected") fields.push("reason");
+    // A transfer can grant management independently of a past claim decision.
+    if (row.managementAvailable === true && row.name !== null) fields.push("managementAvailable");
+    if (!exactFields(row, fields) || !isCanonicalId(row.placeId) || (previous && row.placeId <= previous) ||
+        !isNullableText(row.name) || !["pending", "approved", "rejected", "superseded"].includes(row.status) ||
+        !isQueueTimestamp(row.createdAt) || !Number.isFinite(Date.parse(row.createdAt))) return false;
+    previous = row.placeId;
+  }
+  return page.nextAfter === null || (page.items.length === 20 && page.nextAfter === previous);
+}
 function isDecisionHistory(page, account, approvedClaimId) {
   if (!exactFields(page, ["account", "items"]) || page.account !== account ||
       !Array.isArray(page.items) || page.items.length > 25) return false;
@@ -253,6 +271,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
   { existingSessions = false } = {}) {
   const { accounts, placeId, approvedClaimId, claimRequestId, withdrawnClaimId, listingReportId, selectedOrigins } = readQaFixture(env, scope, { existingSessions });
   must(scope !== "full" || request !== fetch, "Le parcours complet exige un transport de recette isolé.");
+  const verifyMerchantClaim = scope === "approved-claim" || scope === "claim-receipt";
   const roles = Object.keys(accounts);
   const opened = [];
 
@@ -281,6 +300,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       throw new Error(`${label} — requête échouée ou redirigée.`);
     }
     must(response.status === status, `${label} — HTTP ${response.status}, attendu ${status}.`);
+    if (route === ownClaimsPath)
+      must(hasPrivateCache(response), `${origin} — le suivi des demandes exige une réponse privée sans mise en cache.`);
     if (route === transferPagePath)
       must(hasPrivateCache(response), `${origin} — la file des transferts exige une réponse privée sans mise en cache.`);
     if (route === decisionHistoryPath)
@@ -300,6 +321,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     must(isUuid(me?.id) && me.handle === accounts[role].handle &&
       Array.isArray(me.roles) && me.roles.includes("admin") === (role === "ADMIN"),
       `${origin} — identité ou rôle de recette inattendu (${role}).`);
+    if (verifyMerchantClaim && role === "MERCHANT")
+      must(me.claim_history_available === true, `${origin} — suivi des demandes indisponible pour ce compte.`);
     return { origin, cookie, id: me.id };
   }
 
@@ -339,6 +362,28 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
     const refused = await get(session, "/console", 403);
     must(refused?.error === "Accès propriétaire requis", `${session.origin} — l’API QMAPS ne confirme pas le refus de la console.`);
   };
+  async function verifyOwnClaim(session) {
+    const other = new URLSearchParams({ account: unrelatedAccount(session.id) });
+    const refusal = await get(session, `${ownClaimsPath}?${other}`, 409);
+    must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
+      `${session.origin} — le suivi des demandes ne confirme pas le refus du contexte de compte différent.`);
+    // Pages are strictly ordered by listing UUID. Stop at the target's page,
+    // even when the approved listing is absent from that page.
+    let after = null;
+    do {
+      const params = new URLSearchParams({ account: session.id });
+      if (after) params.set("after", after);
+      const page = await get(session, `${ownClaimsPath}?${params}`);
+      must(isOwnClaimPage(page, after), `${session.origin} — page de suivi des demandes incohérente.`);
+      after = page.nextAfter;
+      if (after === null || after >= placeId) {
+        const item = page.items.find(row => row.placeId === placeId);
+        must(item?.status === "approved" && item.managementAvailable === true && item.name.trim(),
+          `${session.origin} — approbation et gestion non confirmées dans le suivi des demandes.`);
+        return;
+      }
+    } while (after);
+  }
   async function verifyTransfers(session) {
     const read = async previous => {
       const params = new URLSearchParams({ account: session.id });
@@ -441,6 +486,7 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       const entry = roles[0] === "ADMIN" ? "/console" : "/me/places";
       anonymousPaths.push(roles.length === 1 ? entry : preferences);
     }
+    if (verifyMerchantClaim) anonymousPaths.push(ownClaimsPath);
     if (roles.includes("ADMIN") && scope !== "admin-moderation") anonymousPaths.push(decisionHistoryPath, transferPagePath);
     const sessions = [];
     for (const origin of selectedOrigins) {
@@ -486,7 +532,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         must(refusal?.error === "Session modifiée", `${origin} — le profil n’a pas confirmé le refus du contexte de compte différent.`);
         if (scope === "claim-receipt") await verifyClaimReceipt(merchant);
         await verifyConsoleRefusal(merchant);
-        if (scope === "approved-claim" || scope === "claim-receipt") {
+        if (verifyMerchantClaim) {
+          await verifyOwnClaim(merchant);
           const claimPath = `/places/${placeId}/claim`;
           const otherAccount = new URLSearchParams({ account: unrelatedAccount(merchant.id) });
           const refusedClaim = await get(merchant, `${claimPath}?${otherAccount}`, 409);
@@ -570,8 +617,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
       const result = scope === "admin-approval" ? "file des transferts, historique et reçu exact relus, approbation de cet administrateur et attribution actuelle confirmées" :
         scope === "admin-moderation" ? "page photo et reçu exact de modération relus, contexte de compte différent refusé" :
         scope === "admin" ? "console, historique des décisions, revendications et transferts lisibles, aucune décision envoyée" :
-        scope === "claim-receipt" ? "reçu de dépôt approuvé, gestion actuelle et neuf sections confirmés" :
-        scope === "approved-claim" ? "revendication approuvée et profil propriétaire relus pour la même fiche" :
+        scope === "claim-receipt" ? "reçu de dépôt approuvé, suivi, gestion actuelle et neuf sections confirmés" :
+        scope === "approved-claim" ? "revendication approuvée, suivi et profil propriétaire relus pour la même fiche" :
         scope === "owner-editor" ? "neuf sections propriétaires relues sur la même fiche, aucune écriture métier" :
         scope === "merchant" ? "fiche et profil exacts, compte différent et console refusés" :
         scope === "claim-withdrawal" && claimRequestId ? "retrait rattaché au dépôt initial et deux reçus relus" :

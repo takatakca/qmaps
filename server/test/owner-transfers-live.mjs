@@ -18,7 +18,7 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
       body: data === undefined ? undefined : JSON.stringify(data),
     });
     assert.equal(response.status, status, `${method} ${path}`);
-    if (path.startsWith(queuePath)) {
+    if (path.startsWith(queuePath) || path.startsWith("me/claims")) {
       assert.deepEqual(response.headers.get("cache-control")?.split(",").map(value => value.trim()).sort(), ["no-store", "private"]);
     }
     const value = await response.json();
@@ -95,6 +95,28 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
     assert.ok(item);
     assert.equal(item.managementAvailable, manages ? true : undefined);
   }
+  await checkSuccessorHistory(false);
+
+  // Losing the history reader between pages must not look like a lost session.
+  const historyPath = bound("me/claims", successor);
+  const reader = "public.qmaps_own_place_claim_history(uuid)";
+  sql(`REVOKE EXECUTE ON FUNCTION ${reader} FROM authenticated;`);
+  try {
+    for (const browser of [false, true]) {
+      const session = { member: successor, browser };
+      const me = await send("me", session);
+      assert.equal(me.id, successor.user_id);
+      assert.equal(me.claim_history_available, false);
+      await send(historyPath, { browser, status: 401 });
+      await send(bound("me/claims", owner), { ...session, status: 409 });
+      await send(historyPath + "&after=invalid", { ...session, status: 400 });
+      await send(historyPath + "&after=" + place.id, { ...session, status: 503 });
+      await send(historyPath, { ...session, status: 503 });
+    }
+  } finally {
+    sql(`GRANT EXECUTE ON FUNCTION ${reader} TO authenticated;`);
+  }
+  assert.equal((await send("me", { member: successor })).claim_history_available, true);
   await checkSuccessorHistory(false);
 
   // Transferring must not relax the established no-overwrite claim action.

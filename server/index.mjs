@@ -67,6 +67,8 @@ const placeRoute = new RegExp(
 const ownerReplyRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/(" + uuid + ")/reply$", "i");
 const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$", "i");
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
+const ownClaimHistoryReady = `
+  has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_place_claim_history(uuid)'),'EXECUTE') IS TRUE`;
 const ownReviewHistoryReady = `
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_review_history()'),'EXECUTE') IS TRUE`;
 const ownConversationThreadRoute = new RegExp('^/v1/me/conversations/(' + uuid + ')$', 'i');
@@ -542,6 +544,7 @@ async function route(req, res) {
         AND (${claimRejectionReady})
         AND (${claimDecisionHistoryReady})
         AND (${listingReportModerationReady})
+        AND (${ownClaimHistoryReady})
         AND (${ownReviewHistoryReady})
         AND (${messagingReady})
         AND (${claimWithdrawalReady})
@@ -617,7 +620,6 @@ async function route(req, res) {
         )
         AND NOT EXISTS (
           SELECT 1 FROM (VALUES
-            ('public.qmaps_own_place_claim_history(uuid)'),
             ('public.qmaps_place_claim_state(uuid)'),
             ('public.qmaps_submit_place_claim(uuid,text,text,text)'),
             ('public.qmaps_submit_place_claim_with_receipt(uuid,text,text,text,uuid)'),
@@ -1034,8 +1036,12 @@ async function route(req, res) {
     const after = ownClaimHistoryCursor(url.searchParams);
     checkExpectedAccount(url.searchParams, viewer);
     return reply(res, 200, await scoped(viewer, async db => {
-      const { rows: [capability] } = await db.query(`SELECT (${claimWithdrawalContextReady}) AS available`);
-      return ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && capability.available);
+      const { rows: [capability] } = await db.query(
+        `SELECT (${ownClaimHistoryReady}) AS available, (${claimWithdrawalContextReady}) AS withdrawals`,
+      );
+      // A reader can become unavailable between pages without invalidating the session.
+      if (!capability.available) throw new ApiError(503, "Suivi des demandes temporairement indisponible");
+      return ownClaimHistory(db, after, hasExactAccount(url.searchParams, viewer) && capability.withdrawals);
     }, { readOnly: true }));
   }
   if (placeClaimWithdrawal && ["GET", "POST"].includes(method)) {
@@ -1491,7 +1497,8 @@ async function route(req, res) {
   if (path === "/v1/me" && method === "GET") {
     requireUser(id);
     const result = await pool.query(
-      `SELECT handle, (${ownReviewHistoryReady}) AS own_review_history_available,
+      `SELECT handle, (${ownClaimHistoryReady}) AS claim_history_available,
+        (${ownReviewHistoryReady}) AS own_review_history_available,
         (${messagingReady}) AS messaging_available,
         (${businessMailReady}) AS business_mail_available,
         (${projectRequestsReady}) AS project_requests_available
@@ -1506,7 +1513,7 @@ async function route(req, res) {
       handle: first(result).handle,
       roles: roles.rows.map((r) => r.role),
       place_creation_request_available: true,
-      claim_history_available: true,
+      claim_history_available: first(result).claim_history_available,
       own_review_read_available: true,
       own_review_history_available: first(result).own_review_history_available,
       messaging_available: first(result).messaging_available,

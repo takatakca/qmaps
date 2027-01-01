@@ -21,6 +21,10 @@ const clientRoles = {
 
 const consoleStats = { api: "QMAPS", database: "PostgreSQL / PostGIS", places: 1, accounts: 2, media: 0,
   claim_decision_history_available: true, owner_transfers_available: true, owner_transfer_paging_available: true };
+const ownClaims = "/me/claims";
+const approvedRow = (placeId: string) => ({
+  placeId, name: "Commerce de recette", status: "approved", managementAvailable: true, createdAt: "2026-12-30T23:59:59.000Z",
+});
 const transferPage = "/console/owner-transfers/page";
 const historyRoute = "/console/claim-decisions";
 const privateReply = (data: unknown, status = 200, cache = "private, no-store") =>
@@ -580,6 +584,14 @@ describe("QMAPS authenticated release verification", () => {
 
   it.each([
     ["approved", null], ["missing route", /HTTP 404/], ["missing receipt", /HTTP 404/],
+    ["history disabled", /suivi/], ["anonymous history public", /cache/], ["history public", /cache/],
+    ["history context public", /cache/], ["history ignores context", /HTTP 200, attendu 409/],
+    ["history context extra", /contexte/], ["history second unavailable", /HTTP 503/],
+    ["history missing", /suivi/], ["history no right", /suivi/], ["history hidden", /suivi/],
+    ["history pending", /suivi/], ["history oversized", /suivi/], ["history cursor", /suivi/],
+    ["history duplicate across pages", /suivi/], ["history unordered", /suivi/], ["history row extra", /suivi/],
+    ["history extra", /suivi/], ["history reason", /suivi/], ["history time", /suivi/],
+    ["history withdrawn", null], ["transfer during history", /gestion actuel/],
     ["wrong reference", /reçu de dépôt/], ["pending", /reçu de dépôt/], ["unexpected fields", /reçu de dépôt/],
     ["cacheable", /cache/], ["anonymous public", /cache/], ["changed context", /contexte/],
     ["former owner", /gestion actuel/], ["transfer during receipt", /gestion actuel/], ["missing section", /HTTP 404/],
@@ -600,6 +612,49 @@ describe("QMAPS authenticated release verification", () => {
       expect(domains).toContain(target.origin);
       expect(options).toMatchObject({ method: "GET", cache: "no-store", redirect: "error" });
       expect(options.body).toBeUndefined();
+      if (path === ownClaims) {
+        if (!cookie) {
+          expect(target.search).toBe("");
+          return mode === "anonymous history public" ? anonymousRefusal() : privateAnonymous();
+        }
+        expect(cookie).toBe(withdrawalCookies[target.origin]);
+        if (account !== ownerId) {
+          expect([...target.searchParams.keys()]).toEqual(["account"]);
+          if (mode === "history ignores context") return privateReply({});
+          if (mode === "history context public") return privateReply({}, 409, "no-store");
+          if (mode === "history context extra") return privateReply({ error: "Session modifiée", name: privateMarker }, 409);
+          return privateContext();
+        }
+        const items = Array.from({ length: 20 }, (_, i) => ({
+          placeId: "30000000-0000-4000-8000-" + String(i).padStart(12, "0"),
+          name: null, status: "rejected", createdAt: "2026-12-24T10:00:00Z",
+        }));
+        const after = items.at(-1)!.placeId;
+        if (!target.searchParams.has("after")) {
+          expect([...target.searchParams.keys()]).toEqual(["account"]);
+          if (mode === "history oversized") items.push(items[0]);
+          if (mode === "history cursor") return privateReply({ items, nextAfter: items[0].placeId });
+          if (mode === "history unordered") [items[1], items[2]] = [items[2], items[1]];
+          if (mode === "history withdrawn") Object.assign(items[0], { reason: "withdrawn" });
+          return privateReply({ items, nextAfter: after });
+        }
+        expect([...target.searchParams]).toEqual([["account", ownerId], ["after", after]]);
+        if (mode === "history second unavailable") return privateReply({ error: privateMarker }, 503);
+        if (mode === "history missing") return privateReply({ items: [], nextAfter: null });
+        if (mode === "transfer during history") transferred = true;
+        const targetRow = {
+          ...approvedRow(ownerPlace),
+          ...(mode === "history row extra" && { contact: privateMarker }),
+          ...(mode === "history time" && { createdAt: "not-a-date" }),
+          ...(mode === "history pending" && { status: "pending" }),
+          ...(mode === "history no right" && { managementAvailable: undefined }),
+          ...(mode === "history hidden" && { name: null }),
+          ...(mode === "history reason" && { reason: "withdrawn" }),
+        };
+        const rows = mode === "history duplicate across pages" ? [items.at(-1), targetRow] : [targetRow];
+        return privateReply({ items: rows, nextAfter: null, ...(mode === "history extra" && { note: privateMarker }) },
+          200, mode === "history public" ? "no-store" : "private, no-store");
+      }
       if (!cookie) {
         expect(path).toBe(receipt);
         expect(target.search).toBe("");
@@ -608,7 +663,8 @@ describe("QMAPS authenticated release verification", () => {
           headers: mode === "anonymous public" ? { "Cache-Control": "no-store" } : headers });
       }
       expect(cookie).toBe(withdrawalCookies[target.origin]);
-      if (path === "/me") return Response.json({ id: ownerId, handle: "qa-merchant", roles: ["user"] });
+      if (path === "/me") return Response.json({ id: ownerId, handle: "qa-merchant", roles: ["user"],
+        claim_history_available: mode !== "history disabled" });
       if (path === "/console") return consoleRefusal();
       if (path === receipt) {
         expect([...target.searchParams]).toEqual([["account", account], ["requestId", submissionId]]);
@@ -636,6 +692,7 @@ describe("QMAPS authenticated release verification", () => {
     else {
       expect(error).toBeUndefined();
       expect(seen).toEqual(domains.flatMap(() => Object.keys(ownerEditorRows)));
+      expect(request.mock.calls.filter(([url]) => url.includes(ownClaims))).toHaveLength(8);
     }
     expect(report).toHaveBeenCalledTimes(failure ? 1 : 2);
     const output = String(error) + report.mock.calls.flat().join(" ");
@@ -1110,6 +1167,11 @@ describe("QMAPS authenticated release verification", () => {
         return new Response(null, { status: 204 });
       }
       expect(options.method).toBe("GET");
+      if (path === ownClaims && scope === "merchant") {
+        if (!currentCookie) return privateAnonymous();
+        if (target.searchParams.get("account") !== id) return privateContext();
+        return privateReply({ items: [approvedRow(placeId)], nextAfter: null });
+      }
       if (path === "/me/places" && scope === "merchant") {
         return currentCookie ? Response.json([{ id: placeId }]) : anonymousRefusal();
       }
@@ -1193,7 +1255,7 @@ describe("QMAPS authenticated release verification", () => {
       }
       if (path === "/me" && currentCookie === cookie && revoked.has(target.origin)) return sessionRefusal();
       if (path === "/me" && currentCookie === cookie)
-        return Response.json({ id, handle, roles: scope === "admin" ? ["admin"] : ["user"] });
+        return Response.json({ id, handle, roles: scope === "admin" ? ["admin"] : ["user"], claim_history_available: true });
       throw new Error("Unexpected request");
     });
 
@@ -1211,6 +1273,7 @@ describe("QMAPS authenticated release verification", () => {
       expect(request.mock.calls.filter(([url]) => url.includes(historyRoute))).toHaveLength(scope === "admin" ? 9 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes("/console/claims?")).length).toBe(scope === "admin" ? 6 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes("/claim?"))).toHaveLength(claimCheck ? 6 : 0);
+      expect(request.mock.calls.filter(([url]) => url.includes(ownClaims))).toHaveLength(claimCheck ? 9 : 0);
       expect(request.mock.calls.filter(([url]) => url.includes(`/console/claims/${claimId}?`))).toHaveLength(checkAdminReceipt ? 9 : 0);
       if (checkAdminReceipt) expect(report.mock.calls.flat().join(" ")).toContain("approbation de cet administrateur");
       if (claimCheck) expect(report.mock.calls.flat().join(" ")).toContain("revendication approuvée");
