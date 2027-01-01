@@ -4,12 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedPlaceHistory from "@/components/account/OwnedPlaceHistory";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
+import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 vi.mock("@/hooks/useDirectoryAccount", () => ({ currentDirectoryAccount: vi.fn() }));
 vi.mock("@/lib/ownedApi", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/ownedApi")>(),
   ownedApi: vi.fn(),
+  ownedApiWithDeadline: (path: string, signal: AbortSignal, method = "GET", body?: unknown) =>
+    withOwnedRequestDeadline(signal, bounded => ownedApi(path, method, body, bounded)),
 }));
 
 const api = vi.mocked(ownedApi);
@@ -64,6 +66,31 @@ afterEach(() => {
 });
 
 describe("histoire du commerce dans Mon commerce", () => {
+  it("ne reprend pas une histoire absente via le cache et ne vérifie la gestion qu’une fois par tentative", async () => {
+    const check = vi.fn(async () => true);
+    const missing = new QmapsRequestError(404, "Fiche introuvable");
+    const data = loaded(1985, "Histoire initiale");
+    api.mockResolvedValueOnce(data).mockRejectedValueOnce(missing).mockRejectedValueOnce(missing).mockResolvedValueOnce(data);
+    await act(async () => root.render(<QueryClientProvider client={client}>
+      <OwnedPlaceHistory place={place} viewer={viewer} onManagementMissing={check} />
+    </QueryClientProvider>));
+    await vi.waitFor(() => expect(host.querySelector("textarea")).toHaveValue("Histoire initiale"));
+    await act(async () => setValue("textarea", "Histoire corrigée"));
+    await act(async () => clickSave());
+    const retry = () => [...host.querySelectorAll("button")].find(item => item.textContent === "Réessayer")!;
+    await vi.waitFor(() => expect(retry()).toBeEnabled());
+    await act(async () => { await client.refetchQueries(); });
+    expect(api).toHaveBeenCalledTimes(2);
+    await act(async () => retry().click());
+    await vi.waitFor(() => expect(retry()).toBeEnabled());
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(saveButton()).toBeDisabled();
+    await act(async () => retry().click());
+    await vi.waitFor(() => expect(saveButton()).toBeEnabled());
+    expect(host.querySelector("textarea")).toHaveValue("Histoire corrigée");
+    expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PUT", "GET", "GET"]);
+  });
+
   it("relit une histoire enregistrée après un PUT et un GET de confirmation suspendus", async () => {
     const story = "🌿".repeat(2000);
     const previous = loaded(1985, "Récit précédent");

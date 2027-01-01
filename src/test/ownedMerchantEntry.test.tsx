@@ -223,6 +223,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(calls.filter(([url]) => url === ownerProfileUrl)).toHaveLength(1);
   });
 
+  const ownerHistoryUrl = "/api/v1/browser/places/" + placeId + "/history?account=qa-owner";
   const ownerSpecialHoursUrl = "/api/v1/browser/places/" + placeId + "/special-hours?account=qa-owner";
   const ownerHoursUrl = "/api/v1/browser/places/" + placeId + "/hours?account=qa-owner";
   const ownerAddressUrl = "/api/v1/browser/places/" + placeId + "/address?account=qa-owner";
@@ -233,6 +234,8 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     coordonnées: { endpoint: ownerContactUrl, selector: "#owned-contact-phone", initial: "", draft: "514 555-0123" },
     "horaires spéciaux": { endpoint: ownerSpecialHoursUrl, selector: "[aria-label='Modifier mes heures spéciales'] input[placeholder]",
       initial: "Fermeture", draft: "Congé exceptionnel" },
+    histoire: { endpoint: ownerHistoryUrl, selector: "[aria-label='Modifier l’histoire du commerce'] textarea",
+      initial: "Depuis 1990", draft: "Depuis 1991" },
     horaires: { endpoint: ownerHoursUrl, selector: "#h-monday-0-o", initial: "09:00", draft: "08:00" },
     adresse: { endpoint: ownerAddressUrl, selector: "#owned-address-line1", initial: address.address, draft: "24 rue du reçu" },
   };
@@ -263,6 +266,9 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
           return Response.json({ error: "Introuvable" }, { status: 404 });
         }
       }
+      if (path === ownerHistoryUrl && section === "histoire") return Response.json({
+        id: placeId, founding_year: 1990, business_history: initial,
+      });
       if (path === ownerSpecialHoursUrl && section === "horaires spéciaux") return Response.json({
         id: placeId, special_hours: { "2026-12-25": { closed: true, blocks: [], note: initial } },
       });
@@ -273,14 +279,16 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     });
     await openManagement(direct);
     await vi.waitFor(() => expect(host.querySelector(selector)).toHaveValue(initial));
-    const field = host.querySelector<HTMLInputElement>(selector)!;
+    const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
     const form = field.form ?? field.closest<HTMLElement>("section")!;
-    const label = section === "horaires spéciaux" ? "Enregistrer les heures spéciales" : "Enregistrer les heures";
+    const label = section === "histoire" ? "Enregistrer l’histoire"
+      : section === "horaires spéciaux" ? "Enregistrer les heures spéciales" : "Enregistrer les heures";
     const save = field.form ? form.querySelector<HTMLButtonElement>("button[type=submit]")!
       : [...form.querySelectorAll("button")].find(item => item.textContent === label)!;
     const submit = () => field.form ? field.form.requestSubmit() : save.click();
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, draft);
+      const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, draft);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(save).toBeEnabled();
@@ -340,7 +348,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(fetchOwned.mock.calls.filter(([url]) => url === ownerContactUrl)).toHaveLength(1);
   });
 
-  describe.each(["adresse", "horaires", "horaires spéciaux"] as const)("%s", section => {
+  describe.each(["adresse", "horaires", "horaires spéciaux", "histoire"] as const)("%s", section => {
     const { endpoint, selector, draft } = sections[section];
 
     it.each([
@@ -386,7 +394,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
       expect(save).toBeDisabled();
       expect(field).toHaveValue(draft);
       if (section === "adresse") expect(host.querySelector("h2 + p")).not.toHaveTextContent(draft);
-      else expect(form).not.toHaveTextContent("Heures enregistrées.");
+      else expect(form).not.toHaveTextContent(section === "histoire" ? "Historique enregistré." : "Heures enregistrées.");
       await act(async () => submit());
       expect(requests).toEqual(beforeRetry);
       unavailable = false;
@@ -395,7 +403,7 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
       await vi.waitFor(() => expect(save).toBeEnabled());
       expect(field).toHaveValue(draft);
       expect(form).not.toHaveTextContent("Introuvable");
-      expect(requests).toEqual([...beforeRetry, "GET catalogue", `GET ${section}`]);
+      expect(requests).toEqual([...beforeRetry, ...(section === "histoire" ? ["GET session"] : []), "GET catalogue", `GET ${section}`]);
     });
 
     it("masque la gestion si la session change pendant le contrôle de la section", async () => {

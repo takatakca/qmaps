@@ -106,6 +106,43 @@ describe("historique réel des consultations", () => {
     },
   );
 
+  it.each(["déménagement", "retrait", "éditeur bloqué", "nouveau déménagement", "fiche retirée", "session modifiée"] as const)(
+    "revérifie uniquement la fiche dont la ville a changé avant de montrer son adresse (%s)", async change => {
+      const preference = preferencePath + "?account=" + accountA;
+      const moved = { ...row(1), city: "Longueuil", category_ids: [] };
+      const neighbour = { ...row(2), city: "Laval", category_ids: [] };
+      let reads = 0;
+      const request = mockFetch((path, options) => {
+        if (path === prefix + "me") return userResponse(reads === 3 && change === "session modifiée" ? accountB : accountA);
+        if (path === preference) {
+          if (++reads === 1) return Response.json([{ ...moved, city: "Montréal" }, neighbour]);
+          if (reads === 2) return Response.json([moved, neighbour]);
+          if (change === "retrait") return Response.json([neighbour, { ...moved, city: null, dismissed: true }]);
+          if (change === "éditeur bloqué") return Response.json([neighbour]);
+          return Response.json([neighbour, change === "nouveau déménagement" ? { ...moved, city: "Québec" } : moved]);
+        }
+        expect(options).toMatchObject({ credentials: "omit", cache: "no-store" });
+        if (path === placePath + place(2)) return Response.json({ id: place(2), name: "Fiche voisine", city: "Laval" });
+        if (path === placePath + place(1)) {
+          if (reads > 1 && change === "fiche retirée") return Response.json({}, { status: 404 });
+          return Response.json({ id: place(1), name: "Librairie", city: reads === 1 ? "Montréal" : "Longueuil",
+            address: reads === 1 ? "15 rue du Port" : "25 rue de la Rive" });
+        }
+        throw new Error("Requête inattendue");
+      });
+      await open();
+      await waitForText(change === "session modifiée" ? "Impossible de charger vos consultations" : "Fiche voisine");
+      expect(host).not.toHaveTextContent("15 rue du Port");
+      const cards = [...host.querySelectorAll("li a")].map(link => link.textContent);
+      expect(cards).toEqual(change === "session modifiée" ? [] : change === "déménagement"
+        ? ["Fiche voisineLaval", "LibrairieLongueuil · 25 rue de la Rive"] : ["Fiche voisineLaval"]);
+      expect(request.mock.calls.map(([path]) => path)).toEqual([
+        prefix + "me", preference, placePath + place(1), placePath + place(2), preference, placePath + place(1), preference, prefix + "me",
+      ]);
+      expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+    },
+  );
+
   it.each(["503", "session modifiée", "réponse invalide"] as const)(
     "ne montre aucun détail si la relecture des préférences échoue (%s)", async failure => {
       let reads = 0;

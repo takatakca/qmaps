@@ -5,10 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwnedPlaceCategories from "@/components/account/OwnedPlaceCategories";
 import { ownedApi, QmapsRequestError } from "@/lib/ownedApi";
 
-vi.mock("@/lib/ownedApi", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/ownedApi")>(),
-  ownedApi: vi.fn(),
-}));
+vi.mock("@/lib/ownedApi", async importOriginal => {
+  const original = await importOriginal<typeof import("@/lib/ownedApi")>();
+  const request = vi.fn();
+  return {
+    ...original, ownedApi: request,
+    ownedApiWithDeadline: (path: string, signal: AbortSignal, method = "GET", body?: unknown) =>
+      original.withOwnedRequestDeadline(signal, bounded => request(path, method, body, bounded)),
+  };
+});
 
 const api = vi.mocked(ownedApi);
 const place = "a4000000-0000-4000-8000-000000000001";
@@ -25,9 +30,9 @@ const loaded = (ids: string[]) => ({ id: place, category_ids: ids, catalogue });
 let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient;
-async function mount() {
+async function mount(onManagementMissing?: () => Promise<boolean>) {
   await act(async () => root.render(<QueryClientProvider client={client}>
-    <OwnedPlaceCategories place={place} viewer={viewer} />
+    <OwnedPlaceCategories place={place} viewer={viewer} onManagementMissing={onManagementMissing} />
   </QueryClientProvider>));
   await vi.waitFor(() => expect(host.querySelector("[aria-label='Catégories']")).not.toBeNull());
 }
@@ -225,8 +230,8 @@ describe("reprise de la gestion des catégories", () => {
   };
   const refused = new QmapsRequestError(409, "Session modifiée");
   const other = "b4000000-0000-4000-8000-000000000003";
-  async function editAndSave() {
-    await mount();
+  async function editAndSave(checkManagement?: () => Promise<boolean>) {
+    await mount(checkManagement);
     await act(async () => clickCategory("Cafés"));
     await save();
   }
@@ -258,6 +263,83 @@ describe("reprise de la gestion des catégories", () => {
     await act(async () => { await client.refetchQueries(); });
     expect(host).not.toHaveTextContent("Cafés");
     expect(methods()).toEqual(["GET", "PUT", "me"]);
+  });
+
+  const missing = new QmapsRequestError(404, "Fiche introuvable");
+
+  it("tolère une ancienne API sans catégories dès la première lecture", async () => {
+    const check = vi.fn(async () => false);
+    api.mockRejectedValueOnce(missing);
+    await act(async () => root.render(<QueryClientProvider client={client}>
+      <OwnedPlaceCategories place={place} viewer={viewer} onManagementMissing={check} />
+    </QueryClientProvider>));
+    await vi.waitFor(() => expect(host).toBeEmptyDOMElement());
+    expect(check).not.toHaveBeenCalled();
+    expect(methods()).toEqual(["GET"]);
+  });
+
+  it.each([true, false])("vérifie une fois la gestion après disparition des catégories (réponse perdue %s)", async lost => {
+    const check = vi.fn(async () => false);
+    api.mockResolvedValueOnce(loaded([A]));
+    if (lost) api.mockRejectedValueOnce(new Error("Réponse perdue"));
+    api.mockRejectedValueOnce(missing);
+    await editAndSave(check);
+    await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+    expect(button("Enregistrer les catégories")).toBeDisabled();
+    expect(host).toHaveTextContent("Vos choix sont conservés.");
+    expect(host.querySelectorAll("[aria-pressed=true]")).toHaveLength(2);
+    await act(async () => { await client.refetchQueries(); });
+    expect(check).toHaveBeenCalledTimes(1);
+    const beforeRetry = lost ? ["GET", "PUT", "GET"] : ["GET", "PUT"];
+    expect(methods()).toEqual(beforeRetry);
+
+    // A failed ownership check must not resume the section or replay the PUT.
+    const retry = () => act(async () => button("Réessayer")!.click());
+    await retry();
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(methods()).toEqual(beforeRetry);
+    expect(button("Enregistrer les catégories")).toBeDisabled();
+    check.mockResolvedValue(true);
+    api.mockRejectedValueOnce(new Error("Hors ligne")).mockResolvedValueOnce(loaded([A]));
+    await retry();
+    expect(button("Enregistrer les catégories")).toBeDisabled();
+    await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+    await retry();
+    await vi.waitFor(() => expect(button("Enregistrer les catégories")).toBeEnabled());
+    expect(host.querySelectorAll("[aria-pressed=true]")).toHaveLength(2);
+    expect(host).not.toHaveTextContent("Fiche introuvable");
+    expect(host).not.toHaveTextContent("Catégories enregistrées.");
+    expect(methods()).toEqual([...beforeRetry, "GET", "GET"]);
+  });
+
+  it("garde les choix masqués après un changement de session pendant la reprise", async () => {
+    const check = vi.fn(async () => true);
+    api.mockResolvedValueOnce(loaded([A])).mockRejectedValueOnce(missing)
+      .mockRejectedValueOnce(refused).mockResolvedValueOnce({ id: other });
+    await editAndSave(check);
+    await vi.waitFor(() => expect(button("Réessayer")).toBeEnabled());
+    await act(async () => button("Réessayer")!.click());
+    await vi.waitFor(() => expect(button("Vérifier ma connexion")).toBeEnabled());
+    expect(host).not.toHaveTextContent("Cafés");
+    await verify();
+    expect(host).toHaveTextContent("Le compte a changé");
+    expect(methods()).toEqual(["GET", "PUT", "GET", "me"]);
+  });
+
+  it("revérifie la gestion si la section disparaît après la vérification de session", async () => {
+    const check = vi.fn(async () => true);
+    api.mockResolvedValueOnce(loaded([A])).mockRejectedValueOnce(refused)
+      .mockResolvedValueOnce({ id: viewer }).mockRejectedValueOnce(missing)
+      .mockResolvedValueOnce({ id: viewer }).mockResolvedValueOnce(loaded([A]));
+    await editAndSave(check);
+    expect(check).not.toHaveBeenCalled();
+    await verify();
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(host).not.toHaveTextContent("Cafés");
+    await verify();
+    await vi.waitFor(() => expect(button("Enregistrer les catégories")).toBeEnabled());
+    expect(methods()).toEqual(["GET", "PUT", "me", "GET", "me", "GET"]);
   });
 
   it.each([403, 404])("retire les commandes après perte de la gestion (%s)", async status => {

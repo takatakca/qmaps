@@ -108,7 +108,7 @@ function AttributesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
         if (receipt && canonical(receipt) === canonical(submitted)) await saved(receipt);
         else { setAwaitingRead(submitted); await reconcile(submitted); }
       } catch (error) {
-        if (sessionRejectedError(error)) return;
+        if (sessionRejectedError(error) || (error instanceof QmapsRequestError && error.status === 404)) return;
         if (revisionConflict(error)) await reload();
         setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
@@ -170,23 +170,24 @@ function AttributesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
   );
 }
 
-export default function OwnedPlaceAttributes({ place, viewer, onSave }: {
+export default function OwnedPlaceAttributes({ place, viewer, onSave, onManagementMissing }: {
   place: string;
   viewer: string;
   onSave?: (a: OwnedAttributes) => void;
+  onManagementMissing?: () => Promise<boolean>;
 }) {
-  const { result, denied, sessionRejected, unavailable, reload, save, confirm } = useOwnedPlaceSection(
-    "attributes", place, viewer, verifiedAttributes, onSave,
+  const { result, missing, denied, sessionRejected, unavailable, reload, save, confirm } = useOwnedPlaceSection(
+    "attributes", place, viewer, verifiedAttributes, onSave, onManagementMissing,
   );
   if (unavailable) return <p role="alert">Cette section n’est plus disponible. Rouvrez la gestion de la fiche.</p>;
-  if (result.error instanceof QmapsRequestError && result.error.status === 404) return null;
+  if (!missing && result.error instanceof QmapsRequestError && result.error.status === 404) return null;
   if (result.isPending) return <p>Chargement des attributs à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
     <p role="alert">Impossible de charger les attributs.</p>
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <AttributesEditor key={`${viewer}:${place}`} loaded={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={reload} confirm={confirm}
+    failedRefresh={missing || result.isError} sessionRejected={sessionRejected} reload={reload} confirm={confirm}
     save={(next, expected) => save({
       // Only the offered options are editable. The baseline also carries older values.
       payment_methods: selectedOptions(next.payment_methods, PAYMENT_METHODS),

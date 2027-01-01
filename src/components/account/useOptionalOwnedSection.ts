@@ -25,7 +25,9 @@ export function useOptionalOwnedSection<T>({ endpoint, queryKey, checkManagement
       if (method === "PUT") await cache.cancelQueries({ queryKey, exact: true });
       if (!signal.aborted) {
         setMissingFor(endpoint);
-        await checkManagement?.();
+        // Explicit retries already checked the catalogue before reading.
+        // Keep the section locked if that catalogue is temporarily unavailable.
+        if (!missing) await canRetry(signal);
       }
       throw error;
     }
@@ -39,7 +41,7 @@ export function useOptionalOwnedSection<T>({ endpoint, queryKey, checkManagement
   }
 
   async function canRetry(signal: AbortSignal) {
-    const managed = !checkManagement || await checkManagement();
+    const managed = !checkManagement || await checkManagement().catch(() => false);
     return managed && !signal.aborted;
   }
 

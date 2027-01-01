@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
+import { QmapsRequestError } from "@/lib/ownedApi";
+import { useOptionalOwnedSection } from "@/components/account/useOptionalOwnedSection";
 
 export const sessionRejectedError = (error: unknown): error is QmapsRequestError =>
   error instanceof QmapsRequestError && (error.status === 401 ||
@@ -12,6 +13,7 @@ export const sessionRejectedError = (error: unknown): error is QmapsRequestError
 export function useOwnedPlaceSection<T>(
   section: "attributes" | "amenities", place: string, viewer: string,
   verify: (reply: unknown, place: string) => T | null, onSave?: (data: T) => void,
+  onManagementMissing?: () => Promise<boolean>,
 ) {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/${section}?${new URLSearchParams({ account: viewer })}`;
@@ -20,9 +22,13 @@ export function useOwnedPlaceSection<T>(
   useEffect(() => () => pending.current?.abort(), [endpoint]);
   const [refusal, setRefusal] = useState<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const blocked = refusal?.endpoint === endpoint ? refusal : null;
+  const { missing, read, write, canRetry } = useOptionalOwnedSection({
+    endpoint, queryKey, verify: value => verify(value, place), invalid: "Lecture de la fiche non confirmée.",
+    checkManagement: onManagementMissing,
+  });
   const result = useQuery({
     queryKey,
-    enabled: !blocked,
+    enabled: !blocked && !missing,
     // Re-enabling after the explicit verified read must not fetch twice.
     staleTime: Infinity,
     refetchOnMount: "always",
@@ -30,10 +36,8 @@ export function useOwnedPlaceSection<T>(
     refetchOnWindowFocus: "always",
     queryFn: async ({ signal }) => {
       try {
-        const data = await withOwnedRequestDeadline(signal, bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded));
-        const loaded = verify(data, place);
-        if (!loaded) throw new Error("Lecture de la fiche non confirmée.");
-        return loaded;
+        if (missing && !await canRetry(signal)) throw new Error("Gestion non confirmée.");
+        return await read(signal);
       } catch (error) {
         if (!signal.aborted && sessionRejectedError(error) && cache.getQueryData(queryKey)) {
           setRefusal({ endpoint, error });
@@ -50,7 +54,7 @@ export function useOwnedPlaceSection<T>(
     if (blocked && !sessionVerified) return null;
     const fresh = await result.refetch();
     if (sessionVerified && blocked) {
-      if (fresh.isError) {
+      if (fresh.isError && !(onManagementMissing && fresh.error instanceof QmapsRequestError && fresh.error.status === 404)) {
         if (fresh.error instanceof QmapsRequestError && [403, 404].includes(fresh.error.status)) {
           setRefusal({ endpoint, error: fresh.error });
         }
@@ -65,12 +69,12 @@ export function useOwnedPlaceSection<T>(
     const request = new AbortController();
     pending.current = request;
     try {
-      const reply = await withOwnedRequestDeadline(request.signal, signal => ownedApi<unknown>(endpoint, "PUT", body, signal));
+      const reply = await write(request.signal, body);
       return verify(reply, place);
     } catch (error) {
       if (request.signal.aborted) throw error;
       if (error instanceof QmapsRequestError && error.status < 500 && error.status !== 408) {
-        if (error.status === 403 || error.status === 404 || sessionRejectedError(error)) {
+        if (error.status === 403 || (error.status === 404 && !onManagementMissing) || sessionRejectedError(error)) {
           setRefusal({ endpoint, error });
           void cache.cancelQueries({ queryKey, exact: true });
         }
@@ -91,8 +95,10 @@ export function useOwnedPlaceSection<T>(
   const error = blocked?.error ?? result.error;
   return {
     result, save, confirm, reload,
+    missing: !!onManagementMissing && !!result.data && (missing ||
+      (result.error instanceof QmapsRequestError && result.error.status === 404)),
     sessionRejected: sessionRejectedError(error),
     unavailable: blocked !== null && [403, 404].includes(blocked.error.status),
-    denied: error instanceof QmapsRequestError && [401, 403, 404, 409].includes(error.status),
+    denied: error instanceof QmapsRequestError && [401, 403, 409].includes(error.status),
   };
 }

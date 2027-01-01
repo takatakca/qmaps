@@ -1,3 +1,7 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser la fiche si le commerce change de ville pendant la lecture de l’historique nº 35 | six échecs reproduits, 59 tests passés, deux retraits et un déménagement en cours de lecture vérifiés dans Chromium, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion sur les sections histoire, catégories, commodités et attributs après transfert | profil ouvert reproduit, 12 scénarios Chromium et les neuf sections de gestion vérifiés en recette, confirmer la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | retirer de l’historique les fiches masquées dans une autre fenêtre ou attribuées à un éditeur bloqué pendant la lecture | 6 échecs reproduits puis Chromium à deux comptes et 3 687 tests intégrés réussis, vérifier la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion après un transfert pendant la confirmation du statut ou du bouton de vitrine | 10 échecs reproduits puis 28 tests ciblés et quatre scénarios Chromium réussis, vérifier la CI sous gel VPS2

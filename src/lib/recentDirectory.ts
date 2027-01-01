@@ -45,15 +45,24 @@ async function readPreferences(account: string, signal: AbortSignal) {
   return preferences;
 }
 
-function recentIds(preferences: DirectoryPreferenceRow[]) {
+function recentVisits(preferences: DirectoryPreferenceRow[]) {
   // A contradictory visit must not trigger a detail read for a dismissed listing.
   const dismissed = new Set<string>();
   for (const row of preferences) {
     if (row?.dismissed === true && typeof row.id === "string") dismissed.add(row.id.toLowerCase());
   }
-  return [...new Set(preferences.flatMap(row =>
-    row?.dismissed === false && typeof row.id === "string" && uuid.test(row.id) && !dismissed.has(row.id.toLowerCase()) ? [row.id] : [],
-  ))].slice(0, recentPlaceLimit);
+  const visits = new Map<string, unknown>();
+  for (const row of preferences) {
+    if (row?.dismissed === false && typeof row.id === "string" && uuid.test(row.id) && !dismissed.has(row.id.toLowerCase()))
+      visits.set(row.id, row.city);
+    if (visits.size === recentPlaceLimit) break;
+  }
+  return [...visits];
+}
+
+// Both endpoints read the same stored city. Older preferences may omit it.
+function matchesCity(place: HistoryPlace, city: unknown) {
+  return typeof city !== "string" || !city.trim() || place.city === city;
 }
 
 export async function recentDirectory(signal: AbortSignal, target?: HistoryTarget | null): Promise<History> {
@@ -62,15 +71,36 @@ export async function recentDirectory(signal: AbortSignal, target?: HistoryTarge
   if (!account) return null;
   const initial = await readPreferences(account, signal);
   if (!initial) return null;
-  const details = await Promise.all(recentIds(initial).map(id => readPublicDetail(id, signal)));
+  const details = await Promise.all(recentVisits(initial).map(([id]) => readPublicDetail(id, signal)));
   if (signal.aborted) throw signal.reason;
 
   // Anonymous details cannot reflect a dismissal in another window or transfer
   // to a blocked publisher. Check visibility once more before showing any card.
   const loaded = new Map(details.filter(item => item !== null).map(item => [item.id, item]));
-  const preferences = loaded.size ? await readPreferences(account, signal) : initial;
+  let preferences = loaded.size ? await readPreferences(account, signal) : initial;
   if (!preferences) return null;
-  const places = recentIds(preferences).flatMap(id => loaded.get(id) ?? []);
+  let visits = recentVisits(preferences);
+  // If a merchant moved during loading, refresh only the affected details once.
+  // A dismissal or another move during this read still takes precedence.
+  const moved = visits.flatMap(([id, city]) => {
+    const place = loaded.get(id);
+    return place && !matchesCity(place, city) ? [id] : [];
+  });
+  if (moved.length) {
+    await Promise.all(moved.map(async id => {
+      const place = await readPublicDetail(id, signal);
+      if (place) loaded.set(id, place);
+      else loaded.delete(id);
+    }));
+    if (signal.aborted) throw signal.reason;
+    preferences = await readPreferences(account, signal);
+    if (!preferences) return null;
+    visits = recentVisits(preferences);
+  }
+  const places = visits.flatMap(([id, city]) => {
+    const place = loaded.get(id);
+    return place && matchesCity(place, city) ? [place] : [];
+  });
   // An empty history belongs to the original account too.
   if (!await historySessionStillActive(account, signal)) return null;
 

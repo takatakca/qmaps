@@ -763,6 +763,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`history:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onManagementMissing={checkManagement}
             />
           )}
           {!selectedExampleTitle && managedPlace?.owner_operating_status_available === true &&
@@ -799,6 +800,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`categories:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onManagementMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (
@@ -814,6 +816,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`amenities:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onManagementMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (
@@ -821,6 +824,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               key={`attributes:${user.id}:${selected.id}`}
               place={selected.id}
               viewer={user.id}
+              onManagementMissing={checkManagement}
             />
           )}
           {tab === "merchant" && !selectedExampleTitle && (

@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
+import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
+import { QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 type OwnedHistory = { id: string; founding_year: number | null; business_history: string | null };
 type HistoryFields = Pick<OwnedHistory, "founding_year" | "business_history">;
@@ -30,21 +31,26 @@ function verified(value: unknown, place: string): OwnedHistory | null {
     business_history: row.business_history as string | null };
 }
 
-export default function OwnedPlaceHistory({ place, viewer }: { place: string; viewer: string }) {
+export default function OwnedPlaceHistory({ place, viewer, onManagementMissing }: {
+  place: string;
+  viewer: string;
+  onManagementMissing?: () => Promise<boolean>;
+}) {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/history?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-history", viewer, place] as const;
-  async function read(signal: AbortSignal) {
-    const value = await withOwnedRequestDeadline(signal,
-      bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
-    );
-    const row = verified(value, place);
-    if (!row) throw new Error("Historique non confirmé.");
-    return row;
-  }
+  const { read, write, missing, canRetry } = useOptionalOwnedSection({
+    endpoint, queryKey, checkManagement: onManagementMissing,
+    verify: value => verified(value, place), invalid: "Historique non confirmé.",
+  });
   const result = useQuery({
     queryKey,
     queryFn: ({ signal }) => read(signal),
+    enabled: !missing,
+    staleTime: Infinity,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
     networkMode: "always",
     retry: false,
     gcTime: 0,
@@ -78,7 +84,7 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     Number(year) >= 1000 && Number(year) <= currentYear);
   const storyValid = storyUnchanged || (countCharacters(story) <= storyLimit && !hasForbiddenControls(story));
   const stale = conflict || (draft !== null && !same(baseline, current));
-  const locked = busy || awaiting !== null;
+  const locked = busy || awaiting !== null || missing;
   const canSave = Boolean(draft) && changed && yearValid && storyValid && !stale && !locked && !result.isFetching;
 
   function edit(patch: Partial<Pick<Draft, "year" | "story">>) {
@@ -135,11 +141,11 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     if (!canSave || !draft) return;
     void run(async signal => {
       try {
-        const receipt = verified(await withOwnedRequestDeadline(signal, bounded => ownedApi<unknown>(endpoint, "PUT", {
+        const receipt = verified(await write(signal, {
           founding_year: intended.founding_year,
           business_history: intended.business_history,
           expected: baseline,
-        }, bounded)), place);
+        }), place);
         if (receipt && same(receipt, intended)) {
           await confirm(receipt, intended, signal);
           return;
@@ -174,7 +180,14 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     </label>
     <p className="text-xs text-muted-foreground">{countCharacters(story)} / {storyLimit} caractères</p>
     {!storyValid && <p role="alert">Le texte doit contenir au maximum {storyLimit} caractères et aucun caractère de contrôle interdit.</p>}
-    {awaiting ? <div className="space-y-2">
+    {missing ? <div className="space-y-2">
+      <p role="alert">L’histoire de cette fiche est indisponible. Votre saisie est conservée.</p>
+      <Button type="button" variant="outline" disabled={busy || result.isFetching} onClick={() => void run(async signal => {
+        if (!await canRetry(signal)) return;
+        if (awaiting) await confirm(await read(signal), awaiting, signal);
+        else await result.refetch();
+      })}>Réessayer</Button>
+    </div> : awaiting ? <div className="space-y-2">
       <p role={busy ? "status" : "alert"}>{busy ? "Vérification de l’enregistrement…" : "Votre brouillon est conservé dans l’attente de la vérification."}</p>
       {!busy && <Button type="button" variant="outline" onClick={() => void run(async signal => {
         await confirm(await read(signal), awaiting, signal);
@@ -182,6 +195,6 @@ export default function OwnedPlaceHistory({ place, viewer }: { place: string; vi
     </div> : stale && <div className="space-y-2"><p role="alert">Cette fiche a été modifiée ailleurs. Votre brouillon est conservé.</p>
       <Button type="button" variant="outline" disabled={busy || result.isFetching} onClick={() => void refresh()}>Charger la version actuelle</Button></div>}
     <Button type="button" disabled={!canSave} onClick={save}>Enregistrer l’histoire</Button>
-    {notice && <p role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
+    {!missing && notice && <p role={notice.ok ? "status" : "alert"}>{notice.text}</p>}
   </section>;
 }

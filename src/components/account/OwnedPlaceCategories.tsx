@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { currentDirectoryAccount } from "@/hooks/useDirectoryAccount";
-import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
+import { QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
+import { useOptionalOwnedSection } from "./useOptionalOwnedSection";
 
 // Section « catégories » de la fiche du propriétaire. Remplacement d'ensemble
 // avec les mêmes mécanismes qu'OwnedPlaceContact/Address : brouillon, version
@@ -67,7 +68,7 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
   refreshing: boolean;
   failedRefresh: boolean;
   sessionRejected: boolean;
-  reload: (verifiedSession?: AbortSignal) => Promise<OwnedCategories | null>;
+  reload: (signal: AbortSignal, verifiedSession?: boolean) => Promise<OwnedCategories | null>;
   save: (ids: string[], expected: string[], signal: AbortSignal) => Promise<string[] | null>;
   confirm: (ids: string[], signal: AbortSignal) => Promise<void>;
 }) {
@@ -134,7 +135,7 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
     setStatus({ ok: true, text: "Catégories enregistrées." });
   }
   async function reconcile(submitted: Set<string>, signal: AbortSignal, verified = false) {
-    const actual = await reload(verified ? signal : undefined);
+    const actual = await reload(signal, verified);
     if (!actual || signal.aborted) return;
     setAwaitingRead(null);
     if (sameSet(new Set(actual.category_ids), submitted)) await saved(actual.category_ids, signal);
@@ -151,15 +152,15 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
         if (receipt && sameSet(new Set(receipt), submitted)) await saved(receipt, signal);
         else { setAwaitingRead(submitted); await reconcile(submitted, signal); }
       } catch (error) {
-        if (signal.aborted || sessionRejectedError(error)) return;
+        if (signal.aborted || sessionRejectedError(error) || (error instanceof QmapsRequestError && error.status === 404)) return;
         if (revisionConflict(error) || (error instanceof QmapsRequestError && error.status === 400 &&
-            error.message === "Catégories invalides")) await reload();
+            error.message === "Catégories invalides")) await reload(signal);
         setStatus({ ok: false, text: error instanceof Error ? error.message : "Modifications non enregistrées." });
       }
     });
   }
   function retry() {
-    void run(async signal => { if (awaitingRead) await reconcile(awaitingRead, signal); else await reload(); });
+    void run(async signal => { if (awaitingRead) await reconcile(awaitingRead, signal); else await reload(signal); });
   }
   function verifySession() {
     if (!sessionRejected || accountChanged) return;
@@ -171,7 +172,7 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
         if (account === null) { setSessionNotice("Reconnectez-vous au compte qui gère cette fiche, puis vérifiez votre connexion."); return; }
         if (typeof account !== "string" || !account) throw new Error("Session non confirmée");
         if (account !== viewer) { setDraft(null); setAwaitingRead(null); setSavedReceipt(null); setStatus(null); setAccountChanged(true); return; }
-        if (awaitingRead) await reconcile(awaitingRead, signal, true); else await reload(signal);
+        if (awaitingRead) await reconcile(awaitingRead, signal, true); else await reload(signal, true);
       } catch {
         if (!signal.aborted) setSessionNotice("Impossible de vérifier la session.");
       }
@@ -240,26 +241,30 @@ function CategoriesEditor({ loaded, viewer, refreshing, failedRefresh, sessionRe
   );
 }
 
-export default function OwnedPlaceCategories({ place, viewer, onSave }: {
+export default function OwnedPlaceCategories({ place, viewer, onSave, onManagementMissing }: {
   place: string;
   viewer: string;
   onSave?: (ids: string[]) => void;
+  onManagementMissing?: () => Promise<boolean>;
 }) {
   const cache = useQueryClient();
   const endpoint = `places/${encodeURIComponent(place)}/categories?${new URLSearchParams({ account: viewer })}`;
   const queryKey = ["qmaps-owned-place-categories", viewer, place] as const;
   const blockedRead = useRef<{ endpoint: string; error: QmapsRequestError } | null>(null);
   const [refusal, setRefusal] = useState<typeof blockedRead.current>(null);
-  async function readCategories(signal: AbortSignal) {
-    const value = await withOwnedRequestDeadline(signal,
-      bounded => ownedApi<unknown>(endpoint, "GET", undefined, bounded),
-    );
-    const loaded = verifiedResult(value, place, true);
-    if (!loaded) throw new Error("Catégories non confirmées.");
-    return loaded;
-  }
+  const { missing, read: readCategories, write, canRetry } = useOptionalOwnedSection({
+    endpoint, queryKey, checkManagement: onManagementMissing,
+    verify: value => verifiedResult(value, place, true), invalid: "Catégories non confirmées.",
+  });
   const result = useQuery({
     queryKey,
+    // Only retry explicitly while management is uncertain. Do not fetch again
+    // when the successful retry re-enables passive refreshes.
+    enabled: !missing,
+    staleTime: Infinity,
+    refetchOnMount: "always",
+    refetchOnReconnect: "always",
+    refetchOnWindowFocus: "always",
     queryFn: async ({ signal }) => {
       if (blockedRead.current?.endpoint === endpoint) throw blockedRead.current.error;
       try {
@@ -278,28 +283,30 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
   const error = refusal?.endpoint === endpoint ? refusal.error : result.error;
   const denied = error instanceof QmapsRequestError && [401, 403, 409].includes(error.status);
   const sessionRejected = sessionRejectedError(error);
-  if (error instanceof QmapsRequestError && error.status === 404) return null;
+  if (missing && !onManagementMissing) return null;
+  if (!result.data && error instanceof QmapsRequestError && error.status === 404) return null;
   if (result.isPending) return <p>Chargement des catégories à modifier…</p>;
   if (!result.data || (denied && !sessionRejected)) return <div className="space-y-2">
     <p role="alert">Impossible de charger les catégories.</p>
     {!denied && <Button type="button" variant="outline" disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</Button>}
   </div>;
   return <CategoriesEditor key={`${viewer}:${place}`} loaded={result.data} viewer={viewer} refreshing={result.isFetching}
-    failedRefresh={result.isError} sessionRejected={sessionRejected} reload={async verifiedSession => {
+    failedRefresh={result.isError || missing} sessionRejected={sessionRejected} reload={async (signal, verifiedSession) => {
+      if (missing && !await canRetry(signal)) return null;
       const blocked = blockedRead.current;
       if (verifiedSession && blocked?.endpoint === endpoint) {
         // Keep focus and reconnect reads blocked until this exact read succeeds.
         try {
-          const fresh = await readCategories(verifiedSession);
-          if (verifiedSession.aborted) return null;
+          const fresh = await readCategories(signal);
+          if (signal.aborted) return null;
           await cache.cancelQueries({ queryKey, exact: true });
-          if (verifiedSession.aborted || blockedRead.current !== blocked) return null;
+          if (signal.aborted || blockedRead.current !== blocked) return null;
           cache.setQueryData(queryKey, fresh);
           blockedRead.current = null;
           setRefusal(null);
           return fresh;
         } catch (error) {
-          if (!verifiedSession.aborted && error instanceof QmapsRequestError && [403, 404].includes(error.status)) {
+          if (!signal.aborted && error instanceof QmapsRequestError && error.status === 403) {
             setRefusal({ endpoint, error });
           }
           throw error;
@@ -310,12 +317,10 @@ export default function OwnedPlaceCategories({ place, viewer, onSave }: {
     }} save={async (ids, expected, signal) => {
       let reply: unknown;
       try {
-        reply = await withOwnedRequestDeadline(signal,
-          bounded => ownedApi<unknown>(endpoint, "PUT", { category_ids: ids, expected }, bounded),
-        );
+        reply = await write(signal, { category_ids: ids, expected });
       } catch (error) {
         if (!signal.aborted && error instanceof QmapsRequestError &&
-            (error.status === 403 || error.status === 404 || sessionRejectedError(error))) {
+            (error.status === 403 || sessionRejectedError(error))) {
           const blocked = { endpoint, error };
           blockedRead.current = blocked;
           setRefusal(blocked);
