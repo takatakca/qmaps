@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
+import { focusManager, onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { directoryAccountKey, useDirectoryAccount } from "@/hooks/useDirectoryAccount";
 import { isRedactedDismissal } from "@/lib/directoryPreferences";
 import { topPlaces } from "@/lib/ownedDirectory";
@@ -44,21 +44,30 @@ export function useRecommendedBusinesses({ city, category, limit = 8 }: {
   const account = useDirectoryAccount({ revalidateOnFocus: true });
   const cache = useQueryClient();
   const { data: viewer, refetch: verifyAccount } = account;
-  useEffect(() => onlineManager.subscribe(online => {
-    if (!online) return;
-    // Paused queries resume even with refetchOnReconnect disabled. Discard
-    // this viewer's paused reads before reattaching with a fresh identity.
-    if (viewer !== undefined) {
-      for (const queryKey of [
-        [...directoryCandidateKey, viewer], [...directoryPreferenceKey, viewer], ["qmaps-public-bookmarks", viewer],
-      ]) {
-        void cache.cancelQueries({ queryKey, fetchStatus: "paused" });
+  useEffect(() => {
+    const refreshAccount = () => {
+      // An in-flight /me can belong to the previous session, even on first mount.
+      void cache.cancelQueries({ queryKey: directoryAccountKey, exact: true, fetchStatus: "fetching" });
+      void verifyAccount({ cancelRefetch: false });
+    };
+    const unsubscribeFocus = focusManager.subscribe(focused => {
+      if (focused) refreshAccount();
+    });
+    const unsubscribeOnline = onlineManager.subscribe(online => {
+      if (!online) return;
+      // Paused queries resume even with refetchOnReconnect disabled. Discard
+      // this viewer's paused reads before reattaching with a fresh identity.
+      if (viewer !== undefined) {
+        for (const queryKey of [
+          [...directoryCandidateKey, viewer], [...directoryPreferenceKey, viewer], ["qmaps-public-bookmarks", viewer],
+        ]) {
+          void cache.cancelQueries({ queryKey, fetchStatus: "paused" });
+        }
       }
-    }
-    // A GET started before disconnect can return the previous account, even on initial mount.
-    void cache.cancelQueries({ queryKey: directoryAccountKey, exact: true, fetchStatus: "fetching" });
-    void verifyAccount({ cancelRefetch: false });
-  }), [cache, viewer, verifyAccount]);
+      refreshAccount();
+    });
+    return () => { unsubscribeFocus(); unsubscribeOnline(); };
+  }, [cache, viewer, verifyAccount]);
 
   // A fast /me may finish between renders. Observe each new confirmation
   // before reattaching, even if React never rendered the fetching state.

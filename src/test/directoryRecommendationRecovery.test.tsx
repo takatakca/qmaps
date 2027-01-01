@@ -304,8 +304,13 @@ describe("recommendations account verification on browser focus", () => {
     expect(host).not.toHaveTextContent(hidden.name);
   });
 
-  it.each(["ouverture", "retour sur l’onglet"] as const)(
-    "écarte la vérification du compte commencée avant la coupure réseau (%s)", async stage => {
+  it.each([
+    ["ouverture", "reconnexion"],
+    ["retour sur l’onglet", "reconnexion"],
+    ["ouverture", "retour sur l’onglet"],
+    ["retour sur l’onglet", "retour sur l’onglet"],
+  ] as const)(
+    "écarte la vérification du compte en cours (%s puis %s)", async (stage, resume) => {
       const fixture = focusFixture();
       if (stage === "retour sur l’onglet") {
         await mount();
@@ -316,9 +321,11 @@ describe("recommendations account verification on browser focus", () => {
       else await browserRefocus();
       await until(() => expect(host).toHaveTextContent("Chargement…"));
       const before = fixture.requests.length;
-      onlineManager.setOnline(false);
       fixture.setViewer("qa-two");
-      await act(async () => { onlineManager.setOnline(true); });
+      if (resume === "reconnexion") {
+        onlineManager.setOnline(false);
+        await act(async () => { onlineManager.setOnline(true); });
+      } else await browserRefocus();
       await act(async () => finish(Response.json({ id: "qa-one" })));
       await until(() => expect(host).toHaveTextContent(fixture.nextListing.name));
       expect(host).not.toHaveTextContent(visible.name);
@@ -326,6 +333,24 @@ describe("recommendations account verification on browser focus", () => {
       expect(fixture.requests.slice(before + 1).every(item => item.account === "qa-two" && item.method === "GET")).toBe(true);
     },
   );
+
+  it("ignore la réponse tardive du compte si l’autre onglet a fermé la session", async () => {
+    const fixture = focusFixture();
+    const finish = fixture.holdIdentity();
+    await mount();
+    await until(() => expect(fixture.requests).toHaveLength(1));
+    fixture.setViewer(null);
+    await browserRefocus();
+    await until(() => expect(host).toHaveTextContent(fixture.guestListing.name));
+    await act(async () => finish(Response.json({ id: "qa-one" })));
+    expect(host).not.toHaveTextContent(visible.name);
+    const dismiss = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Pas intéressé");
+    await act(async () => dismiss!.click());
+    expect(fixture.requests.slice(1)).toEqual([
+      { path: "/me", account: null, method: "GET" },
+      { path: "/directory", account: "", method: "GET" },
+    ]);
+  });
 
   it.each([directoryCandidateKey, directoryPreferenceKey])(
     "attend le compte à la reconnexion avant de reprendre une lecture suspendue de %s", async key => {
