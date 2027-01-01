@@ -86,15 +86,12 @@ const ownerPostEditReady = `
   AND has_function_privilege('authenticated',
     to_regprocedure('public.qmaps_edit_owned_post_content_guarded(uuid,uuid,text,text,text,text)'),'EXECUTE') IS TRUE`;
 const ownerMenuRoute = /^\/v1\/places\/([^/]+)\/owner-menu(?:\/([^/]+))?$/i;
-const ownerMenuReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_list_owned_menu(uuid,integer,uuid)'),
-      ('public.qmaps_read_owned_menu_availability(uuid,uuid)'),
-      ('public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+// Keep NULL (migration absent) distinct from false (temporarily unavailable).
+const menuGrant = signature => `has_function_privilege('authenticated',to_regprocedure('${signature}'),'EXECUTE')`;
+const menuListGrant = menuGrant("public.qmaps_list_owned_menu(uuid,integer,uuid)");
+const menuReadGrant = menuGrant("public.qmaps_read_owned_menu_availability(uuid,uuid)");
+const menuWriteGrant = menuGrant("public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text)");
+const ownerMenuReady = `${menuListGrant} IS TRUE AND ${menuReadGrant} IS TRUE AND ${menuWriteGrant} IS TRUE`;
 const ownerOperatingStatusRoute = /^\/v1\/places\/([^/]+)\/operating-status$/i;
 const operatingStatusReader = "public.qmaps_read_owned_operating_status(uuid)";
 const operatingStatusWriter = "public.qmaps_set_owned_operating_status(uuid,text,boolean,text,boolean)";
@@ -104,14 +101,9 @@ const ownerOperatingStatusReady = `
 const ownerStorefrontActionRoute = /^\/v1\/places\/([^/]+)\/storefront-action$/i;
 const ownerMenuDraftRoute = /^\/v1\/places\/([^/]+)\/owner-menu\/drafts(?:\/([^/]+))?$/i;
 const ownerMenuDraftEditRoute = /^\/v1\/places\/([^/]+)\/owner-menu\/([^/]+)\/draft-content$/i;
-const ownerMenuDraftEditReady = `
-  NOT EXISTS (
-    SELECT 1 FROM (VALUES
-      ('public.qmaps_read_owned_menu_draft_content(uuid,uuid)'),
-      ('public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean)')
-    ) AS required(signature)
-    WHERE has_function_privilege('authenticated',to_regprocedure(signature),'EXECUTE') IS DISTINCT FROM true
-  )`;
+const draftReadGrant = menuGrant("public.qmaps_read_owned_menu_draft_content(uuid,uuid)");
+const draftWriteGrant = menuGrant("public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean)");
+const ownerMenuDraftEditReady = `${draftReadGrant} IS TRUE AND ${draftWriteGrant} IS TRUE`;
 const menuDraftReader = "public.qmaps_read_owned_menu_draft(uuid,uuid)";
 const menuDraftWriter = "public.qmaps_create_owned_menu_draft(uuid,uuid,text,text,text,integer)";
 const ownerMenuDraftReady = `
@@ -797,12 +789,26 @@ async function route(req, res) {
     const change = method === "PUT" ? menuDraftContentInput(await body(req, 32768)) : null;
     try {
       const result = await scoped(viewer, async db => {
-        const { rows: [{ available }] } = await db.query(`SELECT ((${ownerMenuDraftEditReady}) AND (${ownerMenuReady})) AS available`);
-        if (!available) throw new ApiError(404, "Introuvable");
-        if (!change) return db.query("SELECT * FROM public.qmaps_read_owned_menu_draft_content($1,$2)", [placeId, itemId]);
+        const { rows: [access] } = await db.query(`SELECT ${draftReadGrant} AS readable,
+          ${draftWriteGrant} AS writable, (${ownerMenuReady}) AS ready`);
+        if (access.readable === null && access.writable === null) throw new ApiError(404, "Introuvable");
+        if (!access.readable) {
+          if (change) return null;
+          throw new ApiError(503, "Lecture du brouillon temporairement indisponible.");
+        }
+        if (!change || !access.writable || !access.ready) {
+          // The receipt also checks current ownership, visibility and currency.
+          const receipt = await db.query("SELECT * FROM public.qmaps_read_owned_menu_draft_content($1,$2)", [placeId, itemId]);
+          return change && receipt.rowCount ? null : receipt;
+        }
         return db.query("SELECT * FROM public.qmaps_set_owned_menu_draft_content($1,$2,$3,$4,$5,$6,$7,true)",
           [placeId, itemId, ...change]);
       }, { readOnly: method === "GET" });
+      // Only the preflight can prove no mutation was attempted. A failure
+      // during the write must still be reconciled by reading its receipt.
+      if (result === null) return reply(res, 503, {
+        code: "menu_draft_content_not_attempted", error: "Modification du brouillon temporairement indisponible.",
+      });
       return reply(res, 200, first(result));
     } catch (error) {
       if (error?.code === "P4090") throw new ApiError(409, "Le brouillon a changé depuis sa lecture");
@@ -860,10 +866,20 @@ async function route(req, res) {
     const change = method === "PUT" ? ownerMenuAvailabilityFields(await body(req)) : null;
     try {
       const result = await scoped(viewer, async db => {
-        const { rows: [{ available }] } = await db.query(`SELECT (${ownerMenuReady}) AS available`);
-        if (!available) throw new ApiError(404, "Introuvable");
-        if (cursor) return db.query("SELECT * FROM public.qmaps_list_owned_menu($1,$2,$3)", [place, ...cursor]);
-        if (!change) return db.query("SELECT * FROM public.qmaps_read_owned_menu_availability($1,$2)", [place, item]);
+        const { rows: [access] } = await db.query(`SELECT ${menuListGrant} AS listable,
+          ${menuReadGrant} AS readable, ${menuWriteGrant} AS writable`);
+        if (access.listable === null && access.readable === null && access.writable === null)
+          throw new ApiError(404, "Introuvable");
+        if (cursor) {
+          if (!access.listable) throw new ApiError(503, "Lecture du menu temporairement indisponible.");
+          return db.query("SELECT * FROM public.qmaps_list_owned_menu($1,$2,$3)", [place, ...cursor]);
+        }
+        if (!access.readable) throw new ApiError(503, "Lecture de la disponibilité temporairement indisponible.");
+        if (!change || !access.writable || !access.listable) {
+          const receipt = await db.query("SELECT * FROM public.qmaps_read_owned_menu_availability($1,$2)", [place, item]);
+          if (!change || !receipt.rowCount) return receipt;
+          throw new ApiError(503, "Modification de la disponibilité temporairement indisponible.");
+        }
         return db.query("SELECT * FROM public.qmaps_set_owned_menu_availability($1,$2,$3,$4,$5,true,$6)",
           [place, item, ...change, termsVersion]);
       }, { readOnly: method === "GET" });

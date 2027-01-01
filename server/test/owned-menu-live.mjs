@@ -73,6 +73,37 @@ export async function verifyOwnedMenu({ localApi, owner, observer, fixtureSql, s
     assert.equal((await catalogue()).owner_menu_availability_available, true);
     assert.deepEqual(await read(), initial);
     assert.deepEqual(await read(privateItem, { browser: false }), initial);
+    const writer = "public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text)";
+    const reader = "public.qmaps_read_owned_menu_availability(uuid,uuid)";
+    const listing = "public.qmaps_list_owned_menu(uuid,integer,uuid)";
+    const before = await list();
+    for (const routine of [writer, reader, listing]) {
+      sql(`REVOKE EXECUTE ON FUNCTION ${routine} FROM authenticated;`);
+      try {
+        assert.equal((await catalogue()).owner_menu_availability_available, false);
+        for (const browser of [true, false]) {
+          await put(publish, privateItem, { browser, status: 503 });
+          if (routine === reader) {
+            await read(privateItem, { browser, status: 503 });
+          } else {
+            assert.deepEqual(await read(privateItem, { browser }), initial);
+            await read(privateItem, { browser, status: 404 }, observer);
+            await put(publish, privateItem, { browser, status: 404 }, observer);
+          }
+          if (routine === listing) await list(place, { browser, status: 503 });
+          else assert.deepEqual(await list(place, { browser }), before);
+          const attempt = { browser, method: "PUT", data: publish, privateCache: true };
+          await send(bound(exact(), owner), { ...attempt, status: 401 });
+          await send(bound(exact(), owner), { ...attempt, member: observer, status: 409 });
+        }
+        assert.equal(unchanged(), original);
+        assert.deepEqual(await publicIds(), [publicItem]);
+      } finally {
+        sql(`GRANT EXECUTE ON FUNCTION ${routine} TO authenticated;`);
+      }
+      assert.deepEqual(await read(), initial);
+      assert.equal((await catalogue()).owner_menu_availability_available, true);
+    }
     const first = await list();
     assert.deepEqual(Object.keys(first).sort(), ["account", "items", "nextCursor", "placeId"]);
     assert.equal(first.account, owner.user_id);

@@ -23,7 +23,11 @@ export async function verifyOwnedMenuDraftContent({ localApi, owner, observer, f
     assert.equal(response.status, status, `${method} ${endpoint}`);
     if (privateCache) assert.deepEqual(response.headers.get("cache-control")?.split(",").map(value => value.trim()).sort(), ["no-store", "private"]);
     const result = await response.json();
-    if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
+    if (status === 503 && method === "PUT") {
+      assert.equal(result.code, "menu_draft_content_not_attempted");
+      assert.equal(typeof result.error, "string");
+      assert.deepEqual(Object.keys(result).sort(), ["code", "error"]);
+    } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     return result;
   }
   const sql = statement => fixtureSql({ place, other, draft, visible, legacy, foreign, owner: owner.user_id,
@@ -65,19 +69,41 @@ export async function verifyOwnedMenuDraftContent({ localApi, owner, observer, f
   assert.equal(catalogueEntry.owner_menu_draft_edit_available, true);
   assert.equal(catalogueEntry.owner_menu_availability_available, true);
   assert.equal(Object.hasOwn(await send(`places/${place}`, { privateCache: false }), "owner_menu_draft_edit_available"), false);
-  const availabilityGrant = "public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text)";
-  sql(`REVOKE EXECUTE ON FUNCTION ${availabilityGrant} FROM authenticated;`);
-  try {
-    assert.equal((await catalogue()).find(item => item.id === place)?.owner_menu_draft_edit_available, false);
-    await read(place, draft, { status: 404 });
-    await update(input, place, draft, { status: 404 });
-  } finally {
-    sql(`GRANT EXECUTE ON FUNCTION ${availabilityGrant} TO authenticated;`);
-  }
   const exact = { account: owner.user_id, placeId: place, itemId: draft, ...oldFields, isAvailable: false, revision: initialAvailability.revision };
   assert.match(exact.revision, revision);
   assert.deepEqual(await read(), exact);
   assert.deepEqual(await read(place, draft, { browser: false }), exact);
+  // An in-flight editor needs the exact receipt even when the catalogue
+  // has stopped offering new edits. A partial menu must stay read-only.
+  const writer = "public.qmaps_set_owned_menu_draft_content(uuid,uuid,text,text,text,text,integer,boolean)";
+  const reader = "public.qmaps_read_owned_menu_draft_content(uuid,uuid)";
+  const availabilityGrant = "public.qmaps_set_owned_menu_availability(uuid,uuid,boolean,text,boolean,boolean,text)";
+  for (const routine of [writer, reader, availabilityGrant]) {
+    sql(`REVOKE EXECUTE ON FUNCTION ${routine} FROM authenticated;`);
+    try {
+      assert.equal((await catalogue()).find(item => item.id === place)?.owner_menu_draft_edit_available, false);
+      for (const browser of [true, false]) {
+        await update(input, place, draft, { browser, status: 503 });
+        if (routine === reader) {
+          await read(place, draft, { browser, status: 503 });
+        } else {
+          assert.deepEqual(await read(place, draft, { browser }), exact);
+          await read(place, foreign, { browser, status: 404 });
+          await update(input, place, foreign, { browser, status: 404 });
+        }
+        const attempt = { method: "PUT", data: input, browser };
+        await send(bound, { ...attempt, status: 401 });
+        await send(bound, { ...attempt, member: observer, status: 409 });
+        await update({ ...input, confirmed: false }, place, draft, { browser, status: 400 });
+      }
+      assert.deepEqual(raw(), snapshot);
+      assert.deepEqual(await publicMenu(), publicBefore);
+    } finally {
+      sql(`GRANT EXECUTE ON FUNCTION ${routine} TO authenticated;`);
+    }
+    assert.deepEqual(await read(), exact);
+    assert.equal((await catalogue()).find(item => item.id === place)?.owner_menu_draft_edit_available, true);
+  }
   const transferError = { error: "Le brouillon a changé depuis sa lecture" };
   for (const [endpoint, options] of [
     [bound, { status: 401 }], [bound, { member: observer, status: 409 }],
