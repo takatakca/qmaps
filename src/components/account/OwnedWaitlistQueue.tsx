@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
@@ -51,7 +51,13 @@ function confirmedPage(value: QueuePage): QueuePage {
   return value;
 }
 
-function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
+type QueueProps = { place: string; viewer: string; onManagementMissing?: () => Promise<boolean> };
+
+function mayHaveTransferred(error: unknown) {
+  return error instanceof QmapsRequestError && (error.status === 403 || error.status === 404);
+}
+
+function OwnerQueue({ place, viewer, onManagementMissing }: QueueProps) {
   const cache = useQueryClient();
   const heading = useId();
   const panel = useId();
@@ -63,6 +69,12 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
   const [unconfirmed, setUnconfirmed] = useState<QueueRequest[]>([]);
   const [verifiedStatuses, setVerifiedStatuses] = useState(() => new Map<string, NextStatus>());
   const changing = useRef(false);
+  const lifetime = useRef<AbortController>();
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
   const path = "places/" + encodeURIComponent(place) + "/waitlist/queue";
   const account = new URLSearchParams({ account: viewer });
   const cursor = history[history.length - 1];
@@ -84,8 +96,10 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
         if (!signal.aborted) setNeedsAccessCheck(false);
         return page;
       } catch (error) {
-        if (!signal.aborted && requiresAccessCheck(error, "page"))
+        if (!signal.aborted && requiresAccessCheck(error, "page")) {
           setNeedsAccessCheck(true);
+          if (mayHaveTransferred(error)) await onManagementMissing?.();
+        }
         throw error;
       }
     },
@@ -116,15 +130,31 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     changing.current = true;
     setWorking(true);
     setFeedback(null);
+    let refreshQueue = true;
+    const scope = lifetime.current?.signal;
     try {
-      const receipt = await withOwnedRequestDeadline(undefined, signal => ownedApi<{ id: string; status: NextStatus }>(
+      const receipt = await withOwnedRequestDeadline(scope, signal => ownedApi<{ id: string; status: NextStatus }>(
         path + "/" + encodeURIComponent(row.id) + "?" + account, "PATCH", { from: row.status, to }, signal,
       ));
       if (receipt?.id !== row.id || receipt.status !== to) throw new Error("Unconfirmed transition");
       rememberVerified(row.id, to);
       setFeedback({ text: "La demande a été mise à jour." });
     } catch (error) {
+      if (scope?.aborted) return;
+      if (error instanceof QmapsRequestError && error.status === 503 && error.code === "waitlist_decision_not_attempted") {
+        refreshQueue = false;
+        setFeedback({ failed: true, text: "La décision n’a pas été enregistrée. Vous pouvez réessayer." });
+        return;
+      }
       if (requiresAccessCheck(error, "decision")) setNeedsAccessCheck(true);
+      if (mayHaveTransferred(error) && onManagementMissing) {
+        // A missing request alone is not proof that the entire listing changed hands.
+        refreshQueue = false;
+        setFeedback({ failed: true, text: "Décision refusée. Rechargez les demandes avant de réessayer." });
+        await cache.cancelQueries({ queryKey, exact: true });
+        if (!scope?.aborted) await onManagementMissing();
+        return;
+      }
       if (!(error instanceof QmapsRequestError) || error.status === 408 || error.status === 409 || error.status >= 500)
         setUnconfirmed(items => [...items, row]);
       setFeedback({ failed: true, text: error instanceof QmapsRequestError && error.status === 409
@@ -132,8 +162,10 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
         : "La mise à jour n’a pas pu être confirmée. Vérifiez l’état de la demande avant de réessayer." });
     } finally {
       // Confirmations are independent of a subsequent read. Never resend the PATCH.
-      await cache.cancelQueries({ queryKey, exact: true });
-      await cache.invalidateQueries({ queryKey, exact: true });
+      if (refreshQueue && !scope?.aborted) {
+        await cache.cancelQueries({ queryKey, exact: true });
+        await cache.invalidateQueries({ queryKey, exact: true });
+      }
       changing.current = false;
       setWorking(false);
     }
@@ -143,8 +175,9 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
     if (changing.current || blocked || needsAccessCheck || !open || !unconfirmed.some(item => item.id === id)) return;
     changing.current = true;
     setWorking(true);
+    const scope = lifetime.current?.signal;
     try {
-      const state = await withOwnedRequestDeadline(undefined, signal => ownedApi<{ id?: unknown; status?: unknown }>(
+      const state = await withOwnedRequestDeadline(scope, signal => ownedApi<{ id?: unknown; status?: unknown }>(
         path + "/" + encodeURIComponent(id) + "?" + account, "GET", undefined, signal,
       ));
       if (state?.id !== id || !isStatus(state.status))
@@ -155,9 +188,11 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
       setFeedback({ text: "La demande est actuellement " + statusText[verified] + "." });
       setUnconfirmed(items => items.filter(item => item.id !== id));
     } catch (error) {
-      if (requiresAccessCheck(error, "status")) {
+      if (scope?.aborted) return;
+      if (requiresAccessCheck(error, "status") || (onManagementMissing && mayHaveTransferred(error))) {
         setNeedsAccessCheck(true);
         await cache.cancelQueries({ queryKey, exact: true });
+        if (!scope?.aborted && mayHaveTransferred(error)) await onManagementMissing?.();
       }
       setFeedback({ failed: true, text: "Impossible de vérifier l’état de cette demande. Aucun nouvel envoi n’a été effectué." });
     } finally {
@@ -226,6 +261,6 @@ function OwnerQueue({ place, viewer }: { place: string; viewer: string }) {
   </section>;
 }
 
-export default function OwnedWaitlistQueue(props: { place: string; viewer: string }) {
+export default function OwnedWaitlistQueue(props: QueueProps) {
   return <OwnerQueue key={`${props.viewer}:${props.place}`} {...props} />;
 }

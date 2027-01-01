@@ -76,6 +76,41 @@ describe("native merchant waitlist", () => {
     expect(api.mock.calls.map(([route, method]) => [route, method])).toEqual([[getPath, "GET"], [getPath, "GET"]]);
   });
 
+  it("laisse confirmer une autre décision seulement après un refus explicite avant écriture", async () => {
+    api.mockResolvedValueOnce({ requests: [row], nextCursor: null })
+      .mockRejectedValueOnce(new QmapsRequestError(503, "Indisponible", "waitlist_decision_not_attempted"))
+      .mockResolvedValueOnce({ id, status: "declined" })
+      .mockResolvedValueOnce({ requests: [], nextCursor: null });
+    await render();
+    await open();
+    await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+    await act(async () => button("Accepter").click());
+    expect(host).toHaveTextContent("La décision n’a pas été enregistrée.");
+    expect(button("Vérifier l’état de la demande")).toBeUndefined();
+    expect(button("Refuser")).toBeEnabled();
+    expect(api).toHaveBeenCalledTimes(2);
+    await act(async () => button("Refuser").click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("La demande a été mise à jour."));
+    expect(api.mock.calls.map(([, method, data]) => [method, data])).toEqual([
+      ["GET", undefined], ["PATCH", { from: "pending", to: "accepted" }],
+      ["PATCH", { from: "pending", to: "declined" }], ["GET", undefined],
+    ]);
+  });
+
+  it.each([[503, "other"], [500, "waitlist_decision_not_attempted"]] as const)(
+    "maintient la vérification pour un résultat incertain (%s, %s)", async (status, code) => {
+      const page = { requests: [row], nextCursor: null };
+      api.mockResolvedValueOnce(page).mockRejectedValueOnce(new QmapsRequestError(status, "Erreur", code))
+        .mockResolvedValueOnce(page);
+      await render();
+      await open();
+      await vi.waitFor(() => expect(button("Accepter")).toBeEnabled());
+      await act(async () => button("Accepter").click());
+      await vi.waitFor(() => expect(button("Vérifier l’état de la demande")).toBeEnabled());
+      expect(button("Refuser")).toBeDisabled();
+      expect(api.mock.calls.map(([, method]) => method)).toEqual(["GET", "PATCH", "GET"]);
+    });
+
   it("recovers a stalled transition and exact status read without sending another decision", async () => {
     vi.useFakeTimers();
     api.mockResolvedValueOnce({ requests: [{ ...row, status: "accepted" }], nextCursor: null })

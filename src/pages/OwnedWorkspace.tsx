@@ -782,7 +782,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
             <OwnedWaitlistSettings key={`waitlist-settings:${user.id}:${selected.id}`} place={selected.id} viewer={user.id}
               checkManagement={checkWaitlistManagement} />}
           {waitlistQueueAvailable && !selectedExampleTitle &&
-            <OwnedWaitlistQueue place={selected.id} viewer={user.id} />}
+            <OwnedWaitlistQueue place={selected.id} viewer={user.id} onManagementMissing={checkSectionManagement} />}
           {tab === "merchant" && !selectedExampleTitle && (
             <OwnedPlaceProfile
               key={`${user.id}:${selected.id}`}

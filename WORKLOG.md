@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion de la file après une décision interrompue | 5 échecs reproduits puis 367 tests ciblés et parcours Chromium réussis, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | distinguer un refus de première publication d’une reprise incertaine et revérifier la gestion | cinq échecs reproduits puis 377 tests ciblés réussis, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre la modification et le retrait d’une actualité si l’écriture n’a pas commencé et revérifier les droits après un transfert | 12 échecs reproduits puis 271 tests ciblés réussis, confirmer la CI sous gel VPS2

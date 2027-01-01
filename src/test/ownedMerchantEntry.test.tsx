@@ -370,6 +370,60 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     });
 
   const withWaitlist = { ...ownedPlace, waitlist_queue_available: true, waitlist_settings_available: true };
+  async function decideInQueue(direct: boolean, catalogue: () => Response, lost = false) {
+    signedIn = true;
+    const normal = apiMock([], [{ ...ownedPlace, waitlist_queue_available: true }]);
+    const requests: string[] = [];
+    const row = {
+      id: "c1000000-0000-4000-8000-000000000003", guest_name: "Cliente de recette",
+      status: "pending", party_size: 2, created_at: "2026-12-01T13:00:00.000Z",
+    };
+    vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+      if (path.includes("/waitlist/queue")) {
+        if (options?.method === "PATCH") {
+          requests.push("PATCH décision");
+          if (lost) throw new TypeError("Réponse interrompue");
+        } else if (!requests.length) return Response.json({ requests: [row], nextCursor: null });
+        else requests.push("GET file");
+        return Response.json({ error: "Introuvable" }, { status: 404 });
+      }
+      if (requests.length && path === ownedPlacesUrl) {
+        requests.push("GET catalogue");
+        return catalogue();
+      }
+      return normal(path, options);
+    });
+    await openManagement(direct);
+    for (const label of ["Ouvrir la liste d’attente", "Accepter"]) {
+      const button = () => [...host.querySelectorAll("button")].find(el => el.textContent === label);
+      await vi.waitFor(() => expect(button()).toBeEnabled());
+      await act(async () => button()!.click());
+    }
+    return requests;
+  }
+
+  it.each([[true, false], [false, false], [true, true]])(
+    "ferme la gestion après transfert pendant la décision de file (lien direct %s, réponse perdue %s)", async (direct, lost) => {
+      const requests = await decideInQueue(direct, () => Response.json([]), lost);
+      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+      expect(host).not.toHaveTextContent("Cliente de recette");
+      expect(host.querySelector("#owned-profile-name")).toBeNull();
+      expect(requests).toEqual(["PATCH décision", ...(lost ? ["GET file"] : []), "GET catalogue"]);
+    });
+
+  it("ne déduit pas un transfert du seul refus d’une décision et permet de relire le catalogue", async () => {
+    let unavailable = true;
+    const requests = await decideInQueue(true, () => unavailable
+      ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([withWaitlist]));
+    await vi.waitFor(() => expect(rightsButtons()).toHaveLength(1));
+    expect(host).not.toHaveTextContent("Cliente de recette");
+    expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name);
+    unavailable = false;
+    await act(async () => rightsButtons()[0].click());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Ouvrir la liste d’attente"));
+    expect(requests).toEqual(["PATCH décision", "GET catalogue", "GET catalogue"]);
+  });
+
   it.each([
     [true, false], [false, false], [true, true], [false, true],
   ])("ferme la gestion après transfert pendant le réglage de la liste d’attente (lien direct %s, reçu perdu %s)",
