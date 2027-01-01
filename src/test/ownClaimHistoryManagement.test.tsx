@@ -80,7 +80,7 @@ describe("gestion depuis l’historique des revendications", () => {
     }
     await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
     await vi.waitFor(() => expect(manage()).toBeNull());
-    await act(async () => finish(Response.json([{ id: listing(2).placeId }, { id: listing(3).placeId }])));
+    await act(async () => finish(Response.json([2, 3, 21].map(n => ({ id: listing(n).placeId })))));
     await vi.waitFor(() => expect(link(21)).toBeInTheDocument());
     expect(link(1)).toBeNull();
     expect(host.querySelector("h3")).toHaveTextContent(/^Commerce 1$/);
@@ -91,11 +91,29 @@ describe("gestion depuis l’historique des revendications", () => {
       [history, ...(retry ? [next] : []), next, catalogue].map(url => [url, "GET"]));
   });
 
+  it.each([
+    { label: "transférée", entry: null, title: "Commerce 21", access: false },
+    { label: "retirée", entry: { claim_history_visible: false, name: "Nom privé" }, title: "Fiche indisponible dans l’annuaire", access: false },
+    { label: "renommée", entry: { claim_history_visible: true, name: "Librairie du Port" }, title: "Librairie du Port", access: true },
+    { label: "dans un ancien catalogue", entry: {}, title: "Commerce 21", access: true },
+  ])("tient compte du catalogue plus récent pour la fiche $label de la page reçue", async ({ entry, title, access }) => {
+    const request = pages(() => Response.json(entry ? [{ id: listing(21).placeId, ...entry }] : []));
+    await open();
+    await click("Voir les demandes suivantes");
+    await vi.waitFor(() => expect(host.querySelectorAll("li")).toHaveLength(21));
+    const last = host.querySelectorAll("li")[20];
+    expect(last.querySelector("h3")?.textContent).toBe(title);
+    expect(!!link(21)).toBe(access);
+    expect(last).toHaveTextContent("Suivre cette demande");
+    expect(request.mock.calls.map(([url]) => url)).toEqual([history, next, catalogue]);
+  });
+
   it("masque une fiche retirée de l’annuaire et actualise le nom de sa voisine sans modifier le suivi", async () => {
     const request = pages(() => Response.json([
       { id: listing(1).placeId, name: "Nom masqué", claim_history_visible: false },
       { id: listing(2).placeId, name: "Nouvelle enseigne", claim_history_visible: true },
       { id: listing(3).placeId, claim_history_visible: true },
+      { id: listing(21).placeId },
     ]));
     await open();
     await vi.waitFor(() => expect(link(1)).toBeInTheDocument());
@@ -135,7 +153,7 @@ describe("gestion depuis l’historique des revendications", () => {
       if (url === history) return Response.json({ items: first, nextAfter: first[19].placeId });
       if (url === next) return Response.json({ items: second, nextAfter: second[19].placeId });
       if (url === next.replace(first[19].placeId, second[19].placeId)) return page(listing(41));
-      if (url === catalogue) return Response.json((++checks === 1 ? [1, 2] : [2]).map(n => ({ id: listing(n).placeId })));
+      if (url === catalogue) return Response.json((++checks === 1 ? [1, 2, 21] : [2]).map(n => ({ id: listing(n).placeId })));
       throw new Error("Lecture inattendue");
     });
     vi.stubGlobal("fetch", request);
@@ -156,6 +174,8 @@ describe("gestion depuis l’historique des revendications", () => {
       [
         { id: listing(1).placeId, claim_history_visible: false },
         { id: listing(2).placeId, claim_history_visible: true, name: "Enseigne renommée" },
+        { id: listing(21).placeId, claim_history_visible: false },
+        { id: listing(22).placeId, claim_history_visible: true, name: "Atelier du Lac" },
       ],
       mode === "absent" ? [] : [{ id: listing(1).placeId }, { id: listing(2).placeId }],
       [
@@ -184,6 +204,9 @@ describe("gestion depuis l’historique des revendications", () => {
       await vi.waitFor(() => expect(host.querySelectorAll("li")).toHaveLength(size));
       expect(title(1)).toHaveTextContent(/^Fiche indisponible dans l’annuaire$/);
       expect(title(2)).toHaveTextContent(/^Enseigne renommée$/);
+      expect(title(21)).toHaveTextContent(/^Fiche indisponible dans l’annuaire$/);
+      expect(title(22)).toHaveTextContent(/^Atelier du Lac$/);
+      expect(link(22)).toBeNull();
       expect(link(1)).toBeNull();
       if (size === 40 || mode === "ancien") expect(link(2)).toBeInTheDocument();
       else expect(link(2)).toBeNull();

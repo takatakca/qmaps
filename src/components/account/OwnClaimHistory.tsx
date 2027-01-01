@@ -70,14 +70,17 @@ function historyItems(pages: HistoryPage[]): Item[] {
   // last explicit name or removal seen since its history row was read.
   const names = new Map<string, string | null>();
   for (const part of pages) {
+    // The catalogue is fetched after the page, so its visibility also
+    // applies to claims in the response that just arrived.
+    for (const item of part.items) names.set(item.placeId, item.name);
     for (const [id, listing] of Object.entries(part.earlierAccess ?? {})) {
       if (listing.name !== undefined && names.has(id)) names.set(id, listing.name);
     }
-    for (const item of part.items) names.set(item.placeId, item.name);
   }
-  // Earlier catalogues never grant access to the merchant workspace.
   const catalogue = latest.earlierAccess;
-  return pages.flatMap(part => part === latest ? part.items : part.items.map(item => {
+  return pages.flatMap(part => part.items.map(item => {
+    // If the catalogue failed, only the page just read has fresh decisions.
+    if (!catalogue && part === latest) return item;
     const managed = offersManagement(item);
     return {
       ...item,

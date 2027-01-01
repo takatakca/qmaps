@@ -223,6 +223,78 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(calls.filter(([url]) => url === ownerProfileUrl)).toHaveLength(1);
   });
 
+  async function toggleWaitlist(direct: boolean, lost: boolean, catalogue: () => Response, result: "refused" | "saved" | "changed" = "refused") {
+    signedIn = true;
+    const normal = apiMock([], [withWaitlist]);
+    const settings = "/api/v1/browser/places/" + placeId + "/guest-settings";
+    const requests: string[] = [];
+    let editing = false;
+    vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
+      if (path === settings + "?account=qa-owner" && options?.method === "PUT") {
+        requests.push("PUT réglages");
+        if (result === "saved") return new Response(null, { status: 204 });
+        if (lost) throw new TypeError("Réponse interrompue");
+        return Response.json({ error: "Accès refusé" }, { status: 403 });
+      }
+      if (path === settings) {
+        if (requests.length || (editing && result === "changed")) requests.push("GET public");
+        // An open list after a refusal can belong to the new owner.
+        return Response.json({ reservations: true, waitlist: requests.length > 0 });
+      }
+      if (requests.length && path === ownedPlacesUrl) {
+        requests.push("GET catalogue");
+        return catalogue();
+      }
+      return normal(path, options);
+    });
+    await openManagement(direct);
+    const toggle = () => [...host.querySelectorAll("button")].find(item => item.textContent === "Activer la liste d’attente");
+    await vi.waitFor(() => expect(toggle()).toBeEnabled());
+    const field = host.querySelector<HTMLInputElement>("#owned-profile-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Mon brouillon");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    editing = true;
+    await act(async () => toggle()!.click());
+    return requests;
+  }
+
+  const withWaitlist = { ...ownedPlace, waitlist_queue_available: true, waitlist_settings_available: true };
+  it.each([
+    [true, false], [false, false], [true, true], [false, true],
+  ])("ferme la gestion après transfert pendant le réglage de la liste d’attente (lien direct %s, reçu perdu %s)",
+    async (direct, lost) => {
+      const requests = await toggleWaitlist(direct, lost, () => Response.json([]));
+      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+      expect(host.querySelector("#owned-profile-name, [data-gallery], #post-title")).toBeNull();
+      expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull();
+      expect(requests).toEqual(["PUT réglages", "GET catalogue"]);
+    });
+
+  it.each(["saved", "changed"] as const)("revérifie la gestion même si le réglage demandé est déjà enregistré (%s)", async result => {
+    const requests = await toggleWaitlist(true, false, () => Response.json([]), result);
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toBeNull());
+    expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/);
+    expect(requests).toEqual([result === "saved" ? "PUT réglages" : "GET public", "GET catalogue"]);
+  });
+
+  it.each([false, true])("préserve la gestion et relit la liste d’attente si le catalogue confirme encore la fiche (reçu perdu %s)",
+    async lost => {
+      const requests = await toggleWaitlist(true, lost, () => Response.json([withWaitlist]));
+      await vi.waitFor(() => expect(host).toHaveTextContent("La liste d’attente est ouverte."));
+      expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+      expect(host.textContent?.includes("Ce compte n’est pas autorisé à modifier la liste")).toBe(!lost);
+      expect(requests).toEqual(["PUT réglages", "GET catalogue", "GET public"]);
+    });
+
+  it("conserve le brouillon sans confirmer la liste d’attente si le catalogue est indisponible", async () => {
+    const requests = await toggleWaitlist(true, true, () => Response.json({ error: "Indisponible" }, { status: 503 }));
+    await vi.waitFor(() => expect(host.querySelector('[aria-label="Liste d’attente publique"]')).toBeNull());
+    expect(host.querySelector("#owned-profile-name")).toHaveValue("Mon brouillon");
+    expect(requests).toEqual(["PUT réglages", "GET catalogue"]);
+  });
+
   const ownerHistoryUrl = "/api/v1/browser/places/" + placeId + "/history?account=qa-owner";
   const ownerSpecialHoursUrl = "/api/v1/browser/places/" + placeId + "/special-hours?account=qa-owner";
   const ownerHoursUrl = "/api/v1/browser/places/" + placeId + "/hours?account=qa-owner";

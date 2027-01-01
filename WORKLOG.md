@@ -1,3 +1,9 @@
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | vérifier la gestion après changement de la liste d’attente même si le réglage est déjà appliqué | neuf échecs corrigés et cinq transferts vérifiés dans Chromium sans répéter le PUT, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser la page courante des revendications avec les droits et noms du dernier catalogue | cinq échecs corrigés et 23 demandes vérifiées sur deux pages dans Chromium, confirmer la CI sous gel VPS2
+
+2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | éviter l’envoi différé du retrait de recommandation nº 35 à la reconnexion | quatre échecs corrigés et deux comptes isolés vérifiés après reconnexion, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | actualiser la fiche si le commerce change de ville pendant la lecture de l’historique nº 35 | six échecs reproduits, 59 tests passés, deux retraits et un déménagement en cours de lecture vérifiés dans Chromium, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier la gestion sur les sections histoire, catégories, commodités et attributs après transfert | profil ouvert reproduit, 12 scénarios Chromium et les neuf sections de gestion vérifiés en recette, confirmer la CI sous gel VPS2

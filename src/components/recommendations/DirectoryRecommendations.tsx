@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { isCancelledError, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { isCancelledError, onlineManager, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import BusinessCard from "@/components/BusinessCard";
 import { Button } from "@/components/ui/button";
@@ -42,11 +42,24 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
     return false;
   };
 
+  function canSendWithdrawal() {
+    if (onlineManager.isOnline()) return true;
+    toast({
+      title: "Retrait non envoyé",
+      description: "Vous êtes hors ligne. Réessayez après la reconnexion.",
+      variant: "destructive",
+    });
+    return false;
+  }
+
   const withdraw = useMutation({
     mutationKey,
+    // Never queue a private write if connectivity changes after the click.
+    networkMode: "always",
     retry: false,
     mutationFn: async ({ accountId, id }: { accountId: string; id: string }) => {
-      if (!await verifyAccount(accountId)) return;
+      if (!canSendWithdrawal() || !await verifyAccount(accountId)) return;
+      if (!canSendWithdrawal()) return;
       const key = [...directoryPreferenceKey, accountId] as const;
       try {
         await withOwnedRequestDeadline(undefined, signal => ownedApi(
@@ -65,7 +78,9 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
         if (attempt > 0 && !await verifyAccount(accountId)) return;
         const updates = cache.getQueryState(key)?.dataUpdateCount ?? 0;
         try {
+          // The PUT may have committed. Start the bounded read even if the browser reports offline.
           const preferences = await cache.fetchQuery({
+            networkMode: "always",
             queryKey: key, queryFn: ({ signal }) => readDirectoryPreferences(accountId, signal), staleTime: 0, retry: false,
           });
           // A cancelled GET can resolve with the previous cached rows.
@@ -98,7 +113,7 @@ export default function DirectoryRecommendations({ title, subtitle, items, showR
       setGuestDismissed(previous => previous.includes(id) ? previous : [...previous, id]);
       return;
     }
-    withdraw.mutate({ accountId: account.data, id });
+    if (canSendWithdrawal()) withdraw.mutate({ accountId: account.data, id });
   }
 
   return (

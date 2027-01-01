@@ -587,6 +587,53 @@ async function startWithdrawalAndAdvanceDeadline() {
 }
 
 describe("native directory recommendation withdrawal receipts", () => {
+  it.each(["au clic", "avant la vérification", "pendant la vérification"] as const)(
+    "ne reporte pas le retrait à la reconnexion si le réseau est perdu %s", async stage => {
+      const fixture = dismissalFixture();
+      await mount();
+      await until(() => expect(withdrawalControls()).toHaveLength(2));
+      if (stage === "pendant la vérification") {
+        vi.mocked(fetch).mockImplementationOnce(async () => {
+          onlineManager.setOnline(false);
+          return Response.json({ id: "qa-one" });
+        });
+      }
+      await act(async () => {
+        if (stage === "au clic") onlineManager.setOnline(false);
+        withdrawalControls()[0].click();
+        if (stage === "avant la vérification") onlineManager.setOnline(false);
+      });
+      const pending = cache.isMutating();
+      await act(async () => { onlineManager.setOnline(true); });
+      await until(() => expect(cache.isMutating()).toBe(0));
+      expect(fixture.writes()).toHaveLength(0);
+      expect(pending).toBe(0);
+      await until(() => expect(withdrawalControls()[1]).toBeEnabled());
+
+      await clickWithdrawal(withdrawalControls()[1]);
+      await until(() => expect(appearances()).toHaveLength(0));
+      expect(fixture.writes().map(call => call.body)).toEqual([{ action: "dismiss", accountId: "qa-one" }]);
+    },
+  );
+
+  it("relit le reçu sans attendre la reconnexion si le réseau est signalé hors ligne après le PUT", async () => {
+    const fixture = dismissalFixture();
+    const finish = fixture.pauseReceipt();
+    await mount();
+    await until(() => expect(withdrawalControls()).toHaveLength(2));
+    await clickWithdrawal(withdrawalControls()[0]);
+    await until(() => expect(fixture.writes()).toHaveLength(1));
+    const mark = fixture.calls.length;
+    onlineManager.setOnline(false);
+    await finish();
+    await until(() => expect(cache.isMutating()).toBe(0));
+    expect(fixture.calls.slice(mark)).toEqual([{ path: preferencePath, method: "GET", account: "qa-one", body: null }]);
+    expect(cache.getMutationCache().getAll()[0]?.state.status).toBe("success");
+    expect(appearances()).toHaveLength(0);
+    await act(async () => { onlineManager.setOnline(true); });
+    expect(fixture.writes()).toHaveLength(1);
+  });
+
   it.each([
     [1, false], [1, true], [2, false], [2, true],
   ] as const)("rechecks a dismissal after %i focus events (changed viewer: %s)", async (interruptions, changed) => {
