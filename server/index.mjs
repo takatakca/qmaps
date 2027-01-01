@@ -412,17 +412,24 @@ function scoped(id, fn, options) {
 
 // Only a missing dependency for this specific editor is temporary. Keep
 // ownership checks in the original queries and never reinterpret a real 403.
-async function canReadOwnedFields(db, columns, related = {}) {
+async function canReadOwnedFields(db, columns, related = {}, routine = null) {
   const fields = { businesses: ["id", "owner_user_id", ...columns], ...related };
   const names = Object.entries(fields).flatMap(([table, keys]) => keys.map(() => "public." + table));
   const { rows: [reader] } = await db.query(`
     SELECT count(*) = cardinality($1::text[])
-      AND bool_and(has_column_privilege(a.attrelid,a.attnum,'SELECT')) AS available
+      AND bool_and(has_column_privilege(a.attrelid,a.attnum,'SELECT'))
+      AND ($3::text IS NULL OR has_function_privilege(to_regprocedure($3),'EXECUTE') IS TRUE) AS available
     FROM unnest($1::text[],$2::text[]) AS required(relation,field)
     JOIN pg_catalog.pg_attribute a ON a.attrelid = to_regclass(required.relation)
       AND a.attname = required.field AND a.attnum > 0 AND NOT a.attisdropped`,
-  [names, Object.values(fields).flat()]);
+  [names, Object.values(fields).flat(), routine]);
   return reader.available;
+}
+
+// Both the private catalogue and the claim state project ownedClaimVisible.
+// Keep their checks separate from submission receipts and unrelated editors.
+function canReadManagement(db, extra = []) {
+  return canReadOwnedFields(db, ["name", "is_active", "status", ...extra], {}, "public.qmaps_is_demo_place(uuid,text)");
 }
 
 async function readOwnedFields(viewer, place, columns, unavailable, statement, related) {
@@ -1179,8 +1186,11 @@ async function route(req, res) {
     const placeId = placeClaim[1];
     const bound = hasExactAccount(url.searchParams, id);
     if (method === "GET") {
-      return reply(res, 200, await scoped(id, async db =>
-        readClaim(db, placeId, await applicantClaimCapabilities(db, claimStateReady, bound)), { readOnly: true }));
+      return reply(res, 200, await scoped(id, async db => {
+        if (!await canReadManagement(db))
+          throw new ApiError(503, "Service de revendication temporairement indisponible");
+        return readClaim(db, placeId, await applicantClaimCapabilities(db, claimStateReady, bound));
+      }, { readOnly: true }));
     }
     // Each of the 120 + 254 + 1,000 code points may need 12 bytes in
     // escaped JSON. Leave room for the field names and optional request ID.
@@ -1682,14 +1692,17 @@ async function route(req, res) {
     return reply(res, 201, first(result));
   }
   if (path === "/v1/me/places" && method === "GET") {
+    res.setHeader("Cache-Control", "private, no-store");
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
     return reply(
       res,
       200,
       (
-        await scoped(id, (db) =>
-          db.query(
+        await scoped(id, async db => {
+          if (!await canReadManagement(db, ["city"]))
+            throw new ApiError(503, "Lecture de vos commerces temporairement indisponible.");
+          return db.query(
             `SELECT id,name,city,true AS waitlist_queue_available,
                 (${ownedClaimVisible}) IS TRUE AS claim_history_visible,
                 is_active IS TRUE AS waitlist_settings_available,
@@ -1709,8 +1722,8 @@ async function route(req, res) {
                   AND (${ownerMenuReady})) AS owner_menu_availability_available
               FROM public.businesses b WHERE owner_user_id=$1 ORDER BY name`,
             [id],
-          ),
-        )
+          );
+        }, { readOnly: true })
       ).rows,
     );
   }

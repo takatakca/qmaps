@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une interruption du catalogue ou du statut de revendication d’une perte de gestion | 60 lectures interrompues, 64 refus de session et reprise sur deux comptes vérifiés en recette Web et native, contrôler la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre les horaires, catégories, historique, commodités et attributs après interruption | 52 interruptions d’écriture et 22 de lecture sur neuf rubriques Web et natives, contrôler la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | reprendre la gestion des coordonnées et de l’adresse après interruption | 79 tests ciblés réussis et 28 interruptions sur profil, coordonnées et adresse en recette Web et native, vérifier la CI sous gel VPS2

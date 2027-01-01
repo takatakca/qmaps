@@ -6,7 +6,8 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use the disposable loopback API");
   const account = owner.user_id;
   async function request(browser, { section = "profile", member = owner, expectedAccount = member?.user_id, data, status = 200 } = {}) {
-    const path = "/v1/" + (browser ? "browser/" : "") + "places/" + place.id + "/" + section;
+    const route = section === "catalogue" ? "me/places" : "places/" + place.id + "/" + section;
+    const path = "/v1/" + (browser ? "browser/" : "") + route;
     const url = new URL(path, origin);
     if (expectedAccount) url.searchParams.set("account", expectedAccount);
     const method = data ? "PUT" : "GET";
@@ -29,6 +30,8 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
   }
 
   const readErrors = {
+    catalogue: "Lecture de vos commerces temporairement indisponible.",
+    claim: "Service de revendication temporairement indisponible",
     "hours": "Lecture des horaires temporairement indisponible.",
     "special-hours": "Lecture des heures spéciales temporairement indisponible.",
     "history": "Lecture de l’histoire temporairement indisponible.",
@@ -39,6 +42,53 @@ export async function verifyOwnedProfileRecovery({ localApi, place, owner, obser
     contact: "Lecture des coordonnées temporairement indisponible.",
     address: "Lecture de l’adresse temporairement indisponible.",
   };
+  // The catalogue needs the city, but the ownership projection in the
+  // claim read does not. Neither response may imply a lost grant on outage.
+  const catalogue = await request(true, { section: "catalogue" });
+  assert.ok(catalogue.some(item => item.id === place.id));
+  const claim = await request(true, { section: "claim" });
+  const fields = ["id", "owner_user_id", "name", "status", "is_active", "city"];
+  const demo = "public.qmaps_is_demo_place(uuid,text)";
+  for (const missing of [...fields, "execute", "routine"]) {
+    const available = fields.filter(field => field !== missing).join(",");
+    const [suspend, restore] = missing === "routine" ? [
+      "ALTER FUNCTION " + demo + " RENAME TO qmaps_paused_demo_place;",
+      "ALTER FUNCTION public.qmaps_paused_demo_place(uuid,text) RENAME TO qmaps_is_demo_place;",
+    ] : missing === "execute" ? [
+      "REVOKE EXECUTE ON FUNCTION " + demo + " FROM authenticated;",
+      "GRANT EXECUTE ON FUNCTION " + demo + " TO authenticated;",
+    ] : [
+      "BEGIN; REVOKE SELECT ON public.businesses FROM authenticated; " +
+        "GRANT SELECT (" + available + ") ON public.businesses TO authenticated; COMMIT;",
+      "BEGIN; REVOKE SELECT ON public.businesses FROM authenticated; " +
+        "GRANT SELECT ON public.businesses TO authenticated; COMMIT;",
+    ];
+    sql(suspend);
+    try {
+      for (const browser of [true, false]) {
+        for (const section of ["catalogue", "claim"]) {
+          await request(browser, { section, member: null, status: 401 });
+          await request(browser, { section, member: observer, expectedAccount: account, status: 409 });
+          if (section === "claim" && missing === "city") {
+            assert.deepEqual(await request(browser, { section }), claim);
+          } else {
+            await request(browser, { section, status: 503 });
+          }
+        }
+      }
+    } finally {
+      sql(restore);
+    }
+    for (const browser of [true, false]) {
+      assert.deepEqual(await request(browser, { section: "claim" }), claim);
+      const current = await request(browser, { section: "catalogue" });
+      assert.deepEqual(current.find(item => item.id === place.id), catalogue.find(item => item.id === place.id));
+      const other = await request(browser, { section: "catalogue", member: observer });
+      assert.ok(!other.some(item => item.id === place.id));
+    }
+  }
+  console.log("Merchant catalogue and claim: 30 interrupted reads, 64 session checks and recovery verified.");
+
   const initial = await request(true);
   const contact = await request(true, { section: "contact" });
   const address = await request(true, { section: "address" });
