@@ -74,6 +74,7 @@ export async function directoryCategories(db, params) {
 }
 
 export async function directoryDetail(db, id) {
+  await requireDirectoryDetail(db);
   const { rows } = await db.query(`
     SELECT ${columns} FROM public.businesses b
     WHERE ${visible} AND b.id = $1`, [id]);
@@ -311,7 +312,62 @@ export async function directoryResults(db, params, viewer) {
   return { items, next };
 }
 
+// Check dependencies under the scoped role, separately from row visibility.
+// A visit or dismissal never requires the city or the category projection.
+const preferenceFields = ["user_id", "business_id", "viewed_at", "dismissed"];
+const preferenceRead = ["qmaps_directory_preferences", "SELECT", preferenceFields];
+const categoryKeys = ["business_id", "category_id"];
+const categoryAccess = [
+  ["businesses", "SELECT", ["city"]],
+  ["qmaps_effective_directory_categories", "SELECT", categoryKeys],
+  ["business_categories", "SELECT", categoryKeys],
+  ["qmaps_verified_restaurant_categories", "SELECT", categoryKeys],
+  ["categories", "SELECT", ["id", "is_active", "slug"]],
+];
+const directoryAccess = {
+  history: [preferenceRead, ...categoryAccess],
+  detail: [...categoryAccess, ["categories", "SELECT", ["name", "sort_order"]]],
+  record: [
+    preferenceRead,
+    ["qmaps_directory_preferences", "INSERT", preferenceFields],
+    ["qmaps_directory_preferences", "UPDATE", ["viewed_at", "dismissed"]],
+  ],
+};
+
+async function directoryAvailable(db, operation) {
+  const relations = [], privileges = [], columns = [];
+  for (const [table, privilege, fields] of [
+    ["businesses", "SELECT", ["id", "is_active", "status", "owner_user_id"]],
+    ...directoryAccess[operation],
+  ]) {
+    for (const name of fields) {
+      relations.push("public." + table);
+      privileges.push(privilege);
+      columns.push(name);
+    }
+  }
+  const { rows: [access] } = await db.query(`
+    SELECT has_function_privilege(to_regprocedure('public.qmaps_can_see_publisher(uuid)'), 'EXECUTE') IS TRUE
+      AND ($4::boolean OR has_function_privilege(
+        to_regprocedure('public.qmaps_show_verified_restaurant_category(uuid,text,text)'), 'EXECUTE') IS TRUE)
+      AND NOT EXISTS (
+        SELECT 1 FROM unnest($1::text[], $2::text[], $3::text[]) AS required(relation, privilege_name, field)
+        LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = to_regclass(required.relation)
+          AND a.attname = required.field AND a.attnum > 0 AND NOT a.attisdropped
+        WHERE has_column_privilege(a.attrelid,a.attnum,required.privilege_name) IS DISTINCT FROM true
+      ) AS available`, [relations, privileges, columns, operation === "record"]);
+  return access.available;
+}
+
+export async function requireDirectoryDetail(db) {
+  if (!await directoryAvailable(db, "detail"))
+    throw new ApiError(503, "Lecture de la fiche temporairement indisponible.");
+}
+
+
 export async function directoryPreferences(db, userId) {
+  if (!await directoryAvailable(db, "history"))
+    throw new ApiError(503, "Lecture de l’historique temporairement indisponible.");
   // Hidden listings must not take slots from the most recent visible visits.
   const { rows } = await db.query(`
     WITH recent AS (
@@ -337,17 +393,21 @@ export async function directoryPreferences(db, userId) {
 
 export async function saveDirectoryPreference(db, userId, businessId, action) {
   if (!["view", "dismiss"].includes(action)) throw new ApiError(400, "Action invalide");
-  // Transactions can commit out of order. Keep the latest captured visit time.
+  if (!await directoryAvailable(db, "record")) return false;
+  // A visit to an already dismissed listing does not update it. Check visibility
+  // in the same snapshot, without fetching unrelated public listing details.
   const result = await db.query(`
-    INSERT INTO public.qmaps_directory_preferences (user_id, business_id, viewed_at, dismissed)
-    SELECT $1, b.id, CASE WHEN $3 = 'view' THEN now() END, $3 = 'dismiss'
-    FROM public.businesses b WHERE b.id = $2 AND ${visible}
-    ON CONFLICT (user_id, business_id) DO UPDATE SET
-      viewed_at = greatest(excluded.viewed_at, qmaps_directory_preferences.viewed_at),
-      dismissed = excluded.dismissed OR qmaps_directory_preferences.dismissed
-    WHERE excluded.dismissed OR NOT qmaps_directory_preferences.dismissed`, [userId, businessId, action]);
-  if (!result.rowCount) {
-    // A dismissed listing stays dismissed when visited again.
-    await directoryDetail(db, businessId);
-  }
+    WITH target AS (
+      SELECT b.id FROM public.businesses b WHERE b.id = $2 AND ${visible}
+    ), saved AS (
+      INSERT INTO public.qmaps_directory_preferences (user_id, business_id, viewed_at, dismissed)
+      SELECT $1, id, CASE WHEN $3 = 'view' THEN now() END, $3 = 'dismiss' FROM target
+      ON CONFLICT (user_id, business_id) DO UPDATE SET
+        viewed_at = greatest(excluded.viewed_at, qmaps_directory_preferences.viewed_at),
+        dismissed = excluded.dismissed OR qmaps_directory_preferences.dismissed
+      WHERE excluded.dismissed OR NOT qmaps_directory_preferences.dismissed
+    )
+    SELECT id FROM target`, [userId, businessId, action]);
+  if (!result.rowCount) throw new ApiError(404, "Fiche introuvable");
+  return true;
 }

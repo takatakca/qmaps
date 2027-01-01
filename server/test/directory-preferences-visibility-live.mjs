@@ -138,7 +138,59 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
       body: { accountId: viewer.id, action } });
     await mark("view");
     assert.ok((await read(viewer)).some(row => row.id === listing.id && !row.dismissed));
-    await mark("dismiss");
+    const change = (id, status, action = "dismiss", accountId = viewer.id) =>
+      send(preferences + "/" + id, status, { cookie: viewer.cookie, method: "PUT", body: { accountId, action } });
+    const fixture = { viewer: viewer.id, observer: observer.id, prefix };
+    const beforeDismissal = await read(viewer);
+    const table = "public.qmaps_directory_preferences";
+    for (const privilege of ["INSERT", "UPDATE", "SELECT"]) {
+      await loadFixture(fixture, "REVOKE " + privilege + " ON " + table + " FROM authenticated;");
+      try {
+        await send(preferences, 401);
+        await read(viewer, observer.id, 409);
+        await change(listing.id, 409, "dismiss", observer.id);
+        await change(listing.id, 400, "invalid");
+        if (privilege === "SELECT") await read(viewer, viewer.id, 503);
+        else assert.deepEqual(await read(viewer), beforeDismissal);
+        for (const action of ["view", "dismiss"]) {
+          const response = await change(listing.id, 503, action);
+          assert.deepEqual(await response.json(), {
+            code: "directory_preference_not_attempted", error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+          });
+        }
+      } finally {
+        await loadFixture(fixture, "GRANT " + privilege + " ON " + table + " TO authenticated;");
+      }
+      assert.deepEqual(await read(viewer), beforeDismissal);
+    }
+
+    // The category projection belongs to the history read only. A dismissal and
+    // a later visit to the same visible listing still work during that outage.
+    for (const permission of [
+      "SELECT ON public.qmaps_effective_directory_categories",
+      "EXECUTE ON FUNCTION public.qmaps_show_verified_restaurant_category(uuid,text,text)",
+    ]) {
+      await loadFixture(fixture, "REVOKE " + permission + " FROM authenticated;");
+      try {
+        assert.deepEqual(await read(viewer, viewer.id, 503), { error: "Lecture de l’historique temporairement indisponible." });
+        for (const path of ["/places/", "/directory/"]) {
+          await send(path + listing.id + "?account=" + viewer.id, 409, { cookie: observer.cookie });
+          await send(path + listing.id, 503, { cookie: viewer.cookie });
+          await send(path + listing.id, 200);
+        }
+        await mark("dismiss");
+        await mark("view");
+        await change(place(1), 404);
+        await change(place(14), 404, "view");
+      } finally {
+        await loadFixture(fixture, "GRANT " + permission + " TO authenticated;");
+      }
+      await send("/places/" + listing.id, 200, { cookie: viewer.cookie });
+      await send("/directory/" + listing.id, 200, { cookie: viewer.cookie });
+      assert.deepEqual(await read(viewer), [...rows, { id: listing.id, city: null, dismissed: true, category_ids: [] }]);
+      assert.deepEqual(await read(observer), observerBefore);
+    }
+    console.log("Directory preference outages preserve account, visibility, dismissal and retry semantics.");
 
     await logout(viewer.cookie);
     const renewed = await login("login", firstLogin);

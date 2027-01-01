@@ -4,7 +4,7 @@ import { handleProjectRequestsRoute, projectRequestsReady } from "./project-requ
 import { creationRequestId, createPlaceWithReceipt, readPlaceCreation } from "./place-creation.mjs";
 import {
   directoryCategories, directoryCategoryProjection, directoryDetail, directoryListedStatus, directoryNearby, directoryPreferences,
-  directoryResults, directorySearch, saveDirectoryPreference,
+  directoryResults, directorySearch, requireDirectoryDetail, saveDirectoryPreference,
 } from "./directory.mjs";
 import {
   blockPublisher,
@@ -1336,7 +1336,7 @@ async function route(req, res) {
   if (path === "/v1/me/directory-preferences" && method === "GET") {
     requireUser(id);
     checkExpectedAccount(url.searchParams, id);
-    return reply(res, 200, await scoped(id, db => directoryPreferences(db, id)));
+    return reply(res, 200, await scoped(id, db => directoryPreferences(db, id), { readOnly: true }));
   }
   const preferencePlace = new RegExp("^/v1/me/directory-preferences/(" + uuid + ")$", "i").exec(path);
   if (preferencePlace && method === "PUT") {
@@ -1344,7 +1344,10 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, id);
     const { action, accountId } = await body(req);
     if (accountId !== id) throw new ApiError(409, "Session modifiée");
-    await scoped(id, db => saveDirectoryPreference(db, id, preferencePlace[1], action));
+    const attempted = await scoped(id, db => saveDirectoryPreference(db, id, preferencePlace[1], action));
+    if (!attempted) return reply(res, 503, {
+      code: "directory_preference_not_attempted", error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+    });
     return reply(res, 204);
   }
   const directoryPlace = new RegExp("^/v1/directory/(" + uuid + ")$", "i").exec(path);
@@ -2428,6 +2431,7 @@ async function route(req, res) {
     // directory. Project contact and the storefront action only for listed places.
     const publicContact = `${directoryListedStatus} AND NOT public.qmaps_is_demo_place(b.id,b.name)`;
     const { directory_import, menu_available, ...place } = await scoped(id, async db => {
+      await requireDirectoryDetail(db);
       const menuColumn = await publicPlaceMenuAvailable(db)
         ? ', (SELECT "menuAvailable" FROM public.qmaps_public_place_menu(b.id,true)) AS menu_available'
         : "";
