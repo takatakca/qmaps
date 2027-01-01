@@ -66,10 +66,14 @@ function reviewReceipt(value: unknown, expectedId?: string) {
     (expectedId === undefined || value.id === expectedId);
 }
 const unconfirmed = "La modification de l’avis n’a pas été confirmée.";
-type ReplyAttempt = { id: string; body: string; reviewVersion?: string; conflict?: boolean };
+type ReplyAttempt = { id: string; body: string; reviewVersion?: string; conflict?: typeof replyConflict | typeof interruptedReply };
+const interruptedReply = "Publication interrompue par une modification simultanée";
 const replyConflict = "L’avis ou la réponse a changé depuis la lecture";
 // Older owner feeds only allow us to track a change to the existing reply.
 const draftRevision = (item: Review) => item.reviewVersion ? "version:" + item.reviewVersion : "reply:" + (item.owner_reply ?? "");
+const managementReadDenied = (error: unknown) => error instanceof QmapsRequestError &&
+  ((error.status === 403 && error.message === "Accès refusé") ||
+   (error.status === 404 && error.message === "Avis introuvables"));
 const changedReviewAccount = (error: unknown) => error instanceof QmapsRequestError &&
   error.status === 409 && error.message === "Session modifiée";
 const reviewSessionRefused = (error: unknown): error is QmapsRequestError => error instanceof QmapsRequestError &&
@@ -84,6 +88,7 @@ type OwnedReviewsProps = {
   readOnly?: boolean;
   publicCredentials?: BrowserReadCredentials;
   onVerifyOwnerSession?: () => void;
+  onManagementMissing?: () => Promise<boolean>;
   inWorkspace?: boolean;
 };
 
@@ -102,6 +107,7 @@ function ScopedReviews({
   readOnly = false,
   publicCredentials,
   onVerifyOwnerSession,
+  onManagementMissing,
   inWorkspace = false,
 }: OwnedReviewsProps) {
   const path = "places/" + place + "/reviews";
@@ -155,7 +161,7 @@ function ScopedReviews({
   const [busy, setBusy] = useState(false);
   const [needsRead, setNeedsRead] = useState(false);
   const [pendingReply, setPendingReply] = useState<ReplyAttempt | null>(null);
-  const [sessionChanged, setSessionChanged] = useState(false);
+  const [blockedBy, setBlockedBy] = useState<"session" | "management" | null>(null);
   const sending = useRef(false);
   const exactReplyRead = useRef<AbortController | null>(null);
   useEffect(() => () => exactReplyRead.current?.abort(), []);
@@ -164,7 +170,17 @@ function ScopedReviews({
   const scopeReadRefused = scopedEdit && (exactAuthor
     ? reviewSessionRefused(reviews.error) : changedReviewAccount(reviews.error) || ownerReadRefused(reviews.error));
   const privateSessionError = exactAuthor && reviewSessionRefused(authored.error);
-  const scopeBlocked = sessionChanged || scopeReadRefused || privateSessionError;
+  const scopeBlocked = blockedBy !== null || scopeReadRefused || privateSessionError;
+  // Only the private owner feed's plural 404 indicates lost management.
+  // A singular 404 on a reply refers to one removed review.
+  const managementDenied = blockedBy === "management" || (paging && managementReadDenied(reviews.error));
+  const checkedManagement = useRef(false);
+  useEffect(() => {
+    if (!managementDenied) checkedManagement.current = false;
+    if (!managementDenied || !onManagementMissing || checkedManagement.current) return;
+    checkedManagement.current = true;
+    void onManagementMissing();
+  }, [managementDenied, onManagementMissing]);
   // Keep unsent text only for this mounted business and account, never in the query cache.
   const drafts = useRef(new Map<string, { revision: string; text: string }>());
   useEffect(() => {
@@ -195,7 +211,7 @@ function ScopedReviews({
   }
   function finishReplyCheck(attempt: ReplyAttempt, matchingSubject: Review[]) {
     if (matchingSubject.length !== 1) {
-      setMessage(attempt.conflict ? "Avis modifié. Relisez l’avis avant de répondre." :
+      setMessage(attempt.conflict ? attempt.conflict + ". Relisez l’avis avant de répondre." :
         "Impossible de vérifier si votre réponse a été publiée.");
       return;
     }
@@ -203,7 +219,9 @@ function ScopedReviews({
     // A competing window may have published the same text. A refused PUT
     // must never become a successful publication on a later read.
     if (attempt.conflict) {
-      setMessage(replyConflict + ". Relisez l’avis avant de répondre.");
+      setMessage(attempt.conflict === interruptedReply && matchingSubject[0].reviewVersion === attempt.reviewVersion
+        ? interruptedReply + ". Vérifiez votre réponse avant de la publier."
+        : replyConflict + ". Relisez l’avis avant de répondre.");
       return;
     }
     const published = matchingSubject[0].owner_reply === attempt.body;
@@ -240,7 +258,7 @@ function ScopedReviews({
       } catch (error) {
         if (request.signal.aborted) return;
         if (changedReviewAccount(error) || ownerReadRefused(error)) {
-          setSessionChanged(true);
+          setBlockedBy(managementReadDenied(error) ? "management" : "session");
           setMessage(verifyOwner ? "Vérifiez de nouveau votre accès à ce commerce." : "Session modifiée");
         } else finishReplyCheck(attempt, []);
       } finally {
@@ -250,7 +268,7 @@ function ScopedReviews({
     }
     const result = await reviews.refetch({ throwOnError: false });
     if (changedReviewAccount(result.error) || ownerReadRefused(result.error)) {
-      setSessionChanged(true);
+      setBlockedBy("session");
       setMessage(verifyOwner ? "Vérifiez de nouveau votre accès à ce commerce." : "Session modifiée");
       return;
     }
@@ -300,19 +318,20 @@ function ScopedReviews({
         ...(exactAuthor ? [authored.refetch({ throwOnError: false })] : []),
       ]);
     } catch (error) {
-      if (reply?.reviewVersion && error instanceof QmapsRequestError && error.status === 409 && error.message === replyConflict) {
-        await checkReply({ ...reply, conflict: true });
+      if (reply?.reviewVersion && error instanceof QmapsRequestError && error.status === 409 &&
+          (error.message === replyConflict || error.message === interruptedReply)) {
+        await checkReply({ ...reply, conflict: error.message });
       } else if (reply && error instanceof QmapsRequestError && error.status === 404 && error.message === "Avis introuvable") {
         await dropUnavailableReview(reply.id, error.message);
       } else if (verifyOwner && error instanceof QmapsRequestError && error.status === 403 && error.message === "Accès refusé") {
         // An ownership refusal is distinct from the explicit publication-terms requirement.
-        setSessionChanged(true);
+        setBlockedBy("management");
         setMessage("Vérifiez de nouveau votre accès à ce commerce.");
       } else if ((exactAuthor || verifyOwner) && reviewSessionRefused(error)) {
-        setSessionChanged(true);
+        setBlockedBy("session");
         setMessage(error.message);
       } else if (scopedEdit && changedReviewAccount(error)) {
-        setSessionChanged(true);
+        setBlockedBy("session");
         setMessage("Session modifiée");
       } else if (!(error instanceof QmapsRequestError) || error.status === 408 || error.status >= 500) {
         if (reply) await checkReply(reply);
@@ -506,7 +525,7 @@ function ScopedReviews({
             }}>Avis plus anciens</Button>}
         </nav>
       )}
-      {message && !scopeReadRefused && <p role={sessionChanged ? "alert" : "status"}>{message}</p>}
+      {message && !scopeReadRefused && <p role={blockedBy ? "alert" : "status"}>{message}</p>}
     </section>
   );
 }

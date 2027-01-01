@@ -667,6 +667,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
     viewer={user.id}
     ownerPaging={selected.owner_review_paging_available === true}
     inWorkspace
+    onManagementMissing={tab === "merchant" ? checkManagement : undefined}
     onVerifyOwnerSession={tab === "merchant" ? () => {
       if (!managedEntry) navigate(ownedListingManageUrl(selected.id), { replace: true });
       onVerifySession();

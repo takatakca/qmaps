@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | fermer les éditeurs après transfert pendant une réponse et préserver le brouillon en cas de modification de la seule fiche | 13 échecs reproduits et corrigés, 46 tests et trois scénarios Chromium réussis, vérifier la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | lier le brouillon du gestionnaire à la version consultée et relire le conflit sans réémission | 14 régressions reproduites et corrigées, vérifier les deux fenêtres en recette et la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | revérifier aussi la gestion des horaires spéciaux après transfert | profil resté ouvert reproduit dans Chromium et dix tests, 121 tests réussis, confirmer la recette intégrée et la CI sous gel VPS2
