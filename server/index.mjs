@@ -4,7 +4,7 @@ import { handleProjectRequestsRoute, projectRequestsReady } from "./project-requ
 import { creationRequestId, createPlaceWithReceipt, readPlaceCreation } from "./place-creation.mjs";
 import {
   directoryCategories, directoryCategoryProjection, directoryDetail, directoryListedStatus, directoryNearby, directoryPreferences,
-  directoryResults, directorySearch, requireDirectoryDetail, saveDirectoryPreference,
+  directoryPreferenceKeyReady, directoryResults, directorySearch, requireDirectoryDetail, saveDirectoryPreference,
 } from "./directory.mjs";
 import {
   blockPublisher,
@@ -723,6 +723,7 @@ async function route(req, res) {
         AND (${ownerReviewsReady})
         AND (${ownerPostWithdrawalReady})
         AND (${ownerPostEditReady})
+        AND (${directoryPreferenceKeyReady})
         AND (${claimStateReady})
         AND (${claimSubmissionReceiptReady})
         AND (${claimSubmissionReady})

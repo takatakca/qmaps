@@ -334,6 +334,21 @@ const directoryAccess = {
   ],
 };
 
+// PostgreSQL infers ON CONFLICT keys without regard to column order or
+// INCLUDE columns. No predicate is supplied, and every matching unique
+// index must be immediate (a deferred constraint cannot arbitrate this save).
+export const directoryPreferenceKeyReady = `(
+  SELECT bool_and(i.indimmediate AND i.indisready)
+  FROM pg_catalog.pg_index i
+  WHERE i.indrelid = to_regclass('public.qmaps_directory_preferences')
+    AND i.indisunique AND i.indisvalid AND i.indpred IS NULL AND i.indnkeyatts = 2
+    AND 2 = (
+      SELECT count(*) FROM pg_catalog.pg_attribute a
+      WHERE a.attrelid = i.indrelid AND a.attnum IN (i.indkey[0], i.indkey[1])
+        AND a.attname IN ('user_id', 'business_id') AND NOT a.attisdropped
+    )
+) IS TRUE`;
+
 async function directoryAvailable(db, operation) {
   const relations = [], privileges = [], columns = [];
   for (const [table, privilege, fields] of [
@@ -348,6 +363,7 @@ async function directoryAvailable(db, operation) {
   }
   const { rows: [access] } = await db.query(`
     SELECT has_function_privilege(to_regprocedure('public.qmaps_can_see_publisher(uuid)'), 'EXECUTE') IS TRUE
+      AND (NOT $4::boolean OR ${directoryPreferenceKeyReady})
       AND ($4::boolean OR has_function_privilege(
         to_regprocedure('public.qmaps_show_verified_restaurant_category(uuid,text,text)'), 'EXECUTE') IS TRUE)
       AND NOT EXISTS (

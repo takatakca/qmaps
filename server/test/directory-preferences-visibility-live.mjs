@@ -143,6 +143,49 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
     const fixture = { viewer: viewer.id, observer: observer.id, prefix };
     const beforeDismissal = await read(viewer);
     const table = "public.qmaps_directory_preferences";
+    async function unavailableWrites() {
+      for (const action of ["view", "dismiss"]) {
+        const response = await change(listing.id, 503, action);
+        assert.deepEqual(await response.json(), {
+          code: "directory_preference_not_attempted", error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+        });
+      }
+    }
+
+    // Only the isolated CI database may change its keys. Existing history
+    // must remain readable even if PostgreSQL cannot infer an ON CONFLICT key.
+    async function health(status) {
+      await send("/health", status);
+      const response = await fetch(api + "/v1/health", { redirect: "error", signal: AbortSignal.timeout(5000) });
+      assert.equal(response.status, status);
+    }
+    const dropKey = "ALTER TABLE " + table + " DROP CONSTRAINT qmaps_directory_preferences_pkey;";
+    const restoreKey = "ALTER TABLE " + table + " ADD PRIMARY KEY (user_id, business_id);";
+    await health(200);
+    await loadFixture(fixture, dropKey);
+    try {
+      for (const replacement of [
+        "",
+        "CREATE UNIQUE INDEX qa_partial_key ON " + table + " (user_id, business_id) WHERE NOT dismissed;",
+        "ALTER TABLE " + table + " ADD CONSTRAINT qa_deferred UNIQUE (user_id, business_id) DEFERRABLE;",
+      ]) {
+        if (replacement) await loadFixture(fixture, replacement);
+        await unavailableWrites();
+        await health(503);
+        assert.deepEqual(await read(viewer), beforeDismissal);
+        assert.deepEqual(await read(observer), observerBefore);
+      }
+      await loadFixture(fixture, "ALTER TABLE " + table + " DROP CONSTRAINT qa_deferred;" +
+        "CREATE UNIQUE INDEX qa_reverse_key ON " + table + " (business_id, user_id) INCLUDE (dismissed);");
+      await health(200);
+      await change(listing.id, 204, "view");
+    } finally {
+      await loadFixture(fixture, "ALTER TABLE " + table + " DROP CONSTRAINT IF EXISTS qa_deferred;" +
+        "DROP INDEX IF EXISTS public.qa_partial_key, public.qa_reverse_key;" + restoreKey);
+    }
+    await health(200);
+    assert.deepEqual(await read(viewer), beforeDismissal);
+
     for (const privilege of ["INSERT", "UPDATE", "SELECT"]) {
       await loadFixture(fixture, "REVOKE " + privilege + " ON " + table + " FROM authenticated;");
       try {
@@ -152,12 +195,7 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
         await change(listing.id, 400, "invalid");
         if (privilege === "SELECT") await read(viewer, viewer.id, 503);
         else assert.deepEqual(await read(viewer), beforeDismissal);
-        for (const action of ["view", "dismiss"]) {
-          const response = await change(listing.id, 503, action);
-          assert.deepEqual(await response.json(), {
-            code: "directory_preference_not_attempted", error: "Enregistrement indisponible. Réessayez dans quelques instants.",
-          });
-        }
+        await unavailableWrites();
       } finally {
         await loadFixture(fixture, "GRANT " + privilege + " ON " + table + " TO authenticated;");
       }

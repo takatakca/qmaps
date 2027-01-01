@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | détecter une clé indisponible avant la prochaine consultation ou le prochain retrait nº 35 | huit erreurs 500 remplacées par huit refus 503, 20 comparaisons HTTP et SQL conformes, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les clés des reçus de gestion et de l’historique nº 35 après restauration | 13 archives altérées refusées, deux témoins et trois schémas antérieurs acceptés, confirmer la CI et la recette connectée sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier après restauration les protections de la galerie et des avis lors d’une attribution | 15 écarts refusés, quatre schémas antérieurs acceptés et 13 comparaisons du nº 35 réussies, confirmer la CI sous gel VPS2
