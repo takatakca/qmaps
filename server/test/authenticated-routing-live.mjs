@@ -11,6 +11,7 @@ import { verifyLegacyProfileDescription } from "./legacy-profile-description-liv
 import { verifyOwnedPlaceContact } from "./owned-place-contact-live.mjs";
 import { verifyOwnedWaitlistCapabilities } from "./owned-waitlist-capabilities-live.mjs";
 import { verifyOwnedPlaceAddress } from "./owned-place-address-live.mjs";
+import { verifyReviewAttribution } from "./review-attribution-live.mjs";
 import { verifyOwnedCategoryTransferReceipt, verifyOwnedPlaceCategories } from "./owned-place-categories-live.mjs";
 import { verifyOwnedPlaceHours } from "./owned-place-hours-live.mjs";
 import { verifyOwnedPlaceAmenities } from "./owned-place-amenities-live.mjs";
@@ -338,14 +339,12 @@ try {
   created.CATEGORY_SUCCESSOR = await setup("/v1/accounts/register", {
     method: "POST", status: 201, body: { handle: "qa-cat-next-" + suffix, password: randomBytes(24).toString("base64url") },
   });
-  await verifyOwnedCategoryTransferReceipt({ localApi, owner: otherBillingOwner, successor: created.CATEGORY_SUCCESSOR, admin,
-    guest: created.CLIENT,
-    fixtureSql: (variables, sql) => docker([
-      "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
-      ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
-    ], sql),
-    startSql,
-  });
+  const attributionSql = (variables, sql) => docker([
+    "exec", "-i", dbContainer, "psql", "-X", "-qAt", "-U", "postgres", "-d", "qmaps", "-v", "ON_ERROR_STOP=1",
+    ...Object.entries(variables).flatMap(([key, value]) => ["-v", `${key}=${value}`]), "-f", "-",
+  ], sql);
+  await verifyOwnedCategoryTransferReceipt({ localApi, owner: otherBillingOwner, successor: created.CATEGORY_SUCCESSOR,
+    admin, guest: created.CLIENT, fixtureSql: attributionSql, startSql });
   created.TRANSFER_ADMIN = await setup("/v1/accounts/register", {
     method: "POST", status: 201, body: { handle: "qa-transfer-" + suffix, password: randomBytes(24).toString("base64url") },
   });
@@ -432,6 +431,8 @@ try {
     { error: "Accès propriétaire requis" });
   assert.deepEqual(await setup(scopedOverview, { browser: true, status: 401 }), { error: "Connexion requise" });
   console.log("Admin overview: account binding and read-only role checks verified on the disposable API.");
+  await verifyReviewAttribution({ localApi, owner: created.CATEGORY_SUCCESSOR, successor: otherBillingOwner,
+    admin, fixtureSql: attributionSql, startSql });
 } finally {
   await Promise.all(Object.values(created).map(({ token }) =>
     setup("/v1/accounts/logout", { method: "POST", token, status: 204 })));

@@ -712,6 +712,12 @@ async function route(req, res) {
             AND tgfoid=to_regprocedure('qmaps_private.check_cover_owner()')
             AND tgenabled IN ('O','A')
         )
+        AND EXISTS (
+          SELECT 1 FROM pg_catalog.pg_trigger
+          WHERE tgrelid=to_regclass('public.reviews') AND tgname='qmaps_check_review_attribution'
+            AND tgfoid=to_regprocedure('qmaps_private.check_review_attribution()')
+            AND tgenabled IN ('O','A')
+        )
         AND (${ownerTransferPagingReady})
         AND (${ownerTransferInitiationReady})
         AND (${ownerReviewsReady})
@@ -1166,7 +1172,10 @@ async function route(req, res) {
       throw new ApiError(400, "Compte de lecture invalide");
     checkExpectedAccount(url.searchParams, viewer);
     const result = await scoped(viewer, db => readOwnReview(db, ownReview[1], viewer), { readOnly: true });
-    return reply(res, 200, first(result));
+    // The private receipt and the ownership hint come from the same snapshot.
+    // Keep the existing customer receipt unchanged on unassigned listings too.
+    const { isOwner, ...receipt } = first(result);
+    return reply(res, 200, isOwner ? { ...receipt, isOwner: true } : receipt);
   }
   if (ownReviewHistory && method === "GET") {
     const viewer = requireUser(id);
@@ -2688,18 +2697,19 @@ async function route(req, res) {
           [business, id],
         ),
       );
-      if (place.own)
-        throw new ApiError(
-          403,
-          "Un propriétaire ne peut pas évaluer son commerce",
-        );
-      return first(
-        await db.query(
+      const ownListing = () => new ApiError(403, "Un propriétaire ne peut pas évaluer son commerce");
+      if (place.own) throw ownListing();
+      try {
+        return first(await db.query(
           `INSERT INTO public.reviews(business_id,user_id,rating,body) VALUES ($1,$2,$3,$4)
-         ON CONFLICT(business_id,user_id) DO UPDATE SET rating=excluded.rating,body=excluded.body RETURNING id`,
+           ON CONFLICT(business_id,user_id) DO UPDATE SET rating=excluded.rating,body=excluded.body RETURNING id`,
           [business, id, data.rating, message],
-        ),
-      );
+        ));
+      } catch (error) {
+        // A claim or transfer can finish between the read and the upsert.
+        if (error.code === "42501" && error.constraint === "qmaps_review_own_listing") throw ownListing();
+        throw error;
+      }
     });
     return reply(res, 200, review);
   }

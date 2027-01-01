@@ -42,7 +42,9 @@ export async function verifyOwnReviewRead({
     assert.deepEqual(await request(own(prefix, reviewer), { status: 401 }), { error: "Connexion requise" });
     assert.deepEqual(await request(own(prefix, reviewer), { member: observer, status: 409 }),
       { error: "Session modifiée" });
-    for (const member of [observer, owner, admin]) {
+    assert.deepEqual(await request(own(prefix, owner), { member: owner }),
+      { placeId: place.id, review: null, isOwner: true });
+    for (const member of [observer, admin]) {
       assert.deepEqual(await request(own(prefix, member), { member }), { placeId: place.id, review: null });
     }
     assert.deepEqual(await request(own(prefix, admin) + `&review=${oldestReview}&user_id=${reviewer.user_id}`, { member: admin }),

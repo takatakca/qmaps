@@ -361,6 +361,9 @@ check_schema_grant() {
   [[ $grant_check == 0 ]] || fail "The candidate advertised readiness without $label"
   node "$candidate/server/test/schema-readiness-live.mjs" ready
 }
+check_schema_grant 'the review attribution check for ordinary writes' \
+  'alter table public.reviews enable replica trigger qmaps_check_review_attribution' \
+  'alter table public.reviews enable trigger qmaps_check_review_attribution'
 check_schema_grant 'the cover cleanup on owner change' \
   'alter table public.businesses disable trigger qmaps_clear_transferred_cover' \
   'alter table public.businesses enable trigger qmaps_clear_transferred_cover'

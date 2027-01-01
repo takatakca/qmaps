@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | attendre la décision de revendication ou de transfert avant de publier un avis et indiquer la gestion sur le reçu privé | 24 écritures vérifiées par version sur 075 et 19 comparaisons du nº 35, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | empêcher le retour d’une ancienne couverture après changement de titulaire ou retour arrière de l’API | migration 074 et double transfert vérifiés, 16 écritures concurrentes et 19 comparaisons du nº 35 en recette, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | protéger la couverture de galerie lors du transfert de gestion | quatre choix périmés annulés, 24 interruptions et treize comparaisons du nº 35 en recette, confirmer la CI sous gel VPS2

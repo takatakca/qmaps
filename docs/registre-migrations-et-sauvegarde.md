@@ -4,6 +4,22 @@ Cette procédure audite le registre réel `qmaps_private.schema_migrations`,
 vérifie une sauvegarde par restauration sur une base temporaire, puis applique
 les migrations manquantes de la révision candidate approuvée.
 
+## Avis et attribution de la fiche (075)
+
+Après vérification de la sauvegarde, appliquer `075-review-attribution.sql` après la 074
+et avant de démarrer la nouvelle API. Le déclencheur `qmaps_check_review_attribution`
+attend la décision sur la fiche avant l’insertion ou la modification par l’API.
+Si l’auteur devient titulaire, le serveur refuse l’avis avec le statut 403.
+Une annulation de la transaction laisse le client publier normalement.
+
+La migration conserve les avis existants et les notes agrégées. Le client peut
+toujours retirer son propre avis. Les réponses du commerce et la modération
+restent indépendantes. Les deux routes de santé de la nouvelle API renvoient 503
+si le déclencheur manque ou si les écritures ordinaires ne le déclenchent plus.
+
+En cas de retour à l’image précédente, conserver le schéma migré. L’ancienne API
+refuse aussi l’écriture en attente avec le statut 403 et un message générique.
+
 ## Transfert de gestion et migration 074
 
 Après la sauvegarde vérifiée, appliquer `074-gallery-cover-ownership.sql` avant le démarrage
