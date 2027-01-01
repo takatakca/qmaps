@@ -1,3 +1,5 @@
+2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | garder visible le refus de création après changement de compte | volet replié reproduit dans Chromium et avec une réponse différée, 87 tests réussis, confirmer le parcours intégré et la CI sous gel VPS2
+
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | conserver le message exact des créations avec reçu de la nº 528 | un échec sur 475 reproduit, aide détaillée limitée à la création historique, confirmer la recette et la CI sous gel VPS2
 
 2026-12-31 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | lier la création historique au compte initial et revérifier la gestion après un 404 de l’adresse | neuf échecs reproduits puis 118 tests réussis, confirmer la CI et la recette intégrée sous gel VPS2

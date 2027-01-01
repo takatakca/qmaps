@@ -701,15 +701,21 @@ describe("entry to the owned merchant catalogue", () => {
 
   it("lie la création historique au compte vérifié même si la session change après la lecture", async () => {
     const { fetchOwned, posts } = listedCreation();
-    posts.mockResolvedValueOnce(Response.json({ error: "Session modifiée" }, { status: 409 }));
+    let refuse!: (response: Response) => void;
+    posts.mockImplementationOnce(() => new Promise<Response>(resolve => { refuse = resolve; }));
     vi.stubGlobal("fetch", fetchOwned);
     await open(ownedMerchantUrl);
     await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    const panel = host.querySelector("details")!;
+    panel.open = true;
     fillCreation();
     await act(async () => submitCreation());
     expect(posts).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(posts.mock.calls[0][0].body))).toEqual(listingDraft);
+    // The form renders the pending attempt before the server replies.
+    await act(async () => refuse(Response.json({ error: "Session modifiée" }, { status: 409 })));
     expect(host).toHaveTextContent("Retrouvez le compte initial");
+    expect(panel.open).toBe(true);
     expect(host).not.toHaveTextContent("Fiche créée");
     expect(sessionStorage.getItem("qmaps:place-creation:qa-owner")).toBeNull();
     for (const [key, value] of Object.entries(listingDraft)) {

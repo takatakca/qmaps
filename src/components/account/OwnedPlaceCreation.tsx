@@ -149,7 +149,7 @@ export default function OwnedPlaceCreation({ account, disabled, refresh, onCreat
     });
   }
 
-  return <details className="rounded-lg border p-4" open={attempt ? true : undefined}>
+  return <details className="rounded-lg border p-4" open={attempt || message?.error ? true : undefined}>
     <summary className="cursor-pointer font-semibold">Créer ma fiche</summary>
     <form key={formVersion} className="mt-4 space-y-2" aria-busy={busy} onSubmit={submit}>
       {fields.map(([key, title, max]) => <div key={key}>
