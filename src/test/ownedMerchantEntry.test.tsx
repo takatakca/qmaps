@@ -110,7 +110,7 @@ function listedCreation(session: string | null = "qa-owner", list?: () => Respon
     if (url === "/api/v1/browser/me") return current
       ? Response.json({ id: current, handle: current, roles: ["user"] })
       : Response.json({ error: "Connexion requise" }, { status: 401 });
-    if (url === "/api/v1/browser/places" && options?.method === "POST") return posts(options);
+    if (url === "/api/v1/browser/places?account=qa-owner" && options?.method === "POST") return posts(options);
     if (url === ownedPlacesUrl && list) return list();
     return normal(url, options);
   });
@@ -223,15 +223,22 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(calls.filter(([url]) => url === ownerProfileUrl)).toHaveLength(1);
   });
 
+  const ownerAddressUrl = "/api/v1/browser/places/" + placeId + "/address?account=qa-owner";
+  const address = { id: placeId, address: "12 rue de recette", city: ownedPlace.city, region: "Québec",
+    postal_code: null, latitude: null, longitude: null };
+  const sections = {
+    profil: { endpoint: ownerProfileUrl, selector: "#owned-profile-name", initial: ownedPlace.name, draft: "Nouvelle enseigne" },
+    coordonnées: { endpoint: ownerContactUrl, selector: "#owned-contact-phone", initial: "", draft: "514 555-0123" },
+    adresse: { endpoint: ownerAddressUrl, selector: "#owned-address-line1", initial: address.address, draft: "24 rue du reçu" },
+  };
   async function editBeforeTransfer(direct: boolean, lostReceipt: boolean, catalogue: () => Response,
-    section: "profil" | "coordonnées" = "profil") {
-    const contact = section === "coordonnées";
-    const endpoint = contact ? ownerContactUrl : ownerProfileUrl;
-    const selector = contact ? "#owned-contact-phone" : "#owned-profile-name";
+    section: keyof typeof sections = "profil") {
+    const { endpoint, selector, initial, draft } = sections[section];
     signedIn = true;
     const normal = apiMock([], [ownedPlace]);
     const requests: string[] = [];
     let submitted = false;
+    let missingOnReadback = lostReceipt;
     vi.stubGlobal("fetch", async (path: string, options?: RequestInit) => {
       if (path === endpoint && options?.method === "PUT") {
         submitted = true;
@@ -245,17 +252,21 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
       }
       if (submitted && path === endpoint) {
         requests.push(`GET ${section}`);
-        if (lostReceipt) return Response.json({ error: "Introuvable" }, { status: 404 });
+        if (missingOnReadback) {
+          missingOnReadback = false;
+          return Response.json({ error: "Introuvable" }, { status: 404 });
+        }
       }
+      if (path === ownerAddressUrl && section === "adresse") return Response.json(address);
       if (path === ownerContactUrl) return Response.json({ id: placeId, phone: null, website: null });
       return normal(path, options);
     });
     await openManagement(direct);
-    await vi.waitFor(() => expect(host.querySelector(selector)).toHaveValue(contact ? "" : ownedPlace.name));
+    await vi.waitFor(() => expect(host.querySelector(selector)).toHaveValue(initial));
     const field = host.querySelector<HTMLInputElement>(selector)!;
     const form = field.form!;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, contact ? "514 555-0123" : "Nouvelle enseigne");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, draft);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => form.requestSubmit());
@@ -312,6 +323,63 @@ describe("transfert pendant l’ouverture ou la modification d’une fiche", () 
     expect(host.querySelector("#owned-contact-phone")).toBeNull();
     expect(fetchOwned.mock.calls.filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
     expect(fetchOwned.mock.calls.filter(([url]) => url === ownerContactUrl)).toHaveLength(1);
+  });
+
+  it.each([
+    [true, false], [false, false], [true, true], [false, true],
+  ])("ferme la gestion après un 404 de l’adresse confirmé par le catalogue (lien direct %s, reçu perdu %s)",
+    async (direct, lostReceipt) => {
+      const { requests } = await editBeforeTransfer(direct, lostReceipt, () => Response.json([]), "adresse");
+      await vi.waitFor(() => expect(host).toHaveTextContent(/ne fait (pas|plus) partie des commerces/));
+      expect(host.querySelector("#owned-address-line1, #owned-contact-phone, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+      expect(requests).toEqual(["PUT adresse", ...(lostReceipt ? ["GET adresse"] : []), "GET catalogue"]);
+    });
+
+  it.each([
+    [true, false], [false, false], [true, true],
+  ])("conserve l’adresse sans rejouer le PUT après le 404 (panne %s, reçu perdu %s)", async (outage, lostReceipt) => {
+    let unavailable = outage;
+    const { form, field, requests } = await editBeforeTransfer(true, lostReceipt, () => unavailable
+      ? Response.json({ error: "Indisponible" }, { status: 503 }) : Response.json([ownedPlace]), "adresse");
+    const save = form.querySelector("button[type=submit]");
+    const beforeRetry = ["PUT adresse", ...(lostReceipt ? ["GET adresse"] : []), "GET catalogue"];
+    await vi.waitFor(() => expect(form).toHaveTextContent("Votre brouillon est conservé"));
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(form).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    expect(field).toHaveValue(sections.adresse.draft);
+    expect(host.querySelector("h2 + p")).not.toHaveTextContent(sections.adresse.draft);
+    await act(async () => form.requestSubmit());
+    expect(requests).toEqual(beforeRetry);
+    unavailable = false;
+    const retry = [...form.querySelectorAll("button")].find(item => item.textContent === "Réessayer");
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(save).toBeEnabled());
+    expect(field).toHaveValue(sections.adresse.draft);
+    expect(form).not.toHaveTextContent("Introuvable");
+    expect(requests).toEqual([...beforeRetry, "GET catalogue", "GET adresse"]);
+  });
+
+  it("masque la gestion si la session change pendant le contrôle de l’adresse", async () => {
+    const { requests } = await editBeforeTransfer(false, false,
+      () => Response.json({ error: "Session modifiée" }, { status: 409 }), "adresse");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Vérifier ma connexion"));
+    expect(host.querySelector("#owned-address-line1, #owned-profile-name, [data-gallery], #post-title")).toBeNull();
+    expect(requests).toEqual(["PUT adresse", "GET catalogue"]);
+  });
+
+  it("tolère une ancienne API sans adresse dès la première lecture", async () => {
+    signedIn = true;
+    const normal = apiMock([], [ownedPlace]);
+    const fetchOwned = vi.fn((path: string, options?: RequestInit) => path === ownerAddressUrl
+      ? Response.json({ error: "Introuvable" }, { status: 404 }) : normal(path, options));
+    vi.stubGlobal("fetch", fetchOwned);
+    await openManagement(false);
+    await vi.waitFor(() => expect(host.querySelector("#owned-profile-name")).toHaveValue(ownedPlace.name));
+    await vi.waitFor(() => expect(cache.isFetching()).toBe(0));
+    expect(host.querySelector("#owned-address-line1")).toBeNull();
+    expect(fetchOwned.mock.calls.filter(([url]) => url === ownedPlacesUrl)).toHaveLength(1);
+    expect(fetchOwned.mock.calls.filter(([url]) => url === ownerAddressUrl)).toHaveLength(1);
   });
 
   it.each([true, false])("ferme la gestion après un PUT 404 et un retrait confirmé du catalogue (lien direct %s)", async direct => {
@@ -631,6 +699,27 @@ describe("entry to the owned merchant catalogue", () => {
     expect(fetchOwned.mock.calls.filter(([url]) => url === "/api/v1/browser/me")).toHaveLength(3);
   });
 
+  it("lie la création historique au compte vérifié même si la session change après la lecture", async () => {
+    const { fetchOwned, posts } = listedCreation();
+    posts.mockResolvedValueOnce(Response.json({ error: "Session modifiée" }, { status: 409 }));
+    vi.stubGlobal("fetch", fetchOwned);
+    await open(ownedMerchantUrl);
+    await vi.waitFor(() => expect(host.querySelector("details form")).not.toBeNull());
+    fillCreation();
+    await act(async () => submitCreation());
+    expect(posts).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(posts.mock.calls[0][0].body))).toEqual(listingDraft);
+    expect(host).toHaveTextContent("Retrouvez le compte initial");
+    expect(host).not.toHaveTextContent("Fiche créée");
+    expect(sessionStorage.getItem("qmaps:place-creation:qa-owner")).toBeNull();
+    for (const [key, value] of Object.entries(listingDraft)) {
+      expect(host.querySelector(`#place-${key}`)).toHaveValue(value);
+    }
+    await act(async () => submitCreation());
+    expect(posts).toHaveBeenCalledTimes(2);
+    expect(host).toHaveTextContent("Fiche créée");
+  });
+
   it("keeps an old API’s ambiguous creation read-only even after the same form is submitted again", async () => {
     const reads = vi.fn(() => Response.json([ownedPlace])).mockImplementationOnce(() => Response.json([]));
     const { fetchOwned, posts } = listedCreation("qa-owner", reads);
@@ -752,7 +841,7 @@ describe("entry to the owned merchant catalogue", () => {
         heldRequest = options;
         return new Promise<Response>(resolve => { lateIdentity = resolve; });
       }
-      if (options?.method === "POST" && url === "/api/v1/browser/places") return writes();
+      if (options?.method === "POST" && url === "/api/v1/browser/places?account=qa-owner") return writes();
       return normal(url, options);
     });
     vi.stubGlobal("fetch", fetchOwned);

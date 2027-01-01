@@ -784,6 +784,7 @@ function Marketplace({ user, initialPlace = null, initialTab = "catalogue", revi
               place={selected.id}
               viewer={user.id}
               onAddressVerified={updateSelectedAddress}
+              onAddressMissing={checkManagement}
               onSave={updateSelectedAddress}
             />
           )}
