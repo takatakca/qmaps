@@ -12,8 +12,8 @@ export class QmapsRequestError extends Error {
 
   // Only the old one-field response may identify a conflict by its wording.
   // An unknown code or extra receipt fields leave the outcome uncertain.
-  isConflict(code: string, legacyMessage: string) {
-    return this.status === 409 && (this.code === code || (this.messageOnly && this.message === legacyMessage));
+  isConflict(code: string, ...legacyMessages: string[]) {
+    return this.status === 409 && (this.code === code || (this.messageOnly && legacyMessages.includes(this.message)));
   }
 }
 export type QmapsUser = {

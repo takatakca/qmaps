@@ -44,11 +44,24 @@ function rejectionDetails(rejectionCode, withdrawn) {
   return rejectionCodes.has(rejectionCode) ? { rejectionCode } : {};
 }
 
-async function claimStatus(result, expected) {
+// Only an explicit refusal from a claim writer identifies the failed operation.
+// Throw inside the transaction so its rollback still precedes the HTTP response.
+export class ClaimConflict extends ApiError {
+  constructor(code, message) {
+    super(409, message);
+    this.conflictCode = code;
+  }
+}
+
+async function claimStatus(result, expected, conflictCode) {
   const { rows: [{ status, rejection_code: rejectionCode, withdrawn }] } = await result;
   if (status === "not_found") throw new ApiError(404, "Fiche ou demande introuvable");
-  if (status === "stale") throw new ApiError(409, "Le dossier a changé. Relisez la demande et confirmez à nouveau.");
-  if (status === "conflict") throw new ApiError(409, "La demande n’est plus disponible");
+  if (status === "stale" || status === "conflict") {
+    const message = status === "stale" ? "Le dossier a changé. Relisez la demande et confirmez à nouveau."
+      : "La demande n’est plus disponible";
+    if (conflictCode) throw new ClaimConflict(conflictCode, message);
+    throw new ApiError(409, message);
+  }
   if (!expected.includes(status)) throw new Error("Unexpected QMAPS claim status");
   if (status === "superseded") return { status: "rejected", reason: "superseded" };
   if (status === "rejected") return { status, ...rejectionDetails(rejectionCode, withdrawn) };
@@ -79,9 +92,9 @@ export async function readClaim(db, placeId, {
 
 export async function submitClaim(db, placeId, input, requestId, { rejectedReplayCapabilities } = {}) {
   if (requestId === undefined) return claimStatus(db.query("SELECT public.qmaps_submit_place_claim($1,$2,$3,$4) AS status",
-    [placeId, ...input]), ["pending"]);
+    [placeId, ...input]), ["pending"], "claim_submission_conflict");
   const receipt = await claimStatus(db.query("SELECT public.qmaps_submit_place_claim_with_receipt($1,$2,$3,$4,$5) AS status",
-    [placeId, ...input, requestId]), ["pending", "approved", "rejected", "superseded"]);
+    [placeId, ...input, requestId]), ["pending", "approved", "rejected", "superseded"], "claim_submission_conflict");
   // The submission holds the listing lock until commit. Read the private
   // details of this exact rejected attempt after the replay verifies its body.
   if (receipt.status === "rejected" && receipt.reason === undefined && rejectedReplayCapabilities) {
@@ -120,7 +133,11 @@ export async function claimWithdrawal(db, { account, placeId, claimId, requestId
     "SELECT public.qmaps_read_place_claim_withdrawal($1,$2) AS status";
   const { rows: [{ status }] } = await db.query(query, linked ? [placeId, claimId, requestId] : [placeId, claimId]);
   if (status === null || status === "not_found") throw new ApiError(404, "Demande introuvable");
-  if (status === "conflict") throw new ApiError(409, "La demande n’est plus en attente");
+  if (status === "conflict") {
+    const message = "La demande n’est plus en attente";
+    if (write) throw new ClaimConflict("claim_withdrawal_conflict", message);
+    throw new ApiError(409, message);
+  }
   if (!(write ? ["withdrawn"] : ["pending", "approved", "rejected", "superseded", "withdrawn"]).includes(status))
     throw new Error("Unexpected QMAPS claim withdrawal status");
   return { account, placeId, claimId, status, ...(linked ? { requestId } : {}) };
@@ -160,5 +177,5 @@ export function decideClaim(db, claimId, decision, confirmed, { available, rejec
   return claimStatus(db.query(
     "SELECT * FROM public.qmaps_decide_reviewed_place_claim($1,$2,$3,$4)",
     [claimId, decision, rejectionCode ?? null, version],
-  ), [decision === "approve" ? "approved" : "rejected"]);
+  ), [decision === "approve" ? "approved" : "rejected"], "claim_decision_conflict");
 }

@@ -18,7 +18,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     place, legacy: legacyPlace, rival: rivalPlace, private_note: privateNote, ...variables,
   }, statement);
   async function send(path, { member, method = "GET", data, status = 200, privateCache = false,
-    browser = true, rolledBack = false, browserOrigin = "https://qmaps.ca" } = {}) {
+    browser = true, rolledBack = false, conflictCode, browserOrigin = "https://qmaps.ca" } = {}) {
     const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${path}`, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(10_000),
       headers: {
@@ -48,6 +48,11 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
         code: rolledBack ? "claim_submission_rolled_back" : "claim_submission_not_attempted",
         error: "Dépôt indisponible. Vérifiez votre demande avant de réessayer.",
       });
+    } else if (conflictCode) {
+      assert.equal(status, 409);
+      assert.deepEqual(Object.keys(result).sort(), ["code", "error"]);
+      assert.equal(result.code, conflictCode);
+      assert.ok(result.error.trim());
     } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     assert.ok(!JSON.stringify(result).includes(privateNote), "Internal notes never appear on these routes");
     return result;
@@ -72,6 +77,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
       { member, method: "POST", data: { ...data, confirmed: baseline ? true : { reviewVersion: versions.get(id) } },
         privateCache: true, ...options });
   const codeBody = { rejectionCode: code };
+  const decisionConflict = { status: 409, conflictCode: "claim_decision_conflict" };
   const findClaim = async (id, email = contact.email) => {
     const rows = await send(scoped(queuePath, admin), { member: admin });
     const row = rows.find(row => row.placeId === id && row.email === email);
@@ -160,7 +166,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   assert.deepEqual(await replay(place, initial.requestId, { browser: false }), { ...rejected, requestId: initial.requestId });
   assert.deepEqual(await send(latest(place), { member: applicant, method: "POST",
     data: { ...contact, requestId: initial.requestId } }), { status: "rejected", requestId: initial.requestId });
-  await replay(place, initial.requestId, { status: 409,
+  await replay(place, initial.requestId, { status: 409, conflictCode: "claim_submission_conflict",
     data: { ...contact, requestId: initial.requestId, email: "different@example.invalid" } });
   await replay(place, initial.requestId, { member: unrelated, status: 409 });
   assert.deepEqual(await send(latest(place), { member: applicant, privateCache: true }), { status: "rejected" });
@@ -178,9 +184,9 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   assert.deepEqual(saved, { reviewer: admin.user_id, reviewed: saved.reviewed, code, private: privateNote });
   assert.ok(Number.isFinite(Date.parse(saved.reviewed)));
   assert.deepEqual(await decide(exactId, "reject-with-reason", codeBody), rejected, "The same actor and exact stored code can be acknowledged");
-  await decide(exactId, "reject-with-reason", { ...codeBody, rejectionCode: otherCode }, admin, { status: 409 });
-  await decide(exactId, "reject-with-reason", codeBody, otherAdmin, { status: 409 });
-  await decide(exactId, "approve", {}, admin, { status: 409 });
+  await decide(exactId, "reject-with-reason", { ...codeBody, rejectionCode: otherCode }, admin, decisionConflict);
+  await decide(exactId, "reject-with-reason", codeBody, otherAdmin, decisionConflict);
+  await decide(exactId, "approve", {}, admin, decisionConflict);
   assert.deepEqual(dossier(), saved, "No replay alters the persisted reason, actor, time or private note");
 
   // A lost response can hide a decision already made. A service interruption
@@ -382,7 +388,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   const legacy = await submit(legacyPlace, unrelated);
   const legacyId = await findClaim(legacyPlace);
   assert.deepEqual(await decide(legacyId, "reject", {}), { status: "rejected" });
-  await decide(legacyId, "reject-with-reason", codeBody, admin, { status: 409 });
+  await decide(legacyId, "reject-with-reason", codeBody, admin, decisionConflict);
   const legacyReceipt = { status: "rejected", requestId: legacy.requestId };
   assert.deepEqual(await readExact(legacyPlace, legacy.requestId, unrelated), legacyReceipt);
   assert.deepEqual(await send(scoped(latest(legacyPlace), unrelated), { member: unrelated, method: "POST",
@@ -479,7 +485,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   assert.equal(sql(`SELECT (owner_user_id IS NULL AND NOT is_claimed)::text
     FROM public.businesses WHERE id=:'rival';`).trim(), "true");
   assert.deepEqual(await decide(winningId, "approve", {}), { status: "approved" });
-  await decide(rivalId, "reject-with-reason", codeBody, admin, { status: 409 });
+  await decide(rivalId, "reject-with-reason", codeBody, admin, decisionConflict);
   const superseded = { status: "rejected", reason: "superseded" };
   assert.deepEqual(await readState(rivalPlace), superseded);
   assert.deepEqual(await readExact(rivalPlace, rival.requestId), { ...superseded, requestId: rival.requestId });
@@ -627,7 +633,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     sql(change + ";", { target: reviewPlace, claim: reviewId, other: unrelated.user_id });
     for (const action of ["approve", "reject", "reject-with-reason"]) {
       const failure = await decide(reviewId, action, action === "reject-with-reason" ? codeBody : {}, admin,
-        { status: 409, browser: i % 2 === 0 });
+        { ...decisionConflict, browser: i % 2 === 0 });
       assert.match(failure.error, /dossier a changé/);
     }
     assert.equal(sql(`SELECT (r.status='pending' AND r.reviewed_by IS NULL AND r.reviewed_at IS NULL

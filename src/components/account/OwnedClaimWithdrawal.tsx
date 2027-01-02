@@ -98,7 +98,7 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
           setNotice(error.message);
           return;
         }
-        if (error instanceof QmapsRequestError && error.status === 409 && error.message === "La demande n’est plus en attente") {
+        if (error instanceof QmapsRequestError && error.isConflict("claim_withdrawal_conflict", "La demande n’est plus en attente")) {
           return resolved(claimId, false);
         }
       }

@@ -1599,6 +1599,38 @@ describe("claiming a QMAPS listing", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it.each([
+    { code: "claim_submission_conflict", error: "Dépôt déjà en attente", refused: true },
+    { code: "claim_withdrawal_conflict", error: "La demande n’est plus disponible", refused: false },
+    { code: "claim_submission_conflict", error: "La demande n’est plus disponible", status: "pending", refused: false },
+  ])("vérifie le reçu du dépôt en cas de 409 contradictoire ($code, $status)", async ({ refused, ...body }) => {
+    const receiptPath = api + "places/" + placeId + "/claim/receipt" + account + "&requestId=";
+    const posts: string[] = [];
+    const reads: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (url === api + "me") return Response.json(viewer);
+      if (url === placePath) return Response.json({ id: placeId, name: "Restaurant Pilote", city: "Montréal", claimable: true });
+      if (url === claimPath && options.method === "POST") {
+        posts.push(JSON.parse(String(options.body)).requestId);
+        return Response.json(body, { status: 409 });
+      }
+      if (url === claimPath) return Response.json({ status: posts.length ? "pending" : "none" });
+      if (url.startsWith(receiptPath) && options.method === "GET") {
+        reads.push(url);
+        return Response.json({ status: "pending", requestId: posts[0] });
+      }
+      throw new Error("Requête inattendue");
+    });
+    await open();
+    await vi.waitFor(() => expect(button("Envoyer la demande")).toBeEnabled());
+    await act(async () => claimForm()());
+    await vi.waitFor(() => expect(host).toHaveTextContent("Votre demande est en cours de vérification"));
+    expect(posts).toHaveLength(1);
+    expect(reads).toEqual(refused ? [] : [receiptPath + posts[0]]);
+    expect(host.textContent?.includes("Ce nouvel envoi n’a pas été enregistré.")).toBe(refused);
+    expect(host).not.toHaveTextContent("Ce nouvel envoi n’a pas pu être confirmé.");
+  });
+
   it("rechecks the listing after conflict rather than leaving an unusable resubmit form open", async () => {
     let assigned = false;
     const request = vi.fn(async (url: string, options: RequestInit) => {
@@ -2563,13 +2595,32 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", queuePath]]);
   });
 
-  it("préserve le conflit 409 explicite et ne relit que la file", async () => {
+  it.each([
+    { error: "Conflit" },
+    { error: "La demande n’est plus disponible", code: "claim_submission_conflict" },
+    { error: "La demande n’est plus disponible", code: "claim_decision_conflict", status: "approved" },
+  ])("vérifie le reçu de décision pour un 409 contradictoire sans nouvel envoi ($code, $status)", async body => {
+    let submitted = false;
     const requests = await openApproval({
-      queue: () => Response.json([pendingRow]),
-      post: () => Response.json({ error: "La demande n’est plus disponible" }, { status: 409 }),
+      queue: () => Response.json(submitted ? [] : [pendingRow]),
+      post: () => { submitted = true; return Response.json(body, { status: 409 }); },
+      detail: () => Response.json(approvedDetail),
     });
     await act(async () => button(confirmLabel)!.click());
-    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent("La demande n’est plus disponible"));
+    await vi.waitFor(() => expect(host).toHaveTextContent("La fiche a été attribuée"));
+    expect(requests()).toEqual([["GET", queuePath], ["POST", approvePath], ["GET", detailPath], ["GET", queuePath]]);
+  });
+
+  it.each([
+    { error: "La demande n’est plus disponible" },
+    { error: "La fiche a changé", code: "claim_decision_conflict" },
+  ])("préserve le conflit 409 explicite et ne relit que la file ($error)", async body => {
+    const requests = await openApproval({
+      queue: () => Response.json([pendingRow]),
+      post: () => Response.json(body, { status: 409 }),
+    });
+    await act(async () => button(confirmLabel)!.click());
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toHaveTextContent(body.error));
     expect(host).not.toHaveTextContent(unconfirmed);
     expect(host).not.toHaveTextContent("La fiche a été attribuée");
     expect(host.querySelector('input[type="checkbox"]')).not.toBeChecked();

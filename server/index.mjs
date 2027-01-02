@@ -19,7 +19,7 @@ import pg from "pg";
 import { listPhotos, changePhoto } from "./gallery.mjs";
 import { readReleaseSha } from "./release.mjs";
 import { publicDirectoryImport } from "./directory-credit.mjs";
-import { claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, ownedClaimVisible, submitClaim } from "./claims.mjs";
+import { ClaimConflict, claimContact, claimQueue, claimReceiptRequestId, claimRequestId, claimWithdrawal, decideClaim, readClaim, readClaimDecision, readClaimSubmission, recentClaimDecisions, ownedClaimVisible, submitClaim } from "./claims.mjs";
 import { ownClaimHistory, ownClaimHistoryCursor } from "./own-claim-history.mjs";
 import { encodeTimestampCursor, timestampCursor } from "./timestamp-cursor.mjs";
 import { ownerReviewsReady, ownerReviewSelection, publishOwnerReply, readOwnerReviews } from "./owner-reviews.mjs";
@@ -3015,6 +3015,7 @@ const server = createServer(
         console.error("QMAPS request failed", err.code || err.name);
       if (!res.headersSent)
         reply(res, status, {
+          ...(err instanceof ClaimConflict && { code: err.conflictCode }),
           error:
             err instanceof ApiError
               ? err.message

@@ -72,7 +72,8 @@ if (mode !== "ready") {
 
   assert.deepEqual((await withdraw(firstReceipt)).data, receipt(1, firstId, "withdrawn"));
   assert.deepEqual(await own(firstReceipt, { native: true }), receipt(1, firstId, "withdrawn"));
-  await withdraw(firstReceipt, { status: 409 });
+  assert.deepEqual((await withdraw(firstReceipt, { status: 409 })).data,
+    { code: "claim_withdrawal_conflict", error: "La demande n’est plus en attente" });
   assert.deepEqual(await pending(1), { status: "rejected", reason: "withdrawn" });
   assert.deepEqual(await data(claim(1), { member: applicant, native: true }), { status: "rejected" });
   const history = await own("me/claims");
@@ -83,8 +84,9 @@ if (mode !== "ready") {
   const queue = await data(scoped("console/claims", admin), { member: admin });
   assert.equal(queue.some(row => row.id === firstId), false);
   for (const decision of ["approve", "reject", "reject-with-reason"]) {
-    await request(scoped(`console/claims/${firstId}/${decision}`, admin), { member: admin, method: "POST", status: 409,
+    const conflict = await request(scoped(`console/claims/${firstId}/${decision}`, admin), { member: admin, method: "POST", status: 409,
       payload: decision === "reject-with-reason" ? { ...initialReview, rejectionCode: "contact_unverified" } : initialReview });
+    assert.equal(conflict.data.code, "claim_decision_conflict");
   }
   assert.deepEqual(await data(scoped(`console/claims/${firstId}`, admin), { member: admin }),
     { id: firstId, status: "rejected", decidedByViewer: false, attributionConfirmed: false });
@@ -96,7 +98,10 @@ if (mode !== "ready") {
   const newer = await pending(1);
   assert.equal(newer.status, "pending");
   assert.notEqual(newer.claimId, firstId);
-  await withdraw(firstReceipt, { status: 409 });
+  assert.deepEqual((await withdraw(firstReceipt, { status: 409 })).data,
+    { code: "claim_withdrawal_conflict", error: "La demande n’est plus en attente" });
+  assert.deepEqual((await withdraw(firstReceipt, { status: 409, native: true })).data,
+    { code: "claim_withdrawal_conflict", error: "La demande n’est plus en attente" });
   assert.deepEqual(await pending(1), newer);
   assert.deepEqual((await withdraw(withdrawal(1, newer.claimId))).data, receipt(1, newer.claimId, "withdrawn"));
   const withdrawn = { status: "rejected", reason: "withdrawn", requestId };

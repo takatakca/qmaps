@@ -266,11 +266,30 @@ describe("independent claim withdrawal", () => {
     expect(host).not.toHaveTextContent(positive);
     expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST", "GET", "GET"]);
   });
-  it("does not attribute a competing approval to a withdrawal", async () => {
+  it.each([
+    { error: "La demande n’est plus en attente", code: "claim_submission_conflict" },
+    { error: "La demande n’est plus en attente", code: "claim_withdrawal_conflict", status: "withdrawn" },
+  ])("vérifie le reçu de retrait pour un 409 contradictoire ($code)", async body => {
+    let resolved = false;
+    const request = requestWith((path, method) => {
+      if (path === claim) return Response.json(resolved ? optedOut : pending);
+      if (path === exact && method === "POST") return Response.json(body, { status: 409 });
+      if (path === exact && method === "GET") { resolved = true; return Response.json(receipt); }
+      throw new Error("Requête inattendue");
+    });
+    await mount(); await click(begin); await click(confirm);
+    await vi.waitFor(() => expect(host).toHaveTextContent(positive));
+    expect(request.mock.calls.filter(([path]) => path === exact).map(([, options]) => options.method)).toEqual(["POST", "GET"]);
+  });
+
+  it.each([
+    { error: "La demande n’est plus en attente" },
+    { error: "Demande déjà traitée", code: "claim_withdrawal_conflict" },
+  ])("does not attribute a competing approval to a withdrawal ($error)", async body => {
     let processed = false;
     requestWith((path, method) => {
       if (path === claim) return Response.json(processed ? { status: "approved", managementAvailable: false } : pending);
-      if (path === exact && method === "POST") { processed = true; return failed(409, "La demande n’est plus en attente"); }
+      if (path === exact && method === "POST") { processed = true; return Response.json(body, { status: 409 }); }
       throw new Error("Unexpected request");
     });
     await mount(); await click(begin); await click(confirm);

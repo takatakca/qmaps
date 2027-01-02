@@ -158,7 +158,7 @@ for (const browser of [false, true]) {
   for (const changed of [{ contactName: "Different claimant name" }, { email: "different@example.invalid" },
     { message: "Different claim details must not be acknowledged" }]) {
     assert.deepEqual((await post(claim("0001"), first, { ...primary, ...changed }, { browser, status: 409 })).data,
-      { error: "La demande n’est plus disponible" });
+      { code: "claim_submission_conflict", error: "La demande n’est plus disponible" });
   }
 }
 assert.deepEqual(await state("0001", first, { browser: true }), { status: "pending" });
@@ -457,7 +457,8 @@ assert.equal(nextQueue[0].message, newAttempt.message);
 assert.deepEqual(await data(submissionReceipt("0002", second, requestId), { member: second }), receiptFor("rejected", requestId));
 assert.deepEqual(await data(submissionReceipt("0002", second, newKey), { member: second }), receiptFor("pending", newKey));
 assert.deepEqual((await post(claim("0002"), second, keyedAttempt, { browser: true })).data, receiptFor("rejected", requestId));
-await post(claim("0002"), second, { ...newAttempt, requestId: randomUUID() }, { browser: true, status: 409 });
+assert.deepEqual((await post(claim("0002"), second, { ...newAttempt, requestId: randomUUID() }, { browser: true, status: 409 })).data,
+  { code: "claim_submission_conflict", error: "La demande n’est plus disponible" });
 assert.deepEqual(await state("0002", second, { browser: true }), { status: "pending" });
 
 // The UUID is not a global lookup capability. Reusing it from a different

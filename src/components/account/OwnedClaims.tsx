@@ -104,6 +104,7 @@ function rejectedAttempt(reason: unknown, receivedCode?: unknown): Pick<ClaimDra
       " Votre saisie est conservée." + (code ? ` ${rejectionReasons[code][1]}` : "") };
 }
 const claimSubmissionConflict = "La demande n’est plus disponible";
+const staleClaimDecision = "Le dossier a changé. Relisez la demande et confirmez à nouveau.";
 type ClaimDrafts = {
   records: Record<string, ClaimDraft>;
   withdrawals: Record<string, ClaimWithdrawalAttempt>;
@@ -530,7 +531,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
       if (ambiguous || refusal?.status === 409) {
         // An account/listing-wide pending state can belong to a different tab’s
         // request. Only the explicit claim refusal says this body was not saved.
-        const refused = refusal?.status === 409 && refusal.message === claimSubmissionConflict;
+        const refused = refusal?.isConflict("claim_submission_conflict", claimSubmissionConflict);
         patch({ outcome: refused ? "refused" : "unconfirmed", ...(refused ? { submission: null } : {}) });
         if (refused || !await findSubmission(requestId)) await query.refetch();
       } else {
@@ -857,7 +858,12 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
           await query.refetch();
           return;
         }
-        if (ambiguousResponse(failure)) {
+        // A generic 409 or a different operation’s code cannot retire this
+        // decision. Keep the receipt even if the stale queue still shows it.
+        const uncertainConflict = failure instanceof QmapsRequestError && failure.status === 409 &&
+          !failure.isConflict("claim_decision_conflict", claimSubmissionConflict, staleClaimDecision) &&
+          !isModerationAccessRefusal(failure);
+        if (ambiguousResponse(failure) || uncertainConflict) {
           setError({ unconfirmedId: attempt.id });
           await readDecision(attempt, signal);
           return;

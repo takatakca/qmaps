@@ -96,6 +96,8 @@ describe("version examinée de la demande de gestion", () => {
     const submit = approval ? "Confirmer l’attribution" : "Confirmer le refus";
     const status = approval ? "approved" : "rejected";
     const code = coded ? { rejectionCode: "business_mismatch" } : {};
+    const conflict = coded ? { code: "claim_decision_conflict", error: "Dossier modifié" }
+      : { error: "Le dossier a changé. Relisez la demande et confirmez à nouveau." };
     const changed = { ...row, placeName: "Papeterie du canal", reviewVersion: "b".repeat(64) };
     const writes: unknown[] = [];
     const reads: string[] = [];
@@ -107,7 +109,7 @@ describe("version examinée de la demande de gestion", () => {
       }
       if (options.method === "POST" && url === path) {
         writes.push(JSON.parse(String(options.body)));
-        return writes.length === 1 ? Response.json({ error: "Dossier modifié" }, { status: 409 }) : Response.json({ status });
+        return writes.length === 1 ? Response.json(conflict, { status: 409 }) : Response.json({ status });
       }
       throw new Error("Opération inattendue");
     });
@@ -121,7 +123,7 @@ describe("version examinée de la demande de gestion", () => {
     };
     await consent();
     await vi.waitFor(() => expect(host).toHaveTextContent(changed.placeName));
-    expect(host).toHaveTextContent("Dossier modifié");
+    expect(host).toHaveTextContent(conflict.error);
     expect(checkbox()).not.toBeChecked();
     if (coded) expect(reason()).toHaveValue("");
     expect(button(submit)).toBeDisabled();
