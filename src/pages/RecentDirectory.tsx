@@ -12,7 +12,7 @@ import { recentDirectory, recentPlaceLimit, type HistoryTarget } from "@/lib/rec
 import { ownedApi, QmapsRequestError, withOwnedRequestDeadline } from "@/lib/ownedApi";
 
 const historyKey = ["qmaps-recent-directory"] as const;
-type Dismissal = HistoryTarget & { phase: "confirm" | "saving" | "verify" | "notSent" | "notAttempted" };
+type Dismissal = HistoryTarget & { phase: "confirm" | "saving" | "verify" | "notSent" | "notApplied" };
 
 export default function RecentDirectory({ standalone = false, footer }: { standalone?: boolean; footer?: ReactNode }) {
   const cache = useQueryClient();
@@ -72,9 +72,11 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
         { action: "dismiss", accountId: action.account }, bounded, 204,
       ));
     } catch (error) {
-      // Only the PUT can rule out a write. Another tab may still have dismissed the listing.
+      // The PUT can confirm a refusal or rollback. Another tab may still have dismissed the listing.
       if (phase === "verify" && error instanceof QmapsRequestError && error.status === 503 &&
-          error.code === "directory_preference_not_attempted") phase = "notAttempted";
+          (error.code === "directory_preference_not_attempted" || error.code === "directory_preference_rolled_back")) {
+        phase = "notApplied";
+      }
     } finally {
       if (phase !== "notSent") void cache.invalidateQueries({ queryKey: [...directoryPreferenceKey, action.account], exact: true });
       if (!signal.aborted) {
@@ -85,7 +87,7 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
     }
   }
 
-  const verified = history.isSuccess && (action?.phase === "verify" || action?.phase === "notAttempted") &&
+  const verified = history.isSuccess && (action?.phase === "verify" || action?.phase === "notApplied") &&
     history.data.confirmedDismissal === action.id;
   const receipt = verified && <p role="status">Fiche masquée de votre historique et de vos recommandations.</p>;
   const uncertain = action?.phase === "verify" && !verified;
@@ -129,7 +131,7 @@ export default function RecentDirectory({ standalone = false, footer }: { standa
             <>
               {receipt}
               {action?.phase === "notSent" && <p role="alert">Le retrait n’a pas été envoyé. Vérifiez votre connexion.</p>}
-              {action?.phase === "notAttempted" && !verified && (
+              {action?.phase === "notApplied" && !verified && (
                 <p role="alert">Enregistrement indisponible. Réessayez dans quelques instants.</p>
               )}
               {uncertain && verifyWithdrawal}

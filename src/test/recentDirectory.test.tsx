@@ -696,9 +696,12 @@ describe("retrait depuis l’historique autonome", () => {
 
   const unavailable = "Enregistrement indisponible. Réessayez dans quelques instants.";
   const notAttempted = { code: "directory_preference_not_attempted", error: unavailable };
+  const rolledBack = { code: "directory_preference_rolled_back", error: unavailable };
 
-  it.each(["lecture réussie", "lecture interrompue", "autre fenêtre", "compte changé"] as const)(
-    "relit après un refus avant écriture et attend une nouvelle confirmation (%s)", async scenario => {
+  it.each([notAttempted, rolledBack].flatMap(refusal =>
+    ["lecture réussie", "lecture interrompue", "autre fenêtre", "compte changé"].map(scenario => ({ refusal, scenario })),
+  ))(
+    "relit après $refusal.code et attend une nouvelle confirmation ($scenario)", async ({ refusal, scenario }) => {
       let account = accountA;
       let writes = 0;
       let reads = 0;
@@ -713,7 +716,7 @@ describe("retrait depuis l’historique autonome", () => {
         if (path === write && options?.method === "PUT") {
           if (++writes === 2) return new Response(null, { status: 204 });
           if (scenario === "compte changé") account = accountB;
-          return Response.json(notAttempted, { status: 503 });
+          return Response.json(refusal, { status: 503 });
         }
         throw new Error("Requête inattendue");
       });
@@ -752,6 +755,8 @@ describe("retrait depuis l’historique autonome", () => {
   it.each([
     [503, { error: unavailable }], [503, { ...notAttempted, code: "hours_update_not_attempted" }],
     [503, { ...notAttempted, extra: true }], [500, notAttempted],
+    [503, { ...rolledBack, code: "hours_update_rolled_back" }], [503, { ...rolledBack, error: " " }],
+    [503, { ...rolledBack, extra: true }], [500, rolledBack],
   ] as const)("garde le retrait incertain sans refus exact du PUT (%s, %j)", async (status, body) => {
     const request = mockFetch((path, options) => {
       if (path === prefix + "me") return userResponse(accountA);
