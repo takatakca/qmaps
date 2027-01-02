@@ -110,12 +110,13 @@ WITH workflow_state AS (
     ) AS state
     FROM pg_namespace n WHERE n.nspname IN ('auth', 'public', 'qmaps_private')
   UNION ALL
-  -- Restoring the same receipts without their keys changes how the next
-  -- submission, transfer or deletion behaves. Ignore local names and OIDs.
+  -- Keys and CHECK definitions govern the next submission, withdrawal or
+  -- transfer. A pre-041 check rejects withdrawals even with intact receipts.
+  -- Compare definitions (including NOT VALID), ignoring local names and OIDs.
   SELECT 'workflow_key', c.conrelid::regclass::text || '/' || pg_get_constraintdef(c.oid),
     jsonb_build_array(c.conrelid::regclass::text, pg_get_constraintdef(c.oid))
     FROM pg_constraint c
-    WHERE c.contype IN ('p','u','f') AND c.conrelid IN (
+    WHERE c.contype IN ('p','u','f','c') AND c.conrelid IN (
       'public.business_claim_requests'::regclass, 'public.business_owner_transfer_requests'::regclass,
       to_regclass('qmaps_private.place_creation_requests'), to_regclass('qmaps_private.owner_transfer_decisions'),
       to_regclass('qmaps_private.owner_transfer_initiations'))
@@ -404,10 +405,11 @@ SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(p)
 SET search_path TO pg_catalog;
 -- ON CONFLICT (user_id, business_id) needs an immediate key. Both
 -- references must still cascade even when the restored history is empty.
--- Compare definitions rather than the database-local OIDs or key names.
+-- A CHECK can reject the next dismissal without changing a single row.
+-- Compare definitions rather than database-local OIDs or names.
 SELECT pg_get_constraintdef(oid) AS definition
   FROM pg_constraint
-  WHERE conrelid = 'public.qmaps_directory_preferences'::regclass AND contype IN ('p','u','f')
+  WHERE conrelid = 'public.qmaps_directory_preferences'::regclass AND contype IN ('p','u','f','c')
   ORDER BY pg_get_constraintdef(oid) COLLATE "C";
 
 -- An independent unique index can also serve ON CONFLICT without a

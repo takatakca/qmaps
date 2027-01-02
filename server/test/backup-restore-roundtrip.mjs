@@ -429,6 +429,8 @@ function checkCopies(template) {
           RENAME CONSTRAINT qmaps_directory_preferences_business_id_fkey TO restored_business_fk;
         ALTER TABLE qmaps_private.owner_transfer_initiations
           RENAME CONSTRAINT owner_transfer_initiations_transfer_id_key TO restored_transfer_key;
+        ALTER TABLE public.business_claim_requests
+          RENAME CONSTRAINT qmaps_claim_resolution_reason TO restored_claim_resolution;
         ALTER INDEX public.qmaps_claim_submission_key RENAME TO restored_submission_key;`]);
     execute("pg_dump", [...postgres, "--dbname=" + database, "--format=custom", "--file=" + stale]);
   });
@@ -453,7 +455,9 @@ function checkCopies(template) {
     create: preferenceColumns + "REVOKE INSERT (business_id) ON public.qmaps_directory_preferences FROM authenticated",
     view: preferenceColumns + "REVOKE UPDATE (viewed_at) ON public.qmaps_directory_preferences FROM authenticated",
     dismiss: preferenceColumns + "REVOKE UPDATE (dismissed) ON public.qmaps_directory_preferences FROM authenticated",
-    // A copy can still serve the old history even though the next save fails.
+    // NOT VALID preserves existing rows but applies to the next dismissal.
+    dismissalCheck: `ALTER TABLE public.qmaps_directory_preferences
+      ADD CONSTRAINT restored_views_only CHECK (NOT dismissed) NOT VALID`,
     missingKey: "ALTER TABLE public.qmaps_directory_preferences DROP CONSTRAINT qmaps_directory_preferences_pkey",
     deferredKey: `ALTER TABLE public.qmaps_directory_preferences
       DROP CONSTRAINT qmaps_directory_preferences_pkey, ADD PRIMARY KEY (user_id, business_id) DEFERRABLE`,
@@ -499,6 +503,18 @@ function checkCopies(template) {
     return definition[0].replace(/^create function/i, "create or replace function");
   }
   checkWorkflowChanges({
+    // Simulate the pre-041 rule on a database that already has withdrawals.
+    // Retain its name so a comparison of names alone cannot pass.
+    oldResolution: `ALTER TABLE public.business_claim_requests
+      DROP CONSTRAINT qmaps_claim_resolution_reason,
+      ADD CONSTRAINT qmaps_claim_resolution_reason CHECK (
+        resolution_reason IS NULL OR (resolution_reason='superseded' AND status='rejected'
+          AND reviewed_by IS NULL AND reviewed_at IS NULL AND admin_note IS NULL)
+      ) NOT VALID`,
+    missingRejectionCheck: `ALTER TABLE public.business_claim_requests
+      DROP CONSTRAINT qmaps_applicant_claim_rejection_code`,
+    transferStatus: `ALTER TABLE qmaps_private.owner_transfer_decisions
+      DROP CONSTRAINT owner_transfer_decisions_status_check`,
     submissionPredicate: `DROP INDEX public.qmaps_claim_submission_key;
       CREATE UNIQUE INDEX qmaps_claim_submission_key ON public.business_claim_requests (business_id, user_id, submission_id)
         WHERE submission_id IS NOT NULL AND status = 'pending'`,
