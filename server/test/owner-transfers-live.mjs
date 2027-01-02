@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { withOwnerUniquenessConflict } from "./owner-uniqueness-fixture.mjs";
 
 export async function verifyOwnerTransfers({ localApi, owner, successor, admin, otherAdmin, fixtureSql }) {
   const origin = new URL(localApi);
@@ -208,19 +209,23 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   }
   console.log("Owner transfer recovery: 16 decisions not attempted, 4 interrupted reads, original session and ownership intact.");
 
+  async function verifyDecisionRollback(actions) {
+    for (const browser of [true, false]) {
+      for (const action of actions) {
+        await post(transfer, action, valid, admin, { browser, status: 503, rolledBack: true });
+        assert.deepEqual(await get(transfer, admin, { browser }), pending(transfer));
+        assert.equal(sql("SELECT count(*) FROM qmaps_private.owner_transfer_decisions WHERE transfer_id=:'transfer';").trim(), "0");
+        assert.deepEqual(stored(), initialState);
+      }
+    }
+  }
+  await withOwnerUniquenessConflict(fixtureSql, place.id, successor.user_id, () => verifyDecisionRollback(["approve"]));
   // The final queue update follows both the assignment and the decision receipt.
   // A failed CHECK at any stage must roll back all three writes.
   for (const table of ["public.businesses", "qmaps_private.owner_transfer_decisions", "public.business_owner_transfer_requests"]) {
     sql(`ALTER TABLE ${table} ADD CONSTRAINT qa_stop_decision CHECK (false) NOT VALID;`);
     try {
-      for (const browser of [true, false]) {
-        for (const action of table === "public.businesses" ? ["approve"] : ["approve", "reject"]) {
-          await post(transfer, action, valid, admin, { browser, status: 503, rolledBack: true });
-          assert.deepEqual(await get(transfer, admin, { browser }), pending(transfer));
-          assert.equal(sql("SELECT count(*) FROM qmaps_private.owner_transfer_decisions WHERE transfer_id=:'transfer';").trim(), "0");
-          assert.deepEqual(stored(), initialState);
-        }
-      }
+      await verifyDecisionRollback(table === "public.businesses" ? ["approve"] : ["approve", "reject"]);
     } finally {
       sql(`ALTER TABLE ${table} DROP CONSTRAINT qa_stop_decision;`);
     }

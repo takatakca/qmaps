@@ -429,11 +429,16 @@ function scoped(id, fn, options) {
 
 // scoped() propagates the database error only after ROLLBACK completes.
 // Bare check_violation exceptions used for input validation have no constraint.
-const checkRolledBack = Symbol("checkRolledBack");
-function onCheckRollback(...tables) {
+const constraintRolledBack = Symbol("constraintRolledBack");
+function onConstraintRollback(...tables) {
   return error => {
-    if (error?.code === "23514" && error.constraint && tables.includes(`${error.schema}.${error.table}`))
-      return checkRolledBack;
+    const table = `${error?.schema}.${error?.table}`;
+    // Only approvals include the listing. One merchant can own several
+    // listings, so a unique index blocking assignment is a storage failure.
+    // Leave duplicate requests, receipts and stale reviews on their 409 path.
+    const assignmentBlocked = error?.code === "23505" && table === "public.businesses";
+    if ((error?.code === "23514" || assignmentBlocked) && error.constraint && tables.includes(table))
+      return constraintRolledBack;
     throw error;
   };
 }
@@ -1149,8 +1154,8 @@ async function route(req, res) {
           const fields = ownerTransferInitiation(await body(req));
           if (!available) return null;
           return db.query("SELECT * FROM public.qmaps_create_owner_transfer_initiation($1,$2,$3,$4,$5)", fields);
-        }).catch(onCheckRollback("public.business_owner_transfer_requests", "qmaps_private.owner_transfer_initiations"));
-        if (result === null || result === checkRolledBack) return reply(res, 503, {
+        }).catch(onConstraintRollback("public.business_owner_transfer_requests", "qmaps_private.owner_transfer_initiations"));
+        if (result === null || result === constraintRolledBack) return reply(res, 503, {
           code: result === null ? "transfer_creation_not_attempted" : "transfer_creation_rolled_back",
           error: "Création indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
         });
@@ -1205,11 +1210,11 @@ async function route(req, res) {
             "SELECT * FROM public.qmaps_decide_reviewed_owner_transfer($1,$2,$3,$4,$5,$6,$7)",
             [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note, reviewVersion],
           );
-        }).catch(onCheckRollback(
+        }).catch(onConstraintRollback(
           "public.business_owner_transfer_requests", "qmaps_private.owner_transfer_decisions",
           ...(decision === "approve" ? ["public.businesses"] : []),
         ));
-        if (result === null || result === checkRolledBack) return reply(res, 503, {
+        if (result === null || result === constraintRolledBack) return reply(res, 503, {
           code: result === null ? "transfer_decision_not_attempted" : "transfer_decision_rolled_back",
           error: "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
         });
@@ -1417,8 +1422,8 @@ async function route(req, res) {
         throw new ApiError(404, "Retrait des demandes indisponible");
       }
       return claimWithdrawal(db, subject, write);
-    }, { readOnly: !write }).catch(write ? onCheckRollback("public.business_claim_requests") : undefined);
-    if (result === null || result === checkRolledBack) return reply(res, 503, {
+    }, { readOnly: !write }).catch(write ? onConstraintRollback("public.business_claim_requests") : undefined);
+    if (result === null || result === constraintRolledBack) return reply(res, 503, {
       code: result === null ? "claim_withdrawal_not_attempted" : "claim_withdrawal_rolled_back",
       error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
     });
@@ -1460,10 +1465,10 @@ async function route(req, res) {
       return submitClaim(db, placeId, contact, requestId, {
         rejectedReplayCapabilities: includeDetails ? () => capabilities : undefined,
       });
-    }).catch(onCheckRollback("public.business_claim_requests"));
+    }).catch(onConstraintRollback("public.business_claim_requests"));
     // Neither outcome rules out a committed receipt for an earlier POST
     // under the same reference.
-    if (result === null || result === checkRolledBack) return reply(res, 503, {
+    if (result === null || result === constraintRolledBack) return reply(res, 503, {
       code: result === null ? "claim_submission_not_attempted" : "claim_submission_rolled_back",
       error: "Dépôt indisponible. Vérifiez votre demande avant de réessayer.",
     });
@@ -1529,9 +1534,9 @@ async function route(req, res) {
         available: access.storageReady && access.available, rejectionCode: data.rejectionCode,
       });
     }).catch(decision === "approve"
-      ? onCheckRollback("public.business_claim_requests", "public.businesses")
-      : onCheckRollback("public.business_claim_requests"));
-    if (result === null || result === checkRolledBack) return reply(res, 503, {
+      ? onConstraintRollback("public.business_claim_requests", "public.businesses")
+      : onConstraintRollback("public.business_claim_requests"));
+    if (result === null || result === constraintRolledBack) return reply(res, 503, {
       code: result === null ? "claim_decision_not_attempted" : "claim_decision_rolled_back",
       error: "Décision indisponible. Vérifiez à nouveau la demande avant de confirmer.",
     });
@@ -1611,8 +1616,8 @@ async function route(req, res) {
     const { action, accountId } = await body(req);
     if (accountId !== id) throw new ApiError(409, "Session modifiée");
     const saved = await scoped(id, db => saveDirectoryPreference(db, id, preferencePlace[1], action))
-      .catch(onCheckRollback("public.qmaps_directory_preferences"));
-    if (saved === false || saved === checkRolledBack) return reply(res, 503, {
+      .catch(onConstraintRollback("public.qmaps_directory_preferences"));
+    if (saved === false || saved === constraintRolledBack) return reply(res, 503, {
       code: saved === false ? "directory_preference_not_attempted" : "directory_preference_rolled_back",
       error: "Enregistrement indisponible. Réessayez dans quelques instants.",
     });

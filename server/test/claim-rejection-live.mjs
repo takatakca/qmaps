@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { withOwnerUniquenessConflict } from "./owner-uniqueness-fixture.mjs";
 
 export async function verifyClaimRejectionCode({ localApi, applicant, unrelated, admin, otherAdmin, fixtureSql, baseline = false }) {
   const origin = new URL(localApi);
@@ -448,18 +449,22 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
       WHERE business_id=:'rival' ORDER BY id;
     SELECT row_to_json(b) FROM public.businesses b WHERE id=:'rival';`);
   const beforeApproval = contenders();
+  async function verifyApprovalRollback() {
+    for (const browser of [true, false]) {
+      await decide(winningId, "approve", {}, admin, { browser, status: 503, rolledBack: true });
+      assert.ok(contenders() === beforeApproval, "Both requests and the listing must stay unchanged");
+      assert.equal((await readDecision(winningId, admin, { browser })).status, "pending");
+      assert.equal((await readDecision(rivalId, admin, { browser })).status, "pending");
+    }
+  }
+  await withOwnerUniquenessConflict(fixtureSql, rivalPlace, unrelated.user_id, verifyApprovalRollback);
   for (const [table, rule] of [
     ["businesses", "owner_user_id IS NULL"],
     ["business_claim_requests", "resolution_reason <> 'superseded'"],
   ]) {
     sql(`ALTER TABLE public.${table} ADD CONSTRAINT qa_no_approval CHECK (${rule}) NOT VALID;`);
     try {
-      for (const browser of [true, false]) {
-        await decide(winningId, "approve", {}, admin, { browser, status: 503, rolledBack: true });
-        assert.ok(contenders() === beforeApproval, "Both requests and the listing must stay unchanged");
-        assert.equal((await readDecision(winningId, admin, { browser })).status, "pending");
-        assert.equal((await readDecision(rivalId, admin, { browser })).status, "pending");
-      }
+      await verifyApprovalRollback();
     } finally {
       sql(`ALTER TABLE public.${table} DROP CONSTRAINT qa_no_approval;`);
     }
