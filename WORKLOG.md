@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer les retraits annulés par une contrainte SQL des écritures non tentées ou incertaines | 665 appels de revendication, 123 appels d’historique et 27 tests de retrait réussis, confirmer la CI et la reprise avec nº 531 sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les règles de retrait des demandes et des consultations dans les archives restaurées | neuf archives incompatibles écartées et quatre témoins acceptés en recette, confirmer la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer le retrait volontaire du refus administratif pendant la restauration du champ resolution_reason | 24 erreurs 500 et deux états de santé incorrects corrigés en recette, 667 appels réussis, confirmer la CI sous gel VPS2

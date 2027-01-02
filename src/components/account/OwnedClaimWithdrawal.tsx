@@ -52,8 +52,8 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
       );
       if (signal.aborted) return;
       const state = readReceipt(value, viewer, place, id);
-      // A matching pending receipt reopens confirmation only after the POST
-      // was refused before the withdrawal could run.
+      // A matching pending receipt reopens confirmation only after a
+      // confirmed refusal or rollback, never after an ambiguous POST.
       if (!state || (state === "pending" && !pending.writeRefused)) setNotice(unconfirmed);
       else resolved(id, state === "withdrawn");
     } catch (error) {
@@ -91,7 +91,8 @@ export default function OwnedClaimWithdrawal({ viewer, place, claimId, attempt, 
       } catch (error) {
         if (signal.aborted) return;
         if (deniedSession(error)) return rememberSession({ ...submitted, writeRefused: true });
-        if (error instanceof QmapsRequestError && error.status === 503 && error.code === "claim_withdrawal_not_attempted") {
+        if (error instanceof QmapsRequestError && error.status === 503 &&
+          (error.code === "claim_withdrawal_not_attempted" || error.code === "claim_withdrawal_rolled_back")) {
           // Recheck this exact receipt on demand. A decision may arrive during the outage.
           remember({ ...submitted, writeRefused: true });
           setNotice(error.message);

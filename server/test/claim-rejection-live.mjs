@@ -17,7 +17,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     place, legacy: legacyPlace, rival: rivalPlace, private_note: privateNote, ...variables,
   }, statement);
   async function send(path, { member, method = "GET", data, status = 200, privateCache = false,
-    browser = true, browserOrigin = "https://qmaps.ca" } = {}) {
+    browser = true, rolledBack = false, browserOrigin = "https://qmaps.ca" } = {}) {
     const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${path}`, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(10_000),
       headers: {
@@ -39,7 +39,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
       });
     } else if (status === 503 && method === "POST" && path.includes("/claim/withdrawals/")) {
       assert.deepEqual(result, {
-        code: "claim_withdrawal_not_attempted",
+        code: rolledBack ? "claim_withdrawal_rolled_back" : "claim_withdrawal_not_attempted",
         error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
       });
     } else if (status === 503 && method === "POST" && path.split("?")[0].endsWith("/claim")) {
@@ -496,6 +496,21 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   const snapshot = () => sql(`SELECT row_to_json(r) FROM public.business_claim_requests r WHERE id=:'id';
     SELECT row_to_json(b) FROM public.businesses b WHERE id=:'legacy';`, { id: pendingIdToWithdraw });
   const beforeWithdrawal = snapshot();
+  // Existing receipts can survive restoration of a rule that rejects new withdrawals.
+  sql(`ALTER TABLE public.business_claim_requests ADD CONSTRAINT qa_no_withdrawal
+    CHECK (resolution_reason <> 'withdrawn') NOT VALID;`);
+  try {
+    for (const browser of [true, false]) {
+      await withdraw(pendingIdToWithdraw, 400, { browser, data: { confirmed: false } });
+      await withdraw(pendingIdToWithdraw, 503, { browser, rolledBack: true });
+      assert.deepEqual(await send(scoped(withdrawalPath(pendingIdToWithdraw), applicant),
+        { member: applicant, browser, privateCache: true }),
+        { ...withdrawalReceipt, claimId: pendingIdToWithdraw, status: "pending" });
+      assert.ok(snapshot() === beforeWithdrawal, "A rolled-back withdrawal must preserve the claim and listing");
+    }
+  } finally {
+    sql("ALTER TABLE public.business_claim_requests DROP CONSTRAINT qa_no_withdrawal;");
+  }
   const reader = "public.qmaps_read_place_claim_withdrawal(uuid,uuid)";
   for (const routine of [writeRoutine, "public.qmaps_applicant_claim_withdrawal_context(uuid,uuid)", reader]) {
     const originalName = routine.slice("public.".length, routine.indexOf("("));

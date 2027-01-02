@@ -176,12 +176,16 @@ describe("independent claim withdrawal", () => {
     error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
   };
 
-  it.each(["detail", "hidden"] as const)("reopens %s only after a refused withdrawal and its exact pending receipt", async surface => {
+  const rolledBack = { ...notAttempted, code: "claim_withdrawal_rolled_back" };
+  it.each([
+    ["detail", notAttempted], ["hidden", notAttempted],
+    ["detail", rolledBack], ["hidden", rolledBack],
+  ] as const)("reopens %s only after refusal %j and its exact pending receipt", async (surface, refusal) => {
     let posts = 0, reads = 0;
     const request = requestWith((path, method) => {
       if (path === claim) return Response.json(posts === 2 ? optedOut : pending);
       if (path === exact && method === "POST") return ++posts === 1
-        ? Response.json(notAttempted, { status: 503 }) : Response.json(receipt);
+        ? Response.json(refusal, { status: 503 }) : Response.json(receipt);
       if (path === exact && method === "GET") {
         if (++reads === 1) return failed(404, "Retrait des demandes indisponible");
         return Response.json({ ...receipt, status: "pending", account: reads === 2 ? other : viewer });
@@ -210,6 +214,8 @@ describe("independent claim withdrawal", () => {
     { ...notAttempted, code: "claim_decision_not_attempted" },
     { ...notAttempted, status: "withdrawn" },
     { code: notAttempted.code },
+    { ...rolledBack, extra: true },
+    { ...rolledBack, code: "directory_preference_rolled_back" },
   ])("does not retry a withdrawal on an ambiguous 503 (%j)", async failure => {
     const request = requestWith((path, method) => {
       if (path === claim) return Response.json(pending);

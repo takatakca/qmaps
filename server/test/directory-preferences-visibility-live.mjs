@@ -152,6 +152,22 @@ export async function verifyDirectoryPreferencesVisibility(api, loadFixture) {
       }
     }
 
+    // A restored CHECK can reject a valid write while leaving history readable.
+    await loadFixture(fixture, "ALTER TABLE " + table + " ADD CONSTRAINT qa_block_history CHECK (false) NOT VALID;");
+    try {
+      await change(listing.id, 400, "invalid");
+      for (const action of ["view", "dismiss"]) {
+        const response = await change(listing.id, 503, action);
+        assert.deepEqual(await response.json(), {
+          code: "directory_preference_rolled_back", error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+        });
+        assert.deepEqual(await read(viewer), beforeDismissal);
+        assert.deepEqual(await read(observer), observerBefore);
+      }
+    } finally {
+      await loadFixture(fixture, "ALTER TABLE " + table + " DROP CONSTRAINT qa_block_history;");
+    }
+
     // Only the isolated CI database may change its keys. Existing history
     // must remain readable even if PostgreSQL cannot infer an ON CONFLICT key.
     async function health(status) {

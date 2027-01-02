@@ -427,6 +427,17 @@ function scoped(id, fn, options) {
   }, options);
 }
 
+// scoped() propagates the database error only after ROLLBACK completes.
+// Bare check_violation exceptions used for input validation have no constraint.
+const checkRolledBack = Symbol("checkRolledBack");
+function onCheckRollback(table) {
+  return error => {
+    if (error?.code === "23514" && error.schema === "public" && error.table === table && error.constraint)
+      return checkRolledBack;
+    throw error;
+  };
+}
+
 // Each pair was installed in a single migration. Keep the old 404 on
 // earlier schemas and distinguish unavailable routines from missing receipts.
 async function editorRoutines(db, reader, writer) {
@@ -1405,10 +1416,9 @@ async function route(req, res) {
         throw new ApiError(404, "Retrait des demandes indisponible");
       }
       return claimWithdrawal(db, subject, write);
-    }, { readOnly: !write });
-    // Only the preflight refusal proves the withdrawal query never ran.
-    if (result === null) return reply(res, 503, {
-      code: "claim_withdrawal_not_attempted",
+    }, { readOnly: !write }).catch(write ? onCheckRollback("business_claim_requests") : undefined);
+    if (result === null || result === checkRolledBack) return reply(res, 503, {
+      code: result === null ? "claim_withdrawal_not_attempted" : "claim_withdrawal_rolled_back",
       error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
     });
     return reply(res, 200, result);
@@ -1597,9 +1607,11 @@ async function route(req, res) {
     checkExpectedAccount(url.searchParams, id);
     const { action, accountId } = await body(req);
     if (accountId !== id) throw new ApiError(409, "Session modifiée");
-    const attempted = await scoped(id, db => saveDirectoryPreference(db, id, preferencePlace[1], action));
-    if (!attempted) return reply(res, 503, {
-      code: "directory_preference_not_attempted", error: "Enregistrement indisponible. Réessayez dans quelques instants.",
+    const saved = await scoped(id, db => saveDirectoryPreference(db, id, preferencePlace[1], action))
+      .catch(onCheckRollback("qmaps_directory_preferences"));
+    if (saved === false || saved === checkRolledBack) return reply(res, 503, {
+      code: saved === false ? "directory_preference_not_attempted" : "directory_preference_rolled_back",
+      error: "Enregistrement indisponible. Réessayez dans quelques instants.",
     });
     return reply(res, 204);
   }
