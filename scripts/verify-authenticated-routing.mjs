@@ -553,20 +553,27 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
         const consolePath = "/console";
         const queuePath = "/console/claims";
         const receiptPath = approvedClaimId ? `${queuePath}/${approvedClaimId}` : null;
-        const adminConsole = await get(admin, `${consolePath}?${account}`);
-        must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
-          [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
-          `${origin} — console QMAPS inattendue.`);
-        must(adminConsole.claim_decision_history_available === true,
-          `${origin} — historique des décisions indisponible dans la console.`);
-        must(adminConsole.owner_transfers_available === true && adminConsole.owner_transfer_paging_available === true,
-          `${origin} — file paginée des transferts indisponible dans la console.`);
+        async function verifyConsole() {
+          const adminConsole = await get(admin, `${consolePath}?${account}`);
+          must(adminConsole?.api === "QMAPS" && adminConsole.database === "PostgreSQL / PostGIS" &&
+            [adminConsole.places, adminConsole.accounts, adminConsole.media].every(count => Number.isSafeInteger(count) && count >= 0),
+            `${origin} — console QMAPS inattendue.`);
+          must(adminConsole.claim_decision_history_available === true,
+            `${origin} — historique des décisions indisponible dans la console.`);
+          must(adminConsole.owner_transfers_available === true && adminConsole.owner_transfer_paging_available === true,
+            `${origin} — file paginée des transferts indisponible dans la console.`);
+          must(adminConsole.owner_transfer_create_available === true,
+            `${origin} — création de transferts indisponible dans la console.`);
+          must(adminConsole.claim_rejection_reason_available === true,
+            `${origin} — refus motivé indisponible dans la console.`);
+        }
         async function verifyApproval() {
           const receipt = await get(admin, `${receiptPath}?${account}`);
           must(receipt?.id === approvedClaimId && receipt.status === "approved" &&
             receipt.decidedByViewer === true && receipt.attributionConfirmed === true && Object.keys(receipt).length === 4,
             `${origin} — reçu exact, décision de cet administrateur et attribution actuelle non confirmés.`);
         }
+        await verifyConsole();
         if (receiptPath) await verifyApproval();
         const history = await get(admin, `${decisionHistoryPath}?${account}`);
         must(isDecisionHistory(history, admin.id, approvedClaimId),
@@ -585,6 +592,8 @@ export async function verifyAuthenticatedRouting(env, request = fetch, report = 
           must(exactFields(refusal, ["error"]) && refusal.error === "Session modifiée",
             `${origin} — la console ne confirme pas le refus du contexte de compte différent.`);
         }
+        // The queues can stay readable while a restore suspends one operation.
+        await verifyConsole();
         // A transfer during the queue read leaves the claim approved and
         // absent from the queue. Confirm its attribution again before reporting.
         if (receiptPath) await verifyApproval();
