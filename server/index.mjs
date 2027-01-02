@@ -69,7 +69,7 @@ const ownerReviewsRoute = new RegExp("^/v1/places/(" + uuid + ")/owner-reviews$"
 const ownReviewRoute = new RegExp("^/v1/places/(" + uuid + ")/reviews/mine$", "i");
 // Definer functions may be restored before their table or optional fields.
 // Inspect the catalogue without requiring direct access to claim data.
-const claimStoreReady = `EXISTS (
+const claimTableReady = `EXISTS (
   SELECT 1 FROM pg_catalog.pg_class
   WHERE oid=to_regclass('public.business_claim_requests') AND relkind='r')`;
 const claimFieldReady = (name, type) => `EXISTS (
@@ -78,6 +78,10 @@ const claimFieldReady = (name, type) => `EXISTS (
     AND attname='${name}' AND atttypid='${type}'::regtype)`;
 const claimSubmissionField = claimFieldReady("submission_id", "uuid");
 const claimReasonField = claimFieldReady("applicant_rejection_code", "text");
+// A stored rejection can also mean withdrawal or supersession. Do not
+// accept writes or interpret receipts until that distinction is available.
+const claimStoreReady = `${claimTableReady} AND ${claimFieldReady("resolution_reason", "text")}`;
+const claimSubmissionStore = `${claimStoreReady} AND ${claimSubmissionField}`;
 const ownClaimHistoryReady = `${claimStoreReady} AND
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_own_place_claim_history(uuid)'),'EXECUTE') IS TRUE`;
 const ownReviewHistoryReady = `
@@ -149,7 +153,7 @@ const legacyClaimSubmissionReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_submit_place_claim(uuid,text,text,text)'),'EXECUTE') IS TRUE`;
 // Even with a NULL request ID, both optional applicant readers resolve
 // submission_id. The admin reason reader only needs the reason column.
-const claimReasonStore = `${claimSubmissionField} AND ${claimReasonField}`;
+const claimReasonStore = `${claimSubmissionStore} AND ${claimReasonField}`;
 const applicantClaimRejectionCodeReady = `${claimReasonStore} AND has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_applicant_claim_rejection_code(uuid,uuid)'),'EXECUTE') IS TRUE`;
 const adminClaimRejectionCodeReady = `${claimReasonField} AND has_function_privilege('authenticated',
@@ -157,7 +161,8 @@ const adminClaimRejectionCodeReady = `${claimReasonField} AND has_function_privi
 const claimRejectionReady = `(${applicantClaimRejectionCodeReady}) AND (${adminClaimRejectionCodeReady})
   AND has_function_privilege('authenticated',
     to_regprocedure('public.qmaps_reject_place_claim_with_code(uuid,text)'),'EXECUTE') IS TRUE`;
-const claimQueueReady = `${claimStoreReady} AND
+// The pending queue does not read terminal outcomes.
+const claimQueueReady = `${claimTableReady} AND
   has_function_privilege('authenticated',to_regprocedure('public.qmaps_reviewable_place_claims(uuid)'),'EXECUTE') IS TRUE`;
 const claimDecisionReady = `has_function_privilege('authenticated',
   to_regprocedure('public.qmaps_decide_reviewed_place_claim(uuid,text,text,text)'),'EXECUTE') IS TRUE`;
@@ -1390,7 +1395,7 @@ async function route(req, res) {
     const result = await scoped(viewer, async db => {
       const readiness = write ? claimWithdrawalReady :
         subject.requestId ? linkedClaimWithdrawalReady : claimWithdrawalReceiptReady;
-      const storage = subject.requestId ? claimSubmissionField : claimStoreReady;
+      const storage = subject.requestId ? claimSubmissionStore : claimStoreReady;
       const { rows: [capability] } = await db.query(
         `SELECT (${readiness}) AS available, (${storage}) AS "storageReady"`,
       );

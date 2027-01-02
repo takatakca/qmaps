@@ -256,12 +256,13 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     WHERE business_id=:'place' ORDER BY id;
     SELECT row_to_json(b) FROM public.businesses b WHERE id=:'place';`);
   const beforeOutage = stateBefore();
-  for (const field of [null, "submission_id", "applicant_rejection_code"]) {
+  for (const field of [null, "resolution_reason", "submission_id", "applicant_rejection_code"]) {
     const table = "ALTER TABLE public.business_claim_requests";
     sql(field ? `${table} RENAME COLUMN ${field} TO paused_field` : `${table} RENAME TO paused_claims`);
     try {
       const hasTable = field !== null;
-      const hasSubmission = hasTable && field !== "submission_id";
+      const hasResolution = hasTable && field !== "resolution_reason";
+      const canReadSubmission = hasResolution && field !== "submission_id";
       const hasReason = hasTable && field !== "applicant_rejection_code";
       for (const browser of [false, true]) {
         const client = { member: applicant, browser, privateCache: true };
@@ -270,29 +271,31 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
         await send("health", stopped);
         const capabilities = await send(scoped("console", admin), { browser, member: admin });
         assert.equal(capabilities.claim_rejection_reason_available, false);
-        assert.equal(capabilities.claim_decision_history_available, hasTable);
-        assert.equal((await send("me", { member: applicant, browser })).claim_history_available, hasTable);
+        assert.equal(capabilities.claim_decision_history_available, hasResolution);
+        assert.equal((await send("me", { member: applicant, browser })).claim_history_available, hasResolution);
         await send(scoped(queuePath, applicant), { ...client, status: 403 });
         await readExact(place, initial.requestId, applicant, { browser, member: unrelated, status: 409 });
-        await send(scoped("console/claim-decisions", admin), { ...staff, status: hasTable ? 200 : 503 });
-        await send(scoped("me/claims", applicant), { ...client, status: hasTable ? 200 : 503 });
+        await send(scoped("console/claim-decisions", admin), { ...staff, status: hasResolution ? 200 : 503 });
+        await send(scoped("me/claims", applicant), { ...client, status: hasResolution ? 200 : 503 });
+        // The pending queue projects no resolution. Keep it readable, but never
+        // decide a pending claim if the final status cannot be recorded or read.
+        if (hasTable) assert.deepEqual(await send(scoped(queuePath, admin), staff), queue);
+        else await send(scoped(queuePath, admin), { ...staff, status: 503 });
         await decide(followupId, "reject-with-reason", codeBody, admin, stopped);
-        if (!hasTable) {
-          await send(scoped(queuePath, admin), { ...staff, status: 503 });
+        if (!hasResolution) {
           await readDecision(exactId, admin, stopped);
           await readState(place, applicant, stopped);
           await send(withdrawal, { ...client, status: 503 });
           await send(scoped(latest(place), applicant), { ...client, method: "POST", data: contact, status: 503 });
           for (const action of ["approve", "reject"]) await decide(followupId, action, {}, admin, stopped);
         } else {
-          assert.deepEqual(await send(scoped(queuePath, admin), staff), queue);
           assert.deepEqual(await readState(place, applicant, { browser }),
-            hasSubmission ? { status: "pending", claimId: followupId } : { status: "pending" });
+            canReadSubmission ? { status: "pending", claimId: followupId } : { status: "pending" });
           assert.deepEqual(await readDecision(exactId, admin, { browser }), hasReason
             ? decision : { id: exactId, status: "rejected", decidedByViewer: true, attributionConfirmed: false });
           assert.equal((await send(withdrawal, client)).status, "pending");
         }
-        if (!hasSubmission) {
+        if (!canReadSubmission) {
           await readExact(place, initial.requestId, applicant, stopped);
           await replay(place, initial.requestId, stopped);
           await send(linked, { ...client, status: 503 });
