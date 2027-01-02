@@ -429,6 +429,7 @@ function checkCopies(template) {
           RENAME CONSTRAINT qmaps_directory_preferences_business_id_fkey TO restored_business_fk;
         ALTER TABLE qmaps_private.owner_transfer_initiations
           RENAME CONSTRAINT owner_transfer_initiations_transfer_id_key TO restored_transfer_key;
+        ALTER TABLE public.businesses RENAME CONSTRAINT businesses_pkey TO restored_listing_key;
         ALTER TABLE public.business_claim_requests
           RENAME CONSTRAINT qmaps_claim_resolution_reason TO restored_claim_resolution;
         ALTER INDEX public.qmaps_claim_submission_key RENAME TO restored_submission_key;`]);
@@ -503,6 +504,12 @@ function checkCopies(template) {
     return definition[0].replace(/^create function/i, "create or replace function");
   }
   checkWorkflowChanges({
+    // Both listings are unclaimed. The data restore succeeds, but assigning
+    // an owner (or a second listing to that owner) would fail afterwards.
+    listingCheck: `ALTER TABLE public.businesses
+      ADD CONSTRAINT restored_unowned CHECK (owner_user_id IS NULL) NOT VALID`,
+    listingOwnerKey: `CREATE UNIQUE INDEX restored_single_owner ON public.businesses (owner_user_id)
+      WHERE id IN ('f3570000-0000-4000-8000-000000000001','f3570000-0000-4000-8000-000000000002')`,
     // Simulate the pre-041 rule on a database that already has withdrawals.
     // Retain its name so a comparison of names alone cannot pass.
     oldResolution: `ALTER TABLE public.business_claim_requests

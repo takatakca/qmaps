@@ -101,7 +101,16 @@ BEGIN
   END IF;
 END
 $check$;
-WITH workflow_state AS (
+-- An approval writes the listing itself as well as the request and receipts.
+-- The same relations can enforce uniqueness via constraints or standalone indexes.
+WITH workflow_relations(relid) AS (
+  VALUES ('public.businesses'::regclass),
+         ('public.business_claim_requests'::regclass),
+         ('public.business_owner_transfer_requests'::regclass),
+         (to_regclass('qmaps_private.place_creation_requests')),
+         (to_regclass('qmaps_private.owner_transfer_decisions')),
+         (to_regclass('qmaps_private.owner_transfer_initiations'))
+), workflow_state AS (
   SELECT 'schema_usage' AS kind, n.nspname::text AS identity, jsonb_build_array(
       n.nspname,
       has_schema_privilege('anon', n.oid, 'USAGE'),
@@ -116,22 +125,24 @@ WITH workflow_state AS (
   SELECT 'workflow_key', c.conrelid::regclass::text || '/' || pg_get_constraintdef(c.oid),
     jsonb_build_array(c.conrelid::regclass::text, pg_get_constraintdef(c.oid))
     FROM pg_constraint c
-    WHERE c.contype IN ('p','u','f','c') AND c.conrelid IN (
-      'public.business_claim_requests'::regclass, 'public.business_owner_transfer_requests'::regclass,
-      to_regclass('qmaps_private.place_creation_requests'), to_regclass('qmaps_private.owner_transfer_decisions'),
-      to_regclass('qmaps_private.owner_transfer_initiations'))
+    WHERE c.contype IN ('p','u','f','c') AND c.conrelid IN (SELECT relid FROM workflow_relations)
   UNION ALL
-  -- The partial submission key from 013 is an index, not a constraint.
-  SELECT 'claim_submission_index', definition::text, definition
+  -- This includes the partial submission key from 013. A unique owner
+  -- index can also block approval of a second listing with intact receipts.
+  SELECT 'workflow_unique_index', definition::text, definition
     FROM (
-      SELECT jsonb_build_array(i.indisvalid, i.indimmediate,
+      SELECT jsonb_build_array(i.indrelid::regclass::text, i.indisvalid, i.indisready,
+        i.indimmediate, i.indnullsnotdistinct,
         ARRAY(SELECT pg_get_indexdef(i.indexrelid, k, false)
               FROM generate_series(1, i.indnkeyatts) k ORDER BY k),
         pg_get_expr(i.indpred, i.indrelid)) AS definition
       FROM pg_index i
-      WHERE i.indrelid = 'public.business_claim_requests'::regclass
-        AND i.indisunique AND i.indpred IS NOT NULL
-    ) AS submission_keys
+      WHERE i.indrelid IN (SELECT relid FROM workflow_relations) AND i.indisunique
+        AND NOT EXISTS (
+          SELECT FROM pg_constraint c WHERE c.conrelid = i.indrelid
+            AND c.conindid = i.indexrelid AND c.contype IN ('p','u')
+        )
+    ) AS workflow_indexes
   UNION ALL
   -- Compare trigger events, predicates and actual implementations. A
   -- matching name and an enabled trigger do not prove identical behaviour.
