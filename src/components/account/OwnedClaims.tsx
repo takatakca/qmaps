@@ -687,8 +687,11 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
       }
       await query.refetch({ throwOnError: false });
     } catch (failure) {
-      const ambiguous = ambiguousResponse(failure);
       const refusal = failure instanceof QmapsRequestError ? failure : null;
+      const retry = requestId === submission?.requestId;
+      // Older APIs return 400 on a failed CHECK. On a retry that says
+      // nothing about a previous POST with the same reference.
+      const ambiguous = ambiguousResponse(failure) || (retry && refusal?.status === 400);
       if (needsSessionVerification(refusal)) {
         // Keep this reference: an older attempt may already have reached the
         // server. A stale account-bound GET cannot resolve the current session.
@@ -697,9 +700,12 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
       }
       // This refusal covers only the current POST. A retry with the same
       // reference may follow a committed submission whose response was lost.
-      if (refusal?.status === 503 && refusal.code === "claim_submission_not_attempted" && requestId !== submission?.requestId) {
+      if (!retry && refusal?.status === 503 &&
+          (refusal.code === "claim_submission_not_attempted" || refusal.code === "claim_submission_rolled_back")) {
+        const notice = refusal.code === "claim_submission_not_attempted"
+          ? "L’envoi n’a pas commencé." : "L’envoi n’a pas été enregistré.";
         patch({ submission: null, outcome: "refused",
-          error: "L’envoi n’a pas commencé. Votre saisie est conservée. Vous pouvez réessayer." });
+          error: notice + " Votre saisie est conservée. Vous pouvez réessayer." });
         return;
       }
       patch({ error: ambiguous || !refusal
