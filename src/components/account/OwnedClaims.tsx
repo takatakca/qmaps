@@ -827,10 +827,10 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
       } catch (failure) {
         if (signal.aborted) return;
         setConfirmed(false);
-        // Only the server's explicit pre-execution refusal permits a new
-        // review. A generic 503 may follow a committed decision.
+        // A confirmed refusal or rollback requires a fresh review. A
+        // generic 503 may follow a committed decision, so read its receipt.
         if (failure instanceof QmapsRequestError && failure.status === 503 &&
-            failure.code === "claim_decision_not_attempted") {
+            (failure.code === "claim_decision_not_attempted" || failure.code === "claim_decision_rolled_back")) {
           replaceAttempt(attempt.id, null);
           setSelectedReason(undefined);
           setError(failure.message);

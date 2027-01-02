@@ -1766,7 +1766,9 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(request.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => url)).toEqual([approvePath]);
   });
 
-  it.each([approvePath, rejectPath, codedRejectPath])("exige une nouvelle confirmation après un refus avant exécution (%s)", async path => {
+  it.each([approvePath, rejectPath, codedRejectPath].flatMap(path =>
+    ["claim_decision_not_attempted", "claim_decision_rolled_back"].map(refusal => ({ path, refusal })),
+  ))("exige une nouvelle confirmation après $refusal ($path)", async ({ path, refusal }) => {
     const coded = path === codedRejectPath;
     const approval = path === approvePath;
     const submit = approval ? confirmLabel : rejectLabel;
@@ -1787,7 +1789,7 @@ describe("deciding a claim in the QMAPS console", () => {
       if (url === path && options?.method === "POST") {
         writes.push(JSON.parse(String(options.body)));
         return writes.length === 1
-          ? Response.json({ code: "claim_decision_not_attempted", error: "Décision indisponible" }, { status: 503 })
+          ? Response.json({ code: refusal, error: "Décision indisponible" }, { status: 503 })
           : Response.json({ status });
       }
       if (url === detailPath) return Response.json({ id: claimId, status, decidedByViewer: true, attributionConfirmed: approval, ...code });
@@ -1826,6 +1828,8 @@ describe("deciding a claim in the QMAPS console", () => {
   it.each([
     { status: 503, payload: { error: "Décision indisponible" } },
     { status: 503, payload: { error: "Interruption", code: "other" } },
+    { status: 503, payload: { error: "Interruption", code: "claim_submission_rolled_back" } },
+    { status: 500, payload: { error: "Interruption", code: "claim_decision_rolled_back" } },
     { status: 503, payload: { error: "Interruption", code: "claim_decision_not_attempted", status: "approved" } },
     { status: 500, payload: { error: "Interruption", code: "claim_decision_not_attempted" } },
   ])("garde la décision en attente si le refus est ambigu ($status, $payload)", async ({ status, payload }) => {

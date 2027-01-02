@@ -155,7 +155,7 @@ export function decideClaim(db, claimId, decision, confirmed, { available, rejec
   if (rejectionCode !== undefined && (decision !== "reject" || !rejectionCodes.has(rejectionCode)))
     throw new ApiError(400, "Motif de refus invalide");
   // Only a refusal before the SQL call proves that no write was attempted.
-  // Once execution starts, any failure still requires the exact receipt.
+  // The route handles confirmed transaction rollbacks separately.
   if (!available) return null;
   return claimStatus(db.query(
     "SELECT * FROM public.qmaps_decide_reviewed_place_claim($1,$2,$3,$4)",

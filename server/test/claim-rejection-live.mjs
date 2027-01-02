@@ -35,7 +35,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     if (status === 503 && method === "POST" && path.startsWith("console/claims/")) {
       assert.deepEqual(result, {
         error: "Décision indisponible. Vérifiez à nouveau la demande avant de confirmer.",
-        code: "claim_decision_not_attempted",
+        code: rolledBack ? "claim_decision_rolled_back" : "claim_decision_not_attempted",
       });
     } else if (status === 503 && method === "POST" && path.includes("/claim/withdrawals/")) {
       assert.deepEqual(result, {
@@ -44,7 +44,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
       });
     } else if (status === 503 && method === "POST" && path.split("?")[0].endsWith("/claim")) {
       assert.deepEqual(result, {
-        code: "claim_submission_not_attempted",
+        code: rolledBack ? "claim_submission_rolled_back" : "claim_submission_not_attempted",
         error: "Dépôt indisponible. Vérifiez votre demande avant de réessayer.",
       });
     } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
@@ -128,6 +128,21 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     assert.equal(await findClaim(place), exactId);
   }
   console.log("Claim decisions: 18 interruptions before execution, admin session preserved, no implicit write.");
+  // A restored constraint can reject a valid decision even with the full writer installed.
+  sql("ALTER TABLE public.business_claim_requests ADD CONSTRAINT qa_pending CHECK (status='pending') NOT VALID;");
+  try {
+    for (const browser of [true, false]) {
+      await decide(exactId, "reject-with-reason", { rejectionCode: "invalid" }, admin, { browser, status: 400 });
+      for (const action of ["approve", "reject", "reject-with-reason"]) {
+        await decide(exactId, action, action === "reject-with-reason" ? codeBody : {}, admin,
+          { browser, status: 503, rolledBack: true });
+        assert.equal((await readDecision(exactId, admin, { browser })).status, "pending");
+        assert.ok(pendingSnapshot() === untouched, "No decision or attribution survives the rollback");
+      }
+    }
+  } finally {
+    sql("ALTER TABLE public.business_claim_requests DROP CONSTRAINT qa_pending;");
+  }
   await decide(exactId, "reject", codeBody, admin, { status: 400 });
   assert.deepEqual(await readState(place), { status: "pending" });
   assert.deepEqual(await decide(exactId, "reject-with-reason", codeBody, admin, { browser: false }), rejected);
@@ -218,6 +233,23 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   }
   console.log("Claim applicant: four independent interruptions recovered without duplicating the original request.");
   console.log("Claim submission: first sends and replays stopped before dispatch, only the original receipt exists.");
+
+  // The refusal only covers this insert. Replaying a prior request must still return its decision.
+  sql("ALTER TABLE public.business_claim_requests ADD CONSTRAINT qa_no_new CHECK (status<>'pending') NOT VALID;");
+  try {
+    for (const browser of [true, false]) {
+      const fresh = randomUUID();
+      await replay(place, fresh, { browser, data: { ...contact, requestId: fresh, message: "" }, status: 400 });
+      await replay(place, fresh, { browser, status: 503, rolledBack: true });
+      await replay(place, fresh, { browser, data: contact, status: 503, rolledBack: true });
+      await readExact(place, fresh, applicant, { browser, status: 404 });
+      assert.deepEqual(await replay(place, initial.requestId, { browser }), originalReceipt);
+      assert.deepEqual(dossier(), saved);
+      assert.equal(sql("SELECT count(*) FROM public.business_claim_requests WHERE business_id=:'place';").trim(), "1");
+    }
+  } finally {
+    sql("ALTER TABLE public.business_claim_requests DROP CONSTRAINT qa_no_new;");
+  }
 
   const followup = await submit(place, applicant);
   const followupId = await findClaim(place);
@@ -410,6 +442,28 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
   await submit(rivalPlace, unrelated, winnerContact);
   const rivalId = await findClaim(rivalPlace);
   const winningId = await findClaim(rivalPlace, winnerContact.email);
+  // The last update closes competing requests. Even a failure there must undo
+  // the earlier listing assignment and the winning request's approval.
+  const contenders = () => sql(`SELECT row_to_json(r) FROM public.business_claim_requests r
+      WHERE business_id=:'rival' ORDER BY id;
+    SELECT row_to_json(b) FROM public.businesses b WHERE id=:'rival';`);
+  const beforeApproval = contenders();
+  for (const [table, rule] of [
+    ["businesses", "owner_user_id IS NULL"],
+    ["business_claim_requests", "resolution_reason <> 'superseded'"],
+  ]) {
+    sql(`ALTER TABLE public.${table} ADD CONSTRAINT qa_no_approval CHECK (${rule}) NOT VALID;`);
+    try {
+      for (const browser of [true, false]) {
+        await decide(winningId, "approve", {}, admin, { browser, status: 503, rolledBack: true });
+        assert.ok(contenders() === beforeApproval, "Both requests and the listing must stay unchanged");
+        assert.equal((await readDecision(winningId, admin, { browser })).status, "pending");
+        assert.equal((await readDecision(rivalId, admin, { browser })).status, "pending");
+      }
+    } finally {
+      sql(`ALTER TABLE public.${table} DROP CONSTRAINT qa_no_approval;`);
+    }
+  }
   // A stale rejection field must not approve the listing or close its rival.
   for (const browser of [true, false]) {
     await decide(winningId, "approve", codeBody, admin, { browser, status: 400 });

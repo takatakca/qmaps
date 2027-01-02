@@ -430,9 +430,9 @@ function scoped(id, fn, options) {
 // scoped() propagates the database error only after ROLLBACK completes.
 // Bare check_violation exceptions used for input validation have no constraint.
 const checkRolledBack = Symbol("checkRolledBack");
-function onCheckRollback(table) {
+function onCheckRollback(...tables) {
   return error => {
-    if (error?.code === "23514" && error.schema === "public" && error.table === table && error.constraint)
+    if (error?.code === "23514" && error.schema === "public" && tables.includes(error.table) && error.constraint)
       return checkRolledBack;
     throw error;
   };
@@ -1459,11 +1459,11 @@ async function route(req, res) {
       return submitClaim(db, placeId, contact, requestId, {
         rejectedReplayCapabilities: includeDetails ? () => capabilities : undefined,
       });
-    });
-    // Only the preflight can rule out dispatch of this POST. A previous
-    // attempt under the same reference can still have a committed receipt.
-    if (result === null) return reply(res, 503, {
-      code: "claim_submission_not_attempted",
+    }).catch(onCheckRollback("business_claim_requests"));
+    // Neither outcome rules out a committed receipt for an earlier POST
+    // under the same reference.
+    if (result === null || result === checkRolledBack) return reply(res, 503, {
+      code: result === null ? "claim_submission_not_attempted" : "claim_submission_rolled_back",
       error: "Dépôt indisponible. Vérifiez votre demande avant de réessayer.",
     });
     return reply(res, 200, result);
@@ -1527,9 +1527,11 @@ async function route(req, res) {
       return decideClaim(db, consoleClaim[1], coded ? "reject" : decision, data.confirmed, {
         available: access.storageReady && access.available, rejectionCode: data.rejectionCode,
       });
-    });
-    if (result === null) return reply(res, 503, {
-      code: "claim_decision_not_attempted",
+    }).catch(decision === "approve"
+      ? onCheckRollback("business_claim_requests", "businesses")
+      : onCheckRollback("business_claim_requests"));
+    if (result === null || result === checkRolledBack) return reply(res, 503, {
+      code: result === null ? "claim_decision_not_attempted" : "claim_decision_rolled_back",
       error: "Décision indisponible. Vérifiez à nouveau la demande avant de confirmer.",
     });
     return reply(res, 200, result);
