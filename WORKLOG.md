@@ -1,3 +1,5 @@
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | relire la file après un conflit de création et montrer la demande concurrente sans la confondre avec le reçu | trois échecs reproduits puis 417 tests et Chromium à 390 et 1 100 px réussis, confirmer la CI et l’assemblage sous gel VPS2
+
 2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer les 409 de création et de décision des transferts par un code propre à chaque opération et conserver le reçu en cas de doute | neuf échecs Web reproduits puis 417 tests et 1 162 appels locaux réussis, confirmer Chromium et la CI sous gel VPS2
 
 2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | clore uniquement la vérification correspondant au reçu exact relu dans les décisions récentes et empêcher deux relectures concurrentes du même dossier | quatre échecs reproduits puis 355 tests ciblés réussis, vérifier Chromium et la CI sous gel VPS2

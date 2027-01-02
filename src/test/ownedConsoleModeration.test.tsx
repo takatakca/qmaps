@@ -314,7 +314,10 @@ describe("owned console moderation navigation", () => {
     const reads = await openConsole(owner.roles, 200, [], {
       read: url => {
         if (url === overviewUrl) return Response.json({ ...transferFlag, owner_transfer_create_available: true });
-        if (url === queueTransfer) return Response.json(created ? [transfer] : []);
+        if (url === queueTransfer) {
+          const concurrent = mode === "confirmed conflict" && writes.length > 0;
+          return Response.json(created || concurrent ? [transfer] : []);
+        }
         if (url === `${transferPath}/requests/${receiptId}${transferAccount}`) return Response.json(
           mode === "wrong receipt" ? { ...receipt(), placeId: transfer.requestedOwnerId } : receipt());
       },
@@ -354,13 +357,15 @@ describe("owned console moderation navigation", () => {
     } else if (mode === "confirmed conflict") {
       await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(transferConflict));
       expect(transferButton("Relire le reçu de création")()).toBeUndefined();
-      expect(transferPanel()).not.toHaveTextContent(transfer.placeName);
+      await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(transfer.placeName));
+      expect(transferPanel()).not.toHaveTextContent("La demande de transfert a été créée.");
+      expect(transferPanel()).not.toHaveTextContent("Aucun transfert en attente.");
     } else {
       await vi.waitFor(() => expect(transferPanel()).toHaveTextContent("La demande de transfert a été créée."));
       expect(transferPanel()).toHaveTextContent("L’attribution n’a pas été modifiée par cette demande.");
       await vi.waitFor(() => expect(transferPanel()).toHaveTextContent(transfer.placeName));
     }
-    const refreshed = ["direct", "lost", "ambiguous conflict"].includes(mode);
+    const refreshed = ["direct", "lost", "ambiguous conflict", "confirmed conflict"].includes(mode);
     const checkedReceipt = ["lost", "wrong receipt", "ambiguous conflict"].includes(mode);
     expect(reads().filter(url => url === queueTransfer)).toHaveLength(refreshed ? 3 : 2);
     expect(reads().filter(url => url.includes("/requests/"))).toEqual(

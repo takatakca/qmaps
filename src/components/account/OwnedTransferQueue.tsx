@@ -244,6 +244,7 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
     <h3 id="qmaps-owner-transfers-title" className="text-xl font-semibold">Transferts de gestion des fiches</h3>
     {(creationAvailable || creationAttempt) && <OwnedTransferInitiation userId={userId} visible={!access.refusal && query.isSuccess}
       disabled={locked || !!pending} attempt={creationAttempt} setAttempt={setCreationAttempt}
+      onConflict={() => { void query.refetch(); }}
       onRefused={access.refuse} onCreated={id => {
         setCreatedId(id?.toLowerCase() ?? null);
         if (id) void query.refetch();

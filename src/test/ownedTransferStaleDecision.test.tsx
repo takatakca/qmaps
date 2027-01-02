@@ -514,7 +514,8 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     const { reads, writes } = serve((url, options) => {
       if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
       if (url.startsWith("/api/v1/browser/console?account=")) return Response.json({ places: 2, accounts: 4,
-        media: 0, database: "PostgreSQL", owner_transfers_available: true, owner_transfer_create_available: true });
+        media: 0, database: "PostgreSQL", owner_transfers_available: true, owner_transfer_create_available: true, owner_transfer_paging_available: true });
+      if (url === firstPage) return Response.json({ items: receiptPath ? [row] : [], nextCursor: null });
       if (url === queue && options.method === "POST") {
         const { requestId } = JSON.parse(String(options.body));
         receiptPath = `${base}/requests/${requestId}?account=${admin}`;
@@ -528,6 +529,11 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     await submitCreation();
     if (retry) {
       await vi.waitFor(() => expect(host).toHaveTextContent(failure.error));
+      if (status === 409) {
+        await vi.waitFor(() => expect(button(examine, item(row.placeName))).toBeEnabled());
+        expect(host).not.toHaveTextContent("Aucun transfert en attente.");
+        expect(host).not.toHaveTextContent("La demande de transfert a été créée.");
+      }
       expect(button("Relire le reçu de création")).toBeUndefined();
       for (const [name, value] of Object.entries(parties))
         expect(host.querySelector(`input[name="${name}"]`)).toHaveValue(value);
@@ -539,6 +545,7 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
       expect(host).not.toHaveTextContent("Aucun transfert en attente.");
     }
     expect(reads().filter(url => url.includes("/owner-transfers/requests/"))).toEqual(retry ? [] : [receiptPath]);
+    expect(reads().filter(url => url === firstPage)).toHaveLength(retry && status === 409 ? 2 : 1);
     expect(writes()).toEqual([queue]);
   });
 

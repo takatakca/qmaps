@@ -46,8 +46,9 @@ async function request(path: string, signal: AbortSignal, method: "GET" | "POST"
   }
 }
 
-export default function OwnedTransferInitiation({ userId, visible, disabled, attempt, setAttempt, onRefused, onCreated }: {
+export default function OwnedTransferInitiation({ userId, visible, disabled, attempt, setAttempt, onRefused, onCreated, onConflict }: {
   userId: string; visible: boolean; disabled: boolean;
+  onConflict: () => void;
   attempt: TransferInitiationAttempt | null;
   setAttempt: (attempt: TransferInitiationAttempt | null) => void;
   onRefused: (failure: QmapsRequestError) => void; onCreated: (transferId: string | null) => void;
@@ -121,6 +122,8 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
               (failure.code === "transfer_creation_not_attempted" || failure.code === "transfer_creation_rolled_back")) ||
             failure.isConflict("transfer_creation_conflict", creationConflict))) {
           setAttempt(null);
+          // Another admin may have opened the transfer since the last queue read.
+          if (failure.status === 409) onConflict();
           setError(failure.status === 404
             ? "La création de transferts n’est pas disponible sur ce serveur." : failure.message);
           return;
