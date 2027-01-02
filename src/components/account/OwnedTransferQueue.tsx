@@ -223,10 +223,9 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
       } catch (failure) {
         if (signal.aborted) return;
         if (isModerationAccessRefusal(failure)) { setPending(null); access.refuse(failure); return; }
-        // The decision API emits this exact conflict when its transaction
-        // rejects the current draft. An ambiguous response still needs a receipt.
+        // An ambiguous response still needs the exact decision receipt.
         if (failure instanceof QmapsRequestError && ([400, 404, 422].includes(failure.status) ||
-            (failure.status === 409 && failure.message === staleDecision) ||
+            failure.isConflict("transfer_decision_conflict", staleDecision) ||
             (failure.status === 503 &&
               (failure.code === "transfer_decision_not_attempted" || failure.code === "transfer_decision_rolled_back")))) {
           setPending(null);

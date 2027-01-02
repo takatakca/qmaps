@@ -7,7 +7,7 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use a disposable loopback API");
   const queuePath = "console/owner-transfers";
   const bound = (path, member) => `${path}?${new URLSearchParams({ account: member.user_id })}`;
-  async function send(path, { member, method = "GET", data, status = 200, browser = true, rolledBack = false,
+  async function send(path, { member, method = "GET", data, status = 200, browser = true, rolledBack = false, conflict = false,
     browserOrigin = "https://qmaps.ca" } = {}) {
     const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${path}`, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(12_000),
@@ -28,6 +28,8 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
         code: rolledBack ? "transfer_decision_rolled_back" : "transfer_decision_not_attempted",
         error: "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
       });
+    } else if (status === 409 && method === "POST" && conflict) {
+      assert.deepEqual(value, { code: "transfer_decision_conflict", error: "La demande ou le propriétaire a changé." });
     } else if (status >= 400) assert.deepEqual(Object.keys(value), ["error"]);
     return value;
   }
@@ -56,7 +58,7 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   const pagePath = `${queuePath}/page`;
   const page = (member = admin, options = {}) => send(bound(pagePath, member), { member, ...options });
   const post = (id, operation, data, member = admin, options = {}) =>
-    send(bound(`${pathFor(id)}/${operation}`, member), { member, method: "POST", data, ...options });
+    send(bound(`${pathFor(id)}/${operation}`, member), { member, method: "POST", data, conflict: true, ...options });
   const profile = member => send(bound(`places/${place.id}/profile`, member), { member, status: member === owner ? 200 : 404 });
   const pending = id => ({ id, ...ids, status: "pending", decidedByViewer: false, decidedAt: null, note: null, attributionConfirmed: false });
   // No request creation is needed: begin with the exact queue GET against a
@@ -246,8 +248,8 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
     const changed = (await queue()).find(row => row.id === transfer);
     assert.notEqual(changed.reviewVersion, reviewVersion);
     for (const operation of ["approve", "reject"]) {
-      assert.deepEqual(await post(transfer, operation, valid, admin, { status: 409 }),
-        { error: "La demande ou le propriétaire a changé." });
+      for (const browser of [true, false])
+        await post(transfer, operation, valid, admin, { browser, status: 409 });
       assert.deepEqual(await get(transfer), pending(transfer));
     }
     assert.deepEqual(stored(), beforeAttempt);

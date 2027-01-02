@@ -5,8 +5,15 @@ export class QmapsRequestError extends Error {
     readonly status: number,
     message: string,
     readonly code?: string,
+    private readonly messageOnly = false,
   ) {
     super(message);
+  }
+
+  // Only the old one-field response may identify a conflict by its wording.
+  // An unknown code or extra receipt fields leave the outcome uncertain.
+  isConflict(code: string, legacyMessage: string) {
+    return this.status === 409 && (this.code === code || (this.messageOnly && this.message === legacyMessage));
   }
 }
 export type QmapsUser = {
@@ -112,6 +119,7 @@ async function parseOwnedResponse<T>(response: Response, successStatus?: number)
       detail?.error || "Le service QMAPS est indisponible.",
       typeof detail?.code === "string" && typeof detail.error === "string" && detail.error.trim() &&
         Object.keys(detail).length === 2 ? detail.code : undefined,
+      typeof detail?.error === "string" && Object.keys(detail).length === 1,
     );
   }
   if (successStatus !== undefined && response.status !== successStatus)

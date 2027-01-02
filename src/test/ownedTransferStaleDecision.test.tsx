@@ -310,15 +310,18 @@ describe("pagination des transferts dans la console autonome", () => {
   });
 
   it.each([
+    { operation: "approve", code: "transfer_decision_conflict", status: 409 },
+    { operation: "reject", code: "transfer_decision_conflict", status: 409 },
     { operation: "approve", code: "transfer_decision_not_attempted" },
     { operation: "reject", code: "transfer_decision_not_attempted" },
     { operation: "approve", code: "transfer_decision_rolled_back" },
     { operation: "reject", code: "transfer_decision_rolled_back" },
-  ])("renouvelle l’accord sur la même page après $code ($operation)", async ({ operation, code }) => {
+  ])("renouvelle l’accord sur la même page après $code ($operation)", async ({ operation, code, status = 503 }) => {
     const action = operation === "approve" ? "Approuver le transfert" : "Refuser le transfert";
     const confirm = operation === "approve" ? "Confirmer le transfert" : "Confirmer le refus du transfert";
     const path = operation === "approve" ? approve : reject;
-    const error = "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.";
+    const error = status === 409 ? "Dossier modifié depuis votre lecture." :
+      "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.";
     const before = "a".repeat(64), after = "b".repeat(64);
     const sent: unknown[] = [];
     const { reads, writes } = serve((url, options) => {
@@ -328,7 +331,7 @@ describe("pagination des transferts dans la console autonome", () => {
       });
       if (url === path && options.method === "POST") {
         sent.push(JSON.parse(String(options.body)));
-        if (sent.length === 1) return Response.json({ code, error }, { status: 503 });
+        if (sent.length === 1) return Response.json({ code, error }, { status });
         return Response.json(operation === "approve" ? approved : { ...approved, status: "rejected", attributionConfirmed: false });
       }
       throw new Error("Unexpected synthetic HTTP request");
@@ -355,15 +358,20 @@ describe("pagination des transferts dans la console autonome", () => {
   });
 
   it.each([
-    { code: "transfer_creation_rolled_back", error: "Autre opération" },
-    { code: "transfer_decision_rolled_back", error: "Réponse contradictoire", status: "approved" },
-    { code: "claim_decision_not_attempted", error: "Autre opération" },
-    { code: "transfer_decision_not_attempted", error: "Réponse contradictoire", status: "approved" },
-    { code: "transfer_decision_not_attempted" },
-  ])("conserve le reçu après un 503 ambigu de transfert (%j)", async payload => {
+    { http: 409, payload: { error: stale, status: "approved" } },
+    { http: 409, payload: { error: stale, code: "transfer_creation_conflict" } },
+    { http: 409, payload: { error: stale, code: "transfer_decision_conflict", id } },
+    { http: 409, payload: { code: "transfer_decision_conflict" } },
+    { http: 503, payload: { error: stale, code: "transfer_decision_conflict" } },
+    { http: 503, payload: { code: "transfer_creation_rolled_back", error: "Autre opération" } },
+    { http: 503, payload: { code: "transfer_decision_rolled_back", error: "Réponse contradictoire", status: "approved" } },
+    { http: 503, payload: { code: "claim_decision_not_attempted", error: "Autre opération" } },
+    { http: 503, payload: { code: "transfer_decision_not_attempted", error: "Réponse contradictoire", status: "approved" } },
+    { http: 503, payload: { code: "transfer_decision_not_attempted" } },
+  ])("conserve le reçu après un refus ambigu de transfert (%j)", async ({ http, payload }) => {
     const { reads, writes } = serve((url, options) => {
       if (url === queue) return Response.json([row]);
-      if (url === approve && options.method === "POST") return Response.json(payload, { status: 503 });
+      if (url === approve && options.method === "POST") return Response.json(payload, { status: http });
       if (url === exact) return responseError(503, "Reçu du transfert temporairement indisponible");
       throw new Error("Unexpected synthetic HTTP request");
     });
@@ -485,8 +493,15 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     expect(writes()).toEqual([]);
   });
 
+  const conflict = "Le transfert ne peut pas être enregistré dans cet état.";
   const unavailable = "Création indisponible. Vérifiez à nouveau le transfert avant de confirmer.";
   it.each([
+    { status: 409, failure: { code: "transfer_creation_conflict", error: "Fiche déjà transférée." }, retry: true },
+    { status: 409, failure: { error: conflict }, retry: true },
+    { status: 409, failure: { error: conflict, id }, retry: false },
+    { status: 409, failure: { code: "transfer_decision_conflict", error: conflict }, retry: false },
+    { status: 409, failure: { code: "transfer_creation_conflict", error: conflict, id }, retry: false },
+    { failure: { code: "transfer_creation_conflict", error: conflict }, retry: false },
     { failure: { code: "transfer_creation_not_attempted", error: unavailable }, retry: true },
     { failure: { code: "transfer_creation_rolled_back", error: unavailable }, retry: true },
     { failure: { code: "transfer_decision_rolled_back", error: unavailable }, retry: false },
@@ -494,7 +509,7 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     { failure: { code: "transfer_decision_not_attempted", error: unavailable }, retry: false },
     { failure: { code: "transfer_creation_not_attempted", error: unavailable, id }, retry: false },
     { failure: { error: unavailable }, retry: false },
-  ])("allows a new creation review only for a confirmed refusal or rollback ($failure)", async ({ failure, retry }) => {
+  ])("allows a new creation review only for a confirmed refusal or rollback ($failure)", async ({ failure, retry, status = 503 }) => {
     let receiptPath = "";
     const { reads, writes } = serve((url, options) => {
       if (url === "/api/v1/browser/me") return Response.json({ id: admin, handle: "qa-admin", roles: ["admin"] });
@@ -503,7 +518,7 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
       if (url === queue && options.method === "POST") {
         const { requestId } = JSON.parse(String(options.body));
         receiptPath = `${base}/requests/${requestId}?account=${admin}`;
-        return Response.json(failure, { status: 503 });
+        return Response.json(failure, { status });
       }
       if (url === receiptPath) return responseError(503, "Reçu temporairement indisponible");
       if (options.method === "GET") return Response.json([]);
@@ -512,7 +527,7 @@ describe("reprise des décisions de transfert dans la console autonome", () => {
     await mountWorkspace();
     await submitCreation();
     if (retry) {
-      await vi.waitFor(() => expect(host).toHaveTextContent(unavailable));
+      await vi.waitFor(() => expect(host).toHaveTextContent(failure.error));
       expect(button("Relire le reçu de création")).toBeUndefined();
       for (const [name, value] of Object.entries(parties))
         expect(host.querySelector(`input[name="${name}"]`)).toHaveValue(value);

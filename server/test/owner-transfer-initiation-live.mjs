@@ -8,7 +8,7 @@ export async function verifyOwnerTransferInitiation({
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use a disposable loopback API");
   const path = "console/owner-transfers";
   const bound = (route, member) => `${route}?${new URLSearchParams({ account: member.user_id })}`;
-  async function send(route, { member, method = "GET", body, status = 200, browser = true, rolledBack = false,
+  async function send(route, { member, method = "GET", body, status = 200, browser = true, rolledBack = false, conflict = false,
     browserOrigin = "https://qmaps.ca", privateCache = true } = {}) {
     const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${route}`, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(10_000),
@@ -27,6 +27,8 @@ export async function verifyOwnerTransferInitiation({
         code: rolledBack ? "transfer_creation_rolled_back" : "transfer_creation_not_attempted",
         error: "Création indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
       });
+    } else if (status === 409 && method === "POST" && conflict) {
+      assert.deepEqual(result, { code: "transfer_creation_conflict", error: "Le transfert ne peut pas être enregistré dans cet état." });
     } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     return result;
   }
@@ -46,7 +48,7 @@ export async function verifyOwnerTransferInitiation({
   const identities = { placeId: place, currentOwnerId: owner.user_id, requestedOwnerId: successor.user_id };
   const input = { requestId: randomUUID(), ...identities, confirmed: true, reason: "Motif de recette vérifié." };
   const create = (body = input, member = admin, options = {}) =>
-    send(bound(path, member), { member, method: "POST", body, status: 201, ...options });
+    send(bound(path, member), { member, method: "POST", body, status: 201, conflict: true, ...options });
   const exactRead = (key = input.requestId, member = admin, options = {}) =>
     send(bound(`${path}/requests/${key}`, member), { member, ...options });
   const businessOwner = () => sql("SELECT owner_user_id FROM public.businesses WHERE id=:'place';").trim();
@@ -78,7 +80,8 @@ export async function verifyOwnerTransferInitiation({
   for (const blocked of [
     { placeId: ineligible }, { placeId: historical }, { requestedOwnerId: randomUUID() },
     { currentOwnerId: successor.user_id, requestedOwnerId: owner.user_id }, { placeId: randomUUID() },
-  ]) await create({ ...input, ...blocked }, admin, { status: 409 });
+  ]) for (const browser of [true, false])
+    await create({ ...input, ...blocked }, admin, { browser, status: 409 });
   sql("UPDATE auth.users SET deleted_at=now() WHERE id=:'successor';");
   await create(input, admin, { status: 409 });
   sql("UPDATE auth.users SET deleted_at=NULL WHERE id=:'successor';");

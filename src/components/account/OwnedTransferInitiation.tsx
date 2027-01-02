@@ -119,7 +119,7 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
         if (failure instanceof QmapsRequestError && ([400, 404, 422].includes(failure.status) ||
             (failure.status === 503 &&
               (failure.code === "transfer_creation_not_attempted" || failure.code === "transfer_creation_rolled_back")) ||
-            (failure.status === 409 && failure.message === creationConflict))) {
+            failure.isConflict("transfer_creation_conflict", creationConflict))) {
           setAttempt(null);
           setError(failure.status === 404
             ? "La création de transferts n’est pas disponible sur ce serveur." : failure.message);

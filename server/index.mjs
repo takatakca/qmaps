@@ -1161,7 +1161,10 @@ async function route(req, res) {
         });
         return reply(res, 201, first(result));
       } catch (error) {
-        if (error?.code === "P4090") throw new ApiError(409, "Le transfert ne peut pas être enregistré dans cet état.");
+        if (error?.code === "P4090") return reply(res, 409, {
+          code: "transfer_creation_conflict",
+          error: "Le transfert ne peut pas être enregistré dans cet état.",
+        });
         throw error;
       }
     }
@@ -1220,7 +1223,10 @@ async function route(req, res) {
         });
         return reply(res, 200, first(result));
       } catch (error) {
-        if (error?.code === "P4090") throw new ApiError(409, "La demande ou le propriétaire a changé.");
+        if (error?.code === "P4090") return reply(res, 409, {
+          code: "transfer_decision_conflict",
+          error: "La demande ou le propriétaire a changé.",
+        });
         throw error;
       }
     }
