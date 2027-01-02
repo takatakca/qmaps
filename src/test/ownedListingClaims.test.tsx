@@ -2293,6 +2293,29 @@ describe("deciding a claim in the QMAPS console", () => {
     ]);
   });
 
+  it.each(["approve" as const, "reject" as const])("écarte uniquement la demande déjà traitée sur une ancienne API (%s)", async decision => {
+    const approval = decision === "approve";
+    const next = { ...pendingRow, id: "243ee670-8eda-4340-8967-78a99f892918", contactName: "Nouvelle demande" };
+    let reads = 0;
+    const requests = await openApproval({
+      queue: () => Response.json(++reads === 1 ? [pendingRow] : reads === 2 ? [pendingRow, next] : [next]),
+      post: () => Response.json({ status: approval ? "approved" : "rejected" }),
+    }, decision);
+    await act(async () => button(approval ? confirmLabel : rejectLabel)!.click());
+    await vi.waitFor(() => expect(button("Actualiser les demandes")).toBeEnabled());
+    expect(host).toHaveTextContent("Statut retourné");
+    expect(host).not.toHaveTextContent("La fiche a été attribuée.");
+    expect(host).not.toHaveTextContent(pendingRow.email);
+    expect(button("Relire la décision")).toBeUndefined();
+    await act(async () => button("Actualiser les demandes")!.click());
+    await vi.waitFor(() => expect(button("Actualiser les demandes")).toBeUndefined());
+    await act(async () => button("Examiner la demande")!.click());
+    expect(host).toHaveTextContent(next.contactName);
+    expect(requests()).toEqual([
+      ["GET", queuePath], ["POST", approval ? approvePath : rejectPath], ["GET", detailPath], ["GET", queuePath], ["GET", queuePath],
+    ]);
+  });
+
   it.each(["approve" as const, "reject" as const])("preserves reported %s status without confirming authorship on the old API", async decision => {
     const approving = decision === "approve";
     let pending = true;

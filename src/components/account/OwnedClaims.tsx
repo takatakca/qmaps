@@ -56,7 +56,7 @@ type Claim = {
 };
 type Decision = "approve" | "reject";
 type DecisionAttempt = Pick<Claim, "id" | "placeName"> & {
-  decision: Decision; rejectionCode?: RejectionCode; statusReported?: boolean; sessionRequired?: boolean;
+  decision: Decision; rejectionCode?: RejectionCode; legacyStatusReported?: boolean; sessionRequired?: boolean;
 };
 type DecisionReceipt = {
   id: string;
@@ -752,9 +752,13 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
         }
       }
     } catch (failure) {
-      // An older API reports only the status. It cannot confirm who made the decision or current ownership.
-      const legacyStatus = !attempt.rejectionCode && attempt.statusReported && missingRoute(failure);
+      // Only a legacy decision can end with the reported status alone. A 404
+      // after a versioned write can be temporary during a rollout.
+      const legacyStatus = attempt.legacyStatusReported && missingRoute(failure);
       if (legacyStatus) {
+        // The reported status is terminal for this ID, even if the queue
+        // still lists it. Neither authorship nor current ownership is known.
+        rememberDecision(attempt.id);
         note = attempt.decision === "approve"
           ? "Statut retourné : demande approuvée. L’auteur de la décision et l’attribution ne sont pas vérifiés."
           : "Statut retourné : demande refusée. L’auteur de la décision n’est pas vérifié.";
@@ -820,7 +824,10 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
         // A nominal response can also report the status left by another administrator's earlier decision.
         const statusReported = !!receipt && typeof receipt === "object" && "status" in receipt &&
           receipt.status === decisionStatus(decision);
-        const reported = { ...attempt, statusReported };
+        const reported = {
+          ...attempt,
+          legacyStatusReported: statusReported && current.reviewVersion === undefined && !attempt.rejectionCode,
+        };
         replaceAttempt(attempt.id, reported);
         if (!statusReported) setError(unconfirmed);
         setConfirmed(false);

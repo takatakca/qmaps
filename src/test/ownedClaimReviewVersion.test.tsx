@@ -56,6 +56,39 @@ async function mount(coded = false) {
 }
 
 describe("version examinée de la demande de gestion", () => {
+  it.each([true, false])("ne rouvre pas un dossier après un statut positif puis un reçu 404 (attribution %s)", async approval => {
+    const status = approval ? "approved" : "rejected";
+    const operation = approval ? "approve" : "reject";
+    const submit = approval ? "Confirmer l’attribution" : "Confirmer le refus";
+    const writes: unknown[] = [];
+    let reads = 0;
+    vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+      if (options.method === "GET" && url === queue + account) return Response.json(reads < 2 ? [row] : []);
+      if (options.method === "GET" && url === receipt) {
+        if (++reads === 1) return Response.json({ error: "Introuvable" }, { status: 404 });
+        return Response.json({ id: row.id, status, decidedByViewer: true, attributionConfirmed: approval });
+      }
+      if (options.method === "POST" && url === queue + "/" + row.id + "/" + operation + account) {
+        writes.push(JSON.parse(String(options.body)));
+        return Response.json({ status });
+      }
+      throw new Error("Opération inattendue");
+    });
+    await mount();
+    await click("Examiner la demande");
+    if (!approval) await click("Refuser");
+    await act(async () => checkbox().click());
+    await click(submit);
+    await vi.waitFor(() => expect(button("Examiner la demande")).toBeDisabled());
+    expect(host).not.toHaveTextContent("Statut retourné");
+    expect(host).not.toHaveTextContent(row.email);
+    await click("Relire la décision");
+    await vi.waitFor(() => expect(host).toHaveTextContent("Aucune demande en attente."));
+    expect(host).toHaveTextContent(approval ? "La fiche a été attribuée." : "Demande refusée.");
+    expect(writes).toEqual([{ confirmed: { reviewVersion: row.reviewVersion } }]);
+    expect(reads).toBe(2);
+  });
+
   it.each(["approve", "reject", "reject-with-reason"])("relit après un conflit et exige un nouvel accord pour %s", async operation => {
     const approval = operation === "approve";
     const coded = operation === "reject-with-reason";
