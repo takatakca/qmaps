@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | signaler un dépôt de revendication arrêté avant exécution sans invalider un reçu antérieur | 26 refus contrôlés et nº 35 vérifié sur deux comptes en recette, confirmer la CI sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver le suivi des revendications pendant une restauration partielle | 42 erreurs 500 et six faux 200 de santé corrigés en recette, retrait nº 35 confirmé après reconnexion, vérifier la CI sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver les reçus de transfert quand la file ou une table manque | 15 erreurs 500 et deux faux 200 corrigés en recette, 12 comparaisons du nº 35 conformes, confirmer la CI sous gel VPS2

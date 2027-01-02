@@ -42,6 +42,11 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
         code: "claim_withdrawal_not_attempted",
         error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
       });
+    } else if (status === 503 && method === "POST" && path.split("?")[0].endsWith("/claim")) {
+      assert.deepEqual(result, {
+        code: "claim_submission_not_attempted",
+        error: "Dépôt indisponible. Vérifiez votre demande avant de réessayer.",
+      });
     } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
     assert.ok(!JSON.stringify(result).includes(privateNote), "Internal notes never appear on these routes");
     return result;
@@ -186,6 +191,14 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
           await send(path, { ...options, member: unrelated, status: 409 });
           await send(path + "&account=" + applicant.user_id, { ...options, member: applicant, status: 400 });
           await send(path, { ...options, member: applicant, status: 503 });
+          if (request === retry) {
+            // A refusal covers just this POST, including on a replay. The
+            // earlier receipt must remain readable and a new ID stay absent.
+            const fresh = randomUUID();
+            await replay(place, fresh, { browser, status: 503 });
+            await readExact(place, fresh, applicant, { browser, status: 404 });
+            await replay(place, fresh, { browser, status: 400, data: { ...contact, requestId: fresh, message: "" } });
+          }
           if (path === claimPath) {
             await send(latest(place), { ...options, member: applicant, status: 503 });
             assert.deepEqual(await readExact(place, initial.requestId, applicant, { browser }), originalReceipt);
@@ -204,6 +217,7 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     }
   }
   console.log("Claim applicant: four independent interruptions recovered without duplicating the original request.");
+  console.log("Claim submission: first sends and replays stopped before dispatch, only the original receipt exists.");
 
   const followup = await submit(place, applicant);
   const followupId = await findClaim(place);

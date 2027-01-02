@@ -549,6 +549,10 @@ async function applicantClaimCapabilities(db, required, includeDetails) {
       (${claimWithdrawalContextReady}) AS "includeWithdrawal",
       (${claimWithdrawalReady}) AS "canWithdraw"` : "";
   const { rows: [capabilities] } = await db.query(`SELECT ${claimStoreReady} AND (${required}) AS available${details}`);
+  return capabilities;
+}
+async function claimReadCapabilities(db, required, includeDetails) {
+  const capabilities = await applicantClaimCapabilities(db, required, includeDetails);
   if (!capabilities.available) throw new ApiError(503, "Service de revendication temporairement indisponible");
   return includeDetails ? capabilities : undefined;
 }
@@ -1413,7 +1417,7 @@ async function route(req, res) {
     const requestId = claimReceiptRequestId(url.searchParams);
     return reply(res, 200, await scoped(viewer, async db =>
       readClaimSubmission(db, claimSubmission[1], requestId,
-        await applicantClaimCapabilities(db, claimSubmissionReceiptReady, true)), { readOnly: true }));
+        await claimReadCapabilities(db, claimSubmissionReceiptReady, true)), { readOnly: true }));
   }
   if (placeClaim && ["GET", "POST"].includes(method)) {
     requireUser(id);
@@ -1424,7 +1428,7 @@ async function route(req, res) {
       return reply(res, 200, await scoped(id, async db => {
         if (!await canReadManagement(db, ["status"]))
           throw new ApiError(503, "Service de revendication temporairement indisponible");
-        return readClaim(db, placeId, await applicantClaimCapabilities(db, claimStateReady, bound));
+        return readClaim(db, placeId, await claimReadCapabilities(db, claimStateReady, bound));
       }, { readOnly: true }));
     }
     // Each of the 120 + 254 + 1,000 code points may need 12 bytes in
@@ -1432,13 +1436,22 @@ async function route(req, res) {
     const input = await body(req, 18 * 1024);
     const contact = claimContact(input);
     const requestId = claimRequestId(input);
-    return reply(res, 200, await scoped(id, async db => {
+    const result = await scoped(id, async db => {
       const required = requestId ? claimSubmissionReady : legacyClaimSubmissionReady;
-      const details = await applicantClaimCapabilities(db, required, bound && requestId !== undefined);
+      const includeDetails = bound && requestId !== undefined;
+      const capabilities = await applicantClaimCapabilities(db, required, includeDetails);
+      if (!capabilities.available) return null;
       return submitClaim(db, placeId, contact, requestId, {
-        rejectedReplayCapabilities: details ? () => details : undefined,
+        rejectedReplayCapabilities: includeDetails ? () => capabilities : undefined,
       });
-    }));
+    });
+    // Only the preflight can rule out dispatch of this POST. A previous
+    // attempt under the same reference can still have a committed receipt.
+    if (result === null) return reply(res, 503, {
+      code: "claim_submission_not_attempted",
+      error: "Dépôt indisponible. Vérifiez votre demande avant de réessayer.",
+    });
+    return reply(res, 200, result);
   }
   if (claimDecisionHistory && method === "GET") {
     const viewer = requireUser(id);
