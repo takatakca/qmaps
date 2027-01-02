@@ -28,6 +28,8 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
         code: rolledBack ? "transfer_decision_rolled_back" : "transfer_decision_not_attempted",
         error: "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
       });
+    } else if (status === 409 && method === "POST" && path.startsWith("console/claims/")) {
+      assert.deepEqual(value, { code: "claim_decision_conflict", error: "La demande n’est plus disponible" });
     } else if (status === 409 && method === "POST" && conflict) {
       assert.deepEqual(value, { code: "transfer_decision_conflict", error: "La demande ou le propriétaire a changé." });
     } else if (status >= 400) assert.deepEqual(Object.keys(value), ["error"]);

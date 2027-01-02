@@ -1,3 +1,5 @@
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier le refus d’attribution concurrente dans le scénario de transfert du titulaire | échec CI reproduit puis 320 appels de transfert réussis sur la branche et 331 sur l’assemblage, reconfirmer les contrôles sous gel VPS2
+
 2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer un conflit confirmé d’une réponse contradictoire pour le dépôt, le retrait et la décision de revendication | neuf échecs Web et deux refus sans code reproduits, 427 tests ciblés et 1 109 appels sur l’assemblage local réussis, vérifier Chromium et la CI sous gel VPS2
 
 2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | relire la file après un conflit de création et montrer la demande concurrente sans la confondre avec le reçu | trois échecs reproduits puis 417 tests et Chromium à 390 et 1 100 px réussis, confirmer la CI et l’assemblage sous gel VPS2
