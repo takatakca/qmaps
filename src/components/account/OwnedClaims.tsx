@@ -232,7 +232,7 @@ async function readClaimSubmission(placePath: string, account: string, requestId
   try {
     const receipt = await Promise.race([
       ownedApi<Partial<Status & { requestId: string; reason: unknown; rejectionCode: unknown }> | null>(
-        placePath + "/claim/receipt?" + params, "GET", undefined, signal,
+        placePath + "/claim/receipt?" + params, "GET", undefined, signal, 200,
       ), aborted,
     ]);
     if (signal.aborted || receipt?.requestId !== requestId) return null;
@@ -259,6 +259,20 @@ function verifiedDecisionReceipt(receipt: unknown, id: string): receipt is Decis
     (!receipt.decidedByViewer || receipt.status === "approved" || receipt.status === "rejected");
 }
 
+// A partial reply is not evidence of a decision or of an empty history.
+// Keep read retries separate from determining the outcome of a POST.
+const canRetryClaimRead = (error: unknown) =>
+  ambiguousResponse(error) || (error instanceof QmapsRequestError && error.status === 429);
+
+async function readClaimStatus(path: string, signal: AbortSignal) {
+  const result = await ownedApiWithDeadline<(Status & {
+    reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
+  }) | null>(path, signal, "GET", undefined, 200);
+  if (!result || !["none", "pending", "approved", "rejected"].includes(result.status))
+    throw new Error("Impossible de vérifier le statut de votre demande.");
+  return result;
+}
+
 export function OwnedClaimStatusLink({ userId, placeId, onVerifySession }: {
   userId: string; placeId: string; onVerifySession: () => void;
 }) {
@@ -267,8 +281,7 @@ export function OwnedClaimStatusLink({ userId, placeId, onVerifySession }: {
     queryFn: async ({ signal }) => {
       try {
         const route = forAccount(`places/${encodeURIComponent(placeId)}/claim`, userId);
-        const result = await ownedApiWithDeadline<Partial<Status> | null>(route, signal);
-        return result?.status === "pending" || result?.status === "approved" || result?.status === "rejected";
+        return (await readClaimStatus(route, signal)).status !== "none";
       } catch (error) {
         if (missingRoute(error)) return false;
         throw error;
@@ -284,7 +297,7 @@ export function OwnedClaimStatusLink({ userId, placeId, onVerifySession }: {
     <p role="alert">Vérifiez votre connexion pour consulter le suivi de vos demandes.</p>
     <Button type="button" variant="outline" disabled={query.isFetching} onClick={onVerifySession}>Vérifier ma connexion</Button>
   </div>;
-  if (query.isError && ambiguousResponse(query.error)) return <Button type="button" variant="outline"
+  if (query.isError && canRetryClaimRead(query.error)) return <Button type="button" variant="outline"
     disabled={query.isFetching} onClick={() => void query.refetch()}>Réessayer le suivi de ma demande</Button>;
   if (!query.isSuccess || query.fetchStatus !== "idle" || !query.data) return null;
   return <Button asChild variant="outline"><Link to={ownedListingClaimUrl(placeId)}>Suivre ma demande de gestion</Link></Button>;
@@ -389,30 +402,15 @@ function UnavailableClaimStatus({
   const history = useQuery<{ message: string; claimId?: string; withdrawn?: boolean } | null>({
     queryKey,
     queryFn: async ({ signal }) => {
-      if (signal.aborted) return null;
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      signal.addEventListener("abort", abort, { once: true });
-      const aborted = new Promise<null>(resolve => {
-        controller.signal.addEventListener("abort", () => resolve(null), { once: true });
-      });
-      let expired = false;
-      const timeout = setTimeout(() => { expired = true; abort(); }, 8_000);
-      try {
-        const route = forAccount(`places/${encodeURIComponent(placeId)}/claim`, userId);
-        const result = await Promise.race([ownedApi<Partial<ClaimState> | null>(route, "GET", undefined, controller.signal), aborted]);
-        if (expired) throw new QmapsRequestError(408, "Délai de vérification dépassé");
-        if (result?.status === "pending") return { message: "Votre demande est en cours de vérification.",
-          ...(validWithdrawalClaim(result.claimId) ? { claimId: result.claimId } : {}) };
-        if (result?.status === "approved") return { message: "Votre demande a été approuvée." };
-        if (result?.status === "rejected") return {
-          message: rejectedMessage(result.reason, result.rejectionCode), withdrawn: result.reason === "withdrawn",
-        };
-        return null;
-      } finally {
-        clearTimeout(timeout);
-        signal.removeEventListener("abort", abort);
-      }
+      const route = forAccount(`places/${encodeURIComponent(placeId)}/claim`, userId);
+      const result = await readClaimStatus(route, signal);
+      if (result.status === "pending") return { message: "Votre demande est en cours de vérification.",
+        ...(validWithdrawalClaim(result.claimId) ? { claimId: result.claimId } : {}) };
+      if (result.status === "approved") return { message: "Votre demande a été approuvée." };
+      if (result.status === "rejected") return {
+        message: rejectedMessage(result.reason, result.rejectionCode), withdrawn: result.reason === "withdrawn",
+      };
+      return null;
     },
     networkMode: "always",
     retry: false,
@@ -433,12 +431,12 @@ function UnavailableClaimStatus({
   // Only refresh private history here when that view stays mounted.
   const draft = records[key];
   const checked = history.isSuccess || missingRoute(history.error);
-  const refusedDraft = checked && draft?.outcome === "refused";
+  const canRefreshDraft = checked && (draft?.outcome === "refused" || draft?.deliveryConfirmed);
   // A private receipt can outlive the listing. Only show it after this
   // account's history check, and unmount its reader if access changes.
   const submissionReceipt = draft && checked && !history.isFetching && !withdrawal?.sessionRequired &&
     <UnavailableClaimReceipt userId={userId} placeId={placeId} onVerifySession={onVerifySession} draft={draft} />;
-  const refresh = !withdrawal && ((history.isSuccess && history.data) || refusedDraft) && refreshListing &&
+  const refresh = !withdrawal && ((history.isSuccess && history.data) || canRefreshDraft) && refreshListing &&
     <Button variant="outline" disabled={checkingListing || history.isFetching} onClick={async () => {
       if (await refreshListing()) await history.refetch({ cancelRefetch: false });
     }}>Actualiser le statut</Button>;
@@ -469,7 +467,7 @@ function UnavailableClaimStatus({
     {unavailable}
     <Button type="button" variant="outline" onClick={onVerifySession}>Vérifier ma connexion</Button>
   </div>;
-  if (history.isError && ambiguousResponse(history.error)) return <div className="space-y-3">
+  if (history.isError && canRetryClaimRead(history.error)) return <div className="space-y-3">
     {unavailable}
     {receipt.notice}
     <p role="status">Le suivi privé est temporairement indisponible.</p>
@@ -507,9 +505,7 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
     queryKey,
     queryFn: async ({ signal }) => {
       let current: QmapsPlace | null | undefined;
-      const { status, reason, claimId, managementAvailable, rejectionCode: receivedCode } = await ownedApiWithDeadline<(Partial<Status> & {
-        reason?: unknown; claimId?: unknown; managementAvailable?: unknown; rejectionCode?: unknown;
-      }) | undefined>(path, signal) ?? {};
+      const { status, reason, claimId, managementAvailable, rejectionCode: receivedCode } = await readClaimStatus(path, signal);
       // Even the first eligibility read can detect a listing leaving the
       // directory. Keep the parent detail in sync without a second request.
       const previous = cache.getQueryData<ClaimState>(queryKey);
@@ -528,7 +524,6 @@ export function OwnedClaim({ userId, place, onVerifySession, recheckListing }: {
         return { status, management: managementAvailable === undefined
           ? await catalogueManagement(userId, place.id, signal) : "unknown" };
       }
-      if (status !== "none" && status !== "rejected") throw new Error("Impossible de vérifier le statut de votre demande.");
       const claim: ClaimState = { status };
       if (status === "rejected") {
         if (reason === "superseded" || reason === "withdrawn") claim.reason = reason;

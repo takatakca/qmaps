@@ -114,7 +114,14 @@ describe("private history of a listing absent from the public directory", () => 
       .toEqual([list, detail(), claim()]);
   });
 
-  it("retries the private status only from a listed hidden claim after an unavailable response", async () => {
+  it.each([
+    [503, { error: "Service indisponible" }],
+    [429, { error: "Trop de demandes" }],
+    [200, { status: "inconnu" }],
+    [200, {}],
+    [202, { status: "approved" }],
+    [204, null],
+  ] as const)("reprend le suivi hors annuaire après une lecture non confirmée (%i, %j)", async (http, body) => {
     const list = api + "me/claims?account=" + client.id;
     let reads = 0;
     const request = vi.fn(async (url: string, _options: RequestInit) => {
@@ -123,7 +130,7 @@ describe("private history of a listing absent from the public directory", () => 
         placeId: place, name: null, status: "pending", createdAt: "2026-12-01T20:00:00.000Z",
       }], nextAfter: null });
       if (url === detail()) return missing();
-      if (url === claim()) return ++reads === 1 ? Response.json({ error: "Service indisponible" }, { status: 503 })
+      if (url === claim()) return ++reads === 1 ? (body ? Response.json(body, { status: http }) : new Response(null, { status: http }))
         : Response.json({ status: "pending" });
       throw new Error("Unexpected private history request");
     });
@@ -136,6 +143,7 @@ describe("private history of a listing absent from the public directory", () => 
     expect(host).not.toHaveTextContent("Votre demande est en cours de vérification.");
     noPrivateManagement();
     expect(request.mock.calls.map(([url]) => url)).toEqual([api + "me", list, detail(), claim()]);
+    expect(host).not.toHaveTextContent("Votre demande a été approuvée.");
     expect(button("Réessayer le suivi")).toBeEnabled();
     expect(host).toHaveTextContent("Le suivi privé est temporairement indisponible.");
 

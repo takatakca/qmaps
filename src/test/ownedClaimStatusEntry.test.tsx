@@ -582,13 +582,20 @@ describe("recovering a private claim link from the exact account listing", () =>
     }
   });
 
-  it("offers the same read after a temporarily unavailable claim service", async () => {
+  it.each([
+    [503, { error: "Service indisponible" }],
+    [429, { error: "Trop de demandes" }],
+    [200, { status: "inconnu" }],
+    [200, {}],
+    [202, { status: "approved" }],
+    [204, null],
+  ] as const)("reprend le suivi depuis la fiche après une lecture non confirmée (%i, %j)", async (http, body) => {
     let checks = 0;
     const request = vi.fn(async (url: string, _options: RequestInit) => {
       if (url === api + "me") return Response.json(client);
       if (url === claim(client)) return ++checks === 1
-        ? Response.json({ error: "Service indisponible" }, { status: 503 })
-        : Response.json({ status: "none" });
+        ? (body ? Response.json(body, { status: http }) : new Response(null, { status: http }))
+        : Response.json({ status: http === 503 ? "none" : "pending" });
       return commonRead(url);
     });
     vi.stubGlobal("fetch", request);
@@ -596,9 +603,12 @@ describe("recovering a private claim link from the exact account listing", () =>
     const retry = () => [...host.querySelectorAll("button")].find(button =>
       button.textContent === "Réessayer le suivi de ma demande");
     await vi.waitFor(() => expect(retry()).toBeEnabled());
+    expect(checks).toBe(1);
+    expect(followLink()).toBeNull();
     await act(async () => retry()!.click());
     await vi.waitFor(() => expect(retry()).toBeUndefined());
-    expect(followLink()).toBeNull();
+    if (http === 503) expect(followLink()).toBeNull();
+    else expect(followLink()).toHaveTextContent("Suivre ma demande de gestion");
     expect(request.mock.calls.filter(([url]) => url.includes("/claim?")).map(([url, options]) =>
       [url, options.method])).toEqual([[claim(client), "GET"], [claim(client), "GET"]]);
   });

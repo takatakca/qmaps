@@ -1,3 +1,5 @@
+2027-01-02 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | reprendre le suivi privé depuis la fiche et hors annuaire après un 429, une lecture incomplète ou un reçu retrouvé | quatorze échecs reproduits puis 258 tests ciblés réussis, vérifier Chromium, l’assemblage et la CI sous gel VPS2
+
 2027-01-02 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | garder la référence du dépôt après interruption de la reprise et retrouver le suivi après un 404 temporaire | six échecs reproduits puis 630 tests sur la branche et 744 sur l’assemblage, confirmer la CI sous gel VPS2
 
 2027-01-02 | Codex | codex/qmaps-web-history-management-checks → PR #531 | PR #531 | écarter la confirmation périmée et le double retrait nº 35 au retour sur l’onglet | six échecs reproduits puis 661 tests ciblés réussis, vérifier les deux onglets dans Chromium et la CI sous gel VPS2

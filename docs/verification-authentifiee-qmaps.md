@@ -88,6 +88,10 @@ Interrompre la réponse après l’enregistrement du dépôt. Simuler un reçu e
 
 Dans un essai séparé, laisser apparaître la décision antérieure et rendre le premier reçu indisponible. Interrompre la reprise manuelle avant le serveur avec un 404 de routage, un 405, un 413 ou un 429. La saisie et la référence initiales doivent rester disponibles. Vérifier qu’aucune nouvelle requête ne part automatiquement puis que « Actualiser le statut » retrouve le dépôt par GET. Contrôler qu’une seule nouvelle demande existe en base.
 
+Interrompre la lecture du suivi depuis la fiche puis depuis « Suivre cette demande » sur une fiche sortie de l’annuaire. Simuler un 429, une réponse vide ou un 202 annonçant une approbation. Vérifier que l’écran permet une nouvelle lecture sans afficher de décision ni de lien de gestion. Seul un GET 200 avec un statut reconnu confirme le résultat. La reprise relit la demande du même compte sans renvoyer le dépôt.
+
+Si le suivi hors annuaire répond 404 ou indique qu’il n’y a aucune demande malgré un envoi incertain, vérifier le reçu exact. Une réponse 202 ne confirme pas ce reçu. Après confirmation du dépôt par un GET 200, « Actualiser le statut » doit relire la fiche puis le suivi. Vérifier aussi le cas sans dépôt ni historique, qui ne doit pas proposer cette action.
+
 ## Vérifier les parcours avec écritures sur une pile jetable
 
 La CI PostgreSQL exécute [la recette isolée](../server/test/authenticated-routing-live.mjs). Elle crée quatre comptes éphémères et une fiche sur sa pile locale isolée de la production. Elle ouvre des sessions pour les trois domaines, confirme la possession et les accès, enregistre une consultation puis le retrait d’une recommandation, et vérifie la persistance et l’isolation entre deux comptes. Elle confirme les révocations et rejoue le mode client en lecture seule sans mutation.
