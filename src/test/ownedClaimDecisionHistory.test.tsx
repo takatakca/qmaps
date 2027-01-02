@@ -49,9 +49,10 @@ async function render() {
   </QueryClientProvider>));
 }
 async function open(handler: (url: string) => Response | Promise<Response> | undefined, flag = true,
-  readyText = "Aucune demande en attente.", postUrl?: string) {
+  readyText = "Aucune demande en attente.", postUrl?: string | string[]) {
   const dispatch = vi.fn(async (url: string, req?: RequestInit) => {
-    expect(req?.method ?? "GET").toBe(url === postUrl ? "POST" : "GET");
+    const isPost = Array.isArray(postUrl) ? postUrl.includes(url) : url === postUrl;
+    expect(req?.method ?? "GET").toBe(isPost ? "POST" : "GET");
     const override = handler(url);
     if (override) return override;
     if (url === api + "me") return Response.json(admin);
@@ -74,6 +75,107 @@ async function click(text: string, position = 0) {
 }
 
 describe("recent claim decisions from the administrator's account", () => {
+  it("keeps the second alert when history confirms the first of two pending checks", async () => {
+    const second = { ...approval, id: rejection.id, placeName: "Nouvelle demande pour la même fiche" };
+    const rows = [approval, second].map(({ id, placeName, placeId, reviewedAt }) => ({
+      id, placeName, placeId, createdAt: reviewedAt, contactName: "Demandeur", email: "revue@example.test", message: "En recette",
+    }));
+    const post = (id: string) => api + "console/claims/" + id + "/approve" + scope;
+    let reviewingHistory = false;
+    const reads = await open(url => {
+      if (url === queue) return Response.json(rows);
+      if (url === post(approval.id) || url === post(second.id)) return Response.json({ status: "approved" });
+      if (url === history) {
+        reviewingHistory = true;
+        return Response.json({ account: admin.id, items: [approval, second] });
+      }
+      const row = rows.find(item => url === rx(item.id));
+      if (row) return reviewingHistory ? Response.json({ ...receipt, id: row.id }) : Response.json({}, { status: 503 });
+    }, true, "Examiner la demande", [post(approval.id), post(second.id)]);
+    for (const index of [0, 1]) {
+      await click("Examiner la demande", index);
+      await act(async () => host.querySelector<HTMLInputElement>('[aria-labelledby="qmaps-claims-title"] input[type="checkbox"]')!.click());
+      await click("Confirmer l’attribution");
+    }
+    await click("Décisions récentes");
+    await click("Relire le reçu");
+    expect(host).not.toHaveTextContent("Le résultat reste à vérifier pour " + approval.placeName);
+    expect(host).toHaveTextContent("Le résultat reste à vérifier pour " + second.placeName);
+    expect(host).toHaveTextContent("Le serveur n’a pas confirmé cette décision.");
+    await click("Relire le reçu", 1);
+    expect(byName("Relire la décision")).toBeUndefined();
+    expect(host).not.toHaveTextContent("Le serveur n’a pas confirmé cette décision.");
+    expect(reads()).toEqual([post(approval.id), rx(approval.id), post(second.id), rx(second.id), history, rx(approval.id), rx(second.id)]);
+  });
+  it.each(["approved", "rejected", "cancelled"])("reconciles only the matching pending check from history (%s)", async scenario => {
+    const coded = scenario === "rejected";
+    const status = coded ? "rejected" : "approved";
+    const pending = { id: approval.id, placeId: approval.placeId, placeName: approval.placeName,
+      contactName: "Demandeur", email: "revue@example.test", message: "En recette", createdAt: approval.reviewedAt,
+      reviewVersion: "a".repeat(64) };
+    const post = api + "console/claims/" + approval.id + (coded ? "/reject-with-reason" : "/approve") + scope;
+    const exact = { ...receipt, status, ...(coded ? { rejectionCode: "business_mismatch" } : {}) };
+    let finish!: (response: Response) => void;
+    const responses = [
+      Response.json({}, { status: 503 }),
+      Response.json({ ...exact, decidedByViewer: false }),
+      ...(coded ? [Response.json({ ...receipt, status }), Response.json({ ...exact, rejectionCode: "contact_unverified" })] : []),
+      new Promise<Response>(resolve => { finish = resolve; }),
+    ];
+    const reads = await open(url => {
+      if (url === overview) return Response.json({ places: 1, accounts: 1, media: 0, database: "PostgreSQL",
+        claim_decision_history_available: true, claim_rejection_reason_available: true });
+      if (url === queue) return Response.json([pending]);
+      if (url === post) return Response.json({ status });
+      if (url === history) return Response.json({ account: admin.id, items: [rejection, { ...approval, status }] });
+      if (url === rx(rejection.id)) return Response.json({ ...receipt, id: rejection.id, status: "rejected" });
+      if (url === rx(approval.id)) return responses.shift() ?? Response.json(exact);
+    }, true, "Examiner la demande", post);
+
+    await click("Examiner la demande");
+    if (coded) {
+      await click("Refuser");
+      const reason = host.querySelector<HTMLSelectElement>('select[name="claim-rejection-code"]')!;
+      act(() => { reason.value = "business_mismatch"; reason.dispatchEvent(new Event("change", { bubbles: true })); });
+    }
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-labelledby="qmaps-claims-title"] input[type="checkbox"]')!.click());
+    await click(coded ? "Confirmer le refus" : "Confirmer l’attribution");
+    const retry = () => byName("Relire la décision");
+    const alert = "Le serveur n’a pas confirmé cette décision.";
+    await click("Décisions récentes");
+    expect(retry()).toBeEnabled();
+    await click("Relire le reçu");
+    expect(result()).toHaveTextContent("Demande refusée");
+    expect(host).toHaveTextContent(alert);
+    await click("Relire le reçu", 1);
+    expect(result()).toBeNull();
+    expect(retry()).toBeEnabled();
+    if (coded) {
+      await click("Relire le reçu", 1);
+      expect(result()).toHaveTextContent("Demande refusée");
+      expect(retry()).toBeEnabled();
+      await click("Relire le reçu", 1);
+      expect(result()).toHaveTextContent("Coordonnées non confirmées");
+      expect(retry()).toBeEnabled();
+    }
+    await click("Relire le reçu", 1);
+    if (scenario === "cancelled") {
+      expect(retry()).toBeDisabled();
+      await click("Fermer les décisions récentes");
+      await act(async () => finish(Response.json(exact)));
+      expect(retry()).toBeEnabled();
+      await click("Relire la décision");
+    } else {
+      await act(async () => finish(Response.json(exact)));
+      expect(result()).toHaveTextContent(coded ? "Fiche incorrecte" : "Demande approuvée");
+      await click("Fermer les décisions récentes");
+    }
+    expect(retry()).toBeUndefined();
+    expect(host).not.toHaveTextContent(alert);
+    expect(host).not.toHaveTextContent("Le résultat reste à vérifier");
+    expect(byName("Examiner la demande")).toBeUndefined();
+    expect(reads().filter(url => url === post)).toHaveLength(1);
+  });
   it.each(["same", "hidden", "other", "rejected", "late", "unverified"])("keeps claim attribution current across a transfer (%s)", async scenario => {
     const transfer = { id: "7d551dea-b636-4a8c-8841-a49c5f0f32a4", placeId: approval.placeId.toUpperCase(),
       placeName: approval.placeName, currentOwnerId: other, requestedOwnerId: admin.id,

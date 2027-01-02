@@ -7,7 +7,7 @@ import { ownedApiWithDeadline, QmapsRequestError } from "@/lib/ownedApi";
 
 type DecisionStatus = "approved" | "rejected";
 type HistoryRow = { id: string; placeId: string | null; placeName: string | null; status: DecisionStatus; reviewedAt: string };
-type Outcome = { attributionConfirmed: boolean; rejectionLabel?: string };
+type Outcome = { attributionConfirmed: boolean; rejectionCode?: string; rejectionLabel?: string };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const listFailure = "Impossible de vérifier les décisions récentes.";
@@ -37,11 +37,12 @@ function verifyHistory(payload: unknown, userId: string): HistoryRow[] {
 const titles = { approved: "Demande approuvée", rejected: "Demande refusée" } as const;
 const date = new Intl.DateTimeFormat("fr-CA", { timeZone: "America/Toronto", dateStyle: "medium", timeStyle: "short" });
 
-export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused, verifyReceipt, onVerified }: {
+export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused, verifyReceipt, onVerified, onReading }: {
   userId: string;
   disabled: boolean;
   onRefused: (failure: QmapsRequestError) => void;
-  onVerified: (id: string) => void;
+  onVerified: (id: string, status: DecisionStatus, rejectionCode?: string) => void;
+  onReading: (id: string | null) => void;
   verifyReceipt: (value: unknown, id: string, status: DecisionStatus) => Outcome | null;
 }) {
   const scope = "?" + new URLSearchParams({ account: userId });
@@ -50,7 +51,13 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
   const [listError, setListError] = useState("");
   const [receiptError, setReceiptError] = useState("");
   const [receipt, setReceipt] = useState<{ id: string; outcome: Outcome; revision: number } | null>(null);
-  const [busy, setBusy] = useState<"list" | "receipt" | null>(null);
+  const [busy, setBusy] = useState<"list" | { id: string } | null>(null);
+  // Only lock the corresponding queue action while its receipt is in flight.
+  useEffect(() => {
+    if (!busy || busy === "list") return;
+    onReading(busy.id);
+    return () => onReading(null);
+  }, [busy, onReading]);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => {
     active.current?.abort();
@@ -81,7 +88,7 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     setOpen(false);
   }
 
-  async function read(kind: "list" | "receipt", path: string, accept: (value: unknown) => void) {
+  async function read(kind: "list" | { id: string }, path: string, accept: (value: unknown) => void) {
     if (disabled || active.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -93,7 +100,7 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     } catch (error) {
       if (active.current !== controller || controller.signal.aborted) return;
       if (isModerationAccessRefusal(error)) onRefused(error);
-      else if (kind === "receipt") setReceiptError(receiptFailure);
+      else if (kind !== "list") setReceiptError(receiptFailure);
       else setListError(error instanceof QmapsRequestError && error.status === 404
         ? "L’historique des décisions n’est pas disponible sur ce serveur." : listFailure);
     } finally {
@@ -129,10 +136,10 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
     const revision = revisionFor(row);
     setReceipt(null);
     setReceiptError("");
-    void read("receipt", `console/claims/${encodeURIComponent(row.id)}`, value => {
+    void read({ id: row.id }, `console/claims/${encodeURIComponent(row.id)}`, value => {
       const outcome = verifyReceipt(value, row.id, row.status);
       if (!outcome) throw new Error(receiptFailure);
-      onVerified(row.id);
+      onVerified(row.id, row.status, outcome.rejectionCode);
       setReceipt({ id: row.id, outcome, revision });
     });
   }
@@ -159,7 +166,7 @@ export default function OwnedClaimDecisionHistory({ userId, disabled, onRefused,
         {receipt.outcome.rejectionLabel && <p>Motif visible par le demandeur · {receipt.outcome.rejectionLabel}</p>}
       </section>}
     </li>)}</ul>}
-    {busy === "receipt" && <p role="status">Vérification du reçu exact…</p>}
+    {busy && busy !== "list" && <p role="status">Vérification du reçu exact…</p>}
     {receiptError && <p role="alert">{receiptError}</p>}
   </section>;
 }

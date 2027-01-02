@@ -643,7 +643,7 @@ export function OwnedClaim({ userId, place, onVerifySession }: {
 function historyReceipt(value: unknown, id: string, expected: "approved" | "rejected") {
   if (!verifiedDecisionReceipt(value, id) || value.status !== expected || !value.decidedByViewer) return null;
   const code = expected === "rejected" ? rejectionCode(value.rejectionCode) : undefined;
-  return { attributionConfirmed: value.attributionConfirmed, rejectionLabel: code ? rejectionReasons[code][0] : undefined };
+  return { attributionConfirmed: value.attributionConfirmed, rejectionCode: code, rejectionLabel: code ? rejectionReasons[code][0] : undefined };
 }
 
 export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable = false, decisionHistoryAvailable = false }: {
@@ -658,7 +658,8 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | { unconfirmedId: string }>("");
+  const [readingHistory, setReadingHistory] = useState<string | null>(null);
   const deciding = useRef<AbortController | null>(null);
   useEffect(() => () => deciding.current?.abort(), []);
   const receiptSession = unresolved.find(attempt => attempt.sessionRequired);
@@ -717,6 +718,17 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     setDecided(previous => previous.has(key) ? previous : new Set(previous).add(key));
   }
 
+  function confirmFromHistory(id: string, status: "approved" | "rejected", code?: string) {
+    rememberDecision(id);
+    // A historical receipt is exact and belongs to this administrator. A
+    // rollback may still hide the reason required to confirm this attempt.
+    const attempt = unresolved.find(item => item.id === id);
+    if (!attempt || status !== decisionStatus(attempt.decision) ||
+        (attempt.rejectionCode && code !== attempt.rejectionCode)) return;
+    replaceAttempt(id, null);
+    setError(current => typeof current !== "string" && current.unconfirmedId === id ? "" : current);
+  }
+
   function replaceAttempt(id: string, attempt: DecisionAttempt | null) {
     setUnresolved(previous => {
       const others = previous.filter(item => item.id !== id);
@@ -772,7 +784,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     if (refusal) access.refuse(refusal);
     if (note) setReviewing(current => current === attempt.id ? null : current);
     setStatus(note);
-    setError(note ? "" : unconfirmed);
+    setError(note ? "" : { unconfirmedId: attempt.id });
     replaceAttempt(attempt.id, retry ? { ...attempt, sessionRequired: !!refusal } : null);
     // Refresh the list for triage, never use absence from it to infer a decision.
     // The recovery flow reads the queue after this exact receipt check.
@@ -793,15 +805,15 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   }
 
   function retryDecision(attempt: DecisionAttempt) {
-    if (deciding.current || locked) return;
+    if (deciding.current || locked || readingHistory === attempt.id) return;
     setStatus("");
-    setError(unconfirmed);
+    setError({ unconfirmedId: attempt.id });
     void runDecision(signal => readDecision(attempt, signal));
   }
 
   function decide(claim: Claim) {
     const current = pending.find(row => row.id === claim.id);
-    if (deciding.current || locked || !confirmed || reviewing !== claim.id || query.isError ||
+    if (deciding.current || locked || readingHistory === claim.id || !confirmed || reviewing !== claim.id || query.isError ||
         isUnresolved(claim.id) || !current || (decision === "approve" && !allowsApproval(current)) ||
         (needsReason && !selectedReason)) return;
     setError("");
@@ -829,7 +841,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
           legacyStatusReported: statusReported && current.reviewVersion === undefined && !attempt.rejectionCode,
         };
         replaceAttempt(attempt.id, reported);
-        if (!statusReported) setError(unconfirmed);
+        if (!statusReported) setError({ unconfirmedId: attempt.id });
         setConfirmed(false);
         await readDecision(reported, signal);
       } catch (failure) {
@@ -846,7 +858,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
           return;
         }
         if (ambiguousResponse(failure)) {
-          setError(unconfirmed);
+          setError({ unconfirmedId: attempt.id });
           await readDecision(attempt, signal);
           return;
         }
@@ -883,12 +895,12 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
   return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
     <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
     {decisionHistoryAvailable && <OwnedClaimDecisionHistory userId={userId} disabled={locked}
-      onRefused={access.refuse} verifyReceipt={historyReceipt} onVerified={rememberDecision} />}
+      onRefused={access.refuse} verifyReceipt={historyReceipt} onVerified={confirmFromHistory} onReading={setReadingHistory} />}
     {status && <p role="status">{status}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{typeof error === "string" ? error : unconfirmed}</p>}
     {unresolved.filter(attempt => attempt.id !== sendingReview).map(attempt => <div key={attempt.id} className="space-y-2">
       <p>Le résultat reste à vérifier pour {attempt.placeName}.</p>
-      <Button variant="outline" disabled={locked} onClick={() => void retryDecision(attempt)}>Relire la décision</Button>
+      <Button variant="outline" disabled={locked || readingHistory === attempt.id} onClick={() => void retryDecision(attempt)}>Relire la décision</Button>
     </div>)}
     {staleQueue && query.isSuccess && !query.isFetching && <div className="space-y-2">
       <p role="alert">La file contient encore une demande déjà traitée.</p>
@@ -902,7 +914,7 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
     </div> : !pending.length ? !staleQueue && <p>Aucune demande en attente.</p> : <ul className="space-y-2">
       {pending.map(claim => {
         const approvalAvailable = allowsApproval(claim);
-        const decisionUnavailable = (decision === "approve" && !approvalAvailable) || (needsReason && !selectedReason);
+        const decisionUnavailable = readingHistory === claim.id || (decision === "approve" && !approvalAvailable) || (needsReason && !selectedReason);
         return <li key={claim.id} className="space-y-2 rounded border p-3">
           <Link className="font-semibold underline" to={ownedListingUrl(claim.placeId)}
             target={unresolved.length ? "_blank" : undefined} rel={unresolved.length ? "noopener" : undefined}
