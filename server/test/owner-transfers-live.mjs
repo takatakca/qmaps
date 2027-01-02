@@ -6,7 +6,7 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use a disposable loopback API");
   const queuePath = "console/owner-transfers";
   const bound = (path, member) => `${path}?${new URLSearchParams({ account: member.user_id })}`;
-  async function send(path, { member, method = "GET", data, status = 200, browser = true,
+  async function send(path, { member, method = "GET", data, status = 200, browser = true, rolledBack = false,
     browserOrigin = "https://qmaps.ca" } = {}) {
     const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${path}`, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(12_000),
@@ -24,7 +24,7 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
     const value = await response.json();
     if (status === 503 && method === "POST") {
       assert.deepEqual(value, {
-        code: "transfer_decision_not_attempted",
+        code: rolledBack ? "transfer_decision_rolled_back" : "transfer_decision_not_attempted",
         error: "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
       });
     } else if (status >= 400) assert.deepEqual(Object.keys(value), ["error"]);
@@ -207,6 +207,24 @@ export async function verifyOwnerTransfers({ localApi, owner, successor, admin, 
     assert.equal((await queue()).find(row => row.id === transfer).reviewVersion, reviewVersion);
   }
   console.log("Owner transfer recovery: 16 decisions not attempted, 4 interrupted reads, original session and ownership intact.");
+
+  // The final queue update follows both the assignment and the decision receipt.
+  // A failed CHECK at any stage must roll back all three writes.
+  for (const table of ["public.businesses", "qmaps_private.owner_transfer_decisions", "public.business_owner_transfer_requests"]) {
+    sql(`ALTER TABLE ${table} ADD CONSTRAINT qa_stop_decision CHECK (false) NOT VALID;`);
+    try {
+      for (const browser of [true, false]) {
+        for (const action of table === "public.businesses" ? ["approve"] : ["approve", "reject"]) {
+          await post(transfer, action, valid, admin, { browser, status: 503, rolledBack: true });
+          assert.deepEqual(await get(transfer, admin, { browser }), pending(transfer));
+          assert.equal(sql("SELECT count(*) FROM qmaps_private.owner_transfer_decisions WHERE transfer_id=:'transfer';").trim(), "0");
+          assert.deepEqual(stored(), initialState);
+        }
+      }
+    } finally {
+      sql(`ALTER TABLE ${table} DROP CONSTRAINT qa_stop_decision;`);
+    }
+  }
 
   // No intervening queue refresh: the parties alone cannot identify the
   // material the administrator reviewed. Even a sub-millisecond edit counts.

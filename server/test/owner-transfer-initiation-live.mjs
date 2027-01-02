@@ -8,7 +8,7 @@ export async function verifyOwnerTransferInitiation({
   assert.ok(["localhost", "127.0.0.1"].includes(origin.hostname), "Use a disposable loopback API");
   const path = "console/owner-transfers";
   const bound = (route, member) => `${route}?${new URLSearchParams({ account: member.user_id })}`;
-  async function send(route, { member, method = "GET", body, status = 200, browser = true,
+  async function send(route, { member, method = "GET", body, status = 200, browser = true, rolledBack = false,
     browserOrigin = "https://qmaps.ca", privateCache = true } = {}) {
     const response = await fetch(new URL(`/v1/${browser ? "browser/" : ""}${route}`, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(10_000),
@@ -24,7 +24,7 @@ export async function verifyOwnerTransferInitiation({
     const result = await response.json();
     if (method === "POST" && status === 503) {
       assert.deepEqual(result, {
-        code: "transfer_creation_not_attempted",
+        code: rolledBack ? "transfer_creation_rolled_back" : "transfer_creation_not_attempted",
         error: "Création indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
       });
     } else if (status >= 400) assert.deepEqual(Object.keys(result), ["error"]);
@@ -119,6 +119,22 @@ export async function verifyOwnerTransferInitiation({
     assert.equal(businessOwner(), owner.user_id);
     assert.equal((await queue()).some(row => row.placeId === historical), true);
   });
+
+  // A restored rule can reject the request itself or the subsequent receipt.
+  for (const table of ["public.business_owner_transfer_requests", "qmaps_private.owner_transfer_initiations"]) {
+    sql(`ALTER TABLE ${table} ADD CONSTRAINT qa_stop_creation CHECK (false) NOT VALID;`);
+    try {
+      for (const browser of [true, false]) {
+        await create(input, admin, { browser, status: 503, rolledBack: true });
+        await create({ ...input, confirmed: false }, admin, { browser, status: 400 });
+        await exactRead(input.requestId, admin, { browser, status: 404 });
+        assert.equal(pendingCount(place), "0");
+        assert.equal(businessOwner(), owner.user_id);
+      }
+    } finally {
+      sql(`ALTER TABLE ${table} DROP CONSTRAINT qa_stop_creation;`);
+    }
+  }
 
   const [creation, concurrentReplay] = await Promise.all([
     create({ ...input, reason: " " + input.reason + " ", requestedOwnerId: successor.user_id.toUpperCase() },

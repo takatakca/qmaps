@@ -115,9 +115,10 @@ export default function OwnedTransferInitiation({ userId, visible, disabled, att
       } catch (failure) {
         if (signal.aborted) return;
         if (isModerationAccessRefusal(failure)) { setAttempt(null); onRefused(failure); return; }
-        // A generic 503 may hide a committed transfer. Only the creation preflight code is conclusive.
+        // A generic 503 may hide a committed transfer. Only a known refusal or rollback permits a new review.
         if (failure instanceof QmapsRequestError && ([400, 404, 422].includes(failure.status) ||
-            (failure.status === 503 && failure.code === "transfer_creation_not_attempted") ||
+            (failure.status === 503 &&
+              (failure.code === "transfer_creation_not_attempted" || failure.code === "transfer_creation_rolled_back")) ||
             (failure.status === 409 && failure.message === creationConflict))) {
           setAttempt(null);
           setError(failure.status === 404

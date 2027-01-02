@@ -227,7 +227,8 @@ function ScopedTransferQueue({ userId, onVerifySession, creationAvailable, pagin
         // rejects the current draft. An ambiguous response still needs a receipt.
         if (failure instanceof QmapsRequestError && ([400, 404, 422].includes(failure.status) ||
             (failure.status === 409 && failure.message === staleDecision) ||
-            (failure.status === 503 && failure.code === "transfer_decision_not_attempted"))) {
+            (failure.status === 503 &&
+              (failure.code === "transfer_decision_not_attempted" || failure.code === "transfer_decision_rolled_back")))) {
           setPending(null);
           setError(failure.message);
           await query.refetch();

@@ -1,3 +1,5 @@
+2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | signaler une création ou décision de transfert annulée en base et renouveler la confirmation sans perdre la saisie | 14 réponses 400 reproduites, 440 appels de transfert et 407 tests Web réussis, confirmer la CI et la reprise sur les trois brouillons sous gel VPS2
+
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | signaler les dépôts et décisions de gestion annulés par PostgreSQL et renouveler la confirmation sur la version relue | 14 erreurs 400 reproduites, 701 appels de revendication, 123 appels historiques et 282 tests Web réussis, confirmer la CI et la reprise avec nº 531 sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer les retraits annulés par une contrainte SQL des écritures non tentées ou incertaines | 665 appels de revendication, 123 appels d’historique et 27 tests de retrait réussis, confirmer la CI et la reprise avec nº 531 sous gel VPS2

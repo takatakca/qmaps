@@ -432,7 +432,7 @@ function scoped(id, fn, options) {
 const checkRolledBack = Symbol("checkRolledBack");
 function onCheckRollback(...tables) {
   return error => {
-    if (error?.code === "23514" && error.schema === "public" && tables.includes(error.table) && error.constraint)
+    if (error?.code === "23514" && error.constraint && tables.includes(`${error.schema}.${error.table}`))
       return checkRolledBack;
     throw error;
   };
@@ -1149,10 +1149,9 @@ async function route(req, res) {
           const fields = ownerTransferInitiation(await body(req));
           if (!available) return null;
           return db.query("SELECT * FROM public.qmaps_create_owner_transfer_initiation($1,$2,$3,$4,$5)", fields);
-        });
-        // Only a refusal before invoking the writer can release the draft for a new review.
-        if (result === null) return reply(res, 503, {
-          code: "transfer_creation_not_attempted",
+        }).catch(onCheckRollback("public.business_owner_transfer_requests", "qmaps_private.owner_transfer_initiations"));
+        if (result === null || result === checkRolledBack) return reply(res, 503, {
+          code: result === null ? "transfer_creation_not_attempted" : "transfer_creation_rolled_back",
           error: "Création indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
         });
         return reply(res, 201, first(result));
@@ -1206,10 +1205,12 @@ async function route(req, res) {
             "SELECT * FROM public.qmaps_decide_reviewed_owner_transfer($1,$2,$3,$4,$5,$6,$7)",
             [target, place, previousOwner, successor, decision === "approve" ? "approved" : "rejected", note, reviewVersion],
           );
-        });
-        // Once the decision query has started, only its receipt can settle an ambiguous response.
-        if (result === null) return reply(res, 503, {
-          code: "transfer_decision_not_attempted",
+        }).catch(onCheckRollback(
+          "public.business_owner_transfer_requests", "qmaps_private.owner_transfer_decisions",
+          ...(decision === "approve" ? ["public.businesses"] : []),
+        ));
+        if (result === null || result === checkRolledBack) return reply(res, 503, {
+          code: result === null ? "transfer_decision_not_attempted" : "transfer_decision_rolled_back",
           error: "Décision indisponible. Vérifiez à nouveau le transfert avant de confirmer.",
         });
         return reply(res, 200, first(result));
@@ -1416,7 +1417,7 @@ async function route(req, res) {
         throw new ApiError(404, "Retrait des demandes indisponible");
       }
       return claimWithdrawal(db, subject, write);
-    }, { readOnly: !write }).catch(write ? onCheckRollback("business_claim_requests") : undefined);
+    }, { readOnly: !write }).catch(write ? onCheckRollback("public.business_claim_requests") : undefined);
     if (result === null || result === checkRolledBack) return reply(res, 503, {
       code: result === null ? "claim_withdrawal_not_attempted" : "claim_withdrawal_rolled_back",
       error: "Retrait indisponible. Vérifiez la demande avant de confirmer à nouveau.",
@@ -1459,7 +1460,7 @@ async function route(req, res) {
       return submitClaim(db, placeId, contact, requestId, {
         rejectedReplayCapabilities: includeDetails ? () => capabilities : undefined,
       });
-    }).catch(onCheckRollback("business_claim_requests"));
+    }).catch(onCheckRollback("public.business_claim_requests"));
     // Neither outcome rules out a committed receipt for an earlier POST
     // under the same reference.
     if (result === null || result === checkRolledBack) return reply(res, 503, {
@@ -1528,8 +1529,8 @@ async function route(req, res) {
         available: access.storageReady && access.available, rejectionCode: data.rejectionCode,
       });
     }).catch(decision === "approve"
-      ? onCheckRollback("business_claim_requests", "businesses")
-      : onCheckRollback("business_claim_requests"));
+      ? onCheckRollback("public.business_claim_requests", "public.businesses")
+      : onCheckRollback("public.business_claim_requests"));
     if (result === null || result === checkRolledBack) return reply(res, 503, {
       code: result === null ? "claim_decision_not_attempted" : "claim_decision_rolled_back",
       error: "Décision indisponible. Vérifiez à nouveau la demande avant de confirmer.",
@@ -1610,7 +1611,7 @@ async function route(req, res) {
     const { action, accountId } = await body(req);
     if (accountId !== id) throw new ApiError(409, "Session modifiée");
     const saved = await scoped(id, db => saveDirectoryPreference(db, id, preferencePlace[1], action))
-      .catch(onCheckRollback("qmaps_directory_preferences"));
+      .catch(onCheckRollback("public.qmaps_directory_preferences"));
     if (saved === false || saved === checkRolledBack) return reply(res, 503, {
       code: saved === false ? "directory_preference_not_attempted" : "directory_preference_rolled_back",
       error: "Enregistrement indisponible. Réessayez dans quelques instants.",
