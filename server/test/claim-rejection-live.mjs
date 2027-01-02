@@ -356,6 +356,70 @@ export async function verifyClaimRejectionCode({ localApi, applicant, unrelated,
     assert.equal((await send(linked, { member: applicant })).status, "pending");
     for (const browser of [false, true]) await send("health", { browser });
   }
+  // Restore the same pending application and earlier refusal each time.
+  // A missing optional context must not take down the exact receipt.
+  const table = "ALTER TABLE public.business_claim_requests";
+  for (const field of ["id", "business_id", "user_id", "status", "created_at", "contact_name",
+    "business_email", "message", "reviewed_by", "reviewed_at", "admin_note", "updated_at", "trigger"]) {
+    const subject = ["business_id", "user_id", "status"].includes(field);
+    const request = subject || field === "id";
+    const timeline = request || field === "created_at";
+    const queueOffline = timeline || ["contact_name", "business_email", "message"].includes(field);
+    const review = request || field === "reviewed_by" || field === "reviewed_at";
+    const writeOffline = field === "updated_at" || field === "trigger";
+    const intakeOffline = writeOffline || queueOffline;
+    const decisionOffline = intakeOffline || review;
+    const withdrawalOffline = writeOffline || timeline || review || field === "admin_note";
+    const sqlChange = field === "trigger" ? ["DISABLE TRIGGER trg_bcr_validate", "ENABLE TRIGGER trg_bcr_validate"] :
+      [`RENAME COLUMN ${field} TO paused_field`, `RENAME COLUMN paused_field TO ${field}`];
+    sql(table + " " + sqlChange[0]);
+    try {
+      for (const browser of [false, true]) {
+        const client = { member: applicant, browser, privateCache: true };
+        const staff = { member: admin, browser, privateCache: true };
+        const stopped = { browser, status: 503 };
+        await send("health", stopped);
+        const capabilities = await send(scoped("console", admin), { browser, member: admin });
+        const historyOffline = review && field !== "user_id";
+        assert.equal(capabilities.claim_decision_history_available, !historyOffline);
+        assert.equal(capabilities.claim_rejection_reason_available, !decisionOffline);
+        assert.equal((await send("me", { member: applicant, browser })).claim_history_available, !timeline);
+        await send(scoped("console/claim-decisions", admin), { ...staff, status: historyOffline ? 503 : 200 });
+        await send(scoped("me/claims", applicant), { ...client, status: timeline ? 503 : 200 });
+        await send(scoped(queuePath, applicant), { ...client, status: 403 });
+        if (queueOffline) await send(scoped(queuePath, admin), { ...staff, status: 503 });
+        else assert.deepEqual(await send(scoped(queuePath, admin), staff), queue);
+        if (review) await readDecision(exactId, admin, stopped);
+        else assert.deepEqual(await readDecision(exactId, admin, { browser }), decision);
+        if (timeline) await readState(place, applicant, stopped);
+        else assert.deepEqual(await readState(place, applicant, { browser }),
+          withdrawalOffline ? { status: "pending" } : { status: "pending", claimId: followupId });
+        if (subject) await readExact(place, initial.requestId, applicant, stopped);
+        else assert.deepEqual(await readExact(place, initial.requestId, applicant, { browser }),
+          timeline ? { status: "rejected", requestId: initial.requestId } : originalReceipt);
+        for (const path of [withdrawal, linked])
+          await send(path, { ...client, status: request ? 503 : 200 });
+        if (intakeOffline) {
+          await send(scoped(latest(place), applicant), { ...client, method: "POST", data: contact, status: 503 });
+          await replay(place, initial.requestId, stopped);
+        }
+        if (withdrawalOffline)
+          await send(withdrawal, { ...client, method: "POST", data: { confirmed: true }, status: 503 });
+        if (decisionOffline || field === "admin_note") await decide(followupId, "approve", {}, admin, stopped);
+        if (decisionOffline) {
+          await decide(followupId, "reject", {}, admin, stopped);
+          await decide(followupId, "reject-with-reason", codeBody, admin, stopped);
+        }
+      }
+    } finally {
+      sql(table + " " + sqlChange[1]);
+    }
+    assert.ok(stateBefore() === beforeOutage, `No change during restoration of ${field}`);
+    assert.deepEqual(await readExact(place, initial.requestId), originalReceipt);
+    assert.deepEqual(await readDecision(exactId), decision);
+    assert.equal((await readState(place)).claimId, followupId);
+    await send("health");
+  }
   console.log("Claim storage recovery: both histories, exact receipts and pending claim restored without a second decision.");
   // Only the exact, account-bound pending read can authorize a withdrawal.
   assert.deepEqual(await readState(place), { status: "pending", claimId: followupId });
