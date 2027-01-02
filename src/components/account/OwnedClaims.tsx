@@ -753,15 +753,16 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
       }
     } catch (failure) {
       // An older API reports only the status. It cannot confirm who made the decision or current ownership.
-      if (!attempt.rejectionCode && attempt.statusReported && missingRoute(failure)) {
+      const legacyStatus = !attempt.rejectionCode && attempt.statusReported && missingRoute(failure);
+      if (legacyStatus) {
         note = attempt.decision === "approve"
           ? "Statut retourné : demande approuvée. L’auteur de la décision et l’attribution ne sont pas vérifiés."
           : "Statut retourné : demande refusée. L’auteur de la décision n’est pas vérifié.";
       }
-      // The exact receipt may be temporarily unavailable after a lost POST.
-      // A 404 and a still-pending queue cannot prove the first decision failed.
+      // A failed GET (including rate limiting) says nothing about the POST.
+      // Only the legacy status message above can end this read without a receipt.
       if (isModerationAccessRefusal(failure)) refusal = failure;
-      retry = !!refusal || ambiguousResponse(failure) || (missingRoute(failure) && (!attempt.statusReported || !!attempt.rejectionCode));
+      retry = !legacyStatus;
     }
     if (signal.aborted) return false;
     if (refusal) access.refuse(refusal);
@@ -868,8 +869,10 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
       Vérifier ma connexion
     </Button>
   </section>;
-  // The web can roll out before the claim routes. Keep the existing console usable.
-  if (missingRoute(query.error)) return null;
+  // The queue and the exact receipt can be deployed independently. Stay
+  // silent on older servers only when there is no decision to follow up.
+  const queueMissing = missingRoute(query.error);
+  if (queueMissing && !unresolved.length && !status && !error && !decisionHistoryAvailable) return null;
   return <section className="space-y-3" aria-labelledby="qmaps-claims-title">
     <h2 id="qmaps-claims-title" className="text-2xl font-bold">Demandes de gestion des fiches</h2>
     {decisionHistoryAvailable && <OwnedClaimDecisionHistory userId={userId} disabled={locked}
@@ -885,8 +888,10 @@ export function ClaimQueue({ userId, onVerifySession, rejectionReasonAvailable =
       <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Actualiser les demandes</Button>
     </div>}
     {query.isPending ? <p>Chargement des demandes…</p> : query.isError ? <div className="space-y-2">
-      <p role="alert">{query.error.message}</p>
-      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>Réessayer</Button>
+      <p role="alert">{queueMissing ? "La file des demandes est indisponible." : query.error.message}</p>
+      <Button variant="outline" disabled={locked} onClick={() => void query.refetch()}>
+        {queueMissing ? "Actualiser les demandes" : "Réessayer"}
+      </Button>
     </div> : !pending.length ? !staleQueue && <p>Aucune demande en attente.</p> : <ul className="space-y-2">
       {pending.map(claim => {
         const approvalAvailable = allowsApproval(claim);

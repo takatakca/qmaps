@@ -2212,6 +2212,46 @@ describe("deciding a claim in the QMAPS console", () => {
     expect(requests()).toEqual(recovered);
   });
 
+  it.each([
+    { receiptStatus: 429, missingQueue: false, decision: "approve" },
+    { receiptStatus: 503, missingQueue: true, decision: "reject" },
+    { receiptStatus: 404, missingQueue: true, decision: "approve" },
+  ] as const)("préserve la relecture du reçu après un GET $receiptStatus et une file absente ($missingQueue)", async ({
+    receiptStatus, missingQueue, decision,
+  }) => {
+    const approving = decision === "approve";
+    let sent = false;
+    let reads = 0;
+    const requests = await openApproval({
+      queue: () => sent && missingQueue
+        ? Response.json({ error: "Introuvable" }, { status: 404 })
+        : Response.json([pendingRow]),
+      post: () => {
+        sent = true;
+        throw new TypeError("Réponse interrompue");
+      },
+      detail: () => ++reads === 1
+        ? Response.json({ error: "Lecture indisponible" }, { status: receiptStatus })
+        : Response.json(approving ? approvedDetail : { ...approvedDetail, status: "rejected", attributionConfirmed: false }),
+    }, decision);
+    await act(async () => button(approving ? confirmLabel : rejectLabel)!.click());
+    await vi.waitFor(() => {
+      expect(button(retryDecision)).toBeEnabled();
+      if (missingQueue) expect(button("Actualiser les demandes")).toBeEnabled();
+      else expect(button("Examiner la demande")).toBeDisabled();
+    });
+    expect(host).not.toHaveTextContent(pendingRow.email);
+    expect(host).not.toHaveTextContent("La fiche a été attribuée.");
+    await act(async () => button(retryDecision)!.click());
+    await vi.waitFor(() => expect(host).toHaveTextContent(approving ? "La fiche a été attribuée." : "Demande refusée."));
+    expect(button(retryDecision)).toBeUndefined();
+    expect(button("Examiner la demande")).toBeUndefined();
+    expect(requests()).toEqual([
+      ["GET", queuePath], ["POST", approving ? approvePath : rejectPath], ["GET", detailPath],
+      ["GET", queuePath], ["GET", detailPath], ["GET", queuePath],
+    ]);
+  });
+
   it("does not treat a non-session 409 on the receipt as a change of administrator", async () => {
     const requests = await openApproval({
       queue: () => Response.json([pendingRow]),

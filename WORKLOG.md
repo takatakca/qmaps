@@ -1,3 +1,5 @@
+2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | préserver le reçu de décision quand sa lecture est limitée ou que la file des revendications disparaît | trois échecs reproduits puis 363 tests ciblés et 592 sur les trois brouillons réussis, confirmer la CI et la relecture dans Chromium sous gel VPS2
+
 2027-01-02 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | distinguer une attribution annulée par un index unique du conflit de décision et rétablir la confirmation | deux 409 reproduits, 1 274 appels de recette et 360 tests Web réussis, confirmer la CI et la reprise dans Chromium sous gel VPS2
 
 2027-01-01 | Codex | codex/qmaps-api-restore-readiness → PR #530 | PR #530 | vérifier les contraintes et index uniques qui conditionnent la prochaine attribution de fiche après restauration | deux archives divergentes refusées et deux témoins acceptés à 22 puis 76 migrations, confirmer la CI et les décisions en recette sous gel VPS2
